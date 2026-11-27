@@ -7,6 +7,7 @@ pub mod auth;
 pub mod carryover;
 mod change;
 mod check_runner;
+pub mod change_id;
 pub mod cli;
 pub(crate) mod conflict_report;
 pub mod dev;
