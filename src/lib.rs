@@ -30,6 +30,7 @@ pub mod ready_check;
 pub mod replay;
 pub mod repo;
 pub mod restack_apply;
+pub mod resolve;
 pub mod restack_plan;
 pub mod review;
 pub mod selective_commit;
