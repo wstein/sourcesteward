@@ -7,10 +7,10 @@
 //! Update (`--rules`): by default fetch `origin` and fast-forward HEAD (the branch, or the detached HEAD) to
 //! `origin/<default>`; with `--plan` fetch `origin` as Go's plan does (not with `--offline`), change nothing else,
 //! and report what would happen. Refusals protect the checkout: local changes in the working tree, local commits that are
-//! not in `origin/<default>`, a non-default branch, a diverged branch, or a committer who is neither an owner identity
-//! nor an `--allowed-committer`. The superproject is never touched: for
-//! a submodule the new commit shows up there as a modified gitlink that the owner commits. New commits by other
-//! authors than the configured git identity are listed as information, never refused. stw never runs
+//! not in `origin/<default>`, a non-default branch, or a diverged branch. The superproject is never touched: for
+//! a submodule the new commit shows up there as a modified gitlink that the owner commits. An author or committer
+//! other than the configured git identity is listed and does not refuse the update. Committer enforcement is deferred.
+//! stw never runs
 //! `install.sh` and never writes outside the checkout.
 use std::path::{Path, PathBuf};
 
@@ -41,11 +41,10 @@ pub struct RulesOpts {
     /// Execute (no `--plan`/`--dry-run`): fetch and fast-forward; otherwise `--rules` only reports
     pub apply: bool,
     pub offline: bool,
-    /// `--owner-identity`: identities allowed as the committer of every new commit, with `--allowed-committer`.
-    /// A foreign author does not refuse the update. Empty: `user.name` and
-    /// `user.email` of the Git configuration seen from the workspace root.
+    /// `--owner-identity`: accepted with `--rules`. Not enforced: a mismatch is listed, not refused.
+    /// Committer enforcement, and `--allowed-committer`, are deferred.
     pub owners: Vec<Identity>,
-    /// `--allowed-committer`: further identities allowed as committer. The author is not checked.
+    /// `--allowed-committer`: accepted with `--rules`. Not enforced.
     pub committers: Vec<Identity>,
 }
 
@@ -156,6 +155,15 @@ fn identity(repo: &gix::Repository) -> Option<(String, String)> {
     Some((get("user.name")?, get("user.email")?))
 }
 
+/// Identity used only to name mismatches: the workspace root when it has one, else the rules checkout.
+/// A missing identity lists nothing. It never refuses the update.
+fn listed_identity(root: &Path, repo: &gix::Repository) -> Option<(String, String)> {
+    repo::top_level(root)
+        .and_then(|top| repo::open(&top).ok())
+        .and_then(|r| identity(&r))
+        .or_else(|| identity(repo))
+}
+
 /// The commits in `target` that `head` lacks, and the distinct authors/committers among them that differ
 /// from `me` (compared by the raw name and email fields).
 fn new_commits(
@@ -188,36 +196,6 @@ fn new_commits(
         });
     }
     Ok((out, foreign))
-}
-
-/// The name is compared exactly, the email address without regard to case.
-fn is_one_of(list: &[Identity], name: &str, email: &str) -> bool {
-    list.iter()
-        .any(|i| i.name == name && i.email.eq_ignore_ascii_case(email))
-}
-
-/// The new commits whose committer is neither an owner nor an allowed committer
-/// (`<sha7> committer Name <email>`, in the order of the walk, one entry per fault).
-/// The author is not a fault: `new_commits` lists a foreign author, and the update is not refused for it.
-fn not_by_owner(
-    repo: &gix::Repository,
-    head: gix::ObjectId,
-    target: gix::ObjectId,
-    owners: &[Identity],
-    committers: &[Identity],
-) -> Result<Vec<String>> {
-    let mut bad = vec![];
-    for info in repo.rev_walk([target]).with_hidden([head]).all()? {
-        let id = info?.id;
-        let c = repo.find_commit(id)?;
-        let short = &id.to_string()[..7];
-        let k = c.committer()?;
-        let (kn, ke) = (k.name.to_str_lossy(), k.email.to_str_lossy());
-        if !is_one_of(owners, &kn, &ke) && !is_one_of(committers, &kn, &ke) {
-            bad.push(format!("{short} committer {kn} <{ke}>"));
-        }
-    }
-    Ok(bad)
 }
 
 /// State of the checkout, or `Err` when it cannot be read.
@@ -351,19 +329,6 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
     if !o.update || rec.action == "refused" {
         return rec;
     }
-    // the owners: the flags, else the configured identity of the workspace root (read only), else that of the checkout
-    let owners: Vec<Identity> = if o.owners.is_empty() {
-        let of = |r: &gix::Repository| identity(r).map(|(name, email)| Identity { name, email });
-        // the workspace root when it is a repository, else the checkout itself
-        repo::top_level(root)
-            .and_then(|top| repo::open(&top).ok())
-            .and_then(|r| of(&r))
-            .or_else(|| of(&repo))
-            .into_iter()
-            .collect()
-    } else {
-        o.owners.clone()
-    };
     let default_ref = rec.default_ref.clone().unwrap_or_default();
     let (dirty, branch) = (rec.dirty, rec.branch.clone());
     match rec.state.as_str() {
@@ -396,7 +361,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
         }
         "behind" => {
             let (head, target) = heads.expect("behind has heads");
-            if let Err(e) = update_behind(&repo, head, target, o, &owners, &mut rec) {
+            if let Err(e) = update_behind(root, &repo, head, target, o, &mut rec) {
                 refuse(&mut rec, e.to_string());
             }
         }
@@ -406,35 +371,17 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
 }
 
 fn update_behind(
+    root: &Path,
     repo: &gix::Repository,
     head: gix::ObjectId,
     target: gix::ObjectId,
     o: &RulesOpts,
-    owners: &[Identity],
     rec: &mut RulesRec,
 ) -> Result<()> {
-    (rec.commits, rec.foreign) = new_commits(repo, head, target, identity(repo).as_ref())?;
-    // every new committer is an owner or an allowed committer, in a plan as well as in a run, before anything is written.
-    // A foreign author is listed on `rec.foreign` and does not refuse.
-    if owners.is_empty() {
-        return Err(crate::error::Error::repository(
-            "no owner identity: pass --owner-identity \"Name <email>\" or set user.name and user.email in the Git configuration of the workspace",
-        ));
-    }
-    let mut bad = not_by_owner(repo, head, target, owners, &o.committers)?;
-    if !bad.is_empty() {
-        let more = bad.len().saturating_sub(3);
-        bad.truncate(3);
-        let tail = if more > 0 {
-            format!(" (and {more} more)")
-        } else {
-            String::new()
-        };
-        return Err(crate::error::Error::repository(format!(
-            "not by an owner identity: {}{tail}",
-            bad.join("; ")
-        )));
-    }
+    (rec.commits, rec.foreign) =
+        new_commits(repo, head, target, listed_identity(root, repo).as_ref())?;
+    // Author and committer mismatches stay on `rec.foreign`. They do not refuse.
+    // `--owner-identity` and `--allowed-committer` are accepted and not enforced.
     rec.files = changed_files(repo, head, target)?;
     rec.flagged = rec
         .files

@@ -386,10 +386,10 @@ Options:
           agent-rules checkout [default: <workspace>/.agents]
 
       --owner-identity <NAME <EMAIL>>
-          With --rules: owner identity `Name <email>` that the committer of every new commit must be (repeatable) [default: user.name and user.email of the Git configuration of the workspace]. A different committer refuses the update. The author is listed and does not refuse it
+          With --rules: accepted `Name <email>` (repeatable). Not enforced. An author or committer other than the configured git identity is listed and does not refuse the update. Committer enforcement is deferred
 
       --allowed-committer <NAME <EMAIL>>
-          With --rules: a further identity `Name <email>` allowed as committer, such as the GitHub rebase-merge committer `<login>@users.noreply.github.com` (repeatable)
+          With --rules: accepted `Name <email>` (repeatable). Not enforced. Committer enforcement is deferred
 
   -h, --help
           Print help (see a summary with '-h')
