@@ -6,8 +6,9 @@
 //! Display (always, read-only): one line with the state of the checkout against `origin/<default>`.
 //! Update (`--rules`): by default fetch `origin` and fast-forward HEAD (the branch, or the detached HEAD) to
 //! `origin/<default>`; with `--plan` fetch `origin` as Go's plan does (not with `--offline`), change nothing else,
-//! and report what would happen. The only refusals protect data: local changes in the working tree, local commits that are
-//! not in `origin/<default>`, a non-default branch, or a diverged branch. The superproject is never touched: for
+//! and report what would happen. Refusals protect the checkout: local changes in the working tree, local commits that are
+//! not in `origin/<default>`, a non-default branch, a diverged branch, or a committer who is neither an owner identity
+//! nor an `--allowed-committer`. The superproject is never touched: for
 //! a submodule the new commit shows up there as a modified gitlink that the owner commits. New commits by other
 //! authors than the configured git identity are listed as information, never refused. stw never runs
 //! `install.sh` and never writes outside the checkout.
@@ -40,10 +41,11 @@ pub struct RulesOpts {
     /// Execute (no `--plan`/`--dry-run`): fetch and fast-forward; otherwise `--rules` only reports
     pub apply: bool,
     pub offline: bool,
-    /// `--owner-identity`: the identities that author and committer of every new commit must be. Empty: `user.name` and
+    /// `--owner-identity`: identities allowed as the committer of every new commit, with `--allowed-committer`.
+    /// A foreign author does not refuse the update. Empty: `user.name` and
     /// `user.email` of the Git configuration seen from the workspace root.
     pub owners: Vec<Identity>,
-    /// `--allowed-committer`: further identities allowed as committer (never as author).
+    /// `--allowed-committer`: further identities allowed as committer. The author is not checked.
     pub committers: Vec<Identity>,
 }
 
@@ -194,8 +196,9 @@ fn is_one_of(list: &[Identity], name: &str, email: &str) -> bool {
         .any(|i| i.name == name && i.email.eq_ignore_ascii_case(email))
 }
 
-/// The new commits that are not by an owner: author not an owner, committer neither an owner nor an allowed committer
-/// (`<sha7> author|committer Name <email>`, in the order of the walk, one entry per fault).
+/// The new commits whose committer is neither an owner nor an allowed committer
+/// (`<sha7> committer Name <email>`, in the order of the walk, one entry per fault).
+/// The author is not a fault: `new_commits` lists a foreign author, and the update is not refused for it.
 fn not_by_owner(
     repo: &gix::Repository,
     head: gix::ObjectId,
@@ -208,12 +211,8 @@ fn not_by_owner(
         let id = info?.id;
         let c = repo.find_commit(id)?;
         let short = &id.to_string()[..7];
-        let (a, k) = (c.author()?, c.committer()?);
-        let (an, ae) = (a.name.to_str_lossy(), a.email.to_str_lossy());
+        let k = c.committer()?;
         let (kn, ke) = (k.name.to_str_lossy(), k.email.to_str_lossy());
-        if !is_one_of(owners, &an, &ae) {
-            bad.push(format!("{short} author {an} <{ae}>"));
-        }
         if !is_one_of(owners, &kn, &ke) && !is_one_of(committers, &kn, &ke) {
             bad.push(format!("{short} committer {kn} <{ke}>"));
         }
@@ -415,7 +414,8 @@ fn update_behind(
     rec: &mut RulesRec,
 ) -> Result<()> {
     (rec.commits, rec.foreign) = new_commits(repo, head, target, identity(repo).as_ref())?;
-    // every new commit is by an owner, in a plan as well as in a run, before anything is written
+    // every new committer is an owner or an allowed committer, in a plan as well as in a run, before anything is written.
+    // A foreign author is listed on `rec.foreign` and does not refuse.
     if owners.is_empty() {
         return Err(crate::error::Error::repository(
             "no owner identity: pass --owner-identity \"Name <email>\" or set user.name and user.email in the Git configuration of the workspace",

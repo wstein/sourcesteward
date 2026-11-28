@@ -786,7 +786,7 @@ fn plan_and_dry_run_with_rules_fetch_the_tracking_ref_and_move_nothing_online() 
     assert_eq!(gix::open(&sub).unwrap().head_id().unwrap(), o2);
 }
 
-// ---- --owner-identity / --allowed-committer (port of the Go owner check; Rust used to list foreign authors only)
+// ---- --owner-identity / --allowed-committer (the committer must be an owner; a foreign author is listed)
 
 fn refused_with(r: &R, o: RulesOpts, want: &str) -> stw::sync::rules::RulesRec {
     let rec = agent_rules(r.fx.path.parent().unwrap(), None, &o);
@@ -797,23 +797,33 @@ fn refused_with(r: &R, o: RulesOpts, want: &str) -> stw::sync::rules::RulesRec {
 }
 
 #[test]
-fn a_commit_of_a_foreign_author_refuses_the_update_in_a_run_and_in_a_plan() {
+fn a_foreign_author_is_listed_and_does_not_refuse_the_update() {
     let r = with_foreign(("Eve", "eve@example.org"), ("T", "t@example.com"));
-    let c3 = r.c2.to_string();
-    let want = format!(
-        "not by an owner identity: {} author Eve <eve@example.org>",
-        &c3[..7]
+    let run = agent_rules(r.fx.path.parent().unwrap(), None, &at(&r));
+    assert_eq!(run.action, "updated", "{}", run.reason);
+    assert_eq!(r.fx.tip("main"), r.c2);
+    assert!(
+        run.foreign.iter().any(|s| s == "Eve <eve@example.org>"),
+        "{:?}",
+        run.foreign
     );
-    refused_with(&r, at(&r), &want);
-    refused_with(
-        &r,
-        RulesOpts {
+    assert!(!run.reason.contains("author"), "{}", run.reason);
+    let r = with_foreign(("Eve", "eve@example.org"), ("T", "t@example.com"));
+    let plan = agent_rules(
+        r.fx.path.parent().unwrap(),
+        None,
+        &RulesOpts {
             apply: false,
             ..at(&r)
         },
-        &want,
     );
-    assert!(!r.fx.exists("guards"), "nothing was written");
+    assert_eq!(plan.action, "would-update", "{}", plan.reason);
+    assert_ne!(r.fx.tip("main"), r.c2, "a plan writes nothing");
+    let text = render_human(&plan);
+    assert!(
+        text.contains("info: new commits by Eve <eve@example.org>"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -832,18 +842,24 @@ fn a_foreign_committer_refuses_unless_it_is_an_allowed_committer() {
 }
 
 #[test]
-fn an_allowed_committer_is_never_an_allowed_author() {
+fn an_allowed_committer_updates_even_when_the_author_differs() {
     let r = with_foreign(
-        ("Web Flow", "noreply@github.com"),
+        ("Eve", "eve@example.org"),
         ("Web Flow", "noreply@github.com"),
     );
-    refused_with(
-        &r,
-        RulesOpts {
+    let ok = agent_rules(
+        r.fx.path.parent().unwrap(),
+        None,
+        &RulesOpts {
             committers: vec![who("Web Flow", "noreply@github.com")],
             ..at(&r)
         },
-        "author Web Flow <noreply@github.com>",
+    );
+    assert_eq!(ok.action, "updated", "{}", ok.reason);
+    assert!(
+        ok.foreign.iter().any(|s| s == "Eve <eve@example.org>"),
+        "{:?}",
+        ok.foreign
     );
 }
 
@@ -860,7 +876,7 @@ fn owner_identity_replaces_the_configured_identity() {
         "not by an owner identity",
     );
     assert!(
-        rec.reason.contains("author T <t@example.com>"),
+        rec.reason.contains("committer T <t@example.com>"),
         "{}",
         rec.reason
     );
@@ -885,14 +901,30 @@ fn the_email_is_compared_without_case_and_the_name_exactly() {
             owners: vec![who("t", "t@example.com")],
             ..at(&r)
         },
-        "author T <t@example.com>",
+        "committer T <t@example.com>",
     );
 }
 
 #[test]
 fn at_most_three_faults_are_named() {
-    let r = setup();
-    // four commits of three owners... here: two commits by T, each author and committer refused = 4 faults
+    let mut r = setup();
+    // two owner commits plus two foreign committers: four committer faults, three named
+    let c3 = r.fx.commit_by(
+        Some(r.c2),
+        &[("a.txt", Some("a\n"))],
+        "a",
+        ("T", "t@example.com"),
+        ("Other", "o@example.com"),
+    );
+    let c4 = r.fx.commit_by(
+        Some(c3),
+        &[("b.txt", Some("b\n"))],
+        "b",
+        ("T", "t@example.com"),
+        ("Else", "e@example.com"),
+    );
+    r.fx.remote("main", c4);
+    r.c2 = c4;
     let rec = refused_with(
         &r,
         RulesOpts {
@@ -902,11 +934,12 @@ fn at_most_three_faults_are_named() {
         "(and 1 more)",
     );
     assert_eq!(
-        rec.reason.matches(" author ").count() + rec.reason.matches(" committer ").count(),
+        rec.reason.matches(" committer ").count(),
         3,
         "{}",
         rec.reason
     );
+    assert!(!rec.reason.contains(" author "), "{}", rec.reason);
 }
 
 #[test]
