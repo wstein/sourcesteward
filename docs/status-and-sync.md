@@ -230,7 +230,7 @@ refuses (changed files, untracked files in the way, unmerged paths); the commit 
 (`not by an owner identity: <sha7> committer Name <email>`, three named, then `(and N more)`), in a plan as well as in a
 run, before anything is written. The author is not part of that check. A different author is listed and does not refuse the update. Deviation from Go: Go also refuses a foreign author. `--owner-identity "Name <email>"` (repeatable) names the owners; the default is
 `user.name` and `user.email` of the Git configuration seen from the workspace root. `--allowed-committer "Name <email>"`
-(repeatable) adds committers only, such as the GitHub rebase-merge committer `<login>@users.noreply.github.com`. The name is
+(repeatable) adds committers only, such as the GitHub rebase-merge committer `<login>@users.noreply.github.com`. Dropping the author check does not admit such a committer. The rules commits fetched on 2026-11-28 are all committed by `Werner Stein <wstein@users.noreply.github.com>`, so `stw sync --rules` still refuses them. The preview that authorizes that committer, and writes nothing but the remote-tracking refs, is `stw sync --rules --plan --allowed-committer "Werner Stein <wstein@users.noreply.github.com>"`. Without the option the plan refuses; with it, and no other foreign committer, the plan reports that it would fast-forward. The name is
 compared exactly, the email without regard to case. Both flags are a usage error without `--rules` and without the form
 `Name <email>`. Deviations from Go: when the workspace root has no identity the configuration of the rules checkout is used
 before the update is refused for lack of any owner identity (`no owner identity`); the list of at most three faults is
