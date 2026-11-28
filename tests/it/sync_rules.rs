@@ -842,6 +842,41 @@ fn a_foreign_committer_refuses_unless_it_is_an_allowed_committer() {
 }
 
 #[test]
+fn the_github_noreply_rules_committer_needs_allowed_committer_on_the_plan() {
+    let committer = ("Werner Stein", "wstein@users.noreply.github.com");
+    let r = with_foreign(("Werner Stein", "openai@wstein.de"), committer);
+    let plain = agent_rules(
+        r.fx.path.parent().unwrap(),
+        None,
+        &RulesOpts {
+            apply: false,
+            ..at(&r)
+        },
+    );
+    assert_eq!(plain.action, "refused", "{}", plain.reason);
+    assert!(
+        plain
+            .reason
+            .contains("committer Werner Stein <wstein@users.noreply.github.com>"),
+        "{}",
+        plain.reason
+    );
+    assert_ne!(r.fx.tip("main"), r.c2, "a refused plan writes nothing");
+    let r = with_foreign(("Werner Stein", "openai@wstein.de"), committer);
+    let plan = agent_rules(
+        r.fx.path.parent().unwrap(),
+        None,
+        &RulesOpts {
+            apply: false,
+            committers: vec![who(committer.0, committer.1)],
+            ..at(&r)
+        },
+    );
+    assert_eq!(plan.action, "would-update", "{}", plan.reason);
+    assert_ne!(r.fx.tip("main"), r.c2, "a plan writes nothing");
+}
+
+#[test]
 fn an_allowed_committer_updates_even_when_the_author_differs() {
     let r = with_foreign(
         ("Eve", "eve@example.org"),
