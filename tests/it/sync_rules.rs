@@ -786,15 +786,7 @@ fn plan_and_dry_run_with_rules_fetch_the_tracking_ref_and_move_nothing_online() 
     assert_eq!(gix::open(&sub).unwrap().head_id().unwrap(), o2);
 }
 
-// ---- --owner-identity / --allowed-committer (the committer must be an owner; a foreign author is listed)
-
-fn refused_with(r: &R, o: RulesOpts, want: &str) -> stw::sync::rules::RulesRec {
-    let rec = agent_rules(r.fx.path.parent().unwrap(), None, &o);
-    assert_eq!(rec.action, "refused", "{}", rec.reason);
-    assert!(rec.reason.contains(want), "{}", rec.reason);
-    assert_ne!(r.fx.tip("main"), r.c2, "the branch must not move");
-    rec
-}
+// ---- identity mismatches are diagnostics; --owner-identity and --allowed-committer do not refuse
 
 #[test]
 fn a_foreign_author_is_listed_and_does_not_refuse_the_update() {
@@ -827,53 +819,45 @@ fn a_foreign_author_is_listed_and_does_not_refuse_the_update() {
 }
 
 #[test]
-fn a_foreign_committer_refuses_unless_it_is_an_allowed_committer() {
+fn a_foreign_committer_is_listed_and_does_not_refuse_the_update() {
     let r = with_foreign(("T", "t@example.com"), ("Web Flow", "noreply@github.com"));
-    refused_with(&r, at(&r), "committer Web Flow <noreply@github.com>");
-    let ok = agent_rules(
-        r.fx.path.parent().unwrap(),
-        None,
-        &RulesOpts {
-            committers: vec![who("Web Flow", "noreply@github.com")],
-            ..at(&r)
-        },
+    let run = agent_rules(r.fx.path.parent().unwrap(), None, &at(&r));
+    assert_eq!(run.action, "updated", "{}", run.reason);
+    assert_eq!(r.fx.tip("main"), r.c2);
+    assert!(
+        run.foreign
+            .iter()
+            .any(|s| s == "Web Flow <noreply@github.com>"),
+        "{:?}",
+        run.foreign
     );
-    assert_eq!(ok.action, "updated", "{}", ok.reason);
 }
 
 #[test]
-fn the_github_noreply_rules_committer_needs_allowed_committer_on_the_plan() {
+fn a_github_noreply_committer_fast_forwards_without_an_allowlist() {
     let committer = ("Werner Stein", "wstein@users.noreply.github.com");
-    let r = with_foreign(("Werner Stein", "openai@wstein.de"), committer);
-    let plain = agent_rules(
-        r.fx.path.parent().unwrap(),
-        None,
-        &RulesOpts {
-            apply: false,
-            ..at(&r)
-        },
-    );
-    assert_eq!(plain.action, "refused", "{}", plain.reason);
-    assert!(
-        plain
-            .reason
-            .contains("committer Werner Stein <wstein@users.noreply.github.com>"),
-        "{}",
-        plain.reason
-    );
-    assert_ne!(r.fx.tip("main"), r.c2, "a refused plan writes nothing");
     let r = with_foreign(("Werner Stein", "openai@wstein.de"), committer);
     let plan = agent_rules(
         r.fx.path.parent().unwrap(),
         None,
         &RulesOpts {
             apply: false,
-            committers: vec![who(committer.0, committer.1)],
             ..at(&r)
         },
     );
     assert_eq!(plan.action, "would-update", "{}", plan.reason);
     assert_ne!(r.fx.tip("main"), r.c2, "a plan writes nothing");
+    assert!(
+        plan.foreign
+            .iter()
+            .any(|s| s == "Werner Stein <wstein@users.noreply.github.com>"),
+        "{:?}",
+        plan.foreign
+    );
+    let r = with_foreign(("Werner Stein", "openai@wstein.de"), committer);
+    let run = agent_rules(r.fx.path.parent().unwrap(), None, &at(&r));
+    assert_eq!(run.action, "updated", "{}", run.reason);
+    assert_eq!(r.fx.tip("main"), r.c2);
 }
 
 #[test]
@@ -899,87 +883,23 @@ fn an_allowed_committer_updates_even_when_the_author_differs() {
 }
 
 #[test]
-fn owner_identity_replaces_the_configured_identity() {
-    // the commits of `setup` are by T: with Eve as the only owner they are all refused
+fn owner_identity_and_allowed_committer_do_not_refuse() {
     let r = setup();
-    let rec = refused_with(
-        &r,
-        RulesOpts {
-            owners: vec![who("Eve", "eve@example.org")],
-            ..at(&r)
-        },
-        "not by an owner identity",
-    );
-    assert!(
-        rec.reason.contains("committer T <t@example.com>"),
-        "{}",
-        rec.reason
-    );
-}
-
-#[test]
-fn the_email_is_compared_without_case_and_the_name_exactly() {
-    let r = setup();
-    let ok = agent_rules(
+    let rec = agent_rules(
         r.fx.path.parent().unwrap(),
         None,
         &RulesOpts {
-            owners: vec![who("T", "T@EXAMPLE.COM")],
-            ..at(&r)
-        },
-    );
-    assert_eq!(ok.action, "updated", "{}", ok.reason);
-    let r = setup();
-    refused_with(
-        &r,
-        RulesOpts {
-            owners: vec![who("t", "t@example.com")],
-            ..at(&r)
-        },
-        "committer T <t@example.com>",
-    );
-}
-
-#[test]
-fn at_most_three_faults_are_named() {
-    let mut r = setup();
-    // two owner commits plus two foreign committers: four committer faults, three named
-    let c3 = r.fx.commit_by(
-        Some(r.c2),
-        &[("a.txt", Some("a\n"))],
-        "a",
-        ("T", "t@example.com"),
-        ("Other", "o@example.com"),
-    );
-    let c4 = r.fx.commit_by(
-        Some(c3),
-        &[("b.txt", Some("b\n"))],
-        "b",
-        ("T", "t@example.com"),
-        ("Else", "e@example.com"),
-    );
-    r.fx.remote("main", c4);
-    r.c2 = c4;
-    let rec = refused_with(
-        &r,
-        RulesOpts {
             owners: vec![who("Eve", "eve@example.org")],
+            committers: vec![who("Web Flow", "noreply@github.com")],
             ..at(&r)
         },
-        "(and 1 more)",
     );
-    assert_eq!(
-        rec.reason.matches(" committer ").count(),
-        3,
-        "{}",
-        rec.reason
-    );
-    assert!(!rec.reason.contains(" author "), "{}", rec.reason);
+    assert_eq!(rec.action, "updated", "{}", rec.reason);
+    assert_eq!(r.fx.tip("main"), r.c2);
 }
 
 #[test]
-fn without_any_owner_identity_nothing_is_admitted() {
-    // through the binary with an empty home: no global identity of this machine can supply an owner
+fn without_any_owner_identity_the_update_still_proceeds() {
     let r = setup();
     r.fx.strip_identity();
     let root = r.fx.path.parent().unwrap().to_path_buf();
@@ -998,9 +918,10 @@ fn without_any_owner_identity_nothing_is_admitted() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
-    assert_eq!(o.status.code(), Some(1), "{text}");
-    assert!(text.contains("no owner identity"), "{text}");
-    assert!(!root.join(".agents/rules").exists(), "nothing was written");
+    assert_eq!(o.status.code(), Some(0), "{text}");
+    assert!(!text.contains("no owner identity"), "{text}");
+    assert!(!text.contains("refused"), "{text}");
+    assert!(root.join(".agents/rules/global.md").is_file(), "{text}");
 }
 
 fn plan_opts(fx: &Fx, offline: bool) -> RulesOpts {
