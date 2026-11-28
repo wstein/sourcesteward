@@ -1673,12 +1673,12 @@ struct SyncArgs {
     /// agent-rules checkout [default: <workspace>/.agents]
     #[arg(long, value_name = "PATH")]
     rules_path: Option<PathBuf>,
-    /// With --rules: owner identity `Name <email>` that the author and the committer of every new commit must be
-    /// (repeatable) [default: user.name and user.email of the Git configuration of the workspace]. A commit by anyone
-    /// else refuses the update
+    /// With --rules: owner identity `Name <email>` that the committer of every new commit must be
+    /// (repeatable) [default: user.name and user.email of the Git configuration of the workspace]. A different
+    /// committer refuses the update. The author is listed and does not refuse it
     #[arg(long = "owner-identity", value_name = "NAME <EMAIL>")]
     owner_identity: Vec<String>,
-    /// With --rules: a further identity `Name <email>` allowed as committer (not as author), such as the GitHub
+    /// With --rules: a further identity `Name <email>` allowed as committer, such as the GitHub
     /// rebase-merge committer `<login>@users.noreply.github.com` (repeatable)
     #[arg(long = "allowed-committer", value_name = "NAME <EMAIL>")]
     allowed_committer: Vec<String>,

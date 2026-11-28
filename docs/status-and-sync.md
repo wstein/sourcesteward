@@ -226,10 +226,9 @@ could be lost or the update cannot be done: changed files in the working tree; d
 `origin/<default>` and new ones upstream); another branch than the default one checked out; the fetch failed; no checkout
 at the path; the path is not a git repository; the checkout has no remote `origin`, no commits, or `origin` has no default
 branch (no `origin/HEAD`, `origin/main` or `origin/master`, or `origin/HEAD` points to a missing ref); the checkout cannot be read; the fast-forward itself
-refuses (changed files, untracked files in the way, unmerged paths); the commit walk or diff fails. Every new commit must be by an owner (port of the Go check):
-the author is an owner identity, the committer an owner identity or an `--allowed-committer`; otherwise the update is refused
-(`not by an owner identity: <sha7> author|committer Name <email>`, three named, then `(and N more)`), in a plan as well as in a
-run, before anything is written. `--owner-identity "Name <email>"` (repeatable) names the owners; the default is
+refuses (changed files, untracked files in the way, unmerged paths); the commit walk or diff fails. Every new commit's committer must be an owner identity or an `--allowed-committer`; otherwise the update is refused
+(`not by an owner identity: <sha7> committer Name <email>`, three named, then `(and N more)`), in a plan as well as in a
+run, before anything is written. The author is not part of that check. A different author is listed and does not refuse the update. Deviation from Go: Go also refuses a foreign author. `--owner-identity "Name <email>"` (repeatable) names the owners; the default is
 `user.name` and `user.email` of the Git configuration seen from the workspace root. `--allowed-committer "Name <email>"`
 (repeatable) adds committers only, such as the GitHub rebase-merge committer `<login>@users.noreply.github.com`. The name is
 compared exactly, the email without regard to case. Both flags are a usage error without `--rules` and without the form
