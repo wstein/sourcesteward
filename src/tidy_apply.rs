@@ -452,7 +452,7 @@ pub const WORKTREES_DIR: &str = ".worktrees";
 /// Make sure `<common dir>/info/exclude` (what `git rev-parse --git-path info/exclude` names) has the line
 /// `.worktrees/`. Idempotent: `.worktrees/`, `/.worktrees/`, `.worktrees` and `/.worktrees` count as present.
 /// The `.gitignore` is never touched. A repository without a work tree has nothing to exclude (None).
-fn ensure_worktrees_excluded(repo: &gix::Repository) -> Option<ItemResult> {
+pub(crate) fn ensure_worktrees_excluded(repo: &gix::Repository) -> Option<ItemResult> {
     repo.workdir()?;
     let file = repo.common_dir().join("info/exclude");
     let item = |action: &'static str, reason: String| ItemResult {
