@@ -20,6 +20,7 @@ Commands:
   absorb       Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
+  change       Reads the open changes: a change is the unit of work instead of a branch
   workspace    Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
@@ -1454,6 +1455,148 @@ Exit codes:
   0  done, already installed, nothing to remove, or status
   1  refused, or the plan without --yes, or a write failed
   2  usage error
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change`
+
+```text
+Reads the open changes (no subcommand): a change is the unit of work instead of a branch.
+`start` writes.
+
+Usage: stw change [OPTIONS] [COMMAND]
+
+Commands:
+  start  Changes the repository: a new change and its detached workspace in .worktrees/
+  list   Reads the open changes (the same as `stw change`)
+  show   Reads one change with its history
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --all
+          Also list closed changes
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
+Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
+No command closes a change yet (publish, land, abandon and reopen are not built): every `start` keeps
+its workspace and its refs.
+
+Exit codes:
+  0  done, also when there was nothing to do; a --dry-run that would go through
+  1  refused or failed; the output names a code and the next command
+  2  wrong call or no repository; nothing was done
+
+--json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change start`
+
+```text
+Changes the repository: a new change and its detached workspace in .worktrees/
+
+Usage: stw change start [OPTIONS]
+
+Options:
+      --name <TEXT>
+          What the change is for
+
+      --base <REV>
+          Where the change starts [default: HEAD]
+
+      --dry-run
+          Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change list`
+
+```text
+Reads the open changes (the same as `stw change`)
+
+Usage: stw change list [OPTIONS]
+
+Options:
+      --all
+          Also list closed changes
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change show`
+
+```text
+Reads one change with its history
+
+Usage: stw change show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
