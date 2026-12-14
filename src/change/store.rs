@@ -28,7 +28,6 @@ const MARKER: &str = "stw-change-marker";
 pub struct Ctx {
     pub repo: gix::Repository,
     pub common: PathBuf,
-    #[allow(dead_code)] // read by `save`
     pub top: PathBuf,
     pub main: PathBuf,
 }
@@ -388,7 +387,6 @@ pub struct Change {
     pub id: String,
     pub meta: Value,
     /// `None` for a record that was not written yet.
-    #[allow(dead_code)] // read by `save`
     pub meta_oid: Option<ObjectId>,
     pub head: ObjectId,
     pub closed: bool,

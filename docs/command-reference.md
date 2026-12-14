@@ -1463,12 +1463,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 
 ```text
 Reads the open changes (no subcommand): a change is the unit of work instead of a branch.
-`start` writes.
+`start` and `save` write.
 
 Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start  Changes the repository: a new change and its detached workspace in .worktrees/
+  save   Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
   list   Reads the open changes (the same as `stw change`)
   show   Reads one change with its history
   help   Print this message or the help of the given subcommand(s)
@@ -1523,6 +1524,42 @@ Options:
 
       --dry-run
           Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change save`
+
+```text
+Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
+
+Usage: stw change save [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Change id or a unique prefix of at least 4 characters [default: that of the current workspace]
+
+Options:
+      --expect-head <SHA>
+          Refuse unless the recorded head is this full commit id
+
+      --dry-run
+          Show what would be recorded and write nothing
 
       --json
           Print one JSON object instead of text

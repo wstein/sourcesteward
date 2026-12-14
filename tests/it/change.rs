@@ -1,4 +1,4 @@
-//! `stw change` (stage 1): start, the overview, list and show, in throwaway repositories.
+//! `stw change` (stage 1): start, save, the overview, list and show, in throwaway repositories.
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,6 +114,15 @@ fn record(fx: &Fx, id: &str) -> Value {
     serde_json::from_str(&blob).unwrap()
 }
 
+fn facts<'a>(record: &'a Value, kind: &str) -> Vec<&'a Value> {
+    record["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == kind)
+        .collect()
+}
+
 #[test]
 fn start_creates_a_detached_workspace_and_no_branch() {
     let fx = fixture();
@@ -221,6 +230,86 @@ fn git_config(fx: &Fx, text: &str) {
 }
 
 #[test]
+fn save_records_commits_amends_and_rebases() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["outcome"], "done");
+    assert_eq!(doc["kind"], "commit");
+    assert_eq!(doc["previous_head"], base.as_str());
+    assert_eq!(doc["change"]["head"], one.as_str());
+    assert_eq!(doc["change"]["first_commit"], one.as_str());
+    assert_eq!(doc["writes"], serde_json::json!(["local-ref", "file"]));
+    assert_eq!(reference(&fx, &id, "head"), one);
+    assert_eq!(doc["change"]["predecessors"], serde_json::json!([]));
+
+    let again = json(&fx.path, &["save", &id], 0);
+    assert_eq!(again["outcome"], "unchanged");
+    assert_eq!(again["writes"], serde_json::json!([]));
+
+    git(&ws, &["commit", "-q", "--amend", "-m", "one, reworded"]);
+    let amended = git(&ws, &["rev-parse", "HEAD"]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(doc["change"]["predecessors"], serde_json::json!([one]));
+    assert_eq!(reference(&fx, &id, "pred/1"), one);
+    assert_eq!(reference(&fx, &id, "head"), amended);
+
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", &onto]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rebase", "{doc}");
+    assert_eq!(doc["change"]["base"], onto.as_str());
+    assert_eq!(
+        doc["change"]["predecessors"],
+        serde_json::json!([one, amended])
+    );
+    let edges = record(&fx, &id);
+    let edges = facts(&edges, "edge");
+    assert_eq!(edges.len(), 3);
+    assert!(edges
+        .iter()
+        .all(|e| e["origin"] == "work" && e["supersedes"] == true && e["detected"] == false));
+}
+
+#[test]
+fn save_keeps_a_commit_that_head_left_and_marks_a_foreign_head() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    let lost = commit(&ws, "lost", "l\n", "lost");
+    git(&ws, &["checkout", "-q", "--detach", &base]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["change"]["predecessors"], serde_json::json!([lost]));
+    assert_eq!(reference(&fx, &id, "pred/0"), lost);
+
+    let other = commit(&fx.path, "other", "o\n", "not made here");
+    git(&ws, &["checkout", "-q", "--detach", &other]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "move", "{doc}");
+    let rec = record(&fx, &id);
+    assert_eq!(facts(&rec, "edge").last().unwrap()["origin"], "foreign");
+}
+
+#[test]
+fn save_without_an_id_works_inside_the_workspace_only() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    let doc = json(&fx.path, &["save"], 2);
+    assert_eq!(doc["error"]["code"], "usage");
+    let doc = json(&ws, &["save"], 0);
+    assert_eq!(doc["change"]["id"], id.as_str());
+    assert_eq!(reference(&fx, &id, "head"), one);
+    // -C is `as if stw had been started there`
+    let doc = json(&fx.path, &["save", "-C", ws.to_str().unwrap()], 0);
+    assert_eq!(doc["outcome"], "unchanged");
+}
+
+#[test]
 fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
@@ -254,6 +343,87 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
         message.contains(&id) && message.contains(&twin),
         "{message}"
     );
+}
+
+#[test]
+fn a_refused_save_writes_nothing() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+
+    let refused = |args: &[&str], code: &str| {
+        let before = state(&fx);
+        let doc = json(&fx.path, args, 1);
+        assert_eq!(doc["outcome"], "refused", "{doc}");
+        assert_eq!(doc["error"]["code"], code, "{doc}");
+        assert_eq!(state(&fx), before, "{code}");
+    };
+    refused(&["save", &id, "--expect-head", &one], "moved-since");
+
+    git(&ws, &["switch", "-qc", "topic"]);
+    refused(&["save", &id], "workspace-on-branch");
+    git(&ws, &["switch", "-q", "--detach"]);
+
+    let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    fs::write(admin.join("MERGE_HEAD"), format!("{base}\n")).unwrap();
+    refused(&["save", &id], "operation-in-progress");
+    fs::remove_file(admin.join("MERGE_HEAD")).unwrap();
+
+    // the head ref moved without stw
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), &one],
+    );
+    refused(&["save", &id], "moved-since");
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), &base],
+    );
+
+    let marker = admin.join("stw-change-marker");
+    let kept = fs::read(&marker).unwrap();
+    fs::write(&marker, "stw-change\nZZZZZZZZZZZZ\nelsewhere\n").unwrap();
+    refused(&["save", &id], "workspace-foreign");
+    fs::remove_file(&marker).unwrap();
+    refused(&["save", &id], "workspace-missing");
+    fs::write(&marker, kept).unwrap();
+
+    fs::rename(&ws, ws.with_extension("away")).unwrap();
+    refused(&["save", &id], "workspace-missing");
+}
+
+#[test]
+fn a_change_that_another_command_holds_is_busy() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(fx.path.join(format!(".git/stw/changes/{id}.flock")))
+        .unwrap();
+    lock.lock().unwrap();
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &id], 1);
+    assert_eq!(doc["error"]["code"], "change-busy", "{doc}");
+    assert_eq!(state(&fx), before);
+    lock.unlock().unwrap();
+    assert_eq!(json(&fx.path, &["save", &id], 0)["outcome"], "done");
+}
+
+#[test]
+fn a_save_dry_run_writes_nothing() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &id, "--dry-run"], 0);
+    assert_eq!(doc["outcome"], "planned");
+    assert_eq!(doc["kind"], "commit");
+    assert_eq!(doc["new_head"], one.as_str());
+    assert_eq!(state(&fx), before);
 }
 
 #[test]
@@ -346,6 +516,8 @@ fn records_of_the_spike_are_read() {
     assert_eq!(doc["changes"][1]["status"], "abandoned", "{doc}");
     let doc = json(&fx.path, &["show", "p2wq"], 0);
     assert_eq!(doc["change"]["name"], "from the spike");
+    let doc = json(&fx.path, &["save", closed], 1);
+    assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
 }
 
 #[test]
@@ -393,6 +565,7 @@ fn help_says_what_reads_and_what_changes() {
     assert!(help(&["--help"]).starts_with("Reads "));
     assert!(help(&["--help"]).contains("No command closes a change yet"));
     assert!(help(&["start", "--help"]).starts_with("Changes "));
+    assert!(help(&["save", "--help"]).starts_with("Changes "));
     assert!(help(&["list", "--help"]).starts_with("Reads "));
     assert!(help(&["show", "--help"]).starts_with("Reads "));
 }

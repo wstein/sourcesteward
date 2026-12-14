@@ -1,6 +1,7 @@
 //! `stw change`: a change instead of a branch as the unit of work (D-20261213-01). Stage 1 of the port of
-//! `spikes/stw/change`: `start`, the overview, `list` and `show`. Names and output follow the
+//! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`. Names and output follow the
 //! accepted command line design (D-20261214-09). No command closes a change yet.
+mod edges;
 mod id;
 mod store;
 
@@ -71,6 +72,17 @@ enum ChangeCommand {
         #[arg(long, value_name = "REV")]
         base: Option<String>,
         /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
+    Save {
+        /// Change id or a unique prefix of at least 4 characters [default: that of the current workspace]
+        id: Option<String>,
+        /// Refuse unless the recorded head is this full commit id
+        #[arg(long, value_name = "SHA")]
+        expect_head: Option<String>,
+        /// Show what would be recorded and write nothing
         #[arg(long)]
         dry_run: bool,
     },
@@ -190,6 +202,7 @@ pub(crate) fn run(
     let command = match &args.command {
         None => "change",
         Some(ChangeCommand::Start { .. }) => "change start",
+        Some(ChangeCommand::Save { .. }) => "change save",
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Show { .. }) => "change show",
     };
@@ -264,6 +277,11 @@ fn execute(
             base,
             dry_run,
         }) => start(&ctx, name.as_deref(), base.as_deref(), dry_run),
+        Some(ChangeCommand::Save {
+            id,
+            expect_head,
+            dry_run,
+        }) => save(&ctx, id.as_deref(), expect_head.as_deref(), dry_run),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
     }
 }
@@ -668,4 +686,157 @@ fn record_start(
         return Err(e);
     }
     Ok(change)
+}
+
+/// The id in the marker of the current worktree.
+fn current_id(ctx: &Ctx) -> Result<String> {
+    let lines = ctx
+        .admin_dir(&ctx.top)
+        .map(|admin| Ctx::marker(&admin))
+        .unwrap_or_default();
+    match lines.as_slice() {
+        [kind, cid, ..] if kind == "stw-change" && id::is_canonical(cid) => Ok(cid.clone()),
+        _ => Err(Refusal::usage(
+            "usage",
+            "give a change id or run inside the workspace of a change",
+            "stw change",
+        )),
+    }
+}
+
+fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> Result<Report> {
+    let cid = match typed {
+        Some(typed) => ctx.resolve(typed)?,
+        None => current_id(ctx)?,
+    };
+    let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
+    let change = ctx.load(&cid)?;
+    let look = format!("stw change show {cid}");
+    if change.closed {
+        return Err(Refusal::new(
+            "change-closed",
+            format!("change {cid} is {}", change.status()),
+            look,
+        ));
+    }
+    let (path, admin) = match ctx.workspace_state(&change) {
+        Workspace::Ok { path, admin } => (path, admin),
+        state => {
+            let code = match state {
+                Workspace::Foreign => "workspace-foreign",
+                _ => "workspace-missing",
+            };
+            return Err(Refusal::new(
+                code,
+                format!("workspace of {cid}: {}", state.label()),
+                look,
+            ));
+        }
+    };
+    for marker in [
+        "rebase-merge",
+        "rebase-apply",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_LOG",
+        "sequencer",
+    ] {
+        if admin.join(marker).exists() {
+            return Err(Refusal::new(
+                "operation-in-progress",
+                format!(
+                    "{marker} is present in {}; finish or abort it",
+                    path.display()
+                ),
+                look,
+            ));
+        }
+    }
+    let (head, branch) = ctx.head_of(&admin)?;
+    if let Some(branch) = branch {
+        return Err(Refusal::new(
+            "workspace-on-branch",
+            format!(
+                "{} is on {branch}; workspaces stay detached",
+                path.display()
+            ),
+            look,
+        ));
+    }
+    let head = head.ok_or_else(|| Refusal::failed("the workspace has no HEAD commit"))?;
+    if let Some(expect) = expect {
+        if ObjectId::from_hex(expect.as_bytes()).ok() != Some(change.head) {
+            return Err(Refusal::new(
+                "moved-since",
+                format!("the head of {cid} is {}, not {expect}", change.head),
+                look,
+            ));
+        }
+    } else if change.moved_outside() {
+        return Err(Refusal::new(
+            "moved-since",
+            format!(
+                "the head ref of {cid} moved outside stw; check it, then save with --expect-head {}",
+                change.head
+            ),
+            look,
+        ));
+    }
+
+    let update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+    let mut report = Report::new(match (update.changed, dry_run) {
+        (false, _) => "unchanged",
+        (true, true) => "planned",
+        (true, false) => "done",
+    });
+    report.field("previous_head", json!(change.head.to_string()));
+    report.field("new_head", json!(head.to_string()));
+    report.field("kind", json!(update.kind));
+    let mut after = change.clone();
+    if update.changed && !dry_run {
+        let meta = ctx.write_record(&update.change.meta)?;
+        let mut refs = vec![
+            (format!("{LIVE}{cid}/head"), Some(change.head), head),
+            (format!("{LIVE}{cid}/meta"), change.meta_oid, meta),
+        ];
+        for (number, commit) in &update.preds {
+            refs.push((format!("{LIVE}{cid}/pred/{number}"), None, *commit));
+        }
+        ctx.update_refs(&refs)?;
+        after = update.change.clone();
+        after
+            .local
+            .insert("saved_head".into(), json!(head.to_string()));
+        ctx.save_local(&cid, &after.local)?;
+        report.writes = vec!["local-ref", "file"];
+    }
+    let kind = update.kind.unwrap_or("no new head");
+    let kept = update.preds.len();
+    report.text = match report.outcome {
+        "unchanged" => format!("{cid} is up to date at {}\n", short(&head.to_string())),
+        outcome => format!(
+            "{} {cid}: {} -> {} ({kind})\n{}{}",
+            if outcome == "planned" {
+                "would save"
+            } else {
+                "saved"
+            },
+            short(&change.head.to_string()),
+            short(&head.to_string()),
+            if kept > 0 {
+                format!("kept {kept} earlier head(s) as predecessors\n")
+            } else {
+                String::new()
+            },
+            if outcome == "planned" {
+                "nothing was written\n"
+            } else {
+                "undo: none (earlier heads are kept as predecessors)\n"
+            },
+        ),
+    };
+    report.next(look, "the change and its history");
+    report.field("change", describe(ctx, &after)?);
+    Ok(report)
 }
