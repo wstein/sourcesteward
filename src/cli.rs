@@ -86,6 +86,9 @@ enum Command {
         #[command(subcommand)]
         command: OplogCommand,
     },
+    /// Reads the open changes: a change is the unit of work instead of a branch
+    #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start` writes.", after_help = crate::change::HELP)]
+    Change(crate::change::ChangeArgs),
     /// Save and resume a local task checkpoint
     Workspace {
         #[command(subcommand)]
@@ -2326,6 +2329,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Status(_) => "status",
         Command::Add(_) => "add",
         Command::Workspace { .. } => "workspace",
+        Command::Change(_) => "change",
         Command::Sync(SyncArgs {
             sub: Some(SyncCommand::Restore(_)),
             ..
@@ -2447,6 +2451,9 @@ fn run(command: Command) -> Result<u8> {
         }
         Command::Add(a) => run_add(a),
         Command::Workspace { command } => crate::workspace::run(command),
+        Command::Change(args) => Ok(crate::change::run(args, |root, name| {
+            Ok(selected_repo(root, Some(name))?.path)
+        })),
         Command::Inspect { source } => {
             let report = match source {
                 InspectSource::Github { repo, pr } => crate::inspect::published(&repo, pr),

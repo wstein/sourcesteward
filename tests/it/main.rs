@@ -19,6 +19,7 @@ mod add;
 mod auth;
 mod carryover;
 mod carryover_cli;
+mod change;
 mod cli;
 mod conflict_report;
 mod credentials;

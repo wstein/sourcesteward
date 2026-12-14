@@ -1,0 +1,671 @@
+//! `stw change`: a change instead of a branch as the unit of work (D-20261213-01). Stage 1 of the port of
+//! `spikes/stw/change`: `start`, the overview, `list` and `show`. Names and output follow the
+//! accepted command line design (D-20261214-09). No command closes a change yet.
+mod id;
+mod store;
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+use gix::ObjectId;
+use serde_json::{json, Map, Value};
+
+use crate::error::exit;
+use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
+use crate::output::{p2s, print_json, short};
+use store::{Change, Ctx, Workspace, CLOSED, LIVE};
+
+const NAME_LIMIT: usize = 120;
+
+pub(crate) const HELP: &str = "\
+A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
+Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
+No command closes a change yet (publish, land, abandon and reopen are not built): every `start` keeps
+its workspace and its refs.
+
+Exit codes:
+  0  done, also when there was nothing to do; a --dry-run that would go through
+  1  refused or failed; the output names a code and the next command
+  2  wrong call or no repository; nothing was done
+
+--json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
+
+#[derive(Args)]
+pub(crate) struct ChangeArgs {
+    #[command(subcommand)]
+    command: Option<ChangeCommand>,
+    /// Also list closed changes
+    #[arg(long)]
+    all: bool,
+    #[command(flatten)]
+    place: Place,
+}
+
+/// Which repository, and the output form.
+#[derive(Args)]
+struct Place {
+    /// Print one JSON object instead of text
+    #[arg(long, global = true)]
+    json: bool,
+    /// Run as if stw had been started in PATH
+    #[arg(short = 'C', value_name = "PATH", global = true)]
+    directory: Option<PathBuf>,
+    /// Repository of the workspace (name as printed by stw) [default: that of the current directory]
+    #[arg(long, value_name = "NAME", global = true)]
+    repo: Option<String>,
+    /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+    #[arg(long, value_name = "PATH", global = true)]
+    root: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum ChangeCommand {
+    /// Changes the repository: a new change and its detached workspace in .worktrees/
+    Start {
+        /// What the change is for
+        #[arg(long, value_name = "TEXT")]
+        name: Option<String>,
+        /// Where the change starts [default: HEAD]
+        #[arg(long, value_name = "REV")]
+        base: Option<String>,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Reads the open changes (the same as `stw change`)
+    List {
+        /// Also list closed changes
+        #[arg(long)]
+        all: bool,
+    },
+    /// Reads one change with its history
+    Show {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+    },
+}
+
+/// Why a command did not do it, with the next command.
+struct Refusal {
+    code: &'static str,
+    message: String,
+    next: String,
+    exit: u8,
+    failed: bool,
+}
+
+type Result<T> = std::result::Result<T, Refusal>;
+
+impl Refusal {
+    fn new(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
+        Refusal {
+            code,
+            message: message.into(),
+            next: next.into(),
+            exit: exit::FAILED,
+            failed: false,
+        }
+    }
+
+    fn usage(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
+        Refusal {
+            exit: exit::USAGE,
+            ..Refusal::new(code, message, next)
+        }
+    }
+
+    fn failed(message: impl Into<String>) -> Refusal {
+        Refusal {
+            failed: true,
+            ..Refusal::new("failed", message, "stw change")
+        }
+    }
+}
+
+impl<E: std::error::Error + Send + Sync + 'static> From<E> for Refusal {
+    fn from(e: E) -> Refusal {
+        Refusal::failed(e.to_string())
+    }
+}
+
+impl From<crate::error::Error> for Refusal {
+    fn from(e: crate::error::Error) -> Refusal {
+        let mut out = Refusal::failed(e.to_string());
+        if e.kind() == crate::error::Kind::Usage {
+            out.code = "usage";
+            out.exit = exit::USAGE;
+        }
+        out
+    }
+}
+
+/// The result of a command that went through.
+struct Report {
+    outcome: &'static str,
+    writes: Vec<&'static str>,
+    next: Vec<(String, String)>,
+    /// The fields of this command.
+    fields: Map<String, Value>,
+    text: String,
+}
+
+impl Report {
+    fn new(outcome: &'static str) -> Report {
+        Report {
+            outcome,
+            writes: Vec::new(),
+            next: Vec::new(),
+            fields: Map::new(),
+            text: String::new(),
+        }
+    }
+
+    fn field(&mut self, key: &str, value: Value) {
+        self.fields.insert(key.to_string(), value);
+    }
+
+    fn next(&mut self, command: impl Into<String>, why: impl Into<String>) {
+        self.next.push((command.into(), why.into()));
+    }
+}
+
+fn document(command: &str, outcome: &str, writes: &[&str], next: &[(String, String)]) -> Value {
+    json!({
+        "schema_version": 2,
+        "command": command,
+        "outcome": outcome,
+        "writes": writes,
+        "operation": null,
+        "undo": null,
+        "next": next.iter().map(|(c, w)| json!({"command": c, "why": w})).collect::<Vec<_>>(),
+    })
+}
+
+pub(crate) fn run(
+    args: ChangeArgs,
+    repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
+) -> u8 {
+    let command = match &args.command {
+        None => "change",
+        Some(ChangeCommand::Start { .. }) => "change start",
+        Some(ChangeCommand::List { .. }) => "change list",
+        Some(ChangeCommand::Show { .. }) => "change show",
+    };
+    let json = args.place.json;
+    match execute(args, repository) {
+        Ok(report) => {
+            if json {
+                let mut doc = document(command, report.outcome, &report.writes, &report.next);
+                for (key, value) in report.fields {
+                    doc[key] = value;
+                }
+                print_json(&doc);
+            } else {
+                let mut text = report.text;
+                if !report.next.is_empty() {
+                    text.push_str("\nnext\n");
+                    for (command, why) in &report.next {
+                        let _ = writeln!(text, "  {command:<34} {why}");
+                    }
+                }
+                print!("{text}");
+            }
+            exit::OK
+        }
+        Err(refusal) => {
+            if json {
+                let outcome = if refusal.failed { "failed" } else { "refused" };
+                let next = [(refusal.next.clone(), "see the error".to_string())];
+                let mut doc = document(command, outcome, &[], &next);
+                doc["error"] =
+                    json!({"code": refusal.code, "message": refusal.message, "next": refusal.next});
+                print_json(&doc);
+            } else {
+                eprintln!(
+                    "error: {}: {}\nnext:  {}",
+                    refusal.code, refusal.message, refusal.next
+                );
+            }
+            refusal.exit
+        }
+    }
+}
+
+fn execute(
+    args: ChangeArgs,
+    repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
+) -> Result<Report> {
+    let place = args.place;
+    if let Some(dir) = &place.directory {
+        std::env::set_current_dir(dir).map_err(|e| {
+            Refusal::usage("usage", format!("-C {}: {e}", dir.display()), "stw change")
+        })?;
+    }
+    let dir = match &place.repo {
+        Some(name) => repository(place.root.as_deref(), name)?,
+        None => match &place.root {
+            Some(root) => root.clone(),
+            None => std::env::current_dir()?,
+        },
+    };
+    let ctx = Ctx::open(&dir)?;
+    match args.command {
+        None => overview(&ctx, args.all),
+        Some(ChangeCommand::List { all }) => overview(&ctx, all || args.all),
+        Some(_) if args.all => Err(Refusal::usage(
+            "usage",
+            "--all belongs to the list of changes",
+            "stw change --all",
+        )),
+        Some(ChangeCommand::Start {
+            name,
+            base,
+            dry_run,
+        }) => start(&ctx, name.as_deref(), base.as_deref(), dry_run),
+        Some(ChangeCommand::Show { id }) => show(&ctx, &id),
+    }
+}
+
+/// The fields of one change, the same in every command.
+fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
+    let workspace = ctx.workspace_state(change);
+    let unsaved = match &workspace {
+        Workspace::Ok { admin, .. } if !change.closed => {
+            ctx.head_of(admin)?.0.filter(|head| *head != change.head)
+        }
+        _ => None,
+    };
+    let mut predecessors: Vec<Value> = change
+        .facts("edge")
+        .filter(|e| e["kind"] != "commit")
+        .map(|e| e["old"].clone())
+        .collect();
+    predecessors.extend(change.facts("kept").map(|f| f["v"].clone()));
+    Ok(json!({
+        "id": change.id,
+        "name": change.name(),
+        "status": change.status(),
+        "base": change.base()?.to_string(),
+        "head": change.head.to_string(),
+        "first_commit": change.value("first"),
+        "predecessors": predecessors,
+        "workspace": ctx.workspace_of(change).map(|p| p2s(&p)),
+        "workspace_state": workspace.label(),
+        "slot": change.slot(),
+        "unsaved_head": unsaved.map(|u| u.to_string()),
+        "published": change.published(),
+    }))
+}
+
+/// A name from a record can come from another tool: no control character reaches the terminal.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+fn overview(ctx: &Ctx, all: bool) -> Result<Report> {
+    let mut report = Report::new("shown");
+    let mut changes = Vec::new();
+    let mut findings: Vec<Value> = Vec::new();
+    let mut find = |code: &str, id: &str, message: String| {
+        findings.push(json!({"code": code, "id": id, "message": message}));
+    };
+    let live = ctx.ids(LIVE)?;
+    let mut ids: Vec<&String> = live.iter().collect();
+    let closed = ctx.ids(CLOSED)?;
+    if all {
+        ids.extend(closed.iter().filter(|c| !live.contains(*c)));
+    }
+    for cid in ids {
+        let change = match ctx.load(cid) {
+            Ok(change) => change,
+            Err(e) => {
+                find("unreadable-record", cid, e.message);
+                continue;
+            }
+        };
+        let doc = match describe(ctx, &change) {
+            Ok(doc) => doc,
+            Err(e) => {
+                find("unreadable-record", cid, e.message);
+                continue;
+            }
+        };
+        if !change.closed {
+            if change.moved_outside() {
+                find(
+                    "moved-since",
+                    cid,
+                    format!("the head ref of {cid} moved outside stw"),
+                );
+            }
+            match ctx.workspace_state(&change) {
+                Workspace::Ok { admin, path } => {
+                    if let (_, Some(branch)) = ctx.head_of(&admin)? {
+                        find(
+                            "workspace-on-branch",
+                            cid,
+                            format!(
+                                "{} is on {branch}; workspaces stay detached",
+                                path.display()
+                            ),
+                        );
+                    }
+                    if doc["unsaved_head"].is_string() {
+                        find(
+                            "unsaved-commits",
+                            cid,
+                            format!("{cid} has commits that are not saved"),
+                        );
+                        report.next(format!("stw change save {cid}"), "record the new head");
+                    }
+                }
+                state => find(
+                    match state {
+                        Workspace::Foreign => "workspace-foreign",
+                        _ => "workspace-missing",
+                    },
+                    cid,
+                    format!("{cid} has no usable workspace ({})", state.label()),
+                ),
+            }
+        }
+        let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
+        changes.push((at.unwrap_or(0), doc));
+    }
+    // a start that was interrupted leaves a marked workspace without a change
+    if let Ok(admins) = fs::read_dir(ctx.common.join("worktrees")) {
+        for admin in admins.flatten() {
+            let lines = Ctx::marker(&admin.path());
+            if let [kind, cid, ..] = lines.as_slice() {
+                if kind == "stw-change" && !live.contains(cid) && !closed.contains(cid) {
+                    find(
+                        "workspace-without-change",
+                        cid,
+                        format!("a workspace of {} has no record", printable(cid)),
+                    );
+                }
+            }
+        }
+    }
+    changes.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
+    let changes: Vec<Value> = changes.into_iter().map(|c| c.1).collect();
+
+    let open = changes
+        .iter()
+        .filter(|c| live.contains(c["id"].as_str().unwrap_or("")))
+        .count();
+    let text = &mut report.text;
+    let _ = write!(
+        text,
+        "{open} open change{}",
+        if open == 1 { "" } else { "s" }
+    );
+    if changes.len() > open {
+        let _ = write!(text, ", {} closed", changes.len() - open);
+    }
+    text.push('\n');
+    if !changes.is_empty() {
+        let _ = writeln!(
+            text,
+            "\n{:<12}  {:<9}  {:<7}  {:<7}  NAME",
+            "ID", "STATE", "HEAD", "UNSAVED"
+        );
+        for c in &changes {
+            let field = |key: &str| c[key].as_str().unwrap_or("");
+            let mut name = printable(field("name"));
+            if let Some(branch) = c["published"]["branch"].as_str() {
+                let remote = c["published"]["remote"].as_str().unwrap_or("");
+                let _ = write!(name, " -> {}/{}", printable(remote), printable(branch));
+            }
+            let _ = writeln!(
+                text,
+                "{:<12}  {:<9}  {:<7}  {:<7}  {name}",
+                field("id"),
+                printable(field("status")),
+                &field("head")[..7],
+                if c["unsaved_head"].is_string() {
+                    "yes"
+                } else {
+                    "no"
+                },
+            );
+        }
+    }
+    if !findings.is_empty() {
+        text.push_str("\nfindings\n");
+        for finding in &findings {
+            let _ = writeln!(
+                text,
+                "  {}",
+                printable(finding["message"].as_str().unwrap_or(""))
+            );
+        }
+    }
+    if let Some(first) = changes.first().and_then(|c| c["id"].as_str()) {
+        report.next(format!("stw change show {first}"), "details of one change");
+    }
+    report.next("stw change start", "a new change and its workspace");
+    report.field("changes", Value::Array(changes));
+    report.field("findings", Value::Array(findings));
+    Ok(report)
+}
+
+fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
+    let change = ctx.load(&ctx.resolve(typed)?)?;
+    let mut doc = describe(ctx, &change)?;
+    let facts = |kinds: &[&str]| -> Vec<Value> {
+        change.meta["facts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|f| kinds.iter().any(|k| f["k"] == *k))
+            .cloned()
+            .collect()
+    };
+    doc["edges"] = Value::Array(facts(&["edge"]));
+    doc["history"] = Value::Array(facts(&[
+        "name",
+        "status",
+        "published",
+        "closed",
+        "restored",
+    ]));
+
+    let mut report = Report::new("shown");
+    let text = &mut report.text;
+    let _ = writeln!(text, "change {} (a change id, not a commit)", change.id);
+    for key in [
+        "name",
+        "status",
+        "base",
+        "head",
+        "first_commit",
+        "workspace",
+        "workspace_state",
+        "unsaved_head",
+        "slot",
+    ] {
+        if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
+            let _ = writeln!(text, "  {key:<15} {}", printable(value));
+        }
+    }
+    let predecessors: Vec<&str> = doc["predecessors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(short)
+        .collect();
+    if !predecessors.is_empty() {
+        let _ = writeln!(text, "  {:<15} {}", "predecessors", predecessors.join(" "));
+    }
+    if doc["unsaved_head"].is_string() {
+        report.next(
+            format!("stw change save {}", change.id),
+            "record the new head",
+        );
+    }
+    report.field("change", doc);
+    Ok(report)
+}
+
+fn clean_name(name: Option<&str>) -> Result<String> {
+    let name = name.unwrap_or("").trim();
+    if name.chars().count() > NAME_LIMIT || name.chars().any(char::is_control) {
+        return Err(Refusal::usage(
+            "bad-name",
+            format!("a name has at most {NAME_LIMIT} characters and no control character"),
+            "stw change start --name TEXT",
+        ));
+    }
+    Ok(name.to_string())
+}
+
+/// Remove a workspace that this run created: its folder below `.worktrees/` and its own admin entry.
+fn discard_workspace(ctx: &Ctx, path: &std::path::Path) {
+    let admin = ctx.registered_admin(path);
+    let _ = fs::remove_dir_all(path);
+    if let Some(admin) = admin {
+        let _ = fs::remove_dir_all(admin);
+    }
+}
+
+fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Result<Report> {
+    let name = clean_name(name)?;
+    let rev = rev.unwrap_or("HEAD");
+    let base = ctx
+        .repo
+        .rev_parse_single(rev)
+        .ok()
+        .and_then(|id| id.object().ok()?.peel_to_commit().ok())
+        .map(|commit| commit.id)
+        .ok_or_else(|| {
+            Refusal::new(
+                "missing-rev",
+                format!("base revision {rev} names no commit"),
+                "stw change start --base REV",
+            )
+        })?;
+    if dry_run {
+        ctx.local_dir()?;
+        let mut report = Report::new("planned");
+        report.field("base", json!(base.to_string()));
+        report.field("workspaces", json!(p2s(&ctx.workspaces())));
+        report.text = format!(
+            "would start a change at {}\nworkspace  {}/<id>\nnothing was written\n",
+            short(&base.to_string()),
+            ctx.workspaces().display()
+        );
+        return Ok(report);
+    }
+
+    let mut known = ctx.ids(LIVE)?;
+    known.extend(ctx.ids(CLOSED)?);
+    let cid = std::iter::repeat_with(|| id::encode(id::random()))
+        .take(20)
+        .find(|cid| !known.contains(cid) && !ctx.workspaces().join(cid).exists())
+        .ok_or_else(|| Refusal::failed("no free change id after 20 tries"))?;
+    let _lock = ctx.lock(&cid)?;
+    let path = ctx.workspaces().join(&cid);
+    let target = path
+        .to_str()
+        .ok_or_else(|| Refusal::failed("the repository path is not UTF-8"))?
+        .to_string();
+    let hex = Hex40::parse(&base.to_string())
+        .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+    fs::create_dir_all(ctx.workspaces())?;
+    fs::create_dir(&path)?;
+    let added = git_runner::shared().run(
+        &ctx.main,
+        Op::Workspace(WorkspaceOp::AddWorktree {
+            path: target.clone(),
+            base: hex,
+            checkout: true,
+        }),
+    );
+    if let Err(e) = added {
+        discard_workspace(ctx, &path);
+        return Err(Refusal {
+            code: "git-failed",
+            ..Refusal::failed(format!("git worktree add: {e}"))
+        });
+    }
+    let recorded = record_start(ctx, &cid, &name, base, rev, &path);
+    let change = match recorded {
+        Ok(change) => change,
+        Err(e) => {
+            discard_workspace(ctx, &path);
+            return Err(e);
+        }
+    };
+
+    let mut report = Report::new("done");
+    report.writes = vec!["local-ref", "worktree", "file"];
+    let _ = writeln!(
+        report.text,
+        "started change {cid}  {}\nworkspace  {target}\nbase       {}\nundo: none (no command closes or removes a change yet)",
+        printable(&name),
+        short(&base.to_string()),
+    );
+    // the workspace stays out of `git status` of the main work tree; a failure costs only that
+    let _ = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
+    report.next(
+        format!("stw change save {cid}"),
+        "after committing in the workspace",
+    );
+    report.field("change", describe(ctx, &change)?);
+    Ok(report)
+}
+
+/// Marker, record and refs of a workspace that exists.
+fn record_start(
+    ctx: &Ctx,
+    cid: &str,
+    name: &str,
+    base: ObjectId,
+    rev: &str,
+    path: &std::path::Path,
+) -> Result<Change> {
+    let admin = ctx.admin_dir(path).ok_or_else(|| {
+        Refusal::failed(format!(
+            "new workspace {} has no git dir of its own; it was removed",
+            path.display()
+        ))
+    })?;
+    ctx.write_marker(&admin, cid)?;
+    let mut change = Change {
+        id: cid.to_string(),
+        meta: json!({"schema": 1, "id": cid, "facts": []}),
+        meta_oid: None,
+        head: base,
+        closed: false,
+        local: Map::new(),
+    };
+    change.add_fact("name", json!({"v": name}));
+    change.add_fact("status", json!({"v": "open"}));
+    change.add_fact(
+        "base",
+        json!({"v": base.to_string(), "why": "start", "rev": rev}),
+    );
+    change.local.insert("workspace".into(), json!(p2s(path)));
+    change
+        .local
+        .insert("saved_head".into(), json!(base.to_string()));
+    change.local.insert("created".into(), json!(store::now()));
+    // the local record first: a change whose refs exist always knows its workspace
+    ctx.save_local(cid, &change.local)?;
+    let meta = ctx.write_record(&change.meta)?;
+    let refs = [
+        (format!("{LIVE}{cid}/head"), None, base),
+        (format!("{LIVE}{cid}/meta"), None, meta),
+    ];
+    if let Err(e) = ctx.update_refs(&refs) {
+        let _ = fs::remove_file(ctx.local_dir()?.join(format!("{cid}.json")));
+        return Err(e);
+    }
+    Ok(change)
+}

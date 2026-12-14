@@ -1,0 +1,83 @@
+//! The id of a change (D-20261214-01): twelve upper-case Crockford base32 characters, the first one of
+//! `G` to `Z`, so that neither an id nor a prefix of it is a hex SHA.
+
+const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const LEAD: &[u8; 16] = b"GHJKMNPQRSTVWXYZ";
+pub const LENGTH: usize = 12;
+/// The shortest prefix that names a change.
+pub const PREFIX_MIN: usize = 4;
+
+/// The canonical form of 59 random bits: the only form that is ever written.
+pub fn encode(bits: u64) -> String {
+    let mut out = String::with_capacity(LENGTH);
+    out.push(LEAD[(bits >> 55) as usize & 15] as char);
+    for i in (0..LENGTH - 1).rev() {
+        out.push(ALPHABET[(bits >> (5 * i)) as usize & 31] as char);
+    }
+    out
+}
+
+/// True for a full id in its canonical form (ref names, records).
+pub fn is_canonical(text: &str) -> bool {
+    text.len() == LENGTH
+        && text.bytes().all(|c| ALPHABET.contains(&c))
+        && LEAD.contains(&text.as_bytes()[0])
+}
+
+/// Tolerant reading of typed text: any case, `I` and `L` as 1, `O` as 0. `None` for another
+/// character, fewer than [`PREFIX_MIN`] or more than [`LENGTH`] characters.
+pub fn normalize(text: &str) -> Option<String> {
+    let out: String = text
+        .trim()
+        .chars()
+        .map(|c| match c.to_ascii_uppercase() {
+            'I' | 'L' => '1',
+            'O' => '0',
+            other => other,
+        })
+        .collect();
+    let known = out
+        .chars()
+        .all(|c| c.is_ascii() && ALPHABET.contains(&(c as u8)));
+    (known && (PREFIX_MIN..=LENGTH).contains(&out.len())).then_some(out)
+}
+
+/// Random bits for a new id. `RandomState` is seeded from the operating system's randomness; `start`
+/// still checks the id against the existing ones and creates its refs only when they are absent.
+pub fn random() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    );
+    hasher.write_u32(std::process::id());
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_character_is_never_a_hex_digit() {
+        for lead in 0..16u64 {
+            let id = encode(lead << 55);
+            assert!(is_canonical(&id), "{id}");
+            assert!(!id.as_bytes()[0].is_ascii_hexdigit(), "{id}");
+        }
+        assert_eq!(encode(0), "G00000000000");
+        assert_eq!(encode((1 << 59) - 1), "ZZZZZZZZZZZZ");
+    }
+
+    #[test]
+    fn typed_text_is_normalised() {
+        assert_eq!(normalize(" k7m3 ").as_deref(), Some("K7M3"));
+        assert_eq!(normalize("kilo").as_deref(), Some("K110"));
+        for bad in ["K7M", "K7MU", "chg-K7M3", "K7M39QW2X4TBX", "K7M3é"] {
+            assert_eq!(normalize(bad), None, "{bad}");
+        }
+    }
+}

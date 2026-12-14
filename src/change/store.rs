@@ -1,0 +1,471 @@
+//! Where a change lives, in the layout of the accepted spike (`spikes/stw/change`), so that a change the
+//! spike made stays readable:
+//!
+//! - `refs/stw/changes/<id>/head` (commit), `meta` (blob: an append-only list of facts), `pred/<n>`;
+//! - `refs/stw/recovery/<id>/...` for a closed change (nothing in this version closes one);
+//! - `<common>/stw/changes/<id>.json`: workspace path and the head stw wrote last (local, not portable);
+//! - `<worktree git dir>/stw-change-marker`: `stw-change`, id, common dir, and for a slot its name.
+//!
+//! Refs and objects are written with gix; only the worktree itself is created by `git`.
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gix::refs::transaction::{Change as RefChange, LogChange, PreviousValue, RefEdit, RefLog};
+use gix::refs::{FullName, Target};
+use gix::ObjectId;
+use serde_json::{json, Map, Value};
+
+use super::{id, Refusal, Result};
+
+pub const LIVE: &str = "refs/stw/changes/";
+pub const CLOSED: &str = "refs/stw/recovery/";
+const MARKER: &str = "stw-change-marker";
+
+/// One repository: `repo` is opened at the current worktree, `main` is the main work tree.
+pub struct Ctx {
+    pub repo: gix::Repository,
+    pub common: PathBuf,
+    #[allow(dead_code)] // read by `save`
+    pub top: PathBuf,
+    pub main: PathBuf,
+}
+
+impl Ctx {
+    pub fn open(dir: &Path) -> Result<Ctx> {
+        let not_a_repository = || {
+            Refusal::usage(
+                "not-a-repository",
+                format!("no repository with a work tree at {}", dir.display()),
+                "stw change -C PATH",
+            )
+        };
+        let found = crate::repo::discover::discover(dir).ok_or_else(not_a_repository)?;
+        let top = found
+            .workdir()
+            .ok_or_else(not_a_repository)?
+            .canonicalize()?;
+        let repo = crate::repo::open(&top)?;
+        let common = repo.common_dir().canonicalize()?;
+        // of a submodule, too: its git dir names its work tree (`core.worktree`)
+        let main = repo
+            .main_repo()?
+            .workdir()
+            .ok_or_else(not_a_repository)?
+            .canonicalize()?;
+        Ok(Ctx {
+            repo,
+            common,
+            top,
+            main,
+        })
+    }
+
+    /// `<common>/stw/changes`; a symbolic link as `stw` or `changes` is refused.
+    pub fn local_dir(&self) -> Result<PathBuf> {
+        let stw = self.common.join("stw");
+        let dir = stw.join("changes");
+        for path in [&stw, &dir] {
+            if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                return Err(Refusal::new(
+                    "unsafe-path",
+                    format!("{} is a symbolic link", path.display()),
+                    "stw change",
+                ));
+            }
+        }
+        Ok(dir)
+    }
+
+    pub fn workspaces(&self) -> PathBuf {
+        self.main.join(".worktrees")
+    }
+
+    pub fn reference(&self, name: &str) -> Result<Option<ObjectId>> {
+        match self.repo.try_find_reference(name)? {
+            None => Ok(None),
+            Some(found) => found.try_id().map(|i| Some(i.detach())).ok_or_else(|| {
+                Refusal::new("unsafe-ref", format!("{name} is symbolic"), "stw change")
+            }),
+        }
+    }
+
+    /// The ids that have a record below `namespace`.
+    pub fn ids(&self, namespace: &str) -> Result<BTreeSet<String>> {
+        let mut out = BTreeSet::new();
+        for found in self.repo.references()?.prefixed(namespace)? {
+            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            let name = found.name().as_bstr().to_string();
+            let cid = name
+                .strip_prefix(namespace)
+                .and_then(|rest| rest.strip_suffix("/meta"));
+            if let Some(cid) = cid.filter(|c| id::is_canonical(c)) {
+                out.insert(cid.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    /// The full id that typed text (a full id or a unique prefix) names, live or closed.
+    pub fn resolve(&self, typed: &str) -> Result<String> {
+        let wanted = id::normalize(typed).ok_or_else(|| {
+            Refusal::usage(
+                "bad-id",
+                format!(
+                    "{typed:?} is no change id: it looks like K7M39QW2X4TB, a prefix needs {} characters",
+                    id::PREFIX_MIN
+                ),
+                "stw change --all",
+            )
+        })?;
+        let mut known = self.ids(LIVE)?;
+        known.extend(self.ids(CLOSED)?);
+        let matches: Vec<&String> = known.iter().filter(|c| c.starts_with(&wanted)).collect();
+        match matches.as_slice() {
+            [one] => Ok((*one).clone()),
+            [] => Err(Refusal::new(
+                "not-found",
+                format!("no change {wanted}"),
+                "stw change --all",
+            )),
+            many => Err(Refusal::new(
+                "ambiguous-id",
+                format!(
+                    "{wanted} matches {}",
+                    many.iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                "stw change --all",
+            )),
+        }
+    }
+
+    pub fn load(&self, cid: &str) -> Result<Change> {
+        for (namespace, closed) in [(LIVE, false), (CLOSED, true)] {
+            let Some(meta_oid) = self.reference(&format!("{namespace}{cid}/meta"))? else {
+                continue;
+            };
+            let unreadable = |why: String| {
+                Refusal::new(
+                    "unreadable-record",
+                    format!("record of {cid}: {why}"),
+                    "stw change",
+                )
+            };
+            let head = self
+                .reference(&format!("{namespace}{cid}/head"))?
+                .ok_or_else(|| unreadable("it has no head ref".into()))?;
+            let blob = self.repo.find_object(meta_oid)?;
+            let meta: Value =
+                serde_json::from_slice(&blob.data).map_err(|e| unreadable(e.to_string()))?;
+            if meta["schema"] != 1 || meta["id"] != cid || !meta["facts"].is_array() {
+                return Err(unreadable("unknown schema or another id".into()));
+            }
+            return Ok(Change {
+                id: cid.to_string(),
+                meta,
+                meta_oid: Some(meta_oid),
+                head,
+                closed,
+                local: self.local(cid)?,
+            });
+        }
+        Err(Refusal::new(
+            "not-found",
+            format!("no change {cid}"),
+            "stw change --all",
+        ))
+    }
+
+    fn local(&self, cid: &str) -> Result<Map<String, Value>> {
+        match fs::read(self.local_dir()?.join(format!("{cid}.json"))) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Replace the local record atomically.
+    pub fn save_local(&self, cid: &str, doc: &Map<String, Value>) -> Result<()> {
+        let dir = self.local_dir()?;
+        fs::create_dir_all(&dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+        serde_json::to_writer_pretty(&mut file, doc)?;
+        file.write_all(b"\n")?;
+        file.persist(dir.join(format!("{cid}.json")))
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Hold the writing lock of one change; the system releases it when the process ends.
+    pub fn lock(&self, cid: &str) -> Result<fs::File> {
+        let dir = self.local_dir()?;
+        fs::create_dir_all(&dir)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(format!("{cid}.flock")))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(fs::TryLockError::WouldBlock) => Err(Refusal::new(
+                "change-busy",
+                format!("another stw command is changing {cid}; try again"),
+                format!("stw change show {cid}"),
+            )),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+
+    pub fn write_record(&self, meta: &Value) -> Result<ObjectId> {
+        let mut body = serde_json::to_vec_pretty(meta)?;
+        body.push(b'\n');
+        Ok(self.repo.write_blob(body)?.detach())
+    }
+
+    /// One ref transaction: every `(ref, old, new)` moves only while the ref is at `old` (`None`: absent).
+    pub fn update_refs(&self, updates: &[(String, Option<ObjectId>, ObjectId)]) -> Result<()> {
+        let mut edits = Vec::with_capacity(updates.len());
+        for (name, old, new) in updates {
+            let name: FullName = name
+                .as_str()
+                .try_into()
+                .map_err(|_| Refusal::failed(format!("bad ref name {name}")))?;
+            edits.push(RefEdit {
+                change: RefChange::Update {
+                    log: LogChange {
+                        mode: RefLog::AndReference,
+                        force_create_reflog: false,
+                        message: "stw: change".into(),
+                    },
+                    expected: match old {
+                        Some(old) => PreviousValue::MustExistAndMatch(Target::Object(*old)),
+                        None => PreviousValue::MustNotExist,
+                    },
+                    new: Target::Object(*new),
+                },
+                name,
+                deref: false,
+            });
+        }
+        let wait = gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500));
+        let committer = self.repo.committer().transpose()?;
+        let store = self.repo.refs.clone();
+        let moved = |why: String| {
+            Refusal::new(
+                "moved-since",
+                format!("the refs of the change were not written: {why}"),
+                "stw change",
+            )
+        };
+        let done = store
+            .transaction()
+            .prepare(edits, wait, wait)
+            .map_err(|e| moved(e.to_string()))
+            .and_then(|t| {
+                t.commit(committer)
+                    .map(|_| ())
+                    .map_err(|e| moved(e.to_string()))
+            });
+        done
+    }
+
+    /// The git dir of a worktree at `ws`, only when it lies directly below `<common>/worktrees`: a folder
+    /// whose `.git` file is gone must never be taken for the surrounding repository.
+    pub fn admin_dir(&self, ws: &Path) -> Option<PathBuf> {
+        let text = fs::read_to_string(ws.join(".git")).ok()?;
+        let target = Path::new(text.strip_prefix("gitdir:")?.trim());
+        let admin = ws.join(target).canonicalize().ok()?;
+        (admin.parent() == Some(&self.common.join("worktrees"))).then_some(admin)
+    }
+
+    /// The admin dir registered for a workspace path, also after its folder is gone.
+    pub fn registered_admin(&self, ws: &Path) -> Option<PathBuf> {
+        let wanted = ws.join(".git");
+        fs::read_dir(self.common.join("worktrees"))
+            .ok()?
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|admin| {
+                fs::read_to_string(admin.join("gitdir"))
+                    .is_ok_and(|t| Path::new(t.trim()) == wanted)
+            })
+    }
+
+    pub fn marker(admin: &Path) -> Vec<String> {
+        fs::read_to_string(admin.join(MARKER))
+            .map(|t| t.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn write_marker(&self, admin: &Path, cid: &str) -> Result<()> {
+        fs::write(
+            admin.join(MARKER),
+            format!("stw-change\n{cid}\n{}\n", self.common.display()),
+        )?;
+        Ok(())
+    }
+
+    /// The marker names this change (and, for a slot, this slot).
+    pub fn marker_names(&self, admin: &Path, change: &Change) -> bool {
+        let lines = Self::marker(admin);
+        let common = self.common.to_string_lossy().into_owned();
+        lines.len() >= 3
+            && lines[..3] == ["stw-change", change.id.as_str(), common.as_str()]
+            && change
+                .slot()
+                .is_none_or(|slot| lines.get(3).map(String::as_str) == Some(slot))
+    }
+
+    pub fn workspace_of(&self, change: &Change) -> Option<PathBuf> {
+        if let Some(path) = change.local.get("workspace").and_then(Value::as_str) {
+            return Some(PathBuf::from(path));
+        }
+        let default = self.workspaces().join(&change.id);
+        default.is_dir().then_some(default)
+    }
+
+    pub fn workspace_state(&self, change: &Change) -> Workspace {
+        let Some(path) = self.workspace_of(change) else {
+            return Workspace::None;
+        };
+        if !path.is_dir() {
+            return Workspace::None;
+        }
+        let Some(admin) = self.admin_dir(&path) else {
+            return Workspace::Foreign;
+        };
+        if !admin.join(MARKER).is_file() {
+            return Workspace::Unmarked;
+        }
+        if !self.marker_names(&admin, change) {
+            return Workspace::Foreign;
+        }
+        Workspace::Ok { path, admin }
+    }
+
+    /// The commit at `HEAD` of a worktree and, when it is on a branch, the branch.
+    pub fn head_of(&self, admin: &Path) -> Result<(Option<ObjectId>, Option<String>)> {
+        let text = fs::read_to_string(admin.join("HEAD"))?;
+        let text = text.trim();
+        match text.strip_prefix("ref: ") {
+            Some(branch) => Ok((self.reference(branch)?, Some(branch.to_string()))),
+            None => Ok((ObjectId::from_hex(text.as_bytes()).ok(), None)),
+        }
+    }
+}
+
+/// What the workspace of a change looks like.
+pub enum Workspace {
+    Ok {
+        path: PathBuf,
+        admin: PathBuf,
+    },
+    /// No folder.
+    None,
+    /// A worktree without a marker.
+    Unmarked,
+    /// Not a worktree of this repository, or one with another marker.
+    Foreign,
+}
+
+impl Workspace {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Workspace::Ok { .. } => "ok",
+            Workspace::None => "no-workspace",
+            Workspace::Unmarked => "missing",
+            Workspace::Foreign => "foreign",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Change {
+    pub id: String,
+    pub meta: Value,
+    /// `None` for a record that was not written yet.
+    #[allow(dead_code)] // read by `save`
+    pub meta_oid: Option<ObjectId>,
+    pub head: ObjectId,
+    pub closed: bool,
+    pub local: Map<String, Value>,
+}
+
+impl Change {
+    pub fn facts<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Value> {
+        self.meta["facts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(move |f| f["k"] == kind)
+    }
+
+    fn last(&self, kind: &str) -> Option<&Value> {
+        self.meta["facts"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|f| f["k"] == kind)
+    }
+
+    /// The value of the last fact of a kind.
+    pub fn value(&self, kind: &str) -> Option<&str> {
+        self.last(kind)?["v"].as_str()
+    }
+
+    pub fn published(&self) -> Option<Value> {
+        let fact = self.last("published")?;
+        Some(json!({"remote": fact["remote"], "branch": fact["branch"], "sha": fact["sha"]}))
+    }
+
+    pub fn name(&self) -> &str {
+        self.value("name").unwrap_or("")
+    }
+
+    pub fn status(&self) -> &str {
+        self.value("status").unwrap_or("open")
+    }
+
+    pub fn base(&self) -> Result<ObjectId> {
+        self.value("base")
+            .and_then(|b| ObjectId::from_hex(b.as_bytes()).ok())
+            .ok_or_else(|| {
+                Refusal::new(
+                    "unreadable-record",
+                    format!("record of {}: no base", self.id),
+                    "stw change",
+                )
+            })
+    }
+
+    pub fn slot(&self) -> Option<&str> {
+        self.local.get("slot").and_then(Value::as_str)
+    }
+
+    /// The head ref that stw wrote last differs from the head ref.
+    pub fn moved_outside(&self) -> bool {
+        self.local
+            .get("saved_head")
+            .and_then(Value::as_str)
+            .is_some_and(|saved| ObjectId::from_hex(saved.as_bytes()).ok() != Some(self.head))
+    }
+
+    pub fn add_fact(&mut self, kind: &str, mut fields: Value) {
+        fields["k"] = json!(kind);
+        fields["at"] = json!(now());
+        if let Some(facts) = self.meta["facts"].as_array_mut() {
+            facts.push(fields);
+        }
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
