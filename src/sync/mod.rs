@@ -507,6 +507,11 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
             // additive: the journal entry of a branch change
             if let Some(n) = &s.journal {
                 v["journal"] = json!({"n": n.n, "recovery_ref": n.recovery_ref, "state": n.state});
+                if n.state == journal::STATE_COMPLETED {
+                    let op = crate::journal::id_from_run("sync", &n.run_id);
+                    v["operation"] = json!(op);
+                    v["undo"] = json!(format!("stw undo {op}"));
+                }
             }
             v
         })
@@ -571,6 +576,24 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
                 "journal: run {id}, recovery refs under {}{id}\n",
                 crate::git_runner::RECOVERY_NAMESPACE
             );
+            // the way back, per repository: `stw undo` acts on one repository
+            let changed: Vec<&SyncRec> = list
+                .iter()
+                .filter(|s| {
+                    s.journal
+                        .as_ref()
+                        .is_some_and(|n| n.state == journal::STATE_COMPLETED)
+                })
+                .collect();
+            for s in &changed {
+                let n = s.journal.as_ref().expect("filtered");
+                let op = crate::journal::id_from_run("sync", &n.run_id);
+                if changed.len() == 1 {
+                    out += &format!("undo: stw undo {op}\n");
+                } else {
+                    out += &format!("undo ({}): stw undo {op} -C {}\n", s.name, s.path);
+                }
+            }
         }
     } else {
         out += &format!(
