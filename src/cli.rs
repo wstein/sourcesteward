@@ -87,7 +87,7 @@ enum Command {
         command: OplogCommand,
     },
     /// Reads the open changes: a change is the unit of work instead of a branch
-    #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start` and `save` write.", after_help = crate::change::HELP)]
+    #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
     /// Save and resume a local task checkpoint
     Workspace {
