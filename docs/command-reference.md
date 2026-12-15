@@ -20,6 +20,7 @@ Commands:
   absorb       Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
+  undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; no redo yet)
   change       Reads the open changes: a change is the unit of work instead of a branch
   workspace    Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
@@ -680,7 +681,7 @@ New in stw (no Go counterpart); specification and limits: README.md, section `st
 computes the PLAN of folding the staged changes into the unpushed commits that own the changed lines (the method of
 git-absorb: the newest commit of the stack whose changes do not commute with the hunk) and writes nothing. --apply
 folds that plan, and only when --plan-sum is the plan's checksum: an op log backup ref is written first, then the
-fixup commits, then `git rebase --autosquash`. The way back is `stw oplog undo` (named in the output). Git only: a jj
+fixup commits, then `git rebase --autosquash`. The way back is `stw undo ID` (named in the output; index and files are not touched by absorb). Git only: a jj
 or GitButler checkout is refused. The stack: the first-parent commits of HEAD that no remote-tracking branch (and,
 without --base, no other local branch) contains, by the author of `user.name` and `user.email`, up to a merge commit.
 A hunk that cannot be placed is skipped with its reason (no-candidate, ambiguous, conflict, outside-range, published,
@@ -969,12 +970,13 @@ The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one b
 Usage: stw oplog <COMMAND>
 
 Commands:
-  timeline   Ref changes from the reflogs and the hook log `refs.log`, newest last, with what the logs do not cover
-  evolog     The recorded rewrites (amend, rebase) of a commit, from the hook log `rewrites.log`
-  undo-plan  What undoing one local branch to an older reflog value would check; changes nothing
-  undo       Move one local branch back to an older reflog value: backup ref, compare-and-swap update; writes
-  hooks      Install, check or remove the two git hooks that write the op log (post-rewrite, reference-transaction); opt-in per repository
-  help       Print this message or the help of the given subcommand(s)
+  timeline    Ref changes from the reflogs and the hook log `refs.log`, newest last, with what the logs do not cover
+  evolog      The recorded rewrites (amend, rebase) of a commit, from the hook log `rewrites.log`
+  undo-plan   What undoing one local branch to an older reflog value would check; changes nothing
+  undo        Move one local branch back to an older reflog value: backup ref, compare-and-swap update; writes
+  operations  The journal of operations that `stw undo` takes back, newest last; read-only
+  hooks       Install, check or remove the two git hooks that write the op log (post-rewrite, reference-transaction); opt-in per repository
+  help        Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -1265,6 +1267,31 @@ Exit codes:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
+## `stw oplog operations`
+
+```text
+The journal of operations that `stw undo` takes back, newest last; read-only
+
+Usage: stw oplog operations [OPTIONS]
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+      --limit <N>
+          Show at most this many operations (the newest)
+
+          [default: 20]
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
 ## `stw oplog hooks`
 
 ```text
@@ -1455,6 +1482,62 @@ Exit codes:
   0  done, already installed, nothing to remove, or status
   1  refused, or the plan without --yes, or a write failed
   2  usage error
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw undo`
+
+```text
+Changes the repository: takes back an operation of `sync`, `tidy`, `absorb` or `restack` (the journal in
+<git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it undoes the newest operation of
+this worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
+ref of it is still where the operation left it. `--dry-run` shows what would happen and writes nothing.
+
+A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
+operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
+checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not override it. Only the ref
+moves back, unless the operation moved index and files (`sync`): then `git reset --keep` runs in that worktree and a
+changed tracked file refuses with `dirty-worktree`. A staged change that `absorb` left over does not matter.
+
+Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
+during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. `stw redo`
+does not exist yet.
+
+Exit codes:
+  0  done, also when there was nothing to do; a --dry-run that would go through
+  1  refused or failed; the output names a code and the next command
+  2  wrong call or no repository; nothing was done
+
+--json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
+
+Usage: stw undo [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Operation id (a unique prefix of at least 4 characters is enough) [default: the newest of this worktree]
+
+Options:
+      --dry-run
+          Show what would happen and write nothing
+
+      --force
+          Also undo an operation of another worktree (no other refusal is overridden)
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

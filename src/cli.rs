@@ -86,6 +86,9 @@ enum Command {
         #[command(subcommand)]
         command: OplogCommand,
     },
+    /// Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; no redo yet)
+    #[command(long_about = crate::undo::HELP)]
+    Undo(crate::undo::UndoArgs),
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
@@ -390,6 +393,8 @@ enum OplogCommand {
     /// Move one local branch back to an older reflog value: backup ref, compare-and-swap update; writes
     #[command(after_help = OPLOG_HELP)]
     Undo(OplogUndoArgs),
+    /// The journal of operations that `stw undo` takes back, newest last; read-only
+    Operations(OplogOperationsArgs),
     /// Install, check or remove the two git hooks that write the op log (post-rewrite, reference-transaction); opt-in per repository
     #[command(subcommand_required = true, arg_required_else_help = true, after_help = OPLOG_HOOKS_HELP)]
     Hooks {
@@ -820,7 +825,7 @@ New in stw (no Go counterpart); specification and limits: README.md, section `st
 computes the PLAN of folding the staged changes into the unpushed commits that own the changed lines (the method of
 git-absorb: the newest commit of the stack whose changes do not commute with the hunk) and writes nothing. --apply
 folds that plan, and only when --plan-sum is the plan's checksum: an op log backup ref is written first, then the
-fixup commits, then `git rebase --autosquash`. The way back is `stw oplog undo` (named in the output). Git only: a jj
+fixup commits, then `git rebase --autosquash`. The way back is `stw undo ID` (named in the output; index and files are not touched by absorb). Git only: a jj
 or GitButler checkout is refused. The stack: the first-parent commits of HEAD that no remote-tracking branch (and,
 without --base, no other local branch) contains, by the author of `user.name` and `user.email`, up to a merge commit.
 A hunk that cannot be placed is skipped with its reason (no-candidate, ambiguous, conflict, outside-range, published,
@@ -1265,6 +1270,19 @@ struct OplogUndoPlanArgs {
     /// A branch name, a full ref name or HEAD
     #[arg(value_name = "REF")]
     reference: String,
+}
+
+#[derive(Args)]
+struct OplogOperationsArgs {
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
+    /// Show at most this many operations (the newest)
+    #[arg(long, value_name = "N", default_value_t = 20)]
+    limit: usize,
+    /// Run as if stw had been started in PATH
+    #[arg(short = 'C', value_name = "PATH")]
+    directory: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -2349,6 +2367,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Tidy { .. }
         | Command::Restack { .. }
         | Command::Oplog { .. }
+        | Command::Undo(_)
         | Command::Lint { .. }
         | Command::Inspect { .. }
         | Command::Watch(_)
@@ -2451,6 +2470,9 @@ fn run(command: Command) -> Result<u8> {
         }
         Command::Add(a) => run_add(a),
         Command::Workspace { command } => crate::workspace::run(command),
+        Command::Undo(args) => Ok(crate::undo::run(args, |root, name| {
+            Ok(selected_repo(root, Some(name))?.path)
+        })),
         Command::Change(args) => Ok(crate::change::run(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
@@ -2632,6 +2654,13 @@ fn run(command: Command) -> Result<u8> {
             OplogCommand::Evolog(a) => run_oplog_evolog(a),
             OplogCommand::UndoPlan(a) => run_oplog_undo_plan(a),
             OplogCommand::Undo(a) => run_oplog_undo(a),
+            OplogCommand::Operations(a) => {
+                let dir = match a.directory {
+                    Some(d) => d,
+                    None => std::env::current_dir()?,
+                };
+                crate::undo::operations(a.json, &dir, a.limit)
+            }
             OplogCommand::Hooks { command } => run_oplog_hooks(command),
         },
         Command::Lint {

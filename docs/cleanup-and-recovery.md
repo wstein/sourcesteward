@@ -2,6 +2,22 @@
 
 [SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
 
+## `stw undo`
+
+`sync`, `tidy apply`, `absorb --apply` and `restack apply` write an operation record before they change a ref
+(`<git dir>/stw/journal/<id>.json`) and hold the old and the new value of every ref below `refs/stw/op/<id>/`.
+`stw undo` takes back the newest operation of the current worktree, `stw undo ID` a named one; `stw oplog operations`
+lists them. Records older than 30 days go, but the newest 50 stay.
+
+- Every ref must still stand where the operation left it, else `moved-since` and nothing is written.
+- An operation of another worktree is `foreign-operation`; `--force` overrides only that. A branch checked out in
+  another worktree is `checked-out-elsewhere`; `--force` does not override it.
+- Only the ref moves back, unless the operation moved index and files too (`sync`): then `git reset --keep` runs and a
+  changed tracked file is `dirty-worktree`. A staged change that `absorb` left over does not matter.
+- An undo that was killed leaves a record that the next `stw undo` finishes; nothing is lost, both values stay held.
+- Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
+  `stw redo`, `change land`, `change abandon` and `commit` are not covered yet.
+
 ## Backup branches
 
 Branches named `r9-*`, `r10-*`, `pre-restack*`, `archive/*` or `backup/*` are backups. `tidy plan` classifies them
