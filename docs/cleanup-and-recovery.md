@@ -17,7 +17,24 @@ lists them. Records older than 30 days go, but the newest 50 stay.
 - An undo that was killed leaves a record that the next `stw undo` finishes; nothing is lost, both values stay held.
   When a ref moved and nothing of it was done, it is closed as failed; `stw undo --abort` closes it in any case.
 - Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
-  `stw redo`, `change land`, `change abandon` and `commit` are not covered yet.
+  `change land`, `change abandon` and `commit` are not covered yet.
+
+## `stw redo`
+
+`stw redo` puts back what `stw undo` took back: the newest undo of the current worktree that was not redone, or the
+undo named by its ID (`stw redo ID`; the ID is printed by `stw undo` and listed by `stw oplog operations`).
+`--dry-run` shows the plan. It covers the operations that `stw undo` covers.
+
+- Every ref must still stand where the undo left it, else `moved-since` and nothing is written. A commit made after
+  the undo is never overwritten.
+- Refusals before any change: `nothing-to-redo`, `already-redone`, `not-an-undo` (an operation or a redo was named),
+  `foreign-operation` (an undo of another worktree; `--force` overrides only that), `checked-out-elsewhere`,
+  `dirty-worktree` (after a `sync`), `values-gone` (the commits of the operation are no longer in the repository).
+- After a redo `stw undo` offers the operation again; undo and redo can alternate.
+- A redo that was killed leaves a record that the next `stw redo` finishes; `stw redo --abort` closes it and changes
+  no ref. An interrupted undo is finished by `stw undo` first, an interrupted redo by `stw redo`.
+- The journal keeps an operation and its undo for as long as a kept undo or redo names them, so the 30 days and
+  50 operations never remove what a redo needs.
 
 ## Backup branches
 

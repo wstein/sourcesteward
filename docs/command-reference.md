@@ -20,7 +20,8 @@ Commands:
   absorb       Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
-  undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; no redo yet)
+  undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
+  redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
   workspace    Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
@@ -1503,7 +1504,7 @@ changed tracked file refuses with `dirty-worktree`. A staged change that `absorb
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. An interrupted
 undo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort` closes
-it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` does not exist yet.
+it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` puts an undone operation back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -1527,6 +1528,69 @@ Options:
 
       --force
           Also undo an operation of another worktree (no other refusal is overridden)
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw redo`
+
+```text
+Changes the repository: puts an undone operation back (`stw redo`), the undo of an `stw undo`. Without an ID it redoes
+the newest undo of this worktree that was not redone, and says which. With an ID it redoes that undo (the ID of the
+undo, as printed by `stw undo` and listed by `stw oplog operations`). Afterwards `stw undo` offers the operation again.
+`--dry-run` shows what would happen and writes nothing.
+
+A ref that moved since the undo (a new commit, another operation) is refused with `moved-since` and nothing is
+written; a redo never overwrites. An undo of another worktree is refused with `foreign-operation`; `--force` overrides
+only that. A branch that is checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not
+override it. Other refusals: `nothing-to-redo` (no undo to redo), `already-redone`, `not-an-undo` (the ID names an
+operation or a redo), `values-gone` (the commits of the operation are no longer in the repository), `unfinished-undo`
+(an interrupted undo is finished by `stw undo` first). Only the ref moves, unless the operation moved index and files
+(`sync`): then `git reset --keep` runs in that worktree and a changed tracked file refuses with `dirty-worktree`. The
+operations are the ones `stw undo` covers: `sync`, `tidy`, `absorb`, `restack`.
+
+A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/. A
+redo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort`
+closes it in any case and changes no ref. The journal keeps the undo and its operation as long as the undo is kept
+(30 days and at least 50 operations).
+
+Exit codes:
+  0  done, also when there was nothing to do; a --dry-run that would go through
+  1  refused or failed; the output names a code and the next command
+  2  wrong call or no repository; nothing was done
+
+--json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
+
+Usage: stw redo [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Id of the undo to redo (a unique prefix of at least 4 characters is enough) [default: the newest undo of this worktree that was not redone]
+
+Options:
+      --dry-run
+          Show what would happen and write nothing
+
+      --abort
+          Close an interrupted redo as failed: refs stay as they are, both values stay held, `stw redo` plans again
+
+      --force
+          Also redo an undo of another worktree (no other refusal is overridden)
 
       --json
           Print one JSON object instead of text

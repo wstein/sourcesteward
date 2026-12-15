@@ -7,29 +7,29 @@ use serde_json::Value;
 
 use super::absorb_fx::{Fx, Out};
 
-fn json(o: &Out) -> Value {
+pub(crate) fn json(o: &Out) -> Value {
     serde_json::from_str(&o.out).unwrap_or_else(|e| panic!("not JSON ({e}): {}\n{}", o.out, o.err))
 }
 
-fn undo_in(fx: &Fx, cwd: &Path, args: &[&str]) -> Out {
+pub(crate) fn undo_in(fx: &Fx, cwd: &Path, args: &[&str]) -> Out {
     let mut a = vec!["undo"];
     a.extend_from_slice(args);
     fx.stw_at(cwd, &a, &[])
 }
 
-fn undo(fx: &Fx, args: &[&str]) -> Out {
+pub(crate) fn undo(fx: &Fx, args: &[&str]) -> Out {
     undo_in(fx, &fx.r, args)
 }
 
-fn rev(fx: &Fx, name: &str) -> String {
+pub(crate) fn rev(fx: &Fx, name: &str) -> String {
     fx.g(&["rev-parse", name])
 }
 
-fn journal_dir(fx: &Fx) -> PathBuf {
+pub(crate) fn journal_dir(fx: &Fx) -> PathBuf {
     fx.r.join(".git/stw/journal")
 }
 
-fn records(fx: &Fx) -> Vec<Value> {
+pub(crate) fn records(fx: &Fx) -> Vec<Value> {
     let mut v: Vec<Value> = match std::fs::read_dir(journal_dir(fx)) {
         Ok(d) => d
             .filter_map(|e| e.ok())
@@ -42,7 +42,7 @@ fn records(fx: &Fx) -> Vec<Value> {
     v
 }
 
-fn holds(fx: &Fx) -> Vec<String> {
+pub(crate) fn holds(fx: &Fx) -> Vec<String> {
     fx.g(&["for-each-ref", "--format=%(refname)", "refs/stw/op"])
         .lines()
         .map(str::to_string)
@@ -51,7 +51,7 @@ fn holds(fx: &Fx) -> Vec<String> {
 
 /// A repository whose `main` has one commit; `a.txt` is staged with a second line and `new.txt` is staged as a file
 /// that absorb leaves staged. Returns the commit before the absorb.
-fn leftover() -> (Fx, String) {
+pub(crate) fn leftover() -> (Fx, String) {
     let fx = Fx::new();
     let before = fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage(&[("a.txt", Some("one\ntwo\n")), ("new.txt", Some("new\n"))]);
@@ -59,7 +59,7 @@ fn leftover() -> (Fx, String) {
 }
 
 /// `stw absorb --apply` in `cwd`; the JSON of the apply.
-fn absorb(fx: &Fx, cwd: &Path) -> Value {
+pub(crate) fn absorb(fx: &Fx, cwd: &Path) -> Value {
     let o = fx.stw_at(cwd, &["absorb", "--json"], &[]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     let sum = json(&o)["plan_sum"].as_str().unwrap().to_string();
@@ -281,7 +281,7 @@ fn the_operations_listing_names_operations_and_marks_the_undone_one() {
 // ---------------------------------------------------------------------------------------------------------------
 
 /// A linked worktree `wt` on a new branch `other`, with a staged change that absorb folds in.
-fn with_linked_worktree() -> (Fx, PathBuf, String) {
+pub(crate) fn with_linked_worktree() -> (Fx, PathBuf, String) {
     let fx = Fx::new();
     fx.commit1("a.txt", "one\n", "feat: one");
     let wt = fx.s.join("work/wt");
@@ -355,7 +355,7 @@ fn the_worktree_that_ran_the_operation_undoes_it() {
 // restack and tidy
 // ---------------------------------------------------------------------------------------------------------------
 
-fn restack_repo() -> Fx {
+pub(crate) fn restack_repo() -> Fx {
     let fx = Fx::new();
     fx.commit1("base", "b\n", "base");
     fx.g(&["branch", "topic"]);
@@ -369,7 +369,7 @@ fn restack_repo() -> Fx {
     fx
 }
 
-fn restack(fx: &Fx, branch: &str) -> Value {
+pub(crate) fn restack(fx: &Fx, branch: &str) -> Value {
     let plan = fx.s.join(format!("plan-{branch}"));
     let o = fx.stw(&[
         "restack",
@@ -418,7 +418,7 @@ fn restack_writes_the_journal_and_an_older_operation_is_undone_by_id() {
     assert_eq!(rev(&fx, "topic2"), t2);
 }
 
-fn tidy_repo() -> (Fx, String) {
+pub(crate) fn tidy_repo() -> (Fx, String) {
     let fx = Fx::new();
     let c0 = fx.commit1("a.txt", "a\n", "c0");
     fx.g(&["remote", "add", "origin", "https://github.com/test/fixture"]);
@@ -534,7 +534,7 @@ fn a_removed_worktree_of_tidy_is_named_as_not_undone() {
 // ---------------------------------------------------------------------------------------------------------------
 
 /// `main` of the repository is one commit behind `origin/main` (a bare repository next to it, fetched).
-fn behind() -> (Fx, String, String) {
+pub(crate) fn behind() -> (Fx, String, String) {
     let fx = Fx::new();
     let old = fx.commit1("a.txt", "one\n", "feat: one");
     let origin = fx.s.join("origin.git");
@@ -567,7 +567,7 @@ fn behind() -> (Fx, String, String) {
     (fx, old, new)
 }
 
-fn sync(fx: &Fx) -> Value {
+pub(crate) fn sync(fx: &Fx) -> Value {
     let o = fx.stw(&[
         "sync",
         "--apply",
@@ -646,7 +646,7 @@ const STEPS: [&str; 6] = [
     "after-undone-by",
 ];
 
-fn killed(fx: &Fx, step: &str, args: &[&str]) -> Out {
+pub(crate) fn killed(fx: &Fx, step: &str, args: &[&str]) -> Out {
     let mut a = vec!["undo"];
     a.extend_from_slice(args);
     let o = fx.stw_at(&fx.r, &a, &[("STW_UNDO_KILL_AT", step)]);
@@ -810,7 +810,7 @@ fn the_kill_of_a_sync_undo_between_the_reset_and_the_ref_is_finished_too() {
 // parallel processes
 // ---------------------------------------------------------------------------------------------------------------
 
-fn wait_all(children: Vec<std::process::Child>) -> Vec<Out> {
+pub(crate) fn wait_all(children: Vec<std::process::Child>) -> Vec<Out> {
     children
         .into_iter()
         .map(|c| {
@@ -923,14 +923,14 @@ fn parallel_syncs_and_absorbs_in_different_worktrees_keep_separate_records() {
 // review findings: partial records, an undo that can never finish, the checked-out branch, damaged records
 // ---------------------------------------------------------------------------------------------------------------
 
-fn edit_record(fx: &Fx, id: &str, f: impl FnOnce(&mut Value)) {
+pub(crate) fn edit_record(fx: &Fx, id: &str, f: impl FnOnce(&mut Value)) {
     let path = journal_dir(fx).join(format!("{id}.json"));
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     f(&mut v);
     std::fs::write(path, serde_json::to_vec(&v).unwrap()).unwrap();
 }
 
-fn tidy_two() -> (Fx, String, String) {
+pub(crate) fn tidy_two() -> (Fx, String, String) {
     let (fx, c0) = tidy_repo();
     let md = fx.s.join("manifests");
     let o = fx.stw(&[

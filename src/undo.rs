@@ -16,7 +16,12 @@
 //!   it (per ref: at the value of the operation is still to do, at the old value is done, anything else is
 //!   `moved-since`). Both values stay held under `refs/stw/op/`, so nothing is lost.
 //! - Not undone, and said so: the `notes` of the operation (a removed worktree and its ignored files, a push).
-//!   `stw redo` does not exist yet; the record and the holds are written so that it can.
+//! - `stw redo [ID]` is the undo of an `undo` record with the compare-and-swap reversed: every ref must still stand at
+//!   the value the undo wrote, and it goes back to the value the operation wrote. It is a record of its own (`command`
+//!   `redo`, `undo_of` = the undo) and is interrupted, finished and aborted like an undo. Without an ID it redoes the
+//!   newest undo of this worktree that was not redone. A redone undo is marked (`undone_by` of the undo); the operation
+//!   counts as undone only while the undo that marks it is not redone, so `stw undo` offers it again. Undo and redo
+//!   share one lock; an interrupted undo or redo is finished by its own command first.
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +40,41 @@ use crate::output::{p2s, print_json, short};
 use crate::repo::worktrees;
 use crate::status;
 
+/// Which of the two commands runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cmd {
+    Undo,
+    Redo,
+}
+
+impl Cmd {
+    fn name(self) -> &'static str {
+        match self {
+            Cmd::Undo => "undo",
+            Cmd::Redo => "redo",
+        }
+    }
+
+    fn other(self) -> Cmd {
+        match self {
+            Cmd::Undo => Cmd::Redo,
+            Cmd::Redo => Cmd::Undo,
+        }
+    }
+
+    fn past(self) -> &'static str {
+        match self {
+            Cmd::Undo => "undone",
+            Cmd::Redo => "redone",
+        }
+    }
+
+    /// `stw undo` / `stw redo`, the start of a next command.
+    fn line(self) -> String {
+        format!("stw {}", self.name())
+    }
+}
+
 pub(crate) const HELP: &str = "\
 Changes the repository: takes back an operation of `sync`, `tidy`, `absorb` or `restack` (the journal in
 <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it undoes the newest operation of
@@ -50,7 +90,7 @@ changed tracked file refuses with `dirty-worktree`. A staged change that `absorb
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. An interrupted
 undo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort` closes
-it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` does not exist yet.
+it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` puts an undone operation back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -84,6 +124,75 @@ pub(crate) struct UndoArgs {
     /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
     #[arg(long, value_name = "PATH")]
     pub root: Option<PathBuf>,
+}
+
+pub(crate) const REDO_HELP: &str = "\
+Changes the repository: puts an undone operation back (`stw redo`), the undo of an `stw undo`. Without an ID it redoes
+the newest undo of this worktree that was not redone, and says which. With an ID it redoes that undo (the ID of the
+undo, as printed by `stw undo` and listed by `stw oplog operations`). Afterwards `stw undo` offers the operation again.
+`--dry-run` shows what would happen and writes nothing.
+
+A ref that moved since the undo (a new commit, another operation) is refused with `moved-since` and nothing is
+written; a redo never overwrites. An undo of another worktree is refused with `foreign-operation`; `--force` overrides
+only that. A branch that is checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not
+override it. Other refusals: `nothing-to-redo` (no undo to redo), `already-redone`, `not-an-undo` (the ID names an
+operation or a redo), `values-gone` (the commits of the operation are no longer in the repository), `unfinished-undo`
+(an interrupted undo is finished by `stw undo` first). Only the ref moves, unless the operation moved index and files
+(`sync`): then `git reset --keep` runs in that worktree and a changed tracked file refuses with `dirty-worktree`. The
+operations are the ones `stw undo` covers: `sync`, `tidy`, `absorb`, `restack`.
+
+A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/. A
+redo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort`
+closes it in any case and changes no ref. The journal keeps the undo and its operation as long as the undo is kept
+(30 days and at least 50 operations).
+
+Exit codes:
+  0  done, also when there was nothing to do; a --dry-run that would go through
+  1  refused or failed; the output names a code and the next command
+  2  wrong call or no repository; nothing was done
+
+--json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
+
+#[derive(Args)]
+pub(crate) struct RedoArgs {
+    /// Id of the undo to redo (a unique prefix of at least 4 characters is enough) [default: the newest undo of this worktree that was not redone]
+    pub id: Option<String>,
+    /// Show what would happen and write nothing
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Close an interrupted redo as failed: refs stay as they are, both values stay held, `stw redo` plans again
+    #[arg(long, conflicts_with_all = ["id", "dry_run"])]
+    pub abort: bool,
+    /// Also redo an undo of another worktree (no other refusal is overridden)
+    #[arg(long)]
+    pub force: bool,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    pub json: bool,
+    /// Run as if stw had been started in PATH
+    #[arg(short = 'C', value_name = "PATH")]
+    pub directory: Option<PathBuf>,
+    /// Repository of the workspace (name as printed by stw) [default: that of the current directory]
+    #[arg(long, value_name = "NAME")]
+    pub repo: Option<String>,
+    /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+    #[arg(long, value_name = "PATH")]
+    pub root: Option<PathBuf>,
+}
+
+impl From<RedoArgs> for UndoArgs {
+    fn from(a: RedoArgs) -> UndoArgs {
+        UndoArgs {
+            id: a.id,
+            dry_run: a.dry_run,
+            abort: a.abort,
+            force: a.force,
+            json: a.json,
+            directory: a.directory,
+            repo: a.repo,
+            root: a.root,
+        }
+    }
 }
 
 struct Refusal {
@@ -136,6 +245,7 @@ struct Step {
 }
 
 struct Plan {
+    cmd: Cmd,
     target: Record,
     steps: Vec<Step>,
     /// The `undo` record that was interrupted and is finished now.
@@ -239,7 +349,7 @@ fn effective(repo: &gix::Repository, rec: &Record) -> Result<Vec<RefChange>, Ref
 
 struct Lock(#[allow(dead_code)] std::fs::File);
 
-fn lock(repo: &gix::Repository) -> Result<Lock, Refusal> {
+fn lock(repo: &gix::Repository, cmd: Cmd) -> Result<Lock, Refusal> {
     let dir = journal::dir_of(repo);
     journal::ensure_dir(&dir, true).map_err(failed)?;
     let file = std::fs::OpenOptions::new()
@@ -252,8 +362,8 @@ fn lock(repo: &gix::Repository) -> Result<Lock, Refusal> {
         Ok(()) => Ok(Lock(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(refuse(
             "busy",
-            "another stw undo is running in this repository",
-            "stw undo",
+            "another stw undo or stw redo is running in this repository",
+            cmd.line(),
         )),
         Err(std::fs::TryLockError::Error(e)) => Err(failed(e)),
     }
@@ -263,13 +373,45 @@ fn mine(rec: &Record, my: &Path) -> bool {
     same_dir(&rec.worktree, my)
 }
 
+/// `rec` is undone: an undo marks it (`undone_by`) and that undo was not redone since (a redone undo leaves the
+/// operation as it was, so it can be undone again). The mark `outside` and a mark whose undo is gone count as undone.
+fn is_undone(records: &[Record], rec: &Record) -> bool {
+    if rec.undone_by.is_empty() {
+        return false;
+    }
+    match records.iter().find(|u| u.id == rec.undone_by) {
+        Some(u) => u.undone_by.is_empty(),
+        None => true,
+    }
+}
+
+/// The command of the operation behind `target`: the target itself for an undo, the operation of the undo for a redo.
+fn base_command_of(records: &[Record], cmd: Cmd, target: &Record) -> Result<String, Refusal> {
+    match cmd {
+        Cmd::Undo => Ok(target.command.clone()),
+        Cmd::Redo => records
+            .iter()
+            .find(|o| o.id == target.undo_of)
+            .map(|o| o.command.clone())
+            .ok_or_else(|| {
+                failed(format!(
+                    "the operation {} of the undo {} is gone from the journal",
+                    target.undo_of, target.id
+                ))
+            }),
+    }
+}
+
 /// What an undo of `target` would do; refusals come from here, before anything is written.
 fn plan_for(
     repo: &gix::Repository,
+    records: &[Record],
+    cmd: Cmd,
     target: &Record,
     my: &Path,
     resume: Option<Record>,
 ) -> Result<Plan, Refusal> {
+    let base_command = base_command_of(records, cmd, target)?;
     let entries: Vec<RefChange> = match &resume {
         // the interrupted undo has its own entries: `before` is the value of the operation, `after` the old one
         Some(u) => u
@@ -282,7 +424,11 @@ fn plan_for(
     };
     if entries.is_empty() {
         return Err(refuse(
-            "nothing-to-undo",
+            if cmd == Cmd::Undo {
+                "nothing-to-undo"
+            } else {
+                "nothing-to-redo"
+            },
             format!("{} changed no ref", target.id),
             "stw oplog operations",
         ));
@@ -323,10 +469,10 @@ fn plan_for(
                     // `absorb` moves the ref only and leaves index and files as they are. Any other operation
                     // changed what the branch is: a worktree that has it checked out since then follows the ref
                     // (else the change stays staged there)
-                    let follows_here = !e.moved && target.command != "absorb" && canon(dir) == my;
+                    let follows_here = !e.moved && base_command != "absorb" && canon(dir) == my;
                     if (moved_here || follows_here) && now_wanted.is_some() {
                         kind = Kind::Reset(dir.clone());
-                    } else if !e.moved && target.command == "absorb" && canon(dir) == my {
+                    } else if !e.moved && base_command == "absorb" && canon(dir) == my {
                         // index and files were not touched by the operation: the ref moves, they stay
                     } else {
                         return Err(refuse(
@@ -350,7 +496,11 @@ fn plan_for(
                 let id = journal::parse_oid(w).map_err(failed)?;
                 if !repo.has_object(id) {
                     return Err(refuse(
-                        "missing-object",
+                        if cmd == Cmd::Undo {
+                            "missing-object"
+                        } else {
+                            "values-gone"
+                        },
                         format!(
                             "{} is no longer in the repository (garbage collected?)",
                             short(w)
@@ -385,6 +535,7 @@ fn plan_for(
     if resume.is_none() && all_at_old {
         // every ref stands at the old value: the operation was undone by hand or by another tool
         return Ok(Plan {
+            cmd,
             target: target.clone(),
             steps,
             resume,
@@ -419,6 +570,7 @@ fn plan_for(
         }
     }
     Ok(Plan {
+        cmd,
         target: target.clone(),
         steps,
         resume,
@@ -429,6 +581,17 @@ fn plan_for(
 impl Plan {
     fn nothing_left(&self) -> bool {
         self.steps.iter().all(|s| s.done)
+    }
+
+    /// A plan without steps, for the reports of a mark that was set or an interrupted run that was closed.
+    fn bare(cmd: Cmd, target: &Record) -> Plan {
+        Plan {
+            cmd,
+            target: target.clone(),
+            steps: Vec::new(),
+            resume: None,
+            notes: Vec::new(),
+        }
     }
 }
 
@@ -461,6 +624,7 @@ fn describe(plan: &Plan, verb: &str) -> String {
 }
 
 fn exists_edit(
+    cmd: Cmd,
     name: &str,
     expected: PreviousValue,
     new: Option<ObjectId>,
@@ -471,7 +635,7 @@ fn exists_edit(
             log: LogChange {
                 mode: RefLog::AndReference,
                 force_create_reflog: true,
-                message: "stw undo".into(),
+                message: format!("stw {}", cmd.name()).into(),
             },
             expected,
             new: Target::Object(new),
@@ -491,12 +655,19 @@ fn exists_edit(
 /// Do the plan. The caller holds the lock.
 fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report, Refusal> {
     kill_point("start");
+    let cmd = plan.cmd;
     let target = &plan.target;
     // the undo record: one entry per ref, in the direction of the undo
     let mut undo = match plan.resume.clone() {
         Some(rec) => Journal::from_record(repo, rec),
         None => {
-            let mut j = Journal::begin(repo, journal::new_id("undo"), "undo", my, &target.id);
+            let mut j = Journal::begin(
+                repo,
+                journal::new_id(cmd.name()),
+                cmd.name(),
+                my,
+                &target.id,
+            );
             let mut entries = Vec::new();
             for s in &plan.steps {
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
@@ -517,7 +688,7 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
                 refuse(
                     "journal-failed",
                     format!("{e}; nothing was changed"),
-                    "stw undo",
+                    cmd.line(),
                 )
             })?;
             j
@@ -528,8 +699,8 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
     let write_failed = |e: String| {
         refuse(
             "journal-failed",
-            format!("{e}; run stw undo again to finish {undo_id}"),
-            "stw undo",
+            format!("{e}; run {} again to finish {undo_id}", cmd.line()),
+            cmd.line(),
         )
     };
 
@@ -554,8 +725,12 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
                 .map_err(|e| {
                     refuse(
                         "git-failed",
-                        format!("git reset --keep refused in {}: {e}; run stw undo again after fixing it", worktrees::show(dir)),
-                        "stw undo",
+                        format!(
+                            "git reset --keep refused in {}: {e}; run {} again after fixing it",
+                            worktrees::show(dir),
+                            cmd.line()
+                        ),
+                        cmd.line(),
                     )
                 })?;
             kill_point("after-reset");
@@ -584,7 +759,7 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
             .map(journal::parse_oid)
             .transpose()
             .map_err(failed)?;
-        edits.push(exists_edit(&s.entry.name, expected, new)?);
+        edits.push(exists_edit(plan.cmd, &s.entry.name, expected, new)?);
     }
     kill_point("before-refs");
     journal::pause_point("before-refs");
@@ -603,8 +778,8 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
             .map_err(|e| {
                 refuse(
                     "moved-since",
-                    format!("a ref changed while the undo ran ({e}); nothing of this transaction was written"),
-                    "stw undo",
+                    format!("a ref changed while the {} ran ({e}); nothing of this transaction was written", cmd.name()),
+                    cmd.line(),
                 )
             })?;
     }
@@ -645,16 +820,28 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
     kill_point("after-undone-by");
     journal::retain(repo, journal::now_secs());
 
-    let mut text = describe(&plan, "undone");
+    let mut text = describe(&plan, cmd.past());
     for n in plan.notes.iter().chain(target.notes.iter()) {
         let _ = writeln!(text, "not undone: {n}");
     }
+    let hint = match cmd {
+        Cmd::Undo => "`stw redo` puts it back",
+        Cmd::Redo => "`stw undo` takes it back again",
+    };
     let _ = writeln!(
         text,
-        "undo: {undo_id}; `stw redo` does not exist yet, the refs it replaced are held below refs/stw/op/{undo_id}/"
+        "{}: {undo_id}; {hint}, the refs it replaced are held below refs/stw/op/{undo_id}/",
+        cmd.name()
     );
     let mut r = report("done", Some(undo_id), &plan, text);
     r.writes = vec!["local-ref", "file"];
+    match cmd {
+        Cmd::Undo => r.next.push(("stw redo".into(), "put it back".into())),
+        Cmd::Redo => r.next.push((
+            format!("stw undo {}", plan.target.undo_of),
+            "take it back again".into(),
+        )),
+    }
     r.next
         .push(("stw oplog operations".into(), "list the operations".into()));
     Ok(r)
@@ -722,11 +909,12 @@ fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: S
 
 fn execute(
     args: &UndoArgs,
+    cmd: Cmd,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> Result<Report, Refusal> {
     if let Some(dir) = &args.directory {
         std::env::set_current_dir(dir).map_err(|e| {
-            let mut r = refuse("usage", format!("-C {}: {e}", dir.display()), "stw undo");
+            let mut r = refuse("usage", format!("-C {}: {e}", dir.display()), cmd.line());
             r.exit = exit::USAGE;
             r
         })?;
@@ -742,7 +930,7 @@ fn execute(
         let mut r = refuse(
             "not-a-repository",
             format!("no repository with a work tree at {}", dir.display()),
-            "stw undo -C PATH",
+            format!("{} -C PATH", cmd.line()),
         );
         r.exit = exit::USAGE;
         r
@@ -750,42 +938,67 @@ fn execute(
     let found = crate::repo::discover::discover(&dir).ok_or_else(not_a_repo)?;
     let top = canon(found.workdir().ok_or_else(not_a_repo)?);
     let repo = crate::repo::open(&top)?;
-    let _lock = lock(&repo)?;
-    decide(&repo, &top, args)
+    let _lock = lock(&repo, cmd)?;
+    decide(&repo, &top, args, cmd)
 }
 
-/// The undo to do, after the lock was taken; called again after an interrupted undo was closed.
-fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report, Refusal> {
+/// The undo or redo to do, after the lock was taken; called again after an interrupted one was closed.
+fn decide(
+    repo: &gix::Repository,
+    top: &Path,
+    args: &UndoArgs,
+    cmd: Cmd,
+) -> Result<Report, Refusal> {
     let (repo, top) = (repo, top.to_path_buf());
     let (records, damaged) = journal::list_checked(repo).map_err(failed)?;
     for d in &damaged {
         eprintln!("warning: a damaged journal record is skipped: {d}");
     }
 
-    // an undo that was interrupted comes first
-    let unfinished: Vec<&Record> = records
+    // an undo or redo that was interrupted comes first; each command finishes its own
+    let all_unfinished: Vec<&Record> = records
         .iter()
         .filter(|r| {
             r.is_undo()
                 && (r.state == STATE_PREPARED
                     || (r.state == STATE_COMPLETED
+                        && r.undone_by.is_empty()
                         && records
                             .iter()
                             .any(|t| t.id == r.undo_of && t.undone_by != r.id)))
                 && (args.force || mine(r, &top))
         })
         .collect();
+    let unfinished: Vec<&Record> = all_unfinished
+        .iter()
+        .copied()
+        .filter(|r| r.command == cmd.name())
+        .collect();
+    let other_unfinished = all_unfinished
+        .iter()
+        .copied()
+        .find(|r| r.command == cmd.other().name());
     let named = match &args.id {
         Some(typed) => Some(resolve(&records, typed)?),
         None => None,
     };
     if args.abort {
         if unfinished.is_empty() {
-            return Err(refuse(
+            let mut r = refuse(
                 "nothing-to-abort",
-                "no interrupted undo of this worktree",
+                format!("no interrupted {} of this worktree", cmd.name()),
                 "stw oplog operations",
-            ));
+            );
+            if let Some(o) = other_unfinished {
+                r.message = format!(
+                    "no interrupted {} of this worktree; {} of {} was interrupted",
+                    cmd.name(),
+                    o.id,
+                    o.undo_of
+                );
+                r.next = format!("{} --abort", cmd.other().line());
+            }
+            return Err(r);
         }
         let mut text = String::new();
         let mut closed_any = false;
@@ -796,8 +1009,10 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
                     mark_undone(repo, t, &u.id).map_err(failed)?;
                     let _ = writeln!(
                         text,
-                        "the undo {} of {} was finished; its mark was missing and is set",
-                        u.id, u.undo_of
+                        "the {} {} of {} was finished; its mark was missing and is set",
+                        cmd.name(),
+                        u.id,
+                        u.undo_of
                     );
                     continue;
                 }
@@ -806,68 +1021,92 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
             closed_any = true;
             let _ = writeln!(
                 text,
-                "closed the interrupted undo {} of {}: the refs stay as they are, both values stay held",
-                u.id, u.undo_of
+                "closed the interrupted {} {} of {}: the refs stay as they are, both values stay held",
+                cmd.name(),
+                u.id,
+                u.undo_of
             );
         }
         let target = records.iter().find(|t| t.id == unfinished[0].undo_of);
-        let plan = Plan {
-            target: target.cloned().unwrap_or_else(|| unfinished[0].clone()),
-            steps: Vec::new(),
-            resume: None,
-            notes: Vec::new(),
-        };
+        let plan = Plan::bare(cmd, target.unwrap_or(unfinished[0]));
         let mut r = report("done", Some(unfinished[0].id.clone()), &plan, text);
         r.writes = vec!["file"];
-        // only a closed undo leaves the operation to plan again; a completed mark leaves nothing to do
+        // only a closed one leaves the operation to plan again; a completed mark leaves nothing to do
         if closed_any {
             r.next.push((
-                format!("stw undo {}", unfinished[0].undo_of),
-                "plan the undo again".into(),
+                format!("{} {}", cmd.line(), unfinished[0].undo_of),
+                format!("plan the {} again", cmd.name()),
             ));
         }
         return Ok(r);
     }
+    if unfinished.is_empty() {
+        if let Some(o) = other_unfinished {
+            let other = cmd.other();
+            return Err(refuse(
+                if other == Cmd::Undo {
+                    "unfinished-undo"
+                } else {
+                    "unfinished-redo"
+                },
+                format!(
+                    "an {} of {} was interrupted; finish it first with `{}` (or close it with `{} --abort`)",
+                    other.name(),
+                    o.undo_of,
+                    other.line(),
+                    other.line()
+                ),
+                other.line(),
+            ));
+        }
+    }
     if let Some(u) = unfinished.last() {
         let for_named = named.is_none_or(|n| n.id == u.undo_of || n.id == u.id);
+        let unfinished_refusal = || {
+            refuse(
+                if cmd == Cmd::Undo {
+                    "unfinished-undo"
+                } else {
+                    "unfinished-redo"
+                },
+                format!(
+                    "an {} of {} was interrupted; finish it first (or close it with `{} --abort`)",
+                    cmd.name(),
+                    u.undo_of,
+                    cmd.line()
+                ),
+                cmd.line(),
+            )
+        };
         let target = records.iter().find(|t| t.id == u.undo_of).ok_or_else(|| {
             failed(format!(
-                "the operation {} of the interrupted undo is gone",
-                u.undo_of
+                "the operation {} of the interrupted {} is gone",
+                u.undo_of,
+                cmd.name()
             ))
         })?;
         // the record was finished, the mark on the operation is missing
         if u.state == STATE_COMPLETED {
             if !for_named {
-                return Err(refuse(
-                "unfinished-undo",
-                format!("an undo of {} was interrupted; finish it first (or close it with `stw undo --abort`)", u.undo_of),
-                "stw undo",
-            ));
+                return Err(unfinished_refusal());
             }
             if args.dry_run {
-                let plan = Plan {
-                    target: target.clone(),
-                    steps: Vec::new(),
-                    resume: None,
-                    notes: Vec::new(),
-                };
+                let plan = Plan::bare(cmd, target);
                 let text = format!(
-                    "would finish the undo {} of {} (only its mark is missing)\n",
-                    u.id, target.id
+                    "would finish the {} {} of {} (only its mark is missing)\n",
+                    cmd.name(),
+                    u.id,
+                    target.id
                 );
                 return Ok(report("planned", None, &plan, text));
             }
             mark_undone(repo, target, &u.id).map_err(failed)?;
-            let plan = Plan {
-                target: target.clone(),
-                steps: Vec::new(),
-                resume: None,
-                notes: Vec::new(),
-            };
+            let plan = Plan::bare(cmd, target);
             let text = format!(
-                "finished the undo {} of {}: it was complete, its mark was missing\n",
-                u.id, target.id
+                "finished the {} {} of {}: it was complete, its mark was missing\n",
+                cmd.name(),
+                u.id,
+                target.id
             );
             let mut r = report("done", Some(u.id.clone()), &plan, text);
             r.writes = vec!["file"];
@@ -883,11 +1122,11 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
         let plan = if cut_short {
             Err(refuse(
                 "cut-short",
-                "the interrupted undo is incomplete",
-                "stw undo",
+                format!("the interrupted {} is incomplete", cmd.name()),
+                cmd.line(),
             ))
         } else {
-            plan_for(repo, target, &top, Some((*u).clone()))
+            plan_for(repo, &records, cmd, target, &top, Some((*u).clone()))
         };
         let plan = match plan {
             Ok(plan) => plan,
@@ -898,7 +1137,8 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
                 // nothing of it was done, or it cannot be done any more: it is closed, the others are free again
                 close_failed(repo, u).map_err(failed)?;
                 eprintln!(
-                    "note: the interrupted undo {} of {} was closed as failed: {}",
+                    "note: the interrupted {} {} of {} was closed as failed: {}",
+                    cmd.name(),
                     u.id,
                     target.id,
                     if cut_short {
@@ -907,25 +1147,23 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
                         "a ref moved since and nothing of it was done"
                     }
                 );
-                return decide(repo, &top, args);
+                return decide(repo, &top, args, cmd);
             }
             Err(r) => return Err(r),
         };
         if !for_named {
-            return Err(refuse(
-                "unfinished-undo",
-                format!("an undo of {} was interrupted; finish it first (or close it with `stw undo --abort`)", u.undo_of),
-                "stw undo",
-            ));
+            return Err(unfinished_refusal());
         }
 
         let intro = format!(
-            "an earlier undo of {} ({}) was interrupted; finishing it\n",
-            target.id, u.id
+            "an earlier {} of {} ({}) was interrupted; finishing it\n",
+            cmd.name(),
+            target.id,
+            u.id
         );
         if args.dry_run {
             let text = intro.replace("finishing it", "would finish it")
-                + &describe(&plan, "would finish the undo of");
+                + &describe(&plan, &format!("would finish the {} of", cmd.name()));
             return Ok(report("planned", None, &plan, text));
         }
         let mut r = execute_plan(repo, plan, &top)?;
@@ -935,41 +1173,68 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
 
     let target = match named {
         Some(t) => {
-            if t.is_undo() {
-                return Err(refuse(
-                    "undo-of-undo",
-                    format!("{} is an undo; `stw redo` is not built yet", t.id),
-                    "stw oplog operations",
-                ));
+            match cmd {
+                Cmd::Undo if t.is_undo() => return Err(undo_of_undo(&records, t)),
+                Cmd::Redo if t.command != "undo" => return Err(not_an_undo(&records, t)),
+                _ => {}
             }
             if !mine(t, &top) && !args.force {
                 return Err(refuse(
                     "foreign-operation",
                     format!(
-                        "{} was started in worktree {}; it is not yours to undo",
+                        "{} was started in worktree {}; it is not yours to {}",
                         t.id,
                         if t.worktree.is_empty() {
                             "(unknown)"
                         } else {
                             &t.worktree
-                        }
+                        },
+                        cmd.name()
                     ),
                     "stw oplog operations",
                 ));
             }
-            if !t.undone_by.is_empty() {
-                return Err(refuse(
-                    "already-undone",
-                    format!("{} was undone by {}", t.id, t.undone_by),
-                    "stw oplog operations",
-                ));
+            match cmd {
+                Cmd::Undo if is_undone(&records, t) => {
+                    return Err(refuse(
+                        "already-undone",
+                        format!("{} was undone by {}", t.id, t.undone_by),
+                        "stw oplog operations",
+                    ));
+                }
+                Cmd::Redo if !t.undone_by.is_empty() => {
+                    return Err(refuse(
+                        "already-redone",
+                        format!("{} was redone by {}", t.id, t.undone_by),
+                        "stw oplog operations",
+                    ));
+                }
+                Cmd::Redo if t.state != STATE_COMPLETED => {
+                    return Err(refuse(
+                        "nothing-to-redo",
+                        format!("{} did not complete: it changed no ref", t.id),
+                        "stw oplog operations",
+                    ));
+                }
+                _ => {}
             }
             t
         }
         None => {
             let candidates: Vec<&Record> = records
                 .iter()
-                .filter(|r| !r.is_undo() && r.undone_by.is_empty() && r.state != STATE_FAILED)
+                .filter(|r| match cmd {
+                    Cmd::Undo => !r.is_undo() && !is_undone(&records, r) && r.state != STATE_FAILED,
+                    // an undo that completed, was not redone, and still marks its operation
+                    Cmd::Redo => {
+                        r.command == "undo"
+                            && r.state == STATE_COMPLETED
+                            && r.undone_by.is_empty()
+                            && records
+                                .iter()
+                                .any(|o| o.id == r.undo_of && o.undone_by == r.id)
+                    }
+                })
                 .collect();
             let own = candidates.iter().rev().copied().find(|r| {
                 mine(r, &top) && effective(repo, r).map(|e| !e.is_empty()).unwrap_or(false)
@@ -989,8 +1254,9 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
                     return Err(refuse(
                         "damaged-record",
                         format!(
-                            "a journal record that is not older than {} cannot be read ({d}); it may be the operation to undo",
-                            t.id
+                            "a journal record that is not older than {} cannot be read ({d}); it may be the {} to do",
+                            t.id,
+                            if cmd == Cmd::Undo { "operation to undo" } else { "undo to redo" }
                         ),
                         "stw oplog operations",
                     ));
@@ -1000,51 +1266,155 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
                 Some(t) => t,
                 None => {
                     let foreign = candidates.iter().any(|r| !mine(r, &top));
+                    let (code, nothing, others) = match cmd {
+                        Cmd::Undo => (
+                            "nothing-to-undo",
+                            "no operation to undo",
+                            "no operation of this worktree to undo; the journal has operations of other worktrees",
+                        ),
+                        Cmd::Redo => (
+                            "nothing-to-redo",
+                            "no undo to redo",
+                            "no undo of this worktree to redo; the journal has undos of other worktrees",
+                        ),
+                    };
                     return Err(refuse(
-                        "nothing-to-undo",
-                        if foreign {
-                            "no operation of this worktree to undo; the journal has operations of other worktrees"
-                        } else {
-                            "no operation to undo"
-                        },
+                        code,
+                        if foreign { others } else { nothing },
                         "stw oplog operations",
                     ));
                 }
             }
         }
     };
-    let plan = plan_for(repo, target, &top, None)?;
+    let plan = plan_for(repo, &records, cmd, target, &top, None)?;
     if plan.nothing_left() {
         if !args.dry_run {
-            // undone outside the journal (`sync restore`, by hand): the operation is not offered again
+            // done outside the journal (`sync restore`, by hand): the record is not offered again
             mark_undone(repo, target, "outside").map_err(failed)?;
         }
         let text = format!(
-            "{} ({}) needs no undo: every ref stands at its old value already\n",
-            target.id, target.command
+            "{} ({}) needs no {}: every ref stands at its {} value already\n",
+            target.id,
+            target.command,
+            cmd.name(),
+            if cmd == Cmd::Undo { "old" } else { "new" }
         );
         return Ok(report("unchanged", None, &plan, text));
     }
     if args.dry_run {
-        let text = describe(&plan, "would undo");
+        let text = describe(&plan, &format!("would {}", cmd.name()));
         let mut r = report("planned", None, &plan, text);
         r.next
-            .push((format!("stw undo {}", target.id), "do it".into()));
+            .push((format!("{} {}", cmd.line(), target.id), "do it".into()));
         return Ok(r);
     }
     execute_plan(repo, plan, &top)
+}
+
+/// `stw undo` of an undo or a redo: the operation to take back is named by the way to it.
+fn undo_of_undo(records: &[Record], t: &Record) -> Refusal {
+    if t.command == "undo" {
+        return refuse(
+            "undo-of-undo",
+            format!(
+                "{} is an undo; `stw redo {}` puts its operation back",
+                t.id, t.id
+            ),
+            format!("stw redo {}", t.id),
+        );
+    }
+    // a redo: its operation is the one of the undo it redid
+    let op = records
+        .iter()
+        .find(|u| u.id == t.undo_of)
+        .map(|u| u.undo_of.clone())
+        .filter(|o| records.iter().any(|r| &r.id == o));
+    match op {
+        Some(op) => refuse(
+            "undo-of-undo",
+            format!(
+                "{} is a redo; `stw undo {op}` takes its operation back again",
+                t.id
+            ),
+            format!("stw undo {op}"),
+        ),
+        None => refuse(
+            "undo-of-undo",
+            format!(
+                "{} is a redo; take its operation back with `stw undo` and its id",
+                t.id
+            ),
+            "stw oplog operations",
+        ),
+    }
+}
+
+/// `stw redo` of something that is no undo.
+fn not_an_undo(records: &[Record], t: &Record) -> Refusal {
+    if t.is_undo() {
+        // a redo
+        return match records.iter().find(|u| u.id == t.undo_of) {
+            Some(u) if records.iter().any(|r| r.id == u.undo_of) => refuse(
+                "not-an-undo",
+                format!(
+                    "{} is a redo, not an undo; `stw undo {}` takes its operation back",
+                    t.id, u.undo_of
+                ),
+                format!("stw undo {}", u.undo_of),
+            ),
+            _ => refuse(
+                "not-an-undo",
+                format!("{} is a redo, not an undo", t.id),
+                "stw oplog operations",
+            ),
+        };
+    }
+    if is_undone(records, t) && records.iter().any(|u| u.id == t.undone_by) {
+        return refuse(
+            "not-an-undo",
+            format!(
+                "{} is an operation; it was undone by {}: `stw redo {}` puts it back",
+                t.id, t.undone_by, t.undone_by
+            ),
+            format!("stw redo {}", t.undone_by),
+        );
+    }
+    refuse(
+        "not-an-undo",
+        format!(
+            "{} is an operation, not an undo; `stw undo {}` takes it back",
+            t.id, t.id
+        ),
+        format!("stw undo {}", t.id),
+    )
 }
 
 pub(crate) fn run(
     args: UndoArgs,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> u8 {
+    run_cmd(args, Cmd::Undo, repository)
+}
+
+pub(crate) fn run_redo(
+    args: RedoArgs,
+    repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
+) -> u8 {
+    run_cmd(args.into(), Cmd::Redo, repository)
+}
+
+fn run_cmd(
+    args: UndoArgs,
+    cmd: Cmd,
+    repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
+) -> u8 {
     let json = args.json;
-    match execute(&args, repository) {
+    match execute(&args, cmd, repository) {
         Ok(rep) => {
             if json {
                 let mut doc = json!({
-                    "schema_version": 2, "command": "undo", "outcome": rep.outcome, "writes": rep.writes,
+                    "schema_version": 2, "command": cmd.name(), "outcome": rep.outcome, "writes": rep.writes,
                     "operation": rep.operation, "undo": null,
                     "next": rep.next.iter().map(|(c, w)| json!({"command": c, "why": w})).collect::<Vec<_>>(),
                 });
@@ -1066,7 +1436,7 @@ pub(crate) fn run(
         Err(r) => {
             if json {
                 print_json(&json!({
-                    "schema_version": 2, "command": "undo",
+                    "schema_version": 2, "command": cmd.name(),
                     "outcome": "refused",
                     "writes": [], "operation": null, "undo": null,
                     "next": [{"command": r.next, "why": "see the error"}],
@@ -1121,7 +1491,7 @@ pub(crate) fn operations(
             let mark = if !r.undone_by.is_empty() {
                 format!("undone by {}", r.undone_by)
             } else if r.is_undo() {
-                format!("undo of {}", r.undo_of)
+                format!("{} of {}", r.command, r.undo_of)
             } else {
                 r.state.clone()
             };

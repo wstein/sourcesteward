@@ -6,8 +6,13 @@
   `sync`, `tidy`, `absorb` and `restack` write each ref change into a journal (`<git dir>/stw/journal`, 30 days,
   at least 50 operations; `stw oplog operations` lists it). A ref that moved since is refused; an operation of
   another worktree needs `--force`; `--dry-run` shows the plan. An interrupted undo is finished by the next
-  `stw undo`. The way back of `absorb` works with a staged change left over (#69). Not covered yet: `stw redo`,
+  `stw undo`. The way back of `absorb` works with a staged change left over (#69). Not covered yet:
   `change land`, `change abandon`, `commit`, the worktrees `tidy` removes.
+- **`stw redo`.** Puts back what `stw undo` took back: the newest undo of the current worktree that was not redone, or
+  the undo named by its id. A ref that moved since is refused and never overwritten; `--dry-run` shows the plan; an
+  interrupted redo is finished by the next `stw redo` or closed with `--abort`. Afterwards `stw undo` offers the
+  operation again. The journal keeps an operation and its undo while a kept undo or redo names them.
+- The test-only switch `STW_JOURNAL_NO_FSYNC` is now `STW_TEST_JOURNAL_NO_FSYNC`.
 
 ## 0.6.0
 
