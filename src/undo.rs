@@ -408,10 +408,9 @@ fn plan_for(
                     return Err(refuse(
                         "dirty-worktree",
                         format!(
-                            "{} tracked file(s) in {} are changed and {} moved them; commit or stash them, then run the same command again",
+                            "{} tracked file(s) in {} are changed and the undo moves the branch and its files there; commit or stash them, then run the same command again",
                             ch.dirty_paths + ch.conflicts,
                             worktrees::show(dir),
-                            target.command
                         ),
                         "stw status",
                     ));
@@ -790,6 +789,18 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
         }
         let mut text = String::new();
         for u in &unfinished {
+            // a finished undo that only lacks the mark on its operation is completed, not closed
+            if u.state == STATE_COMPLETED {
+                if let Some(t) = records.iter().find(|t| t.id == u.undo_of) {
+                    mark_undone(repo, t, &u.id).map_err(failed)?;
+                    let _ = writeln!(
+                        text,
+                        "the undo {} of {} was finished; its mark was missing and is set",
+                        u.id, u.undo_of
+                    );
+                    continue;
+                }
+            }
             close_failed(repo, u).map_err(failed)?;
             let _ = writeln!(
                 text,
@@ -958,6 +969,28 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
             let own = candidates.iter().rev().copied().find(|r| {
                 mine(r, &top) && effective(repo, r).map(|e| !e.is_empty()).unwrap_or(false)
             });
+            // a damaged record may be a newer operation than the one found: not silently an older one
+            if let Some(t) = own {
+                let stamp = |id: &str| -> String {
+                    id.rsplit_once('-')
+                        .and_then(|(h, _)| h.rsplit_once('-'))
+                        .map(|(_, s)| s.to_string())
+                        .unwrap_or_default()
+                };
+                if let Some(d) = damaged.iter().find(|d| {
+                    let id = d.split(':').next().unwrap_or("");
+                    stamp(id) >= stamp(&t.id)
+                }) {
+                    return Err(refuse(
+                        "damaged-record",
+                        format!(
+                            "a journal record that is not older than {} cannot be read ({d}); it may be the operation to undo",
+                            t.id
+                        ),
+                        "stw oplog operations",
+                    ));
+                }
+            }
             match own {
                 Some(t) => t,
                 None => {

@@ -510,7 +510,11 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
                 if n.state == journal::STATE_COMPLETED {
                     let op = crate::journal::id_from_run("sync", &n.run_id);
                     v["operation"] = json!(op);
-                    v["undo"] = json!(format!("stw undo {op}"));
+                    v["undo"] = json!(if list.len() == 1 {
+                        format!("stw undo {op}")
+                    } else {
+                        format!("stw undo {op} -C {}", s.path)
+                    });
                 }
             }
             v
@@ -588,9 +592,10 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
             for s in &changed {
                 let n = s.journal.as_ref().expect("filtered");
                 let op = crate::journal::id_from_run("sync", &n.run_id);
-                if changed.len() == 1 {
+                if list.len() == 1 {
                     out += &format!("undo: stw undo {op}\n");
                 } else {
+                    // `stw undo` acts on one repository: the root where this ran does not hold the record
                     out += &format!("undo ({}): stw undo {op} -C {}\n", s.name, s.path);
                 }
             }

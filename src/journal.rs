@@ -660,6 +660,7 @@ pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
     let Ok(all) = list(repo) else {
         return Vec::new();
     };
+    sweep_orphan_holds(repo, &all, now_secs);
     let limit = now_secs.saturating_sub(RETAIN_DAYS * 86_400) * 1_000_000;
     let mut gone = Vec::new();
     let keep_from = all.len().saturating_sub(RETAIN_MIN);
@@ -681,4 +682,41 @@ pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
 /// A parsed object id of a record value.
 pub fn parse_oid(s: &str) -> Result<ObjectId, String> {
     oid_of(s)
+}
+
+/// Hold refs of an operation that has no record (a kill between the holds and the record) and is more than a day old.
+fn sweep_orphan_holds(repo: &gix::Repository, records: &[Record], now_secs: u64) {
+    let Ok(platform) = repo.references() else {
+        return;
+    };
+    let Ok(iter) = platform.prefixed(HOLD_PREFIX) else {
+        return;
+    };
+    let cutoff = stamp(now_secs.saturating_sub(86_400));
+    let mut orphans = Vec::new();
+    for r in iter.flatten() {
+        let name = r.name().as_bstr().to_string();
+        let Some(id) = name
+            .strip_prefix(HOLD_PREFIX)
+            .and_then(|rest| rest.split('/').next())
+        else {
+            continue;
+        };
+        if !valid_id(id) || records.iter().any(|rec| rec.id == id) {
+            continue;
+        }
+        if dir_of(repo).join(format!("{id}.json")).exists() {
+            continue; // a damaged record still owns its holds
+        }
+        let id_stamp = id
+            .rsplit_once('-')
+            .and_then(|(h, _)| h.rsplit_once('-'))
+            .map(|(_, s)| s);
+        if id_stamp.is_some_and(|s| s < cutoff.as_str()) {
+            orphans.push(name);
+        }
+    }
+    for name in orphans {
+        drop_hold(repo, &name);
+    }
 }
