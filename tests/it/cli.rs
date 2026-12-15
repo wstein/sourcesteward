@@ -97,7 +97,8 @@ fn no_output_contains_a_command_or_next_steps() {
         let o = stw(&args);
         assert_eq!(code(&o), 0, "{args:?}: {}", text(&o.stderr));
         let out = text(&o.stdout);
-        for bad in ["next:", "next_steps", "git -C", "undo:", "suggestion"] {
+        // D-20261214-08: stw names its own way back (`undo: stw undo ID`), never a Git command
+        for bad in ["next:", "next_steps", "git -C", "undo: git", "suggestion"] {
             assert!(!out.contains(bad), "{args:?} printed {bad:?}: {out}");
         }
     }
