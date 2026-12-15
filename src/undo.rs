@@ -587,16 +587,17 @@ fn plan_for(
                         "stw status",
                     ));
                 }
-                let blocked = files_in_the_way(
-                    repo,
-                    dir,
-                    s.current.as_deref(),
-                    s.entry.before.as_deref(),
-                )
-                .map_err(failed)?;
+                let blocked =
+                    files_in_the_way(repo, dir, s.current.as_deref(), s.entry.before.as_deref())
+                        .map_err(failed)?;
                 if !blocked.is_empty() {
                     let more = blocked.len().saturating_sub(3);
-                    let mut shown = blocked.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                    let mut shown = blocked
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     if more > 0 {
                         let _ = write!(shown, " and {more} more");
                     }
