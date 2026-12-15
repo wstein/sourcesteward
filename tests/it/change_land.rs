@@ -876,3 +876,53 @@ fn a_mode_that_the_target_took_and_undid_is_not_landed() {
     git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
     refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
 }
+
+#[test]
+fn an_amend_of_another_commit_does_not_replace_the_saved_one() {
+    let fx = repo();
+    let (id, ws, saved) = change_with(&fx, "one");
+    json(&ws, &["save"], 0);
+    // beside it, then amended: the saved commit is still work
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    commit(&ws, "other", "o\n", "other");
+    git(&ws, &["commit", "-q", "--amend", "-m", "other, amended"]);
+    let doc = refused(&fx, &ws, &[&id], "several-work-heads");
+    assert!(
+        git(&fx.path, &["cat-file", "-t", &saved]) == "commit",
+        "{doc}"
+    );
+
+    // amended twice, and reset then committed again: both replace the saved commit
+    for way in ["amend", "reset"] {
+        let (id, ws, _) = change_with(&fx, way);
+        json(&ws, &["save"], 0);
+        if way == "amend" {
+            for n in ["x", "y"] {
+                fs::write(ws.join(way), n).unwrap();
+                git(&ws, &["commit", "-qa", "--amend", "--no-edit"]);
+            }
+        } else {
+            git(&ws, &["reset", "-q", "--soft", "HEAD~1"]);
+            fs::write(ws.join(way), "redone").unwrap();
+            git(&ws, &["add", "-A"]);
+            git(&ws, &["commit", "-qm", "redone"]);
+        }
+        let head = git(&ws, &["rev-parse", "HEAD"]);
+        json(&fx.path, &["land", &id], 0);
+        assert_eq!(main_head(&fx), head, "{way}");
+    }
+}
+
+#[test]
+fn a_title_that_says_fast_forward_is_work() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(
+        &ws,
+        "one",
+        "1\n",
+        "Fast-forward the cache, Already up to date",
+    );
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+}
