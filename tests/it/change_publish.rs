@@ -141,3 +141,18 @@ fn a_named_remote_is_used_and_remembered_and_closing_names_its_branch() {
     let doc = json(&fx.path, &["reopen", &id], 0);
     assert_eq!(doc["status"], "published", "{doc}");
 }
+
+#[test]
+fn publish_pushes_the_work_not_where_the_workspace_points_now() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "x");
+    let work = commit(&ws, "one", "1\n", "one");
+    commit(&fx.path, "m", "m\n", "m");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    json(&fx.path, &["publish", &id], 0);
+    assert_eq!(git(&bare, &["rev-parse", "x"]), work);
+    // two commits beside each other: stw does not pick one
+    commit(&ws, "two", "2\n", "two");
+    let doc = json(&fx.path, &["publish", &id], 1);
+    assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
+}

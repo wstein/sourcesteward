@@ -608,3 +608,163 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     let doc = json(&fx.path, &["land", &id], 0);
     assert_eq!(doc["moved"], true, "{doc}");
 }
+
+#[test]
+fn work_is_followed_through_moves_amends_and_rebases_of_the_workspace() {
+    // saved work, then the workspace moved: the work is still the saved head
+    let fx = repo();
+    let (id, ws, work) = change_with(&fx, "one");
+    json(&ws, &["save"], 0);
+    commit(&fx.path, "m", "m\n", "m");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    json(&ws, &["save"], 0);
+    git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    let doc = refused(&fx, &ws, &[&id], "workspace-not-at-work-head");
+    assert!(doc["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains(&work[..7]));
+    git(&ws, &["checkout", "-q", "--detach", &work]);
+    json(&fx.path, &["land", &id], 0);
+    assert!(fx.path.join("one").is_file());
+
+    // an amend that was never saved: its first version is not work that still has to land
+    let (id, ws, _) = change_with(&fx, "two");
+    json(&ws, &["save"], 0);
+    git(&ws, &["commit", "-q", "--amend", "-m", "two, amended"]);
+    let amended = git(&ws, &["rev-parse", "HEAD"]);
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(main_head(&fx), amended);
+
+    // checkout after the landing
+    let (id, ws, head) = change_with(&fx, "three");
+    json(&ws, &["save"], 0);
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["moved"], false, "{doc}");
+
+    // a rebase by hand that drops a commit the target already has
+    let (id, ws) = start(&fx.path);
+    let picked = commit(&ws, "picked", "p\n", "picked");
+    commit(&ws, "own", "o\n", "own");
+    git(&fx.path, &["cherry-pick", "--no-ff", &picked]);
+    git(&ws, &["rebase", "-q", "main"]);
+    json(&fx.path, &["land", &id], 0);
+    assert!(fx.path.join("own").is_file());
+}
+
+#[test]
+fn a_partial_landing_is_not_a_landing() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    commit(&ws, "two", "2\n", "two");
+    commit(&fx.path, "other", "o\n", "other");
+    git(&fx.path, &["cherry-pick", &one]);
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+}
+
+#[test]
+fn a_merge_with_content_of_its_own_is_not_proved_by_patch_ids() {
+    let fx = repo();
+    let (id, ws, one) = change_with(&fx, "one");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let side = commit(&ws, "side", "s\n", "side");
+    git(&ws, &["merge", "-q", "--no-ff", "--no-commit", &one]);
+    fs::write(ws.join("evil"), "only here\n").unwrap();
+    git(&ws, &["add", "evil"]);
+    git(&ws, &["commit", "-qm", "merge"]);
+    json(&ws, &["save"], 0);
+    commit(&fx.path, "other", "o\n", "other");
+    git(&fx.path, &["cherry-pick", &one, &side]);
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+}
+
+#[test]
+fn odd_file_names_are_compared_as_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let latin1 = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    fs::write(ws.join(latin1), "x").unwrap();
+    fs::write(ws.join(" lead"), "y").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", "names"]);
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    // the same content by another commit is proved
+    fs::write(fx.path.join(latin1), "x").unwrap();
+    fs::write(fx.path.join(" lead"), "y").unwrap();
+    git(&fx.path, &["add", "-A"]);
+    git(&fx.path, &["commit", "-qm", "same"]);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["moved"], false, "{doc}");
+}
+
+#[test]
+fn a_stopped_rebase_in_the_workspace_is_refused_and_a_resolved_one_lands() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "a", "mine\n", "mine");
+    // saved: the resolved commit replaces it
+    json(&ws, &["save"], 0);
+    commit(&fx.path, "a", "theirs\n", "theirs");
+    let stopped = std::process::Command::new("git")
+        .current_dir(&ws)
+        .args(["rebase", "main"])
+        .output()
+        .unwrap();
+    assert!(!stopped.status.success());
+    refused(&fx, &ws, &[&id], "operation-in-progress");
+    put(&ws, "a", "both\n");
+    git(&ws, &["add", "a"]);
+    git(&ws, &["-c", "core.editor=true", "rebase", "--continue"]);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(main_head(&fx), head);
+}
+
+#[test]
+fn local_changes_in_the_way_stay_and_are_not_stashed() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "a", "mine\n", "mine");
+    json(&ws, &["save"], 0);
+    put(&fx.path, "a", "local\n");
+    git(&fx.path, &["config", "merge.autostash", "true"]);
+    refused(&fx, &ws, &[&id], "merge-refused");
+    assert_eq!(fs::read_to_string(fx.path.join("a")).unwrap(), "local\n");
+    assert_eq!(git(&fx.path, &["stash", "list"]), "");
+}
+
+#[test]
+fn land_works_from_inside_the_workspace_it_removes_only_when_the_caller_is_outside() {
+    let fx = repo();
+    let (id, ws, _) = change_with(&fx, "one");
+    let doc = json(&ws, &["land", &id], 1);
+    assert_eq!(doc["error"]["code"], "caller-in-workspace", "{doc}");
+    assert!(ws.is_dir() && live(&fx, &id));
+}
+
+#[test]
+fn ten_changes_leave_no_branch_and_no_work_tree() {
+    let fx = repo();
+    for n in 0..10 {
+        let (id, _, _) = change_with(&fx, &format!("f{n}"));
+        json(&fx.path, &["land", &id], 0);
+    }
+    assert_eq!(
+        git(&fx.path, &["branch", "--format=%(refname)"]),
+        "refs/heads/main"
+    );
+    assert_eq!(git(&fx.path, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(
+        fs::read_dir(fx.path.join(".worktrees")).map_or(0, |d| d.count()),
+        0
+    );
+    assert_eq!(lock_files(&fx.path), Vec::<String>::new());
+    assert_eq!(status(&fx.path), "");
+}
