@@ -6,6 +6,7 @@ mod edges;
 mod id;
 mod land;
 mod proof;
+mod publish;
 mod store;
 
 use std::fmt::Write as _;
@@ -116,6 +117,20 @@ enum ChangeCommand {
         #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
         expires_days: u64,
         /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes GitHub or another remote: push a change to a branch of it (no undo)
+    Publish {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Branch on the remote [default: the one published last, else from the name of the change]
+        #[arg(long, value_name = "NAME")]
+        branch: Option<String>,
+        /// Remote [default: the one published last, else origin]
+        #[arg(long, value_name = "NAME")]
+        remote: Option<String>,
+        /// Show what would happen; write and send nothing
         #[arg(long)]
         dry_run: bool,
     },
@@ -270,6 +285,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Land { .. }) => "change land",
+        Some(ChangeCommand::Publish { .. }) => "change publish",
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
     };
     let json = args.place.json;
@@ -356,6 +372,20 @@ fn execute(
             dry_run,
         }) => abandon(&ctx, &id, force, expires_days, dry_run),
         Some(ChangeCommand::Reopen { id, dry_run }) => reopen(&ctx, &id, dry_run),
+        Some(ChangeCommand::Publish {
+            id,
+            branch,
+            remote,
+            dry_run,
+        }) => {
+            let (cid, _lock) = open_change(&ctx, &id)?;
+            let options = publish::Options {
+                branch,
+                remote,
+                dry_run,
+            };
+            publish::publish(&ctx, &cid, options)
+        }
         Some(ChangeCommand::Land {
             id,
             into,
