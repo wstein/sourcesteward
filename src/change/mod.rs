@@ -5,6 +5,7 @@ mod close;
 mod edges;
 mod id;
 mod land;
+mod lookup;
 mod proof;
 mod publish;
 mod store;
@@ -31,7 +32,9 @@ Its workspace is a detached worktree in .worktrees/, so no branch is blocked and
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
-hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `reopen` is the way back of
+hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
+it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
+trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists. `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
 copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
@@ -162,9 +165,11 @@ enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Reads one change with its history
+    /// Reads one change with its history, by its id or by one of its commits
     Show {
-        /// Change id or a unique prefix of at least 4 characters
+        /// Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at
+        /// least 4 hex digits)
+        #[arg(value_name = "ID_OR_HASH")]
         id: String,
     },
 }
@@ -626,7 +631,15 @@ fn overview(ctx: &Ctx, all: bool) -> Result<Report> {
 }
 
 fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
-    let change = ctx.load(&ctx.resolve(typed)?)?;
+    let found = match lookup::classify(typed)? {
+        lookup::Query::Id => None,
+        lookup::Query::Hash(hex) => Some(lookup::locate(ctx, &hex)?),
+    };
+    let cid = match &found {
+        Some(found) => found.change.clone(),
+        None => ctx.resolve(typed)?,
+    };
+    let change = ctx.load(&cid)?;
     let mut doc = describe(ctx, &change)?;
     let facts = |kinds: &[&str]| -> Vec<Value> {
         change.meta["facts"]
@@ -647,6 +660,54 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     ]));
 
     let mut report = Report::new("shown");
+    let text = &mut report.text;
+    if let Some(found) = &found {
+        let head = change.head.to_string();
+        let sha = found.commit.id.to_string();
+        let is_head = found.commit.id == change.head;
+        let role = match (found.via.contains(&"record"), is_head) {
+            (true, true) => "the head of the change".to_string(),
+            (true, false) => format!("an earlier commit of the change; the head is {}", short(&head)),
+            (false, _) => format!(
+                "names the change in its trailer Stw-Id; the record does not list it (the head is {})",
+                short(&head)
+            ),
+        };
+        let _ = writeln!(text, "commit {}  {:?}", short(&sha), found.commit.subject);
+        let _ = writeln!(text, "  {role}");
+        for (other, has_record) in &found.other_trailers {
+            let _ = writeln!(
+                text,
+                "  its trailer names {other}, {}",
+                if *has_record {
+                    "which does not list it"
+                } else {
+                    "for which no record can be read"
+                }
+            );
+        }
+        if !found.unreadable.is_empty() {
+            let _ = writeln!(
+                text,
+                "  unreadable records: {}",
+                found.unreadable.join(", ")
+            );
+        }
+        report.field(
+            "lookup",
+            json!({
+                "query": typed,
+                "kind": "hash",
+                "commit": sha,
+                "subject": found.commit.subject,
+                "via": found.via,
+                "trailer_ids": found.commit.trailer_ids,
+                "is_head": is_head,
+                "head": head,
+                "unreadable": found.unreadable,
+            }),
+        );
+    }
     let text = &mut report.text;
     let _ = writeln!(text, "change {} (a change id, not a commit)", change.id);
     for key in [
