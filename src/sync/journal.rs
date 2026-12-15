@@ -441,7 +441,9 @@ impl Journal {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         let mut f = opts.open(&tmp).map_err(|e| fail("temporary file", e))?;
-        let wrote = f.write_all(&text).and_then(|()| f.sync_all());
+        let wrote = f
+            .write_all(&text)
+            .and_then(|()| crate::journal::sync_file(&f));
         drop(f);
         if let Err(e) = wrote {
             let _ = std::fs::remove_file(&tmp);
@@ -471,7 +473,7 @@ impl Journal {
         self.written = true;
         #[cfg(unix)]
         std::fs::File::open(&self.dir)
-            .and_then(|d| d.sync_all())
+            .and_then(|d| crate::journal::sync_file(&d))
             .map_err(|e| fail("directory fsync of", e))?;
         Ok(())
     }
