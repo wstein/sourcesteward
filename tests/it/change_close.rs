@@ -507,3 +507,36 @@ fn a_failed_or_interrupted_reopen_leaves_the_change_closed() {
     }
     json(&fx.path, &["reopen", &id], 0);
 }
+
+#[test]
+fn a_rollback_writes_over_nothing_and_keeps_the_copy_when_it_cannot_finish() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, ".env", "old");
+    let bin = tempfile::tempdir().unwrap();
+    // the removal fails, and the file has changed meanwhile
+    let path = fake_git(
+        bin.path(),
+        &format!(
+            r#"case "$*" in *"worktree remove"*) printf new > '{}/.env'; exit 1;; esac"#,
+            ws.display()
+        ),
+    );
+    json_with_path(&fx.path, &["abandon", &id], &path, 1);
+    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "new");
+
+    // the removal fails halfway and the workspace cannot be added again
+    let path = fake_git(
+        bin.path(),
+        &format!(
+            r#"case "$*" in *"worktree remove"*) rm -r '{}'; exit 1;; *"worktree add"*) exit 1;; esac"#,
+            ws.display()
+        ),
+    );
+    json_with_path(&fx.path, &["abandon", &id], &path, 1);
+    assert_eq!(
+        fs::read_to_string(copy_dir(&fx, &id).join(".env")).unwrap(),
+        "new"
+    );
+    assert!(live(&fx, &id));
+}
