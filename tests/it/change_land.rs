@@ -998,3 +998,44 @@ fn a_land_killed_between_its_rebase_and_the_record_names_the_way_out() {
     json(&fx.path, &["land", &id], 0);
     assert!(fx.path.join("one").is_file());
 }
+
+#[test]
+fn a_commit_that_was_taken_over_counts_for_one_only() {
+    // the first one is picked as it is, or changed by a conflict: it stands for one of the two only
+    for conflict in [false, true] {
+        let fx = repo();
+        let (id, ws) = start(&fx.path);
+        // the same author, second and message
+        for file in ["one", "two"] {
+            fs::write(ws.join(file), file).unwrap();
+            git(&ws, &["add", file]);
+            git(&ws, &["commit", "-qm", "wip", "--date=@1700000000 +0000"]);
+        }
+        json(&ws, &["save"], 0);
+        let base = commit(&fx.path, if conflict { "one" } else { "m" }, "m\n", "m");
+        // stop after the first commit
+        let editor = r#"f() { { head -n 1 "$1"; echo break; tail -n +2 "$1"; } > "$1.n" && mv "$1.n" "$1"; }; f"#;
+        let rebase = |args: &[&str]| {
+            std::process::Command::new("git")
+                .current_dir(&ws)
+                .env("GIT_SEQUENCE_EDITOR", editor)
+                .env("GIT_EDITOR", "true")
+                .arg("rebase")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let out = rebase(&["-i", "main"]);
+        assert_eq!(out.status.success(), !conflict, "{out:?}");
+        if conflict {
+            fs::write(ws.join("one"), "both").unwrap();
+            git(&ws, &["add", "one"]);
+            let out = rebase(&["--continue"]);
+            assert!(out.status.success(), "{out:?}");
+        }
+        git(&ws, &["rebase", "--quit"]);
+        let doc = json(&fx.path, &["land", &id], 1);
+        assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
+        assert_eq!(main_head(&fx), base);
+    }
+}
