@@ -540,3 +540,191 @@ fn a_rollback_writes_over_nothing_and_keeps_the_copy_when_it_cannot_finish() {
     );
     assert!(live(&fx, &id));
 }
+
+/// Start `stw change` and kill it with SIGKILL as soon as `ready` holds. It must still be running then.
+fn killed_when(dir: &Path, args: &[&str], ready: impl Fn() -> bool) {
+    assert!(dir.is_absolute(), "unconfined");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .arg("change")
+        .args(args)
+        .spawn()
+        .unwrap();
+    while !ready() {
+        assert!(child.try_wait().unwrap().is_none(), "ended before the kill");
+        std::thread::yield_now();
+    }
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success(), "ended before the kill");
+}
+
+/// A change with many ignored files, so that copying them takes a while.
+fn many_ignored(fx: &Fx) -> (String, PathBuf) {
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "x.txt", "x\n", "x");
+    json(&ws, &["save"], 0);
+    fs::create_dir_all(ws.join("build")).unwrap();
+    for n in 0..4000 {
+        fs::write(ws.join(format!("build/{n}")), format!("content {n}\n")).unwrap();
+    }
+    (id, ws)
+}
+
+#[test]
+fn work_done_after_a_kill_during_the_copy_is_never_moved_away() {
+    let fx = repo();
+    let (id, ws) = many_ignored(&fx);
+    let dir = fx.path.join(".git/stw/changes");
+    let prefix = format!("{id}.ignored.");
+    killed_when(&fx.path, &["abandon", &id], || {
+        fs::read_dir(&dir).is_ok_and(|d| {
+            d.flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        })
+    });
+    assert!(ws.join("x.txt").is_file() && live(&fx, &id));
+    // nothing was removed, so a file renamed by hand is uncommitted work, not a leftover
+    fs::rename(ws.join("x.txt"), ws.join("z.txt")).unwrap();
+    let doc = json(&fx.path, &["abandon", &id], 1);
+    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
+    fs::rename(ws.join("z.txt"), ws.join("x.txt")).unwrap();
+    let new = commit(&ws, "new", "n\n", "new");
+    fs::rename(ws.join("x.txt"), ws.join("z.txt")).unwrap();
+    let doc = json(&fx.path, &["abandon", &id], 1);
+    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
+    assert!(ws.join("z.txt").is_file());
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
+}
+
+#[test]
+fn a_leftover_is_only_moved_while_head_is_what_was_closing() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "x.txt", "x\n", "x");
+    let bin = tempfile::tempdir().unwrap();
+    // killed as the removal starts, nothing removed yet
+    let path = fake_git(
+        bin.path(),
+        r#"case "$*" in *"worktree remove"*) kill -KILL $PPID; exit 1;; esac"#,
+    );
+    run_with_path(&fx.path, &["abandon", &id], &path);
+    let new = commit(&ws, "new", "n\n", "new");
+    fs::rename(ws.join("x.txt"), ws.join("z.txt")).unwrap();
+    let doc = json(&fx.path, &["abandon", &id], 1);
+    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
+
+    // back at that head with every file there: still nothing to finish
+    fs::rename(ws.join("z.txt"), ws.join("x.txt")).unwrap();
+    git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    put(&ws, "untracked", "u");
+    let doc = json(&fx.path, &["abandon", &id], 1);
+    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
+    fs::remove_file(ws.join("untracked")).unwrap();
+    // the commit that was reset away is kept by the record
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    assert!(doc["kept_commits"].to_string().contains(&new), "{doc}");
+}
+
+#[test]
+fn what_only_the_reflog_holds_is_saved_before_a_leftover_is_moved() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "x.txt", "x\n", "x");
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git(
+        bin.path(),
+        r#"case "$*" in *"worktree remove"*) kill -KILL $PPID; exit 1;; esac"#,
+    );
+    run_with_path(&fx.path, &["abandon", &id], &path);
+    let new = commit(&ws, "new", "n\n", "new");
+    git(&ws, &["reset", "-q", "--hard", &one]);
+    fs::remove_file(ws.join("x.txt")).unwrap();
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    assert!(doc["leftover"].is_string(), "{doc}");
+    let kept = git(
+        &fx.path,
+        &["for-each-ref", &format!("refs/stw/recovery/{id}/")],
+    );
+    assert!(kept.contains(&new), "{kept}");
+}
+
+#[test]
+fn a_reopen_killed_during_the_restore_goes_on() {
+    let fx = repo();
+    let (id, ws) = many_ignored(&fx);
+    json(&fx.path, &["abandon", &id], 0);
+    let first = ws.join("build/0");
+    killed_when(&fx.path, &["reopen", &id], || {
+        fs::read_dir(ws.join("build")).is_ok_and(|mut d| d.next().is_some())
+    });
+    assert!(ws.is_dir() && !live(&fx, &id));
+    let findings = json(&fx.path, &[], 0)["findings"].to_string();
+    assert!(
+        findings.contains(&format!("stw change reopen {id}")),
+        "{findings}"
+    );
+    // a file that the kill left half written
+    fs::write(&first, "cont").unwrap();
+    let doc = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["skipped"], j!([]), "{doc}");
+    assert!(live(&fx, &id) && !copy_dir(&fx, &id).exists());
+    // it went on in the folder it had made: nothing was set aside
+    assert_eq!(fs::read_dir(ws.parent().unwrap()).unwrap().count(), 1);
+    for n in 0..4000 {
+        let text = fs::read_to_string(ws.join(format!("build/{n}"))).unwrap();
+        assert_eq!(text, format!("content {n}\n"));
+    }
+    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+}
+
+#[test]
+fn a_reopen_killed_while_git_adds_the_workspace_starts_again() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    put(&ws, ".env", "y");
+    json(&fx.path, &["abandon", &id], 0);
+    let bin = tempfile::tempdir().unwrap();
+    // killed after git made the folder, before stw marked it
+    let path = fake_git_wrapping(bin.path(), "worktree add", "", "kill -KILL $PPID");
+    run_with_path(&fx.path, &["reopen", &id], &path);
+    assert!(ws.is_dir() && !live(&fx, &id));
+    let findings = json(&fx.path, &[], 0)["findings"].to_string();
+    assert!(
+        findings.contains(&format!("stw change reopen {id}")),
+        "{findings}"
+    );
+    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
+    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
+    assert!(live(&fx, &id));
+}
+
+#[test]
+fn a_copy_that_fails_names_the_file_and_a_copy_left_behind_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "build/secret", "s");
+    fs::set_permissions(ws.join("build/secret"), fs::Permissions::from_mode(0)).unwrap();
+    // root reads everything
+    if fs::read(ws.join("build/secret")).is_err() {
+        let doc = json(&fx.path, &["abandon", &id], 1);
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(message.contains("build/secret"), "{doc}");
+    }
+    fs::set_permissions(ws.join("build/secret"), fs::Permissions::from_mode(0o644)).unwrap();
+
+    // killed after the removal, before the record
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(bin.path(), "worktree remove", "", "kill -KILL $PPID");
+    run_with_path(&fx.path, &["abandon", &id], &path);
+    assert!(!ws.exists() && live(&fx, &id));
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    let archive = doc["archive"].as_str().unwrap_or("");
+    assert!(archive.ends_with(&format!("{id}.ignored")), "{doc}");
+}

@@ -458,10 +458,10 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     let look = format!("stw change show {cid}");
-    let aside = if options.dry_run {
-        None
+    let (change, aside) = if options.dry_run {
+        (change, None)
     } else {
-        close::set_leftover_aside(ctx, &change)?
+        close::set_leftover_aside(ctx, change)?
     };
     let place = close::place(ctx, &change)?;
     if let Some((ws, admin)) = place.here() {

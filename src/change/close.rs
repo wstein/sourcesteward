@@ -509,8 +509,9 @@ impl Copy {
 }
 
 /// Put the files of a copy into a workspace. Nothing that exists is overwritten and nothing is written
-/// through a link; what stays out is returned.
-pub fn extract(copy: &Path, ws: &Path) -> Result<(usize, Vec<String>)> {
+/// through a link; what stays out is returned. A file that holds what the copy holds counts as restored.
+/// With `resume`, a file that a killed restore left half written is written again.
+pub fn extract(copy: &Path, ws: &Path, resume: bool) -> Result<(usize, Vec<String>)> {
     let mut walk = Walk::default();
     walk.visit(copy, Path::new(""));
     let mut restored = 0;
@@ -519,13 +520,29 @@ pub fn extract(copy: &Path, ws: &Path) -> Result<(usize, Vec<String>)> {
         let inside = rel
             .components()
             .all(|c| matches!(c, Component::Normal(n) if n != ".git"));
-        let free = inside && parents(ws, rel)? && fs::symlink_metadata(ws.join(rel)).is_err();
-        if free {
-            copy_entry(&copy.join(rel), &ws.join(rel))?;
-            restored += 1;
-        } else {
+        if !(inside && parents(ws, rel)?) {
             skipped.push(p2s(rel));
+            continue;
         }
+        let (from, to) = (copy.join(rel), ws.join(rel));
+        match fs::symlink_metadata(&to) {
+            Err(_) => copy_entry(&from, &to)?,
+            Ok(there) if there.is_file() && fs::symlink_metadata(&from)?.is_file() => {
+                let (kept, found) = (fs::read(&from)?, fs::read(&to)?);
+                if found != kept {
+                    if !(resume && kept.starts_with(&found)) {
+                        skipped.push(p2s(rel));
+                        continue;
+                    }
+                    fs::copy(&from, &to)?;
+                }
+            }
+            Ok(_) => {
+                skipped.push(p2s(rel));
+                continue;
+            }
+        }
+        restored += 1;
     }
     Ok((restored, skipped))
 }
@@ -697,6 +714,13 @@ pub fn close(
             .to_str()
             .ok_or_else(|| Refusal::failed("the workspace path is not UTF-8"))?
             .to_string();
+        // said right before the removal, so that a run killed in it is recognised and finished
+        change
+            .local
+            .insert("closing".into(), json!(change.head.to_string()));
+        if let Err(e) = ctx.save_local(&cid, &change.local) {
+            return Err(undo_closing(ctx, change, ws, copy, e));
+        }
         if let Err(e) = run(&ctx.main, WorkspaceOp::RemoveWorktree { path }) {
             let e = Refusal::new(
                 "worktree-remove-failed",
@@ -768,7 +792,7 @@ fn undo_closing(
         match &copy {
             // files that are still there are left alone
             Some(copy) => {
-                let (_, skipped) = extract(&copy.path, ws)?;
+                let (_, skipped) = extract(&copy.path, ws, false)?;
                 Ok(skipped
                     .iter()
                     .all(|rel| ws.join(rel).symlink_metadata().is_ok()))
@@ -800,43 +824,85 @@ fn undo_closing(
     why
 }
 
-/// A close that was killed leaves a workspace that is only partly there. It is moved aside, never
-/// deleted, and the change can be closed; returns where it went.
-pub fn set_leftover_aside(ctx: &Ctx, change: &Change) -> Result<Option<PathBuf>> {
-    if change.local.get("closing").is_none() {
-        return Ok(None);
+/// A close that was killed while it removed the workspace leaves a workspace that is only partly there.
+/// It is moved aside, never deleted, so that the change can be closed. Only when the removal had started,
+/// `HEAD` is still the head that was being closed and tracked files (or `.git`) are really gone. What the
+/// workspace holds and the record does not is saved before its git dir goes. Returns the change as it is
+/// now and where the folder went.
+pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<PathBuf>)> {
+    // written right before the removal, never before: a run killed earlier removed nothing
+    if change.local.get("closing").and_then(Value::as_str) != Some(&change.head.to_string()) {
+        return Ok((change, None));
     }
-    let Some(ws) = ctx.workspace_of(change).filter(|ws| ws.is_dir()) else {
-        return Ok(None);
+    let Some(ws) = ctx.workspace_of(&change).filter(|ws| ws.is_dir()) else {
+        return Ok((change, None));
     };
-    let half = match ctx.workspace_state(change) {
+    let admin = ctx
+        .registered_admin(&ws)
+        .filter(|admin| ctx.marker_names(admin, &change));
+    if let Some(admin) = &admin {
+        if ctx.head_of(admin)? != (Some(change.head), None) {
+            return Ok((change, None));
+        }
+    }
+    let half = match ctx.workspace_state(&change) {
         Workspace::Ok { .. } => {
             let out = run(&ws, WorkspaceOp::StatusAll)
                 .map_err(|e| Refusal::failed(format!("git status: {e}")))?;
-            let lines = out.split('\0').filter(|l| !l.is_empty());
+            let lines: Vec<&str> = out.split('\0').filter(|l| !l.is_empty()).collect();
             // files that the removal had taken, next to files written since: nothing tracked was edited
-            let lines: Vec<&str> = lines.collect();
             lines.iter().any(|l| l.starts_with(" D"))
                 && lines
                     .iter()
                     .all(|l| l.starts_with(" D") || l.starts_with("??"))
         }
-        _ => true,
+        // the removal took `.git`; a folder that has one is something else
+        _ => ws.join(".git").symlink_metadata().is_err(),
     };
     if !half || !ws.starts_with(ctx.workspaces()) {
-        return Ok(None);
+        return Ok((change, None));
     }
-    let admin = ctx
-        .registered_admin(&ws)
-        .filter(|admin| ctx.marker_names(admin, change));
-    let aside = ctx
-        .workspaces()
-        .join(format!("{}.leftover-{}", change.id, now()));
+    let change = match &admin {
+        Some(admin) => {
+            let update = edges::update(ctx, &change, change.head, &edges::reflog(admin))?;
+            super::write_update(ctx, &change, &update)?
+        }
+        None => change,
+    };
+    let aside = leftover(ctx, &change.id);
     fs::rename(&ws, &aside)?;
     if let Some(admin) = admin {
         fs::remove_dir_all(admin)?;
     }
-    Ok(Some(aside))
+    Ok((change, Some(aside)))
+}
+
+/// A free name for a folder that is moved aside.
+fn leftover(ctx: &Ctx, cid: &str) -> PathBuf {
+    ctx.workspaces().join(format!("{cid}.leftover-{}", now()))
+}
+
+/// Is the folder that an unfinished `reopen` left a workspace that it can go on with? Its git dir names
+/// this change and is complete. Work committed there since stays where it is.
+fn resumable(ctx: &Ctx, change: &Change, path: &Path) -> Result<bool> {
+    let Some(admin) = ctx
+        .admin_dir(path)
+        .filter(|admin| ctx.marker_names(admin, change) && !admin.join("locked").exists())
+    else {
+        return Ok(false);
+    };
+    let (head, branch) = ctx.head_of(&admin)?;
+    if branch.is_some() {
+        return Ok(false);
+    }
+    if head != Some(change.head) {
+        return Ok(true);
+    }
+    let out = run(path, WorkspaceOp::StatusAll)
+        .map_err(|e| Refusal::failed(format!("git status: {e}")))?;
+    Ok(!out
+        .split('\0')
+        .any(|l| l.starts_with(" D") || l.starts_with("D ")))
 }
 
 /// What `reopen` did.
@@ -880,12 +946,24 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
             look,
         ));
     }
-    if path.symlink_metadata().is_ok() {
-        return Err(Refusal::new(
-            "workspace-exists",
-            format!("{} exists already", path.display()),
-            look,
-        ));
+    // an earlier `reopen` that did not finish may have left the folder
+    let found = path.symlink_metadata().ok();
+    let mut resume = false;
+    if let Some(found) = &found {
+        let ours = change.local.contains_key("reopening")
+            && found.is_dir()
+            && !path.join(".git").is_dir()
+            && ctx.admin_dir(&path).is_none_or(|admin| {
+                Ctx::marker(&admin).is_empty() || ctx.marker_names(&admin, change)
+            });
+        if !ours {
+            return Err(Refusal::new(
+                "workspace-exists",
+                format!("{} exists already", path.display()),
+                look,
+            ));
+        }
+        resume = resumable(ctx, change, &path)?;
     }
     let status = change
         .facts("closed")
@@ -905,17 +983,25 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
     if dry_run {
         return Ok(done);
     }
-    // a registration whose folder was deleted by hand would block `worktree add`
-    if let Some(admin) = ctx
-        .registered_admin(&path)
-        .filter(|admin| !admin.join("locked").exists())
-    {
-        fs::remove_dir_all(admin)?;
+    let mut local = change.local.clone();
+    local.insert("reopening".into(), json!(true));
+    ctx.save_local(cid, &local)?;
+    if !resume {
+        let admin = ctx.registered_admin(&path);
+        // a folder that cannot be gone on with is kept under another name
+        if found.is_some() {
+            fs::rename(&path, leftover(ctx, cid))?;
+        }
+        // a registration whose folder is gone would block `worktree add`; a lock of the user stays
+        if let Some(admin) = admin.filter(|admin| found.is_some() || !admin.join("locked").exists())
+        {
+            fs::remove_dir_all(admin)?;
+        }
+        add_workspace(ctx, cid, &path, change.head)?;
     }
-    add_workspace(ctx, cid, &path, change.head)?;
     let back = (|| -> Result<()> {
         if let Some(copy) = &copy {
-            let (restored, skipped) = extract(copy, &path)?;
+            let (restored, skipped) = extract(copy, &path, resume)?;
             done.restored = restored;
             done.skipped = skipped;
         }
@@ -927,11 +1013,20 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
         ctx.update_refs(&moved_refs(ctx, change, CLOSED, LIVE, meta)?)
     })();
     if let Err(e) = back {
-        super::discard_workspace(ctx, &path);
+        // a folder that was found may hold work: it stays, and the next `reopen` goes on
+        if !resume {
+            super::discard_workspace(ctx, &path);
+        }
         return Err(e);
     }
-    let mut local = change.local.clone();
-    for key in ["closed", "closed_status", "last_slot", "slot", "closing"] {
+    for key in [
+        "closed",
+        "closed_status",
+        "last_slot",
+        "slot",
+        "closing",
+        "reopening",
+    ] {
         local.remove(key);
     }
     local.insert("saved_head".into(), json!(change.head.to_string()));
