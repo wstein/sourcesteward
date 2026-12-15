@@ -522,8 +522,18 @@ fn a_redo_killed_at_any_step_can_be_aborted_and_planned_again() {
         ok(&o);
         assert!(o.out.contains(&r), "{step}: {}", o.out);
         assert_eq!(rev(&fx, "HEAD"), at_kill, "{step}: abort changes no ref");
-        assert_eq!(record(&fx, &r)["state"], "failed", "{step}");
-        assert_eq!(record(&fx, &u)["undone_by"], "", "{step}");
+        // the ref stands at its value already: the redo is completed, else closed as failed
+        let done = at_kill == after;
+        assert_eq!(
+            record(&fx, &r)["state"],
+            if done { "completed" } else { "failed" },
+            "{step}"
+        );
+        assert_eq!(
+            record(&fx, &u)["undone_by"],
+            if done { r.as_str() } else { "" },
+            "{step}"
+        );
         refused(&redo(&fx, &["--abort"]), "nothing-to-abort");
         // both values stay held
         assert_eq!(
@@ -533,14 +543,10 @@ fn a_redo_killed_at_any_step_can_be_aborted_and_planned_again() {
         );
         // planned again: it finishes when the branch is where the abort left it, else it is refused whole
         if at_kill == after {
-            // the kill came after the ref moved: the operation stands, the redo has nothing left
-            let o = redo(&fx, &[]);
-            assert!(
-                o.rc == 0 || o.err.contains("moved-since"),
-                "{step}: {}\n{}",
-                o.out,
-                o.err
-            );
+            // the kill came after the ref moved: the redo was completed by the abort, nothing is left
+            refused(&redo(&fx, &[]), "nothing-to-redo");
+            ok(&undo(&fx, &[]));
+            assert_eq!(rev(&fx, "HEAD"), before, "{step}");
         } else {
             ok(&redo(&fx, &[]));
             assert_eq!(rev(&fx, "HEAD"), after, "{step}");
@@ -820,6 +826,34 @@ fn an_undo_that_retention_removed_leaves_nothing_to_redo_and_no_hold_behind() {
 // ---------------------------------------------------------------------------------------------------------------
 // follow-up of #74: a redo refuses after a later operation; the nits of the review
 // ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn abort_completes_an_undo_whose_refs_stand_at_their_values_and_the_redo_works() {
+    for step in ["after-refs", "before-finish"] {
+        let (fx, before) = leftover();
+        let op = absorb(&fx, &fx.r)["operation"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let after = rev(&fx, "HEAD");
+        super::undo::killed(&fx, step, &[]);
+        assert_eq!(rev(&fx, "HEAD"), before, "{step}");
+        let o = undo(&fx, &["--abort"]);
+        ok(&o);
+        let u = newest(&fx, "undo");
+        assert_eq!(record(&fx, &u)["state"], "completed", "{step}");
+        assert_eq!(record(&fx, &op)["undone_by"], u.as_str(), "{step}");
+        assert!(
+            record(&fx, &u)["refs"][0]["state"] == "completed",
+            "{step}: {}",
+            record(&fx, &u)
+        );
+        // the redo sees the undo
+        ok(&redo(&fx, &["--dry-run"]));
+        ok(&redo(&fx, &[&u]));
+        assert_eq!(rev(&fx, "HEAD"), after, "{step}");
+    }
+}
 
 #[test]
 fn messages_name_the_operation_not_the_undo() {

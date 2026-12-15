@@ -879,6 +879,32 @@ fn close_failed(repo: &gix::Repository, u: &Record) -> Result<(), String> {
     j.set_state(STATE_FAILED)
 }
 
+/// Every ref of the interrupted undo that is not failed stands at the value the undo wanted (a kill after the refs
+/// moved): `--abort` finishes such a record instead of closing it as failed.
+fn all_at_wanted(repo: &gix::Repository, u: &Record) -> bool {
+    let live: Vec<&RefChange> = u.refs.iter().filter(|e| e.state != STATE_FAILED).collect();
+    !live.is_empty()
+        && live
+            .iter()
+            .all(|e| direct_value(repo, &e.name).is_ok_and(|now| now == e.after))
+}
+
+/// Complete the interrupted record `u`: its entries, then the record, with the hold of the new values.
+fn complete_record(repo: &gix::Repository, u: &Record) -> Result<(), String> {
+    let mut j = Journal::from_record(repo, u.clone());
+    for i in 0..j.rec.refs.len() {
+        if j.rec.refs[i].state == STATE_PREPARED {
+            let want = j.rec.refs[i]
+                .after
+                .as_deref()
+                .map(journal::parse_oid)
+                .transpose()?;
+            j.finish_ref(repo, i, STATE_COMPLETED, want)?;
+        }
+    }
+    j.finish()
+}
+
 /// No ref of the interrupted undo stands at the value the undo wanted.
 fn nothing_done(repo: &gix::Repository, u: &Record) -> bool {
     u.refs
@@ -1031,6 +1057,21 @@ fn decide(
                     let _ = writeln!(
                         text,
                         "the {} {} of {} was finished; its mark was missing and is set",
+                        cmd.name(),
+                        u.id,
+                        u.undo_of
+                    );
+                    continue;
+                }
+            }
+            // every ref stands at its value already: the run is finished, not closed as failed
+            if all_at_wanted(repo, u) {
+                if let Some(t) = records.iter().find(|t| t.id == u.undo_of) {
+                    complete_record(repo, u).map_err(failed)?;
+                    mark_undone(repo, t, &u.id).map_err(failed)?;
+                    let _ = writeln!(
+                        text,
+                        "completed the interrupted {} {} of {}: every ref stands at its value already",
                         cmd.name(),
                         u.id,
                         u.undo_of
