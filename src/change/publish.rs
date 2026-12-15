@@ -246,7 +246,7 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         format!("the pull request of {branch} shows the new head; without one: {gh}")
     };
     report.text = format!(
-        "published {cid}: {remote}/{branch} at {}\nleft to you: {left}\nundo: none (stw does not take a push back; delete the branch on {remote})\n",
+        "published {cid}: {remote}/{branch} at {}\nleft to you: {left}\nno git hook ran (a pre-push hook included)\nundo: none (stw does not take a push back; delete the branch on {remote})\n",
         short(&tip.to_string())
     );
     report.field("gh", json!(gh));
