@@ -734,3 +734,14 @@ fn only_one_worktree_add_runs_at_a_time() {
     });
     assert!(!seen.exists(), "two `git worktree add` overlapped");
 }
+
+#[test]
+fn expect_head_needs_the_full_commit_id() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let base = git(&ws, &["rev-parse", "HEAD"]);
+    commit(&ws, "b", "b\n", "b");
+    let doc = json(&fx.path, &["save", &id, "--expect-head", &base[..12]], 2);
+    assert_eq!(doc["error"]["code"], "short-sha", "{doc}");
+    json(&fx.path, &["save", &id, "--expect-head", &base], 0);
+}
