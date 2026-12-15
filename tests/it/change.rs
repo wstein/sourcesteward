@@ -638,6 +638,11 @@ fn help_says_what_reads_and_what_changes() {
     assert!(help(&["save", "--help"]).starts_with("Changes "));
     assert!(help(&["list", "--help"]).starts_with("Reads "));
     assert!(help(&["show", "--help"]).starts_with("Reads "));
+    for command in ["land", "abandon", "reopen"] {
+        assert!(help(&[command, "--help"]).starts_with("Changes the repository:"));
+    }
+    assert!(help(&["publish", "--help"]).starts_with("Changes GitHub"));
+    assert!(help(&["publish", "--help"]).contains("(no undo)"));
 }
 
 #[test]

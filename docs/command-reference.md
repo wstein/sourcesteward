@@ -1463,16 +1463,20 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 
 ```text
 Reads the open changes (no subcommand): a change is the unit of work instead of a branch.
-`start` and `save` write.
+`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.
 
 Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
-  start  Changes the repository: a new change and its detached workspace in .worktrees/
-  save   Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
-  list   Reads the open changes (the same as `stw change`)
-  show   Reads one change with its history
-  help   Print this message or the help of the given subcommand(s)
+  start    Changes the repository: a new change and its detached workspace in .worktrees/
+  save     Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
+  list     Reads the open changes (the same as `stw change`)
+  land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
+  publish  Changes GitHub or another remote: push a change to a branch of it (no undo)
+  abandon  Changes the repository: close a change without landing it and remove its workspace
+  reopen   Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
+  show     Reads one change with its history
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --all
@@ -1495,13 +1499,19 @@ Options:
 
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
 Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
-No command closes a change yet (publish, land, abandon and reopen are not built): every `start` keeps
-its workspace and its refs.
+`land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
+moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
+changes nothing. It never pushes. `publish` pushes to a remote and creates no local branch; opening the
+pull request is left to you. `abandon` closes a change without landing it. `reopen` is the way back of
+`abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
+refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
+copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
   1  refused or failed; the output names a code and the next command
   2  wrong call or no repository; nothing was done
+  130  interrupted
 
 --json prints one JSON object with "schema_version", "command", "outcome", "writes" and "next".
 
@@ -1589,6 +1599,169 @@ Usage: stw change list [OPTIONS]
 Options:
       --all
           Also list closed changes
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change land`
+
+```text
+Changes the repository: move the target to the work of a change (fast-forward only) and close it
+
+Usage: stw change land [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --into <BRANCH>
+          Target branch [default: main, else master]; a remote-tracking branch is only proved
+
+      --check <CMD>
+          Run this shell command in the workspace on the exact head before the move (repeatable)
+
+      --expect-head <SHA>
+          The reviewed head in full; refuses any other and never rebases
+
+      --force
+          Remove ignored entries that are too large to be copied
+
+      --expires-days <N>
+          How long the closed change is kept
+
+          [default: 14]
+
+      --dry-run
+          Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change publish`
+
+```text
+Changes GitHub or another remote: push a change to a branch of it (no undo)
+
+Usage: stw change publish [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --branch <NAME>
+          Branch on the remote [default: the one published last, else from the name of the change]
+
+      --remote <NAME>
+          Remote [default: the one published last, else origin]
+
+      --dry-run
+          Show what would happen; write and send nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change abandon`
+
+```text
+Changes the repository: close a change without landing it and remove its workspace
+
+Usage: stw change abandon [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --force
+          Remove ignored entries that are too large to be copied
+
+      --expires-days <N>
+          How long the closed change is kept
+
+          [default: 14]
+
+      --dry-run
+          Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change reopen`
+
+```text
+Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
+
+Usage: stw change reopen [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --dry-run
+          Show what would happen and write nothing
 
       --json
           Print one JSON object instead of text

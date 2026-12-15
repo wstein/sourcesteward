@@ -1,6 +1,6 @@
 //! `stw change`: a change instead of a branch as the unit of work (D-20261213-01). Stage 1 of the port of
-//! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`. Names and output follow the
-//! accepted command line design (D-20261214-09). No command closes a change yet.
+//! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`; stage 2: `land`, `publish`,
+//! `abandon` and `reopen`. Names and output follow the accepted command line design (D-20261214-09).
 mod close;
 mod edges;
 mod id;
@@ -27,8 +27,13 @@ const NAME_LIMIT: usize = 120;
 pub(crate) const HELP: &str = "\
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
 Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
-`abandon` closes a change and `reopen` brings it back; a closed change is kept below refs/stw/recovery/
-until it expires (nothing deletes it yet).
+`land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
+moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
+changes nothing. It never pushes. `publish` pushes to a remote and creates no local branch; opening the
+pull request is left to you. `abandon` closes a change without landing it. `reopen` is the way back of
+`abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
+refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
+copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
