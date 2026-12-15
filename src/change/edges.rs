@@ -147,17 +147,32 @@ fn classify(ctx: &Ctx, base: ObjectId, old: ObjectId, new: ObjectId) -> Result<C
     )
 }
 
-/// The reflog says that `new` replaced the head before it: `commit --amend`, or a reset right before.
-fn amend_evidence(log: &[Entry], new: ObjectId) -> bool {
-    for (i, entry) in log.iter().enumerate() {
-        if entry.new == new && !moving(&entry.subject) {
-            if action(&entry.subject) == "commit (amend)" {
+/// The reflog says that `new` replaced `old`: a chain of `commit --amend` that starts at `old`, or a
+/// reset away from `old` right before the commit. An amend of another commit says nothing about `old`.
+fn amend_evidence(log: &[Entry], new: ObjectId, old: ObjectId) -> bool {
+    let amend = |e: &Entry| action(&e.subject) == "commit (amend)";
+    let Some(mut at) = log.iter().position(|e| e.new == new && !moving(&e.subject)) else {
+        return false;
+    };
+    let amended = amend(&log[at]);
+    while let Some(before) = log.get(at + 1) {
+        if amended {
+            if before.new == old {
                 return true;
             }
-            return log
-                .get(i + 1)
-                .is_some_and(|before| before.subject.starts_with("reset"));
+            if !amend(before) {
+                return false;
+            }
+        } else {
+            // only resets may stand between `old` and the new commit
+            if !before.subject.starts_with("reset") {
+                return false;
+            }
+            if log.get(at + 2).is_some_and(|e| e.new == old) {
+                return true;
+            }
         }
+        at += 1;
     }
     false
 }
@@ -361,7 +376,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
                 && ctx.repo.find_commit(head)?.tree_id()?
                     == ctx.repo.find_commit(old)?.tree_id()?);
         if !supersedes && origin == "work" {
-            supersedes = (class.kind == "amend" && amend_evidence(log, head))
+            supersedes = (class.kind == "amend" && amend_evidence(log, head, old))
                 || rebase_evidence(ctx, log, head, old)?;
         }
         next.add_fact(
