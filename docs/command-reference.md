@@ -1504,7 +1504,7 @@ changed tracked file refuses with `dirty-worktree`. A staged change that `absorb
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. An interrupted
 undo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort` closes
-it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` puts an undone operation back.
+it in any case and changes no ref; when every ref stands at its value already, `--abort` completes the undo instead (then `stw redo` works). A damaged journal record is named and skipped. `stw redo` puts an undone operation back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -1558,15 +1558,17 @@ undo, as printed by `stw undo` and listed by `stw oplog operations`). Afterwards
 A ref that moved since the undo (a new commit, another operation) is refused with `moved-since` and nothing is
 written; a redo never overwrites. An undo of another worktree is refused with `foreign-operation`; `--force` overrides
 only that. A branch that is checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not
-override it. Other refusals: `nothing-to-redo` (no undo to redo), `already-redone`, `not-an-undo` (the ID names an
-operation or a redo), `values-gone` (the commits of the operation are no longer in the repository), `unfinished-undo`
-(an interrupted undo is finished by `stw undo` first). Only the ref moves, unless the operation moved index and files
+override it. A new operation of `stw` after the undo (`sync`, `tidy`, `absorb`, `restack` that moved a ref) is refused as
+`moved-since`, with or without an ID. Other refusals: `nothing-to-redo` (no undo to redo), `already-redone`, `not-an-undo`
+(the ID names an operation or a redo), `values-gone` (the commits of the operation are no longer in the repository),
+`file-in-the-way` (an untracked or ignored file stands where `sync` put a file), `unfinished-undo` (an interrupted undo
+is finished by `stw undo` first), `unfinished-redo` (an interrupted redo is finished by `stw redo` first). Only the ref moves, unless the operation moved index and files
 (`sync`): then `git reset --keep` runs in that worktree and a changed tracked file refuses with `dirty-worktree`. The
 operations are the ones `stw undo` covers: `sync`, `tidy`, `absorb`, `restack`.
 
 A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/. A
 redo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort`
-closes it in any case and changes no ref. The journal keeps the undo and its operation as long as the undo is kept
+closes it in any case and changes no ref; when every ref stands at its value already, `--abort` completes the redo instead. The journal keeps the undo and its operation as long as the undo is kept
 (30 days and at least 50 operations).
 
 Exit codes:
