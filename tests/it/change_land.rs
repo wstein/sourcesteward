@@ -931,3 +931,70 @@ fn a_title_that_says_fast_forward_is_work() {
     git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
     refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
 }
+
+#[test]
+fn a_rebase_that_was_quit_halfway_replaces_nothing() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    let two = commit(&ws, "two", "2\n", "two");
+    json(&ws, &["save"], 0);
+    let base = commit(&fx.path, "m", "m\n", "m");
+    let out = std::process::Command::new("git")
+        .current_dir(&ws)
+        .env("GIT_SEQUENCE_EDITOR", "sed -i.bak '1s/^pick/edit/'")
+        .args(["rebase", "-i", "main"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    git(&ws, &["rebase", "--quit"]);
+    let doc = json(&fx.path, &["land", &id], 1);
+    assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
+    assert_eq!(main_head(&fx), base);
+    assert!(live(&fx, &id));
+    assert!(
+        git(&fx.path, &["for-each-ref", "refs/stw/"]).contains(&two)
+            || git(&ws, &["cat-file", "-t", &two]) == "commit"
+    );
+}
+
+#[test]
+fn a_fixup_by_hand_onto_a_moved_target_lands() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "f\n", "feature");
+    commit(&ws, "f", "f, fixed\n", "fixup! feature");
+    json(&ws, &["save"], 0);
+    commit(&fx.path, "m", "m\n", "m");
+    let out = std::process::Command::new("git")
+        .current_dir(&ws)
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .args(["rebase", "-i", "--autosquash", "main"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(main_head(&fx), head);
+}
+
+#[test]
+fn a_land_killed_between_its_rebase_and_the_record_names_the_way_out() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    json(&ws, &["save"], 0);
+    commit(&fx.path, "other", "o\n", "other");
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(bin.path(), "reset --keep", "", "kill -KILL $PPID");
+    let out = run_with_path(&fx.path, &["land", &id], &path);
+    assert_eq!(out.status.code(), None, "{out:?}");
+    let doc = json(&fx.path, &["land", &id], 1);
+    let way = format!("git -C {} checkout --detach {head}", ws.display());
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(&way),
+        "{doc}"
+    );
+    git(&ws, &["checkout", "-q", "--detach", &head]);
+    json(&fx.path, &["land", &id], 0);
+    assert!(fx.path.join("one").is_file());
+}

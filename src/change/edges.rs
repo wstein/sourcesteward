@@ -8,6 +8,7 @@ use std::path::Path;
 use gix::ObjectId;
 use serde_json::json;
 
+use super::proof::{changed_paths, entry};
 use super::store::{Change, Ctx};
 use super::Result;
 use crate::patch_id::commit_patch_id;
@@ -200,6 +201,48 @@ fn rebase_evidence(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Re
     Ok(false)
 }
 
+/// Who wrote a commit and what it says: a rebase keeps both, also through a conflict.
+fn written(ctx: &Ctx, commit: ObjectId) -> Result<(String, Vec<u8>)> {
+    let commit = ctx.repo.find_commit(commit)?;
+    let author = commit.author()?;
+    Ok((
+        format!("{} {} {}", author.name, author.email, author.time),
+        commit.message_raw()?.to_vec(),
+    ))
+}
+
+/// Has a rebase that ended at `new` taken over every commit of `old`? Each one is there with the same
+/// patch or with the same author and message, or the paths it changed are now what `old` had there
+/// (`fixup`, `squash`). A commit that was dropped, or not reached, is none of these.
+fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
+    let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
+        return Ok(false);
+    };
+    let base = base.detach();
+    let theirs = without_merges(ctx, range_commits(&ctx.repo, new, base)?)?;
+    let patches: BTreeSet<ObjectId> = patch_ids(ctx, &theirs)?.into_iter().collect();
+    let mut texts = BTreeSet::new();
+    for commit in &theirs {
+        texts.insert(written(ctx, *commit)?);
+    }
+    for commit in without_merges(ctx, range_commits(&ctx.repo, old, base)?)? {
+        if commit_patch_id(&ctx.repo, commit)?.is_some_and(|p| patches.contains(&p))
+            || texts.contains(&written(ctx, commit)?)
+        {
+            continue;
+        }
+        let Some(parent) = parent_of(ctx, commit)? else {
+            return Ok(false);
+        };
+        for path in changed_paths(ctx, parent, commit)? {
+            if entry(ctx, old, &path)? != entry(ctx, new, &path)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn oid(value: &serde_json::Value) -> Option<ObjectId> {
     ObjectId::from_hex(value.as_str()?.as_bytes()).ok()
 }
@@ -273,6 +316,23 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
             left.push(c);
         }
     }
+    // nor does a commit below a head that a later edit replaced: the next command sees the same reflog
+    let replaced: Vec<ObjectId> = change
+        .facts("edge")
+        .filter(|e| e["supersedes"].as_bool() == Some(true))
+        .filter_map(|e| oid(&e["old"]))
+        .collect();
+    let mut still = Vec::new();
+    for c in left {
+        let mut gone = false;
+        for old in &replaced {
+            gone |= ctx.repo.find_commit(*old).is_ok() && is_ancestor(&ctx.repo, c, *old)?;
+        }
+        if !gone {
+            still.push(c);
+        }
+    }
+    let mut left = still;
     let base = change.base()?;
     if !left.is_empty() && new_is_work && is_ancestor(&ctx.repo, base, new)? {
         let here = without_merges(ctx, range_commits(&ctx.repo, new, base)?)?;
@@ -377,7 +437,8 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
                     == ctx.repo.find_commit(old)?.tree_id()?);
         if !supersedes && origin == "work" {
             supersedes = (class.kind == "amend" && amend_evidence(log, head, old))
-                || rebase_evidence(ctx, log, head, old)?;
+                // a detached rebase logs no end: `rebase --quit` halfway looks like a finished one
+                || (rebase_evidence(ctx, log, head, old)? && all_taken_over(ctx, old, head)?);
         }
         next.add_fact(
             "edge",
