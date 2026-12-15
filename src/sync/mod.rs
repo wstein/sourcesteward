@@ -513,7 +513,7 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
                     v["undo"] = json!(if list.len() == 1 {
                         format!("stw undo {op}")
                     } else {
-                        format!("stw undo {op} -C {}", s.path)
+                        format!("stw undo {op} -C {}", crate::oplog::undo_plan::shell_word(&s.path))
                     });
                 }
             }
@@ -596,7 +596,11 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
                     out += &format!("undo: stw undo {op}\n");
                 } else {
                     // `stw undo` acts on one repository: the root where this ran does not hold the record
-                    out += &format!("undo ({}): stw undo {op} -C {}\n", s.name, s.path);
+                    out += &format!(
+                        "undo ({}): stw undo {op} -C {}\n",
+                        s.name,
+                        crate::oplog::undo_plan::shell_word(&s.path)
+                    );
                 }
             }
         }
