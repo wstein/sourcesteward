@@ -827,6 +827,140 @@ fn an_undo_that_retention_removed_leaves_nothing_to_redo_and_no_hold_behind() {
 // follow-up of #74: a redo refuses after a later operation; the nits of the review
 // ---------------------------------------------------------------------------------------------------------------
 
+/// A copy of the record `template` as a later operation: `id`, start time, state of the record and its entries.
+fn fabricate(fx: &Fx, template: &str, id: &str, started_us: u64, state: &str, entries: &str) {
+    let src: Value = serde_json::from_slice(
+        &std::fs::read(journal_dir(fx).join(format!("{template}.json"))).unwrap(),
+    )
+    .unwrap();
+    let mut v = src;
+    v["id"] = id.into();
+    v["started_us"] = started_us.into();
+    v["state"] = state.into();
+    v["undone_by"] = "".into();
+    v["undo_of"] = "".into();
+    if entries == "none" {
+        v["refs"] = Value::Array(Vec::new());
+    } else {
+        for e in v["refs"].as_array_mut().unwrap() {
+            e["state"] = entries.into();
+        }
+    }
+    std::fs::write(
+        journal_dir(fx).join(format!("{id}.json")),
+        serde_json::to_vec(&v).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_later_operation_makes_a_bare_redo_and_a_named_redo_refuse_before_any_write() {
+    let fx = restack_repo();
+    let t1 = rev(&fx, "topic");
+    let first = restack(&fx, "topic")["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "topic"), t1);
+    let u = newest(&fx, "undo");
+    // a new operation of another branch after the undo
+    let second = restack(&fx, "topic2")["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (head, recs, h) = (rev(&fx, "topic2"), records(&fx).len(), holds(&fx));
+    for args in [vec![], vec![u.as_str()]] {
+        let o = redo(&fx, &args);
+        refused(&o, "moved-since");
+        assert!(o.err.contains(&second), "{}", o.err);
+        assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
+        assert_eq!(rev(&fx, "topic"), t1);
+        assert_eq!(rev(&fx, "topic2"), head);
+        assert_eq!(records(&fx).len(), recs);
+        assert_eq!(holds(&fx), h);
+    }
+    refused(&redo(&fx, &["--dry-run"]), "moved-since");
+    let j = json(&redo(&fx, &["--json"]));
+    assert_eq!(j["error"]["code"], "moved-since");
+    assert_eq!(record(&fx, &u)["undone_by"], "");
+    let _ = first;
+}
+
+#[test]
+fn a_second_tidy_after_the_undo_makes_the_redo_refuse_although_the_refs_would_fit() {
+    // the review repro in short: the refs stand where the redo wants them, but a later operation exists
+    let (fx, _tidy, c0) = tidy_two();
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "merged-a"), c0);
+    let md = fx.s.join("manifests2");
+    let o = fx.stw(&[
+        "tidy",
+        "apply",
+        "--offline",
+        "--root",
+        fx.r.to_str().unwrap(),
+        "--manifest-dir",
+        md.to_str().unwrap(),
+    ]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    let recs = records(&fx).len();
+    for args in [vec![], vec![newest(&fx, "undo")]] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = redo(&fx, &args);
+        refused(&o, "moved-since");
+        assert!(o.err.contains("tidy-"), "{}", o.err);
+    }
+    assert_eq!(records(&fx).len(), recs);
+}
+
+#[test]
+fn only_an_operation_that_changed_a_ref_counts_as_a_later_operation() {
+    let (fx, _before, after, op, _u) = undone_absorb();
+    let later = now_us_plus();
+    // an operation without entries, and one whose entries failed: nothing moved, the redo stays possible
+    fabricate(
+        &fx,
+        &op,
+        "absorb-20300101T000000Z-aaaa",
+        later,
+        "completed",
+        "none",
+    );
+    fabricate(
+        &fx,
+        &op,
+        "absorb-20300101T000001Z-aaab",
+        later + 1,
+        "failed",
+        "failed",
+    );
+    // read-only commands are no operations
+    let root = fx.r.to_str().unwrap().to_string();
+    ok(&fx.stw_at(&fx.r, &["status", "--offline", "--root", &root], &[]));
+    ok(&fx.stw_at(&fx.r, &["oplog", "operations"], &[]));
+    ok(&redo(&fx, &["--dry-run"]));
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), after);
+}
+
+fn now_us_plus() -> u64 {
+    now_us() + 60_000_000
+}
+
+#[test]
+fn a_later_undo_of_another_operation_does_not_block_the_redo_of_an_older_undo() {
+    let fx = restack_repo();
+    let (t1, t2) = (rev(&fx, "topic"), rev(&fx, "topic2"));
+    restack(&fx, "topic");
+    restack(&fx, "topic2");
+    ok(&undo(&fx, &[]));
+    ok(&undo(&fx, &[]));
+    assert_eq!((rev(&fx, "topic"), rev(&fx, "topic2")), (t1, t2));
+    ok(&redo(&fx, &[]));
+    ok(&redo(&fx, &[]));
+}
+
 #[test]
 fn abort_completes_an_undo_whose_refs_stand_at_their_values_and_the_redo_works() {
     for step in ["after-refs", "before-finish"] {
