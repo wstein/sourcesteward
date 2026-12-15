@@ -55,9 +55,9 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
 }
 
 /// What a path holds: mode and object.
-type Entry = Option<(u16, ObjectId)>;
+pub type Entry = Option<(u16, ObjectId)>;
 
-fn entry(ctx: &Ctx, commit: ObjectId, path: &[u8]) -> Result<Entry> {
+pub fn entry(ctx: &Ctx, commit: ObjectId, path: &[u8]) -> Result<Entry> {
     let tree = ctx.repo.find_commit(commit)?.tree()?;
     let found = tree.lookup_entry(path.split(|b| *b == b'/'))?;
     Ok(found.map(|e| (e.mode().value(), e.object_id())))
