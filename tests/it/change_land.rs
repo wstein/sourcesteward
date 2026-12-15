@@ -423,7 +423,7 @@ fn checks_run_on_the_rebased_head_and_a_failure_moves_nothing() {
 /// A check that commits to the main work tree, `times` times.
 fn move_main(fx: &Fx, marks: &Path, times: usize) -> String {
     format!(
-        "n=$(ls {marks} | wc -l); if [ $n -lt {times} ]; then touch {marks}/$n; \
+        "n=$(($(ls {marks} | wc -l))); if [ $n -lt {times} ]; then touch {marks}/$n; \
          git -C {repo} commit -q --allow-empty -m moved$n; fi",
         marks = marks.display(),
         repo = fx.path.display()
@@ -689,7 +689,12 @@ fn odd_file_names_are_compared_as_bytes() {
     use std::os::unix::ffi::OsStrExt;
     let fx = repo();
     let (id, ws) = start(&fx.path);
-    let latin1 = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    // the file system of macOS takes only UTF-8 names
+    let latin1 = std::ffi::OsStr::from_bytes(if cfg!(target_os = "linux") {
+        b"caf\xe9"
+    } else {
+        "caf\u{e9}".as_bytes()
+    });
     fs::write(ws.join(latin1), "x").unwrap();
     fs::write(ws.join(" lead"), "y").unwrap();
     git(&ws, &["add", "-A"]);
