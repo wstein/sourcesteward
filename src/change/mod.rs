@@ -539,6 +539,18 @@ fn overview(ctx: &Ctx, all: bool) -> Result<Report> {
             }
         }
     }
+    for cid in &closed {
+        let unfinished = ctx.load(cid).ok().filter(|c| {
+            c.local.contains_key("reopening") && ctx.workspace_of(c).is_some_and(|ws| ws.is_dir())
+        });
+        if unfinished.is_some() {
+            find(
+                "reopen-unfinished",
+                cid,
+                format!("a reopen did not finish; run `stw change reopen {cid}`"),
+            );
+        }
+    }
     for (cid, path) in close::stale_copies(ctx) {
         find(
             "stale-temp-archive",
@@ -732,10 +744,10 @@ fn abandon(ctx: &Ctx, typed: &str, force: bool, days: u64, dry_run: bool) -> Res
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
-    let aside = if dry_run {
-        None
+    let (change, aside) = if dry_run {
+        (change, None)
     } else {
-        close::set_leftover_aside(ctx, &change)?
+        close::set_leftover_aside(ctx, change)?
     };
     let place = close::place(ctx, &change)?;
     let update = close::unsaved(ctx, &change, &place)?;
