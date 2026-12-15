@@ -1,10 +1,13 @@
-//! The product code starts a process in exactly one place: the `via: git` runner (`src/git_runner.rs`).
+//! The product code starts a process in two places: the `via: git` runner (`src/git_runner.rs`) and the
+//! `--check` commands of `stw change land` that the user types (`src/check_runner.rs`).
 //! Everything else must not start `git`, `gh`, `ssh` or any other process. The architecture check stays:
 //! it scans every source file and fails when a process is started anywhere else.
 use std::path::{Path, PathBuf};
 
 /// The one module that may start a process.
 const RUNNER: &str = "git_runner.rs";
+/// Runs the user's own `--check` command; it may start a process and may not use libc.
+const CHECKS: &str = "check_runner.rs";
 /// Signals may name libc (D-20261119-04). They may not start a process.
 const SIGNALS: &str = "signals.rs";
 
@@ -242,6 +245,8 @@ fn only_the_runner_spawns_a_process() {
         let text = std::fs::read_to_string(&f).unwrap();
         if is_runner {
             runner_spawns = spawn_marker(&text).is_some();
+        } else if f.file_name().is_some_and(|n| n == CHECKS) {
+            assert!(!has_word(&code_only(&text), "libc"), "{CHECKS} uses libc");
         } else if is_signals {
             saw_signals = true;
             if let Some(m) = spawn_marker(&text) {

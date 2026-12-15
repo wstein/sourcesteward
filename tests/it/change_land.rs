@@ -1,0 +1,610 @@
+//! `stw change land`, in throwaway repositories: the move of the target, the proofs that only close,
+//! the refusals that leave everything as it was, parallel landings and interruption.
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json as j, Value};
+
+use super::change::*;
+use super::change_close::{live, put, repo, snapshot};
+use crate::common::Fx;
+
+fn main_head(fx: &Fx) -> String {
+    git(&fx.path, &["rev-parse", "refs/heads/main"])
+}
+
+fn status(dir: &Path) -> String {
+    git(dir, &["status", "--porcelain"])
+}
+
+/// A new change with one commit that adds `file`.
+fn change_with(fx: &Fx, file: &str) -> (String, PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, file, &format!("{file}\n"), file);
+    (id, ws, head)
+}
+
+/// `land` refuses with `code` and changes neither refs, workspace, data nor the main work tree.
+fn refused(fx: &Fx, ws: &Path, args: &[&str], code: &str) -> Value {
+    let before = (snapshot(fx, ws), status(&fx.path));
+    let mut all = vec!["land"];
+    all.extend(args);
+    let doc = json(&fx.path, &all, 1);
+    assert_eq!(doc["error"]["code"], code, "{doc}");
+    assert_eq!(
+        (snapshot(fx, ws), status(&fx.path)),
+        before,
+        "{code}: {doc}"
+    );
+    doc
+}
+
+#[test]
+fn land_fast_forwards_the_checked_out_main_and_closes() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    put(&fx.path, "a", "local edit\n");
+    let base = main_head(&fx);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["moved"], true);
+    assert_eq!(doc["moved_from"], base.as_str());
+    assert_eq!(doc["moved_to"], head.as_str());
+    assert_eq!(doc["proof"]["kind"], "ancestor");
+    assert_eq!(main_head(&fx), head);
+    assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
+    // the unrelated local edit stays, and nothing else differs
+    assert_eq!(status(&fx.path), "M a");
+    assert!(!ws.exists() && !live(&fx, &id));
+    assert_eq!(
+        git(&fx.path, &["branch", "--format=%(refname)"]),
+        "refs/heads/main"
+    );
+    assert_eq!(doc["next"][0]["command"], format!("stw change reopen {id}"));
+    assert_eq!(lock_files(&fx.path), Vec::<String>::new());
+
+    // the way back opens the change; the target stays, so landing again only closes
+    json(&fx.path, &["reopen", &id], 0);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(main_head(&fx), head);
+}
+
+#[test]
+fn land_moves_a_branch_that_is_checked_out_nowhere_and_takes_master_without_main() {
+    let fx = repo();
+    git(&fx.path, &["branch", "release"]);
+    let (id, _, head) = change_with(&fx, "one");
+    let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
+    assert_eq!(doc["via"], "ref update", "{doc}");
+    assert_eq!(git(&fx.path, &["rev-parse", "release"]), head);
+    assert_ne!(main_head(&fx), head);
+    assert!(!fx.path.join("one").exists());
+
+    let (id, ws, _) = change_with(&fx, "two");
+    refused(&fx, &ws, &[&id, "--into", "nothing"], "missing-branch");
+    refused(&fx, &ws, &[&id, "--into", "Main"], "missing-branch");
+    git(&fx.path, &["switch", "-q", "-c", "other"]);
+    git(&fx.path, &["branch", "-m", "main", "trunk"]);
+    refused(&fx, &ws, &[&id], "no-main-line");
+    git(&fx.path, &["branch", "master", "trunk"]);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["target"], "master", "{doc}");
+}
+
+#[test]
+fn land_updates_the_files_of_a_linked_work_tree_that_has_the_target() {
+    let fx = repo();
+    let other = tempfile::tempdir().unwrap();
+    let dir = other.path().join("w");
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "release",
+            dir.to_str().unwrap(),
+        ],
+    );
+    let (id, ws, head) = change_with(&fx, "one");
+    let second = other.path().join("w2");
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-f",
+            second.to_str().unwrap(),
+            "release",
+        ],
+    );
+    refused(
+        &fx,
+        &ws,
+        &[&id, "--into", "release"],
+        "target-checked-out-twice",
+    );
+    git(&fx.path, &["worktree", "remove", second.to_str().unwrap()]);
+    json(&fx.path, &["land", &id, "--into", "release"], 0);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read_to_string(dir.join("one")).unwrap(), "one\n");
+    assert_eq!(status(&dir), "");
+}
+
+#[test]
+fn land_rebases_onto_a_moved_target_and_keeps_the_old_head() {
+    let fx = repo();
+    git(&fx.path, &["branch", "stack"]);
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    let two = commit(&ws, "two", "2\n", "two");
+    git(&fx.path, &["config", "rebase.updateRefs", "true"]);
+    git(&ws, &["branch", "at-two"]);
+    let moved = commit(&fx.path, "other", "o\n", "other");
+
+    let doc = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(doc["rebase_needed"], true, "{doc}");
+    assert_eq!(main_head(&fx), moved);
+    assert!(live(&fx, &id));
+
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["rebased"][0]["old"], two.as_str(), "{doc}");
+    let landed = main_head(&fx);
+    assert_eq!(git(&fx.path, &["rev-parse", "main~2"]), moved);
+    assert_eq!(
+        git(&fx.path, &["log", "-2", "--format=%s", "main"]),
+        "two\none"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", "at-two"]), two);
+    assert_eq!(status(&fx.path), "");
+    assert_eq!(doc["moved_to"], landed.as_str());
+    // the old head stays reachable from the closed record
+    assert!(git(
+        &fx.path,
+        &["for-each-ref", &format!("refs/stw/recovery/{id}/")]
+    )
+    .contains(&two));
+    json(&fx.path, &["reopen", &id], 0);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["moved"], false, "{doc}");
+}
+
+#[test]
+fn a_rebase_conflict_leaves_everything_as_it_was() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "a", "mine\n", "mine");
+    commit(&fx.path, "a", "theirs\n", "theirs");
+    let doc = refused(&fx, &ws, &[&id], "rebase-conflict");
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(" a"),
+        "{doc}"
+    );
+    refused(&fx, &ws, &[&id, "--dry-run"], "rebase-conflict");
+    assert!(!git(&ws, &["reflog", "HEAD"]).contains("reset"));
+}
+
+#[test]
+fn work_that_the_target_has_already_only_closes() {
+    // cherry-pick, squash, and content that came another way
+    for kind in ["patch-id", "tree"] {
+        let fx = repo();
+        let (id, ws) = start(&fx.path);
+        let one = commit(&ws, "one", "1\n", "one");
+        let two = commit(&ws, "two", "2\n", "two");
+        commit(&fx.path, "other", "o\n", "other");
+        if kind == "patch-id" {
+            git(&fx.path, &["cherry-pick", &one, &two]);
+        } else {
+            git(&fx.path, &["merge", "-q", "--squash", &two]);
+            git(&fx.path, &["commit", "-qm", "squash"]);
+        }
+        commit(&fx.path, "later", "l\n", "later");
+        let before = main_head(&fx);
+        let doc = json(&fx.path, &["land", &id, "--check", "false"], 0);
+        assert_eq!(doc["moved"], false, "{doc}");
+        assert_eq!(doc["proof"]["kind"], kind, "{doc}");
+        assert_eq!(doc["checks"], j!([]));
+        assert_eq!(main_head(&fx), before);
+    }
+}
+
+#[test]
+fn content_that_differs_is_not_taken_for_landed() {
+    let fx = repo();
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    let theirs = commit(&fx.path, "one", "other\n", "one");
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", &theirs]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+
+    // a mode change only
+    let (id, ws) = start(&fx.path);
+    git(&ws, &["update-index", "--chmod=+x", "a"]);
+    git(&ws, &["commit", "-qm", "mode"]);
+    git(&ws, &["checkout", "-q", "a"]);
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+    commit(&fx.path, "a", "a\nmore\n", "a");
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+
+    // a removed file counts only when it is gone there
+    let (id, ws) = start(&fx.path);
+    git(&ws, &["rm", "-q", "a"]);
+    git(&ws, &["commit", "-qm", "rm"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+}
+
+#[test]
+fn a_remote_tracking_branch_proves_and_never_moves() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
+    let doc = refused(&fx, &ws, &[&id], "landed-upstream");
+    assert_eq!(doc["error"]["next"], "stw sync", "{doc}");
+    let before = main_head(&fx);
+    let doc = json(&fx.path, &["land", &id, "--into", "origin/main"], 0);
+    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(main_head(&fx), before);
+}
+
+#[test]
+fn a_moved_head_is_never_work_that_landed() {
+    let fx = repo();
+    commit(&fx.path, "m", "m\n", "m");
+    // nothing made here
+    let (id, ws) = start(&fx.path);
+    refused(&fx, &ws, &[&id], "no-commits");
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
+    refused(&fx, &ws, &[&id], "no-commits");
+
+    // unsaved work, then the workspace moved back to main: main must not be taken for the work
+    for command in ["checkout", "reset"] {
+        let (id, ws, lost) = change_with(&fx, command);
+        match command {
+            "checkout" => git(&ws, &["checkout", "-q", "--detach", "main"]),
+            _ => git(&ws, &["reset", "-q", "--hard", "main"]),
+        };
+        let doc = refused(&fx, &ws, &[&id], "workspace-not-at-work-head");
+        assert!(doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&lost[..7]));
+    }
+
+    // two commits beside each other
+    let (id, ws, _) = change_with(&fx, "first");
+    json(&ws, &["save"], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    commit(&ws, "second", "2\n", "second");
+    refused(&fx, &ws, &[&id], "several-work-heads");
+}
+
+#[test]
+fn merge_commits_are_landed_forward_but_never_flattened() {
+    let fx = repo();
+    let (id, ws, one) = change_with(&fx, "one");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    commit(&ws, "side", "s\n", "side");
+    git(&ws, &["merge", "-q", "--no-ff", "-m", "merge", &one]);
+    json(&ws, &["save"], 0);
+    let doc = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(doc["rebase_needed"], false, "{doc}");
+    commit(&fx.path, "other", "o\n", "other");
+    refused(&fx, &ws, &[&id], "merge-commits");
+}
+
+#[test]
+fn what_is_in_the_way_is_never_written_over() {
+    let fx = repo();
+    let (id, ws, _) = change_with(&fx, "one");
+    put(&fx.path, "one", "mine, untracked");
+    // a head that was never saved is recorded before the move is tried
+    let doc = json(&fx.path, &["land", &id], 1);
+    assert_eq!(doc["writes"], j!(["local-ref", "file"]), "{doc}");
+    refused(&fx, &ws, &[&id], "merge-refused");
+    fs::remove_file(fx.path.join("one")).unwrap();
+
+    // an ignored file of the target
+    git(&ws, &["add", "-f", "-A"]);
+    put(&ws, "x.log", "tracked");
+    git(&ws, &["add", "-f", "x.log"]);
+    git(&ws, &["commit", "-qm", "log"]);
+    json(&ws, &["save"], 0);
+    put(&fx.path, "x.log", "ignored, mine");
+    refused(&fx, &ws, &[&id], "merge-refused");
+    assert_eq!(
+        fs::read_to_string(fx.path.join("x.log")).unwrap(),
+        "ignored, mine"
+    );
+    fs::remove_file(fx.path.join("x.log")).unwrap();
+
+    // an ignored file of the workspace that the rebase would write over
+    let (id, ws, _) = change_with(&fx, "two");
+    json(&ws, &["save"], 0);
+    put(&fx.path, "build/out", "from main");
+    git(&fx.path, &["add", "-f", "build/out"]);
+    git(&fx.path, &["commit", "-qm", "tracked build"]);
+    put(&ws, "build/out", "mine");
+    refused(&fx, &ws, &[&id], "ignored-in-the-way");
+}
+
+#[test]
+fn an_open_operation_on_the_target_is_refused() {
+    let fx = repo();
+    let (id, ws, _) = change_with(&fx, "one");
+    put(&fx.path.join(".git"), "MERGE_HEAD", &main_head(&fx));
+    refused(&fx, &ws, &[&id], "target-in-operation");
+    fs::remove_file(fx.path.join(".git/MERGE_HEAD")).unwrap();
+    put(
+        &fx.path.join(".git"),
+        "rebase-merge/head-name",
+        "refs/heads/main\n",
+    );
+    refused(&fx, &ws, &[&id], "target-in-operation");
+}
+
+#[test]
+fn what_closing_would_refuse_is_refused_before_the_move() {
+    let fx = repo();
+    let (id, ws, _) = change_with(&fx, "one");
+    put(&ws, "new", "x");
+    refused(&fx, &ws, &[&id], "uncommitted-work");
+    fs::remove_file(ws.join("new")).unwrap();
+    put(&ws, "build/sub/.git/HEAD", "x");
+    refused(&fx, &ws, &[&id], "nested-repository");
+}
+
+#[test]
+fn expect_head_names_the_reviewed_head() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let other = main_head(&fx);
+    refused(&fx, &ws, &[&id, "--expect-head", &other], "review-outdated");
+    let doc = json(&fx.path, &["land", &id, "--expect-head", &head[..12]], 2);
+    assert_eq!(doc["error"]["code"], "short-sha", "{doc}");
+    commit(&fx.path, "other", "o\n", "other");
+    refused(&fx, &ws, &[&id, "--expect-head", &head], "review-outdated");
+    git(&fx.path, &["reset", "-q", "--hard", &other]);
+    let doc = json(&fx.path, &["land", &id, "--expect-head", &head], 0);
+    assert_eq!(doc["moved"], true, "{doc}");
+}
+
+#[test]
+fn checks_run_on_the_rebased_head_and_a_failure_moves_nothing() {
+    let fx = repo();
+    let seen = tempfile::tempdir().unwrap();
+    let file = seen.path().join("seen");
+    let (id, ws, _) = change_with(&fx, "one");
+    let moved = commit(&fx.path, "other", "o\n", "other");
+    let record = format!(
+        "git rev-parse HEAD >> {0}; test -f other; pwd >> {0}",
+        file.display()
+    );
+    let doc = json(
+        &fx.path,
+        &["land", &id, "--check", &record, "--check", "false"],
+        1,
+    );
+    assert_eq!(doc["error"]["code"], "check-failed", "{doc}");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("stays rebased"),
+        "{doc}"
+    );
+    assert_eq!(doc["writes"], j!(["local-ref", "worktree", "file"]));
+    assert_eq!(main_head(&fx), moved);
+    assert!(live(&fx, &id));
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{head}\n{}\n", ws.display())
+    );
+    for (check, code) in [
+        ("git commit -q --allow-empty -m no", "check-changed-head"),
+        ("touch left", "check-left-files"),
+    ] {
+        let (id, ws, _) = change_with(&fx, code);
+        let before = main_head(&fx);
+        let doc = json(&fx.path, &["land", &id, "--check", check], 1);
+        assert_eq!(doc["error"]["code"], code, "{doc}");
+        assert_eq!(main_head(&fx), before);
+        assert!(ws.is_dir() && live(&fx, &id));
+    }
+}
+
+/// A check that commits to the main work tree, `times` times.
+fn move_main(fx: &Fx, marks: &Path, times: usize) -> String {
+    format!(
+        "n=$(ls {marks} | wc -l); if [ $n -lt {times} ]; then touch {marks}/$n; \
+         git -C {repo} commit -q --allow-empty -m moved$n; fi",
+        marks = marks.display(),
+        repo = fx.path.display()
+    )
+}
+
+#[test]
+fn a_target_that_moves_while_landing_is_read_again_and_at_most_three_times() {
+    let fx = repo();
+    let marks = tempfile::tempdir().unwrap();
+    let (id, _, _) = change_with(&fx, "one");
+    let doc = json(
+        &fx.path,
+        &["land", &id, "--check", &move_main(&fx, marks.path(), 1)],
+        0,
+    );
+    assert_eq!(doc["rebased"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(git(&fx.path, &["log", "-2", "--format=%s"]), "one\nmoved0");
+
+    let marks = tempfile::tempdir().unwrap();
+    let (id, _, _) = change_with(&fx, "two");
+    let doc = json(
+        &fx.path,
+        &["land", &id, "--check", &move_main(&fx, marks.path(), 9)],
+        1,
+    );
+    assert_eq!(doc["error"]["code"], "target-moved", "{doc}");
+    assert_eq!(git(&fx.path, &["log", "-1", "--format=%s"]), "moved2");
+    assert!(live(&fx, &id));
+
+    // rewound while the check ran
+    let (id, _, _) = change_with(&fx, "three");
+    let rewind = format!("git -C {} reset -q --hard HEAD~1", fx.path.display());
+    let doc = json(&fx.path, &["land", &id, "--check", &rewind], 1);
+    assert_eq!(doc["error"]["code"], "target-moved", "{doc}");
+    assert_eq!(git(&fx.path, &["log", "-1", "--format=%s"]), "moved1");
+}
+
+#[test]
+fn a_dry_run_writes_nothing() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    commit(&fx.path, "other", "o\n", "other");
+    let before = (snapshot(&fx, &ws), main_head(&fx));
+    let objects = git(&fx.path, &["count-objects"]);
+    let doc = json(
+        &fx.path,
+        &["land", &id, "--dry-run", "--check", "touch no"],
+        0,
+    );
+    assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert_eq!(doc["head"], head.as_str());
+    assert_eq!(doc["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["writes"], j!([]));
+    assert_eq!((snapshot(&fx, &ws), main_head(&fx)), before);
+    assert_eq!(git(&fx.path, &["count-objects"]), objects);
+    assert!(!ws.join("no").exists());
+}
+
+#[test]
+fn parallel_landings_move_the_checked_out_main_one_after_the_other() {
+    let fx = repo();
+    let ids: Vec<String> = (0..4)
+        .map(|n| change_with(&fx, &format!("f{n}")).0)
+        .collect();
+    let bin = tempfile::tempdir().unwrap();
+    let seen = bin.path().join("seen");
+    let busy = bin.path().join("busy");
+    let path = fake_git_wrapping(
+        bin.path(),
+        "--ff-only",
+        &format!(
+            "mkdir '{}' 2>/dev/null || echo overlap >> '{}'\nsleep 0.2",
+            busy.display(),
+            seen.display()
+        ),
+        &format!("rmdir '{}' 2>/dev/null", busy.display()),
+    );
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = ids
+            .iter()
+            .map(|id| scope.spawn(|| run_with_path(&fx.path, &["land", id], &path)))
+            .collect();
+        for run in runs {
+            let out = run.join().unwrap();
+            // three attempts: a run that lost every time says so and keeps its change
+            assert!(matches!(out.status.code(), Some(0 | 1)), "{out:?}");
+        }
+    });
+    assert!(!seen.exists(), "two moves of the target overlapped");
+    assert_eq!(status(&fx.path), "");
+    for (n, id) in ids.iter().enumerate() {
+        if live(&fx, id) {
+            json(&fx.path, &["land", id], 0);
+        }
+        assert!(fx.path.join(format!("f{n}")).is_file(), "f{n}");
+    }
+    assert_eq!(status(&fx.path), "");
+}
+
+#[test]
+fn a_commit_that_appears_after_the_move_keeps_the_change_open() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(
+        bin.path(),
+        "--ff-only",
+        "",
+        &format!(
+            "echo late > '{ws}/late'; '{git}' -C '{ws}' add late; '{git}' -C '{ws}' commit -qm late >&2",
+            ws = ws.display(),
+            git = real_git().display()
+        ),
+    );
+    let doc = json_with_path(&fx.path, &["land", &id], &path, 1);
+    assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
+    assert_eq!(
+        doc["error"]["next"],
+        format!("stw change land {id} --into main")
+    );
+    assert_eq!(main_head(&fx), head);
+    assert!(live(&fx, &id) && ws.is_dir());
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert!(fx.path.join("late").is_file());
+}
+
+#[test]
+fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
+    // during the checks: nothing moved
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    let doc = json(
+        &fx.path,
+        &["land", &id, "--check", "kill -INT $PPID; sleep 0.2"],
+        130,
+    );
+    assert_eq!(doc["error"]["code"], "interrupted", "{doc}");
+    assert_eq!(main_head(&fx), base);
+    assert!(live(&fx, &id) && ws.is_dir());
+
+    // during the move: git is not stopped halfway, and the message names the command that finishes
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(bin.path(), "--ff-only", "", "kill -TERM $PPID; sleep 0.2");
+    let doc = json_with_path(&fx.path, &["land", &id], &path, 130);
+    assert_eq!(main_head(&fx), head);
+    assert_eq!(status(&fx.path), "");
+    assert!(live(&fx, &id));
+    assert_eq!(
+        doc["error"]["next"],
+        format!("stw change land {id} --into main")
+    );
+    json(&fx.path, &["land", &id], 0);
+    assert!(!live(&fx, &id));
+
+    // while closing: the workspace is put back
+    let (id, ws, head) = change_with(&fx, "two");
+    put(&ws, ".env", "y");
+    let path = fake_git_wrapping(
+        bin.path(),
+        "worktree remove",
+        "",
+        "kill -INT $PPID; sleep 0.2",
+    );
+    let doc = json_with_path(&fx.path, &["land", &id], &path, 130);
+    assert_eq!(main_head(&fx), head, "{doc}");
+    assert!(live(&fx, &id));
+    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
+    json(&fx.path, &["land", &id], 0);
+
+    // right after the rebase
+    let (id, ws, _) = change_with(&fx, "three");
+    let moved = commit(&fx.path, "other", "o\n", "other");
+    let path = fake_git_wrapping(bin.path(), "reset --keep", "", "kill -INT $PPID; sleep 0.2");
+    let doc = json_with_path(&fx.path, &["land", &id], &path, 130);
+    assert_eq!(doc["error"]["code"], "interrupted", "{doc}");
+    assert_eq!(main_head(&fx), moved);
+    assert_eq!(status(&ws), "");
+    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["moved"], true, "{doc}");
+}
