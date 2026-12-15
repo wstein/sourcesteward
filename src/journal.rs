@@ -47,6 +47,15 @@ pub fn kill_point(step: &str) {
     }
 }
 
+/// `fsync` of a journal file or directory. `STW_JOURNAL_NO_FSYNC=1` skips it: only the test fixtures set it (a SIGKILL
+/// loses no page cache, and a full fsync costs tens of milliseconds per write on macOS). Nothing else reads it.
+pub(crate) fn sync_file(f: &std::fs::File) -> std::io::Result<()> {
+    if std::env::var_os("STW_JOURNAL_NO_FSYNC").is_some_and(|v| v == "1") {
+        return Ok(());
+    }
+    f.sync_all()
+}
+
 /// Wait at a named step until a marker file exists, for the tests of a race (`STW_UNDO_PAUSE_AT=<step>`,
 /// `STW_UNDO_PAUSE_FILE=<path>`): the file `<path>.reached` is created first. Nothing else reads the variables.
 pub fn pause_point(step: &str) {
@@ -56,7 +65,12 @@ pub fn pause_point(step: &str) {
             let mut reached = file.clone().into_os_string();
             reached.push(".reached");
             let _ = std::fs::write(PathBuf::from(reached), "");
+            let start = std::time::Instant::now();
             while !file.exists() {
+                if start.elapsed() > std::time::Duration::from_secs(120) {
+                    eprintln!("error: pause at {step} not released within 120 s");
+                    std::process::exit(70);
+                }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
@@ -619,7 +633,7 @@ impl Journal {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         let mut f = opts.open(&tmp).map_err(|e| fail("temporary file", e))?;
-        let wrote = f.write_all(&text).and_then(|()| f.sync_all());
+        let wrote = f.write_all(&text).and_then(|()| sync_file(&f));
         drop(f);
         if let Err(e) = wrote {
             let _ = std::fs::remove_file(&tmp);
@@ -648,7 +662,7 @@ impl Journal {
         self.written = true;
         #[cfg(unix)]
         std::fs::File::open(&self.dir)
-            .and_then(|d| d.sync_all())
+            .and_then(|d| sync_file(&d))
             .map_err(|e| fail("directory fsync of", e))?;
         Ok(())
     }

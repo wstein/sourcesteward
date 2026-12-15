@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -128,7 +129,7 @@ impl Fx {
             .arg("-C")
             .arg(&self.r)
             .args(args)
-            .output()
+            .output_bounded()
             .unwrap();
         assert!(o.status.success(), "git {args:?}");
         o.stdout
@@ -141,7 +142,7 @@ impl Fx {
             .arg(cwd)
             .args(args)
             .envs(env.iter().copied())
-            .output()
+            .output_bounded()
             .unwrap();
         Out {
             rc: o.status.code().unwrap_or(-1),
@@ -277,7 +278,7 @@ impl Fx {
             .arg("absorb")
             .args(args)
             .envs(env.iter().copied())
-            .output()
+            .output_bounded()
             .unwrap();
         Out {
             rc: o.status.code().unwrap_or(-1),
@@ -318,7 +319,7 @@ impl Fx {
             .base_command(Path::new(env!("CARGO_BIN_EXE_stw")), cwd)
             .args(args)
             .envs(env.iter().copied())
-            .output()
+            .output_bounded()
             .unwrap();
         Out {
             rc: o.status.code().unwrap_or(-1),
@@ -336,7 +337,7 @@ impl Fx {
         let o = self
             .base_command(Path::new(env!("CARGO_BIN_EXE_stw")), &self.r)
             .args(args)
-            .output()
+            .output_bounded()
             .unwrap();
         Out {
             rc: o.status.code().unwrap_or(-1),
@@ -356,7 +357,7 @@ impl Fx {
             .env("PATH", path)
             .arg("absorb")
             .args(args)
-            .output()
+            .output_bounded()
             .unwrap();
         Out {
             rc: o.status.code().unwrap_or(-1),
@@ -521,4 +522,53 @@ pub fn which_git() -> PathBuf {
 
 pub fn hunk(p: &Value, i: usize) -> &Value {
     &p["hunks"][i]
+}
+
+/// The longest a test waits for a child process; a hang fails the test with a message instead of the whole job.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+/// `Command::output` with a limit: a child that runs longer than `WAIT_LIMIT` is killed and the test fails.
+pub trait OutputBounded {
+    fn output_bounded(&mut self) -> std::io::Result<std::process::Output>;
+}
+
+impl OutputBounded for Command {
+    fn output_bounded(&mut self) -> std::io::Result<std::process::Output> {
+        let desc = format!("{:?}", self);
+        let child = self
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        Ok(wait_bounded(child, &desc))
+    }
+}
+
+/// Wait for a spawned child (stdout and stderr piped) at most `WAIT_LIMIT`; then kill it and fail with what it wrote.
+pub fn wait_bounded(child: std::process::Child, what: &str) -> std::process::Output {
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(WAIT_LIMIT) {
+        Ok(o) => o.unwrap(),
+        Err(_) => {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            panic!("no end after {WAIT_LIMIT:?} (pid {pid}): {what}");
+        }
+    }
+}
+
+/// Wait until `path` exists, at most `WAIT_LIMIT`; `child` ending first or the limit fails the test.
+pub fn wait_for_file(path: &Path, child: &mut std::process::Child, what: &str) {
+    let start = Instant::now();
+    while !path.exists() {
+        assert!(child.try_wait().unwrap().is_none(), "ended before {what}");
+        if start.elapsed() > WAIT_LIMIT {
+            let _ = child.kill();
+            panic!("{what}: {path:?} did not appear within {WAIT_LIMIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

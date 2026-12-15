@@ -814,7 +814,7 @@ fn wait_all(children: Vec<std::process::Child>) -> Vec<Out> {
     children
         .into_iter()
         .map(|c| {
-            let o = c.wait_with_output().unwrap();
+            let o = crate::absorb_fx::wait_bounded(c, "parallel stw");
             Out {
                 rc: o.status.code().unwrap_or(-1),
                 out: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -1201,18 +1201,12 @@ fn the_ref_transaction_checks_the_expected_value_when_a_ref_moves_during_the_und
         ],
     );
     let reached = fx.s.join("go.reached");
-    while !reached.exists() {
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "ended before the pause"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    crate::absorb_fx::wait_for_file(&reached, &mut child, "the pause");
     // another process moves the branch after the plan was made
     fx.commit1("c.txt", "c\n", "feat: by git");
     let head = rev(&fx, "HEAD");
     std::fs::write(&mark, "").unwrap();
-    let o = child.wait_with_output().unwrap();
+    let o = crate::absorb_fx::wait_bounded(child, "undo after the pause");
     assert_eq!(
         o.status.code(),
         Some(1),
@@ -1233,11 +1227,15 @@ fn the_ref_transaction_checks_the_expected_value_when_a_ref_moves_during_the_und
 
 #[test]
 fn the_way_back_a_workspace_sync_prints_works_verbatim_from_the_root() {
-    workspace_way_back(false);
-    workspace_way_back(true);
+    workspace_way_back(false, false);
+    workspace_way_back(true, false);
+    // a path with a space is quoted in the printed command
+    workspace_way_back(false, true);
 }
 
-fn workspace_way_back(as_json: bool) {
+fn workspace_way_back(as_json: bool, spaced: bool) {
+    let dir = if spaced { "ws dir" } else { "ws" };
+    use crate::absorb_fx::OutputBounded as _;
     use crate::common::FixtureCommand as _;
     use crate::sync_flags::World;
     let w = World::new();
@@ -1262,10 +1260,10 @@ fn workspace_way_back(as_json: bool) {
     let (root_up, root_origin) = mk("root");
     let (r_up, r_origin) = mk("r");
     let (_q_up, q_origin) = mk("q");
-    let ws = w.p("ws");
+    let ws = w.p(dir);
     w.git(
         &w.base,
-        &["clone", "-q", root_origin.to_str().unwrap(), "ws"],
+        &["clone", "-q", root_origin.to_str().unwrap(), dir],
     );
     for (name, origin) in [("r", &r_origin), ("q", &q_origin)] {
         w.git(
@@ -1292,7 +1290,7 @@ fn workspace_way_back(as_json: bool) {
             .env("HOME", &w.home)
             .current_dir(&ws)
             .args(args)
-            .output()
+            .output_bounded()
             .unwrap();
         (
             o.status.code().unwrap_or(-1),
@@ -1325,10 +1323,22 @@ fn workspace_way_back(as_json: bool) {
     };
     assert!(cmd.contains(" -C "), "{cmd}");
     // the printed command, verbatim, from the root where sync ran
-    let args: Vec<&str> = cmd.split(' ').skip(1).collect();
-    assert_eq!(args[0], "undo");
-    let (rc, out2, err2) = run(&args);
-    assert_eq!(rc, 0, "{cmd}\n{out2}\n{err2}");
+    let shell_cmd = cmd.strip_prefix("stw ").expect("starts with stw");
+    let o = std::process::Command::new("sh")
+        .args(["-c", &format!("\"$STW\" {shell_cmd}")])
+        .env("STW", env!("CARGO_BIN_EXE_stw"))
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &w.home)
+        .current_dir(&ws)
+        .output_bounded()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{cmd}\n{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     assert_ne!(
         w.git(&ws.join("r"), &["rev-parse", "HEAD"]),
         r_new,
@@ -1376,6 +1386,11 @@ fn abort_completes_a_finished_undo_that_only_lacks_its_mark() {
     let o = undo(&fx, &["--abort"]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     assert!(o.out.contains("was finished"), "{}", o.out);
+    assert!(
+        !o.out.contains("plan the undo again"),
+        "nothing is left to plan: {}",
+        o.out
+    );
     let recs = records(&fx);
     let target = recs.iter().find(|r| r["id"] == id.as_str()).unwrap();
     assert!(target["undone_by"].as_str().unwrap().starts_with("undo-"));
