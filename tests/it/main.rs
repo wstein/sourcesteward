@@ -58,6 +58,7 @@ mod patchid;
 mod patchid_git;
 mod patchid_props;
 mod prove;
+mod redo;
 mod remote_kinds;
 mod replay;
 mod restack_apply;

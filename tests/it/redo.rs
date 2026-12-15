@@ -1,0 +1,817 @@
+//! `stw redo`: the undo of an `undo` record with the compare-and-swap reversed. Refusals before any write, the
+//! operations that undo covers, foreign operations, interrupted redos (SIGKILL at every step of the redo itself),
+//! parallel processes, values that are gone and retention. Every repository is a throwaway one under the temp
+//! directory (`absorb_fx::Fx`); `stw` runs with a cleared environment.
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::absorb_fx::{Fx, Out};
+use super::undo::{
+    absorb, behind, edit_record, holds, journal_dir, json, leftover, records, restack,
+    restack_repo, rev, sync, tidy_two, undo, undo_in, wait_all, with_linked_worktree,
+};
+
+fn redo_in(fx: &Fx, cwd: &Path, args: &[&str]) -> Out {
+    let mut a = vec!["redo"];
+    a.extend_from_slice(args);
+    fx.stw_at(cwd, &a, &[])
+}
+
+fn redo(fx: &Fx, args: &[&str]) -> Out {
+    redo_in(fx, &fx.r, args)
+}
+
+fn ok(o: &Out) {
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+}
+
+fn refused(o: &Out, code: &str) {
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(
+        o.err.contains(&format!("error: {code}:")),
+        "wanted {code}: {}",
+        o.err
+    );
+}
+
+/// The id of the newest record of `command`.
+fn newest(fx: &Fx, command: &str) -> String {
+    records(fx)
+        .iter()
+        .rev()
+        .find(|r| r["command"] == command)
+        .unwrap_or_else(|| panic!("no {command} record"))["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn record(fx: &Fx, id: &str) -> Value {
+    records(fx)
+        .into_iter()
+        .find(|r| r["id"] == id)
+        .unwrap_or_else(|| panic!("no record {id}"))
+}
+
+/// A repository where an absorb was done and undone. Returns (fx, commit before, commit after, operation, undo).
+fn undone_absorb() -> (Fx, String, String, String, String) {
+    let (fx, before) = leftover();
+    let op = absorb(&fx, &fx.r)["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let after = rev(&fx, "HEAD");
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), before);
+    let u = newest(&fx, "undo");
+    (fx, before, after, op, u)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the plain way: undo, redo, undo again
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_redo_puts_the_undone_operation_back_and_the_operation_can_be_undone_again() {
+    let (fx, before, after, op, u) = undone_absorb();
+    let index = std::fs::read(fx.r.join(".git/index")).unwrap();
+    let o = redo(&fx, &[]);
+    ok(&o);
+    assert!(o.out.contains(&u) && o.out.contains("redone"), "{}", o.out);
+    assert!(o.out.contains("index and files unchanged"), "{}", o.out);
+    assert_eq!(
+        rev(&fx, "HEAD"),
+        after,
+        "the branch is where the absorb left it"
+    );
+    assert_eq!(std::fs::read(fx.r.join(".git/index")).unwrap(), index);
+    let r = newest(&fx, "redo");
+    let rec = record(&fx, &r);
+    assert_eq!(rec["undo_of"], u.as_str());
+    assert_eq!(rec["state"], "completed");
+    assert_eq!(record(&fx, &u)["undone_by"], r.as_str());
+    // the entry runs in the direction of the absorb: from the old value to the new one
+    assert_eq!(rec["refs"][0]["before"], before.as_str());
+    assert_eq!(rec["refs"][0]["after"], after.as_str());
+    // both values stay held
+    let held = |n: &str| fx.g(&["rev-parse", &format!("refs/stw/op/{r}/{n}")]);
+    assert_eq!(held("1"), before);
+    assert_eq!(held("1-after"), after);
+    // nothing left to redo; the operation is a candidate for undo again
+    refused(&redo(&fx, &[]), "nothing-to-redo");
+    let o = undo(&fx, &[]);
+    ok(&o);
+    assert!(o.out.contains(&op), "{}", o.out);
+    assert_eq!(rev(&fx, "HEAD"), before);
+    // and redo again, the new undo
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), after);
+    assert_eq!(
+        records(&fx)
+            .iter()
+            .filter(|r| r["command"] == "redo")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn redo_names_the_undo_and_is_refused_once_it_was_redone() {
+    let (fx, _before, after, _op, u) = undone_absorb();
+    ok(&redo(&fx, &[&u]));
+    assert_eq!(rev(&fx, "HEAD"), after);
+    let r = newest(&fx, "redo");
+    let o = redo(&fx, &[&u]);
+    refused(&o, "already-redone");
+    assert!(o.err.contains(&r), "{}", o.err);
+    assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
+    assert_eq!(rev(&fx, "HEAD"), after);
+}
+
+#[test]
+fn redo_with_nothing_undone_is_refused() {
+    let fx = Fx::new();
+    fx.commit1("a.txt", "one\n", "feat: one");
+    let o = redo(&fx, &[]);
+    refused(&o, "nothing-to-redo");
+    assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
+    // an operation that is not undone is nothing to redo either
+    let (fx, _) = leftover();
+    absorb(&fx, &fx.r);
+    refused(&redo(&fx, &[]), "nothing-to-redo");
+}
+
+#[test]
+fn redo_with_an_id_that_is_no_undo_names_the_right_command() {
+    let (fx, _before, _after, op, u) = undone_absorb();
+    // the operation itself: it is undone by `u`, so the way is `stw redo u`
+    let o = redo(&fx, &[&op]);
+    refused(&o, "not-an-undo");
+    assert!(o.err.contains(&format!("next:  stw redo {u}")), "{}", o.err);
+    let o = redo(&fx, &["nosuch"]);
+    refused(&o, "not-found");
+    ok(&redo(&fx, &[&u]));
+    // a redo is no undo; and an operation that is not undone is taken back by undo
+    let r = newest(&fx, "redo");
+    refused(&redo(&fx, &[&r]), "not-an-undo");
+    let o = redo(&fx, &[&op]);
+    refused(&o, "not-an-undo");
+    assert!(
+        o.err.contains(&format!("next:  stw undo {op}")),
+        "{}",
+        o.err
+    );
+}
+
+#[test]
+fn undo_of_an_undo_points_to_redo_and_a_redo_to_its_operation() {
+    let (fx, _before, _after, _op, u) = undone_absorb();
+    let o = undo(&fx, &[&u]);
+    refused(&o, "undo-of-undo");
+    assert!(o.err.contains(&format!("stw redo {u}")), "{}", o.err);
+    assert!(
+        !o.err.contains("not built") && !o.err.contains("does not exist"),
+        "{}",
+        o.err
+    );
+    assert!(o.err.contains(&format!("next:  stw redo {u}")), "{}", o.err);
+    ok(&redo(&fx, &[]));
+    let r = newest(&fx, "redo");
+    let o = undo(&fx, &[&r]);
+    refused(&o, "undo-of-undo");
+    assert!(!o.err.contains("not built"), "{}", o.err);
+}
+
+#[test]
+fn the_redo_dry_run_shows_the_plan_and_writes_nothing() {
+    let (fx, before, _after, _op, u) = undone_absorb();
+    let (recs, h) = (records(&fx).len(), holds(&fx));
+    let o = redo(&fx, &["--dry-run"]);
+    ok(&o);
+    assert!(
+        o.out.contains("would redo") && o.out.contains(&u),
+        "{}",
+        o.out
+    );
+    assert!(o.out.contains(&format!("stw redo {u}")), "{}", o.out);
+    let j = json(&redo(&fx, &["--dry-run", "--json"]));
+    assert_eq!(j["command"], "redo");
+    assert_eq!(j["outcome"], "planned");
+    assert_eq!(j["target"], u.as_str());
+    assert_eq!(j["writes"].as_array().unwrap().len(), 0);
+    assert_eq!(j["next"][0]["command"], format!("stw redo {u}"));
+    assert_eq!(rev(&fx, "HEAD"), before);
+    assert_eq!(records(&fx).len(), recs);
+    assert_eq!(holds(&fx), h);
+    // a refused dry run is refused the same way
+    let j = json(&redo(&fx, &["--json", "nosuch"]));
+    assert_eq!(j["command"], "redo");
+    assert_eq!(j["error"]["code"], "not-found");
+}
+
+#[test]
+fn a_bare_redo_goes_back_through_the_undos_newest_first() {
+    let fx = restack_repo();
+    let (t1, t2) = (rev(&fx, "topic"), rev(&fx, "topic2"));
+    restack(&fx, "topic");
+    let (n1, n2) = (rev(&fx, "topic"), {
+        restack(&fx, "topic2");
+        rev(&fx, "topic2")
+    });
+    ok(&undo(&fx, &[])); // topic2
+    ok(&undo(&fx, &[])); // topic
+    assert_eq!(
+        (rev(&fx, "topic"), rev(&fx, "topic2")),
+        (t1.clone(), t2.clone())
+    );
+    ok(&redo(&fx, &[])); // the newest undo: topic
+    assert_eq!(
+        (rev(&fx, "topic"), rev(&fx, "topic2")),
+        (n1.clone(), t2.clone())
+    );
+    ok(&redo(&fx, &[]));
+    assert_eq!((rev(&fx, "topic"), rev(&fx, "topic2")), (n1, n2));
+    refused(&redo(&fx, &[]), "nothing-to-redo");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// refusals: a new operation after the undo, foreign, gone values
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_commit_after_the_undo_makes_the_redo_refuse_and_nothing_is_overwritten() {
+    let (fx, _before, _after, _op, u) = undone_absorb();
+    fx.commit1("c.txt", "c\n", "feat: by git");
+    let head = rev(&fx, "HEAD");
+    let (recs, h) = (records(&fx).len(), holds(&fx));
+    for args in [vec![], vec![u.as_str()]] {
+        let o = redo(&fx, &args);
+        refused(&o, "moved-since");
+        assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
+        assert_eq!(rev(&fx, "HEAD"), head, "the commit is not overwritten");
+        assert_eq!(records(&fx).len(), recs);
+        assert_eq!(holds(&fx), h);
+    }
+    let j = json(&redo(&fx, &["--json"]));
+    assert_eq!(j["outcome"], "refused");
+    assert_eq!(j["error"]["code"], "moved-since");
+    // a dry run is refused too, and the undone mark is not touched
+    refused(&redo(&fx, &["--dry-run"]), "moved-since");
+    assert_eq!(record(&fx, &u)["undone_by"], "");
+}
+
+#[test]
+fn a_redo_of_another_worktree_is_foreign_and_only_force_overrides_that() {
+    let (fx, wt, before) = with_linked_worktree();
+    absorb(&fx, &wt);
+    let after = rev(&fx, "other");
+    ok(&undo_in(&fx, &wt, &[]));
+    assert_eq!(rev(&fx, "other"), before);
+    let u = newest(&fx, "undo");
+    let o = redo_in(&fx, &fx.r, &[&u]);
+    refused(&o, "foreign-operation");
+    assert!(!o.err.contains("--force"), "{}", o.err);
+    let o = redo_in(&fx, &fx.r, &[]);
+    refused(&o, "nothing-to-redo");
+    assert!(o.err.contains("other worktrees"), "{}", o.err);
+    assert_eq!(rev(&fx, "other"), before);
+    // the checked-out branch stays refused with --force
+    let o = redo_in(&fx, &fx.r, &[&u, "--force"]);
+    refused(&o, "checked-out-elsewhere");
+    assert_eq!(rev(&fx, "other"), before);
+    fx.g_in(&wt, &["checkout", "-q", "--detach"], &[]);
+    ok(&redo_in(&fx, &fx.r, &[&u, "--force"]));
+    assert_eq!(rev(&fx, "other"), after);
+}
+
+#[test]
+fn the_worktree_that_undid_it_redoes_it() {
+    let (fx, wt, before) = with_linked_worktree();
+    absorb(&fx, &wt);
+    let after = rev(&fx, "other");
+    ok(&undo_in(&fx, &wt, &[]));
+    assert_eq!(rev(&fx, "other"), before);
+    let index = |fx: &Fx| fx.g_in(&wt, &["ls-files", "--stage"], &[]).out;
+    let staged = index(&fx);
+    ok(&redo_in(&fx, &wt, &[]));
+    assert_eq!(rev(&fx, "other"), after);
+    assert_eq!(
+        index(&fx),
+        staged,
+        "index and files are not touched by the redo of an absorb"
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt.join("b.txt")).unwrap(),
+        "b\nbb\n"
+    );
+}
+
+#[test]
+fn values_that_are_gone_stop_the_redo_before_any_change() {
+    let (fx, _before, after, _op, u) = undone_absorb();
+    // nothing holds the commit of the absorb any more: no hold, no reflog, collected
+    for h in holds(&fx) {
+        fx.g(&["update-ref", "-d", &h]);
+    }
+    fx.g(&[
+        "reflog",
+        "expire",
+        "--expire=now",
+        "--expire-unreachable=now",
+        "--all",
+    ]);
+    let g = fx.g_ok(&["gc", "-q", "--prune=now"]);
+    assert_eq!(g.rc, 0, "{}", g.err);
+    assert!(
+        fx.g_ok(&["cat-file", "-e", &after]).rc != 0,
+        "the commit is gone from the throwaway repository"
+    );
+    let head = rev(&fx, "HEAD");
+    let o = redo(&fx, &[]);
+    refused(&o, "values-gone");
+    assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
+    assert_eq!(rev(&fx, "HEAD"), head);
+    assert_eq!(record(&fx, &u)["undone_by"], "");
+    assert_eq!(
+        records(&fx)
+            .iter()
+            .filter(|r| r["command"] == "redo")
+            .count(),
+        0
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the covered operations: tidy, sync, restack
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn tidy_is_redone_the_branches_go_again_and_a_changed_branch_stops_it() {
+    let (fx, _tidy, c0) = tidy_two();
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "merged-a"), c0);
+    assert_eq!(rev(&fx, "merged-b"), c0);
+    // one recreated branch moved: the whole redo is refused, the other branch stays
+    fx.g(&["checkout", "-q", "merged-a"]);
+    fx.commit1("x.txt", "x\n", "feat: on a");
+    fx.g(&["checkout", "-q", "main"]);
+    let o = redo(&fx, &[]);
+    refused(&o, "moved-since");
+    assert!(o.err.contains("merged-a"), "{}", o.err);
+    assert_eq!(rev(&fx, "merged-b"), c0);
+    // back to the recreated value: the redo deletes both again
+    fx.g(&["branch", "-q", "-f", "merged-a", &c0]);
+    ok(&redo(&fx, &[]));
+    for b in ["merged-a", "merged-b"] {
+        assert!(
+            fx.g_ok(&["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")])
+                .rc
+                != 0,
+            "{b} is deleted again"
+        );
+    }
+    // and the deletion can be undone again
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "merged-a"), c0);
+}
+
+#[test]
+fn a_recreated_branch_that_is_checked_out_cannot_be_deleted_by_the_redo() {
+    let (fx, _tidy, c0) = tidy_two();
+    ok(&undo(&fx, &[]));
+    fx.g(&["checkout", "-q", "merged-a"]);
+    let o = redo(&fx, &[]);
+    refused(&o, "checked-out-elsewhere");
+    assert_eq!(rev(&fx, "merged-a"), c0);
+    assert_eq!(rev(&fx, "merged-b"), c0);
+}
+
+#[test]
+fn a_sync_is_redone_with_its_files_and_a_changed_file_stops_it() {
+    let (fx, old, new) = behind();
+    sync(&fx);
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), old);
+    assert!(!fx.r.join("b.txt").exists());
+    std::fs::write(fx.r.join("a.txt"), "edited\n").unwrap();
+    let o = redo(&fx, &[]);
+    refused(&o, "dirty-worktree");
+    assert_eq!(rev(&fx, "HEAD"), old);
+    fx.g(&["checkout", "--", "a.txt"]);
+    let o = redo(&fx, &["--dry-run"]);
+    ok(&o);
+    assert!(o.out.contains("index and files of"), "{}", o.out);
+    assert_eq!(rev(&fx, "HEAD"), old, "a dry run moves nothing");
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), new);
+    assert!(fx.r.join("b.txt").exists(), "the file came with the branch");
+    assert_eq!(fx.g(&["status", "--porcelain"]), "");
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), old);
+}
+
+#[test]
+fn a_restack_is_redone_and_a_branch_checked_out_here_follows_with_its_files() {
+    let fx = restack_repo();
+    let t1 = rev(&fx, "topic");
+    restack(&fx, "topic");
+    let n1 = rev(&fx, "topic");
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "topic"), t1);
+    fx.g(&["checkout", "-q", "topic"]);
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), n1);
+    assert_eq!(fx.g(&["status", "--porcelain"]), "", "no staged leftover");
+    assert!(fx.r.join("upstream").exists());
+    // a changed file stops the next round
+    ok(&undo(&fx, &[]));
+    std::fs::write(fx.r.join("upstream"), "edited\n").ok();
+    std::fs::write(fx.r.join("topic.txt"), "edited\n").unwrap();
+    refused(&redo(&fx, &[]), "dirty-worktree");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// interruption: SIGKILL at every step of the redo itself
+// ---------------------------------------------------------------------------------------------------------------
+
+const STEPS: [&str; 6] = [
+    "after-prepare",
+    "before-refs",
+    "after-refs",
+    "before-finish",
+    "after-finish",
+    "after-undone-by",
+];
+
+fn killed_redo(fx: &Fx, step: &str, args: &[&str]) {
+    let mut a = vec!["redo"];
+    a.extend_from_slice(args);
+    let o = fx.stw_at(&fx.r, &a, &[("STW_UNDO_KILL_AT", step)]);
+    assert_eq!(
+        o.rc, -1,
+        "killed at {step}: the process ended with a status: {}\n{}",
+        o.out, o.err
+    );
+}
+
+#[test]
+fn a_kill_at_any_step_of_a_redo_leaves_a_state_that_the_next_redo_finishes() {
+    for step in STEPS {
+        let (fx, before, after, _op, u) = undone_absorb();
+        killed_redo(&fx, step, &[]);
+        // the record of the redo exists, both values are held
+        let r = newest(&fx, "redo");
+        let held = |n: &str| fx.g(&["rev-parse", &format!("refs/stw/op/{r}/{n}")]);
+        assert_eq!(held("1"), before, "{step}");
+        assert_eq!(
+            fx.g(&["rev-parse", &format!("refs/stw/op/{u}/1-after")]),
+            before,
+            "{step}"
+        );
+        let o = redo(&fx, &[]);
+        if step == "after-undone-by" {
+            refused(&o, "nothing-to-redo");
+        } else {
+            ok(&o);
+        }
+        assert_eq!(
+            rev(&fx, "HEAD"),
+            after,
+            "{step}: the branch is back at the absorb"
+        );
+        assert_eq!(record(&fx, &u)["undone_by"], r.as_str(), "{step}");
+        let redos: Vec<Value> = records(&fx)
+            .into_iter()
+            .filter(|x| x["command"] == "redo")
+            .collect();
+        assert_eq!(redos.len(), 1, "{step}: one redo record, not a second one");
+        assert_eq!(redos[0]["state"], "completed", "{step}");
+        assert_eq!(redo(&fx, &[]).rc, 1, "{step}");
+        // the operation is undoable again after a finished redo
+        ok(&undo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), before, "{step}");
+    }
+}
+
+#[test]
+fn a_kill_before_the_redo_wrote_anything_changes_nothing() {
+    let (fx, before, after, _op, _u) = undone_absorb();
+    let (recs, h) = (records(&fx).len(), holds(&fx));
+    killed_redo(&fx, "start", &[]);
+    assert_eq!(rev(&fx, "HEAD"), before);
+    assert_eq!(records(&fx).len(), recs);
+    assert_eq!(holds(&fx), h);
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), after);
+}
+
+#[test]
+fn a_redo_killed_at_any_step_can_be_aborted_and_planned_again() {
+    for step in ["after-prepare", "before-refs", "after-refs"] {
+        let (fx, before, after, _op, u) = undone_absorb();
+        killed_redo(&fx, step, &[]);
+        let r = newest(&fx, "redo");
+        // the other command waits for the interrupted redo
+        let o = undo(&fx, &[]);
+        refused(&o, "unfinished-redo");
+        assert!(o.err.contains("next:  stw redo"), "{step}: {}", o.err);
+        let at_kill = rev(&fx, "HEAD");
+        let o = redo(&fx, &["--abort"]);
+        ok(&o);
+        assert!(o.out.contains(&r), "{step}: {}", o.out);
+        assert_eq!(rev(&fx, "HEAD"), at_kill, "{step}: abort changes no ref");
+        assert_eq!(record(&fx, &r)["state"], "failed", "{step}");
+        assert_eq!(record(&fx, &u)["undone_by"], "", "{step}");
+        refused(&redo(&fx, &["--abort"]), "nothing-to-abort");
+        // both values stay held
+        assert_eq!(
+            fx.g(&["rev-parse", &format!("refs/stw/op/{r}/1")]),
+            before,
+            "{step}"
+        );
+        // planned again: it finishes when the branch is where the abort left it, else it is refused whole
+        if at_kill == after {
+            // the kill came after the ref moved: the operation stands, the redo has nothing left
+            let o = redo(&fx, &[]);
+            assert!(
+                o.rc == 0 || o.err.contains("moved-since"),
+                "{step}: {}\n{}",
+                o.out,
+                o.err
+            );
+        } else {
+            ok(&redo(&fx, &[]));
+            assert_eq!(rev(&fx, "HEAD"), after, "{step}");
+        }
+    }
+}
+
+#[test]
+fn a_ref_that_moved_after_an_interrupted_redo_is_refused_and_nothing_is_lost() {
+    let (fx, before, _after, _op, u) = undone_absorb();
+    killed_redo(&fx, "after-prepare", &[]);
+    fx.commit1("c.txt", "c\n", "feat: by git");
+    let head = rev(&fx, "HEAD");
+    // nothing of the redo was done and the ref moved: the redo is closed, the journal is free again
+    let o = redo(&fx, &[]);
+    refused(&o, "moved-since");
+    assert!(o.err.contains("closed as failed"), "{}", o.err);
+    assert_eq!(rev(&fx, "HEAD"), head);
+    assert_eq!(record(&fx, &u)["undone_by"], "");
+    let r = newest(&fx, "redo");
+    assert_eq!(record(&fx, &r)["state"], "failed");
+    assert_eq!(fx.g(&["rev-parse", &format!("refs/stw/op/{r}/1")]), before);
+}
+
+#[test]
+fn the_kill_of_a_sync_redo_between_the_reset_and_the_ref_is_finished_too() {
+    for step in [
+        "before-reset",
+        "after-reset",
+        "before-finish",
+        "after-finish",
+    ] {
+        let (fx, old, new) = behind();
+        sync(&fx);
+        ok(&undo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), old);
+        killed_redo(&fx, step, &[]);
+        let o = redo(&fx, &[]);
+        assert!(
+            o.rc == 0 || o.err.contains("nothing-to-redo"),
+            "{step}: {}\n{}",
+            o.out,
+            o.err
+        );
+        assert_eq!(rev(&fx, "HEAD"), new, "{step}: {}\n{}", o.out, o.err);
+        assert!(fx.r.join("b.txt").exists(), "{step}");
+        assert_eq!(fx.g(&["status", "--porcelain"]), "", "{step}");
+    }
+}
+
+#[test]
+fn a_tidy_redo_killed_between_its_steps_is_finished() {
+    for step in [
+        "after-prepare",
+        "before-refs",
+        "after-refs",
+        "before-finish",
+    ] {
+        let (fx, _tidy, c0) = tidy_two();
+        ok(&undo(&fx, &[]));
+        killed_redo(&fx, step, &[]);
+        let o = redo(&fx, &[]);
+        assert!(
+            o.rc == 0 || o.err.contains("nothing-to-redo"),
+            "{step}: {}",
+            o.err
+        );
+        for b in ["merged-a", "merged-b"] {
+            assert!(
+                fx.g_ok(&["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")])
+                    .rc
+                    != 0,
+                "{step}: {b} is deleted again"
+            );
+        }
+        // the way back stays open
+        ok(&undo(&fx, &[]));
+        assert_eq!(rev(&fx, "merged-a"), c0, "{step}");
+    }
+}
+
+#[test]
+fn an_interrupted_undo_is_finished_by_undo_and_redo_waits_for_it() {
+    let (fx, before) = leftover();
+    absorb(&fx, &fx.r);
+    let o = fx.stw_at(&fx.r, &["undo"], &[("STW_UNDO_KILL_AT", "after-prepare")]);
+    assert_eq!(o.rc, -1);
+    let o = redo(&fx, &[]);
+    refused(&o, "unfinished-undo");
+    assert!(o.err.contains("next:  stw undo"), "{}", o.err);
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), before);
+    ok(&redo(&fx, &[]));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// parallel processes
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn parallel_redos_of_one_undo_apply_it_once() {
+    for _ in 0..4 {
+        let (fx, _before, after, _op, u) = undone_absorb();
+        let children = (0..4).map(|_| fx.stw_spawn(&fx.r, &["redo", &u])).collect();
+        let outs = wait_all(children);
+        let done = outs.iter().filter(|o| o.rc == 0).count();
+        assert_eq!(
+            done,
+            1,
+            "exactly one redo goes through: {:?}",
+            outs.iter()
+                .map(|o| (o.rc, o.err.clone()))
+                .collect::<Vec<_>>()
+        );
+        for o in outs.iter().filter(|o| o.rc != 0) {
+            assert!(
+                o.err.contains("busy") || o.err.contains("already-redone"),
+                "{}",
+                o.err
+            );
+        }
+        assert_eq!(rev(&fx, "HEAD"), after);
+        assert_eq!(
+            records(&fx)
+                .iter()
+                .filter(|r| r["command"] == "redo")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_parallel_undo_and_redo_never_run_at_the_same_time() {
+    for _ in 0..4 {
+        let (fx, before, after, _op, u) = undone_absorb();
+        let outs = wait_all(vec![
+            fx.stw_spawn(&fx.r, &["redo", &u]),
+            fx.stw_spawn(&fx.r, &["undo"]),
+            fx.stw_spawn(&fx.r, &["redo"]),
+        ]);
+        for o in &outs {
+            assert!(o.rc == 0 || o.rc == 1, "{}\n{}", o.out, o.err);
+        }
+        let head = rev(&fx, "HEAD");
+        assert!(head == before || head == after, "{head}");
+        // whatever the order was, the journal is consistent: no interrupted record is left
+        assert!(
+            records(&fx).iter().all(|r| r["state"] != "prepared"),
+            "{:?}",
+            records(&fx)
+        );
+    }
+}
+
+#[test]
+fn the_ref_transaction_of_a_redo_checks_the_expected_value_when_a_ref_moves_during_it() {
+    let (fx, before, _after, _op, u) = undone_absorb();
+    let mark = fx.s.join("go");
+    let mut child = fx.stw_spawn_env(
+        &fx.r,
+        &["redo"],
+        &[
+            ("STW_UNDO_PAUSE_AT", "before-refs"),
+            ("STW_UNDO_PAUSE_FILE", mark.to_str().unwrap()),
+        ],
+    );
+    crate::absorb_fx::wait_for_file(&fx.s.join("go.reached"), &mut child, "the pause");
+    fx.commit1("c.txt", "c\n", "feat: by git");
+    let head = rev(&fx, "HEAD");
+    std::fs::write(&mark, "").unwrap();
+    let o = crate::absorb_fx::wait_bounded(child, "redo after the pause");
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(String::from_utf8_lossy(&o.stderr).contains("moved-since"));
+    assert_eq!(
+        rev(&fx, "HEAD"),
+        head,
+        "the commit of git is not overwritten"
+    );
+    let _ = (before, u);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// retention: what a redo needs stays
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `n` records of the command `fill` between the given times (microseconds), copied from `template`.
+fn fill_journal(fx: &Fx, template: &str, n: usize, from_us: u64) {
+    let src: Value = serde_json::from_slice(
+        &std::fs::read(journal_dir(fx).join(format!("{template}.json"))).unwrap(),
+    )
+    .unwrap();
+    for i in 0..n {
+        let id = format!("sync-20260101T0000{:02}Z-{:04x}", i % 60, i);
+        let mut v = src.clone();
+        v["id"] = id.clone().into();
+        v["command"] = "sync".into();
+        v["refs"] = Value::Array(Vec::new());
+        v["undone_by"] = "".into();
+        v["undo_of"] = "".into();
+        v["started_us"] = (from_us + i as u64).into();
+        std::fs::write(
+            journal_dir(fx).join(format!("{id}.json")),
+            serde_json::to_vec(&v).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+fn now_us() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as u64
+}
+
+#[test]
+fn retention_keeps_what_a_pending_redo_needs_and_the_redo_still_works() {
+    let (fx, _before, after, op, u) = undone_absorb();
+    let day = 86_400u64 * 1_000_000;
+    // the operation is 40 days old; 60 newer records sit between it and the undo, the undo is the newest
+    edit_record(&fx, &op, |v| v["started_us"] = (now_us() - 40 * day).into());
+    fill_journal(&fx, &op, 60, now_us() - 35 * day);
+    edit_record(&fx, &u, |v| v["started_us"] = (now_us() - day / 2).into());
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), after);
+    let ids: Vec<String> = records(&fx)
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        ids.contains(&op),
+        "the operation of a kept undo stays: {ids:?}"
+    );
+    assert!(ids.contains(&u));
+    // the holds of the kept undo stay
+    let h = holds(&fx);
+    assert!(
+        h.iter()
+            .any(|x| x.starts_with(&format!("refs/stw/op/{u}/"))),
+        "{h:?}"
+    );
+    // the oldest filler records are gone: the rule still applies to everything else
+    assert!(
+        records(&fx).len() < 60 + 4,
+        "old records beyond the newest 50 were dropped: {}",
+        records(&fx).len()
+    );
+}
+
+#[test]
+fn an_undo_that_retention_removed_leaves_nothing_to_redo_and_no_hold_behind() {
+    let (fx, _before, _after, op, u) = undone_absorb();
+    let day = 86_400u64 * 1_000_000;
+    edit_record(&fx, &op, |v| v["started_us"] = (now_us() - 60 * day).into());
+    edit_record(&fx, &u, |v| v["started_us"] = (now_us() - 59 * day).into());
+    fill_journal(&fx, &op, 55, now_us() - 10 * day);
+    // any operation that finishes runs the retention
+    absorb(&fx, &fx.r);
+    let ids: Vec<String> = records(&fx)
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!ids.contains(&u), "{ids:?}");
+    assert!(
+        !holds(&fx).iter().any(|x| x.contains(&u)),
+        "the holds of the removed undo went with it"
+    );
+    refused(&redo(&fx, &[&u]), "not-found");
+}

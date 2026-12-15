@@ -86,9 +86,12 @@ enum Command {
         #[command(subcommand)]
         command: OplogCommand,
     },
-    /// Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; no redo yet)
+    /// Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
     #[command(long_about = crate::undo::HELP)]
     Undo(crate::undo::UndoArgs),
+    /// Changes the repository: puts back an operation that `stw undo` took back (journal)
+    #[command(long_about = crate::undo::REDO_HELP)]
+    Redo(crate::undo::RedoArgs),
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
@@ -2368,6 +2371,7 @@ fn git_command_label(command: &Command) -> &'static str {
         | Command::Restack { .. }
         | Command::Oplog { .. }
         | Command::Undo(_)
+        | Command::Redo(_)
         | Command::Lint { .. }
         | Command::Inspect { .. }
         | Command::Watch(_)
@@ -2471,6 +2475,9 @@ fn run(command: Command) -> Result<u8> {
         Command::Add(a) => run_add(a),
         Command::Workspace { command } => crate::workspace::run(command),
         Command::Undo(args) => Ok(crate::undo::run(args, |root, name| {
+            Ok(selected_repo(root, Some(name))?.path)
+        })),
+        Command::Redo(args) => Ok(crate::undo::run_redo(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
         Command::Change(args) => Ok(crate::change::run(args, |root, name| {
