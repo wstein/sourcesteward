@@ -48,6 +48,67 @@ fn json(dir: &Path, args: &[&str], exit: i32) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
 }
 
+/// A directory with a `git` that runs `body` (sh) before the real one; returns the PATH to use.
+fn fake_git(dir: &Path, body: &str) -> String {
+    write_git(
+        dir,
+        &format!("{body}\nexec '{}' \"$@\"", real_git().display()),
+    )
+}
+
+/// The same, with `before` and `after` around the real git for the calls whose arguments hold `op`.
+fn fake_git_wrapping(dir: &Path, op: &str, before: &str, after: &str) -> String {
+    let git = real_git();
+    let git = git.display();
+    write_git(
+        dir,
+        &format!(
+            "case \"$*\" in *\"{op}\"*)\n{before}\n'{git}' \"$@\"\ncode=$?\n{after}\nexit $code;;\nesac\nexec '{git}' \"$@\""
+        ),
+    )
+}
+
+fn real_git() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git in PATH")
+}
+
+fn write_git(dir: &Path, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let file = dir.join("git");
+    fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap())
+}
+
+fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
+    assert!(dir.is_absolute(), "unconfined");
+    Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .arg("change")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn json_with_path(dir: &Path, args: &[&str], path: &str, exit: i32) -> Value {
+    let mut args = args.to_vec();
+    args.push("--json");
+    let out = run_with_path(dir, &args, path);
+    assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+}
+
+fn lock_files(repo: &Path) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    files(&repo.join(".git/stw"), &mut out);
+    out.into_iter().filter(|f| f.ends_with("lock")).collect()
+}
+
 fn text(v: &Value) -> String {
     v.as_str()
         .unwrap_or_else(|| panic!("not a string: {v}"))
@@ -213,8 +274,7 @@ fn a_start_that_git_refuses_leaves_no_folder_and_no_ref() {
     let doc = json(&fx.path, &["start"], 1);
     assert_eq!(doc["error"]["code"], "git-failed", "{doc}");
     assert_eq!(git(&fx.path, &["for-each-ref"]), refs);
-    let left: Vec<_> = fs::read_dir(fx.path.join(".worktrees")).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
+    assert!(!fx.path.join(".worktrees").exists());
     let registered = fs::read_dir(fx.path.join(".git/worktrees")).map_or(0, |d| d.count());
     assert_eq!(registered, 0);
 }
@@ -626,4 +686,51 @@ fn tidy_apply_leaves_the_workspace_of_a_change() {
     assert!(out.status.success(), "{out:?}");
     assert!(ws.join("a").is_file());
     assert_eq!(json(&fx.path, &[], 0)["findings"], serde_json::json!([]));
+}
+
+#[test]
+fn a_refused_start_leaves_nothing_and_no_start_leaves_a_lock_file() {
+    let fx = fixture();
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git(
+        bin.path(),
+        r#"case "$*" in *"worktree add"*) echo no >&2; exit 1;; esac"#,
+    );
+    let doc = json_with_path(&fx.path, &["start"], &path, 1);
+    assert_eq!(doc["error"]["code"], "git-failed", "{doc}");
+    assert!(!fx.path.join(".worktrees").exists());
+    assert_eq!(lock_files(&fx.path), Vec::<String>::new());
+    assert_eq!(json(&fx.path, &[], 0)["findings"], serde_json::json!([]));
+
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "b", "b\n", "b");
+    json(&ws, &["save"], 0);
+    assert_eq!(lock_files(&fx.path), Vec::<String>::new(), "{id}");
+}
+
+#[test]
+fn only_one_worktree_add_runs_at_a_time() {
+    let fx = fixture();
+    let bin = tempfile::tempdir().unwrap();
+    let seen = bin.path().join("seen");
+    let busy = bin.path().join("busy");
+    let path = fake_git_wrapping(
+        bin.path(),
+        "worktree add",
+        &format!(
+            "mkdir '{busy}' 2>/dev/null || echo overlap >> '{seen}'\nsleep 0.3",
+            busy = busy.display(),
+            seen = seen.display()
+        ),
+        &format!("rmdir '{}' 2>/dev/null", busy.display()),
+    );
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| json_with_path(&fx.path, &["start"], &path, 0)))
+            .collect();
+        for run in runs {
+            run.join().unwrap();
+        }
+    });
+    assert!(!seen.exists(), "two `git worktree add` overlapped");
 }
