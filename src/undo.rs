@@ -1258,10 +1258,21 @@ fn decide(
             }
             match cmd {
                 Cmd::Undo if is_undone(&records, t) => {
+                    // the undo that marks it can be redone: that is the way back to the operation
+                    let redoable = records.iter().any(|u| {
+                        u.id == t.undone_by
+                            && u.command == "undo"
+                            && u.state == STATE_COMPLETED
+                            && u.undone_by.is_empty()
+                    });
                     return Err(refuse(
                         "already-undone",
                         format!("{} was undone by {}", t.id, t.undone_by),
-                        "stw oplog operations",
+                        if redoable {
+                            format!("stw redo {}", t.undone_by)
+                        } else {
+                            "stw oplog operations".to_string()
+                        },
                     ));
                 }
                 Cmd::Redo if !t.undone_by.is_empty() => {
@@ -1287,14 +1298,9 @@ fn decide(
                 .iter()
                 .filter(|r| match cmd {
                     Cmd::Undo => !r.is_undo() && !is_undone(&records, r) && r.state != STATE_FAILED,
-                    // an undo that completed, was not redone, and still marks its operation
+                    // an undo that completed and was not redone; a missing operation is refused later, not skipped
                     Cmd::Redo => {
-                        r.command == "undo"
-                            && r.state == STATE_COMPLETED
-                            && r.undone_by.is_empty()
-                            && records
-                                .iter()
-                                .any(|o| o.id == r.undo_of && o.undone_by == r.id)
+                        r.command == "undo" && r.state == STATE_COMPLETED && r.undone_by.is_empty()
                     }
                 })
                 .collect();
