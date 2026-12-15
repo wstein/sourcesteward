@@ -531,6 +531,18 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     Ok(report)
 }
 
+/// The commit id of `--expect-head`: in full, so that no abbreviation or name stands for a head
+/// that nobody looked at.
+fn full_id(typed: &str) -> Result<ObjectId> {
+    ObjectId::from_hex(typed.as_bytes()).map_err(|_| {
+        Refusal::usage(
+            "short-sha",
+            format!("--expect-head needs the full commit id, not {typed:?}"),
+            "stw change show ID",
+        )
+    })
+}
+
 fn clean_name(name: Option<&str>) -> Result<String> {
     let name = name.unwrap_or("").trim();
     if name.chars().count() > NAME_LIMIT || name.chars().any(char::is_control) {
@@ -775,7 +787,7 @@ fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> 
     }
     let head = head.ok_or_else(|| Refusal::failed("the workspace has no HEAD commit"))?;
     if let Some(expect) = expect {
-        if ObjectId::from_hex(expect.as_bytes()).ok() != Some(change.head) {
+        if full_id(expect)? != change.head {
             return Err(Refusal::new(
                 "moved-since",
                 format!("the head of {cid} is {}, not {expect}", change.head),
