@@ -788,6 +788,7 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
             ));
         }
         let mut text = String::new();
+        let mut closed_any = false;
         for u in &unfinished {
             // a finished undo that only lacks the mark on its operation is completed, not closed
             if u.state == STATE_COMPLETED {
@@ -802,6 +803,7 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
                 }
             }
             close_failed(repo, u).map_err(failed)?;
+            closed_any = true;
             let _ = writeln!(
                 text,
                 "closed the interrupted undo {} of {}: the refs stay as they are, both values stay held",
@@ -817,10 +819,13 @@ fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report,
         };
         let mut r = report("done", Some(unfinished[0].id.clone()), &plan, text);
         r.writes = vec!["file"];
-        r.next.push((
-            format!("stw undo {}", unfinished[0].undo_of),
-            "plan the undo again".into(),
-        ));
+        // only a closed undo leaves the operation to plan again; a completed mark leaves nothing to do
+        if closed_any {
+            r.next.push((
+                format!("stw undo {}", unfinished[0].undo_of),
+                "plan the undo again".into(),
+            ));
+        }
         return Ok(r);
     }
     if let Some(u) = unfinished.last() {
