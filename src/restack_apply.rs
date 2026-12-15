@@ -850,21 +850,64 @@ pub fn apply_hooked(
             "stw restack apply",
         ),
     ];
-    finish_tx(
+    let mut journal = crate::journal::Journal::begin(
+        &repo,
+        crate::journal::new_id("restack"),
+        "restack",
+        repo.workdir().unwrap_or(root),
+        "",
+    );
+    let entry = journal
+        .prepare_ref(
+            &repo,
+            &plan.branch,
+            Some(plan.old),
+            Some(plan.new),
+            false,
+            "",
+        )
+        .map_err(|e| {
+            fail(
+                "journal-failed",
+                format!("the branch was not moved ({e}); backup {}", saved.reference),
+            )
+        })?;
+    if let Err(f) = finish_tx(
         &repo,
         &saved.reference,
         edits,
         before_tx,
         after_commit,
         &plan.branch,
-    )?;
+    ) {
+        // every failure here is an unknown outcome: the entry stays `prepared`, `stw undo` reads the branch to tell
+        return Err(f);
+    }
     log_update(&repo, &plan.branch, Some(plan.old), Some(plan.new));
     log_update(&repo, &applied, None, Some(receipt));
+    journal
+        .finish_ref(
+            &repo,
+            entry,
+            crate::journal::STATE_COMPLETED,
+            Some(plan.new),
+        )
+        .and_then(|()| journal.finish())
+        .map_err(|e| {
+            fail(
+                "journal-failed",
+                format!("the branch moved, but its record stays unfinished: {e}"),
+            )
+        })?;
+    crate::journal::retain(&repo, crate::journal::now_secs());
     let mut text = saved.lines.join("\n");
     text.push('\n');
     text.push_str(&format!(
-        "applied {} {} -> {}; undo: stw restack undo PLAN --yes\n",
-        plan.branch, plan.old, plan.new
+        "applied {} {} -> {}; undo: stw undo {}\n",
+        plan.branch,
+        plan.old,
+        plan.new,
+        journal.id()
     ));
     let value = json!({
         "schema_version": SCHEMA_VERSION,
@@ -876,6 +919,8 @@ pub fn apply_hooked(
         "new": plan.new.to_string(),
         "backup": saved.reference,
         "applied": applied,
+        "operation": journal.id(),
+        "undo": format!("stw undo {}", journal.id()),
     });
     Ok(Report { text, value })
 }

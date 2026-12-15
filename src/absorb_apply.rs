@@ -35,6 +35,8 @@ pub struct Applied {
     pub backup_ref: String,
     pub plan_sum: String,
     pub keep: bool,
+    /// The operation id in the common journal (`stw undo ID`).
+    pub operation: String,
 }
 
 impl Applied {
@@ -49,7 +51,9 @@ impl Applied {
             "ref": self.reference,
             "backup_ref": self.backup_ref,
             "plan_sum": self.plan_sum,
-            "way_back": way_back(&self.reference, &self.old_head, &self.new_head, self.keep),
+            "way_back": way_back(&self.operation),
+            "operation": self.operation,
+            "undo": way_back(&self.operation),
         })
     }
 
@@ -61,14 +65,15 @@ impl Applied {
             self.branch,
             self.backup_ref,
             &self.old_head[..7],
-            way_back(&self.reference, &self.old_head, &self.new_head, self.keep),
+            way_back(&self.operation),
         )
     }
 }
 
-fn way_back(reference: &str, old_head: &str, new_head: &str, keep: bool) -> String {
-    let keep = if keep { " --keep" } else { "" };
-    format!("stw oplog undo {reference} --to {old_head} --expect {new_head}{keep} --yes")
+/// The way back: the operation is in the common journal, `stw undo` moves the branch only (index and files are not
+/// touched by an absorb), so a staged change that is left over does not matter.
+fn way_back(operation: &str) -> String {
+    format!("stw undo {operation}")
 }
 
 fn fail(code: &'static str, message: impl Into<String>) -> Fail {
@@ -181,7 +186,25 @@ pub fn apply(
             "the index changed while apply ran; the branch was not moved",
         ));
     }
+    let workdir = repo.workdir().unwrap_or(dir).to_path_buf();
+    let mut journal = crate::journal::Journal::begin(
+        &repo,
+        crate::journal::new_id("absorb"),
+        "absorb",
+        &workdir,
+        "",
+    );
+    let entry = journal
+        .prepare_ref(&repo, reference, Some(old_head), Some(tip), false, "")
+        .map_err(|e| {
+            fail(
+                "journal-failed",
+                format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
+            )
+        })?;
     if let Err(e) = move_branch(&repo, reference, old_head, tip) {
+        let _ = journal.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
+        let _ = journal.finish();
         return Err(fail(
             "apply-failed",
             format!(
@@ -209,6 +232,8 @@ pub fn apply(
                         new: Some(old_head),
                     },
                 );
+                let _ = journal.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
+                let _ = journal.finish();
                 format!("the branch was moved back to {}", old_head)
             }
             Err(error) => format!("could not move the branch back to {} ({error})", old_head),
@@ -218,7 +243,18 @@ pub fn apply(
             format!("{reason}; {outcome}; backup {backup_ref}"),
         ));
     }
+    journal
+        .finish_ref(&repo, entry, crate::journal::STATE_COMPLETED, Some(tip))
+        .and_then(|()| journal.finish())
+        .map_err(|e| {
+            fail(
+                "journal-failed",
+                format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
+            )
+        })?;
+    crate::journal::retain(&repo, crate::journal::now_secs());
     Ok(Applied {
+        operation: journal.id().to_string(),
         old_head: old_head.to_string(),
         new_head: tip.to_string(),
         branch: branch.to_owned(),

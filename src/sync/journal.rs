@@ -260,6 +260,8 @@ pub struct Journal {
     rec: Record,
     /// The record file exists (it is replaced, not created, from now on).
     written: bool,
+    /// The same changes in the common journal of `stw undo` (`crate::journal`): one entry per entry of this record.
+    common: Option<(crate::journal::Journal, gix::Repository)>,
 }
 
 /// Where a change of the journal stands, for the report of the repository.
@@ -283,6 +285,7 @@ impl Journal {
             },
             id,
             written: false,
+            common: None,
         }
     }
 
@@ -293,6 +296,7 @@ impl Journal {
             id,
             rec,
             written: true,
+            common: None,
         }
     }
 
@@ -362,6 +366,30 @@ impl Journal {
             let _ = delete_recovery_ref(repo, &recovery_ref(&self.id, n), old);
             return Err(e);
         }
+        // the common journal: the sync branch is the checked-out one, index and files move with it
+        let before = gix::ObjectId::from_hex(old.as_str().as_bytes()).ok();
+        let planned_oid = gix::ObjectId::from_hex(planned.as_bytes()).ok();
+        let id = self.id.as_str();
+        let (common, _) = self.common.get_or_insert_with(|| {
+            (
+                crate::journal::Journal::begin(
+                    repo,
+                    crate::journal::id_from_run("sync", id),
+                    "sync",
+                    repo.workdir().unwrap_or(&self.dir),
+                    "",
+                ),
+                repo.clone(),
+            )
+        });
+        if let Err(e) = common.prepare_ref(repo, reference, before, planned_oid, true, worktree) {
+            // the sync record stays (its recovery ref holds the old tip); the branch must not move without the undo record
+            let last = self.rec.entries.len() - 1;
+            self.rec.entries[last].state = STATE_FAILED.into();
+            self.rec.entries[last].reason = "journal-failed".into();
+            let _ = self.write();
+            return Err(format!("journal: {e}"));
+        }
         Ok(self.rec.entries.len() - 1)
     }
 
@@ -377,7 +405,21 @@ impl Journal {
         e.state = state.into();
         e.new_oid = new_oid.into();
         e.reason = reason.into();
-        self.write()
+        self.write()?;
+        if let Some((common, repo)) = self.common.as_mut() {
+            if i < common.rec.refs.len() {
+                let (state, after) = match state {
+                    STATE_COMPLETED => (
+                        crate::journal::STATE_COMPLETED,
+                        gix::ObjectId::from_hex(new_oid.as_bytes()).ok(),
+                    ),
+                    _ => (crate::journal::STATE_FAILED, None),
+                };
+                common.finish_ref(repo, i, state, after)?;
+                common.finish()?;
+            }
+        }
+        Ok(())
     }
 
     /// Replace the record file atomically; the first write refuses an existing file.
@@ -438,6 +480,7 @@ impl Journal {
     /// beyond the `RETAINED_RUNS` most recent ones (this run counts and is never dropped). A run with a `prepared`
     /// entry is kept until a restore has dealt with it. Best effort: a failure leaves the older runs in place.
     pub fn retain(&self, repo: &gix::Repository) {
+        crate::journal::retain(repo, crate::journal::now_secs());
         let Ok(ids) = list_ids(&self.dir) else {
             return;
         };

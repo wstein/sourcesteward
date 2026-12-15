@@ -43,10 +43,7 @@ const MAX_REFS: usize = 4096;
 /// (`STW_UNDO_KILL_AT=<step>`). Nothing else reads the variable.
 pub fn kill_point(step: &str) {
     if std::env::var("STW_UNDO_KILL_AT").is_ok_and(|v| v == step) {
-        // SAFETY: kill(2) on this very process
-        unsafe {
-            libc::kill(libc::getpid(), libc::SIGKILL);
-        }
+        crate::signals::kill_self();
     }
 }
 
@@ -205,6 +202,11 @@ pub fn valid_id(id: &str) -> bool {
         && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Seconds since the epoch.
+pub fn now_secs() -> u64 {
+    now_parts().0
+}
+
 fn now_parts() -> (u64, u64) {
     let d = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -252,7 +254,7 @@ pub fn dir_of(repo: &gix::Repository) -> PathBuf {
     repo.common_dir().join("stw").join("journal")
 }
 
-fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
+pub(crate) fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
     let parent = dir.parent().expect("the journal directory has a parent");
     for d in [parent, dir] {
         match std::fs::symlink_metadata(d) {

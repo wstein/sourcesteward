@@ -256,6 +256,8 @@ pub struct ApplyRepo {
     pub path: String,
     pub error: Option<String>,
     pub manifest: Option<String>,
+    /// The operation in the common journal (`stw undo ID`), when a branch or worktree was to be removed.
+    pub operation: Option<String>,
     pub branches: Vec<BranchResult>,
     pub worktrees: Vec<ItemResult>,
     pub registrations: Vec<ItemResult>,
@@ -730,6 +732,38 @@ fn apply_inner(
         res.manifest = Some(p2s(&path));
     }
 
+    // the common journal: every branch is held and recorded before the first worktree or branch goes
+    let mut journal: Option<(crate::journal::Journal, Vec<Option<usize>>)> = None;
+    if !targets.is_empty() {
+        let mut j = crate::journal::Journal::begin(
+            &repo,
+            crate::journal::new_id("tidy"),
+            "tidy",
+            repo.workdir().unwrap_or(&r.path),
+            "",
+        );
+        let mut idx = Vec::new();
+        for t in &targets {
+            let before = t.bp.tip.parse::<gix::ObjectId>().ok();
+            idx.push(match before {
+                Some(b) => Some(
+                    j.prepare_ref(
+                        &repo,
+                        &format!("refs/heads/{}", t.bp.branch),
+                        Some(b),
+                        None,
+                        false,
+                        "",
+                    )
+                    .map_err(|e| Error::repository(format!("journal: {e}; nothing was deleted")))?,
+                ),
+                None => None,
+            });
+        }
+        res.operation = Some(j.id().to_string());
+        journal = Some((j, idx));
+    }
+
     res.exclude = ensure_worktrees_excluded(&repo);
 
     // 4. dead registrations, worktrees, branches
@@ -756,6 +790,13 @@ fn apply_inner(
             });
         match step {
             Ok(()) => {
+                if let Some((j, _)) = journal.as_mut() {
+                    let _ = j.note(format!(
+                        "worktree {} of {} was removed; its ignored files are not restored",
+                        worktrees::show(&l.dir),
+                        t.bp.branch
+                    ));
+                }
                 removed_wt.push(&t.bp.branch);
                 res.worktrees.push(ItemResult {
                     path: worktrees::show(&l.dir),
@@ -774,7 +815,7 @@ fn apply_inner(
     }
     // a branch checked out anywhere now is never deleted
     let after = worktrees::scan(&repo)?;
-    for t in targets {
+    for (k, t) in targets.into_iter().enumerate() {
         let sha: Option<gix::ObjectId> = t.bp.tip.parse().ok();
         let proof =
             t.bp.worktree
@@ -805,7 +846,23 @@ fn apply_inner(
             out.action = "failed";
             out.reason = format!("not a commit id: {}", t.bp.tip);
         }
+        if let Some((j, idx)) = journal.as_mut() {
+            if let Some(i) = idx[k] {
+                let state = if out.action == "deleted" {
+                    crate::journal::STATE_COMPLETED
+                } else {
+                    crate::journal::STATE_FAILED
+                };
+                if let Err(e) = j.finish_ref(&repo, i, state, None) {
+                    out.reason += &format!("; the journal record stays unfinished: {e}");
+                }
+            }
+        }
         res.branches.push(out);
+    }
+    if let Some((j, _)) = journal.as_mut() {
+        let _ = j.finish();
+        crate::journal::retain(&repo, crate::journal::now_secs());
     }
     Ok(())
 }
@@ -834,6 +891,8 @@ pub fn apply_to_json(root: &str, run: &str, list: &[ApplyRepo]) -> Value {
                 })
                 .collect();
             json!({"name": r.name, "path": r.path, "error": jopt(r.error.as_deref()), "manifest": jopt(r.manifest.as_deref()),
+                   "operation": jopt(r.operation.as_deref()),
+                   "undo": r.operation.as_ref().map(|o| format!("stw undo {o}")),
                    "branches": branches,
                    "worktrees": r.worktrees.iter().map(item).collect::<Vec<_>>(),
                    "exclude": r.exclude.as_ref().map(item).unwrap_or(Value::Null),
@@ -864,6 +923,13 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
                 short(&b.commit),
                 b.reason
             );
+        }
+        if let Some(o) = r
+            .operation
+            .as_deref()
+            .filter(|_| r.branches.iter().any(|b| b.action == "deleted"))
+        {
+            out += &format!("  undo: stw undo {o}\n");
         }
         if let Some(e) = r.exclude.as_ref().filter(|e| e.action != "present") {
             out += &format!("  {:<12} exclude {} {}\n", e.action, e.path, e.reason);

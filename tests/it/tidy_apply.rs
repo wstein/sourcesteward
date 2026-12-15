@@ -126,7 +126,8 @@ fn remote_state(w: &W) -> Vec<String> {
         .unwrap()
         .filter_map(|r| r.ok())
         .map(|r| format!("{} {:?}", r.name().as_bstr(), r.target()))
-        .filter(|s| !s.starts_with("refs/heads/"))
+        // the hold refs of the operation journal are local state of the apply itself
+        .filter(|s| !s.starts_with("refs/heads/") && !s.starts_with("refs/stw/op/"))
         .collect();
     v.push(std::fs::read_to_string(w.fx.path.join(".git/config")).unwrap());
     v
