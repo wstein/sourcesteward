@@ -318,6 +318,13 @@ pub enum Op {
         upstream: RemoteRef,
         autostash: bool,
     },
+    /// `git merge --ff-only --no-autostash --no-overwrite-ignore --no-squash <target>` in the work tree that
+    /// has the target branch checked out (`stw change land`): index and files follow the ref, local changes
+    /// that are not in the way stay, nothing ignored is written over. No hook runs, no editor. Own process
+    /// group, so that Ctrl-C does not stop it halfway.
+    LandFastForward {
+        target: Hex40,
+    },
     /// `git blame --porcelain -L first,last <rev> -- <path>`: which commits last changed the lines `first` to `last` of
     /// `path` at `rev` (`stw absorb`, the evidence for a removed hunk). Read-only, no network: `GIT_NO_LAZY_FETCH=1`
     /// keeps a partial clone from fetching a missing object (the call then fails).
@@ -367,6 +374,11 @@ pub enum WorkspaceOp {
     /// `git ls-files --others --ignored --exclude-standard --directory -z`: the ignored files and folders that
     /// closing a workspace would remove, a folder as one entry.
     IgnoredEntries,
+    /// `git reset --keep <target> --` in a clean detached workspace: move it to the rebased commits of
+    /// `stw change land`. Own process group, so that Ctrl-C does not stop it halfway.
+    MoveHead {
+        target: Hex40,
+    },
     /// `git worktree remove -- <path>`, never forced: git refuses a workspace with uncommitted work. Runs in its
     /// own process group, so that Ctrl-C does not stop it halfway.
     RemoveWorktree {
@@ -548,6 +560,7 @@ impl WorkspaceOp {
                 "-z",
             ]),
             Self::RemoveWorktree { path } => v(&["worktree", "remove", "--", path]),
+            Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
             Self::Materialize { checkpoint, .. } => {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
             }
@@ -698,6 +711,7 @@ impl Op {
             | Op::AbsorbGitDirs { .. }
             | Op::CommitSubmodule { .. }
             | Op::SyncMerge { .. }
+            | Op::LandFastForward { .. }
             | Op::ResetKeep { .. } => Version(2, 36, 0),
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
@@ -892,6 +906,21 @@ impl Op {
                     a.push("--cached".to_string());
                 }
                 a.extend(v(&["filter", "diff", "merge", "--", ".gitmodules"]));
+                a
+            }
+            Op::LandFastForward { target } => {
+                let mut a = v(&[
+                    "merge",
+                    "--ff-only",
+                    "--no-autostash",
+                    "--no-overwrite-ignore",
+                    "--no-squash",
+                    "--commit",
+                    "--no-stat",
+                    "--no-verify-signatures",
+                    "--quiet",
+                ]);
+                a.push(target.as_str().to_string());
                 a
             }
             Op::CheckoutClone => v(&["reset", "--hard", "--quiet", "HEAD"]),
@@ -1573,7 +1602,11 @@ impl Runner {
         refuse_local_command_config(repo, &op)?;
         if matches!(
             op,
-            Op::ResetKeep { .. } | Op::SyncMerge { .. } | Op::SyncRebase { .. } | Op::Workspace(_)
+            Op::ResetKeep { .. }
+                | Op::SyncMerge { .. }
+                | Op::SyncRebase { .. }
+                | Op::LandFastForward { .. }
+                | Op::Workspace(_)
         ) {
             // the checkout of a reset, merge or rebase runs the clean/smudge filters of the repository
             refuse_config(repo, &|section, sub_name, key| {
@@ -1598,7 +1631,8 @@ impl Runner {
                 ..self.limits
             },
             // removing or rewriting a large work tree takes longer than a read
-            Op::Workspace(WorkspaceOp::RemoveWorktree { .. }) => Limits {
+            Op::Workspace(WorkspaceOp::RemoveWorktree { .. } | WorkspaceOp::MoveHead { .. })
+            | Op::LandFastForward { .. } => Limits {
                 timeout: Duration::from_secs(900),
                 ..self.limits
             },
@@ -1606,7 +1640,8 @@ impl Runner {
         };
         // a step that changes files must not be stopped halfway by the Ctrl-C that stw handles itself
         let group = match op {
-            Op::Workspace(WorkspaceOp::RemoveWorktree { .. }) => GroupMode::Own,
+            Op::Workspace(WorkspaceOp::RemoveWorktree { .. } | WorkspaceOp::MoveHead { .. })
+            | Op::LandFastForward { .. } => GroupMode::Own,
             _ => self.group,
         };
         let (status, stdout, stderr) = self.exec_in(cmd, &limits, input, group)?;
