@@ -430,7 +430,7 @@ fn keep_target_checks(p: &mut Plan, repo: &gix::Repository, cur: ObjectId, alt: 
 
 /// An entry exists in the work tree where the target adds `location`, or a file stands where one of its directories
 /// is needed (a file that the target itself deletes does not count).
-fn in_the_way(
+pub(crate) fn in_the_way(
     workdir: &std::path::Path,
     location: &gix::bstr::BStr,
     deleted: &std::collections::BTreeSet<Vec<u8>>,
