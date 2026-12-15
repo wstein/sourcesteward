@@ -213,22 +213,30 @@ fn written(ctx: &Ctx, commit: ObjectId) -> Result<(String, Vec<u8>)> {
 
 /// Has a rebase that ended at `new` taken over every commit of `old`? Each one is there with the same
 /// patch or with the same author and message, or the paths it changed are now what `old` had there
-/// (`fixup`, `squash`). A commit that was dropped, or not reached, is none of these.
+/// (`fixup`, `squash`). A new commit stands for one old commit only. A commit that was dropped, or not
+/// reached, is none of these.
 fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
     let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
         return Ok(false);
     };
     let base = base.detach();
-    let theirs = without_merges(ctx, range_commits(&ctx.repo, new, base)?)?;
-    let patches: BTreeSet<ObjectId> = patch_ids(ctx, &theirs)?.into_iter().collect();
-    let mut texts = BTreeSet::new();
-    for commit in &theirs {
-        texts.insert(written(ctx, *commit)?);
+    let mut theirs = Vec::new();
+    for commit in without_merges(ctx, range_commits(&ctx.repo, new, base)?)? {
+        theirs.push((commit_patch_id(&ctx.repo, commit)?, written(ctx, commit)?));
     }
+    // the same patch claims its commit before anyone claims one by author and message
+    let mut left = Vec::new();
     for commit in without_merges(ctx, range_commits(&ctx.repo, old, base)?)? {
-        if commit_patch_id(&ctx.repo, commit)?.is_some_and(|p| patches.contains(&p))
-            || texts.contains(&written(ctx, commit)?)
-        {
+        let patch = commit_patch_id(&ctx.repo, commit)?;
+        match theirs.iter().position(|t| patch.is_some() && t.0 == patch) {
+            Some(at) => drop(theirs.remove(at)),
+            None => left.push(commit),
+        }
+    }
+    for commit in left {
+        let text = written(ctx, commit)?;
+        if let Some(at) = theirs.iter().position(|t| t.1 == text) {
+            theirs.remove(at);
             continue;
         }
         let Some(parent) = parent_of(ctx, commit)? else {
