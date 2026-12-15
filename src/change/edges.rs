@@ -286,6 +286,30 @@ pub struct Update {
     pub changed: bool,
 }
 
+impl Update {
+    /// Nothing to add.
+    pub fn none(change: &Change) -> Update {
+        Update {
+            change: change.clone(),
+            kind: None,
+            preds: Vec::new(),
+            changed: false,
+        }
+    }
+
+    /// The edge was found by a command that was not `save`.
+    pub fn mark_detected(&mut self) {
+        if self.kind.is_none() {
+            return;
+        }
+        if let Some(facts) = self.change.meta["facts"].as_array_mut() {
+            if let Some(edge) = facts.iter_mut().rev().find(|f| f["k"] == "edge") {
+                edge["detected"] = json!(true);
+            }
+        }
+    }
+}
+
 /// The facts that `head` adds to the change. Writes nothing.
 pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Result<Update> {
     let mut next = change.clone();

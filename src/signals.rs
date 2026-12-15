@@ -31,3 +31,13 @@ pub fn arm_watch_stop() -> Result<(), String> {
 pub fn watch_stopped() -> bool {
     WATCH_STOP.load(Ordering::Relaxed)
 }
+
+/// The same stop flag for a command that must finish or roll back a step (`stw change`): after this,
+/// SIGINT and SIGTERM do not end the process, `stopped` says that one arrived.
+pub fn arm_stop() -> Result<(), String> {
+    arm_watch_stop()
+}
+
+pub fn stopped() -> bool {
+    watch_stopped()
+}

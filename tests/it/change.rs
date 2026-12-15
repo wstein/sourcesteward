@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::common::Fx;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     assert!(dir.is_absolute(), "unconfined");
     let out = Command::new("git")
         .current_dir(dir)
@@ -21,7 +21,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-fn fixture() -> Fx {
+pub(crate) fn fixture() -> Fx {
     let fx = Fx::new();
     fs::write(fx.path.join("a"), "a\n").unwrap();
     git(&fx.path, &["add", "-A"]);
@@ -29,7 +29,7 @@ fn fixture() -> Fx {
     fx
 }
 
-fn stw(dir: &Path, args: &[&str]) -> Output {
+pub(crate) fn stw(dir: &Path, args: &[&str]) -> Output {
     assert!(dir.is_absolute(), "unconfined");
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
@@ -40,7 +40,7 @@ fn stw(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn json(dir: &Path, args: &[&str], exit: i32) -> Value {
+pub(crate) fn json(dir: &Path, args: &[&str], exit: i32) -> Value {
     let mut args = args.to_vec();
     args.push("--json");
     let out = stw(dir, &args);
@@ -49,7 +49,7 @@ fn json(dir: &Path, args: &[&str], exit: i32) -> Value {
 }
 
 /// A directory with a `git` that runs `body` (sh) before the real one; returns the PATH to use.
-fn fake_git(dir: &Path, body: &str) -> String {
+pub(crate) fn fake_git(dir: &Path, body: &str) -> String {
     write_git(
         dir,
         &format!("{body}\nexec '{}' \"$@\"", real_git().display()),
@@ -57,7 +57,7 @@ fn fake_git(dir: &Path, body: &str) -> String {
 }
 
 /// The same, with `before` and `after` around the real git for the calls whose arguments hold `op`.
-fn fake_git_wrapping(dir: &Path, op: &str, before: &str, after: &str) -> String {
+pub(crate) fn fake_git_wrapping(dir: &Path, op: &str, before: &str, after: &str) -> String {
     let git = real_git();
     let git = git.display();
     write_git(
@@ -68,14 +68,14 @@ fn fake_git_wrapping(dir: &Path, op: &str, before: &str, after: &str) -> String 
     )
 }
 
-fn real_git() -> PathBuf {
+pub(crate) fn real_git() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|d| d.join("git"))
         .find(|p| p.is_file())
         .expect("git in PATH")
 }
 
-fn write_git(dir: &Path, body: &str) -> String {
+pub(crate) fn write_git(dir: &Path, body: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
     let file = dir.join("git");
     fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -83,7 +83,7 @@ fn write_git(dir: &Path, body: &str) -> String {
     format!("{}:{}", dir.display(), std::env::var("PATH").unwrap())
 }
 
-fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
+pub(crate) fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
     assert!(dir.is_absolute(), "unconfined");
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
@@ -95,7 +95,7 @@ fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
         .unwrap()
 }
 
-fn json_with_path(dir: &Path, args: &[&str], path: &str, exit: i32) -> Value {
+pub(crate) fn json_with_path(dir: &Path, args: &[&str], path: &str, exit: i32) -> Value {
     let mut args = args.to_vec();
     args.push("--json");
     let out = run_with_path(dir, &args, path);
@@ -103,20 +103,30 @@ fn json_with_path(dir: &Path, args: &[&str], path: &str, exit: i32) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
 }
 
-fn lock_files(repo: &Path) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    files(&repo.join(".git/stw"), &mut out);
-    out.into_iter().filter(|f| f.ends_with("lock")).collect()
+pub(crate) fn lock_files(repo: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dirs = vec![repo.join(".git/stw")];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.to_string_lossy().ends_with("lock") {
+                out.push(path.display().to_string());
+            }
+        }
+    }
+    out
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     v.as_str()
         .unwrap_or_else(|| panic!("not a string: {v}"))
         .to_string()
 }
 
 /// (id, workspace) of a new change.
-fn start(dir: &Path) -> (String, PathBuf) {
+pub(crate) fn start(dir: &Path) -> (String, PathBuf) {
     let doc = json(dir, &["start", "--name", "work"], 0);
     (
         text(&doc["change"]["id"]),
@@ -124,14 +134,14 @@ fn start(dir: &Path) -> (String, PathBuf) {
     )
 }
 
-fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
+pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
     git(ws, &["add", "-A"]);
     git(ws, &["commit", "-qm", message]);
     git(ws, &["rev-parse", "HEAD"])
 }
 
-fn files(dir: &Path, out: &mut BTreeSet<String>) {
+pub(crate) fn files(dir: &Path, out: &mut BTreeSet<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -160,14 +170,14 @@ fn state(fx: &Fx) -> (String, BTreeSet<String>, BTreeSet<String>) {
     (refs, own, trees)
 }
 
-fn reference(fx: &Fx, id: &str, leaf: &str) -> String {
+pub(crate) fn reference(fx: &Fx, id: &str, leaf: &str) -> String {
     git(
         &fx.path,
         &["rev-parse", &format!("refs/stw/changes/{id}/{leaf}")],
     )
 }
 
-fn record(fx: &Fx, id: &str) -> Value {
+pub(crate) fn record(fx: &Fx, id: &str) -> Value {
     let blob = git(
         &fx.path,
         &["cat-file", "blob", &format!("refs/stw/changes/{id}/meta")],
@@ -279,7 +289,7 @@ fn a_start_that_git_refuses_leaves_no_folder_and_no_ref() {
     assert_eq!(registered, 0);
 }
 
-fn git_config(fx: &Fx, text: &str) {
+pub(crate) fn git_config(fx: &Fx, text: &str) {
     use std::io::Write;
     fs::OpenOptions::new()
         .append(true)
@@ -623,7 +633,7 @@ fn help_says_what_reads_and_what_changes() {
     let fx = fixture();
     let help = |args: &[&str]| String::from_utf8(stw(&fx.path, args).stdout).unwrap();
     assert!(help(&["--help"]).starts_with("Reads "));
-    assert!(help(&["--help"]).contains("No command closes a change yet"));
+    assert!(help(&["--help"]).contains("`abandon` closes a change"));
     assert!(help(&["start", "--help"]).starts_with("Changes "));
     assert!(help(&["save", "--help"]).starts_with("Changes "));
     assert!(help(&["list", "--help"]).starts_with("Reads "));

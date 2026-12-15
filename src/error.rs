@@ -63,4 +63,6 @@ pub mod exit {
     pub const FAILED: u8 = 1;
     /// Usage error or unusable workspace; nothing was done.
     pub const USAGE: u8 = 2;
+    /// SIGINT or SIGTERM stopped a command that handles it (`stw change`).
+    pub const INTERRUPTED: u8 = 130;
 }

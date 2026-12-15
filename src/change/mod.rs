@@ -1,6 +1,7 @@
 //! `stw change`: a change instead of a branch as the unit of work (D-20261213-01). Stage 1 of the port of
 //! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`. Names and output follow the
 //! accepted command line design (D-20261214-09). No command closes a change yet.
+mod close;
 mod edges;
 mod id;
 mod store;
@@ -23,13 +24,14 @@ const NAME_LIMIT: usize = 120;
 pub(crate) const HELP: &str = "\
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
 Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
-No command closes a change yet (publish, land, abandon and reopen are not built): every `start` keeps
-its workspace and its refs.
+`abandon` closes a change and `reopen` brings it back; a closed change is kept below refs/stw/recovery/
+until it expires (nothing deletes it yet).
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
   1  refused or failed; the output names a code and the next command
   2  wrong call or no repository; nothing was done
+  130  interrupted
 
 --json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
 
@@ -92,6 +94,28 @@ enum ChangeCommand {
         #[arg(long)]
         all: bool,
     },
+    /// Changes the repository: close a change without landing it and remove its workspace
+    Abandon {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Remove ignored entries that are too large to be copied
+        #[arg(long, alias = "discard-large")]
+        force: bool,
+        /// How long the closed change is kept
+        #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
+        expires_days: u64,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
+    Reopen {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Reads one change with its history
     Show {
         /// Change id or a unique prefix of at least 4 characters
@@ -106,6 +130,8 @@ struct Refusal {
     next: String,
     exit: u8,
     failed: bool,
+    /// What was written before the refusal.
+    writes: Vec<&'static str>,
 }
 
 type Result<T> = std::result::Result<T, Refusal>;
@@ -118,6 +144,7 @@ impl Refusal {
             next: next.into(),
             exit: exit::FAILED,
             failed: false,
+            writes: Vec::new(),
         }
     }
 
@@ -125,6 +152,17 @@ impl Refusal {
         Refusal {
             exit: exit::USAGE,
             ..Refusal::new(code, message, next)
+        }
+    }
+
+    fn interrupted() -> Refusal {
+        Refusal {
+            exit: exit::INTERRUPTED,
+            ..Refusal::new(
+                "interrupted",
+                "interrupted; no commit is lost",
+                "stw change",
+            )
         }
     }
 
@@ -205,6 +243,8 @@ pub(crate) fn run(
         Some(ChangeCommand::Save { .. }) => "change save",
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Show { .. }) => "change show",
+        Some(ChangeCommand::Abandon { .. }) => "change abandon",
+        Some(ChangeCommand::Reopen { .. }) => "change reopen",
     };
     let json = args.place.json;
     match execute(args, repository) {
@@ -231,7 +271,7 @@ pub(crate) fn run(
             if json {
                 let outcome = if refusal.failed { "failed" } else { "refused" };
                 let next = [(refusal.next.clone(), "see the error".to_string())];
-                let mut doc = document(command, outcome, &[], &next);
+                let mut doc = document(command, outcome, &refusal.writes, &next);
                 doc["error"] =
                     json!({"code": refusal.code, "message": refusal.message, "next": refusal.next});
                 print_json(&doc);
@@ -283,6 +323,13 @@ fn execute(
             dry_run,
         }) => save(&ctx, id.as_deref(), expect_head.as_deref(), dry_run),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
+        Some(ChangeCommand::Abandon {
+            id,
+            force,
+            expires_days,
+            dry_run,
+        }) => abandon(&ctx, &id, force, expires_days, dry_run),
+        Some(ChangeCommand::Reopen { id, dry_run }) => reopen(&ctx, &id, dry_run),
     }
 }
 
@@ -408,6 +455,16 @@ fn overview(ctx: &Ctx, all: bool) -> Result<Report> {
                 }
             }
         }
+    }
+    for (cid, path) in close::stale_copies(ctx) {
+        find(
+            "stale-temp-archive",
+            &cid,
+            format!(
+                "a killed run left a partial copy of ignored files at {}",
+                path.display()
+            ),
+        );
     }
     changes.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
     let changes: Vec<Value> = changes.into_iter().map(|c| c.1).collect();
@@ -543,6 +600,174 @@ fn full_id(typed: &str) -> Result<ObjectId> {
     })
 }
 
+/// Write what [`edges::update`] found: head, record and predecessors in one ref transaction.
+/// Returns the change as it is stored now.
+fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -> Result<Change> {
+    if !update.changed {
+        return Ok(before.clone());
+    }
+    let cid = &before.id;
+    let head = update.change.head;
+    let meta = ctx.write_record(&update.change.meta)?;
+    let mut refs = vec![
+        (format!("{LIVE}{cid}/head"), Some(before.head), Some(head)),
+        (format!("{LIVE}{cid}/meta"), before.meta_oid, Some(meta)),
+    ];
+    for (number, commit) in &update.preds {
+        refs.push((format!("{LIVE}{cid}/pred/{number}"), None, Some(*commit)));
+    }
+    ctx.update_refs(&refs)?;
+    let mut after = update.change.clone();
+    after.meta_oid = Some(meta);
+    after
+        .local
+        .insert("saved_head".into(), json!(head.to_string()));
+    ctx.save_local(cid, &after.local)?;
+    Ok(after)
+}
+
+/// A change that a command is about to write, and its id.
+fn open_change(ctx: &Ctx, typed: &str) -> Result<(String, store::Lock)> {
+    let cid = ctx.resolve(typed)?;
+    let lock = ctx.lock(&cid)?;
+    crate::signals::arm_stop().map_err(Refusal::failed)?;
+    Ok((cid, lock))
+}
+
+fn require_open(change: &Change) -> Result<()> {
+    if change.closed {
+        return Err(Refusal::new(
+            "change-closed",
+            format!("change {} is {}", change.id, change.status()),
+            format!("stw change reopen {}", change.id),
+        ));
+    }
+    Ok(())
+}
+
+fn abandon(ctx: &Ctx, typed: &str, force: bool, days: u64, dry_run: bool) -> Result<Report> {
+    let (cid, _lock) = open_change(ctx, typed)?;
+    let change = ctx.load(&cid)?;
+    require_open(&change)?;
+    let aside = if dry_run {
+        None
+    } else {
+        close::set_leftover_aside(ctx, &change)?
+    };
+    let place = close::place(ctx, &change)?;
+    let update = close::unsaved(ctx, &change, &place)?;
+    let removal = close::preflight(ctx, &update.change, &place, force)?;
+    let way_back = format!("stw change reopen {cid}");
+    let kept: Vec<String> = update
+        .change
+        .facts("kept")
+        .filter_map(|f| f["v"].as_str().map(str::to_string))
+        .collect();
+    if dry_run {
+        let mut report = Report::new("planned");
+        report.field("removed_ignored", json!(removal.removed));
+        report.field("not_archived", json!(removal.not_archived));
+        report.text = format!(
+            "would abandon {cid} at {}
+removed ignored: {}
+nothing was written
+",
+            short(&update.change.head.to_string()),
+            if removal.removed.is_empty() {
+                "nothing".to_string()
+            } else {
+                removal.removed.join(", ")
+            },
+        );
+        return Ok(report);
+    }
+    let change = write_update(ctx, &change, &update)?;
+    let head = change.head;
+    let closed = close::close(
+        ctx,
+        change,
+        &place,
+        removal,
+        close::Ending {
+            status: "abandoned",
+            proof: None,
+            expires_days: days,
+        },
+    )?;
+    let mut report = Report::new("done");
+    report.writes = vec!["local-ref", "worktree", "file"];
+    report.text = format!(
+        "abandoned {cid} at {}
+{}",
+        short(&head.to_string()),
+        closed.text()
+    );
+    if let Some(aside) = &aside {
+        let _ = writeln!(
+            report.text,
+            "the rest of an interrupted close was moved to {}",
+            aside.display()
+        );
+    }
+    let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
+    report.next(way_back, "bring the change and its workspace back");
+    report.field("id", json!(cid));
+    report.field("kept_commits", json!(kept));
+    report.field("leftover", json!(aside.map(|a| p2s(&a))));
+    for (key, value) in closed.to_json().as_object().into_iter().flatten() {
+        report.field(key, value.clone());
+    }
+    Ok(report)
+}
+
+fn reopen(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
+    let (cid, _lock) = open_change(ctx, typed)?;
+    let change = ctx.load(&cid)?;
+    let done = close::reopen(ctx, &change, dry_run)?;
+    let mut report = Report::new(if dry_run { "planned" } else { "done" });
+    if !dry_run {
+        report.writes = vec!["local-ref", "worktree", "file"];
+    }
+    report.text = format!(
+        "{} {cid} at {}
+workspace  {}
+",
+        if dry_run { "would reopen" } else { "reopened" },
+        short(&change.head.to_string()),
+        done.workspace.display()
+    );
+    if !done.skipped.is_empty() {
+        let _ = writeln!(report.text, "not restored: {}", done.skipped.join(", "));
+    }
+    if let Some(copy) = &done.copy {
+        let _ = writeln!(
+            report.text,
+            "a copy of ignored files stays at {}",
+            copy.display()
+        );
+    }
+    if dry_run {
+        report.text.push_str(
+            "nothing was written
+",
+        );
+    } else {
+        let _ = writeln!(report.text, "way back: stw change abandon {cid}");
+        report.next(
+            format!("stw change show {cid}"),
+            "the change and its history",
+        );
+        report.next(format!("stw change abandon {cid}"), "close it again");
+    }
+    report.field("id", json!(cid));
+    report.field("status", json!(done.status));
+    report.field("workspace", json!(p2s(&done.workspace)));
+    report.field("ignored_restored", json!(done.restored));
+    report.field("skipped", json!(done.skipped));
+    report.field("copy", json!(done.copy.as_deref().map(p2s)));
+    Ok(report)
+}
+
 fn clean_name(name: Option<&str>) -> Result<String> {
     let name = name.unwrap_or("").trim();
     if name.chars().count() > NAME_LIMIT || name.chars().any(char::is_control) {
@@ -646,7 +871,7 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
     report.writes = vec!["local-ref", "worktree", "file"];
     let _ = writeln!(
         report.text,
-        "started change {cid}  {}\nworkspace  {target}\nbase       {}\nundo: none (no command closes or removes a change yet)",
+        "started change {cid}  {}\nworkspace  {target}\nbase       {}\nway back: stw change abandon {cid}",
         printable(&name),
         short(&base.to_string()),
     );
@@ -754,15 +979,7 @@ fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> 
             ));
         }
     };
-    for marker in [
-        "rebase-merge",
-        "rebase-apply",
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "BISECT_LOG",
-        "sequencer",
-    ] {
+    for marker in close::OPERATION_MARKERS {
         if admin.join(marker).exists() {
             return Err(Refusal::new(
                 "operation-in-progress",
@@ -816,20 +1033,7 @@ fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> 
     report.field("kind", json!(update.kind));
     let mut after = change.clone();
     if update.changed && !dry_run {
-        let meta = ctx.write_record(&update.change.meta)?;
-        let mut refs = vec![
-            (format!("{LIVE}{cid}/head"), Some(change.head), Some(head)),
-            (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
-        ];
-        for (number, commit) in &update.preds {
-            refs.push((format!("{LIVE}{cid}/pred/{number}"), None, Some(*commit)));
-        }
-        ctx.update_refs(&refs)?;
-        after = update.change.clone();
-        after
-            .local
-            .insert("saved_head".into(), json!(head.to_string()));
-        ctx.save_local(&cid, &after.local)?;
+        after = write_update(ctx, &change, &update)?;
         report.writes = vec!["local-ref", "file"];
     }
     let kind = update.kind.unwrap_or("no new head");
