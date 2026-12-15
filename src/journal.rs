@@ -47,10 +47,12 @@ pub fn kill_point(step: &str) {
     }
 }
 
-/// `fsync` of a journal file or directory. `STW_JOURNAL_NO_FSYNC=1` skips it: only the test fixtures set it (a SIGKILL
-/// loses no page cache, and a full fsync costs tens of milliseconds per write on macOS). Nothing else reads it.
+/// `fsync` of a journal file or directory. `STW_TEST_JOURNAL_NO_FSYNC=1` is a TEST-ONLY switch that skips it: only the
+/// test fixtures set it (a SIGKILL loses no page cache, and a full fsync costs tens of milliseconds per write on
+/// macOS). Without the fsync a record can be lost on an operating system crash or a power loss; never set it outside
+/// tests. Only the process environment is read, no git config and no file. Nothing else reads it.
 pub(crate) fn sync_file(f: &std::fs::File) -> std::io::Result<()> {
-    if std::env::var_os("STW_JOURNAL_NO_FSYNC").is_some_and(|v| v == "1") {
+    if std::env::var_os("STW_TEST_JOURNAL_NO_FSYNC").is_some_and(|v| v == "1") {
         return Ok(());
     }
     f.sync_all()

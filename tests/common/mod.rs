@@ -15,7 +15,7 @@ impl FixtureCommand for std::process::Command {
     fn fixture_env_clear(&mut self) -> &mut Self {
         self.env_clear();
         // journal writes skip the fsync in the fixtures (a full fsync is slow on macOS runners)
-        self.env("STW_JOURNAL_NO_FSYNC", "1");
+        self.env("STW_TEST_JOURNAL_NO_FSYNC", "1");
         if let Some(profile) =
             std::env::var_os("LLVM_PROFILE_FILE").filter(|p| Path::new(p).is_absolute())
         {
