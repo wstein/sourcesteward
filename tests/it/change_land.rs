@@ -768,3 +768,81 @@ fn ten_changes_leave_no_branch_and_no_work_tree() {
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
     assert_eq!(status(&fx.path), "");
 }
+
+#[test]
+fn a_head_of_unclear_origin_is_work_that_must_land() {
+    let fx = repo();
+    // a reflog text that no git writes counts as work
+    let (id, ws) = start(&fx.path);
+    let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
+    let made = git(
+        &ws,
+        &["commit-tree", &tree, "-p", "HEAD", "-m", "made elsewhere"],
+    );
+    git(
+        &ws,
+        &["update-ref", "-m", "frobnicate: something", "HEAD", &made],
+    );
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+
+    // unsaved work below a commit that HEAD only moved to
+    let (id, ws, one) = change_with(&fx, "one");
+    let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
+    let above = git(&ws, &["commit-tree", &tree, "-p", &one, "-m", "on top"]);
+    git(&ws, &["reset", "-q", "--hard", &above]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+
+    // no reflog at all
+    let (id, ws, _) = change_with(&fx, "two");
+    fs::remove_file(fx.path.join(".git/worktrees").join(&id).join("logs/HEAD")).unwrap();
+    refused(&fx, &ws, &[&id], "origin-unknown");
+}
+
+#[test]
+fn the_wait_for_another_move_is_bounded() {
+    let fx = repo();
+    let (id, ws, _) = change_with(&fx, "one");
+    json(&ws, &["save"], 0);
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(fx.path.join(".git/stw/changes/repository.flock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let base = main_head(&fx);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["change", "land", &id, "--json"])
+        .env("STW_CHANGE_MOVE_WAIT", "1")
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "repository-busy", "{doc}");
+    assert_eq!(main_head(&fx), base);
+    assert!(live(&fx, &id) && ws.is_dir());
+}
+
+#[test]
+fn a_head_ref_that_moves_during_the_removal_is_not_deleted() {
+    let fx = repo();
+    let (id, _, head) = change_with(&fx, "one");
+    let bin = tempfile::tempdir().unwrap();
+    let base = main_head(&fx);
+    let reference = format!("refs/stw/changes/{id}/head");
+    let path = fake_git_wrapping(
+        bin.path(),
+        "worktree remove",
+        "",
+        &format!(
+            "'{}' -C '{}' update-ref {reference} {base} >&2",
+            real_git().display(),
+            fx.path.display()
+        ),
+    );
+    let doc = json_with_path(&fx.path, &["land", &id], &path, 1);
+    assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), base);
+    assert_eq!(main_head(&fx), head);
+}
