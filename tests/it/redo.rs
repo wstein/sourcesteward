@@ -78,7 +78,8 @@ fn a_redo_puts_the_undone_operation_back_and_the_operation_can_be_undone_again()
     let index = std::fs::read(fx.r.join(".git/index")).unwrap();
     let o = redo(&fx, &[]);
     ok(&o);
-    assert!(o.out.contains(&u) && o.out.contains("redone"), "{}", o.out);
+    assert!(o.out.contains(&op) && o.out.contains("redone"), "{}", o.out);
+    assert!(o.out.contains("redo-"), "{}", o.out);
     assert!(o.out.contains("index and files unchanged"), "{}", o.out);
     assert_eq!(
         rev(&fx, "HEAD"),
@@ -814,4 +815,24 @@ fn an_undo_that_retention_removed_leaves_nothing_to_redo_and_no_hold_behind() {
         "the holds of the removed undo went with it"
     );
     refused(&redo(&fx, &[&u]), "not-found");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// follow-up of #74: a redo refuses after a later operation; the nits of the review
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn messages_name_the_operation_not_the_undo() {
+    let (fx, _before, _after, op, _u) = undone_absorb();
+    let o = redo(&fx, &["--dry-run"]);
+    ok(&o);
+    assert!(
+        o.out.starts_with(&format!("would redo {op} (absorb")),
+        "{}",
+        o.out
+    );
+    fx.commit1("c.txt", "c\n", "feat: by git");
+    let o = redo(&fx, &[]);
+    refused(&o, "moved-since");
+    assert!(o.err.contains(&op) && o.err.contains("absorb"), "{}", o.err);
 }
