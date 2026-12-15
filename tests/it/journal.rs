@@ -241,3 +241,71 @@ fn retention_removes_holds_without_a_record_that_are_a_day_old_and_keeps_young_o
     assert!(held.iter().any(|r| r.contains(&young)), "{held:?}");
     assert!(held.iter().any(|r| r.contains(&owned)), "{held:?}");
 }
+
+/// A record of `command` that names `undo_of`.
+fn linked_record(
+    repo: &gix::Repository,
+    fx: &Fx,
+    n: u32,
+    command: &str,
+    undo_of: &str,
+    started_us: u64,
+) -> String {
+    let a = oid(fx, n);
+    let id = format!("{command}-20260102T0000{:02}Z-{:04x}", n % 60, n);
+    let mut j = Journal::begin(repo, id.clone(), command, Path::new("/w"), undo_of);
+    j.rec.started_us = started_us;
+    let i = j
+        .prepare_ref(repo, &format!("refs/heads/b{n}"), Some(a), None, false, "")
+        .unwrap();
+    j.finish_ref(repo, i, STATE_COMPLETED, None).unwrap();
+    j.finish().unwrap();
+    id
+}
+
+#[test]
+fn retention_keeps_the_operation_and_the_undo_behind_a_kept_undo_or_redo() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let now = 1_800_000_000u64;
+    let day = 86_400u64 * 1_000_000;
+    let t = now * 1_000_000;
+    // the operation and its undo are 40 days old; 55 recent records come after them; the redo is the newest
+    let op = old_record(&repo, &fx, 0, t - 40 * day);
+    let undo = linked_record(&repo, &fx, 1, "undo", &op, t - 40 * day + 1);
+    let lone = old_record(&repo, &fx, 2, t - 40 * day + 2);
+    for n in 3..58 {
+        old_record(&repo, &fx, n, t - day + u64::from(n));
+    }
+    // no kept record names them: both go (and the unrelated old one too)
+    let gone = journal::retain(&repo, now);
+    assert!(
+        gone.contains(&op) && gone.contains(&undo) && gone.contains(&lone),
+        "{gone:?}"
+    );
+
+    // the same with a redo among the newest: the redo keeps its undo, the undo keeps its operation
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let op = old_record(&repo, &fx, 0, t - 40 * day);
+    let undo = linked_record(&repo, &fx, 1, "undo", &op, t - 40 * day + 1);
+    let lone = old_record(&repo, &fx, 2, t - 40 * day + 2);
+    for n in 3..57 {
+        old_record(&repo, &fx, n, t - day + u64::from(n));
+    }
+    let redo = linked_record(&repo, &fx, 57, "redo", &undo, t - 1);
+    let gone = journal::retain(&repo, now);
+    assert_eq!(
+        gone,
+        vec![lone.clone()],
+        "only the unrelated old record goes: {gone:?}"
+    );
+    for id in [&op, &undo, &redo] {
+        assert!(journal::load(&repo, id).unwrap().is_some(), "{id}");
+        assert!(
+            !refs_below(&repo, &format!("refs/stw/op/{id}/")).is_empty(),
+            "the holds of {id} stay"
+        );
+    }
+    assert!(refs_below(&repo, &format!("refs/stw/op/{lone}/")).is_empty());
+}

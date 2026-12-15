@@ -1,5 +1,5 @@
 //! The common journal of the commands that change refs: one record per operation and repository, the base of
-//! `stw undo` (and later `stw redo`). Design: `spikes/stw/cli/README.md`, section 6.4.
+//! `stw undo` and `stw redo`. Design: `spikes/stw/cli/README.md`, section 6.4.
 //!
 //! - Place: `<git common dir>/stw/journal/<operation id>.json`, shared by all linked worktrees (directories `0700`,
 //!   files `0600`, no symbolic link). The ID is `<command>-<YYYYMMDD>T<HHMMSS>Z-<4 hex>`. A workspace run writes one
@@ -16,7 +16,9 @@
 //!   command ran), `change` (the change id of that worktree, "" when none), `state`, `refs`, `notes` (what the operation
 //!   did that no undo restores), `undo_of` (the operation an `undo` record reverts), `undone_by` (the `undo` record that
 //!   reverted this one). `stw redo` needs `undo_of`, `undone_by`, `before`, `after` and both holds.
-//! - Retention: records older than 30 days go, but never the newest 50 (`retain`); their holds go with them.
+//! - Retention: records older than 30 days go, but never the newest 50 (`retain`); their holds go with them. A record
+//!   that a kept `undo` or `redo` names (`undo_of`) stays too, with the chain behind it, so `stw redo` always finds the
+//!   operation and the holds of the undo it redoes.
 //!
 //! Everything read from a record is data: the name and the `id` inside agree, ref names are checked, an OID must be 40
 //! lower-case hex digits.
@@ -680,8 +682,9 @@ pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
     let limit = now_secs.saturating_sub(RETAIN_DAYS * 86_400) * 1_000_000;
     let mut gone = Vec::new();
     let keep_from = all.len().saturating_sub(RETAIN_MIN);
+    let needed = needed_by_kept(&all, keep_from, limit);
     for rec in all.iter().take(keep_from) {
-        if rec.started_us >= limit {
+        if rec.started_us >= limit || needed.contains(rec.id.as_str()) {
             continue;
         }
         for r in &rec.refs {
@@ -693,6 +696,36 @@ pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
         }
     }
     gone
+}
+
+/// The ids of records that a kept `undo` or `redo` record names (`undo_of`), and the ones those name in turn: the
+/// operation of a kept undo and the undo of a kept redo stay, so an interrupted run can be finished and a redo finds the
+/// operation behind it. A record is kept when it is among the newest `RETAIN_MIN` or younger than the limit.
+fn needed_by_kept(
+    all: &[Record],
+    keep_from: usize,
+    limit_us: u64,
+) -> std::collections::HashSet<&str> {
+    let by_id: std::collections::HashMap<&str, &Record> =
+        all.iter().map(|r| (r.id.as_str(), r)).collect();
+    let mut needed = std::collections::HashSet::new();
+    let mut work: Vec<&Record> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| *i >= keep_from || r.started_us >= limit_us)
+        .map(|(_, r)| r)
+        .collect();
+    while let Some(r) = work.pop() {
+        if r.undo_of.is_empty() {
+            continue;
+        }
+        if let Some(t) = by_id.get(r.undo_of.as_str()) {
+            if needed.insert(t.id.as_str()) {
+                work.push(t);
+            }
+        }
+    }
+    needed
 }
 
 /// A parsed object id of a record value.
