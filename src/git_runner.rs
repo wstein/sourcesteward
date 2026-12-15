@@ -361,6 +361,17 @@ pub enum WorkspaceOp {
         base: Hex40,
         checkout: bool,
     },
+    /// `git status --porcelain --untracked-files=all --ignore-submodules=none -z` (`stw change`, before a
+    /// workspace is closed). Read-only.
+    StatusAll,
+    /// `git ls-files --others --ignored --exclude-standard --directory -z`: the ignored files and folders that
+    /// closing a workspace would remove, a folder as one entry.
+    IgnoredEntries,
+    /// `git worktree remove -- <path>`, never forced: git refuses a workspace with uncommitted work. Runs in its
+    /// own process group, so that Ctrl-C does not stop it halfway.
+    RemoveWorktree {
+        path: String,
+    },
     Materialize {
         index: PathBuf,
         checkpoint: Hex40,
@@ -521,6 +532,22 @@ impl WorkspaceOp {
                 args.extend(v(&["--", path, base.as_str()]));
                 args
             }
+            Self::StatusAll => v(&[
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+                "-z",
+            ]),
+            Self::IgnoredEntries => v(&[
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+            ]),
+            Self::RemoveWorktree { path } => v(&["worktree", "remove", "--", path]),
             Self::Materialize { checkpoint, .. } => {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
             }
@@ -1565,13 +1592,24 @@ impl Runner {
         self.apply_env(&mut cmd, Some(repo), &op);
         // a diff of a large pull request is bigger than the default bound of a call
         let limits = match op {
-            Op::DiffRange { .. } => Limits {
+            Op::DiffRange { .. }
+            | Op::Workspace(WorkspaceOp::StatusAll | WorkspaceOp::IgnoredEntries) => Limits {
                 max_stdout: 64 << 20,
+                ..self.limits
+            },
+            // removing or rewriting a large work tree takes longer than a read
+            Op::Workspace(WorkspaceOp::RemoveWorktree { .. }) => Limits {
+                timeout: Duration::from_secs(900),
                 ..self.limits
             },
             _ => self.limits,
         };
-        let (status, stdout, stderr) = self.exec(cmd, &limits, input)?;
+        // a step that changes files must not be stopped halfway by the Ctrl-C that stw handles itself
+        let group = match op {
+            Op::Workspace(WorkspaceOp::RemoveWorktree { .. }) => GroupMode::Own,
+            _ => self.group,
+        };
+        let (status, stdout, stderr) = self.exec_in(cmd, &limits, input, group)?;
         let stderr = shorten(
             &redact(&String::from_utf8_lossy(&stderr), &self.secrets),
             600,
@@ -1600,16 +1638,26 @@ impl Runner {
     /// Start the command with stdin closed and both streams captured within the limits.
     fn exec(
         &self,
+        cmd: Command,
+        limits: &Limits,
+        input: Option<&[u8]>,
+    ) -> std::result::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), GitError> {
+        self.exec_in(cmd, limits, input, self.group)
+    }
+
+    fn exec_in(
+        &self,
         mut cmd: Command,
         limits: &Limits,
         input: Option<&[u8]>,
+        group: GroupMode,
     ) -> std::result::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), GitError> {
         // Without a terminal git gets its own process group: a timeout or output limit then kills it together
         // with the helpers it started (ssh, upload-pack) that still hold the pipes. With a terminal it stays
         // in the foreground group (tty prompts and Ctrl-C work); then only git itself is killed.
         use std::io::IsTerminal;
         use std::os::unix::process::CommandExt;
-        let own_group = match self.group {
+        let own_group = match group {
             GroupMode::Own => true,
             GroupMode::Foreground => false,
             GroupMode::Auto => own_process_group(
