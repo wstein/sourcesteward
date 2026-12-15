@@ -317,6 +317,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         ),
         (Op::ResetKeep { target: h('c') }, Version(2, 36, 0)),
         (Op::LandFastForward { target: h('c') }, Version(2, 36, 0)),
+        (publish_op(None), Version(2, 30, 0)),
         (
             Op::SyncMerge {
                 target: h('d'),
@@ -377,7 +378,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::SyncMerge { .. }
         | Op::SyncRebase { .. }
         | Op::ResetKeep { .. }
-        | Op::LandFastForward { .. } => (),
+        | Op::LandFastForward { .. }
+        | Op::PublishBranch { .. } => (),
     };
     for (op, floor) in ops {
         listed(&op);
@@ -701,5 +703,33 @@ fn pull_head_fetch_allows_only_the_file_and_ssh_transports_even_through_a_user_r
             "git must refuse the https transport: {stderr}"
         ),
         other => panic!("{other:?}"),
+    }
+}
+
+fn publish_op(expected: Option<Hex40>) -> Op {
+    Op::PublishBranch {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        branch: stw::git_runner::BranchRef::parse("refs/heads/docs/x").unwrap(),
+        new: h('a'),
+        expected,
+    }
+}
+
+#[test]
+fn publish_argv_pushes_one_commit_with_an_explicit_lease() {
+    let create = argv(publish_op(None));
+    assert!(create.contains(&"--force-with-lease=refs/heads/docs/x:".to_string()));
+    let update = argv(publish_op(Some(h('b'))));
+    let lease = format!("--force-with-lease=refs/heads/docs/x:{}", "b".repeat(40));
+    assert!(update.contains(&lease), "{update:?}");
+    let tail = [
+        "--".to_string(),
+        "origin".to_string(),
+        format!("{}:refs/heads/docs/x", "a".repeat(40)),
+    ];
+    assert_eq!(update[update.len() - 3..], tail);
+    assert!(!update.iter().any(|a| a == "--force" || a == "-f"));
+    for name in ["-x", "a b", "a:b", ""] {
+        assert!(stw::git_runner::RemoteName::parse(name).is_none(), "{name}");
     }
 }
