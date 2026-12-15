@@ -486,3 +486,131 @@ fn the_help_of_show_names_the_hash() {
         "{help}"
     );
 }
+
+#[test]
+fn a_rebased_change_does_not_claim_the_history_of_its_old_base() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let old = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let mut mains = Vec::new();
+    for n in 0..4 {
+        mains.push(commit(
+            &fx.path,
+            &format!("m{n}"),
+            "m\n",
+            &format!("main {n}"),
+        ));
+    }
+    git(&ws, &["rebase", "-q", &mains[3]]);
+    json(&fx.path, &["save", &id], 0);
+    // the old line runs through the old base into the history of main
+    let doc = json(&fx.path, &["show", &old], 0);
+    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+    for hash in mains
+        .iter()
+        .chain([&git(&fx.path, &["rev-parse", "HEAD~4"])])
+    {
+        let doc = json(&fx.path, &["show", hash], 1);
+        assert_eq!(doc["error"]["code"], "no-change", "{hash}: {doc}");
+    }
+}
+
+#[test]
+fn many_rebased_changes_do_not_claim_a_commit_of_main() {
+    let fx = fixture();
+    let main = git(&fx.path, &["symbolic-ref", "--short", "HEAD"]);
+    let mut stream = String::new();
+    for n in 1..=300 {
+        let parent = if n == 1 {
+            format!("from {main}\n")
+        } else {
+            format!("from :{}\n", n - 1)
+        };
+        let message = format!("c{n}");
+        stream.push_str(&format!(
+            "commit refs/heads/line\nmark :{n}\ncommitter T <t@example.com> {n} +0000\ndata {}\n{message}\n{parent}\n",
+            message.len()
+        ));
+    }
+    let mut child = Command::new("git")
+        .current_dir(&fx.path)
+        .args(["fast-import", "--quiet", "--force"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/heads/{main}"),
+            "refs/heads/line",
+        ],
+    );
+    let tip = git(&fx.path, &["rev-parse", &main]);
+    let old_base = git(&fx.path, &["rev-parse", &format!("{main}~100")]);
+    let probe = git(&fx.path, &["rev-parse", &format!("{main}~150")]);
+    for n in 0..30usize {
+        // a change whose old line leaves main at main~100 and whose current base is the tip
+        let old_head = git(
+            &fx.path,
+            &[
+                "commit-tree",
+                &format!("{old_base}^{{tree}}"),
+                "-p",
+                &old_base,
+                "-m",
+                &format!("old {n}"),
+            ],
+        );
+        let head = git(
+            &fx.path,
+            &[
+                "commit-tree",
+                &format!("{tip}^{{tree}}"),
+                "-p",
+                &tip,
+                "-m",
+                &format!("new {n}"),
+            ],
+        );
+        let id = format!(
+            "K7M39QW2X4{}{}",
+            ["P", "Q", "R"][n / 10],
+            ["V", "W", "X", "Y", "Z", "T", "S", "R", "Q", "P"][n % 10]
+        );
+        let meta = json!({"schema": 1, "id": id, "facts": [
+            {"k": "name", "at": 1, "v": "c"},
+            {"k": "status", "at": 1, "v": "open"},
+            {"k": "base", "at": 1, "v": old_base, "why": "start", "rev": "HEAD"},
+            {"k": "base", "at": 2, "v": tip, "why": "rebase", "rev": "HEAD"},
+            {"k": "edge", "at": 2, "kind": "rebase", "old": old_head, "new": head},
+        ]});
+        let file = fx.path.join(".git/many.json");
+        std::fs::write(&file, meta.to_string()).unwrap();
+        let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+        for (leaf, value) in [("head", &head), ("meta", &blob), ("pred/1", &old_head)] {
+            git(
+                &fx.path,
+                &[
+                    "update-ref",
+                    &format!("refs/stw/changes/{id}/{leaf}"),
+                    value,
+                ],
+            );
+        }
+    }
+    let start = std::time::Instant::now();
+    let doc = json(&fx.path, &["show", &probe], 1);
+    assert_eq!(doc["error"]["code"], "no-change", "{doc}");
+    let doc = json(&fx.path, &["show", &old_base], 1);
+    assert_eq!(doc["error"]["code"], "no-change", "{doc}");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}

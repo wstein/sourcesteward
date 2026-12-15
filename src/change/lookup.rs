@@ -166,9 +166,16 @@ fn find_commit(ctx: &Ctx, hex: &str) -> Result<Commit> {
     })
 }
 
-/// Where a change lists a commit: its head and predecessors down to the base, along first parents.
+/// Where a change lists a commit: its head and predecessors down to a base, along first parents. Every
+/// base the record ever had ends a walk: after a rebase the old line runs into the old base, and what
+/// lies below it belongs to the target.
 fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
-    let base = change.base()?;
+    change.base()?;
+    let bases: HashSet<ObjectId> = change
+        .facts("base")
+        .filter_map(|f| f["v"].as_str())
+        .filter_map(|v| ObjectId::from_hex(v.as_bytes()).ok())
+        .collect();
     let namespace = if change.closed { CLOSED } else { LIVE };
     let mut tips = vec![change.head];
     for (_, tip) in ctx.refs_below(&format!("{namespace}{}/pred/", change.id))? {
@@ -191,7 +198,7 @@ fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
     for tip in tips {
         let mut current = tip;
         for _ in 0..WALK_LIMIT {
-            if current == base {
+            if bases.contains(&current) {
                 break;
             }
             if current == wanted {
