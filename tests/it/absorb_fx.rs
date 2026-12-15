@@ -296,6 +296,22 @@ impl Fx {
             .unwrap()
     }
 
+    /// `stw_spawn` with extra environment variables.
+    pub fn stw_spawn_env(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> std::process::Child {
+        self.base_command(Path::new(env!("CARGO_BIN_EXE_stw")), cwd)
+            .args(args)
+            .envs(env.iter().copied())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
     /// `stw` with the given arguments in `cwd` with extra environment variables.
     pub fn stw_at(&self, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
         let o = self

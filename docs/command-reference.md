@@ -1501,8 +1501,9 @@ moves back, unless the operation moved index and files (`sync`): then `git reset
 changed tracked file refuses with `dirty-worktree`. A staged change that `absorb` left over does not matter.
 
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
-during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. `stw redo`
-does not exist yet.
+during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. An interrupted
+undo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort` closes
+it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` does not exist yet.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -1520,6 +1521,9 @@ Arguments:
 Options:
       --dry-run
           Show what would happen and write nothing
+
+      --abort
+          Close an interrupted undo as failed: refs stay as they are, both values stay held, `stw undo` plans again
 
       --force
           Also undo an operation of another worktree (no other refusal is overridden)

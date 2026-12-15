@@ -47,6 +47,31 @@ pub fn kill_point(step: &str) {
     }
 }
 
+/// Wait at a named step until a marker file exists, for the tests of a race (`STW_UNDO_PAUSE_AT=<step>`,
+/// `STW_UNDO_PAUSE_FILE=<path>`): the file `<path>.reached` is created first. Nothing else reads the variables.
+pub fn pause_point(step: &str) {
+    if std::env::var("STW_UNDO_PAUSE_AT").is_ok_and(|v| v == step) {
+        if let Some(file) = std::env::var_os("STW_UNDO_PAUSE_FILE") {
+            let file = PathBuf::from(file);
+            let mut reached = file.clone().into_os_string();
+            reached.push(".reached");
+            let _ = std::fs::write(PathBuf::from(reached), "");
+            while !file.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// One entry to prepare: name, old value, planned new value, files moved with it, worktree.
+pub struct Planned {
+    pub name: String,
+    pub before: Option<ObjectId>,
+    pub after: Option<ObjectId>,
+    pub moved: bool,
+    pub worktree: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefChange {
     pub n: u32,
@@ -76,8 +101,10 @@ impl RefChange {
         };
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let name = text("ref");
-        if !name.starts_with("refs/") || gix::refs::FullName::try_from(name.as_str()).is_err() {
-            return Err("entry field ref is not a ref name".into());
+        // the operations journaled so far move local branches only: a forged record must not name a tag or a hold
+        if !name.starts_with("refs/heads/") || gix::refs::FullName::try_from(name.as_str()).is_err()
+        {
+            return Err("entry field ref is not a local branch".into());
         }
         Ok(RefChange {
             n: v.get("n")
@@ -280,12 +307,19 @@ pub(crate) fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
 
 /// The ids that have a record file, sorted by the start time stored in the record (then by id).
 pub fn list(repo: &gix::Repository) -> Result<Vec<Record>, String> {
+    list_checked(repo).map(|(records, _)| records)
+}
+
+/// `list`, and the damaged records that were skipped (a message each: id and reason). One damaged record never
+/// hides the others.
+pub fn list_checked(repo: &gix::Repository) -> Result<(Vec<Record>, Vec<String>), String> {
     let dir = dir_of(repo);
     match ensure_dir(&dir, false) {
         Ok(true) => {}
-        Ok(false) => return Ok(Vec::new()),
+        Ok(false) => return Ok((Vec::new(), Vec::new())),
         Err(e) => return Err(format!("{}: {e}", dir.display())),
     }
+    let mut damaged = Vec::new();
     let mut out = Vec::new();
     for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -297,12 +331,14 @@ pub fn list(repo: &gix::Repository) -> Result<Vec<Record>, String> {
         else {
             continue;
         };
-        if let Some(r) = load(repo, id)? {
-            out.push(r);
+        match load(repo, id) {
+            Ok(Some(r)) => out.push(r),
+            Ok(None) => {}
+            Err(e) => damaged.push(e),
         }
     }
     out.sort_by(|a, b| (a.started_us, &a.id).cmp(&(b.started_us, &b.id)));
-    Ok(out)
+    Ok((out, damaged))
 }
 
 pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> {
@@ -470,6 +506,47 @@ impl Journal {
             return Err(e);
         }
         Ok(self.rec.refs.len() - 1)
+    }
+
+    /// Hold the old values of all entries, then record them in ONE write: a record with only a part of the entries
+    /// never exists (a kill in between leaves holds and no record). On an error the holds are removed again.
+    pub fn prepare_refs(
+        &mut self,
+        repo: &gix::Repository,
+        entries: &[Planned],
+    ) -> Result<(), String> {
+        let first = self.rec.refs.len();
+        let mut made: Vec<String> = Vec::new();
+        for (k, p) in entries.iter().enumerate() {
+            let n = (first + k) as u32 + 1;
+            if let Some(b) = p.before {
+                if let Err(e) = create_hold(repo, &hold_before(&self.rec.id, n), b) {
+                    for h in made {
+                        drop_hold(repo, &h);
+                    }
+                    return Err(e);
+                }
+                made.push(hold_before(&self.rec.id, n));
+            }
+            kill_point("between-prepare");
+            self.rec.refs.push(RefChange {
+                n,
+                name: p.name.clone(),
+                before: p.before.map(|o| o.to_string()),
+                after: p.after.map(|o| o.to_string()),
+                state: STATE_PREPARED.into(),
+                moved: p.moved,
+                worktree: p.worktree.clone(),
+            });
+        }
+        if let Err(e) = self.write() {
+            self.rec.refs.truncate(first);
+            for h in made {
+                drop_hold(repo, &h);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Record the outcome of entry `i`; a completed entry holds its new value.

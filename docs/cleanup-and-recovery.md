@@ -15,6 +15,7 @@ lists them. Records older than 30 days go, but the newest 50 stay.
 - Only the ref moves back, unless the operation moved index and files too (`sync`): then `git reset --keep` runs and a
   changed tracked file is `dirty-worktree`. A staged change that `absorb` left over does not matter.
 - An undo that was killed leaves a record that the next `stw undo` finishes; nothing is lost, both values stay held.
+  When a ref moved and nothing of it was done, it is closed as failed; `stw undo --abort` closes it in any case.
 - Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
   `stw redo`, `change land`, `change abandon` and `commit` are not covered yet.
 
