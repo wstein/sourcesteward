@@ -104,7 +104,10 @@ fn apply_keeps_an_unstaged_worktree_and_clears_the_index() {
     assert!(fx.g(&["diff", "--cached", "--name-only"]).is_empty());
     assert_eq!(fs::read(fx.r.join("a.txt")).unwrap(), before);
     assert_eq!(fs::read_to_string(fx.r.join("a.txt")).unwrap(), "C\n");
-    assert!(doc["way_back"].as_str().unwrap().starts_with("stw undo absorb-"));
+    assert!(doc["way_back"]
+        .as_str()
+        .unwrap()
+        .starts_with("stw undo absorb-"));
 }
 
 #[test]

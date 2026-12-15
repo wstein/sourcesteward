@@ -872,17 +872,15 @@ pub fn apply_hooked(
                 format!("the branch was not moved ({e}); backup {}", saved.reference),
             )
         })?;
-    if let Err(f) = finish_tx(
+    // every failure here is an unknown outcome: the entry stays `prepared`, `stw undo` reads the branch to tell
+    finish_tx(
         &repo,
         &saved.reference,
         edits,
         before_tx,
         after_commit,
         &plan.branch,
-    ) {
-        // every failure here is an unknown outcome: the entry stays `prepared`, `stw undo` reads the branch to tell
-        return Err(f);
-    }
+    )?;
     log_update(&repo, &plan.branch, Some(plan.old), Some(plan.new));
     log_update(&repo, &applied, None, Some(receipt));
     journal
