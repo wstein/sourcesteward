@@ -454,7 +454,12 @@ impl Copy {
                 Ok(()) => copied.push(rel),
                 // gone meanwhile: nothing to keep
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+                Err(e) => {
+                    return Err(std::io::Error::new(
+                        e.kind(),
+                        format!("{}: {e}", rel.display()),
+                    ))
+                }
             }
         }
         if !path.is_dir() {
@@ -663,13 +668,12 @@ pub fn close(
     let cid = change.id.clone();
     let expires_at = now() + ending.expires_days.saturating_mul(86_400);
     stopped()?;
-    let mut copy = None;
+    // without a workspace, a copy of a killed run may still be there: it is named
+    let mut copy = Some(archive_path(ctx, &cid)?)
+        .filter(|path| place.here().is_none() && path.is_dir())
+        .map(|path| Copy { path, owned: None });
     if let Some((ws, admin)) = place.here() {
-        // said before anything is removed, so that a killed run is recognised and finished
-        change
-            .local
-            .insert("closing".into(), json!(change.head.to_string()));
-        ctx.save_local(&cid, &change.local)?;
+        change.local.remove("closing");
         copy = match Copy::make(ctx, &cid, ws, &removal.files) {
             Ok(copy) => copy,
             Err(e) => return Err(undo_closing(ctx, change, ws, None, e)),
