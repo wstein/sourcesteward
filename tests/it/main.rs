@@ -41,6 +41,7 @@ mod hunk_select;
 mod identity;
 mod issue_list;
 mod journal;
+mod journal_writers;
 mod lint_files;
 mod lint_pr;
 mod lint_pr_cmd;

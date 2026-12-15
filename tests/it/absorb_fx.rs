@@ -286,6 +286,31 @@ impl Fx {
         }
     }
 
+    /// Start `stw` in `cwd` without waiting (real parallel processes); stdout and stderr are pipes.
+    pub fn stw_spawn(&self, cwd: &Path, args: &[&str]) -> std::process::Child {
+        self.base_command(Path::new(env!("CARGO_BIN_EXE_stw")), cwd)
+            .args(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// `stw` with the given arguments in `cwd` with extra environment variables.
+    pub fn stw_at(&self, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
+        let o = self
+            .base_command(Path::new(env!("CARGO_BIN_EXE_stw")), cwd)
+            .args(args)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        Out {
+            rc: o.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&o.stdout).into_owned(),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    }
+
     pub fn run(&self, args: &[&str]) -> Out {
         self.stw_in(&self.r, args, &[])
     }

@@ -3,6 +3,14 @@
 //! `git_runner.rs`.
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// SIGKILL to this very process (the tests of an interrupted `stw undo`, see `journal::kill_point`).
+pub fn kill_self() {
+    // SAFETY: kill(2) on this process
+    unsafe {
+        libc::kill(libc::getpid(), libc::SIGKILL);
+    }
+}
+
 static WATCH_STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handle_watch_stop(_: libc::c_int) {
