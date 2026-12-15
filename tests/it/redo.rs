@@ -856,6 +856,59 @@ fn abort_completes_an_undo_whose_refs_stand_at_their_values_and_the_redo_works()
 }
 
 #[test]
+fn after_a_redo_that_was_aborted_the_undo_of_its_operation_names_the_redo() {
+    let (fx, _before, _after, op, u) = undone_absorb();
+    killed_redo(&fx, "before-refs", &[]);
+    ok(&redo(&fx, &["--abort"]));
+    let o = undo(&fx, &[&op]);
+    refused(&o, "already-undone");
+    assert!(o.err.contains(&format!("next:  stw redo {u}")), "{}", o.err);
+}
+
+#[test]
+fn a_damaged_record_of_the_operation_of_the_newest_undo_stops_a_bare_redo() {
+    let fx = restack_repo();
+    let (t1, t2) = (rev(&fx, "topic"), rev(&fx, "topic2"));
+    let a = restack(&fx, "topic")["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // the damaged record is older (by its time stamp) than the undo that is offered instead
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    restack(&fx, "topic2");
+    ok(&undo(&fx, &[])); // topic2 (U_B)
+    let n1 = rev(&fx, "topic");
+    ok(&undo(&fx, &[])); // topic (U_A, the newest undo)
+    assert_eq!(
+        (rev(&fx, "topic"), rev(&fx, "topic2")),
+        (t1.clone(), t2.clone())
+    );
+    std::fs::write(journal_dir(&fx).join(format!("{a}.json")), "not json").unwrap();
+    let o = redo(&fx, &[]);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(
+        o.err.contains(&a),
+        "the missing operation is named: {}",
+        o.err
+    );
+    assert_eq!(
+        (rev(&fx, "topic"), rev(&fx, "topic2")),
+        (t1, t2),
+        "no older undo is offered instead"
+    );
+    let _ = n1;
+}
+
+#[test]
+fn a_named_undo_that_did_not_complete_is_not_redone() {
+    let (fx, _before, _after, _op, u) = undone_absorb();
+    edit_record(&fx, &u, |v| v["state"] = "failed".into());
+    let o = redo(&fx, &[&u]);
+    refused(&o, "nothing-to-redo");
+    assert!(o.err.contains("did not complete"), "{}", o.err);
+}
+
+#[test]
 fn messages_name_the_operation_not_the_undo() {
     let (fx, _before, _after, op, _u) = undone_absorb();
     let o = redo(&fx, &["--dry-run"]);
