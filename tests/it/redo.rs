@@ -1093,3 +1093,12 @@ fn messages_name_the_operation_not_the_undo() {
     refused(&o, "moved-since");
     assert!(o.err.contains(&op) && o.err.contains("absorb"), "{}", o.err);
 }
+
+#[test]
+fn the_redo_help_names_both_unfinished_codes_and_the_later_operation() {
+    let fx = Fx::new();
+    let h = fx.stw_at(&fx.r, &["redo", "--help"], &[]);
+    for word in ["unfinished-redo", "unfinished-undo", "file-in-the-way"] {
+        assert!(h.out.contains(word), "{word}: {}", h.out);
+    }
+}

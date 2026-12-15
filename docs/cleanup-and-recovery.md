@@ -31,6 +31,13 @@ undo named by its ID (`stw redo ID`; the ID is printed by `stw undo` and listed 
   `foreign-operation` (an undo of another worktree; `--force` overrides only that), `checked-out-elsewhere`,
   `dirty-worktree` (after a `sync`), `values-gone` (the commits of the operation are no longer in the repository).
 - After a redo `stw undo` offers the operation again; undo and redo can alternate.
+- A new operation after the undo ends the redo: when `sync`, `tidy`, `absorb` or `restack` changed a ref after the undo
+  (a record with a completed or prepared entry in the journal of the repository, whatever the worktree), `stw redo`
+  and `stw redo ID` refuse with `moved-since`, also when the refs would still fit. Undos and redos of other
+  operations do not count, nor operations that moved nothing, nor read-only commands such as `stw status`.
+- `sync` redo refuses with `file-in-the-way` when an untracked or ignored file stands where the operation put a file.
+- `stw undo --abort` and `stw redo --abort` complete the interrupted record when every ref stands at its value
+  already, so the way back stays open.
 - A redo that was killed leaves a record that the next `stw redo` finishes; `stw redo --abort` closes it and changes
   no ref. An interrupted undo is finished by `stw undo` first, an interrupted redo by `stw redo`.
 - The journal keeps an operation and its undo for as long as a kept undo or redo names them, so the 30 days and

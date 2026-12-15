@@ -12,6 +12,9 @@
   the undo named by its id. A ref that moved since is refused and never overwritten; `--dry-run` shows the plan; an
   interrupted redo is finished by the next `stw redo` or closed with `--abort`. Afterwards `stw undo` offers the
   operation again. The journal keeps an operation and its undo while a kept undo or redo names them.
+- **`stw redo` refuses after a later operation.** A `sync`, `tidy`, `absorb` or `restack` that moved a ref after the undo
+  ends the redo (`moved-since`), with or without an ID. A `sync` redo refuses when an untracked or ignored file is in
+  the way (`file-in-the-way`). `--abort` completes an interrupted undo or redo whose refs stand at their values.
 - The test-only switch `STW_JOURNAL_NO_FSYNC` is now `STW_TEST_JOURNAL_NO_FSYNC`.
 
 ## 0.6.0
