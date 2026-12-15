@@ -207,3 +207,17 @@ fn retention_keeps_the_newest_fifty_whatever_their_age_and_all_recent_ones() {
     assert_eq!(journal::retain(&repo, now).len(), 10);
     assert_eq!(journal::list(&repo).unwrap().len(), 50);
 }
+
+#[test]
+fn retention_never_drops_a_record_younger_than_thirty_days() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let now = 1_800_000_000u64;
+    let day = 86_400u64 * 1_000_000;
+    // 52 records, the oldest one 29 days old: more than 50, but none is 30 days old
+    for n in 0..52 {
+        old_record(&repo, &fx, n, now * 1_000_000 - 29 * day + u64::from(n));
+    }
+    assert!(journal::retain(&repo, now).is_empty());
+    assert_eq!(journal::list(&repo).unwrap().len(), 52);
+}
