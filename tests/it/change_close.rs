@@ -728,3 +728,56 @@ fn a_copy_that_fails_names_the_file_and_a_copy_left_behind_is_named() {
     let archive = doc["archive"].as_str().unwrap_or("");
     assert!(archive.ends_with(&format!("{id}.ignored")), "{doc}");
 }
+
+#[test]
+fn a_copy_that_exists_takes_nested_names_again() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "build/sub/f1", "older");
+    let bin = tempfile::tempdir().unwrap();
+    // SIGKILL after the copy was made, before anything was removed
+    let path = fake_git(
+        bin.path(),
+        r#"case "$*" in *"worktree remove"*) kill -KILL $PPID; exit 1;; esac"#,
+    );
+    let out = run_with_path(&fx.path, &["abandon", &id], &path);
+    assert_eq!(out.status.code(), None, "{out:?}");
+    assert!(copy_dir(&fx, &id).join("build/sub/f1").is_file());
+    put(&ws, "build/sub/f1", "newer");
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    let read = |dir: PathBuf| fs::read_to_string(dir.join("build/sub/f1")).unwrap();
+    assert_eq!(read(copy_dir(&fx, &id)), "newer");
+    // the older file is kept beside it
+    let replaced = fs::read_dir(fx.path.join(".git/stw/changes"))
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().contains(".replaced-"))
+        .expect("a folder for what was replaced");
+    assert_eq!(read(replaced.path()), "older");
+    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(read(ws), "newer");
+}
+
+#[test]
+fn a_copy_that_cannot_take_a_file_names_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "build/sub/f1", "new");
+    // a copy of an earlier run that cannot be written to
+    let sub = copy_dir(&fx, &id).join("build/sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("f1"), "old").unwrap();
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o555)).unwrap();
+    // root writes everywhere
+    let writable = fs::write(sub.join("probe"), "").is_ok();
+    if !writable {
+        let doc = json(&fx.path, &["abandon", &id], 1);
+        assert_eq!(doc["error"]["code"], "archive-failed", "{doc}");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(message.contains("build/sub/f1"), "{doc}");
+        assert!(ws.join("build/sub/f1").is_file() && live(&fx, &id));
+    }
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+}
