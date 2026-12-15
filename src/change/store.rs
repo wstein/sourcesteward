@@ -2,7 +2,8 @@
 //! spike made stays readable:
 //!
 //! - `refs/stw/changes/<id>/head` (commit), `meta` (blob: an append-only list of facts), `pred/<n>`;
-//! - `refs/stw/recovery/<id>/...` for a closed change (nothing in this version closes one);
+//! - `refs/stw/recovery/<id>/...` for a closed change;
+//! - `<common>/stw/changes/<id>.ignored/`: copies of the ignored files a close removed.
 //! - `<common>/stw/changes/<id>.json`: workspace path and the head stw wrote last (local, not portable);
 //! - `<worktree git dir>/stw-change-marker`: `stw-change`, id, common dir, and for a slot its name.
 //!
@@ -10,8 +11,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gix::refs::transaction::{Change as RefChange, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::refs::{FullName, Target};
@@ -201,22 +203,37 @@ impl Ctx {
     }
 
     /// Hold the writing lock of one change; the system releases it when the process ends.
-    pub fn lock(&self, cid: &str) -> Result<fs::File> {
-        let dir = self.local_dir()?;
-        fs::create_dir_all(&dir)?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(format!("{cid}.flock")))?;
-        match file.try_lock() {
-            Ok(()) => Ok(file),
-            Err(fs::TryLockError::WouldBlock) => Err(Refusal::new(
+    pub fn lock(&self, cid: &str) -> Result<Lock> {
+        Lock::try_new(&self.local_dir()?.join(format!("{cid}.flock")))?.ok_or_else(|| {
+            Refusal::new(
                 "change-busy",
                 format!("another stw command is changing {cid}; try again"),
                 format!("stw change show {cid}"),
-            )),
-            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+            )
+        })
+    }
+
+    /// The one lock of the repository: `git worktree add` and the move of a target run under it.
+    /// Waits, because the holder is quick.
+    pub fn repo_lock(&self) -> Result<Lock> {
+        let path = self.local_dir()?.join("repository.flock");
+        let seconds = std::env::var("STW_CHANGE_MOVE_WAIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60);
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            if let Some(lock) = Lock::try_new(&path)? {
+                return Ok(lock);
+            }
+            if Instant::now() >= deadline {
+                return Err(Refusal::new(
+                    "repository-busy",
+                    format!("another stw command did not finish within {seconds} s; try again"),
+                    "stw change",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -226,26 +243,48 @@ impl Ctx {
         Ok(self.repo.write_blob(body)?.detach())
     }
 
-    /// One ref transaction: every `(ref, old, new)` moves only while the ref is at `old` (`None`: absent).
-    pub fn update_refs(&self, updates: &[(String, Option<ObjectId>, ObjectId)]) -> Result<()> {
+    /// Every ref below `prefix` with its value.
+    pub fn refs_below(&self, prefix: &str) -> Result<Vec<(String, ObjectId)>> {
+        let mut out = Vec::new();
+        for found in self.repo.references()?.prefixed(prefix)? {
+            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            let name = found.name().as_bstr().to_string();
+            let id = self
+                .reference(&name)?
+                .ok_or_else(|| Refusal::failed(format!("{name} vanished")))?;
+            out.push((name, id));
+        }
+        Ok(out)
+    }
+
+    /// One ref transaction: every `(ref, old, new)` changes only while the ref is at `old` (`None`: absent);
+    /// without a new value the ref is deleted.
+    pub fn update_refs(&self, updates: &[RefUpdate]) -> Result<()> {
         let mut edits = Vec::with_capacity(updates.len());
         for (name, old, new) in updates {
             let name: FullName = name
                 .as_str()
                 .try_into()
                 .map_err(|_| Refusal::failed(format!("bad ref name {name}")))?;
+            let expected = match old {
+                Some(old) => PreviousValue::MustExistAndMatch(Target::Object(*old)),
+                None => PreviousValue::MustNotExist,
+            };
             edits.push(RefEdit {
-                change: RefChange::Update {
-                    log: LogChange {
-                        mode: RefLog::AndReference,
-                        force_create_reflog: false,
-                        message: "stw: change".into(),
+                change: match new {
+                    Some(new) => RefChange::Update {
+                        log: LogChange {
+                            mode: RefLog::AndReference,
+                            force_create_reflog: false,
+                            message: "stw: change".into(),
+                        },
+                        expected,
+                        new: Target::Object(*new),
                     },
-                    expected: match old {
-                        Some(old) => PreviousValue::MustExistAndMatch(Target::Object(*old)),
-                        None => PreviousValue::MustNotExist,
+                    None => RefChange::Delete {
+                        expected,
+                        log: RefLog::AndReference,
                     },
-                    new: Target::Object(*new),
                 },
                 name,
                 deref: false,
@@ -354,6 +393,49 @@ impl Ctx {
             Some(branch) => Ok((self.reference(branch)?, Some(branch.to_string()))),
             None => Ok((ObjectId::from_hex(text.as_bytes()).ok(), None)),
         }
+    }
+}
+
+/// `(ref, old, new)` of one ref transaction.
+pub type RefUpdate = (String, Option<ObjectId>, Option<ObjectId>);
+
+/// An exclusive file lock that leaves no file behind: the holder removes it, and a later caller
+/// that opened the removed file sees that and opens the new one.
+pub struct Lock {
+    path: PathBuf,
+    _file: fs::File,
+}
+
+impl Lock {
+    fn try_new(path: &Path) -> Result<Option<Lock>> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        loop {
+            let file = fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+            let held = file.metadata()?.ino();
+            if fs::metadata(path).is_ok_and(|m| m.ino() == held) {
+                return Ok(Some(Lock {
+                    path: path.to_path_buf(),
+                    _file: file,
+                }));
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 

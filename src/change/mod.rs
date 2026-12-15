@@ -595,8 +595,17 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
         .to_string();
     let hex = Hex40::parse(&base.to_string())
         .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+    // one `git worktree add` at a time (it races inside git), and nothing left of a refused one
+    let _repository = ctx.repo_lock()?;
+    let had_workspaces = ctx.workspaces().exists();
     fs::create_dir_all(ctx.workspaces())?;
     fs::create_dir(&path)?;
+    let undo = || {
+        discard_workspace(ctx, &path);
+        if !had_workspaces {
+            let _ = fs::remove_dir(ctx.workspaces());
+        }
+    };
     let added = git_runner::shared().run(
         &ctx.main,
         Op::Workspace(WorkspaceOp::AddWorktree {
@@ -606,7 +615,7 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
         }),
     );
     if let Err(e) = added {
-        discard_workspace(ctx, &path);
+        undo();
         return Err(Refusal {
             code: "git-failed",
             ..Refusal::failed(format!("git worktree add: {e}"))
@@ -616,7 +625,7 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
     let change = match recorded {
         Ok(change) => change,
         Err(e) => {
-            discard_workspace(ctx, &path);
+            undo();
             return Err(e);
         }
     };
@@ -678,8 +687,8 @@ fn record_start(
     ctx.save_local(cid, &change.local)?;
     let meta = ctx.write_record(&change.meta)?;
     let refs = [
-        (format!("{LIVE}{cid}/head"), None, base),
-        (format!("{LIVE}{cid}/meta"), None, meta),
+        (format!("{LIVE}{cid}/head"), None, Some(base)),
+        (format!("{LIVE}{cid}/meta"), None, Some(meta)),
     ];
     if let Err(e) = ctx.update_refs(&refs) {
         let _ = fs::remove_file(ctx.local_dir()?.join(format!("{cid}.json")));
@@ -797,11 +806,11 @@ fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> 
     if update.changed && !dry_run {
         let meta = ctx.write_record(&update.change.meta)?;
         let mut refs = vec![
-            (format!("{LIVE}{cid}/head"), Some(change.head), head),
-            (format!("{LIVE}{cid}/meta"), change.meta_oid, meta),
+            (format!("{LIVE}{cid}/head"), Some(change.head), Some(head)),
+            (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
         ];
         for (number, commit) in &update.preds {
-            refs.push((format!("{LIVE}{cid}/pred/{number}"), None, *commit));
+            refs.push((format!("{LIVE}{cid}/pred/{number}"), None, Some(*commit)));
         }
         ctx.update_refs(&refs)?;
         after = update.change.clone();
