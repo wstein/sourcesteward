@@ -918,3 +918,311 @@ fn parallel_syncs_and_absorbs_in_different_worktrees_keep_separate_records() {
         .collect();
     assert_eq!(ops.len(), 1, "{ops:?}");
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// review findings: partial records, an undo that can never finish, the checked-out branch, damaged records
+// ---------------------------------------------------------------------------------------------------------------
+
+fn edit_record(fx: &Fx, id: &str, f: impl FnOnce(&mut Value)) {
+    let path = journal_dir(fx).join(format!("{id}.json"));
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    f(&mut v);
+    std::fs::write(path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+fn tidy_two() -> (Fx, String, String) {
+    let (fx, c0) = tidy_repo();
+    let md = fx.s.join("manifests");
+    let o = fx.stw(&[
+        "tidy",
+        "apply",
+        "--offline",
+        "--json",
+        "--root",
+        fx.r.to_str().unwrap(),
+        "--manifest-dir",
+        md.to_str().unwrap(),
+    ]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    let id = json(&o)["repos"][0]["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (fx, id, c0)
+}
+
+#[test]
+fn a_tidy_entry_left_prepared_by_a_kill_after_the_delete_is_undone_too() {
+    let (fx, id, c0) = tidy_two();
+    // the state after a kill between the deletion of the second branch and the end of its entry
+    edit_record(&fx, &id, |v| {
+        v["state"] = "prepared".into();
+        v["refs"][1]["state"] = "prepared".into();
+    });
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "merged-a"), c0);
+    assert_eq!(
+        rev(&fx, "merged-b"),
+        c0,
+        "the entry that stayed prepared is undone too"
+    );
+}
+
+#[test]
+fn a_kill_between_the_entries_of_the_undo_record_leaves_no_partial_record() {
+    let (fx, id, c0) = tidy_two();
+    killed(&fx, "between-prepare", &[]);
+    assert!(
+        !records(&fx).iter().any(|r| r["command"] == "undo"),
+        "no record with a part of the entries"
+    );
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "merged-a"), c0);
+    assert_eq!(rev(&fx, "merged-b"), c0);
+    let _ = id;
+}
+
+#[test]
+fn an_interrupted_undo_with_fewer_entries_than_the_operation_is_closed_and_planned_again() {
+    let (fx, id, c0) = tidy_two();
+    killed(&fx, "after-prepare", &[]);
+    let undo_rec = records(&fx)
+        .into_iter()
+        .find(|r| r["command"] == "undo")
+        .unwrap();
+    let uid = undo_rec["id"].as_str().unwrap().to_string();
+    edit_record(&fx, &uid, |v| {
+        v["refs"].as_array_mut().unwrap().truncate(1);
+    });
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("was closed as failed"), "{}", o.err);
+    assert_eq!(rev(&fx, "merged-a"), c0);
+    assert_eq!(
+        rev(&fx, "merged-b"),
+        c0,
+        "both branches are back, not only the one of the cut record"
+    );
+    let _ = id;
+}
+
+#[test]
+fn an_interrupted_undo_whose_ref_moved_does_not_block_the_other_operations() {
+    let fx = restack_repo();
+    let t1 = rev(&fx, "topic");
+    let a = restack(&fx, "topic");
+    let b = restack(&fx, "topic2");
+    let (ida, idb) = (
+        a["operation"].as_str().unwrap(),
+        b["operation"].as_str().unwrap(),
+    );
+    let _ = idb;
+    killed(&fx, "after-prepare", &[]);
+    // a commit of git on the branch the interrupted undo was to move: it can never finish
+    fx.g(&["checkout", "-q", "topic2"]);
+    fx.commit1("x.txt", "x\n", "feat: by git");
+    fx.g(&["checkout", "-q", "main"]);
+    let o = undo(&fx, &[ida]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("was closed as failed"), "{}", o.err);
+    assert_eq!(rev(&fx, "topic"), t1);
+    let failed = records(&fx)
+        .into_iter()
+        .filter(|r| r["command"] == "undo" && r["state"] == "failed")
+        .count();
+    assert_eq!(failed, 1);
+}
+
+#[test]
+fn abort_closes_an_interrupted_undo_and_changes_no_ref() {
+    let (fx, before) = leftover();
+    let id = absorb(&fx, &fx.r)["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let after = rev(&fx, "HEAD");
+    killed(&fx, "after-prepare", &[]);
+    let o = undo(&fx, &["--abort"]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "HEAD"), after);
+    assert!(o.out.contains("closed the interrupted undo"), "{}", o.out);
+    assert!(o.out.contains(&format!("stw undo {id}")), "{}", o.out);
+    let o = undo(&fx, &["--abort"]);
+    assert_eq!(o.rc, 1);
+    assert!(o.err.contains("nothing-to-abort"), "{}", o.err);
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "HEAD"), before);
+}
+
+#[test]
+fn the_dry_run_names_the_operation_it_would_undo_as_the_next_command() {
+    let fx = restack_repo();
+    let a = restack(&fx, "topic");
+    restack(&fx, "topic2");
+    let ida = a["operation"].as_str().unwrap();
+    let o = undo(&fx, &[ida, "--dry-run", "--json"]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(json(&o)["next"][0]["command"], format!("stw undo {ida}"));
+}
+
+#[test]
+fn a_restack_branch_checked_out_here_follows_the_undo_with_index_and_files() {
+    let fx = restack_repo();
+    let t1 = rev(&fx, "topic");
+    restack(&fx, "topic");
+    fx.g(&["checkout", "-q", "topic"]);
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "HEAD"), t1);
+    assert_eq!(
+        fx.g(&["status", "--porcelain"]),
+        "",
+        "no staged leftover of the restack"
+    );
+    assert!(!fx.r.join("upstream").exists());
+}
+
+#[test]
+fn a_changed_file_stops_the_undo_of_a_restack_branch_checked_out_here() {
+    let fx = restack_repo();
+    restack(&fx, "topic");
+    fx.g(&["checkout", "-q", "topic"]);
+    std::fs::write(fx.r.join("upstream"), "edited\n").unwrap();
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("dirty-worktree"), "{}", o.err);
+}
+
+#[test]
+fn sync_names_the_operation_and_the_way_back_in_text_and_json() {
+    let (fx, _old, _new) = behind();
+    let r = fx.r.to_str().unwrap();
+    let o = fx.stw(&["sync", "--apply", "--offline", "--root", r]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    let id = records(&fx).pop().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(o.out.contains(&format!("undo: stw undo {id}")), "{}", o.out);
+    let (fx, _old, _new) = behind();
+    let doc = sync(&fx);
+    let id = records(&fx).pop().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(doc["repos"][0]["operation"], id);
+    assert_eq!(doc["repos"][0]["undo"], format!("stw undo {id}"));
+}
+
+#[test]
+fn a_damaged_or_forged_record_is_named_and_skipped() {
+    let (fx, before) = leftover();
+    absorb(&fx, &fx.r);
+    let dir = journal_dir(&fx);
+    // a record that moves a tag, one that is not JSON, one over 4 MiB
+    std::fs::write(
+        dir.join("absorb-20200101T000000Z-aaaa.json"),
+        r#"{"type":"operation","id":"absorb-20200101T000000Z-aaaa","refs":[{"n":1,"ref":"refs/tags/v1","before":null,"after":null,"state":"completed"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("absorb-20200101T000001Z-bbbb.json"), "not json").unwrap();
+    std::fs::write(
+        dir.join("absorb-20200101T000002Z-cccc.json"),
+        vec![b' '; (4 << 20) + 10],
+    )
+    .unwrap();
+    let o = fx.stw(&["oplog", "operations"]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    for id in ["aaaa", "bbbb", "cccc"] {
+        assert!(o.err.contains(&format!("Z-{id}")), "{id}: {}", o.err);
+    }
+    assert!(o.err.contains("not a local branch"), "{}", o.err);
+    assert!(o.err.contains("larger than 4 MiB"), "{}", o.err);
+    let o = undo(&fx, &[]);
+    assert_eq!(
+        o.rc, 0,
+        "a damaged record does not stop the undo: {}\n{}",
+        o.out, o.err
+    );
+    assert_eq!(rev(&fx, "HEAD"), before);
+    assert!(o.err.contains("warning"), "{}", o.err);
+}
+
+#[test]
+fn an_operation_that_was_undone_outside_the_journal_is_not_offered_again() {
+    let (fx, old, new) = behind();
+    sync(&fx);
+    assert_eq!(rev(&fx, "HEAD"), new);
+    let o = fx.stw(&["sync", "restore", "--root", fx.r.to_str().unwrap()]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "HEAD"), old);
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert!(o.out.contains("needs no undo"), "{}", o.out);
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("nothing-to-undo"), "{}", o.err);
+}
+
+#[test]
+fn an_interrupted_undo_of_another_worktree_is_not_finished_without_force() {
+    let (fx, wt, before) = with_linked_worktree();
+    absorb(&fx, &wt);
+    let o = fx.stw_at(&wt, &["undo"], &[("STW_UNDO_KILL_AT", "after-prepare")]);
+    assert_eq!(o.rc, -1);
+    // from the main worktree the interrupted undo is not ours: it is not finished, not even looked at
+    let o = undo_in(&fx, &fx.r, &[]);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("nothing-to-undo"), "{}", o.err);
+    // with --force it is looked at: the branch is checked out in wt, which stays refused
+    let o = undo_in(&fx, &fx.r, &["--force"]);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(o.err.contains("checked-out-elsewhere"), "{}", o.err);
+    // the worktree itself finishes it
+    let o = undo_in(&fx, &wt, &[]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert_eq!(rev(&fx, "other"), before);
+}
+
+#[test]
+fn the_ref_transaction_checks_the_expected_value_when_a_ref_moves_during_the_undo() {
+    let (fx, _before) = leftover();
+    absorb(&fx, &fx.r);
+    let mark = fx.s.join("go");
+    let mut child = fx.stw_spawn_env(
+        &fx.r,
+        &["undo"],
+        &[
+            ("STW_UNDO_PAUSE_AT", "before-refs"),
+            ("STW_UNDO_PAUSE_FILE", mark.to_str().unwrap()),
+        ],
+    );
+    let reached = fx.s.join("go.reached");
+    while !reached.exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "ended before the pause"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // another process moves the branch after the plan was made
+    fx.commit1("c.txt", "c\n", "feat: by git");
+    let head = rev(&fx, "HEAD");
+    std::fs::write(&mark, "").unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(String::from_utf8_lossy(&o.stderr).contains("moved-since"));
+    assert_eq!(
+        rev(&fx, "HEAD"),
+        head,
+        "the commit of git is not overwritten"
+    );
+}

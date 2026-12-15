@@ -31,7 +31,7 @@ use crate::git_runner::{self, Hex40, Op};
 use crate::journal::{
     self, kill_point, Journal, Record, RefChange, STATE_COMPLETED, STATE_FAILED, STATE_PREPARED,
 };
-use crate::output::{print_json, short};
+use crate::output::{p2s, print_json, short};
 use crate::repo::worktrees;
 use crate::status;
 
@@ -48,8 +48,9 @@ moves back, unless the operation moved index and files (`sync`): then `git reset
 changed tracked file refuses with `dirty-worktree`. A staged change that `absorb` left over does not matter.
 
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
-during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. `stw redo`
-does not exist yet.
+during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. An interrupted
+undo that can no longer be finished because a ref moved is closed as failed when nothing of it was done; `--abort` closes
+it in any case and changes no ref. A damaged journal record is named and skipped. `stw redo` does not exist yet.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -65,6 +66,9 @@ pub(crate) struct UndoArgs {
     /// Show what would happen and write nothing
     #[arg(long)]
     pub dry_run: bool,
+    /// Close an interrupted undo as failed: refs stay as they are, both values stay held, `stw undo` plans again
+    #[arg(long, conflicts_with_all = ["id", "dry_run"])]
+    pub abort: bool,
     /// Also undo an operation of another worktree (no other refusal is overridden)
     #[arg(long)]
     pub force: bool,
@@ -223,7 +227,7 @@ fn effective(repo: &gix::Repository, rec: &Record) -> Result<Vec<RefChange>, Ref
             STATE_COMPLETED => out.push(e.clone()),
             STATE_PREPARED => {
                 let now = direct_value(repo, &e.name)?;
-                if e.after.is_some() && now == e.after && now != e.before {
+                if now == e.after && now != e.before {
                     out.push(e.clone());
                 }
             }
@@ -316,9 +320,13 @@ fn plan_for(
             if let Some(branch) = e.name.strip_prefix("refs/heads/") {
                 if let Some(dir) = scan.branch_dir(branch) {
                     let moved_here = e.moved && same_dir(&e.worktree, dir);
-                    if e.moved && moved_here && now_wanted.is_some() {
+                    // `absorb` moves the ref only and leaves index and files as they are. Any other operation
+                    // changed what the branch is: a worktree that has it checked out since then follows the ref
+                    // (else the change stays staged there)
+                    let follows_here = !e.moved && target.command != "absorb" && canon(dir) == my;
+                    if (moved_here || follows_here) && now_wanted.is_some() {
                         kind = Kind::Reset(dir.clone());
-                    } else if !e.moved && canon(dir) == my {
+                    } else if !e.moved && target.command == "absorb" && canon(dir) == my {
                         // index and files were not touched by the operation: the ref moves, they stay
                     } else {
                         return Err(refuse(
@@ -490,37 +498,29 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
         Some(rec) => Journal::from_record(repo, rec),
         None => {
             let mut j = Journal::begin(repo, journal::new_id("undo"), "undo", my, &target.id);
+            let mut entries = Vec::new();
             for s in &plan.steps {
-                let cur = s
-                    .current
-                    .as_deref()
-                    .map(journal::parse_oid)
-                    .transpose()
-                    .map_err(failed)?;
-                let want = s
-                    .entry
-                    .before
-                    .as_deref()
-                    .map(journal::parse_oid)
-                    .transpose()
-                    .map_err(failed)?;
-                // the old value is held by the operation; the entry holds the value the undo replaces
-                j.prepare_ref(
-                    repo,
-                    &s.entry.name,
-                    cur,
-                    want,
-                    matches!(s.kind, Kind::Reset(_)),
-                    &s.entry.worktree,
-                )
-                .map_err(|e| {
-                    refuse(
-                        "journal-failed",
-                        format!("{e}; nothing was changed"),
-                        "stw undo",
-                    )
-                })?;
+                let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
+                entries.push(journal::Planned {
+                    name: s.entry.name.clone(),
+                    // the entry holds the value the undo replaces and goes to the old value
+                    before: oid(&s.current).map_err(failed)?,
+                    after: oid(&s.entry.before).map_err(failed)?,
+                    moved: matches!(s.kind, Kind::Reset(_)),
+                    worktree: match &s.kind {
+                        Kind::Reset(dir) => p2s(dir),
+                        Kind::RefOnly => s.entry.worktree.clone(),
+                    },
+                });
             }
+            // all entries in one write: a record with a part of them never exists
+            j.prepare_refs(repo, &entries).map_err(|e| {
+                refuse(
+                    "journal-failed",
+                    format!("{e}; nothing was changed"),
+                    "stw undo",
+                )
+            })?;
             j
         }
     };
@@ -588,6 +588,7 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
         edits.push(exists_edit(&s.entry.name, expected, new)?);
     }
     kill_point("before-refs");
+    journal::pause_point("before-refs");
     if !edits.is_empty() {
         let mut store = repo.refs.clone();
         store.write_reflog = gix::refs::store::WriteReflog::Always;
@@ -658,6 +659,24 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
     r.next
         .push(("stw oplog operations".into(), "list the operations".into()));
     Ok(r)
+}
+
+/// Close an undo record as failed: nothing is changed in the repository.
+fn close_failed(repo: &gix::Repository, u: &Record) -> Result<(), String> {
+    let mut j = Journal::from_record(repo, u.clone());
+    for r in &mut j.rec.refs {
+        if r.state == STATE_PREPARED {
+            r.state = STATE_FAILED.into();
+        }
+    }
+    j.set_state(STATE_FAILED)
+}
+
+/// No ref of the interrupted undo stands at the value the undo wanted.
+fn nothing_done(repo: &gix::Repository, u: &Record) -> bool {
+    u.refs
+        .iter()
+        .all(|e| direct_value(repo, &e.name).is_ok_and(|now| now != e.after))
 }
 
 fn mark_undone(repo: &gix::Repository, target: &Record, undo_id: &str) -> Result<(), String> {
@@ -733,7 +752,16 @@ fn execute(
     let top = canon(found.workdir().ok_or_else(not_a_repo)?);
     let repo = crate::repo::open(&top)?;
     let _lock = lock(&repo)?;
-    let records = journal::list(&repo).map_err(failed)?;
+    decide(&repo, &top, args)
+}
+
+/// The undo to do, after the lock was taken; called again after an interrupted undo was closed.
+fn decide(repo: &gix::Repository, top: &Path, args: &UndoArgs) -> Result<Report, Refusal> {
+    let (repo, top) = (repo, top.to_path_buf());
+    let (records, damaged) = journal::list_checked(repo).map_err(failed)?;
+    for d in &damaged {
+        eprintln!("warning: a damaged journal record is skipped: {d}");
+    }
 
     // an undo that was interrupted comes first
     let unfinished: Vec<&Record> = records
@@ -752,15 +780,40 @@ fn execute(
         Some(typed) => Some(resolve(&records, typed)?),
         None => None,
     };
-    if let Some(u) = unfinished.last() {
-        let for_named = named.is_none_or(|n| n.id == u.undo_of || n.id == u.id);
-        if !for_named {
+    if args.abort {
+        if unfinished.is_empty() {
             return Err(refuse(
-                "unfinished-undo",
-                format!("an undo of {} was interrupted; finish it first", u.undo_of),
-                "stw undo",
+                "nothing-to-abort",
+                "no interrupted undo of this worktree",
+                "stw oplog operations",
             ));
         }
+        let mut text = String::new();
+        for u in &unfinished {
+            close_failed(repo, u).map_err(failed)?;
+            let _ = writeln!(
+                text,
+                "closed the interrupted undo {} of {}: the refs stay as they are, both values stay held",
+                u.id, u.undo_of
+            );
+        }
+        let target = records.iter().find(|t| t.id == unfinished[0].undo_of);
+        let plan = Plan {
+            target: target.cloned().unwrap_or_else(|| unfinished[0].clone()),
+            steps: Vec::new(),
+            resume: None,
+            notes: Vec::new(),
+        };
+        let mut r = report("done", Some(unfinished[0].id.clone()), &plan, text);
+        r.writes = vec!["file"];
+        r.next.push((
+            format!("stw undo {}", unfinished[0].undo_of),
+            "plan the undo again".into(),
+        ));
+        return Ok(r);
+    }
+    if let Some(u) = unfinished.last() {
+        let for_named = named.is_none_or(|n| n.id == u.undo_of || n.id == u.id);
         let target = records.iter().find(|t| t.id == u.undo_of).ok_or_else(|| {
             failed(format!(
                 "the operation {} of the interrupted undo is gone",
@@ -769,6 +822,13 @@ fn execute(
         })?;
         // the record was finished, the mark on the operation is missing
         if u.state == STATE_COMPLETED {
+            if !for_named {
+                return Err(refuse(
+                "unfinished-undo",
+                format!("an undo of {} was interrupted; finish it first (or close it with `stw undo --abort`)", u.undo_of),
+                "stw undo",
+            ));
+            }
             if args.dry_run {
                 let plan = Plan {
                     target: target.clone(),
@@ -782,7 +842,7 @@ fn execute(
                 );
                 return Ok(report("planned", None, &plan, text));
             }
-            mark_undone(&repo, target, &u.id).map_err(failed)?;
+            mark_undone(repo, target, &u.id).map_err(failed)?;
             let plan = Plan {
                 target: target.clone(),
                 steps: Vec::new(),
@@ -797,7 +857,52 @@ fn execute(
             r.writes = vec!["file"];
             return Ok(r);
         }
-        let plan = plan_for(&repo, target, &top, Some((*u).clone()))?;
+        // a record with fewer entries than the operation completed was cut short: it is no basis for a resume
+        let wanted = target
+            .refs
+            .iter()
+            .filter(|e| e.state == STATE_COMPLETED)
+            .count();
+        let cut_short = u.refs.len() < wanted;
+        let plan = if cut_short {
+            Err(refuse(
+                "cut-short",
+                "the interrupted undo is incomplete",
+                "stw undo",
+            ))
+        } else {
+            plan_for(repo, target, &top, Some((*u).clone()))
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(r)
+                if !args.dry_run
+                    && (cut_short || (r.code == "moved-since" && nothing_done(repo, u))) =>
+            {
+                // nothing of it was done, or it cannot be done any more: it is closed, the others are free again
+                close_failed(repo, u).map_err(failed)?;
+                eprintln!(
+                    "note: the interrupted undo {} of {} was closed as failed: {}",
+                    u.id,
+                    target.id,
+                    if cut_short {
+                        "its record was incomplete"
+                    } else {
+                        "a ref moved since and nothing of it was done"
+                    }
+                );
+                return decide(repo, &top, args);
+            }
+            Err(r) => return Err(r),
+        };
+        if !for_named {
+            return Err(refuse(
+                "unfinished-undo",
+                format!("an undo of {} was interrupted; finish it first (or close it with `stw undo --abort`)", u.undo_of),
+                "stw undo",
+            ));
+        }
+
         let intro = format!(
             "an earlier undo of {} ({}) was interrupted; finishing it\n",
             target.id, u.id
@@ -807,7 +912,7 @@ fn execute(
                 + &describe(&plan, "would finish the undo of");
             return Ok(report("planned", None, &plan, text));
         }
-        let mut r = execute_plan(&repo, plan, &top)?;
+        let mut r = execute_plan(repo, plan, &top)?;
         r.text = intro + &r.text;
         return Ok(r);
     }
@@ -851,7 +956,7 @@ fn execute(
                 .filter(|r| !r.is_undo() && r.undone_by.is_empty() && r.state != STATE_FAILED)
                 .collect();
             let own = candidates.iter().rev().copied().find(|r| {
-                mine(r, &top) && effective(&repo, r).map(|e| !e.is_empty()).unwrap_or(false)
+                mine(r, &top) && effective(repo, r).map(|e| !e.is_empty()).unwrap_or(false)
             });
             match own {
                 Some(t) => t,
@@ -870,8 +975,12 @@ fn execute(
             }
         }
     };
-    let plan = plan_for(&repo, target, &top, None)?;
+    let plan = plan_for(repo, target, &top, None)?;
     if plan.nothing_left() {
+        if !args.dry_run {
+            // undone outside the journal (`sync restore`, by hand): the operation is not offered again
+            mark_undone(repo, target, "outside").map_err(failed)?;
+        }
         let text = format!(
             "{} ({}) needs no undo: every ref stands at its old value already\n",
             target.id, target.command
@@ -881,10 +990,11 @@ fn execute(
     if args.dry_run {
         let text = describe(&plan, "would undo");
         let mut r = report("planned", None, &plan, text);
-        r.next.push(("stw undo".into(), "do it".into()));
+        r.next
+            .push((format!("stw undo {}", target.id), "do it".into()));
         return Ok(r);
     }
-    execute_plan(&repo, plan, &top)
+    execute_plan(repo, plan, &top)
 }
 
 pub(crate) fn run(
@@ -942,7 +1052,11 @@ pub(crate) fn operations(
         .ok_or_else(|| crate::error::Error::usage(format!("no repository at {}", dir.display())))?;
     let top = canon(found.workdir().unwrap_or_else(|| found.git_dir()));
     let repo = crate::repo::open(&top)?;
-    let records = journal::list(&repo).map_err(crate::error::Error::repository)?;
+    let (records, damaged) =
+        journal::list_checked(&repo).map_err(crate::error::Error::repository)?;
+    for d in &damaged {
+        eprintln!("warning: a damaged journal record is skipped: {d}");
+    }
     let skip = records.len().saturating_sub(limit);
     let shown_records = &records[skip..];
     if json_out {
