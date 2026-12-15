@@ -189,6 +189,23 @@ impl RemoteRef {
     }
 }
 
+/// The name of a configured remote, for `Op::PublishBranch`: it cannot start with `-` or hold a
+/// character that is no part of a plain name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteName(String);
+
+impl RemoteName {
+    pub fn parse(name: &str) -> Option<RemoteName> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-');
+        (!name.is_empty() && !name.starts_with('-') && name.chars().all(plain))
+            .then(|| RemoteName(name.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A path for `Op::BlameLines`: valid UTF-8 (the argument vector is text), no NUL, no line break, not empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlamePath(String);
@@ -324,6 +341,15 @@ pub enum Op {
     /// group, so that Ctrl-C does not stop it halfway.
     LandFastForward {
         target: Hex40,
+    },
+    /// `git push --force-with-lease=<branch>:<expected> <remote> <new>:<branch>` (`stw change publish`): one
+    /// commit to one branch, only while the remote branch is at `expected` (without it: does not exist).
+    /// No tags, no submodules, no signing, no hook, no local branch.
+    PublishBranch {
+        remote: RemoteName,
+        branch: BranchRef,
+        new: Hex40,
+        expected: Option<Hex40>,
     },
     /// `git blame --porcelain -L first,last <rev> -- <path>`: which commits last changed the lines `first` to `last` of
     /// `path` at `rev` (`stw absorb`, the evidence for a removed hunk). Read-only, no network: `GIT_NO_LAZY_FETCH=1`
@@ -717,7 +743,8 @@ impl Op {
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
             | Op::FetchPullHead { .. }
-            | Op::UpdateBranchCas { .. } => Version(2, 30, 0),
+            | Op::UpdateBranchCas { .. }
+            | Op::PublishBranch { .. } => Version(2, 30, 0),
             // `GIT_NO_LAZY_FETCH` is honored since 2.46; an older git would fetch missing objects of a partial clone
             Op::BlameLines { .. } | Op::Workspace(_) => Version(2, 46, 0),
         }
@@ -923,6 +950,30 @@ impl Op {
                 a.push(target.as_str().to_string());
                 a
             }
+            Op::PublishBranch {
+                remote,
+                branch,
+                new,
+                expected,
+            } => {
+                let mut a = v(&[
+                    "push",
+                    "--porcelain",
+                    "--no-follow-tags",
+                    "--no-recurse-submodules",
+                    "--no-signed",
+                    "--receive-pack=git-receive-pack",
+                ]);
+                a.push(format!(
+                    "--force-with-lease={}:{}",
+                    branch.as_str(),
+                    expected.as_ref().map_or("", Hex40::as_str)
+                ));
+                a.push("--".to_string());
+                a.push(remote.as_str().to_string());
+                a.push(format!("{}:{}", new.as_str(), branch.as_str()));
+                a
+            }
             Op::CheckoutClone => v(&["reset", "--hard", "--quiet", "HEAD"]),
             Op::SubmoduleAddExisting { url, path } => {
                 let mut a = v(&["submodule", "add", "--"]);
@@ -1038,6 +1089,7 @@ impl Op {
             Op::FetchOrigin | Op::FetchOriginPrune { .. } | Op::FetchOriginNoPruneTags => {
                 "file:ssh:git:http:https"
             }
+            Op::PublishBranch { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
             Op::FetchPullHead { .. } => "file:ssh",
             _ => "none",
@@ -1645,10 +1697,12 @@ impl Runner {
             _ => self.group,
         };
         let (status, stdout, stderr) = self.exec_in(cmd, &limits, input, group)?;
-        let stderr = shorten(
-            &redact(&String::from_utf8_lossy(&stderr), &self.secrets),
-            600,
-        );
+        let mut text = String::from_utf8_lossy(&stderr).into_owned();
+        // `push --porcelain` says why a ref was rejected on stdout
+        if matches!(op, Op::PublishBranch { .. }) && !status.success() {
+            text = format!("{}{text}", String::from_utf8_lossy(&stdout));
+        }
+        let stderr = shorten(&redact(&text, &self.secrets), 600);
         let diff_differences = matches!(
             op,
             Op::Workspace(WorkspaceOp::DiffWorktreeU0 | WorkspaceOp::DiffSummary)
@@ -1836,8 +1890,11 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
     let patch = matches!(op, Op::RangeDiff { .. });
     // a merge or rebase starts the merge driver a `merge.<name>.driver` names
     let merges = matches!(op, Op::SyncMerge { .. } | Op::SyncRebase { .. });
+    // a push goes to any remote, not only to `origin`
+    let pushes = matches!(op, Op::PublishBranch { .. });
     refuse_config(repo, &|section, sub, key| {
         runs_a_command(section, sub, key)
+            || (pushes && section == "remote" && matches!(key, "receivepack" | "vcs"))
             || (merges && section == "merge" && sub.is_some() && key == "driver")
             || (patch
                 && section == "diff"
