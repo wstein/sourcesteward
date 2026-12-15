@@ -1427,6 +1427,21 @@ fn decide(
             }
         }
     };
+    if cmd == Cmd::Redo {
+        if let Some(later) = later_operation(&records, target) {
+            return Err(refuse(
+                "moved-since",
+                format!(
+                    "{} ({}) changed refs after {}; putting back {} now would ignore it; nothing was written",
+                    later.id,
+                    later.command,
+                    target.id,
+                    subject_of(&records, cmd, target).id
+                ),
+                "stw oplog operations",
+            ));
+        }
+    }
     let plan = plan_for(repo, &records, cmd, target, &top, None)?;
     if plan.nothing_left() {
         if !args.dry_run {
@@ -1450,6 +1465,20 @@ fn decide(
         return Ok(r);
     }
     execute_plan(repo, plan, &top)
+}
+
+/// The first operation after the undo `u` that changed a ref of this repository (design 6.5: after a new operation
+/// `redo` is no longer offered). Counted: records that are no undo and no redo, started after `u`, with an entry that is
+/// completed or prepared (a kill leaves it unknown). Not counted: undos and redos (a stack of undos is redone one by
+/// one), operations that moved nothing or failed, and everything read-only (it writes no record).
+fn later_operation<'a>(records: &'a [Record], u: &Record) -> Option<&'a Record> {
+    records.iter().find(|r| {
+        !r.is_undo()
+            && (r.started_us, &r.id) > (u.started_us, &u.id)
+            && r.refs
+                .iter()
+                .any(|e| e.state == STATE_COMPLETED || e.state == STATE_PREPARED)
+    })
 }
 
 /// `stw undo` of an undo or a redo: the operation to take back is named by the way to it.
