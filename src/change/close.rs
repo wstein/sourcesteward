@@ -472,29 +472,35 @@ impl Copy {
         }
         let aside = dir.join(format!("{cid}.replaced-{}-{}", now(), std::process::id()));
         for rel in copied {
-            let mut at = PathBuf::new();
-            // whatever of the old copy stands in the way goes aside, never away
-            for part in rel.components() {
-                at.push(part);
-                let Ok(meta) = fs::symlink_metadata(path.join(&at)) else {
-                    break;
-                };
-                if !meta.is_dir() || at == *rel {
-                    parents(&aside, &at).and_then(|_| {
-                        fs::create_dir_all(&aside)?;
-                        fs::rename(path.join(&at), aside.join(&at))
-                    })?;
-                    break;
-                }
-            }
-            parents(path, rel)?;
-            fs::rename(staging.join(rel), path.join(rel))?;
+            Copy::replace(staging, path, &aside, rel)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", rel.display())))?;
         }
         fs::remove_dir_all(staging)?;
         Ok(Copy {
             path: path.to_path_buf(),
             owned: None,
         })
+    }
+
+    /// Move `rel` of `staging` into the copy at `path`. Whatever of the old copy stands in the way goes
+    /// to `aside`, never away.
+    fn replace(staging: &Path, path: &Path, aside: &Path, rel: &Path) -> std::io::Result<()> {
+        let mut at = PathBuf::new();
+        for part in rel.components() {
+            at.push(part);
+            let Ok(meta) = fs::symlink_metadata(path.join(&at)) else {
+                break;
+            };
+            if !meta.is_dir() || at == *rel {
+                // the root must be there before a folder below it can be made
+                fs::create_dir_all(aside)?;
+                parents(aside, &at)?;
+                fs::rename(path.join(&at), aside.join(&at))?;
+                break;
+            }
+        }
+        parents(path, rel)?;
+        fs::rename(staging.join(rel), path.join(rel))
     }
 
     /// Delete the copy, only when this run created it.
