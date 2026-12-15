@@ -1,0 +1,209 @@
+//! The common journal (`stw::journal`): ids, records, hold refs, the order of the writes and the retention.
+use std::path::Path;
+
+use stw::journal::{self, Journal, STATE_COMPLETED, STATE_FAILED, STATE_PREPARED};
+
+use crate::common::Fx;
+
+fn oid(fx: &Fx, n: u32) -> gix::ObjectId {
+    fx.commit(
+        None,
+        &[("a.txt", Some(&format!("{n}\n")))],
+        &format!("c{n}"),
+    )
+}
+
+fn refs_below(repo: &gix::Repository, prefix: &str) -> Vec<String> {
+    let mut v: Vec<String> = repo
+        .references()
+        .unwrap()
+        .prefixed(prefix)
+        .unwrap()
+        .filter_map(|r| r.ok().map(|r| r.name().as_bstr().to_string()))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn ids_have_one_form_and_a_sync_run_gives_one() {
+    let id = journal::new_id("tidy");
+    assert!(journal::valid_id(&id), "{id}");
+    assert!(id.starts_with("tidy-"));
+    assert_eq!(
+        journal::id_from_run("sync", "20261111T123456123456Z-0a1b2c3d"),
+        "sync-20261111T123456Z-0a1b"
+    );
+    for bad in [
+        "",
+        "tidy",
+        "tidy-20261111T123456Z-zzzz",
+        "tidy-20261111T123456Z-0a1",
+        "../x-20261111T123456Z-0a1b",
+        "Tidy-20261111T123456Z-0a1b",
+        "-20261111T123456Z-0a1b",
+    ] {
+        assert!(!journal::valid_id(bad), "{bad}");
+    }
+}
+
+#[test]
+fn an_entry_holds_the_old_value_before_the_record_exists_and_the_new_one_when_completed() {
+    let fx = Fx::new();
+    let (a, b) = (oid(&fx, 1), oid(&fx, 2));
+    let repo = fx.repo();
+    let id = journal::new_id("absorb");
+    let mut j = Journal::begin(&repo, id.clone(), "absorb", &fx.path, "");
+    assert!(
+        journal::load(&repo, &id).unwrap().is_none(),
+        "no file before the first entry"
+    );
+    let i = j
+        .prepare_ref(&repo, "refs/heads/main", Some(a), Some(b), false, "")
+        .unwrap();
+    assert_eq!(
+        refs_below(&repo, "refs/stw/op/"),
+        vec![format!("refs/stw/op/{id}/1")]
+    );
+    let rec = journal::load(&repo, &id).unwrap().unwrap();
+    assert_eq!(rec.refs[0].state, STATE_PREPARED);
+    assert_eq!(rec.refs[0].before.as_deref(), Some(a.to_string().as_str()));
+    j.finish_ref(&repo, i, STATE_COMPLETED, Some(b)).unwrap();
+    j.finish().unwrap();
+    assert_eq!(refs_below(&repo, "refs/stw/op/").len(), 2);
+    let rec = journal::load(&repo, &id).unwrap().unwrap();
+    assert_eq!(rec.state, STATE_COMPLETED);
+    assert_eq!(rec.refs[0].after.as_deref(), Some(b.to_string().as_str()));
+    assert_eq!(rec.completed().count(), 1);
+    assert!(!rec.is_undo());
+    let f = std::fs::metadata(journal::dir_of(&repo).join(format!("{id}.json"))).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(f.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_failed_entry_keeps_no_new_value_and_the_operation_fails() {
+    let fx = Fx::new();
+    let a = oid(&fx, 1);
+    let repo = fx.repo();
+    let id = journal::new_id("tidy");
+    let mut j = Journal::begin(&repo, id.clone(), "tidy", &fx.path, "");
+    let i = j
+        .prepare_ref(&repo, "refs/heads/x", Some(a), None, false, "")
+        .unwrap();
+    j.finish_ref(&repo, i, STATE_FAILED, None).unwrap();
+    j.finish().unwrap();
+    let rec = journal::load(&repo, &id).unwrap().unwrap();
+    assert_eq!(rec.state, STATE_FAILED);
+    assert_eq!(rec.completed().count(), 0);
+}
+
+#[test]
+fn the_first_write_never_replaces_a_record_of_the_same_id() {
+    let fx = Fx::new();
+    let a = oid(&fx, 1);
+    let repo = fx.repo();
+    let id = journal::new_id("sync");
+    let mut one = Journal::begin(&repo, id.clone(), "sync", &fx.path, "");
+    one.prepare_ref(&repo, "refs/heads/a", Some(a), None, true, "w")
+        .unwrap();
+    let mut two = Journal::begin(&repo, id.clone(), "sync", &fx.path, "");
+    let err = two
+        .prepare_ref(&repo, "refs/heads/b", Some(a), None, true, "w")
+        .unwrap_err();
+    assert!(err.contains("already used"), "{err}");
+    let rec = journal::load(&repo, &id).unwrap().unwrap();
+    assert_eq!(rec.refs.len(), 1);
+    assert_eq!(rec.refs[0].name, "refs/heads/a");
+    assert!(rec.refs[0].moved);
+    assert_eq!(rec.refs[0].worktree, "w");
+}
+
+#[test]
+fn a_record_that_is_not_ours_is_refused() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let dir = journal::dir_of(&repo);
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = "tidy-20261111T123456Z-0a1b";
+    let bad = [
+        r#"{"type":"operation","id":"tidy-20261111T123456Z-ffff","refs":[]}"#,
+        r#"{"type":"sync","id":"tidy-20261111T123456Z-0a1b","refs":[]}"#,
+        r#"{"type":"operation","id":"tidy-20261111T123456Z-0a1b","refs":[{"n":1,"ref":"HEAD"}]}"#,
+        r#"{"type":"operation","id":"tidy-20261111T123456Z-0a1b","refs":[{"n":1,"ref":"refs/heads/a","before":"XYZ"}]}"#,
+        "not json",
+    ];
+    for text in bad {
+        std::fs::write(dir.join(format!("{id}.json")), text).unwrap();
+        assert!(journal::load(&repo, id).is_err(), "{text}");
+    }
+    assert!(journal::load(&repo, "../escape").is_err());
+}
+
+fn old_record(repo: &gix::Repository, fx: &Fx, n: u32, started_us: u64) -> String {
+    let a = oid(fx, n);
+    let id = format!("tidy-20260101T0000{:02}Z-{:04x}", n % 60, n);
+    let mut j = Journal::begin(repo, id.clone(), "tidy", Path::new("/w"), "");
+    j.rec.started_us = started_us;
+    let i = j
+        .prepare_ref(repo, &format!("refs/heads/b{n}"), Some(a), None, false, "")
+        .unwrap();
+    j.finish_ref(repo, i, STATE_COMPLETED, None).unwrap();
+    j.finish().unwrap();
+    id
+}
+
+#[test]
+fn retention_drops_old_records_beyond_the_newest_fifty_and_their_holds() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let now = 1_800_000_000u64;
+    let day = 86_400u64 * 1_000_000;
+    // 5 records older than 30 days, then 50 recent ones, then one 31 days old that is newer than the first five
+    let mut old = Vec::new();
+    for n in 0..5 {
+        old.push(old_record(
+            &repo,
+            &fx,
+            n,
+            now * 1_000_000 - 40 * day + u64::from(n),
+        ));
+    }
+    let mut recent = Vec::new();
+    for n in 5..55 {
+        recent.push(old_record(
+            &repo,
+            &fx,
+            n,
+            now * 1_000_000 - day + u64::from(n),
+        ));
+    }
+    let gone = journal::retain(&repo, now);
+    assert_eq!(gone.len(), 5, "{gone:?}");
+    for id in &old {
+        assert!(journal::load(&repo, id).unwrap().is_none());
+        assert!(refs_below(&repo, &format!("refs/stw/op/{id}/")).is_empty());
+    }
+    for id in &recent {
+        assert!(journal::load(&repo, id).unwrap().is_some());
+    }
+}
+
+#[test]
+fn retention_keeps_the_newest_fifty_whatever_their_age_and_all_recent_ones() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let now = 1_800_000_000u64;
+    let day = 86_400u64 * 1_000_000;
+    // 40 records, all 100 days old: kept (fewer than 50)
+    for n in 0..40 {
+        old_record(&repo, &fx, n, now * 1_000_000 - 100 * day + u64::from(n));
+    }
+    assert!(journal::retain(&repo, now).is_empty());
+    // 20 recent ones: the 60 records are more than 50, the 10 oldest are 100 days old and go
+    for n in 40..60 {
+        old_record(&repo, &fx, n, now * 1_000_000 - day + u64::from(n));
+    }
+    assert_eq!(journal::retain(&repo, now).len(), 10);
+    assert_eq!(journal::list(&repo).unwrap().len(), 50);
+}
