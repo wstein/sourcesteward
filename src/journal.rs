@@ -1,0 +1,605 @@
+//! The common journal of the commands that change refs: one record per operation and repository, the base of
+//! `stw undo` (and later `stw redo`). Design: `spikes/stw/cli/README.md`, section 6.4.
+//!
+//! - Place: `<git common dir>/stw/journal/<operation id>.json`, shared by all linked worktrees (directories `0700`,
+//!   files `0600`, no symbolic link). The ID is `<command>-<YYYYMMDD>T<HHMMSS>Z-<4 hex>`. A workspace run writes one
+//!   record per repository with the same ID.
+//! - Order of a change, as in the journal of `sync`: the hold ref of the old value (`refs/stw/op/<id>/<n>`), the record
+//!   with the ref entry in state `prepared`, the change, then the hold ref of the new value (`refs/stw/op/<id>/<n>-after`)
+//!   and the record with the entry in state `completed` or `failed`. A crash leaves a `prepared` entry and the hold of
+//!   the old value, never a changed ref without both. Holds keep both values reachable (`stw redo` needs the new one).
+//! - A record is replaced atomically (temporary file, fsync, rename, fsync of the directory); the first write fails when
+//!   the file exists.
+//! - Per ref entry: `n`, `ref`, `before`, `after` (40 hex or null for "does not exist"), `state`, `files` (`untouched`:
+//!   the operation changed neither index nor files; `moved`: index and files of `worktree` moved with the ref),
+//!   `worktree` (where). Per record: `id`, `command`, `args`, `started`, `started_us`, `version`, `worktree` (where the
+//!   command ran), `change` (the change id of that worktree, "" when none), `state`, `refs`, `notes` (what the operation
+//!   did that no undo restores), `undo_of` (the operation an `undo` record reverts), `undone_by` (the `undo` record that
+//!   reverted this one). `stw redo` needs `undo_of`, `undone_by`, `before`, `after` and both holds.
+//! - Retention: records older than 30 days go, but never the newest 50 (`retain`); their holds go with them.
+//!
+//! Everything read from a record is data: the name and the `id` inside agree, ref names are checked, an OID must be 40
+//! lower-case hex digits.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+use gix::refs::Target;
+use gix::ObjectId;
+use serde_json::{json, Value};
+
+pub const HOLD_PREFIX: &str = "refs/stw/op/";
+pub const STATE_PREPARED: &str = "prepared";
+pub const STATE_COMPLETED: &str = "completed";
+pub const STATE_FAILED: &str = "failed";
+/// Days a record is kept at least (beyond the newest `RETAIN_MIN`).
+pub const RETAIN_DAYS: u64 = 30;
+/// Records kept whatever their age.
+pub const RETAIN_MIN: usize = 50;
+const MAX_RECORD_BYTES: u64 = 4 << 20;
+const MAX_REFS: usize = 4096;
+
+/// A SIGKILL of this process at a named step of an undo, for the tests of an interrupted undo
+/// (`STW_UNDO_KILL_AT=<step>`). Nothing else reads the variable.
+pub fn kill_point(step: &str) {
+    if std::env::var("STW_UNDO_KILL_AT").is_ok_and(|v| v == step) {
+        // SAFETY: kill(2) on this very process
+        unsafe {
+            libc::kill(libc::getpid(), libc::SIGKILL);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefChange {
+    pub n: u32,
+    pub name: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub state: String,
+    /// `moved`: index and files of `worktree` moved with the ref; else `untouched`.
+    pub moved: bool,
+    pub worktree: String,
+}
+
+impl RefChange {
+    fn to_json(&self) -> Value {
+        json!({"n": self.n, "ref": self.name, "before": self.before, "after": self.after,
+               "state": self.state, "files": if self.moved {"moved"} else {"untouched"},
+               "worktree": self.worktree})
+    }
+
+    fn from_json(v: &Value) -> Result<RefChange, String> {
+        let oid = |k: &str| -> Result<Option<String>, String> {
+            match v.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(s)) if is_oid(s) => Ok(Some(s.clone())),
+                Some(_) => Err(format!("entry field {k} is not a 40 digit object id")),
+            }
+        };
+        let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let name = text("ref");
+        if !name.starts_with("refs/") || gix::refs::FullName::try_from(name.as_str()).is_err() {
+            return Err("entry field ref is not a ref name".into());
+        }
+        Ok(RefChange {
+            n: v.get("n")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n >= 1)
+                .ok_or("entry field n is not a positive number")?,
+            name,
+            before: oid("before")?,
+            after: oid("after")?,
+            state: text("state"),
+            moved: text("files") == "moved",
+            worktree: text("worktree"),
+        })
+    }
+}
+
+pub fn is_oid(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub id: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub started: String,
+    pub started_us: u64,
+    pub version: String,
+    pub worktree: String,
+    pub change: String,
+    pub state: String,
+    pub refs: Vec<RefChange>,
+    pub notes: Vec<String>,
+    pub undo_of: String,
+    pub undone_by: String,
+}
+
+impl Record {
+    pub fn to_json(&self) -> Value {
+        json!({"type": "operation", "schema_version": 1, "id": self.id, "command": self.command,
+               "args": self.args, "started": self.started, "started_us": self.started_us,
+               "version": self.version, "worktree": self.worktree, "change": self.change,
+               "state": self.state, "refs": self.refs.iter().map(RefChange::to_json).collect::<Vec<_>>(),
+               "notes": self.notes, "undo_of": self.undo_of, "undone_by": self.undone_by})
+    }
+
+    pub fn parse(text: &str, id: &str) -> Result<Record, String> {
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+        if v.get("type").and_then(Value::as_str) != Some("operation") {
+            return Err("not an operation record".into());
+        }
+        if v.get("id").and_then(Value::as_str) != Some(id) {
+            return Err("the id inside differs from the file name".into());
+        }
+        let text_of = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let list = |k: &str| -> Vec<String> {
+            v.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let refs = v
+            .get("refs")
+            .and_then(Value::as_array)
+            .ok_or("no refs list")?;
+        if refs.len() > MAX_REFS {
+            return Err(format!("more than {MAX_REFS} refs"));
+        }
+        Ok(Record {
+            id: id.to_string(),
+            command: text_of("command"),
+            args: list("args"),
+            started: text_of("started"),
+            started_us: v.get("started_us").and_then(Value::as_u64).unwrap_or(0),
+            version: text_of("version"),
+            worktree: text_of("worktree"),
+            change: text_of("change"),
+            state: text_of("state"),
+            refs: refs
+                .iter()
+                .map(RefChange::from_json)
+                .collect::<Result<_, _>>()?,
+            notes: list("notes"),
+            undo_of: text_of("undo_of"),
+            undone_by: text_of("undone_by"),
+        })
+    }
+
+    /// The ref entries that changed something: completed ones.
+    pub fn completed(&self) -> impl Iterator<Item = &RefChange> {
+        self.refs.iter().filter(|r| r.state == STATE_COMPLETED)
+    }
+
+    pub fn is_undo(&self) -> bool {
+        !self.undo_of.is_empty()
+    }
+}
+
+/// A valid operation id: `<command>-<YYYYMMDD>T<HHMMSS>Z-<4 hex>`; the form that reaches a path and a ref name.
+pub fn valid_id(id: &str) -> bool {
+    let Some((head, hex)) = id.rsplit_once("Z-") else {
+        return false;
+    };
+    let Some((cmd, stamp)) = head.rsplit_once('-') else {
+        return false;
+    };
+    id.len() <= 64
+        && !cmd.is_empty()
+        && cmd.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+        && stamp.len() == 15
+        && stamp.as_bytes()[8] == b'T'
+        && stamp
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| i == 8 || b.is_ascii_digit())
+        && hex.len() == 4
+        && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn now_parts() -> (u64, u64) {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    (d.as_secs(), d.as_micros() as u64)
+}
+
+fn random_hex4() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    );
+    h.write_u32(std::process::id());
+    format!("{:04x}", h.finish() as u16)
+}
+
+fn stamp(secs: u64) -> String {
+    crate::lint_pr_cmd::rfc3339_utc(secs as i64)
+        .trim_end_matches('Z')
+        .chars()
+        .filter(|c| *c != '-' && *c != ':')
+        .collect()
+}
+
+/// A new operation id for `command` (lower-case words and dashes only).
+pub fn new_id(command: &str) -> String {
+    let id = format!("{command}-{}Z-{}", stamp(now_parts().0), random_hex4());
+    debug_assert!(valid_id(&id), "{id}");
+    id
+}
+
+/// The operation id of a `sync` run: its time stamp and the first four digits of its suffix.
+pub fn id_from_run(command: &str, run_id: &str) -> String {
+    let (st, hex) = run_id.split_once("Z-").unwrap_or((run_id, ""));
+    let st: String = st.chars().take(15).collect();
+    let hex: String = hex.chars().take(4).collect();
+    format!("{command}-{st}Z-{hex}")
+}
+
+pub fn dir_of(repo: &gix::Repository) -> PathBuf {
+    repo.common_dir().join("stw").join("journal")
+}
+
+fn ensure_dir(dir: &Path, create: bool) -> std::io::Result<bool> {
+    let parent = dir.parent().expect("the journal directory has a parent");
+    for d in [parent, dir] {
+        match std::fs::symlink_metadata(d) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => {
+                return Err(std::io::Error::other(format!(
+                    "{} is not a plain directory",
+                    d.display()
+                )))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+                let mut b = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+                b.create(d)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
+/// The ids that have a record file, sorted by the start time stored in the record (then by id).
+pub fn list(repo: &gix::Repository) -> Result<Vec<Record>, String> {
+    let dir = dir_of(repo);
+    match ensure_dir(&dir, false) {
+        Ok(true) => {}
+        Ok(false) => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    }
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let name = e.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".json"))
+            .filter(|i| valid_id(i))
+        else {
+            continue;
+        };
+        if let Some(r) = load(repo, id)? {
+            out.push(r);
+        }
+    }
+    out.sort_by(|a, b| (a.started_us, &a.id).cmp(&(b.started_us, &b.id)));
+    Ok(out)
+}
+
+pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> {
+    use std::io::Read;
+    if !valid_id(id) {
+        return Err(format!("{id} is not an operation id"));
+    }
+    let path = dir_of(repo).join(format!("{id}.json"));
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(format!("{id}: the record is not a plain file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(MAX_RECORD_BYTES + 1).read_to_string(&mut text))
+        .map_err(|e| format!("cannot read the record {id}: {e}"))?;
+    if text.len() as u64 > MAX_RECORD_BYTES {
+        return Err(format!("{id}: the record is larger than 4 MiB"));
+    }
+    Record::parse(&text, id)
+        .map(Some)
+        .map_err(|e| format!("{id}: {e}"))
+}
+
+/// The hold ref of the old value of entry `n`.
+pub fn hold_before(id: &str, n: u32) -> String {
+    format!("{HOLD_PREFIX}{id}/{n}")
+}
+
+/// The hold ref of the new value of entry `n`.
+pub fn hold_after(id: &str, n: u32) -> String {
+    format!("{HOLD_PREFIX}{id}/{n}-after")
+}
+
+/// Create the ref `name` at `oid` if it does not exist; an existing ref at the same value is fine.
+pub fn create_hold(repo: &gix::Repository, name: &str, oid: ObjectId) -> Result<(), String> {
+    let full: gix::refs::FullName = name
+        .try_into()
+        .map_err(|e: gix::refs::name::Error| e.to_string())?;
+    if let Some(r) = repo.try_find_reference(&full).map_err(|e| e.to_string())? {
+        return match r.target() {
+            gix::refs::TargetRef::Object(o) if o == oid => Ok(()),
+            _ => Err(format!("{name} exists with another value")),
+        };
+    }
+    repo.edit_reference(RefEdit {
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: true,
+                message: "stw journal hold".into(),
+            },
+            expected: PreviousValue::MustNotExist,
+            new: Target::Object(oid),
+        },
+        name: full,
+        deref: false,
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+fn drop_hold(repo: &gix::Repository, name: &str) {
+    let Ok(full) = gix::refs::FullName::try_from(name) else {
+        return;
+    };
+    if let Ok(Some(r)) = repo.try_find_reference(&full) {
+        if let gix::refs::TargetRef::Object(o) = r.target() {
+            let _ = repo.edit_reference(RefEdit {
+                change: Change::Delete {
+                    expected: PreviousValue::MustExistAndMatch(Target::Object(o.to_owned())),
+                    log: RefLog::AndReference,
+                },
+                name: full,
+                deref: false,
+            });
+        }
+    }
+}
+
+fn oid_of(s: &str) -> Result<ObjectId, String> {
+    ObjectId::from_hex(s.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// The journal of one operation in one repository.
+pub struct Journal {
+    dir: PathBuf,
+    pub rec: Record,
+    written: bool,
+}
+
+impl Journal {
+    /// A journal for `command` that ran in `worktree`; nothing is written before the first entry.
+    pub fn begin(
+        repo: &gix::Repository,
+        id: String,
+        command: &str,
+        worktree: &Path,
+        undo_of: &str,
+    ) -> Journal {
+        let (secs, us) = now_parts();
+        Journal {
+            dir: dir_of(repo),
+            rec: Record {
+                id,
+                command: command.to_string(),
+                args: std::env::args().skip(1).take(32).collect(),
+                started: crate::lint_pr_cmd::rfc3339_utc(secs as i64),
+                started_us: us,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                worktree: crate::output::p2s(worktree),
+                change: String::new(),
+                state: STATE_PREPARED.into(),
+                refs: Vec::new(),
+                notes: Vec::new(),
+                undo_of: undo_of.to_string(),
+                undone_by: String::new(),
+            },
+            written: false,
+        }
+    }
+
+    /// Reopen a record that exists (an `undo` that finishes, the target that gets `undone_by`).
+    pub fn from_record(repo: &gix::Repository, rec: Record) -> Journal {
+        Journal {
+            dir: dir_of(repo),
+            rec,
+            written: true,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.rec.id
+    }
+
+    /// Hold the old value, then record the planned change of `name` as `prepared`. Returns the entry index. When the
+    /// record cannot be written the hold is removed again.
+    pub fn prepare_ref(
+        &mut self,
+        repo: &gix::Repository,
+        name: &str,
+        before: Option<ObjectId>,
+        planned_after: Option<ObjectId>,
+        moved: bool,
+        worktree: &str,
+    ) -> Result<usize, String> {
+        let n = self.rec.refs.len() as u32 + 1;
+        if let Some(b) = before {
+            create_hold(repo, &hold_before(&self.rec.id, n), b)?;
+        }
+        self.rec.refs.push(RefChange {
+            n,
+            name: name.to_string(),
+            before: before.map(|o| o.to_string()),
+            after: planned_after.map(|o| o.to_string()),
+            state: STATE_PREPARED.into(),
+            moved,
+            worktree: worktree.to_string(),
+        });
+        if let Err(e) = self.write() {
+            self.rec.refs.pop();
+            drop_hold(repo, &hold_before(&self.rec.id, n));
+            return Err(e);
+        }
+        Ok(self.rec.refs.len() - 1)
+    }
+
+    /// Record the outcome of entry `i`; a completed entry holds its new value.
+    pub fn finish_ref(
+        &mut self,
+        repo: &gix::Repository,
+        i: usize,
+        state: &str,
+        after: Option<ObjectId>,
+    ) -> Result<(), String> {
+        let n = self.rec.refs[i].n;
+        if state == STATE_COMPLETED {
+            if let Some(a) = after {
+                create_hold(repo, &hold_after(&self.rec.id, n), a)?;
+            }
+        }
+        let e = &mut self.rec.refs[i];
+        e.state = state.into();
+        if state != STATE_FAILED || after.is_some() {
+            e.after = after.map(|o| o.to_string());
+        }
+        self.write()
+    }
+
+    pub fn note(&mut self, text: impl Into<String>) -> Result<(), String> {
+        self.rec.notes.push(text.into());
+        self.write()
+    }
+
+    /// The state of the whole operation: completed when an entry completed, failed when none did.
+    pub fn finish(&mut self) -> Result<(), String> {
+        self.rec.state = if self.rec.refs.is_empty()
+            || self.rec.refs.iter().any(|r| r.state == STATE_COMPLETED)
+        {
+            STATE_COMPLETED
+        } else {
+            STATE_FAILED
+        }
+        .into();
+        self.write()
+    }
+
+    pub fn set_state(&mut self, state: &str) -> Result<(), String> {
+        self.rec.state = state.into();
+        self.write()
+    }
+
+    pub fn set_undone_by(&mut self, by: &str) -> Result<(), String> {
+        self.rec.undone_by = by.into();
+        self.write()
+    }
+
+    /// Replace the record file atomically; the first write refuses an existing file.
+    pub fn write(&mut self) -> Result<(), String> {
+        let id = &self.rec.id;
+        let fail =
+            |what: &str, e: std::io::Error| format!("journal {what} {}: {e}", self.dir.display());
+        ensure_dir(&self.dir, true).map_err(|e| fail("directory", e))?;
+        let path = self.dir.join(format!("{id}.json"));
+        let tmp = self.dir.join(format!("{id}.json.tmp"));
+        let mut text = serde_json::to_vec(&self.rec.to_json()).expect("JSON value serializes");
+        text.push(b'\n');
+        match std::fs::remove_file(&tmp) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(fail("temporary file", e)),
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.open(&tmp).map_err(|e| fail("temporary file", e))?;
+        let wrote = f.write_all(&text).and_then(|()| f.sync_all());
+        drop(f);
+        if let Err(e) = wrote {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(fail("write", e));
+        }
+        let placed = if self.written {
+            std::fs::rename(&tmp, &path)
+        } else {
+            match std::fs::hard_link(&tmp, &path) {
+                Ok(()) => std::fs::remove_file(&tmp),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("operation id {id} is already used"));
+                }
+                Err(_) if !path.exists() => std::fs::rename(&tmp, &path),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(fail("record", e));
+                }
+            }
+        };
+        if let Err(e) = placed {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(fail("record", e));
+        }
+        self.written = true;
+        #[cfg(unix)]
+        std::fs::File::open(&self.dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| fail("directory fsync of", e))?;
+        Ok(())
+    }
+}
+
+/// Drop the records older than `RETAIN_DAYS` days that are not among the newest `RETAIN_MIN`, with their holds.
+/// Best effort: a failure leaves the record in place. Returns the ids removed.
+pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
+    let Ok(all) = list(repo) else {
+        return Vec::new();
+    };
+    let limit = now_secs.saturating_sub(RETAIN_DAYS * 86_400) * 1_000_000;
+    let mut gone = Vec::new();
+    let keep_from = all.len().saturating_sub(RETAIN_MIN);
+    for rec in all.iter().take(keep_from) {
+        if rec.started_us >= limit {
+            continue;
+        }
+        for r in &rec.refs {
+            drop_hold(repo, &hold_before(&rec.id, r.n));
+            drop_hold(repo, &hold_after(&rec.id, r.n));
+        }
+        if std::fs::remove_file(dir_of(repo).join(format!("{}.json", rec.id))).is_ok() {
+            gone.push(rec.id.clone());
+        }
+    }
+    gone
+}
+
+/// A parsed object id of a record value.
+pub fn parse_oid(s: &str) -> Result<ObjectId, String> {
+    oid_of(s)
+}

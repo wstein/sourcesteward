@@ -40,6 +40,7 @@ mod hostile_repo;
 mod hunk_select;
 mod identity;
 mod issue_list;
+mod journal;
 mod lint_files;
 mod lint_pr;
 mod lint_pr_cmd;

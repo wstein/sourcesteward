@@ -17,6 +17,7 @@ pub(crate) mod http_tls;
 pub mod hunk_select;
 mod inspect;
 pub mod issue_list;
+pub mod journal;
 pub mod lint_files;
 pub mod lint_pr;
 pub mod lint_pr_cmd;
