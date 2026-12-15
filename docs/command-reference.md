@@ -1475,7 +1475,7 @@ Commands:
   publish  Changes GitHub or another remote: push a change to a branch of it (no undo)
   abandon  Changes the repository: close a change without landing it and remove its workspace
   reopen   Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
-  show     Reads one change with its history
+  show     Reads one change with its history, by its id or by one of its commits
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1503,7 +1503,9 @@ Its workspace is a detached worktree in .worktrees/, so no branch is blocked and
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
-hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `reopen` is the way back of
+hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
+it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
+trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists. `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
 copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
@@ -1785,13 +1787,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change show`
 
 ```text
-Reads one change with its history
+Reads one change with its history, by its id or by one of its commits
 
-Usage: stw change show [OPTIONS] <ID>
+Usage: stw change show [OPTIONS] <ID_OR_HASH>
 
 Arguments:
-  <ID>
-          Change id or a unique prefix of at least 4 characters
+  <ID_OR_HASH>
+          Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at least 4 hex digits)
 
 Options:
       --json

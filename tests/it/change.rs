@@ -160,7 +160,7 @@ pub(crate) fn files(dir: &Path, out: &mut BTreeSet<String>) {
 }
 
 /// Everything a refused or read-only command must leave as it was.
-fn state(fx: &Fx) -> (String, BTreeSet<String>, BTreeSet<String>) {
+pub(crate) fn state(fx: &Fx) -> (String, BTreeSet<String>, BTreeSet<String>) {
     let refs = git(&fx.path, &["for-each-ref"]);
     let mut own = BTreeSet::new();
     files(&fx.path.join(".git/stw"), &mut own);

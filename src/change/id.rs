@@ -24,6 +24,12 @@ pub fn is_canonical(text: &str) -> bool {
         && LEAD.contains(&text.as_bytes()[0])
 }
 
+/// True when the first character can start an id (`G` to `Z` without `I`, `L`, `O`): such a text is
+/// no hex digit string, so an id and a commit hash never overlap.
+pub fn leads(text: &str) -> bool {
+    text.as_bytes().first().is_some_and(|c| LEAD.contains(c))
+}
+
 /// Tolerant reading of typed text: any case, `I` and `L` as 1, `O` as 0. `None` for another
 /// character, fewer than [`PREFIX_MIN`] or more than [`LENGTH`] characters.
 pub fn normalize(text: &str) -> Option<String> {
@@ -70,6 +76,16 @@ mod tests {
         }
         assert_eq!(encode(0), "G00000000000");
         assert_eq!(encode((1 << 59) - 1), "ZZZZZZZZZZZZ");
+    }
+
+    #[test]
+    fn only_the_letters_g_to_z_start_an_id() {
+        for lead in ["G", "K", "Z", "V"] {
+            assert!(leads(&format!("{lead}123")), "{lead}");
+        }
+        for other in ["", "0", "9", "A", "F", "I", "L", "O", "U", "1234", "ö"] {
+            assert!(!leads(other), "{other:?}");
+        }
     }
 
     #[test]
