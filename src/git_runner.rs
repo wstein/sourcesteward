@@ -1682,9 +1682,10 @@ impl Runner {
                 max_stdout: 64 << 20,
                 ..self.limits
             },
-            // removing or rewriting a large work tree takes longer than a read
+            // removing or rewriting a large work tree, or sending its objects, takes longer than a read
             Op::Workspace(WorkspaceOp::RemoveWorktree { .. } | WorkspaceOp::MoveHead { .. })
-            | Op::LandFastForward { .. } => Limits {
+            | Op::LandFastForward { .. }
+            | Op::PublishBranch { .. } => Limits {
                 timeout: Duration::from_secs(900),
                 ..self.limits
             },
