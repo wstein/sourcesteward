@@ -552,12 +552,13 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
         if let Some((ws, admin)) = place.here() {
             if ctx.head_of(admin)?.0 != Some(head) {
+                // also what a `land` that was killed between its rebase and the record leaves
                 return Err(Refusal::new(
                     "workspace-not-at-work-head",
                     format!(
-                        "{} is not at the work head {}; check it out first",
+                        "{} is not at the work head; check it out first: git -C {} checkout --detach {head}",
                         ws.display(),
-                        short(&head.to_string())
+                        ws.display(),
                     ),
                     look,
                 ));
@@ -790,6 +791,9 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
     if ran.is_empty() {
         report.text.push_str("no check ran\n");
+    }
+    if moved {
+        report.text.push_str("no git hook ran\n");
     }
     report.text.push_str(&closed.text());
     if let Some(aside) = &aside {

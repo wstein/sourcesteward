@@ -29,8 +29,9 @@ A change is an id, a base, a current head, its predecessors and a status, kept b
 Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
 `land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
-changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes to a remote and creates no local branch; opening the
-pull request is left to you. `abandon` closes a change without landing it. `reopen` is the way back of
+changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
+to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
+hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
 copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
