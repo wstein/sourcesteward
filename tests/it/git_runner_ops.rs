@@ -316,6 +316,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             Version(2, 36, 0),
         ),
         (Op::ResetKeep { target: h('c') }, Version(2, 36, 0)),
+        (Op::LandFastForward { target: h('c') }, Version(2, 36, 0)),
         (
             Op::SyncMerge {
                 target: h('d'),
@@ -375,7 +376,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::CommitSubmodule { .. }
         | Op::SyncMerge { .. }
         | Op::SyncRebase { .. }
-        | Op::ResetKeep { .. } => (),
+        | Op::ResetKeep { .. }
+        | Op::LandFastForward { .. } => (),
     };
     for (op, floor) in ops {
         listed(&op);
