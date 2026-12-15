@@ -247,6 +247,8 @@ struct Step {
 struct Plan {
     cmd: Cmd,
     target: Record,
+    /// The operation that goes back or comes again: the target of an undo, the operation behind the undo of a redo.
+    subject: Record,
     steps: Vec<Step>,
     /// The `undo` record that was interrupted and is finished now.
     resume: Option<Record>,
@@ -385,6 +387,17 @@ fn is_undone(records: &[Record], rec: &Record) -> bool {
     }
 }
 
+/// The operation that `target` takes back (an undo: the target itself) or puts back (a redo: the operation of the undo).
+fn subject_of<'a>(records: &'a [Record], cmd: Cmd, target: &'a Record) -> &'a Record {
+    match cmd {
+        Cmd::Undo => target,
+        Cmd::Redo => records
+            .iter()
+            .find(|o| o.id == target.undo_of)
+            .unwrap_or(target),
+    }
+}
+
 /// The command of the operation behind `target`: the target itself for an undo, the operation of the undo for a redo.
 fn base_command_of(records: &[Record], cmd: Cmd, target: &Record) -> Result<String, Refusal> {
     match cmd {
@@ -412,6 +425,7 @@ fn plan_for(
     resume: Option<Record>,
 ) -> Result<Plan, Refusal> {
     let base_command = base_command_of(records, cmd, target)?;
+    let subject = subject_of(records, cmd, target);
     let entries: Vec<RefChange> = match &resume {
         // the interrupted undo has its own entries: `before` is the value of the operation, `after` the old one
         Some(u) => u
@@ -429,7 +443,7 @@ fn plan_for(
             } else {
                 "nothing-to-redo"
             },
-            format!("{} changed no ref", target.id),
+            format!("{} changed no ref", subject.id),
             "stw oplog operations",
         ));
     }
@@ -454,7 +468,11 @@ fn plan_for(
                         "{} is at {} now; {} left it at {}; nothing was written",
                         shown(&e.name),
                         val(&current),
-                        target.command,
+                        if cmd == Cmd::Redo {
+                            format!("the undo of {} ({})", subject.id, subject.command)
+                        } else {
+                            subject.command.clone()
+                        },
                         val(&was)
                     ),
                     "stw oplog operations",
@@ -526,7 +544,7 @@ fn plan_for(
                     "{} is at {} already, but other refs of {} are not: nothing was written",
                     shown(&s.entry.name),
                     val(&s.current),
-                    target.id
+                    subject.id
                 ),
                 "stw oplog operations",
             ));
@@ -537,6 +555,7 @@ fn plan_for(
         return Ok(Plan {
             cmd,
             target: target.clone(),
+            subject: subject.clone(),
             steps,
             resume,
             notes,
@@ -572,6 +591,7 @@ fn plan_for(
     Ok(Plan {
         cmd,
         target: target.clone(),
+        subject: subject.clone(),
         steps,
         resume,
         notes,
@@ -588,6 +608,7 @@ impl Plan {
         Plan {
             cmd,
             target: target.clone(),
+            subject: target.clone(),
             steps: Vec::new(),
             resume: None,
             notes: Vec::new(),
@@ -596,7 +617,7 @@ impl Plan {
 }
 
 fn describe(plan: &Plan, verb: &str) -> String {
-    let t = &plan.target;
+    let t = &plan.subject;
     let mut out = format!("{verb} {} ({}, {})\n", t.id, t.command, t.started);
     for s in &plan.steps {
         let (from, to) = match &plan.resume {
