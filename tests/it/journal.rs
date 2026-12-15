@@ -221,3 +221,23 @@ fn retention_never_drops_a_record_younger_than_thirty_days() {
     assert!(journal::retain(&repo, now).is_empty());
     assert_eq!(journal::list(&repo).unwrap().len(), 52);
 }
+
+#[test]
+fn retention_removes_holds_without_a_record_that_are_a_day_old_and_keeps_young_ones() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let a = oid(&fx, 1);
+    let now = journal::now_secs();
+    let old = "tidy-20200101T000000Z-aaaa";
+    let young = journal::new_id("tidy");
+    for id in [old, young.as_str()] {
+        journal::create_hold(&repo, &journal::hold_before(id, 1), a).unwrap();
+    }
+    // a record that owns its hold is never swept
+    let owned = old_record(&repo, &fx, 7, 1);
+    journal::retain(&repo, now);
+    let held = refs_below(&repo, "refs/stw/op/");
+    assert!(!held.iter().any(|r| r.contains(old)), "{held:?}");
+    assert!(held.iter().any(|r| r.contains(&young)), "{held:?}");
+    assert!(held.iter().any(|r| r.contains(&owned)), "{held:?}");
+}

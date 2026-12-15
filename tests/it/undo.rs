@@ -1226,3 +1226,159 @@ fn the_ref_transaction_checks_the_expected_value_when_a_ref_moves_during_the_und
         "the commit of git is not overwritten"
     );
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// a workspace run names a way back that works from the root where it ran
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn the_way_back_a_workspace_sync_prints_works_verbatim_from_the_root() {
+    workspace_way_back(false);
+    workspace_way_back(true);
+}
+
+fn workspace_way_back(as_json: bool) {
+    use crate::common::FixtureCommand as _;
+    use crate::sync_flags::World;
+    let w = World::new();
+    let mk = |name: &str| -> (PathBuf, PathBuf) {
+        let seed = w.p(&format!("{name}-up"));
+        std::fs::create_dir(&seed).unwrap();
+        w.git(&seed, &["init", "-q"]);
+        w.commit(&seed, &format!("{name}.txt"), "1\n");
+        let origin = w.p(&format!("{name}.git"));
+        w.git(
+            &w.base,
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                &format!("{name}-up"),
+                &format!("{name}.git"),
+            ],
+        );
+        (seed, origin)
+    };
+    let (root_up, root_origin) = mk("root");
+    let (r_up, r_origin) = mk("r");
+    let (_q_up, q_origin) = mk("q");
+    let ws = w.p("ws");
+    w.git(
+        &w.base,
+        &["clone", "-q", root_origin.to_str().unwrap(), "ws"],
+    );
+    for (name, origin) in [("r", &r_origin), ("q", &q_origin)] {
+        w.git(
+            &ws,
+            &["submodule", "add", "-q", origin.to_str().unwrap(), name],
+        );
+    }
+    w.git(&ws, &["commit", "-q", "-m", "add submodules"]);
+    w.git(&ws, &["push", "-q", "origin", "HEAD:main"]);
+    let _ = root_up;
+    // only r is behind
+    w.git(&r_up, &["fetch", "-q", r_origin.to_str().unwrap(), "main"]);
+    w.git(&r_up, &["reset", "-q", "--hard", "FETCH_HEAD"]);
+    let r_new = w.commit(&r_up, "r2.txt", "2\n");
+    w.git(
+        &r_up,
+        &["push", "-q", r_origin.to_str().unwrap(), "HEAD:main"],
+    );
+    w.git(&ws.join("r"), &["fetch", "-q", "origin"]);
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .fixture_env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &w.home)
+            .current_dir(&ws)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let mut a = vec!["sync", "--apply", "--offline", "--root", "."];
+    if as_json {
+        a.push("--json");
+    }
+    let (rc, out, err) = run(&a);
+    assert_eq!(rc, 0, "{out}\n{err}");
+    assert_eq!(w.git(&ws.join("r"), &["rev-parse", "HEAD"]), r_new);
+    let cmd: String = if as_json {
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let undo = v["repos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|r| r["undo"].as_str())
+            .unwrap_or_else(|| panic!("{out}"));
+        undo.to_string()
+    } else {
+        let line = out
+            .lines()
+            .find(|l| l.contains("stw undo "))
+            .unwrap_or_else(|| panic!("{out}"));
+        line.split_once(": ").unwrap().1.to_string()
+    };
+    assert!(cmd.contains(" -C "), "{cmd}");
+    // the printed command, verbatim, from the root where sync ran
+    let args: Vec<&str> = cmd.split(' ').skip(1).collect();
+    assert_eq!(args[0], "undo");
+    let (rc, out2, err2) = run(&args);
+    assert_eq!(rc, 0, "{cmd}\n{out2}\n{err2}");
+    assert_ne!(
+        w.git(&ws.join("r"), &["rev-parse", "HEAD"]),
+        r_new,
+        "r is back"
+    );
+}
+
+#[test]
+fn a_damaged_newest_record_stops_a_bare_undo_instead_of_undoing_an_older_operation() {
+    let fx = restack_repo();
+    let (t1, t2) = (rev(&fx, "topic"), rev(&fx, "topic2"));
+    let id = restack(&fx, "topic")["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (n1, _) = (rev(&fx, "topic"), t2.clone());
+    // a record that cannot be read and is newer than the operation above
+    std::fs::write(
+        journal_dir(&fx).join("tidy-20991231T235959Z-dead.json"),
+        "not json",
+    )
+    .unwrap();
+    let o = undo(&fx, &[]);
+    assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
+    assert!(
+        o.err.contains("damaged-record") && o.err.contains("dead"),
+        "{}",
+        o.err
+    );
+    assert_eq!(rev(&fx, "topic"), n1, "nothing was undone");
+    // naming the operation still works
+    assert_eq!(undo(&fx, &[&id]).rc, 0);
+    assert_eq!(rev(&fx, "topic"), t1);
+}
+
+#[test]
+fn abort_completes_a_finished_undo_that_only_lacks_its_mark() {
+    let (fx, before) = leftover();
+    let id = absorb(&fx, &fx.r)["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    killed(&fx, "after-finish", &[]);
+    assert_eq!(rev(&fx, "HEAD"), before);
+    let o = undo(&fx, &["--abort"]);
+    assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
+    assert!(o.out.contains("was finished"), "{}", o.out);
+    let recs = records(&fx);
+    let target = recs.iter().find(|r| r["id"] == id.as_str()).unwrap();
+    assert!(target["undone_by"].as_str().unwrap().starts_with("undo-"));
+    let u = recs.iter().find(|r| r["command"] == "undo").unwrap();
+    assert_eq!(u["state"], "completed", "not closed as failed");
+}
