@@ -66,6 +66,9 @@ fn publish_never_writes_over_what_it_did_not_push() {
         &fx.path,
         &["push", "-q", "origin", "HEAD~1:refs/heads/taken"],
     );
+    // fetched and therefore known here: still not something this change pushed
+    let old = git(&fx.path, &["rev-parse", "HEAD~1"]);
+    git(&fx.path, &["update-ref", "refs/remotes/origin/taken", &old]);
     let (id, ws) = named(&fx, "one");
     let one = commit(&ws, "one", "1\n", "one");
     let doc = json(&fx.path, &["publish", &id, "--branch", "taken"], 1);
@@ -155,4 +158,31 @@ fn publish_pushes_the_work_not_where_the_workspace_points_now() {
     commit(&ws, "two", "2\n", "two");
     let doc = json(&fx.path, &["publish", &id], 1);
     assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
+}
+
+#[test]
+fn a_program_that_the_repository_names_for_any_remote_stops_the_push() {
+    let (fx, dir, _) = published_repo();
+    let fork = dir.path().join("fork.git");
+    git(&fx.path, &["init", "-q", "--bare", fork.to_str().unwrap()]);
+    git(&fx.path, &["remote", "add", "fork", fork.to_str().unwrap()]);
+    let (id, ws) = named(&fx, "x");
+    commit(&ws, "one", "1\n", "one");
+    git(
+        &fx.path,
+        &[
+            "config",
+            "remote.fork.receivepack",
+            "touch no; git-receive-pack",
+        ],
+    );
+    let doc = json(&fx.path, &["publish", &id, "--remote", "fork"], 1);
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("receivepack"),
+        "{doc}"
+    );
+    assert_eq!(git(&fork, &["for-each-ref"]), "");
 }

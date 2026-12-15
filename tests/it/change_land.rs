@@ -673,8 +673,9 @@ fn a_merge_with_content_of_its_own_is_not_proved_by_patch_ids() {
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     let side = commit(&ws, "side", "s\n", "side");
     git(&ws, &["merge", "-q", "--no-ff", "--no-commit", &one]);
-    fs::write(ws.join("evil"), "only here\n").unwrap();
-    git(&ws, &["add", "evil"]);
+    // in a file that the target changes too: only the merge tells the difference
+    fs::write(ws.join("side"), "only here\n").unwrap();
+    git(&ws, &["add", "side"]);
     git(&ws, &["commit", "-qm", "merge"]);
     json(&ws, &["save"], 0);
     commit(&fx.path, "other", "o\n", "other");
@@ -845,4 +846,33 @@ fn a_head_ref_that_moves_during_the_removal_is_not_deleted() {
     assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", &reference]), base);
     assert_eq!(main_head(&fx), head);
+}
+
+#[test]
+fn a_mode_that_the_target_does_not_have_is_not_landed() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+    commit(&ws, "a", "changed\n", "content and mode");
+    // the same content, the old mode
+    commit(&fx.path, "a", "changed\n", "content only");
+    commit(&fx.path, "other", "o\n", "other");
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+}
+
+#[test]
+fn a_mode_that_the_target_took_and_undid_is_not_landed() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+    let work = commit(&ws, "a", "changed\n", "content and mode");
+    commit(&fx.path, "other", "o\n", "other");
+    git(&fx.path, &["cherry-pick", &work]);
+    fs::set_permissions(fx.path.join("a"), fs::Permissions::from_mode(0o644)).unwrap();
+    git(&fx.path, &["commit", "-qam", "mode back"]);
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
 }
