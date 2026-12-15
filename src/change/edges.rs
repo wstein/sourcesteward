@@ -233,6 +233,14 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     for edge in change.facts("edge") {
         known.extend(oid(&edge["old"]));
         known.extend(oid(&edge["new"]));
+        // a rebase of stw names what it replayed
+        known.extend(
+            edge["replayed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(oid),
+        );
     }
     candidates.retain(|c| {
         !known.contains(c) && *c != change.head && *c != new && ctx.repo.find_commit(*c).is_ok()
@@ -295,6 +303,25 @@ impl Update {
             preds: Vec::new(),
             changed: false,
         }
+    }
+
+    /// The edge is a rebase that stw made itself onto `onto`: it replaces the old head.
+    pub fn mark_rebased(&mut self, onto: ObjectId, replayed: &[ObjectId]) {
+        let Some(facts) = self.change.meta["facts"].as_array_mut() else {
+            return;
+        };
+        if let Some(edge) = facts.iter_mut().rev().find(|f| f["k"] == "edge") {
+            edge["kind"] = json!("rebase");
+            edge["origin"] = json!("work");
+            edge["supersedes"] = json!(true);
+            edge["replayed"] = json!(replayed.iter().map(ToString::to_string).collect::<Vec<_>>());
+        }
+        facts.retain(|f| !(f["k"] == "base" && f["v"] == onto.to_string()));
+        self.change
+            .add_fact("base", json!({"v": onto.to_string(), "why": "rebase"}));
+        self.kind = Some("rebase");
+        // the old head is kept: it was not an ancestor of the new one
+        self.changed = true;
     }
 
     /// The edge was found by a command that was not `save`.

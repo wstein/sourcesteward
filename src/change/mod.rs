@@ -4,6 +4,8 @@
 mod close;
 mod edges;
 mod id;
+mod land;
+mod proof;
 mod store;
 
 use std::fmt::Write as _;
@@ -93,6 +95,29 @@ enum ChangeCommand {
         /// Also list closed changes
         #[arg(long)]
         all: bool,
+    },
+    /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
+    Land {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Target branch [default: main, else master]; a remote-tracking branch is only proved
+        #[arg(long, value_name = "BRANCH")]
+        into: Option<String>,
+        /// Run this shell command in the workspace on the exact head before the move (repeatable)
+        #[arg(long, value_name = "CMD")]
+        check: Vec<String>,
+        /// The reviewed head in full; refuses any other and never rebases
+        #[arg(long, value_name = "SHA")]
+        expect_head: Option<String>,
+        /// Remove ignored entries that are too large to be copied
+        #[arg(long, alias = "discard-large")]
+        force: bool,
+        /// How long the closed change is kept
+        #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
+        expires_days: u64,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Changes the repository: close a change without landing it and remove its workspace
     Abandon {
@@ -244,6 +269,7 @@ pub(crate) fn run(
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
+        Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
     };
     let json = args.place.json;
@@ -330,6 +356,28 @@ fn execute(
             dry_run,
         }) => abandon(&ctx, &id, force, expires_days, dry_run),
         Some(ChangeCommand::Reopen { id, dry_run }) => reopen(&ctx, &id, dry_run),
+        Some(ChangeCommand::Land {
+            id,
+            into,
+            check,
+            expect_head,
+            force,
+            expires_days,
+            dry_run,
+        }) => {
+            // closing may remove the workspace this was started in: work from the main work tree
+            let ctx = Ctx::open(&ctx.main)?;
+            let (cid, _lock) = open_change(&ctx, &id)?;
+            let options = land::Options {
+                into,
+                checks: check,
+                expect_head,
+                force,
+                expires_days,
+                dry_run,
+            };
+            land::land(&ctx, &cid, options)
+        }
     }
 }
 

@@ -1,0 +1,832 @@
+//! `stw change land`: work that the target already has only closes the change. Else the local target
+//! moves fast-forward only, after a rebase when it moved on, with compare-and-swap, under the lock of the
+//! repository, and then the change closes. Nothing is pushed. A remote-tracking ref only proves.
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use gix::objs::Write as _;
+use gix::ObjectId;
+use serde_json::{json, Value};
+
+use super::close::{self, Place, OPERATION_MARKERS};
+use super::proof::{changed_paths, proof, work_heads};
+use super::store::{Change, Ctx};
+use super::{edges, write_update, Refusal, Report, Result};
+use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
+use crate::output::{p2s, short};
+use crate::repo::{is_ancestor, range_commits};
+
+const ATTEMPTS: usize = 3;
+
+pub struct Options {
+    pub into: Option<String>,
+    pub checks: Vec<String>,
+    pub expect_head: Option<String>,
+    pub force: bool,
+    pub expires_days: u64,
+    pub dry_run: bool,
+}
+
+/// The branch that `land` works against.
+struct Target {
+    name: String,
+    refname: String,
+    /// A local branch moves; a remote-tracking ref never does.
+    local: bool,
+}
+
+fn exists(ctx: &Ctx, refname: &str) -> Result<bool> {
+    // the exact name: a file system without case would read `refs/heads/Main` as `main`
+    for found in ctx.repo.references()?.prefixed(refname)? {
+        let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+        if found.name().as_bstr() == refname {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn target(ctx: &Ctx, into: Option<&str>) -> Result<Target> {
+    let names: Vec<&str> = match into {
+        Some(name) => vec![name],
+        None => vec!["main", "master"],
+    };
+    for name in &names {
+        let refname = format!("refs/heads/{name}");
+        if exists(ctx, &refname)? {
+            return Ok(Target {
+                name: name.to_string(),
+                refname,
+                local: true,
+            });
+        }
+    }
+    let Some(name) = into else {
+        return Err(Refusal::new(
+            "no-main-line",
+            "there is no local branch main or master",
+            "stw change land ID --into BRANCH",
+        ));
+    };
+    let refname = format!("refs/remotes/{name}");
+    if exists(ctx, &refname)? {
+        return Ok(Target {
+            name: name.to_string(),
+            refname,
+            local: false,
+        });
+    }
+    Err(Refusal::new(
+        "missing-branch",
+        format!("no branch {name}"),
+        "stw change land ID --into BRANCH",
+    ))
+}
+
+/// The work trees that have `refname` checked out.
+fn checkouts(ctx: &Ctx, refname: &str) -> Vec<PathBuf> {
+    let wanted = format!("ref: {refname}");
+    let on =
+        |git_dir: &Path| fs::read_to_string(git_dir.join("HEAD")).is_ok_and(|t| t.trim() == wanted);
+    let mut out = Vec::new();
+    if on(&ctx.common) {
+        out.push(ctx.main.clone());
+    }
+    for admin in fs::read_dir(ctx.common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if on(&admin.path()) {
+            let gitdir = fs::read_to_string(admin.path().join("gitdir")).unwrap_or_default();
+            if let Some(dir) = Path::new(gitdir.trim()).parent() {
+                out.push(dir.to_path_buf());
+            }
+        }
+    }
+    out
+}
+
+/// Where the target is checked out (`None`: nowhere). Refuses a state in which it must not move.
+fn target_checkout(ctx: &Ctx, target: &Target) -> Result<Option<PathBuf>> {
+    let found = checkouts(ctx, &target.refname);
+    let name = &target.name;
+    let look = "stw change";
+    if found.len() > 1 {
+        let places: Vec<String> = found.iter().map(|p| p2s(p)).collect();
+        return Err(Refusal::new(
+            "target-checked-out-twice",
+            format!("{name} is checked out in {}", places.join(" and ")),
+            look,
+        ));
+    }
+    let checkout = found.into_iter().next();
+    if checkout.as_ref().is_some_and(|w| !w.is_dir()) {
+        return Err(Refusal::new(
+            "target-worktree-missing",
+            format!("{name} is checked out in a folder that is gone"),
+            look,
+        ));
+    }
+    let busy = |message: String| Err(Refusal::new("target-in-operation", message, look));
+    // a rebase or bisect of the target anywhere, or any operation where it is checked out
+    let mut git_dirs = vec![ctx.common.clone()];
+    git_dirs.extend(
+        fs::read_dir(ctx.common.join("worktrees"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path()),
+    );
+    for git_dir in &git_dirs {
+        for (file, value) in [
+            ("rebase-merge/head-name", target.refname.as_str()),
+            ("rebase-apply/head-name", target.refname.as_str()),
+            ("BISECT_START", name.as_str()),
+        ] {
+            if fs::read_to_string(git_dir.join(file)).is_ok_and(|t| t.trim() == value) {
+                return busy(format!("a rebase or bisect of {name} is open"));
+            }
+        }
+    }
+    if let Some(checkout) = &checkout {
+        let git_dir = crate::repo::open(checkout)?.git_dir().to_path_buf();
+        if let Some(marker) = OPERATION_MARKERS.iter().find(|m| git_dir.join(m).exists()) {
+            return busy(format!(
+                "{marker} is present where {name} is checked out, {}",
+                checkout.display()
+            ));
+        }
+    }
+    Ok(checkout)
+}
+
+/// A rebase that was computed in memory and written nowhere.
+struct Rebase {
+    replay: crate::replay::Replay,
+    onto: ObjectId,
+    /// The commits that are replayed.
+    replaced: Vec<ObjectId>,
+}
+
+/// Replay the work onto `onto`, with every refusal that is known before anything changes.
+fn plan_rebase(
+    ctx: &Ctx,
+    change: &Change,
+    place: &Place,
+    head: ObjectId,
+    onto: ObjectId,
+    target: &Target,
+    reviewed: bool,
+) -> Result<Rebase> {
+    let cid = &change.id;
+    let name = &target.name;
+    let look = format!("stw change show {cid}");
+    let refuse = |code, message: String| Err(Refusal::new(code, message, look.clone()));
+    if reviewed {
+        return refuse(
+            "review-outdated",
+            format!(
+                "{name} has moved past the reviewed head {}; a rebase would make a head nobody reviewed",
+                short(&head.to_string())
+            ),
+        );
+    }
+    let Some((ws, _)) = place.here() else {
+        return refuse(
+            "no-workspace",
+            format!("{cid} needs a rebase onto {name} and has no workspace"),
+        );
+    };
+    let replaced = range_commits(&ctx.repo, head, onto)?;
+    for commit in &replaced {
+        if ctx.repo.find_commit(*commit)?.parent_ids().count() > 1 {
+            return refuse(
+                "merge-commits",
+                format!("{cid} needs a rebase onto {name}, which would flatten its merge commits"),
+            );
+        }
+    }
+    let now = gix::date::Time::now_local_or_utc();
+    let committer = crate::replay::configured_committer(&ctx.repo, now)
+        .map_err(|e| Refusal::new("missing-identity", e.to_string(), look.clone()))?;
+    let replay = crate::replay::replay_range(&ctx.repo, onto, onto, head, &committer)?;
+    if let Some(step) = replay.steps.last().filter(|_| replay.conflicted()) {
+        return refuse(
+            "rebase-conflict",
+            format!(
+                "rebasing onto {name} conflicts in {}; nothing changed",
+                crate::replay::conflict_paths(step).join(", ")
+            ),
+        );
+    }
+    // what the move of the workspace would write over: git does not protect ignored files
+    let mem = Ctx {
+        repo: replay.repo.clone(),
+        common: ctx.common.clone(),
+        top: ctx.top.clone(),
+        main: ctx.main.clone(),
+    };
+    let written = changed_paths(&mem, head, replay.tip)?;
+    let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();
+    let ignored = git_runner::shared()
+        .run(ws, Op::Workspace(WorkspaceOp::Untracked { ignored: true }))
+        .map_err(|e| Refusal::failed(format!("git ls-files: {e}")))?
+        .stdout;
+    let blocked: Vec<String> = ignored
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .filter(|f| {
+            written.contains(*f) || folders.contains(f) || parents(f).any(|p| written.contains(p))
+        })
+        .take(20)
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect();
+    if !blocked.is_empty() {
+        return refuse(
+            "ignored-in-the-way",
+            format!(
+                "the rebase onto {name} would overwrite ignored files of the workspace: {}",
+                blocked.join(", ")
+            ),
+        );
+    }
+    Ok(Rebase {
+        replay,
+        onto,
+        replaced,
+    })
+}
+
+/// The folders above a path.
+fn parents(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+    path.iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'/')
+        .map(|(i, _)| &path[..i])
+}
+
+/// Write the replayed commits, move the workspace to them and record the edge. Returns the change.
+fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> Result<Change> {
+    let new = plan.replay.tip;
+    let mut mem = plan.replay.repo;
+    if let Some(mut objects) = mem.objects.take_object_memory() {
+        for (_, (kind, data)) in objects.drain() {
+            ctx.repo
+                .objects
+                .write_buf(kind, &data)
+                .map_err(|e| Refusal::failed(format!("writing rebased objects: {e}")))?;
+        }
+    }
+    // `reset --keep` refuses to lose a local change
+    let target = Hex40::parse(&new.to_string())
+        .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+    git_runner::shared()
+        .run(ws, Op::Workspace(WorkspaceOp::MoveHead { target }))
+        .map_err(|e| {
+            Refusal::new(
+                "rebase-failed",
+                format!("the workspace did not move to the rebased commits: {e}"),
+                format!("stw change show {}", change.id),
+            )
+        })?;
+    let mut update = edges::update(ctx, change, new, &edges::reflog(admin))?;
+    update.mark_rebased(plan.onto, &plan.replaced);
+    write_update(ctx, change, &update)
+}
+
+fn run_checks(
+    ctx: &Ctx,
+    cid: &str,
+    ws: &Path,
+    admin: &Path,
+    head: ObjectId,
+    commands: &[String],
+) -> Result<Vec<Value>> {
+    let look = format!("stw change show {cid}");
+    let refuse = |code, message: String| Err(Refusal::new(code, message, look.clone()));
+    let mut done = Vec::new();
+    for command in commands {
+        eprintln!("stw: check: {command}");
+        let code = crate::check_runner::run(ws, command)?;
+        if crate::signals::stopped() {
+            return Err(Refusal::interrupted());
+        }
+        if code != Some(0) {
+            let how = code.map_or("a signal".to_string(), |c| format!("exit {c}"));
+            return refuse(
+                "check-failed",
+                format!("the check ended with {how}: {command}; nothing moved"),
+            );
+        }
+        let (at, branch) = ctx.head_of(admin)?;
+        if at != Some(head)
+            || branch.is_some()
+            || OPERATION_MARKERS.iter().any(|m| admin.join(m).exists())
+        {
+            return refuse(
+                "check-changed-head",
+                format!("the check changed the head of the workspace: {command}; nothing moved"),
+            );
+        }
+        let left = git_runner::shared()
+            .run(ws, Op::Workspace(WorkspaceOp::StatusAll))
+            .map_err(|e| Refusal::failed(format!("git status: {e}")))?
+            .stdout;
+        if !left.is_empty() {
+            return refuse(
+                "check-left-files",
+                format!("the check left uncommitted files: {command}; nothing moved"),
+            );
+        }
+        done.push(json!({"command": command, "head": head.to_string(), "exit": 0}));
+    }
+    Ok(done)
+}
+
+/// Fast-forward the target from `old` to `new`. `false`: it moved meanwhile and this run moved nothing.
+fn move_target(
+    ctx: &Ctx,
+    target: &Target,
+    checkout: Option<&Path>,
+    old: ObjectId,
+    new: ObjectId,
+) -> Result<bool> {
+    let name = &target.name;
+    let failed = match checkout {
+        // index and files follow the ref
+        Some(dir) => {
+            let hex = Hex40::parse(&new.to_string())
+                .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+            git_runner::shared()
+                .run(dir, Op::LandFastForward { target: hex })
+                .err()
+                .map(|e| e.to_string())
+        }
+        None => ctx
+            .update_refs(&[(target.refname.clone(), Some(old), Some(new))])
+            .err()
+            .map(|e| e.message),
+    };
+    let current = ctx.reference(&target.refname)?;
+    if current == Some(new) {
+        return Ok(true);
+    }
+    if current != Some(old) {
+        return Ok(false);
+    }
+    Err(match failed {
+        None => Refusal::new(
+            "target-moved",
+            format!("{name} did not move: its checkout changed branch while landing"),
+            "stw change",
+        ),
+        Some(why) => Refusal::new(
+            "merge-refused",
+            format!("git did not move {name}: {why}; nothing moved"),
+            "stw change",
+        ),
+    })
+}
+
+/// The target may only have gone forward since it was read.
+fn require_forward(
+    ctx: &Ctx,
+    target: &Target,
+    old: ObjectId,
+    current: Option<ObjectId>,
+) -> Result<ObjectId> {
+    match current {
+        Some(current) if is_ancestor(&ctx.repo, old, current)? => Ok(current),
+        _ => Err(Refusal::new(
+            "target-moved",
+            format!(
+                "{} was rewound or rewritten while landing; nothing moved",
+                target.name
+            ),
+            "stw change",
+        )),
+    }
+}
+
+/// Every work head must be proved in `against`.
+fn prove_all(
+    ctx: &Ctx,
+    tips: &[ObjectId],
+    against: ObjectId,
+) -> Result<std::result::Result<Value, (ObjectId, String)>> {
+    let mut proofs = Vec::new();
+    for tip in tips {
+        match proof(ctx, *tip, against)? {
+            Ok(found) => proofs.push(found),
+            Err(why) => return Ok(Err((*tip, why))),
+        }
+    }
+    Ok(Ok(match proofs.len() {
+        1 => proofs.remove(0),
+        _ => json!({"kind": "each", "proofs": proofs}),
+    }))
+}
+
+/// The work is in the remote-tracking branch of the target: moving the local one would make a
+/// second copy of it.
+fn landed_upstream(ctx: &Ctx, target: &Target, tips: &[ObjectId]) -> Result<Option<String>> {
+    for remote in ctx.repo.remote_names() {
+        let name = format!("{remote}/{}", target.name);
+        if let Some(there) = ctx.reference(&format!("refs/remotes/{name}"))? {
+            if prove_all(ctx, tips, there)?.is_ok() {
+                return Ok(Some(name));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn commits(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for id in range_commits(&ctx.repo, new, old)?.into_iter().rev() {
+        let commit = ctx.repo.find_commit(id)?;
+        let subject = commit.message()?.summary().to_string();
+        out.push(json!({"sha": id.to_string(), "subject": subject}));
+    }
+    Ok(out)
+}
+
+pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
+    let change = ctx.load(cid)?;
+    super::require_open(&change)?;
+    let look = format!("stw change show {cid}");
+    let aside = if options.dry_run {
+        None
+    } else {
+        close::set_leftover_aside(ctx, &change)?
+    };
+    let place = close::place(ctx, &change)?;
+    if let Some((ws, admin)) = place.here() {
+        if let Some(marker) = OPERATION_MARKERS.iter().find(|m| admin.join(m).exists()) {
+            return Err(Refusal::new(
+                "operation-in-progress",
+                format!(
+                    "{marker} is present in {}; finish or abort it",
+                    ws.display()
+                ),
+                look,
+            ));
+        }
+        if let (_, Some(branch)) = ctx.head_of(admin)? {
+            return Err(Refusal::new(
+                "workspace-on-branch",
+                format!("{} is on {branch}; workspaces stay detached", ws.display()),
+                look,
+            ));
+        }
+    }
+    // in memory until the first step that writes
+    let update = close::unsaved(ctx, &change, &place)?;
+    let tips = work_heads(ctx, &update.change)?;
+    if tips.is_empty() {
+        return Err(Refusal::new(
+            "no-commits",
+            format!("change {cid} has no commits of its own"),
+            format!("stw change abandon {cid}"),
+        ));
+    }
+    let target = target(ctx, options.into.as_deref())?;
+    let mut old = ctx
+        .reference(&target.refname)?
+        .ok_or_else(|| Refusal::failed(format!("{} is gone", target.refname)))?;
+    let reviewed = options
+        .expect_head
+        .as_deref()
+        .map(super::full_id)
+        .transpose()?;
+    if let Some(reviewed) = reviewed {
+        if tips != [reviewed] {
+            let heads: Vec<String> = tips.iter().map(ToString::to_string).collect();
+            return Err(Refusal::new(
+                "review-outdated",
+                format!(
+                    "the work of {cid} is {}, reviewed was {reviewed}",
+                    heads.join(" and ")
+                ),
+                look,
+            ));
+        }
+    }
+
+    let proved = prove_all(ctx, &tips, old)?;
+    let contained = proved.is_ok();
+    let mut head = tips[0];
+    let mut checkout = None;
+    let mut plan = None;
+    if let Err((tip, why)) = &proved {
+        if !target.local {
+            return Err(Refusal::new(
+                "not-landed",
+                format!(
+                    "no proof that {} is in {}: {why}; stw never moves a remote-tracking branch",
+                    short(&tip.to_string()),
+                    target.name
+                ),
+                look,
+            ));
+        }
+        if tips.len() > 1 {
+            return Err(Refusal::new(
+                "several-work-heads",
+                format!("change {cid} has {} unrelated work heads", tips.len()),
+                look,
+            ));
+        }
+        if let Some(upstream) = landed_upstream(ctx, &target, &tips)? {
+            return Err(Refusal::new(
+                "landed-upstream",
+                format!(
+                    "the work is already in {upstream}, but not in {}; update {} first",
+                    target.name, target.name
+                ),
+                "stw sync",
+            ));
+        }
+        if let Some((ws, admin)) = place.here() {
+            if ctx.head_of(admin)?.0 != Some(head) {
+                return Err(Refusal::new(
+                    "workspace-not-at-work-head",
+                    format!(
+                        "{} is not at the work head {}; check it out first",
+                        ws.display(),
+                        short(&head.to_string())
+                    ),
+                    look,
+                ));
+            }
+        } else if !options.checks.is_empty() {
+            return Err(Refusal::new(
+                "no-workspace",
+                format!("{cid} has no workspace to run the checks in"),
+                look,
+            ));
+        }
+        checkout = target_checkout(ctx, &target)?;
+    }
+    // what closing would refuse is refused before anything moves
+    let removal = close::preflight(ctx, &update.change, &place, options.force)?;
+    if !contained && !is_ancestor(&ctx.repo, old, head)? {
+        plan = Some(plan_rebase(
+            ctx,
+            &update.change,
+            &place,
+            head,
+            old,
+            &target,
+            reviewed.is_some(),
+        )?);
+    }
+
+    if options.dry_run {
+        let mut report = Report::new("planned");
+        let list = commits(ctx, old, head)?;
+        report.text = if contained {
+            format!(
+                "{cid} is in {} already: land would only close it\n",
+                target.name
+            )
+        } else {
+            format!(
+                "would move {} from {} to {}{}\ncommits: {}\n",
+                target.name,
+                short(&old.to_string()),
+                short(&head.to_string()),
+                if plan.is_some() {
+                    " after a rebase"
+                } else {
+                    ""
+                },
+                list.len()
+            )
+        };
+        report.text.push_str("nothing was written\n");
+        report.field("id", json!(cid));
+        report.field("target", json!(target.name));
+        report.field("checkout", json!(checkout.as_deref().map(p2s)));
+        report.field("head", json!(head.to_string()));
+        report.field("moved_from", json!(old.to_string()));
+        report.field("would_move", json!(!contained));
+        report.field("rebase_needed", json!(plan.is_some()));
+        report.field("commits", json!(list));
+        report.field("would_check", json!(options.checks));
+        return Ok(report);
+    }
+
+    let mut change = write_update(ctx, &change, &update)?;
+    let mut rebased: Vec<Value> = Vec::new();
+    let mut ran = Vec::new();
+    let mut moved = false;
+    let mut moved_via = None;
+    let mut removal = Some(removal);
+    let moving = (|| -> Result<()> {
+        if contained {
+            return Ok(());
+        }
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            if attempts > ATTEMPTS {
+                return Err(Refusal::new(
+                    "target-moved",
+                    format!(
+                        "{} kept moving: gave up after {ATTEMPTS} attempts; nothing moved",
+                        target.name
+                    ),
+                    format!("stw change land {cid}"),
+                ));
+            }
+            if is_ancestor(&ctx.repo, head, old)? {
+                return Ok(());
+            }
+            if !is_ancestor(&ctx.repo, old, head)? {
+                let plan = match plan.take() {
+                    Some(plan) if plan.onto == old => plan,
+                    _ => plan_rebase(ctx, &change, &place, head, old, &target, reviewed.is_some())?,
+                };
+                let (ws, admin) = place
+                    .here()
+                    .ok_or_else(|| Refusal::failed("no workspace"))?;
+                if crate::signals::stopped() {
+                    return Err(Refusal::interrupted());
+                }
+                change = rebase(ctx, &change, ws, admin, plan)?;
+                rebased.push(
+                    json!({"old": head.to_string(), "new": change.head.to_string(),
+                    "onto": old.to_string()}),
+                );
+                head = change.head;
+            }
+            if let Some((ws, admin)) = place.here() {
+                ran = run_checks(ctx, cid, ws, admin, head, &options.checks)?;
+            }
+            removal = Some(close::preflight(ctx, &change, &place, options.force)?);
+            let _repository = ctx.repo_lock()?;
+            if crate::signals::stopped() {
+                return Err(Refusal::interrupted());
+            }
+            let current = ctx.reference(&target.refname)?;
+            if current != Some(old) {
+                old = require_forward(ctx, &target, old, current)?;
+                continue;
+            }
+            let checkout = target_checkout(ctx, &target)?;
+            // the rebase dropped every commit: the target has the content already
+            if head == old {
+                return Ok(());
+            }
+            if move_target(ctx, &target, checkout.as_deref(), old, head)? {
+                moved = true;
+                moved_via = Some(match &checkout {
+                    Some(dir) => format!("merge --ff-only in {}", dir.display()),
+                    None => "ref update".to_string(),
+                });
+                return Ok(());
+            }
+            old = require_forward(ctx, &target, old, ctx.reference(&target.refname)?)?;
+        }
+    })();
+    if let Err(mut refusal) = moving {
+        if update.changed {
+            refusal.writes = vec!["local-ref", "file"];
+        }
+        if let Some(first) = rebased.first() {
+            let _ = write!(
+                refusal.message,
+                "; {cid} stays rebased, the old head {} is kept",
+                first["old"].as_str().map_or("", short)
+            );
+            refusal.writes = vec!["local-ref", "worktree", "file"];
+        }
+        return Err(refusal);
+    }
+
+    // the landing is proved again against what the target holds now, then the change closes
+    let finish = format!("stw change land {cid} --into {}", target.name);
+    let closed = (|| -> Result<(Value, close::Closed)> {
+        if crate::signals::stopped() {
+            return Err(Refusal::interrupted());
+        }
+        let current = ctx
+            .reference(&target.refname)?
+            .ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
+        let update = close::unsaved(ctx, &change, &place)?;
+        let change = write_update(ctx, &change, &update)?;
+        let proof =
+            prove_all(ctx, &work_heads(ctx, &change)?, current)?.map_err(|(tip, why)| {
+                Refusal::new(
+                    "no-landing-proof",
+                    format!("{} does not have {tip}: {why}", target.name),
+                    format!("stw change show {cid}"),
+                )
+            })?;
+        let removal = match removal.take() {
+            Some(removal) if !update.changed => removal,
+            _ => close::preflight(ctx, &change, &place, options.force)?,
+        };
+        let closed = close::close(
+            ctx,
+            change,
+            &place,
+            removal,
+            close::Ending {
+                status: "landed",
+                proof: Some(proof.clone()),
+                expires_days: options.expires_days,
+            },
+        )?;
+        Ok((proof, closed))
+    })();
+    let (proof, closed) = match closed {
+        Ok(done) => done,
+        Err(mut refusal) => {
+            if moved {
+                refusal.message = format!(
+                    "{} has moved to {head}, but closing {cid} did not finish: {}: {}; finish with `{finish}`",
+                    target.name, refusal.code, refusal.message
+                );
+                if refusal.code != "interrupted" {
+                    refusal.code = "close-failed";
+                }
+                refusal.next = finish;
+                refusal.writes = vec!["local-ref"];
+            }
+            return Err(refusal);
+        }
+    };
+
+    let mut report = Report::new("done");
+    report.writes = vec!["local-ref", "worktree", "file"];
+    let way_back = format!("stw change reopen {cid}");
+    if moved {
+        let _ = writeln!(
+            report.text,
+            "landed {cid}: {} {} -> {}",
+            target.name,
+            short(&old.to_string()),
+            short(&head.to_string())
+        );
+    } else {
+        let _ = writeln!(
+            report.text,
+            "closed {cid}: its work is in {} already",
+            target.name
+        );
+    }
+    for r in &rebased {
+        let _ = writeln!(
+            report.text,
+            "rebased {} -> {}",
+            r["old"].as_str().map_or("", short),
+            r["new"].as_str().map_or("", short)
+        );
+    }
+    if ran.is_empty() {
+        report.text.push_str("no check ran\n");
+    }
+    report.text.push_str(&closed.text());
+    if let Some(aside) = &aside {
+        let _ = writeln!(
+            report.text,
+            "the rest of an interrupted close was moved to {}",
+            aside.display()
+        );
+    }
+    if moved {
+        let _ = writeln!(
+            report.text,
+            "way back: {way_back} opens the change again; {} stays at {} (it was {old}); nothing was pushed",
+            target.name,
+            short(&head.to_string())
+        );
+    } else {
+        let _ = writeln!(report.text, "way back: {way_back}");
+    }
+    report.next(way_back, "open the change again");
+    let list = commits(ctx, old, head)?;
+    report.field("id", json!(cid));
+    report.field("target", json!(target.name));
+    report.field("moved", json!(moved));
+    report.field("moved_from", json!(old.to_string()));
+    report.field(
+        "moved_to",
+        json!(if moved { head } else { old }.to_string()),
+    );
+    report.field("via", json!(moved_via));
+    report.field("commits", json!(list));
+    report.field("rebased", json!(rebased));
+    report.field("checks", json!(ran));
+    report.field("expect_head", json!(options.expect_head));
+    report.field("proof", proof);
+    for (key, value) in closed.to_json().as_object().into_iter().flatten() {
+        report.field(key, value.clone());
+    }
+    Ok(report)
+}

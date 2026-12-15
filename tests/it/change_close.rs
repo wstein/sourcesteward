@@ -9,7 +9,7 @@ use super::change::*;
 use crate::common::Fx;
 
 /// A fixture whose base ignores `.env`, `build/` and `*.log`.
-fn repo() -> Fx {
+pub(crate) fn repo() -> Fx {
     let fx = fixture();
     fs::write(fx.path.join(".gitignore"), ".env\nbuild/\n*.log\n").unwrap();
     git(&fx.path, &["add", "-A"]);
@@ -17,7 +17,7 @@ fn repo() -> Fx {
     fx
 }
 
-fn put(dir: &Path, file: &str, content: &str) {
+pub(crate) fn put(dir: &Path, file: &str, content: &str) {
     let path = dir.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
@@ -25,7 +25,7 @@ fn put(dir: &Path, file: &str, content: &str) {
 
 /// Everything a refused command must leave as it was: refs, the files of the workspace and the data
 /// stw keeps.
-fn snapshot(fx: &Fx, ws: &Path) -> (String, Vec<String>) {
+pub(crate) fn snapshot(fx: &Fx, ws: &Path) -> (String, Vec<String>) {
     let refs = git(&fx.path, &["for-each-ref"]);
     let mut names = Default::default();
     files(ws, &mut names);
@@ -48,7 +48,7 @@ fn refused(fx: &Fx, ws: &Path, id: &str, code: &str) -> Value {
     doc
 }
 
-fn live(fx: &Fx, id: &str) -> bool {
+pub(crate) fn live(fx: &Fx, id: &str) -> bool {
     !git(
         &fx.path,
         &["for-each-ref", &format!("refs/stw/changes/{id}/")],
