@@ -585,6 +585,29 @@ fn plan_for(
                         "stw status",
                     ));
                 }
+                let blocked = files_in_the_way(
+                    repo,
+                    dir,
+                    s.current.as_deref(),
+                    s.entry.before.as_deref(),
+                )
+                .map_err(failed)?;
+                if !blocked.is_empty() {
+                    let more = blocked.len().saturating_sub(3);
+                    let mut shown = blocked.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                    if more > 0 {
+                        let _ = write!(shown, " and {more} more");
+                    }
+                    return Err(refuse(
+                        "file-in-the-way",
+                        format!(
+                            "{shown} would be overwritten by the {} in {}: an untracked or ignored file or directory stands there; move it away, then run the same command again",
+                            cmd.name(),
+                            worktrees::show(dir)
+                        ),
+                        "stw status",
+                    ));
+                }
             }
         }
     }
@@ -596,6 +619,55 @@ fn plan_for(
         resume,
         notes,
     })
+}
+
+/// The paths that the commit `want` adds to the tree of `current` and that exist in the work tree `dir` (untracked or
+/// ignored: its tracked files are clean), or stand where a directory of such a path is needed. `git reset --keep`
+/// refuses the first and overwrites the second kind silently; the plan refuses both before anything is written.
+fn files_in_the_way(
+    repo: &gix::Repository,
+    dir: &Path,
+    current: Option<&str>,
+    want: Option<&str>,
+) -> Result<Vec<String>, String> {
+    use gix::diff::tree_with_rewrites::Change;
+    let (Some(cur), Some(want)) = (current, want) else {
+        return Ok(Vec::new());
+    };
+    let tree_of = |hex: &str| -> Result<_, String> {
+        let id = journal::parse_oid(hex)?;
+        repo.find_commit(id)
+            .map_err(|e| e.to_string())?
+            .tree()
+            .map_err(|e| e.to_string())
+    };
+    let (a, b) = (tree_of(cur)?, tree_of(want)?);
+    let changes = repo
+        .diff_tree_to_tree(&a, &b, gix::diff::Options::default().with_rewrites(None))
+        .map_err(|e| format!("the trees of the two values cannot be compared: {e}"))?;
+    let deleted: std::collections::BTreeSet<Vec<u8>> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Deletion { location, .. } => Some(location.to_vec()),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    for c in &changes {
+        if let Change::Addition {
+            location,
+            entry_mode,
+            ..
+        } = c
+        {
+            if !entry_mode.is_tree()
+                && crate::oplog::undo_plan::in_the_way(dir, location.as_ref(), &deleted)
+            {
+                out.push(location.to_string());
+            }
+        }
+    }
+    Ok(out)
 }
 
 impl Plan {

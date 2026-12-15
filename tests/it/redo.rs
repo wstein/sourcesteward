@@ -900,6 +900,42 @@ fn a_damaged_record_of_the_operation_of_the_newest_undo_stops_a_bare_redo() {
 }
 
 #[test]
+fn an_untracked_or_ignored_file_in_the_way_stops_the_redo_of_a_sync_before_it_is_recorded() {
+    for ignored in [false, true] {
+        let (fx, old, new) = behind();
+        sync(&fx);
+        ok(&undo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), old);
+        if ignored {
+            std::fs::write(fx.r.join(".git/info/exclude"), "b.txt\n").unwrap();
+        }
+        std::fs::write(fx.r.join("b.txt"), "mine\n").unwrap();
+        let recs = records(&fx).len();
+        let h = holds(&fx);
+        let o = redo(&fx, &[]);
+        refused(&o, "file-in-the-way");
+        assert!(o.err.contains("b.txt"), "{}", o.err);
+        assert!(o.err.contains("next:  stw status"), "{}", o.err);
+        assert_eq!(rev(&fx, "HEAD"), old, "ignored={ignored}");
+        assert_eq!(
+            fs_read(&fx, "b.txt"),
+            "mine\n",
+            "ignored={ignored}: the file is kept"
+        );
+        assert_eq!(records(&fx).len(), recs, "no record, nothing is blocked");
+        assert_eq!(holds(&fx), h);
+        // the file moved away: the redo goes through
+        std::fs::remove_file(fx.r.join("b.txt")).unwrap();
+        ok(&redo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), new);
+    }
+}
+
+fn fs_read(fx: &Fx, p: &str) -> String {
+    std::fs::read_to_string(fx.r.join(p)).unwrap()
+}
+
+#[test]
 fn a_named_undo_that_did_not_complete_is_not_redone() {
     let (fx, _before, _after, _op, u) = undone_absorb();
     edit_record(&fx, &u, |v| v["state"] = "failed".into());
