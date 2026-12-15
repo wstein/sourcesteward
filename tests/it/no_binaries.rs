@@ -247,6 +247,9 @@ fn only_the_runner_spawns_a_process() {
             runner_spawns = spawn_marker(&text).is_some();
         } else if f.file_name().is_some_and(|n| n == CHECKS) {
             assert!(!has_word(&code_only(&text), "libc"), "{CHECKS} uses libc");
+            // it starts `/bin/sh` and nothing else
+            assert_eq!(text.matches("Command::new(").count(), 1, "{CHECKS}");
+            assert!(text.contains("Command::new(\"/bin/sh\")"), "{CHECKS}");
         } else if is_signals {
             saw_signals = true;
             if let Some(m) = spawn_marker(&text) {
