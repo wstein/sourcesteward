@@ -438,8 +438,10 @@ pub(crate) fn in_the_way(
     use std::os::unix::ffi::OsStrExt;
     let rel: &[u8] = location.as_ref();
     let at = |bytes: &[u8]| workdir.join(std::ffi::OsStr::from_bytes(bytes));
-    if at(rel).symlink_metadata().is_ok() {
-        return true;
+    if let Ok(meta) = at(rel).symlink_metadata() {
+        // a directory whose tracked entries the target deletes (a directory that becomes a file) is not in the way
+        let prefix: Vec<u8> = rel.iter().copied().chain(std::iter::once(b'/')).collect();
+        return !(meta.is_dir() && deleted.iter().any(|d| d.starts_with(&prefix)));
     }
     rel.iter()
         .enumerate()

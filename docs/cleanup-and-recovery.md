@@ -35,7 +35,8 @@ undo named by its ID (`stw redo ID`; the ID is printed by `stw undo` and listed 
   (a record with a completed or prepared entry in the journal of the repository, whatever the worktree), `stw redo`
   and `stw redo ID` refuse with `moved-since`, also when the refs would still fit. Undos and redos of other
   operations do not count, nor operations that moved nothing, nor read-only commands such as `stw status`.
-- `sync` redo refuses with `file-in-the-way` when an untracked or ignored file stands where the operation put a file.
+- `sync` redo (and `sync` undo) refuses with `file-in-the-way` when an untracked or ignored file or directory stands
+  where the operation puts a file.
 - `stw undo --abort` and `stw redo --abort` complete the interrupted record when every ref stands at its value
   already, so the way back stays open.
 - A redo that was killed leaves a record that the next `stw redo` finishes; `stw redo --abort` closes it and changes

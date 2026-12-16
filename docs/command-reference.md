@@ -1499,7 +1499,8 @@ A ref that moved since (new commit, another operation) is refused with `moved-si
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
 checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not override it. Only the ref
 moves back, unless the operation moved index and files (`sync`): then `git reset --keep` runs in that worktree and a
-changed tracked file refuses with `dirty-worktree`. A staged change that `absorb` left over does not matter.
+changed tracked file refuses with `dirty-worktree`; an untracked or ignored file that stands where the undo puts a
+file refuses with `file-in-the-way`. A staged change that `absorb` left over does not matter.
 
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/. An interrupted
