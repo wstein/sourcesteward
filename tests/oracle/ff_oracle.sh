@@ -3,7 +3,11 @@
 # it, and git then verifies index, working tree, objects and reflog. Usage: ff_oracle.sh STW_BINARY SCRATCH_DIR
 set -eu
 STW=$1 SCRATCH=$2
+for _v in $(compgen -e | grep '^GIT_' || true); do unset "$_v"; done # confinement: no GIT_* variable reaches git
+case $SCRATCH in /?*) ;; *) echo "$0: SCRATCH_DIR must be an absolute path" >&2; exit 2 ;; esac
 T=$(mktemp -d "$SCRATCH/ffo.XXXXXX"); cd "$T"
+T=$(pwd -P); export GIT_CEILING_DIRECTORIES=$(dirname "$T") # confinement: git never looks above the scratch directory
+(cd "$T" && ! git rev-parse --git-dir >/dev/null 2>&1) || { echo "$0: git finds a repository above the scratch directory $T" >&2; exit 2; }
 git init -q -b main repo; cd repo; git config user.name T; git config user.email t@example.com
 seq 1 10 > a.txt; echo old > old.txt; echo keep > keep.txt; echo staged > staged.txt; mkdir sub; echo g > sub/gone.txt
 mkdir -p tool; printf '#!/bin/sh\necho hi\n' > tool/run.sh; chmod +x tool/run.sh; ln -s a.txt link
