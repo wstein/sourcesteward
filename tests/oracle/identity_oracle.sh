@@ -5,7 +5,11 @@
 # reflogs. Usage: identity_oracle.sh STW_BINARY SCRATCH_DIR
 set -eu
 STW=$1 SCRATCH=$2
+for _v in $(compgen -e | grep '^GIT_' || true); do unset "$_v"; done # confinement: no GIT_* variable reaches git
+case $SCRATCH in /?*) ;; *) echo "$0: SCRATCH_DIR must be an absolute path" >&2; exit 2 ;; esac
 T=$(mktemp -d "$SCRATCH/idor.XXXXXX"); cd "$T"
+T=$(pwd -P); export GIT_CEILING_DIRECTORIES=$(dirname "$T") # confinement: git never looks above the scratch directory
+(cd "$T" && ! git rev-parse --git-dir >/dev/null 2>&1) || { echo "$0: git finds a repository above the scratch directory $T" >&2; exit 2; }
 export GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.com
 git init -q -b main up; cd up; echo a > a.txt; git add -A; git commit -q -m c0; echo b > b.txt; git add -A; git commit -q -m c1; cd ..
 git clone -q "file://$T/up" clone; cd clone; git reset -q --hard HEAD~1; git update-ref -d refs/remotes/origin/main; git update-ref refs/remotes/origin/main HEAD
