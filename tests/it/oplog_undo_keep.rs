@@ -936,3 +936,90 @@ fn a_tracked_file_that_the_target_turns_into_a_directory_is_not_in_the_way() {
     assert_eq!(r.code, 0, "{}{}", r.text, r.err);
     assert_eq!(fx.read("d/x").as_deref(), Some("x\n"));
 }
+
+/// `work` is at b where `d` is a directory (`d/x`, and `d/sub/y` when `nested`); a had `d` as a file.
+fn dir_to_file_fx(nested: bool) -> (Fx, [ObjectId; 2]) {
+    let fx = Fx::new();
+    let a = fx.commit(
+        None,
+        &[("f", Some("a\n")), ("d", Some("file\n"))],
+        "d is a file",
+    );
+    let mut files = vec![("d", None), ("d/x", Some("x\n"))];
+    if nested {
+        files.push(("d/sub/y", Some("y\n")));
+    }
+    let b = fx.commit(Some(a), &files, "d is a directory");
+    fx.branch("work", b);
+    fx.set_head("work");
+    set_reflog(
+        &fx,
+        "work",
+        &[
+            (Z.to_string(), a, "branch: Created"),
+            (a.to_string(), b, "commit: dir"),
+        ],
+    );
+    fx.checkout_head();
+    (fx, [a, b])
+}
+
+fn keep_refuses_with(fx: &Fx, ids: [ObjectId; 2], kept: &[(&str, &str)]) {
+    let before_all = before(fx);
+    let r = run(fx, &keep_args(&ids[0].to_string(), &ids[1].to_string()));
+    refused_and_untouched(fx, &r, &["untracked or ignored"], &before_all);
+    for (p, content) in kept {
+        assert_eq!(fx.read(p).as_deref(), Some(*content), "{p} is kept");
+    }
+    let p = run(
+        fx,
+        &["undo-plan", "work", "--to", &ids[0].to_string(), "--keep"],
+    );
+    assert_eq!(p.code, 1, "{}", p.text);
+}
+
+#[test]
+fn an_ignored_file_inside_a_directory_that_becomes_a_file_is_in_the_way() {
+    let (fx, ids) = dir_to_file_fx(false);
+    fx.write_plain(".git/info/exclude", "secret.env\n");
+    fx.write_plain("d/secret.env", "PRECIOUS\n");
+    keep_refuses_with(&fx, ids, &[("d/secret.env", "PRECIOUS\n")]);
+}
+
+#[test]
+fn an_untracked_file_inside_a_directory_that_becomes_a_file_is_in_the_way() {
+    let (fx, ids) = dir_to_file_fx(false);
+    fx.write_plain("d/notes.txt", "mine\n");
+    keep_refuses_with(&fx, ids, &[("d/notes.txt", "mine\n")]);
+}
+
+#[test]
+fn an_untracked_file_in_a_nested_directory_that_becomes_a_file_is_in_the_way() {
+    let (fx, ids) = dir_to_file_fx(true);
+    fx.write_plain("d/sub/deep.txt", "mine\n");
+    keep_refuses_with(&fx, ids, &[("d/sub/deep.txt", "mine\n")]);
+}
+
+#[test]
+fn tracked_and_foreign_files_mixed_in_a_directory_that_becomes_a_file_are_in_the_way() {
+    let (fx, ids) = dir_to_file_fx(true);
+    fx.write_plain(".git/info/exclude", "*.env\n");
+    fx.write_plain("d/sub/secret.env", "PRECIOUS\n");
+    fx.write_plain("d/other.txt", "mine\n");
+    keep_refuses_with(
+        &fx,
+        ids,
+        &[
+            ("d/sub/secret.env", "PRECIOUS\n"),
+            ("d/other.txt", "mine\n"),
+        ],
+    );
+}
+
+#[test]
+fn a_nested_directory_of_tracked_files_that_the_target_deletes_is_not_in_the_way() {
+    let (fx, ids) = dir_to_file_fx(true);
+    let r = run(&fx, &keep_args(&ids[0].to_string(), &ids[1].to_string()));
+    assert_eq!(r.code, 0, "{}{}", r.text, r.err);
+    assert_eq!(fx.read("d").as_deref(), Some("file\n"));
+}

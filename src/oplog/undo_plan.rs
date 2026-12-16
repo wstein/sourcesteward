@@ -428,6 +428,37 @@ fn keep_target_checks(p: &mut Plan, repo: &gix::Repository, cur: ObjectId, alt: 
     }
 }
 
+/// Every file, link and special entry below the directory `rel` is a path in `deleted` (empty directories hold
+/// nothing). An unreadable directory counts as holding something.
+fn only_deleted_entries(
+    workdir: &std::path::Path,
+    rel: &[u8],
+    deleted: &std::collections::BTreeSet<Vec<u8>>,
+) -> bool {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let Ok(entries) = std::fs::read_dir(workdir.join(std::ffi::OsStr::from_bytes(rel))) else {
+        return false;
+    };
+    for e in entries {
+        let Ok(e) = e else {
+            return false;
+        };
+        let mut child = rel.to_vec();
+        child.push(b'/');
+        child.extend(e.file_name().into_vec());
+        let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+        let ok = if is_dir {
+            only_deleted_entries(workdir, &child, deleted)
+        } else {
+            deleted.contains(&child)
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 /// An entry exists in the work tree where the target adds `location`, or a file stands where one of its directories
 /// is needed (a file that the target itself deletes does not count).
 pub(crate) fn in_the_way(
@@ -439,9 +470,10 @@ pub(crate) fn in_the_way(
     let rel: &[u8] = location.as_ref();
     let at = |bytes: &[u8]| workdir.join(std::ffi::OsStr::from_bytes(bytes));
     if let Ok(meta) = at(rel).symlink_metadata() {
-        // a directory whose tracked entries the target deletes (a directory that becomes a file) is not in the way
-        let prefix: Vec<u8> = rel.iter().copied().chain(std::iter::once(b'/')).collect();
-        return !(meta.is_dir() && deleted.iter().any(|d| d.starts_with(&prefix)));
+        // a directory that becomes a file is not in the way when every entry in it, however deep, is a tracked one
+        // that the target deletes; one untracked or ignored entry makes it be in the way (`git reset --keep` would
+        // delete it or refuse)
+        return !(meta.is_dir() && only_deleted_entries(workdir, rel, deleted));
     }
     rel.iter()
         .enumerate()
