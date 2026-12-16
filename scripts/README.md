@@ -13,6 +13,7 @@ product; workflows move into the Rust `stw` step by step. This folder does not d
 | `stw-workflow` | workflow driver around `stw-push` |
 | `test-stw-root` | tests for root resolution (no fixed path) and a guard against user paths in this folder |
 | `test-stw-push` | tests for `stw-push` and `stw-workflow` |
+| `test-stw-confinement` | tests that `test-stw-root` and the oracle scripts in `tests/oracle/` drop `GIT_*` variables and keep git below their scratch directory |
 
 The workspace root comes from `--root`, the superproject of the current directory, `$STW_ROOT`, or the git top level of the
 current directory; otherwise the scripts exit 2. There is no fixed path. Scripts resolve their own location.
@@ -25,5 +26,6 @@ current directory; otherwise the scripts exit 2. There is no fixed path. Scripts
     ./test-stw-push --only t_review            # only the named test groups
 
     ./test-stw-root                            # root resolution, guard, 2 mutation proofs
+    ./test-stw-confinement                     # decoy repository, hostile GIT_* variables, ceiling above the scratch directory
 
 Everything runs in throw-away repositories under `${STW_TEST_TMP:-${TMPDIR:-/tmp}}`; no real remotes, no credentials.
