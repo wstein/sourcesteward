@@ -1102,3 +1102,125 @@ fn the_redo_help_names_both_unfinished_codes_and_the_later_operation() {
         assert!(h.out.contains(word), "{word}: {}", h.out);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// review of #75: gaps the mutations of the review found
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_later_operation_that_is_still_prepared_blocks_the_redo() {
+    let (fx, _before, _after, op, _u) = undone_absorb();
+    // the record of a run that was killed: the outcome is unknown, so it counts
+    fabricate(
+        &fx,
+        &op,
+        "absorb-20300101T000000Z-cccc",
+        now_us_plus(),
+        "prepared",
+        "prepared",
+    );
+    let o = redo(&fx, &[]);
+    refused(&o, "moved-since");
+    assert!(o.err.contains("absorb-20300101T000000Z-cccc"), "{}", o.err);
+}
+
+#[test]
+fn abort_closes_an_interrupted_undo_without_live_entries_as_failed() {
+    let (fx, _before) = leftover();
+    let op = absorb(&fx, &fx.r)["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    super::undo::killed(&fx, "after-prepare", &[]);
+    let u = newest(&fx, "undo");
+    // every entry failed: nothing of it stands at a value, nothing is completed
+    edit_record(&fx, &u, |v| {
+        for e in v["refs"].as_array_mut().unwrap() {
+            e["state"] = "failed".into();
+        }
+    });
+    ok(&undo(&fx, &["--abort"]));
+    assert_eq!(record(&fx, &u)["state"], "failed");
+    assert_eq!(
+        record(&fx, &op)["undone_by"],
+        "",
+        "the operation is not marked"
+    );
+    ok(&undo(&fx, &[]));
+}
+
+#[test]
+fn abort_closes_an_interrupted_undo_as_failed_when_only_some_refs_stand_at_their_values() {
+    let (fx, _tidy, c0) = tidy_two();
+    let op = newest(&fx, "tidy");
+    super::undo::killed(&fx, "after-prepare", &[]);
+    let u = newest(&fx, "undo");
+    // one of the two branches is back (by hand), the other is not
+    fx.g(&["branch", "merged-a", &c0]);
+    assert!(
+        fx.g_ok(&["rev-parse", "--verify", "-q", "refs/heads/merged-b"])
+            .rc
+            != 0
+    );
+    ok(&undo(&fx, &["--abort"]));
+    assert_eq!(record(&fx, &u)["state"], "failed");
+    assert_eq!(
+        record(&fx, &op)["undone_by"],
+        "",
+        "the operation is not marked"
+    );
+}
+
+#[test]
+fn a_tracked_file_that_a_restack_replaces_by_a_directory_is_not_in_the_way_either_way() {
+    // main turned the file `d` into a directory; the topic branch (checked out here) follows the restack and the undo
+    let fx = Fx::new();
+    fx.commit1("d", "file\n", "base");
+    fx.g(&["branch", "topic"]);
+    fx.g(&["rm", "-q", "d"]);
+    fx.commit1("d/x", "x\n", "up: d is a directory");
+    fx.g(&["checkout", "-q", "topic"]);
+    fx.commit1("topic.txt", "t\n", "feat: topic");
+    fx.g(&["checkout", "-q", "main"]);
+    let old = rev(&fx, "topic");
+    restack(&fx, "topic");
+    let new = rev(&fx, "topic");
+    assert_ne!(old, new);
+    fx.g(&["checkout", "-q", "topic"]);
+    assert_eq!(fs_read(&fx, "d/x"), "x\n");
+    // the undo puts the file `d` where the directory `d` is: its tracked entries go with the reset
+    ok(&undo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), old);
+    assert_eq!(fs_read(&fx, "d"), "file\n");
+    // the redo puts `d/x` where the tracked file `d` is: the file goes with the reset
+    ok(&redo(&fx, &[]));
+    assert_eq!(rev(&fx, "HEAD"), new);
+    assert_eq!(fs_read(&fx, "d/x"), "x\n");
+    assert_eq!(fx.g(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn an_undo_that_is_not_complete_is_no_way_back_to_name_as_next() {
+    let (fx, _before, _after, op, u) = undone_absorb();
+    edit_record(&fx, &u, |v| v["state"] = "failed".into());
+    let o = undo(&fx, &[&op]);
+    refused(&o, "already-undone");
+    assert!(o.err.contains("next:  stw oplog operations"), "{}", o.err);
+}
+
+#[test]
+fn a_redo_names_what_is_not_redone_and_the_undo_help_names_file_in_the_way() {
+    let (fx, _tidy, _c0) = tidy_two();
+    edit_record(&fx, &newest(&fx, "tidy"), |v| {
+        v["notes"] = serde_json::json!(["worktree wt and its ignored files are gone"]);
+    });
+    let o = undo(&fx, &[]);
+    ok(&o);
+    assert!(o.out.contains("not undone: worktree wt"), "{}", o.out);
+    let o = redo(&fx, &[]);
+    ok(&o);
+    assert!(o.out.contains("not redone: worktree wt"), "{}", o.out);
+    assert!(!o.out.contains("not undone"), "{}", o.out);
+    let h = fx.stw_at(&fx.r, &["undo", "--help"], &[]);
+    assert!(h.out.contains("file-in-the-way"), "{}", h.out);
+}
