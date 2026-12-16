@@ -1224,3 +1224,116 @@ fn a_redo_names_what_is_not_redone_and_the_undo_help_names_file_in_the_way() {
     let h = fx.stw_at(&fx.r, &["undo", "--help"], &[]);
     assert!(h.out.contains("file-in-the-way"), "{}", h.out);
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// a directory is in the way unless every entry in it is a tracked one that the target deletes
+// ---------------------------------------------------------------------------------------------------------------
+
+/// A restack with `topic` checked out where main turned the directory `d` into a file (`dir_to_file`) or the file `d`
+/// into a directory; `nested` adds `d/sub/y`. Returns (fx, old tip, new tip).
+fn restack_dir_fx(dir_to_file: bool, nested: bool) -> (Fx, String, String) {
+    let fx = Fx::new();
+    if dir_to_file {
+        fx.commit1("d/x", "x\n", "base");
+        if nested {
+            fx.commit1("d/sub/y", "y\n", "base nested");
+        }
+    } else {
+        fx.commit1("d", "file\n", "base");
+    }
+    fx.g(&["branch", "topic"]);
+    if dir_to_file {
+        fx.g(&["rm", "-q", "-r", "d"]);
+        fx.commit1("d", "file\n", "up: d is a file");
+    } else {
+        fx.g(&["rm", "-q", "d"]);
+        fx.commit1("d/x", "x\n", "up: d is a directory");
+        if nested {
+            fx.commit1("d/sub/y", "y\n", "up: nested");
+        }
+    }
+    fx.g(&["checkout", "-q", "topic"]);
+    fx.commit1("topic.txt", "t\n", "feat: topic");
+    fx.g(&["checkout", "-q", "main"]);
+    let old = rev(&fx, "topic");
+    restack(&fx, "topic");
+    let new = rev(&fx, "topic");
+    assert_ne!(old, new);
+    fx.g(&["checkout", "-q", "topic"]);
+    (fx, old, new)
+}
+
+/// Put `extras` into the directory `d`, run the command that has to put a file there, and expect the refusal.
+fn directory_with_foreign_files_stops(dir_to_file: bool, nested: bool, extras: &[(&str, &str)]) {
+    let (fx, old, new) = restack_dir_fx(dir_to_file, nested);
+    if dir_to_file {
+        // the new tip has the file `d`; the undo brings the directory back, the redo has to remove it again
+        ok(&undo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), old);
+    }
+    std::fs::write(fx.r.join(".git/info/exclude"), "*.env\n").unwrap();
+    for (p, content) in extras {
+        let path = fx.r.join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let recs = records(&fx).len();
+    let o = if dir_to_file {
+        redo(&fx, &[])
+    } else {
+        undo(&fx, &[])
+    };
+    refused(&o, "file-in-the-way");
+    assert_eq!(rev(&fx, "HEAD"), if dir_to_file { old } else { new });
+    for (p, content) in extras {
+        assert_eq!(fs_read(&fx, p), *content, "{p} is kept");
+    }
+    assert_eq!(records(&fx).len(), recs, "nothing was recorded");
+}
+
+#[test]
+fn an_ignored_file_in_a_directory_that_becomes_a_file_stops_undo_and_redo_of_a_restack() {
+    for dir_to_file in [false, true] {
+        directory_with_foreign_files_stops(dir_to_file, false, &[("d/secret.env", "PRECIOUS\n")]);
+    }
+}
+
+#[test]
+fn an_untracked_file_in_a_directory_that_becomes_a_file_stops_undo_and_redo_of_a_restack() {
+    for dir_to_file in [false, true] {
+        directory_with_foreign_files_stops(dir_to_file, false, &[("d/notes.txt", "mine\n")]);
+    }
+}
+
+#[test]
+fn a_file_in_a_nested_directory_that_becomes_a_file_stops_undo_and_redo_of_a_restack() {
+    for dir_to_file in [false, true] {
+        directory_with_foreign_files_stops(dir_to_file, true, &[("d/sub/deep.txt", "mine\n")]);
+    }
+}
+
+#[test]
+fn tracked_and_foreign_files_mixed_stop_undo_and_redo_of_a_restack() {
+    for dir_to_file in [false, true] {
+        directory_with_foreign_files_stops(
+            dir_to_file,
+            true,
+            &[
+                ("d/sub/secret.env", "PRECIOUS\n"),
+                ("d/other.txt", "mine\n"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_nested_directory_of_tracked_files_goes_with_the_undo_and_the_redo_of_a_restack() {
+    for dir_to_file in [false, true] {
+        let (fx, old, new) = restack_dir_fx(dir_to_file, true);
+        ok(&undo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), old);
+        ok(&redo(&fx, &[]));
+        assert_eq!(rev(&fx, "HEAD"), new);
+        assert_eq!(fx.g(&["status", "--porcelain"]), "");
+    }
+}
