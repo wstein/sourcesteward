@@ -454,6 +454,23 @@ fn commits(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) -> Result<()> {
+    if let Some(reviewed) = reviewed {
+        if tips != [reviewed] {
+            let heads: Vec<String> = tips.iter().map(ToString::to_string).collect();
+            return Err(Refusal::new(
+                "review-outdated",
+                format!(
+                    "the work of {cid} is {}, reviewed was {reviewed}",
+                    heads.join(" and ")
+                ),
+                format!("stw change show {cid}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
@@ -502,19 +519,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         .as_deref()
         .map(super::full_id)
         .transpose()?;
-    if let Some(reviewed) = reviewed {
-        if tips != [reviewed] {
-            let heads: Vec<String> = tips.iter().map(ToString::to_string).collect();
-            return Err(Refusal::new(
-                "review-outdated",
-                format!(
-                    "the work of {cid} is {}, reviewed was {reviewed}",
-                    heads.join(" and ")
-                ),
-                look,
-            ));
-        }
-    }
+    require_reviewed(&tips, reviewed, cid)?;
 
     let proved = prove_all(ctx, &tips, old)?;
     let contained = proved.is_ok();
@@ -673,6 +678,10 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             if crate::signals::stopped() {
                 return Err(Refusal::interrupted());
             }
+            if reviewed.is_some() {
+                let latest = close::unsaved(ctx, &change, &place)?;
+                require_reviewed(&work_heads(ctx, &latest.change)?, reviewed, cid)?;
+            }
             let current = ctx.reference(&target.refname)?;
             if current != Some(old) {
                 old = require_forward(ctx, &target, old, current)?;
@@ -719,15 +728,16 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             .reference(&target.refname)?
             .ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
         let update = close::unsaved(ctx, &change, &place)?;
+        let tips = work_heads(ctx, &update.change)?;
+        require_reviewed(&tips, reviewed, cid)?;
         let change = write_update(ctx, &change, &update)?;
-        let proof =
-            prove_all(ctx, &work_heads(ctx, &change)?, current)?.map_err(|(tip, why)| {
-                Refusal::new(
-                    "no-landing-proof",
-                    format!("{} does not have {tip}: {why}", target.name),
-                    format!("stw change show {cid}"),
-                )
-            })?;
+        let proof = prove_all(ctx, &tips, current)?.map_err(|(tip, why)| {
+            Refusal::new(
+                "no-landing-proof",
+                format!("{} does not have {tip}: {why}", target.name),
+                format!("stw change show {cid}"),
+            )
+        })?;
         let removal = match removal.take() {
             Some(removal) if !update.changed => removal,
             _ => close::preflight(ctx, &change, &place, options.force)?,
@@ -749,14 +759,19 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         Ok(done) => done,
         Err(mut refusal) => {
             if moved {
+                let (action, next) = if refusal.code == "review-outdated" {
+                    ("inspect with", refusal.next.clone())
+                } else {
+                    ("finish with", finish)
+                };
                 refusal.message = format!(
-                    "{} has moved to {head}, but closing {cid} did not finish: {}: {}; finish with `{finish}`",
+                    "{} has moved to {head}, but closing {cid} did not finish: {}: {}; {action} `{next}`",
                     target.name, refusal.code, refusal.message
                 );
                 if refusal.code != "interrupted" {
                     refusal.code = "close-failed";
                 }
-                refusal.next = finish;
+                refusal.next = next;
                 refusal.writes = vec!["local-ref"];
             }
             return Err(refusal);

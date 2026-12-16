@@ -1039,3 +1039,50 @@ fn a_commit_that_was_taken_over_counts_for_one_only() {
         assert_eq!(main_head(&fx), base);
     }
 }
+
+#[test]
+fn exact_head_does_not_close_a_late_patch_equivalent_amend() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(
+        bin.path(),
+        "--ff-only",
+        "",
+        &format!(
+            "'{git}' -C '{ws}' commit --amend -qm late >&2",
+            ws = ws.display(),
+            git = real_git().display()
+        ),
+    );
+    let doc = json_with_path(&fx.path, &["land", &id, "--expect-head", &head], &path, 1);
+    assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
+    assert_eq!(doc["error"]["next"], format!("stw change show {id}"));
+    assert_eq!(main_head(&fx), head);
+    assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert!(live(&fx, &id) && ws.is_dir());
+}
+
+#[test]
+fn exact_head_rechecks_the_workspace_after_landing_preflight() {
+    let fx = repo();
+    let base = main_head(&fx);
+    let (id, ws, head) = change_with(&fx, "one");
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(
+        bin.path(),
+        "status --porcelain",
+        "",
+        &format!(
+            "if test ! -f '{done}'; then touch '{done}'; '{git}' -C '{ws}' commit --amend -qm late >&2; fi",
+            done = bin.path().join("amended").display(),
+            ws = ws.display(),
+            git = real_git().display()
+        ),
+    );
+    let doc = json_with_path(&fx.path, &["land", &id, "--expect-head", &head], &path, 1);
+    assert_eq!(doc["error"]["code"], "review-outdated", "{doc}");
+    assert_eq!(main_head(&fx), base);
+    assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert!(live(&fx, &id) && ws.is_dir());
+}
