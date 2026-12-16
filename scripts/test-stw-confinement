@@ -1,0 +1,68 @@
+#!/bin/bash
+# test-stw-confinement - the oracle scripts (tests/oracle/ff_oracle.sh, identity_oracle.sh, vectors.sh) and scripts/test-stw-root
+# drop every GIT_* variable and pin GIT_CEILING_DIRECTORIES to the parent of their scratch directory.
+# Usage: test-stw-confinement
+#        STW_CONF_SRC=<tree> test-stw-confinement   a tree with tests/oracle, tests/vectors and scripts (default: this checkout; for mutation probes)
+# Scenario: a decoy repository D; the scratch root is D/s (inside the decoy, so only the ceiling keeps git out of D). The script runs
+#        with cwd D and GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_NAMESPACE pointing at D. A git wrapper
+#        logs the GIT_* variables of every git call of an oracle script. Checks: no hostile variable reaches git, the ceiling is the
+#        scratch root, the effect test of the script does not fire, and D is unchanged. Everything lives in a scratch directory.
+# Exit:  0 all pass, 1 a check failed, 2 setup refused.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+SRC=${STW_CONF_SRC:-$(cd "$HERE/.." && pwd -P)}
+REALGIT=$(command -v git) || { echo "test-stw-confinement: no git"; exit 2; }
+R=${TMPDIR:-/tmp}
+case $R in /?*) ;; *) echo "test-stw-confinement: TMPDIR must be absolute"; exit 2 ;; esac
+T=$(mktemp -d "$R/stw-confinement-test.XXXXXX") || exit 2
+case $T in /?*) ;; *) echo "test-stw-confinement: scratch directory is empty or relative"; exit 2 ;; esac
+T=$(cd "$T" && pwd -P) && cd "$T" || exit 2
+trap 'cd /; [ -n "$T" ] && [ "$T" != / ] && rm -rf -- "$T"' EXIT
+# the runner itself must not sit inside a repository either
+for _v in $(compgen -e | grep '^GIT_' || true); do unset "$_v"; done
+export GIT_CEILING_DIRECTORIES=$(dirname "$T")
+(cd "$T" && ! "$REALGIT" rev-parse --git-dir >/dev/null 2>&1) || { echo "test-stw-confinement: git finds a repository above $T"; exit 2; }
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null HOME=$T
+PASS=0; FAILN=0
+chk() { local l=$1; shift; if "$@"; then PASS=$((PASS+1)); else FAILN=$((FAILN+1)); echo "FAIL: $l"; fi; }
+fp() { # fingerprint of the decoy repository D (everything except the scratch root D/s)
+  ( cd "$1" && {
+    "$REALGIT" rev-parse HEAD; "$REALGIT" for-each-ref; "$REALGIT" ls-files -s
+    "$REALGIT" status --porcelain | grep -v ' s/$'; sha256sum .git/config .git/index 2>/dev/null || shasum -a 256 .git/config .git/index
+    find .git/objects -type f | sort; find . -path ./.git -prune -o -path ./s -prune -o -type f -print | sort
+  } 2>&1 | { sha256sum 2>/dev/null || shasum -a 256; } ) | cut -d' ' -f1
+}
+arena() { # NAME : fresh tree copy, decoy repo, stub stw, git wrapper that logs the GIT_* variables
+  A=$T/$1; mkdir -p "$A/bin" "$A/tree/tests" || return 1
+  cp -R "$SRC/tests/oracle" "$SRC/tests/vectors" "$A/tree/tests/" && cp -R "$SRC/scripts" "$A/tree/scripts" || return 1
+  mkdir "$A/decoy" && "$REALGIT" init -q -b main "$A/decoy" && mkdir "$A/decoy/s" || return 1
+  ( cd "$A/decoy" && echo d > d.txt && "$REALGIT" add d.txt && "$REALGIT" -c user.name=T -c user.email=t@example.invalid commit -q -m decoy ) || return 1
+  printf '#!/bin/sh\nexit 0\n' >"$A/bin/stw"
+  printf '#!/bin/sh\n{ env | grep "^GIT_" | sort; echo "--"; } >>"%s"\nexec "%s" "$@"\n' "$A/gitlog" "$REALGIT" >"$A/bin/git"
+  chmod +x "$A/bin/stw" "$A/bin/git"; : >"$A/gitlog"
+  D=$A/decoy; S=$D/s
+  HOSTILE=("GIT_DIR=$D/.git" "GIT_WORK_TREE=$D" "GIT_INDEX_FILE=$D/.git/index" "GIT_OBJECT_DIRECTORY=$D/.git/objects" "GIT_NAMESPACE=hostile")
+  FP0=$(fp "$D")
+}
+hostile_vars() { grep -E '^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|NAMESPACE)=' "$1"; }
+oracle() { # NAME SCRIPT [with-scratch-arg]
+  local name=$1 script=$2 args=()
+  arena "$name" || { chk "$name: arena" false; return; }
+  [ "$3" = arg ] && args=("$A/bin/stw" "$S")
+  ( cd "$D" && env -i HOME="$T" LANG=C "${HOSTILE[@]}" PATH="$A/bin:$PATH" TMPDIR="$S" "$BASH" "$A/tree/tests/oracle/$script" ${args[@]+"${args[@]}"} ) >"$A/out" 2>&1
+  chk "$name: git ran (the wrapper logged calls)" test -s "$A/gitlog"
+  chk "$name: no GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY or GIT_NAMESPACE reaches git" test -z "$(hostile_vars "$A/gitlog")"
+  chk "$name: GIT_CEILING_DIRECTORIES is the scratch root in every git call" bash -c "grep -q '^GIT_CEILING_DIRECTORIES=' '$A/gitlog' && ! grep '^GIT_CEILING_DIRECTORIES=' '$A/gitlog' | grep -qvx 'GIT_CEILING_DIRECTORIES=$S'"
+  chk "$name: the ceiling holds (the effect test does not fire inside the decoy)" bash -c "! grep -q 'finds a repository above' '$A/out'"
+  chk "$name: the decoy repository is unchanged" test "$(fp "$D")" = "$FP0"
+}
+oracle ff ff_oracle.sh arg
+oracle id identity_oracle.sh arg
+oracle vec vectors.sh noarg
+# test-stw-root: from inside the decoy; with a ceiling above the scratch directory its "no root outside git" cases would find the decoy
+arena root || chk "root: arena" false
+( cd "$D" && env -i HOME="$T" LANG=C PATH="$PATH" "${HOSTILE[@]}" TMPDIR="$S" "$BASH" "$A/tree/scripts/test-stw-root" --no-mutations ) >"$A/out" 2>&1; RC=$?
+chk "root: test-stw-root passes from inside a decoy repository with hostile GIT_* variables (exit 0, 0 failed)" bash -c "[ $RC = 0 ] && grep -q ' 0 failed' '$A/out'"
+chk "root: the decoy repository is unchanged" test "$(fp "$D")" = "$FP0"
+echo "tests: $PASS passed, $FAILN failed"
+[ "$FAILN" -eq 0 ]
