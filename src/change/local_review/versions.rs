@@ -1,0 +1,191 @@
+use std::collections::BTreeSet;
+
+use gix::ObjectId;
+
+use super::{
+    store::{oid, text},
+    Issue, Result,
+};
+use crate::change::{
+    id,
+    store::{Change, Ctx, CLOSED, LIVE},
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct PatchSet {
+    pub head: ObjectId,
+    pub base: Option<ObjectId>,
+    pub number: usize,
+}
+
+pub(super) struct Subject {
+    pub change: Change,
+    pub versions: Vec<PatchSet>,
+}
+
+impl Subject {
+    pub fn load(ctx: &Ctx, change: Change) -> Result<Self> {
+        let mut versions: Vec<PatchSet> = Vec::new();
+        let mut base = None;
+        let mut edge = None;
+        let mut seen = BTreeSet::new();
+        for fact in change.meta["facts"].as_array().into_iter().flatten() {
+            match text(fact, "k") {
+                "base" => {
+                    base = Some(
+                        oid(text(fact, "v"))
+                            .ok_or_else(|| Issue::incomplete("invalid recorded Change base"))?,
+                    );
+                    if let Some(last) = versions.last_mut().filter(|last| Some(last.head) == edge) {
+                        last.base = base;
+                    }
+                }
+                "edge" => {
+                    let old = oid(text(fact, "old"))
+                        .ok_or_else(|| Issue::incomplete("invalid prior Change head"))?;
+                    let head = oid(text(fact, "new"))
+                        .ok_or_else(|| Issue::incomplete("invalid new Change head"))?;
+                    if edge.is_some_and(|last| last != old) {
+                        return Err(Issue::incomplete(
+                            "Change edges do not form a saved sequence",
+                        ));
+                    }
+                    edge = Some(head);
+                    if matches!(text(fact, "kind"), "move" | "rewrite" | "rebase") {
+                        base = None;
+                    }
+                    if Some(head) != base {
+                        if !seen.insert(head) {
+                            return Err(Issue::incomplete(
+                                "head occurs at conflicting patch-set positions",
+                            ));
+                        }
+                        versions.push(PatchSet {
+                            head,
+                            base,
+                            number: versions.len() + 1,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(last) = edge {
+            if last != change.head {
+                return Err(Issue::incomplete("Change head differs from its final edge"));
+            }
+        } else {
+            let prefix = format!(
+                "{}{}/pred/",
+                if change.closed { CLOSED } else { LIVE },
+                change.id
+            );
+            let mut retained = Vec::new();
+            for (name, head) in ctx.refs_below(&prefix)? {
+                let seq = name[prefix.len()..]
+                    .parse::<usize>()
+                    .map_err(|_| Issue::incomplete("invalid predecessor ref"))?;
+                retained.push((seq, head));
+            }
+            retained.sort_unstable_by_key(|row| row.0);
+            let heads = retained
+                .into_iter()
+                .map(|(_, oid)| oid)
+                .chain([change.head]);
+            for head in heads {
+                if Some(head) != base && seen.insert(head) {
+                    versions.push(PatchSet {
+                        head,
+                        base,
+                        number: versions.len() + 1,
+                    });
+                }
+            }
+        }
+        if versions.len() > 1000 {
+            return Err(Issue::incomplete("too many Change patch sets"));
+        }
+        Ok(Self { change, versions })
+    }
+
+    pub fn current(&self, n: Option<usize>) -> Result<PatchSet> {
+        let version = match n {
+            Some(n) => n.checked_sub(1).and_then(|i| self.versions.get(i)),
+            None => self.versions.last(),
+        };
+        version.copied().ok_or_else(|| {
+            Issue::new(
+                1,
+                "not-a-version",
+                "no saved work at this patch-set position",
+            )
+        })
+    }
+
+    pub fn patch(&self, head: ObjectId) -> Result<PatchSet> {
+        self.versions
+            .iter()
+            .find(|ps| ps.head == head)
+            .copied()
+            .ok_or_else(|| Issue::new(1, "not-a-version", "head is not a recorded patch set"))
+    }
+}
+
+pub(super) fn subjects(ctx: &Ctx, include_closed: bool) -> Result<Vec<Subject>> {
+    let mut ids = ctx.ids(LIVE)?;
+    if include_closed {
+        ids.extend(ctx.ids(CLOSED)?);
+    }
+    if ids.len() > 2000 {
+        return Err(Issue::incomplete("too many Changes to read"));
+    }
+    ids.iter()
+        .map(|id| Subject::load(ctx, ctx.load(id)?))
+        .collect()
+}
+
+pub(super) fn commit(ctx: &Ctx, rev: &str) -> Result<ObjectId> {
+    if rev.is_empty() || rev.len() > 4096 {
+        return Err(Issue::new(1, "not-a-change", "invalid revision"));
+    }
+    ctx.repo
+        .rev_parse_single(rev.as_bytes())
+        .ok()
+        .and_then(|item| item.object().ok())
+        .and_then(|item| item.peel_to_kind(gix::objs::Kind::Commit).ok())
+        .map(|item| item.id)
+        .ok_or_else(|| Issue::new(1, "not-a-change", "revision does not name a commit"))
+}
+
+pub(super) fn resolve(ctx: &Ctx, input: Option<&str>) -> Result<Subject> {
+    let typed = input.unwrap_or("HEAD");
+    let explicit = typed.strip_prefix("change:").or_else(|| {
+        id::normalize(typed)
+            .filter(|id| id::is_canonical(id))
+            .map(|_| typed)
+    });
+    let cid = if let Some(id) = explicit {
+        ctx.resolve(id)?
+    } else {
+        let object = commit(ctx, typed)?;
+        let found = super::super::lookup::locate(ctx, &object.to_string())?;
+        if !found.unreadable.is_empty() {
+            return Err(Issue::incomplete("Change membership could not be verified"));
+        }
+        found.change
+    };
+    Subject::load(ctx, ctx.load(&cid)?)
+}
+
+pub(super) fn require_unique(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<()> {
+    for subject in subjects(ctx, true)? {
+        if subject.change.id != cid && subject.versions.iter().any(|ps| ps.head == head) {
+            return Err(Issue::new(
+                1,
+                "ambiguous",
+                "head is a patch set of multiple Changes",
+            ));
+        }
+    }
+    Ok(())
+}

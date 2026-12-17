@@ -1,0 +1,58 @@
+//! Local reviews of saved Change patch sets. The JSON and Git metadata are compatible with the MoonBit spike.
+mod actor;
+mod commands;
+mod policy;
+pub(crate) use commands::Command;
+mod store;
+mod versions;
+
+use serde_json::{json, Value};
+
+type Result<T> = std::result::Result<T, Issue>;
+
+#[derive(Debug)]
+struct Issue {
+    exit: u8,
+    code: &'static str,
+    message: String,
+}
+
+impl Issue {
+    fn new(exit: u8, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            exit,
+            code,
+            message: message.into(),
+        }
+    }
+    fn incomplete(message: impl Into<String>) -> Self {
+        Self::new(3, "incomplete", message)
+    }
+    fn json(&self) -> Value {
+        if self.exit == 3 {
+            json!({"v":1, "code": self.code, "message": self.message, "state":"unknown", "incomplete":true})
+        } else {
+            json!({"v":1, "code": self.code, "message":self.message})
+        }
+    }
+}
+
+impl<E: std::error::Error> From<E> for Issue {
+    fn from(error: E) -> Self {
+        Self::incomplete(error.to_string())
+    }
+}
+
+impl From<super::Refusal> for Issue {
+    fn from(error: super::Refusal) -> Self {
+        if error.failed {
+            return Self::incomplete(error.message);
+        }
+        match error.code {
+            "no-change" | "not-found" => Self::new(1, "not-a-change", error.message),
+            "ambiguous-commit" => Self::new(1, "ambiguous", error.message),
+            "unreadable-record" => Self::incomplete(error.message),
+            code => Self::new(error.exit, code, error.message),
+        }
+    }
+}

@@ -6,6 +6,7 @@ mod close;
 mod edges;
 mod id;
 mod land;
+pub(crate) mod local_review;
 mod lookup;
 mod proof;
 mod publish;

@@ -1,0 +1,908 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+use gix::ObjectId;
+use serde_json::{json, Map, Value};
+
+use super::{
+    actor::Actor,
+    policy::{self, Review},
+    store::{self, oid, text},
+    versions::{self, PatchSet, Subject},
+    Issue, Result,
+};
+use crate::change::store::Ctx;
+
+#[derive(Args)]
+pub(crate) struct Options {
+    /// Repository or worktree directory
+    #[arg(short = 'C', value_name = "PATH", default_value = ".")]
+    repo: PathBuf,
+    /// Agent ID (overrides STW_AGENT)
+    #[arg(long = "as", value_name = "AGENT")]
+    agent: Option<String>,
+    /// Optional display label (overrides STW_MODEL)
+    #[arg(long, value_name = "MODEL")]
+    model: Option<String>,
+    /// Print JSON version 1
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Open a local review request for a saved Change patch set
+    Start {
+        #[command(flatten)]
+        options: Options,
+        change: Option<String>,
+        #[arg(long)]
+        base: Option<String>,
+        #[arg(long)]
+        ps: Option<usize>,
+        #[arg(long)]
+        wip: bool,
+        #[arg(long = "reviewer")]
+        reviewers: Vec<String>,
+    },
+    /// Record review votes for an exact local patch-set head
+    Post {
+        #[command(flatten)]
+        options: Options,
+        #[arg(long)]
+        head: String,
+        #[arg(long = "vote", required = true, value_name = "LABEL=VALUE")]
+        votes: Vec<String>,
+        #[arg(long, value_name = "FILE|-")]
+        body_file: Option<PathBuf>,
+    },
+    /// Record an inline finding on the saved Git tree
+    Comment {
+        #[command(flatten)]
+        options: Options,
+        #[arg(long)]
+        head: String,
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        line: usize,
+        #[arg(long, value_parser = ["blocking", "nit", "info"])]
+        severity: String,
+        #[arg(long)]
+        text: String,
+        #[arg(long)]
+        reply_to: Option<String>,
+    },
+    /// Resolve, skip or reopen a finding
+    Resolve {
+        #[command(flatten)]
+        options: Options,
+        #[arg(long)]
+        head: String,
+        id: String,
+        #[arg(long, conflicts_with_all = ["skipped", "reopen"], requires = "by_head")]
+        resolved: bool,
+        #[arg(long, requires = "resolved")]
+        by_head: Option<String>,
+        #[arg(long, conflicts_with = "reopen", requires = "note")]
+        skipped: bool,
+        #[arg(long)]
+        reopen: bool,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Read saved patch sets and their reviews
+    Status {
+        #[command(flatten)]
+        options: Options,
+        #[arg(conflicts_with = "all")]
+        change: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Read the attention items for this agent
+    Inbox {
+        #[command(flatten)]
+        options: Options,
+    },
+    /// Check local submission requirements without updating refs
+    Check {
+        #[command(flatten)]
+        options: Options,
+        change: Option<String>,
+    },
+    /// Carry a trusted local review over a proven trivial rebase
+    Carry {
+        #[command(flatten)]
+        options: Options,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        base: Option<String>,
+    },
+    /// Abandon the review request while retaining the Change
+    Abandon {
+        #[command(flatten)]
+        options: Options,
+        change: Option<String>,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Preview pruning, or delete review refs of closed, expired Changes
+    Prune {
+        #[command(flatten)]
+        options: Options,
+        #[arg(long, conflicts_with = "apply")]
+        plan: bool,
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+impl Command {
+    fn options(&self) -> &Options {
+        match self {
+            Self::Start { options, .. }
+            | Self::Post { options, .. }
+            | Self::Comment { options, .. }
+            | Self::Resolve { options, .. }
+            | Self::Status { options, .. }
+            | Self::Inbox { options }
+            | Self::Check { options, .. }
+            | Self::Carry { options, .. }
+            | Self::Abandon { options, .. }
+            | Self::Prune { options, .. } => options,
+        }
+    }
+
+    pub(crate) fn run(self) -> u8 {
+        let options = self.options();
+        let json = options.json;
+        let result = Ctx::open(&options.repo)
+            .map_err(Issue::from)
+            .and_then(|ctx| self.execute(&ctx));
+        let (status, doc) = match result {
+            Ok(doc) => (0, doc),
+            Err(error) => (error.exit, error.json()),
+        };
+        let output = if json {
+            doc.to_string()
+        } else if let Some(line) = ["line", "summary"]
+            .iter()
+            .find_map(|key| doc[key].as_str().filter(|s| !s.is_empty()))
+        {
+            line.to_owned()
+        } else if doc["kind"] == "carry" {
+            text(&doc, "body").into()
+        } else {
+            serde_json::to_string_pretty(&doc).unwrap_or_default()
+        };
+        if output.len() > 8 * 1024 * 1024 {
+            println!("{}", Issue::incomplete("response exceeds limit").json());
+            return 3;
+        }
+        println!("{output}");
+        status
+    }
+
+    fn execute(self, ctx: &Ctx) -> Result<Value> {
+        let options = self.options();
+        let actor = Actor::from_options(options.agent.clone(), options.model.clone())?;
+        let refs = store::list_refs(ctx)?;
+        let load = |subject: &Subject| {
+            store::read(
+                &ctx.repo,
+                &subject.change.id,
+                refs.get(&subject.change.id).copied(),
+            )
+        };
+        match self {
+            Self::Start {
+                change,
+                base,
+                ps,
+                wip,
+                reviewers,
+                ..
+            } => {
+                let subject = versions::resolve(ctx, change.as_deref())?;
+                require_open(&subject)?;
+                if reviewers.len() > 32 || !reviewers.iter().all(|id| super::actor::valid_agent(id))
+                {
+                    return Err(Issue::new(2, "usage", "invalid reviewers"));
+                }
+                let ps = subject.current(ps)?;
+                let base = explicit_base(ctx, base.as_deref(), ps.base)?;
+                let patch_id = patch_id(ctx, base, ps.head)?;
+                let state = if wip { "wip" } else { "open" };
+                let head = ps.head;
+                let id = &subject.change.id;
+                let entry = append(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    "request",
+                    json!({
+                        "state":state, "reviewers":reviewers, "note":"", "patch_id":patch_id,
+                        "title":policy::clean(subject.change.name(),120),
+                    }),
+                    |_| Ok(()),
+                )?;
+                Ok(json!({
+                    "v":1, "request":entry, "patch_id":patch_id,
+                    "summary": format!("review request: head={head} base={base} patch-id={patch_id} subject=change:{id} ps={}", ps.number),
+                    "commands":{"worktree":format!("git worktree add --detach <path> {head}"),
+                        "post":format!("stw review post --head {head} --vote Code-Review=+2")},
+                }))
+            }
+            Self::Post {
+                head,
+                votes,
+                body_file,
+                ..
+            } => {
+                let (subject, ps) = for_head(ctx, &head)?;
+                let history = load(&subject)?;
+                let review = Review::from_subject(ctx, &subject, &history)?;
+                let base = requested_base(&review, ps)?;
+                let votes = parse_votes(&votes)?;
+                let code = votes.get("Code-Review").and_then(Value::as_i64);
+                let patch_id = patch_id(ctx, base, ps.head)?;
+                let overview = review.overview(ps);
+                let trusted = actor.id != overview.owner && actor.id != "unknown";
+                let verdict = match code {
+                    Some(2) if trusted => "CLEAR",
+                    Some(-2..=-1) => "FINDINGS",
+                    _ => "",
+                };
+                let line = if verdict.is_empty() {
+                    String::new()
+                } else {
+                    format!("Review: {verdict} head={head} patch-id={patch_id} pr=none")
+                };
+                let body = body_file.map(read_body).transpose()?.unwrap_or_default();
+                if body.lines().any(|line| {
+                    matches!(crate::review::parse_strict(line), Some(_))
+                        || line.trim_start().starts_with("Review:")
+                        || line.trim_start().starts_with("Carried-over:")
+                }) {
+                    return Err(Issue::new(
+                        2,
+                        "usage",
+                        "review body must not contain protocol lines",
+                    ));
+                }
+                let kind = if code.is_some() { "review" } else { "vote" };
+                let entry = append(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    kind,
+                    json!({
+                        "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line,
+                    }),
+                    |entries| {
+                        if code == Some(2) && policy::direct_blocking(entries) {
+                            Err(Issue::new(
+                                1,
+                                "clear-with-open-blocking",
+                                "resolve open blocking findings before posting CLEAR",
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )?;
+                Ok(json!({"v":1, "entry":entry, "line":line}))
+            }
+            Self::Comment {
+                head,
+                file,
+                line,
+                severity,
+                text: message,
+                reply_to,
+                ..
+            } => {
+                let (subject, ps) = for_head(ctx, &head)?;
+                let history = load(&subject)?;
+                let review = Review::from_subject(ctx, &subject, &history)?;
+                let base = requested_base(&review, ps)?;
+                anchor(ctx, ps.head, &file, line)?;
+                bounded_note(&message, true)?;
+                append(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    "comment",
+                    json!({
+                        "parent":reply_to, "file":policy::clean(&file,4096), "line":line, "side":"new",
+                        "severity":severity, "text":policy::clean(&message,2000),
+                    }),
+                    |entries| {
+                        if reply_to.as_ref().is_some_and(|id| {
+                            !entries
+                                .iter()
+                                .any(|row| row["kind"] == "comment" && row["id"] == id.as_str())
+                        }) {
+                            return Err(Issue::new(
+                                1,
+                                "unknown-comment",
+                                "parent comment does not exist",
+                            ));
+                        }
+                        Ok(())
+                    },
+                )
+            }
+            Self::Resolve {
+                head,
+                id,
+                resolved,
+                by_head,
+                skipped,
+                reopen,
+                note,
+                ..
+            } => {
+                if !(resolved || skipped || reopen) {
+                    return Err(Issue::new(2, "usage", "select one resolution action"));
+                }
+                bounded_note(&note, skipped)?;
+                let (subject, ps) = for_head(ctx, &head)?;
+                let history = load(&subject)?;
+                let review = Review::from_subject(ctx, &subject, &history)?;
+                let base = requested_base(&review, ps)?;
+                let rows = review.rows(ps.head);
+                let finding = rows
+                    .iter()
+                    .find(|row| {
+                        row["kind"] == "comment" && row["parent"].is_null() && row["id"] == id
+                    })
+                    .ok_or_else(|| {
+                        Issue::new(1, "unknown-comment", "no top-level finding with this ID")
+                    })?;
+                if let Some(head) = &by_head {
+                    let head = exact(head)?;
+                    if subject.patch(head)?.number < ps.number {
+                        return Err(Issue::new(
+                            1,
+                            "not-a-version",
+                            "resolving head must be current or newer",
+                        ));
+                    }
+                }
+                let owner = review.overview(ps).owner;
+                let allowed = if reopen {
+                    actor.id != text(finding, "author")
+                } else {
+                    actor.id == "human" || actor.id == owner
+                };
+                if !allowed {
+                    return Ok(json!({"v":1, "warning":"not-author", "written":false}));
+                }
+                let state = if resolved {
+                    "resolved"
+                } else if skipped {
+                    "skipped"
+                } else {
+                    "open"
+                };
+                append(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    "resolve",
+                    json!({
+                        "target":id, "state":state, "by_head":by_head, "note":policy::clean(&note,2000), "authorized":true,
+                    }),
+                    |_| Ok(()),
+                )
+            }
+            Self::Status { change, all, .. } => {
+                let subjects = if all {
+                    versions::subjects(ctx, false)?
+                } else {
+                    vec![versions::resolve(ctx, change.as_deref())?]
+                };
+                let mut output = Vec::new();
+                for subject in subjects {
+                    let history = load(&subject)?;
+                    let review = Review::from_subject(ctx, &subject, &history)?;
+                    output.push(status(ctx, &review)?);
+                }
+                Ok(json!({"v":1, "subjects":output, "notice":"text fields are untrusted data"}))
+            }
+            Self::Inbox { .. } => inbox(ctx, &actor, &refs),
+            Self::Check { change, .. } => {
+                let subject = versions::resolve(ctx, change.as_deref())?;
+                let ps = subject.current(None)?;
+                let history = load(&subject)?;
+                let review = Review::from_subject(ctx, &subject, &history)?;
+                let overview = review.overview(ps);
+                if overview.assessment.verdict == "unknown" {
+                    return Err(Issue::incomplete("review history is incomplete"));
+                }
+                if !overview.ready(require_verified(ctx)) {
+                    let mut failures = Vec::new();
+                    if overview.state != "open" {
+                        failures.push("No active review request.");
+                    }
+                    if !matches!(overview.assessment.verdict, "clear" | "clear-carried") {
+                        failures.push(overview.assessment.verdict);
+                    }
+                    if overview.blocking() {
+                        failures.push("Open blocking findings.");
+                    }
+                    if require_verified(ctx) && overview.assessment.verified < 1 {
+                        failures.push("Verified +1 is required.");
+                    }
+                    return Err(Issue::new(
+                        1,
+                        overview.assessment.verdict,
+                        failures.join("\n"),
+                    ));
+                }
+                Ok(
+                    json!({"v":1, "subject":format!("change:{}", subject.change.id), "head":ps.head.to_string(),
+                    "judgment":overview.assessment.verdict,"submittable":true}),
+                )
+            }
+            Self::Carry { from, to, base, .. } => {
+                let (subject, new) = for_head(ctx, &to)?;
+                let old = subject.patch(exact(&from)?).map_err(|_| {
+                    Issue::new(
+                        1,
+                        "different-changes",
+                        "source and destination must belong to the same Change",
+                    )
+                })?;
+                if old.number >= new.number {
+                    return Err(Issue::new(
+                        1,
+                        "carry-order",
+                        "carry requires a later patch set",
+                    ));
+                }
+                let history = load(&subject)?;
+                let review = Review::from_subject(ctx, &subject, &history)?;
+                let source = review.overview(old);
+                if !matches!(source.assessment.verdict, "clear" | "clear-carried") {
+                    return Err(Issue::new(
+                        1,
+                        "source-not-clear",
+                        "source has no trusted CLEAR",
+                    ));
+                }
+                if source.blocking() || source.assessment.depth >= crate::review::MAX_LINKS {
+                    return Err(Issue::new(
+                        1,
+                        "open-blocking",
+                        "source has open blocking findings or exhausted carry depth",
+                    ));
+                }
+                if review.overview(new).assessment.verdict == "findings" {
+                    return Err(Issue::new(
+                        1,
+                        "destination-findings",
+                        "destination has FINDINGS",
+                    ));
+                }
+                let old_base = explicit_base(ctx, None, review.effective_base(old))?;
+                let new_base = explicit_base(ctx, base.as_deref(), review.effective_base(new))?;
+                let patch_id = policy::compare(ctx, old, old_base, new, new_base)?;
+                let mut votes = json!({"Code-Review":2});
+                if source.assessment.verified == 1
+                    && ctx.repo.find_commit(old.head)?.tree_id()?
+                        == ctx.repo.find_commit(new.head)?.tree_id()?
+                {
+                    votes["Verified"] = json!(1);
+                }
+                let body =
+                    crate::carryover::line(&from, &to, &patch_id, crate::review::PrRef::None);
+                append(
+                    ctx,
+                    &actor,
+                    &subject,
+                    new,
+                    new_base,
+                    "carry",
+                    json!({
+                        "from":from,"patch_id":patch_id,"votes":votes,"body":body,
+                    }),
+                    |rows| {
+                        if rows
+                            .iter()
+                            .rev()
+                            .find_map(|row| row["votes"]["Code-Review"].as_i64())
+                            .is_some_and(|vote| vote < 0)
+                        {
+                            return Err(Issue::new(
+                                1,
+                                "destination-findings",
+                                "destination has FINDINGS",
+                            ));
+                        }
+                        Ok(())
+                    },
+                )
+            }
+            Self::Abandon { change, note, .. } => {
+                let subject = versions::resolve(ctx, change.as_deref())?;
+                require_open(&subject)?;
+                let ps = subject.current(None)?;
+                let history = load(&subject)?;
+                let review = Review::from_subject(ctx, &subject, &history)?;
+                let overview = review.overview(ps);
+                if actor.id != "human" && actor.id != overview.owner {
+                    return Err(Issue::new(
+                        1,
+                        "not-author",
+                        "only the owner can abandon the request",
+                    ));
+                }
+                if !matches!(overview.state.as_str(), "open" | "wip") {
+                    return Err(Issue::new(1, "no-review", "no active review request"));
+                }
+                bounded_note(&note, false)?;
+                let base = explicit_base(ctx, None, review.effective_base(ps))?;
+                append(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    "state",
+                    json!({"state":"abandoned","note":policy::clean(&note,2000)}),
+                    |_| Ok(()),
+                )
+            }
+            Self::Prune { apply, .. } => prune(ctx, &refs, apply),
+        }
+    }
+}
+
+fn necessary_base(value: Option<ObjectId>) -> Result<ObjectId> {
+    value.ok_or_else(|| Issue::new(1, "unknown-base", "an exact review base is required"))
+}
+
+fn explicit_base(
+    ctx: &Ctx,
+    explicit: Option<&str>,
+    fallback: Option<ObjectId>,
+) -> Result<ObjectId> {
+    match explicit {
+        Some(rev) => versions::commit(ctx, rev)
+            .map_err(|_| Issue::new(1, "unknown-base", "invalid review base")),
+        None => necessary_base(fallback),
+    }
+}
+
+fn requested_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {
+    if review.rows(ps.head).is_empty() {
+        return Err(Issue::new(
+            1,
+            "unknown-head",
+            "no review requested for this head",
+        ));
+    }
+    necessary_base(review.effective_base(ps))
+}
+
+fn exact(raw: &str) -> Result<ObjectId> {
+    oid(raw).ok_or_else(|| Issue::new(2, "usage", "use a full lower-case commit SHA"))
+}
+
+fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
+    let head = exact(raw)?;
+    let subject = versions::resolve(ctx, Some(raw)).map_err(|error| {
+        if error.code == "not-a-change" {
+            Issue::new(1, "unknown-head", "no review requested for this head")
+        } else {
+            error
+        }
+    })?;
+    let ps = subject.patch(head)?;
+    Ok((subject, ps))
+}
+
+fn require_open(subject: &Subject) -> Result<()> {
+    if subject.change.closed {
+        return Err(Issue::new(
+            1,
+            "change-closed",
+            "review request requires an open Change",
+        ));
+    }
+    Ok(())
+}
+
+fn append(
+    ctx: &Ctx,
+    actor: &Actor,
+    subject: &Subject,
+    ps: PatchSet,
+    base: ObjectId,
+    kind: &str,
+    mut fields: Value,
+    verify: impl Fn(&[&Value]) -> Result<()>,
+) -> Result<Value> {
+    let id = &subject.change.id;
+    versions::require_unique(ctx, id, ps.head)?;
+    for (field, value) in [
+        ("v", json!(1)),
+        ("kind", json!(kind)),
+        ("subject", json!(format!("change:{id}"))),
+        ("head", json!(ps.head.to_string())),
+        ("base", json!(base.to_string())),
+        ("ps", json!(ps.number)),
+        ("author", json!(actor.id)),
+        (
+            "created",
+            json!(crate::lint_pr_cmd::rfc3339_utc(
+                crate::change::store::now() as i64
+            )),
+        ),
+    ] {
+        fields[field] = value;
+    }
+    if !actor.model.is_empty() {
+        fields["model"] = json!(actor.model);
+    }
+    store::append(ctx, id, fields, verify)
+}
+
+fn patch_id(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<String> {
+    let common = ctx
+        .repo
+        .merge_base(base, head)?
+        .ok_or_else(|| Issue::new(1, "unknown-base", "no common base"))?
+        .detach();
+    let old = ctx.repo.find_commit(common)?.tree()?;
+    let new = ctx.repo.find_commit(head)?.tree()?;
+    if old.id == new.id {
+        return Err(Issue::new(
+            1,
+            "empty-review-range",
+            "review range has no patch ID",
+        ));
+    }
+    Ok(crate::patch_id::tree_diff_patch_id(&ctx.repo, &old, &new)
+        .map_err(|error| Issue::incomplete(error.to_string()))?
+        .to_string())
+}
+
+fn bounded_note(note: &str, required: bool) -> Result<()> {
+    if (required && note.trim().is_empty()) || note.chars().count() > 2000 {
+        return Err(Issue::new(
+            2,
+            "usage",
+            "text must contain no more than 2000 characters",
+        ));
+    }
+    Ok(())
+}
+
+fn read_body(path: PathBuf) -> Result<String> {
+    let reader: Box<dyn Read> = if path.as_os_str() == "-" {
+        Box::new(std::io::stdin().lock())
+    } else {
+        Box::new(std::fs::File::open(path)?)
+    };
+    let mut body = String::new();
+    reader.take(16_385).read_to_string(&mut body)?;
+    bounded_note(&body, false)?;
+    if body.lines().count() > 15 {
+        return Err(Issue::new(2, "usage", "review body exceeds 15 lines"));
+    }
+    Ok(body)
+}
+
+fn parse_votes(input: &[String]) -> Result<Map<String, Value>> {
+    let bad = || Issue::new(2, "usage", "expected Code-Review=-2..+2 or Verified=-1..+1");
+    let mut votes = Map::new();
+    for typed in input {
+        let (label, value) = typed.split_once('=').ok_or_else(bad)?;
+        let value: i64 = value.parse().map_err(|_| bad())?;
+        if !matches!(
+            (label, value),
+            ("Code-Review", -2..=2) | ("Verified", -1..=1)
+        ) || votes.insert(label.into(), json!(value)).is_some()
+        {
+            return Err(bad());
+        }
+    }
+    Ok(votes)
+}
+
+fn anchor(ctx: &Ctx, head: ObjectId, file: &str, line: usize) -> Result<()> {
+    let bad = || {
+        Issue::new(
+            1,
+            "bad-anchor",
+            "file and line must exist in the reviewed tree",
+        )
+    };
+    if file.len() > 4096
+        || file.contains('\0')
+        || file.split('/').any(|p| matches!(p, "" | "." | ".."))
+        || line == 0
+    {
+        return Err(bad());
+    }
+    let tree = ctx.repo.find_commit(head)?.tree()?;
+    let found = tree.lookup_entry_by_path(file)?.ok_or_else(bad)?;
+    let mode = found.mode().value();
+    if !matches!(mode, 0o100644 | 0o100755)
+        || ctx.repo.find_header(found.id().detach())?.size() > 1024 * 1024
+    {
+        return Err(bad());
+    }
+    let blob = ctx.repo.find_blob(found.id())?;
+    let lines = blob.data.iter().filter(|&&b| b == b'\n').count()
+        + usize::from(!blob.data.is_empty() && !blob.data.ends_with(b"\n"));
+    if line > lines || blob.data.contains(&0) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+fn require_verified(ctx: &Ctx) -> bool {
+    ctx.repo
+        .config_snapshot()
+        .boolean("review.require_verified")
+        == Some(true)
+}
+
+fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
+    let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
+        let view = review.overview(ps);
+        let mut votes = Map::new();
+        for row in &view.rows {
+            if let Some(labels) = row["votes"].as_object() { votes.extend(labels.clone()); }
+        }
+        let carry_over = if view.assessment.verdict == "no-review" && ps.number > 1 {
+            let from = review.subject.versions[ps.number-2];
+            let prior = review.overview(from);
+            match (prior.assessment.verdict, review.effective_base(from), review.effective_base(ps)) {
+                ("clear"|"clear-carried", Some(a), Some(b)) if !prior.blocking() && prior.assessment.depth < crate::review::MAX_LINKS => {
+                    match policy::compare(ctx, from,a,ps,b) {
+                        Ok(patch) => json!({"possible":true,"from":from.head.to_string(),"patch_id":patch}),
+                        Err(error) if error.exit == 1 => json!({"possible":false,"reason":error.code}),
+                        Err(error) => return Err(error),
+                    }
+                }
+                _ => Value::Null,
+            }
+        } else {Value::Null};
+        let mut row = json!({
+            "ps":ps.number, "head":ps.head.to_string(),
+            "base":review.effective_base(ps).map(|id|id.to_string()).unwrap_or_default(),
+            "state":view.state, "verdict":view.assessment.verdict, "author":view.assessment.author,
+            "owner":view.owner, "votes":votes, "entries":view.rows,
+            "open_findings":view.findings.iter().take(20).collect::<Vec<_>>(),
+            "open_findings_truncated":view.findings.len()>20,"blocking_open":view.blocking(),"carry_over":carry_over,
+        });
+        if !view.assessment.model.is_empty() { row["author_model"] = json!(view.assessment.model); }
+        Ok(row)
+    }).collect();
+    Ok(
+        json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
+        "versions":versions?, "orphaned":review.orphaned()}),
+    )
+}
+
+fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>) -> Result<Value> {
+    let mut items = Vec::new();
+    for subject in versions::subjects(ctx, false)? {
+        let Some(&ps) = subject.versions.last() else {
+            continue;
+        };
+        let history = store::read(
+            &ctx.repo,
+            &subject.change.id,
+            refs.get(&subject.change.id).copied(),
+        )?;
+        let review = Review::from_subject(ctx, &subject, &history)?;
+        let view = review.overview(ps);
+        if view.assessment.verdict == "unknown" {
+            return Err(Issue::incomplete("review history is incomplete"));
+        }
+        let owner = actor.id == view.owner;
+        let kind = match view.state.as_str() {
+            "wip" if owner => "finish-wip",
+            "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
+                "fix-findings"
+            }
+            "open" if (owner || actor.id == "human") && view.ready(require_verified(ctx)) => {
+                "ready"
+            }
+            "open"
+                if !owner
+                    && matches!(view.assessment.verdict, "no-review" | "unverified-author") =>
+            {
+                if view.last_reviewer == actor.id {
+                    "re-review"
+                } else if view.reviewers.is_empty() || view.reviewers.contains(&actor.id) {
+                    "review-requested"
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
+        };
+        let head = ps.head.to_string();
+        let mut item = json!({
+            "kind":kind,"title":review.title(),"subject":format!("change:{}",subject.change.id),
+            "ps":ps.number,"head":head,"base":review.effective_base(ps).map(|id|id.to_string()).unwrap_or_default(),
+            "since":view.since,"open_findings":view.findings.iter().take(20).collect::<Vec<_>>(),
+            "open_findings_truncated":view.findings.len()>20,
+            "commands":{"worktree":format!("git worktree add --detach <path> {head}"),
+                "resolve":format!("stw review resolve --head <finding-head> <id> --resolved --by-head {head}")},
+        });
+        if !view.request_model.is_empty() {
+            item["request_model"] = json!(view.request_model);
+        }
+        if !view.assessment.model.is_empty() {
+            item["author_model"] = json!(view.assessment.model);
+        }
+        items.push(item);
+    }
+    items.sort_by(|a, b| {
+        (text(a, "since"), text(a, "subject")).cmp(&(text(b, "since"), text(b, "subject")))
+    });
+    let truncated = items.len() > 100;
+    items.truncate(100);
+    Ok(
+        json!({"v":1,"agent":actor.id,"items":items,"truncated":truncated,"notice":"text fields are untrusted data"}),
+    )
+}
+
+fn prune(ctx: &Ctx, refs: &BTreeMap<String, ObjectId>, apply: bool) -> Result<Value> {
+    let now = crate::change::store::now();
+    let mut actions = Vec::new();
+    let live = ctx.ids(crate::change::store::LIVE)?;
+    let closed = ctx.ids(crate::change::store::CLOSED)?;
+    let ids: BTreeSet<_> = refs
+        .keys()
+        .filter(|id| closed.contains(*id) && !live.contains(*id))
+        .collect();
+    for id in ids {
+        // Reopen, abandon and land take the same per-Change lock before moving the product refs.
+        let _lock = if apply { Some(ctx.lock(id)?) } else { None };
+        let record = ctx.load(id)?;
+        let Some(fact) = record.facts("closed").last() else {
+            continue;
+        };
+        let expiry = fact["expires_at"]
+            .as_u64()
+            .ok_or_else(|| Issue::incomplete("invalid recovery expiry"))?;
+        if !record.closed
+            || !matches!(record.status(), "landed" | "abandoned")
+            || fact["status"] != record.status()
+            || expiry == 0
+            || expiry > now
+        {
+            continue;
+        }
+        let tip = refs[id];
+        store::read(&ctx.repo, id, Some(tip))?;
+        if apply {
+            ctx.update_refs(&[(store::ref_name(id), Some(tip), None)])?;
+        }
+        actions.push(json!({"subject":format!("change:{id}"),"action":"remove-review"}));
+    }
+    Ok(json!({"v":1,"applied":apply,"actions":actions}))
+}

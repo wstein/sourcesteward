@@ -1,0 +1,329 @@
+//! Local review workflow and metadata proofs in disposable repositories.
+use std::{fs, path::Path, process::Command, thread};
+
+use serde_json::Value;
+
+use super::change::{commit, fixture, git, json as change, start};
+
+fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_MODEL")
+        .arg("review")
+        .args(args)
+        .args(["--as", agent, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
+}
+
+fn saved(repo: &Path) -> (String, std::path::PathBuf, String) {
+    let (id, workspace) = start(repo);
+    let head = commit(&workspace, "notes.txt", "first\nsecond\n", "Work one");
+    change(&workspace, &["save", &id], 0);
+    (id, workspace, head)
+}
+
+#[test]
+fn local_review_roundtrip_with_exact_model_and_finding() {
+    let fx = fixture();
+    let (id, workspace, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let meta = format!("refs/stw/review/{id}/meta");
+    let config = fs::read(fx.path.join(".git/config")).unwrap();
+    let start = review(
+        &fx.path,
+        "terra-1",
+        &[
+            "start",
+            &id,
+            "--model",
+            "Terra/1",
+            "--reviewer",
+            "sol-1",
+            "--reviewer",
+            "sol-2",
+        ],
+        0,
+    );
+    assert_eq!(start["request"]["model"], "Terra/1");
+    assert_eq!(git(&fx.path, &["rev-parse", &format!("{meta}^2")]), head);
+    assert_eq!(git(&fx.path, &["rev-parse", &format!("{meta}^3")]), base);
+    let self_vote = review(
+        &fx.path,
+        "terra-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--model",
+            "Sol",
+            "--vote",
+            "Code-Review=+2",
+        ],
+        0,
+    );
+    assert_eq!(self_vote["line"], "");
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 1)["code"],
+        "unverified-author"
+    );
+    let comment = [
+        "comment",
+        "--head",
+        &head,
+        "--file",
+        "notes.txt",
+        "--line",
+        "2",
+        "--severity",
+        "blocking",
+        "--text",
+        "Please revise",
+    ];
+    let result = review(&fx.path, "sol-1", &comment, 0);
+    assert_eq!(result["id"], "c1");
+    assert_eq!(
+        git(&fx.path, &["ls-tree", "--name-only", &meta]),
+        "comments.json"
+    );
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-2",
+            &["post", "--head", &head, "--vote", "Code-Review=+2"],
+            1
+        )["code"],
+        "clear-with-open-blocking"
+    );
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-2",
+            &[
+                "resolve",
+                "--head",
+                &head,
+                "c1",
+                "--resolved",
+                "--by-head",
+                &head
+            ],
+            0
+        )["warning"],
+        "not-author"
+    );
+    let fixed = commit(&workspace, "notes.txt", "first\nupdated\n", "Fix finding");
+    change(&workspace, &["save", &id], 0);
+    review(
+        &fx.path,
+        "terra-1",
+        &[
+            "resolve",
+            "--head",
+            &head,
+            "c1",
+            "--resolved",
+            "--by-head",
+            &fixed,
+        ],
+        0,
+    );
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let clear = review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &fixed,
+            "--vote",
+            "Code-Review=+2",
+            "--model",
+            "Sol/1",
+        ],
+        0,
+    );
+    assert!(matches!(
+        stw::review::parse_strict(clear["line"].as_str().unwrap()),
+        Some(stw::review::Line::Review { .. })
+    ));
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &fixed, "--vote", "Verified=+1"],
+        0,
+    );
+    let json = review(&fx.path, "terra-1", &["status", &id], 0);
+    let versions = json["subjects"][0]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[1]["author"], "sol-1");
+    assert_eq!(versions[1]["author_model"], "Sol/1");
+    assert_eq!(versions[1]["votes"]["Verified"], 1);
+    assert_eq!(versions[1]["blocking_open"], false);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 0)["head"],
+        fixed
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["inbox"], 0)["items"][0]["kind"],
+        "ready"
+    );
+    assert_eq!(
+        git(
+            &fx.path,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/review"]
+        ),
+        meta
+    );
+    assert_eq!(
+        git(
+            &fx.path,
+            &[
+                "show",
+                "-s",
+                "--format=%(trailers:key=Verified,valueonly)",
+                &meta
+            ]
+        ),
+        "+1"
+    );
+    assert_eq!(fs::read(fx.path.join(".git/config")).unwrap(), config);
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+}
+
+#[test]
+fn review_concurrent_history_and_malformed_tip() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let mut seq = thread::scope(|scope| {
+        let tasks: Vec<_> = (0..8)
+            .map(|i| {
+                let path = &fx.path;
+                let head = &head;
+                scope.spawn(move || {
+                    review(
+                        path,
+                        &format!("sol-{i}"),
+                        &["post", "--head", head, "--vote", "Verified=+1"],
+                        0,
+                    )["entry"]["seq"]
+                        .as_u64()
+                        .unwrap()
+                })
+            })
+            .collect();
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    seq.sort_unstable();
+    assert_eq!(seq, (2..=9).collect::<Vec<_>>());
+    let reference = format!("refs/stw/review/{id}/meta");
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-list", "--first-parent", "--count", &reference]
+        ),
+        "10"
+    );
+    git(&fx.path, &["update-ref", &reference, &head]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &id], 3)["state"],
+        "unknown"
+    );
+}
+
+#[test]
+fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, workspace, old) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+2",
+            "--model",
+            "Source model",
+        ],
+        0,
+    );
+    let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
+    git(&workspace, &["rebase", "--onto", &newer, &base]);
+    change(&workspace, &["save", &id], 0);
+    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    let carry = review(
+        &fx.path,
+        "sol-2",
+        &[
+            "carry",
+            "--from",
+            &old,
+            "--to",
+            &updated,
+            "--model",
+            "Carry model",
+        ],
+        0,
+    );
+    assert_eq!(carry["model"], "Carry model");
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(status["subjects"][0]["versions"][1]["base"], newer);
+    assert_eq!(
+        status["subjects"][0]["versions"][1]["author_model"],
+        "Source model"
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 0)["judgment"],
+        "clear-carried"
+    );
+}
+
+#[test]
+fn review_prune_requires_exact_closed_expiration() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reference = format!("refs/stw/review/{id}/meta");
+    let original = git(&fx.path, &["rev-parse", &reference]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["prune", "--apply"], 0)["actions"],
+        serde_json::json!([])
+    );
+    change(&fx.path, &["abandon", &id, "--expires-days", "0"], 0);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["prune"], 0)["actions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), original);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["prune", "--apply"], 0)["actions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        git(
+            &fx.path,
+            &["for-each-ref", "--format=%(refname)", &reference]
+        ),
+        ""
+    );
+    assert_eq!(
+        change(&fx.path, &["show", &id], 0)["change"]["status"],
+        "abandoned"
+    );
+}

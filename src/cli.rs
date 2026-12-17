@@ -62,7 +62,7 @@ enum Command {
     Add(AddArgs),
     /// Check the read-only preconditions for marking a pull request ready
     ReadyCheck(ReadyCheckArgs),
-    /// Review helpers (read-only)
+    /// Review saved Changes locally or compare pull-request heads
     #[command(subcommand_required = true, arg_required_else_help = true, after_help = EXIT_CODES)]
     Review {
         #[command(subcommand)]
@@ -340,6 +340,8 @@ enum ReviewCommand {
     /// May the review of a pull request head be carried over to a rewritten head? Prints the `Carried-over:` line for a yes; posts nothing
     #[command(after_help = CARRY_OVER_HELP)]
     CarryOver(CarryOverArgs),
+    #[command(flatten)]
+    Local(crate::change::local_review::Command),
 }
 
 #[derive(Subcommand)]
@@ -2363,6 +2365,9 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Review {
             command: ReviewCommand::CarryOver(_),
         } => "review carry-over",
+        Command::Review {
+            command: ReviewCommand::Local(_),
+        } => "review",
         Command::Prove(_) => "prove",
         Command::Absorb(_) => "absorb",
         Command::ReadyCheck(_) => "ready-check",
@@ -2630,6 +2635,9 @@ fn run(command: Command) -> Result<u8> {
         Command::Review {
             command: ReviewCommand::CarryOver(a),
         } => run_carry_over(a),
+        Command::Review {
+            command: ReviewCommand::Local(command),
+        } => Ok(command.run()),
         Command::Prove(a) => run_prove(a),
         Command::Absorb(a) => run_absorb(a),
         Command::Restack {

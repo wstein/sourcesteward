@@ -47,6 +47,7 @@ mod journal_writers;
 mod lint_files;
 mod lint_pr;
 mod lint_pr_cmd;
+mod local_review;
 mod nested;
 mod network;
 mod no_binaries;

@@ -1,0 +1,476 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use gix::{objs::Kind, ObjectId};
+use serde_json::{json, Map, Value};
+
+use super::{actor, Issue, Result};
+
+pub(super) const PREFIX: &str = "refs/stw/review/";
+const ROOT: &str = "Initialize review history\n\nStw-Review-Format: 1\n";
+const LIMIT: usize = 1000;
+const MAX_RECORD: u64 = 16 * 1024;
+const FIELDS: &[(&str, &str)] = &[
+    ("Stw-Review-Format", "v"),
+    ("Stw-Action", "kind"),
+    ("Stw-Sequence", "seq"),
+    ("Stw-Agent", "author"),
+    ("Stw-Model", "model"),
+    ("Stw-Created", "created"),
+    ("Stw-Subject", "subject"),
+    ("Stw-Patch-Set", "ps"),
+    ("Stw-Head", "head"),
+    ("Stw-Base", "base"),
+    ("Stw-State", "state"),
+    ("Stw-Title", "title"),
+    ("Stw-Reviewers", "reviewers"),
+    ("Stw-Note", "note"),
+    ("Stw-Patch-Id", "patch_id"),
+    ("Stw-From", "from"),
+    ("Stw-Body", "body"),
+    ("Stw-Protocol-Line", "line"),
+];
+const INLINE: &[&str] = &[
+    "id",
+    "parent",
+    "file",
+    "line",
+    "side",
+    "text",
+    "severity",
+    "target",
+    "authorized",
+    "by_head",
+    "note",
+];
+const VOTES: &[&str] = &["Code-Review", "Verified"];
+
+fn bare(key: &str) -> bool {
+    matches!(
+        key,
+        "kind" | "author" | "created" | "subject" | "head" | "base" | "state" | "patch_id" | "from"
+    )
+}
+
+pub(super) fn text<'a>(entry: &'a Value, key: &str) -> &'a str {
+    entry[key].as_str().unwrap_or("")
+}
+
+fn inline(kind: &str) -> bool {
+    matches!(kind, "comment" | "resolve")
+}
+
+fn message(doc: &Value) -> String {
+    use std::fmt::Write as _;
+    let kind = text(doc, "kind");
+    let mut out = format!("Review action: {kind}\n\n");
+    for &(trailer, key) in FIELDS {
+        if doc[key].is_null() || (inline(kind) && INLINE.contains(&key)) {
+            continue;
+        }
+        let field = if bare(key) {
+            text(doc, key).to_owned()
+        } else {
+            doc[key].to_string()
+        };
+        let _ = writeln!(out, "{trailer}: {field}");
+    }
+    for &label in VOTES {
+        if let Some(value) = doc["votes"][label].as_i64() {
+            if value > 0 {
+                let _ = writeln!(out, "{label}: +{value}");
+            } else {
+                let _ = writeln!(out, "{label}: {value}");
+            }
+        }
+    }
+    out
+}
+
+fn decode(message: &str) -> Result<Map<String, Value>> {
+    let bad = || Issue::incomplete("invalid review commit trailers");
+    let (title, body) = message.split_once("\n\n").ok_or_else(bad)?;
+    if !title.starts_with("Review action: ") || !body.ends_with('\n') {
+        return Err(bad());
+    }
+    let mut out = Map::new();
+    let mut votes = Map::new();
+    for row in body.lines() {
+        let (key, value) = row.split_once(": ").ok_or_else(bad)?;
+        if VOTES.contains(&key) {
+            let number: i64 = value.parse().map_err(|_| bad())?;
+            if votes.insert(key.into(), json!(number)).is_some() {
+                return Err(bad());
+            }
+        } else {
+            let &(_, field) = FIELDS
+                .iter()
+                .find(|&(label, _)| *label == key)
+                .ok_or_else(bad)?;
+            let value = if bare(field) {
+                json!(value)
+            } else {
+                serde_json::from_str(value).map_err(|_| bad())?
+            };
+            if out.insert(field.into(), value).is_some() {
+                return Err(bad());
+            }
+        }
+    }
+    if !votes.is_empty() {
+        out.insert("votes".into(), Value::Object(votes));
+    }
+    Ok(out)
+}
+
+pub(super) fn oid(text: &str) -> Option<ObjectId> {
+    (text.len() == 40
+        && text
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+    .then(|| ObjectId::from_hex(text.as_bytes()).ok())
+    .flatten()
+}
+
+fn finding(id: &str) -> bool {
+    id.strip_prefix('c')
+        .and_then(|n| n.parse::<u16>().ok())
+        .is_some_and(|n| n > 0 && n <= 300 && id == format!("c{n}"))
+}
+
+fn vote_fields(entry: &Value, kind: &str) -> bool {
+    let Some(votes) = entry["votes"].as_object() else {
+        return false;
+    };
+    !votes.is_empty()
+        && votes
+            .iter()
+            .all(|(label, value)| match (label.as_str(), value.as_i64()) {
+                ("Code-Review", Some(-2..=2)) => kind != "vote",
+                ("Verified", Some(-1..=1)) => true,
+                _ => false,
+            })
+        && oid(text(entry, "patch_id")).is_some()
+        && (kind != "carry"
+            || (entry["votes"]["Code-Review"] == 2 && oid(text(entry, "from")).is_some()))
+}
+
+fn valid(entry: &Value, subject: &str) -> bool {
+    if entry["v"] != 1
+        || text(entry, "subject") != subject
+        || !actor::valid_agent(text(entry, "author"))
+        || crate::github::parse_utc(text(entry, "created")).is_none()
+        || !entry["seq"]
+            .as_u64()
+            .is_some_and(|n| (1..=LIMIT as u64).contains(&n))
+        || !entry["ps"].as_u64().is_some_and(|n| n > 0)
+    {
+        return false;
+    }
+    match text(entry, "kind") {
+        "request" => {
+            matches!(text(entry, "state"), "open" | "wip")
+                && entry["reviewers"].as_array().is_some_and(|reviewers| {
+                    reviewers.len() <= 32
+                        && reviewers
+                            .iter()
+                            .all(|v| v.as_str().is_some_and(actor::valid_agent))
+                })
+        }
+        "state" => matches!(text(entry, "state"), "open" | "abandoned"),
+        "review" | "vote" | "carry" => vote_fields(entry, text(entry, "kind")),
+        "comment" => {
+            finding(text(entry, "id"))
+                && entry["line"].as_u64().is_some_and(|n| n > 0)
+                && !text(entry, "file").is_empty()
+                && !text(entry, "text").is_empty()
+                && text(entry, "text").chars().count() <= 2000
+                && text(entry, "side") == "new"
+                && matches!(text(entry, "severity"), "blocking" | "nit" | "info")
+                && (entry["parent"].is_null() || finding(text(entry, "parent")))
+        }
+        "resolve" => {
+            finding(text(entry, "target"))
+                && entry["authorized"] == true
+                && matches!(text(entry, "state"), "open" | "skipped" | "resolved")
+                && (text(entry, "state") != "resolved" || oid(text(entry, "by_head")).is_some())
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn ref_name(change: &str) -> String {
+    format!("{PREFIX}{change}/meta")
+}
+
+pub(super) fn list_refs(ctx: &crate::change::store::Ctx) -> Result<BTreeMap<String, ObjectId>> {
+    let mut output = BTreeMap::new();
+    for found in ctx.repo.references()?.prefixed(PREFIX)? {
+        let found = found.map_err(|_| Issue::incomplete("cannot read review refs"))?;
+        let name = found.name().as_bstr().to_string();
+        let id = name
+            .strip_prefix(PREFIX)
+            .and_then(|suffix| suffix.strip_suffix("/meta"))
+            .filter(|id| crate::change::id::is_canonical(id))
+            .ok_or_else(|| {
+                Issue::new(
+                    3,
+                    "legacy-review-store",
+                    "the review namespace contains an unsupported or legacy ref",
+                )
+            })?;
+        let tip = ctx
+            .reference(&name)?
+            .ok_or_else(|| Issue::incomplete("review ref moved"))?;
+        let header = ctx.repo.find_header(tip)?;
+        if header.kind() != Kind::Commit || output.len() >= 2000 {
+            return Err(Issue::incomplete("invalid or oversized review namespace"));
+        }
+        output.insert(id.to_owned(), tip);
+    }
+    Ok(output)
+}
+
+fn bounded(repo: &gix::Repository, id: ObjectId, kind: Kind, maximum: u64) -> Result<()> {
+    let header = repo.find_header(id)?;
+    if header.kind() != kind || header.size() > maximum {
+        return Err(Issue::incomplete("unexpected review object type or size"));
+    }
+    Ok(())
+}
+
+pub(super) fn read(
+    repo: &gix::Repository,
+    change: &str,
+    tip: Option<ObjectId>,
+) -> Result<Vec<Value>> {
+    let Some(mut current) = tip else {
+        return Ok(Vec::new());
+    };
+    let subject = format!("change:{change}");
+    let mut entries = Vec::new();
+    let mut provenance = BTreeSet::new();
+    loop {
+        bounded(repo, current, Kind::Commit, MAX_RECORD)?;
+        let commit = repo.find_commit(current)?;
+        let info = commit.decode()?;
+        let msg = std::str::from_utf8(info.message.as_ref())?;
+        let parents: Vec<_> = commit.parent_ids().map(|id| id.detach()).collect();
+        if parents.is_empty() {
+            if entries.is_empty()
+                || msg != ROOT
+                || info.tree() != ObjectId::empty_tree(repo.object_hash())
+            {
+                return Err(Issue::incomplete("invalid review root"));
+            }
+            break;
+        }
+        if entries.len() == LIMIT {
+            return Err(Issue::incomplete("review history exceeds 1000 actions"));
+        }
+        let mut fields = decode(msg)?;
+        let kind = fields.get("kind").and_then(Value::as_str).unwrap_or("");
+        let tree = info.tree();
+        if inline(kind) {
+            bounded(repo, tree, Kind::Tree, 256)?;
+            let tree = repo.find_tree(tree)?;
+            let items = tree.decode()?.entries;
+            if items.len() != 1
+                || items[0].filename != "comments.json"
+                || items[0].mode.value() != 0o100644
+            {
+                return Err(Issue::incomplete("invalid comments.json tree"));
+            }
+            let blob = items[0].oid.to_owned();
+            bounded(repo, blob, Kind::Blob, MAX_RECORD)?;
+            let payload: Map<String, Value> = serde_json::from_slice(&repo.find_blob(blob)?.data)?;
+            for (key, val) in payload {
+                if !INLINE.contains(&key.as_str()) || fields.insert(key, val).is_some() {
+                    return Err(Issue::incomplete("unexpected inline review field"));
+                }
+            }
+        } else if tree != ObjectId::empty_tree(repo.object_hash()) {
+            return Err(Issue::incomplete("unexpected review commit files"));
+        }
+        let mut entry = Value::Object(fields);
+        let head =
+            oid(text(&entry, "head")).ok_or_else(|| Issue::incomplete("invalid review head"))?;
+        let base =
+            oid(text(&entry, "base")).ok_or_else(|| Issue::incomplete("invalid review base"))?;
+        let previous = parents[0];
+        let expected = if head == base {
+            vec![previous, head]
+        } else {
+            vec![previous, head, base]
+        };
+        if parents != expected
+            || previous == head
+            || previous == base
+            || !valid(&entry, &subject)
+            || message(&entry) != msg
+        {
+            return Err(Issue::incomplete("invalid review action commit"));
+        }
+        provenance.extend([head, base]);
+        actor::sanitize_optional_model(&mut entry);
+        entries.push(entry);
+        current = previous;
+    }
+    for id in provenance {
+        if repo.find_header(id)?.kind() != Kind::Commit {
+            return Err(Issue::incomplete("review provenance is not a commit"));
+        }
+    }
+    entries.reverse();
+    let mut heads = BTreeMap::new();
+    for entry in &entries {
+        let head = text(entry, "head");
+        let base = text(entry, "base");
+        let (previous_base, seq) = heads.entry(head).or_insert((base, 0usize));
+        if *previous_base != base
+            || entry["seq"] != *seq + 1
+            || (*seq == 0 && !matches!(text(entry, "kind"), "request" | "carry" | "state"))
+        {
+            return Err(Issue::incomplete("inconsistent review sequence or base"));
+        }
+        *seq += 1;
+    }
+    Ok(entries)
+}
+
+fn commit(
+    repo: &gix::Repository,
+    tree: ObjectId,
+    parents: Vec<ObjectId>,
+    message: String,
+) -> Result<ObjectId> {
+    let (name, email) = crate::replay::configured_user(repo).ok_or_else(|| {
+        Issue::new(
+            1,
+            "missing-git-identity",
+            "Git needs configured user.name and user.email",
+        )
+    })?;
+    let author = gix::actor::Signature {
+        name,
+        email,
+        time: gix::date::Time::now_local_or_utc(),
+    };
+    Ok(repo
+        .write_object(&gix::objs::Commit {
+            tree,
+            parents: parents.into(),
+            author: author.clone(),
+            committer: author,
+            encoding: None,
+            message: message.into(),
+            extra_headers: Vec::new(),
+        })?
+        .detach())
+}
+
+fn write(repo: &gix::Repository, previous: Option<ObjectId>, entry: &Value) -> Result<ObjectId> {
+    let empty = repo.write_object(&gix::objs::Tree::default())?.detach();
+    let prior = match previous {
+        Some(id) => id,
+        None => commit(repo, empty, Vec::new(), ROOT.into())?,
+    };
+    let tree = if inline(text(entry, "kind")) {
+        let content: Map<String, Value> = entry
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| INLINE.contains(&key.as_str()))
+            .map(|(key, val)| (key.to_owned(), val.to_owned()))
+            .collect();
+        let bytes = serde_json::to_vec(&content)?;
+        if bytes.len() as u64 > MAX_RECORD {
+            return Err(Issue::incomplete("inline finding exceeds 16 KiB"));
+        }
+        let blob = repo.write_blob(&bytes)?.detach();
+        repo.write_object(&gix::objs::Tree {
+            entries: vec![gix::objs::tree::Entry {
+                mode: gix::objs::tree::EntryKind::Blob.into(),
+                filename: "comments.json".into(),
+                oid: blob,
+            }],
+        })?
+        .detach()
+    } else {
+        empty
+    };
+    let head = oid(text(entry, "head")).ok_or_else(|| Issue::incomplete("invalid review head"))?;
+    let base = oid(text(entry, "base")).ok_or_else(|| Issue::incomplete("invalid review base"))?;
+    let parents = if head == base {
+        vec![prior, head]
+    } else {
+        vec![prior, head, base]
+    };
+    let message = message(entry);
+    if message.len() as u64 > MAX_RECORD / 2 {
+        return Err(Issue::incomplete("review message exceeds limit"));
+    }
+    commit(repo, tree, parents, message)
+}
+
+pub(super) fn append(
+    ctx: &crate::change::store::Ctx,
+    change: &str,
+    mut entry: Value,
+    verify: impl Fn(&[&Value]) -> Result<()>,
+) -> Result<Value> {
+    let name = ref_name(change);
+    let subject = format!("change:{change}");
+    let head = text(&entry, "head").to_owned();
+    for _ in 0..8 {
+        let previous = ctx.reference(&name)?;
+        let history = read(&ctx.repo, change, previous)?;
+        if history.len() >= LIMIT {
+            return Err(Issue::incomplete("review history reached 1000 actions"));
+        }
+        let entries: Vec<_> = history
+            .iter()
+            .filter(|old| text(old, "head") == head)
+            .collect();
+        if entries
+            .first()
+            .is_some_and(|first| first["base"] != entry["base"])
+        {
+            return Err(Issue::new(
+                1,
+                "review-range-conflict",
+                "patch set already has a different review base",
+            ));
+        }
+        if entries.is_empty() && !matches!(text(&entry, "kind"), "request" | "carry" | "state") {
+            return Err(Issue::new(
+                1,
+                "unknown-head",
+                "no review requested for this head",
+            ));
+        }
+        verify(&entries)?;
+        entry["seq"] = json!(entries.len() + 1);
+        if entry["kind"] == "comment" {
+            let count = entries
+                .iter()
+                .filter(|old| old["kind"] == "comment")
+                .count();
+            if count >= 300 {
+                return Err(Issue::incomplete("patch set reached 300 comments"));
+            }
+            entry["id"] = json!(format!("c{}", count + 1));
+        }
+        if !valid(&entry, &subject) {
+            return Err(Issue::incomplete("invalid review action"));
+        }
+        let next = write(&ctx.repo, previous, &entry)?;
+        match ctx.update_refs(&[(name.clone(), previous, Some(next))]) {
+            Ok(()) => return Ok(entry),
+            Err(error) if error.code == "moved-since" => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(Issue::incomplete(
+        "review changed during all eight append attempts",
+    ))
+}
