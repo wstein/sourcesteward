@@ -6,7 +6,7 @@
 
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
 to name the owner, `stw review start CHANGE --reviewer AGENT` to request review, and
-`stw review post --head FULL_SHA --vote Code-Review=+2` to record a vote. Model names are
+`stw review post --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.
 

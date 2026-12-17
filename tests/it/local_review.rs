@@ -590,10 +590,20 @@ fn reviewed_land_requires_current_clear_and_refuses_a_late_blocker() {
         "review-required"
     );
     review(&fx.path, "terra-1", &["start", &id, "--base", &base], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the prepared range.").unwrap();
     review(
         &fx.path,
         "sol-1",
-        &["post", "--head", &head, "--vote", "Code-Review=+2"],
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
         0,
     );
     let mut dry = args.to_vec();
@@ -656,10 +666,20 @@ fn reviewed_land_refuses_clear_for_a_different_base() {
     commit(&fx.path, "base.txt", "target base\n", "Advance main");
     let (id, _, head) = saved(&fx.path);
     review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the prepared range.").unwrap();
     review(
         &fx.path,
         "sol-1",
-        &["post", "--head", &head, "--vote", "Code-Review=+2"],
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
         0,
     );
     let branch = "refs/heads/older";
