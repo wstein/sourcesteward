@@ -75,6 +75,28 @@ Keep the source idle during capture. HEAD or index changes detected before
 publication cause a refusal. Checkpoints survive loss of a worktree while their
 Git objects remain available. Recovery after VM loss needs independent storage.
 
+## Author and check a Change
+
+Run these commands in the detached workspace created by `stw change start`.
+Stage the files with Git, then commit with the Change trailer.
+
+```sh
+git add -- path/to/file
+stw change commit -m "fix: describe the change"
+stw change save
+stw change check --base "$base"
+```
+
+Use the full commit ID directly before the work as `$base`. The check prints
+the exact HEAD for review after verifying each commit in the linear range
+(up to 200). After a rebase, check against the new base and review its new HEAD.
+
+`stw change commit --amend -m "updated message"` only replaces a commit that
+already carries the same Change trailer. Commit hooks and configured signing
+run as with a Git commit. If a hook removes or changes the trailer, the command
+reports the new commit ID and leaves it in the workspace for inspection.
+Commit and amend leave saving the Change record to `stw change save`.
+
 ## Preview a Change landing
 
 Use the full commit IDs of the reviewed work and the expected target, together
