@@ -702,3 +702,36 @@ fn reviewed_land_refuses_clear_for_a_different_base() {
     assert_eq!(refusal["error"]["code"], "review-range-mismatch");
     assert_eq!(git(&fx.path, &["rev-parse", branch]), older);
 }
+
+#[test]
+fn review_patch_id_matches_git_for_a_pure_rename() {
+    use std::{io::Write, process::Stdio};
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, work) = start(&fx.path);
+    git(&work, &["mv", "a", "renamed"]);
+    git(&work, &["commit", "-qm", "Rename file"]);
+    change(&work, &["save", &id], 0);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let diff = Command::new("git")
+        .current_dir(&fx.path)
+        .args(["diff", "-M", &format!("{base}...{head}")])
+        .output()
+        .unwrap();
+    assert!(diff.status.success());
+    assert!(String::from_utf8_lossy(&diff.stdout).contains("rename from"));
+    let mut child = Command::new("git")
+        .args(["patch-id", "--stable"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&diff.stdout).unwrap();
+    let patch = child.wait_with_output().unwrap();
+    assert!(patch.status.success());
+    let patch = String::from_utf8(patch.stdout).unwrap();
+    assert_eq!(
+        review(&fx.path, "terra-1", &["start", &id], 0)["patch_id"],
+        patch.split_whitespace().next().unwrap()
+    );
+}

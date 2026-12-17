@@ -253,7 +253,7 @@ impl Command {
                 } else {
                     explicit_base(ctx, base.as_deref(), ps.base)?
                 };
-                let patch_id = patch_id(ctx, base, ps.head)?;
+                let patch_id = policy::patch_id(ctx, base, ps.head)?;
                 let state = if wip { "wip" } else { "open" };
                 let head = ps.head;
                 let id = &subject.change.id;
@@ -298,7 +298,7 @@ impl Command {
                 let base = requested_base(&review, ps)?;
                 let votes = parse_votes(&votes)?;
                 let code = votes.get("Code-Review").and_then(Value::as_i64);
-                let patch_id = patch_id(ctx, base, ps.head)?;
+                let patch_id = policy::patch_id(ctx, base, ps.head)?;
                 let overview = review.overview(ps);
                 let trusted = actor.id != overview.owner && actor.id != "unknown";
                 let verdict = match code {
@@ -709,26 +709,6 @@ fn append(
         fields["model"] = json!(actor.model);
     }
     store::append(ctx, id, fields, verify)
-}
-
-fn patch_id(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<String> {
-    let common = ctx
-        .repo
-        .merge_base(base, head)?
-        .ok_or_else(|| Issue::new(1, "unknown-base", "no common base"))?
-        .detach();
-    let old = ctx.repo.find_commit(common)?.tree()?;
-    let new = ctx.repo.find_commit(head)?.tree()?;
-    if old.id == new.id {
-        return Err(Issue::new(
-            1,
-            "empty-review-range",
-            "review range has no patch ID",
-        ));
-    }
-    Ok(crate::patch_id::tree_diff_patch_id(&ctx.repo, &old, &new)
-        .map_err(|error| Issue::incomplete(error.to_string()))?
-        .to_string())
 }
 
 fn bounded_note(note: &str, required: bool) -> Result<()> {

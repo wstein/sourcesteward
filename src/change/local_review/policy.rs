@@ -292,6 +292,20 @@ impl PatchReview<'_> {
     }
 }
 
+pub(super) fn patch_id(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<String> {
+    let expectation =
+        crate::lint_files::expectation(Some(&ctx.top), &base.to_string(), &head.to_string())
+            .map_err(|error| Issue::incomplete(error.to_string()))?;
+    if store::oid(&expectation.patch_id).is_none() {
+        return Err(Issue::new(
+            1,
+            "empty-review-range",
+            "review range has no patch ID",
+        ));
+    }
+    Ok(expectation.patch_id)
+}
+
 pub(super) fn compare(
     ctx: &Ctx,
     old: PatchSet,
@@ -353,5 +367,14 @@ pub(super) fn compare(
             .map_or("range-diff-not-equal", |reason| reason.label());
         return Err(Issue::new(1, code, "carry proof did not match"));
     }
-    Ok(evidence.patch_id.new)
+    let old_id = patch_id(ctx, old_base, old.head)?;
+    let new_id = patch_id(ctx, new_base, new.head)?;
+    if old_id != new_id {
+        return Err(Issue::new(
+            1,
+            "patch-id-differs",
+            "canonical Git patch IDs differ",
+        ));
+    }
+    Ok(new_id)
 }
