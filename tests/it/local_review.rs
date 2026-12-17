@@ -704,12 +704,20 @@ fn reviewed_land_refuses_clear_for_a_different_base() {
 }
 
 #[test]
-fn review_patch_id_matches_git_for_a_pure_rename() {
+fn review_patch_id_matches_git_for_rename_and_binary_attributes() {
     use std::{io::Write, process::Stdio};
     let fx = fixture();
-    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    commit(
+        &fx.path,
+        ".gitattributes",
+        "payload -diff\n",
+        "Binary attribute",
+    );
+    let base = commit(&fx.path, "payload", "before\n", "Binary baseline");
     let (id, work) = start(&fx.path);
     git(&work, &["mv", "a", "renamed"]);
+    fs::write(work.join("payload"), "after\n").unwrap();
+    git(&work, &["add", "payload"]);
     git(&work, &["commit", "-qm", "Rename file"]);
     change(&work, &["save", &id], 0);
     let head = git(&work, &["rev-parse", "HEAD"]);
@@ -720,6 +728,7 @@ fn review_patch_id_matches_git_for_a_pure_rename() {
         .unwrap();
     assert!(diff.status.success());
     assert!(String::from_utf8_lossy(&diff.stdout).contains("rename from"));
+    assert!(String::from_utf8_lossy(&diff.stdout).contains("Binary files"));
     let mut child = Command::new("git")
         .args(["patch-id", "--stable"])
         .stdin(Stdio::piped())
