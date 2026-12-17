@@ -497,7 +497,7 @@ fn checked_out_lease(target: &Target) -> Refusal {
             "{} is checked out; an exact target lease can only move an unchecked-out branch",
             target.refname
         ),
-        "use an unchecked-out target or review the ordinary fast-forward workflow",
+        "in the clean target workspace, run git switch --detach, retry the same leased landing, then switch back to the branch",
     )
 }
 

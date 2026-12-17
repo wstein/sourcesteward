@@ -584,6 +584,16 @@ fn reviewed_land_requires_current_clear_and_refuses_a_late_blocker() {
     change(&fx.path, &dry, 0);
     assert_eq!(git(&fx.path, &["rev-parse", target]), base);
 
+    git(&fx.path, &["switch", "staging"]);
+    let checked_out = change(&fx.path, &args, 1);
+    assert_eq!(checked_out["error"]["code"], "target-checked-out");
+    assert!(checked_out["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("git switch --detach"));
+    assert_eq!(git(&fx.path, &["rev-parse", target]), base);
+    git(&fx.path, &["switch", "--detach"]);
+
     let checked = format!(
         "'{}' review comment --as sol-2 --head {head} --file notes.txt --line 1 --severity blocking --text 'Late blocker'",
         env!("CARGO_BIN_EXE_stw")
@@ -612,6 +622,8 @@ fn reviewed_land_requires_current_clear_and_refuses_a_late_blocker() {
     let review_ref = format!("refs/stw/review/{id}/meta");
     let metadata = git(&fx.path, &["rev-parse", &review_ref]);
     change(&fx.path, &args, 0);
+    git(&fx.path, &["switch", "staging"]);
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), head);
     assert_eq!(git(&fx.path, &["rev-parse", target]), head);
     assert_eq!(git(&fx.path, &["rev-parse", &review_ref]), metadata);
     assert_eq!(

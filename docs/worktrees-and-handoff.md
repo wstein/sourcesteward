@@ -557,5 +557,7 @@ blocking findings, and Verified +1 when configured. The review must cover the
 same saved head and target base, and the target must fast-forward to that head.
 The command rechecks the review after optional checks and verifies the review
 metadata ref in the target update transaction. With the exact target lease,
-the target branch must be unchecked out to move it. Ordinary landing remains
-available through the existing command.
+the target branch must be unchecked out to move it. If the branch is checked
+out, make sure that checkout is clean, run `git switch --detach` there and
+retry the same reviewed command. After it lands, switch back to the target
+branch. Ordinary landing remains available through the existing command.
