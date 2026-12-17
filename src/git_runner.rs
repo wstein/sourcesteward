@@ -380,6 +380,10 @@ pub enum WorkspaceOp {
         parents: Vec<Hex40>,
     },
     ReadCommit(Hex40),
+    InterpretChangeTrailers,
+    CommitChange {
+        amend: bool,
+    },
     ResolveCommit(String),
     IndexChanges(Hex40),
     WorktreeChanges(PathBuf),
@@ -509,6 +513,20 @@ impl WorkspaceOp {
                 args
             }
             Self::ReadCommit(id) => v(&["cat-file", "commit", id.as_str()]),
+            Self::InterpretChangeTrailers => v(&[
+                "-c",
+                "trailer.separators=:",
+                "interpret-trailers",
+                "--parse",
+                "--no-divider",
+            ]),
+            Self::CommitChange { amend } => {
+                let mut args = v(&["commit", "--cleanup=verbatim", "-F", "-"]);
+                if *amend {
+                    args.push("--amend".into());
+                }
+                args
+            }
             Self::ResolveCommit(revision) => v(&[
                 "rev-parse",
                 "--verify",
@@ -1007,6 +1025,7 @@ impl Op {
             Op::Workspace(WorkspaceOp::DiffWorktreeU0 | WorkspaceOp::DiffSummary) => {
                 HUNK_DIFF_LEADING
             }
+            Op::Workspace(WorkspaceOp::CommitChange { .. }) => &[],
             Op::Workspace(_) => WORKSPACE_LEADING,
             Op::BlameLines { .. } => {
                 &["--literal-pathspecs", "-c", "core.attributesFile=/dev/null"]
@@ -1152,7 +1171,7 @@ const HUNK_DIFF_LEADING: &[&str] = &[
     "core.quotePath=true",
 ];
 
-/// Leading arguments of every call, after `-C <repo>`.
+/// Shared leading arguments after `-C <repo>`.
 const LEADING: &[&str] = &[
     "-c",
     "core.fsmonitor=false",
@@ -1166,9 +1185,6 @@ const LEADING: &[&str] = &[
     "maintenance.auto=false",
     "-c",
     "protocol.ext.allow=never",
-    // no repository hook (`reference-transaction`, ...)
-    "-c",
-    "core.hooksPath=/dev/null",
 ];
 
 /// Variables taken over from the caller's environment (credential and transport variables of the user).
@@ -1521,6 +1537,10 @@ impl Runner {
         op.validate()?;
         let mut v: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_owned()];
         v.extend(LEADING.iter().map(OsString::from));
+        // Explicit authoring uses normal Git hooks. Automated workspace operations still disable them.
+        if !matches!(op, Op::Workspace(WorkspaceOp::CommitChange { .. })) {
+            v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));
+        }
         v.extend(op.extra_leading().iter().map(OsString::from));
         v.extend(op.args().iter().map(OsString::from));
         Ok(v)
@@ -1623,7 +1643,7 @@ impl Runner {
         self.run_with_stdin(repo, op, None)
     }
 
-    /// `run` with bytes on the standard input of the child (`Op::PatchIdStable`); without, stdin is closed.
+    /// `run` with bytes on the standard input of the child; without input, stdin is closed.
     pub fn run_with_stdin(
         &self,
         repo: &Path,

@@ -9,6 +9,7 @@ mod lookup;
 mod proof;
 mod publish;
 mod store;
+mod trailer;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -34,7 +35,9 @@ changes nothing: run `save` before a rebase by hand that may conflict. It never 
 to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
-trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists. `reopen` is the way back of
+trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
+Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
+`reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
 copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
@@ -99,6 +102,25 @@ enum ChangeCommand {
         /// Show what would be recorded and write nothing
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Changes the workspace: commit staged files with the Change's Stw-Id trailer
+    Commit {
+        /// Change id or unique prefix [default: that of the current workspace]
+        id: Option<String>,
+        /// Commit message (subject and optional body)
+        #[arg(short, long, value_name = "TEXT")]
+        message: String,
+        /// Replace the current commit, which must already carry this Change's trailer
+        #[arg(long)]
+        amend: bool,
+    },
+    /// Reads the workspace: verify Change trailers above an exact base and print the review head
+    Check {
+        /// Change id or unique prefix [default: that of the current workspace]
+        id: Option<String>,
+        /// Full commit id of the excluded base
+        #[arg(long, value_name = "SHA")]
+        base: String,
     },
     /// Reads the open changes (the same as `stw change`)
     List {
@@ -295,6 +317,8 @@ pub(crate) fn run(
         None => "change",
         Some(ChangeCommand::Start { .. }) => "change start",
         Some(ChangeCommand::Save { .. }) => "change save",
+        Some(ChangeCommand::Commit { .. }) => "change commit",
+        Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
@@ -378,6 +402,10 @@ fn execute(
             expect_head,
             dry_run,
         }) => save(&ctx, id.as_deref(), expect_head.as_deref(), dry_run),
+        Some(ChangeCommand::Commit { id, message, amend }) => {
+            trailer::commit(&ctx, id.as_deref(), &message, amend)
+        }
+        Some(ChangeCommand::Check { id, base }) => trailer::check(&ctx, id.as_deref(), &base),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
         Some(ChangeCommand::Abandon {
             id,

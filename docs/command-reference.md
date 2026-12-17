@@ -1624,6 +1624,8 @@ Usage: stw change [OPTIONS] [COMMAND]
 Commands:
   start    Changes the repository: a new change and its detached workspace in .worktrees/
   save     Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
+  commit   Changes the workspace: commit staged files with the Change's Stw-Id trailer
+  check    Reads the workspace: verify Change trailers above an exact base and print the review head
   list     Reads the open changes (the same as `stw change`)
   land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
   publish  Changes GitHub or another remote: push a change to a branch of it (no undo)
@@ -1659,7 +1661,9 @@ changes nothing: run `save` before a rebase by hand that may conflict. It never 
 to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
-trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists. `reopen` is the way back of
+trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
+Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
+`reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
 copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
@@ -1727,6 +1731,75 @@ Options:
 
       --dry-run
           Show what would be recorded and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change commit`
+
+```text
+Changes the workspace: commit staged files with the Change's Stw-Id trailer
+
+Usage: stw change commit [OPTIONS] --message <TEXT> [ID]
+
+Arguments:
+  [ID]
+          Change id or unique prefix [default: that of the current workspace]
+
+Options:
+  -m, --message <TEXT>
+          Commit message (subject and optional body)
+
+      --amend
+          Replace the current commit, which must already carry this Change's trailer
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change check`
+
+```text
+Reads the workspace: verify Change trailers above an exact base and print the review head
+
+Usage: stw change check [OPTIONS] --base <SHA> [ID]
+
+Arguments:
+  [ID]
+          Change id or unique prefix [default: that of the current workspace]
+
+Options:
+      --base <SHA>
+          Full commit id of the excluded base
 
       --json
           Print one JSON object instead of text

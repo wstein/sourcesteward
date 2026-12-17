@@ -19,7 +19,7 @@ const WALK_LIMIT: usize = 200;
 /// Characters of a subject that are shown.
 const SUBJECT_LIMIT: usize = 120;
 /// The key of the trailer.
-const TRAILER: &[u8] = b"Stw-Id: ";
+pub(super) const TRAILER: &[u8] = b"Stw-Id: ";
 
 pub(super) enum Query {
     Id,

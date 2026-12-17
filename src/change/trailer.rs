@@ -1,0 +1,234 @@
+//! Explicit authoring and review checks for the Stw-Id commit trailer.
+use std::path::{Path, PathBuf};
+
+use gix::ObjectId;
+use serde_json::json;
+
+use super::{
+    close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Workspace,
+};
+use crate::git_runner::{self, Op, WorkspaceOp};
+
+const REVIEW_LIMIT: usize = 200;
+
+fn selected_id(ctx: &Ctx, typed: Option<&str>) -> Result<String> {
+    typed.map_or_else(|| current_id(ctx), |typed| ctx.resolve(typed))
+}
+
+fn workspace(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
+    let change = ctx.load(cid)?;
+    require_open(&change)?;
+    if let Workspace::Ok { path, admin } = ctx.workspace_state(&change) {
+        if path.canonicalize()? == ctx.top {
+            return Ok(admin);
+        }
+    }
+    Err(Refusal::new(
+        "change-workspace-required",
+        format!("run inside the recorded workspace of change {cid}"),
+        format!("stw change show {cid}"),
+    ))
+}
+
+fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
+    if let Some(marker) = close::OPERATION_MARKERS
+        .iter()
+        .find(|m| admin.join(m).exists())
+    {
+        return Err(Refusal::new(
+            "operation-in-progress",
+            format!("finish the Git operation ({marker}) first"),
+            "git status",
+        ));
+    }
+    match ctx.head_of(admin)? {
+        (Some(head), None) => Ok(head),
+        _ => Err(Refusal::new(
+            "change-workspace-required",
+            "the Change workspace must have a detached commit at HEAD",
+            "git status",
+        )),
+    }
+}
+
+fn canonical_line(cid: &str) -> Vec<u8> {
+    [TRAILER, cid.as_bytes()].concat()
+}
+
+fn candidates(message: &[u8]) -> impl Iterator<Item = &[u8]> {
+    message.split(|b| *b == b'\n').filter(|line| {
+        line.trim_ascii_start()
+            .get(..TRAILER.len() - 1)
+            .is_some_and(|key| key.eq_ignore_ascii_case(&TRAILER[..TRAILER.len() - 1]))
+    })
+}
+
+fn parse(ctx: &Ctx, message: &[u8]) -> Result<Vec<u8>> {
+    Ok(git_runner::shared()
+        .run_with_stdin(
+            &ctx.top,
+            Op::Workspace(WorkspaceOp::InterpretChangeTrailers),
+            Some(message),
+        )?
+        .stdout)
+}
+
+fn unit_trailer(message: &[u8], line: &[u8]) -> bool {
+    candidates(message).eq([line])
+}
+
+fn trailer_error(cid: &str, description: &str) -> Refusal {
+    Refusal::new(
+        "invalid-change-trailer",
+        format!("{description} must have exactly one canonical Stw-Id: {cid} in its trailer block"),
+        "git log -1 --format=%B",
+    )
+}
+
+fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
+    let commit = ctx.repo.find_commit(oid)?;
+    let raw = commit.message_raw()?;
+    let line = canonical_line(cid);
+    if !unit_trailer(raw, &line) || !unit_trailer(&parse(ctx, raw)?, &line) {
+        return Err(trailer_error(cid, &format!("commit {oid}")));
+    }
+    Ok(())
+}
+
+pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool) -> Result<Report> {
+    let cid = selected_id(ctx, typed)?;
+    let _lock = ctx.lock(&cid)?;
+    crate::signals::arm_stop().map_err(Refusal::failed)?;
+    let admin = workspace(ctx, &cid)?;
+    let before = detached_head(ctx, &admin)?;
+    if amend {
+        verify(ctx, &cid, before)?;
+    }
+
+    let message = message.trim_end_matches('\n');
+    if message.trim().is_empty() {
+        return Err(Refusal::usage(
+            "empty-message",
+            "provide a commit subject",
+            "stw change commit --help",
+        ));
+    }
+    let raw = message.as_bytes();
+    let line = canonical_line(&cid);
+    let parsed = parse(ctx, raw)?;
+    let mut prepared = raw.to_vec();
+    if candidates(raw).next().is_none() {
+        prepared.push(b'\n');
+        if parsed.is_empty() {
+            prepared.push(b'\n');
+        }
+        prepared.extend_from_slice(&line);
+        if !unit_trailer(&parse(ctx, &prepared)?, &line) {
+            return Err(trailer_error(&cid, "commit message"));
+        }
+    } else if !unit_trailer(raw, &line) || !unit_trailer(&parsed, &line) {
+        return Err(trailer_error(&cid, "commit message"));
+    }
+    prepared.push(b'\n');
+
+    require_same_head(ctx, &admin, before)?;
+    let result = git_runner::shared().run_with_stdin(
+        &ctx.top,
+        Op::Workspace(WorkspaceOp::CommitChange { amend }),
+        Some(&prepared),
+    );
+    let (after, branch) = ctx.head_of(&admin)?;
+    let writes = vec!["workspace-head", "index"];
+    if let Err(error) = result {
+        let mut failure = Refusal::failed(error.to_string());
+        if let Some(after) = after.filter(|after| *after != before) {
+            failure.message = format!("HEAD moved to {after}: {}", failure.message);
+            failure.writes = writes;
+        }
+        return Err(failure);
+    }
+    let head = after.filter(|_| branch.is_none()).ok_or_else(|| {
+        let mut failure =
+            Refusal::failed("git commit finished but the workspace HEAD is no longer detached");
+        failure.writes = writes.clone();
+        failure
+    })?;
+    if let Err(mut failure) = verify(ctx, &cid, head) {
+        failure.message = format!("git commit wrote {head}: {}", failure.message);
+        failure.writes = writes;
+        return Err(failure);
+    }
+    let mut report = Report::new("done");
+    report.writes = writes;
+    report.field("id", json!(cid));
+    report.field("head", json!(head.to_string()));
+    report.text = format!("{head}\n");
+    report.next.push((
+        format!("stw change save {cid}"),
+        "record the new workspace head".into(),
+    ));
+    Ok(report)
+}
+
+fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> {
+    if detached_head(ctx, admin)? != expected {
+        return Err(Refusal::new(
+            "workspace-head-moved",
+            "the workspace HEAD changed during the command",
+            "git status",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check(ctx: &Ctx, typed: Option<&str>, base: &str) -> Result<Report> {
+    let cid = selected_id(ctx, typed)?;
+    let admin = workspace(ctx, &cid)?;
+    let head = detached_head(ctx, &admin)?;
+    let invalid_range =
+        || {
+            Refusal::new(
+        "invalid-review-range",
+        format!("the review base must precede HEAD in a linear range of 1–{REVIEW_LIMIT} commits"),
+        "stw change check --help",
+    )
+        };
+    let base_oid = ObjectId::from_hex(base.as_bytes())
+        .ok()
+        .filter(|oid| oid.to_string() == base)
+        .ok_or_else(invalid_range)?;
+    ctx.repo
+        .find_commit(base_oid)
+        .map_err(|_| invalid_range())?;
+
+    let mut cursor = head;
+    let mut commits = Vec::new();
+    while cursor != base_oid {
+        if commits.len() == REVIEW_LIMIT {
+            return Err(invalid_range());
+        }
+        let commit = ctx.repo.find_commit(cursor).map_err(|_| invalid_range())?;
+        let mut parents = commit.parent_ids();
+        let parent = parents.next().ok_or_else(invalid_range)?;
+        if parents.next().is_some() {
+            return Err(invalid_range());
+        }
+        commits.push(cursor);
+        cursor = parent.detach();
+    }
+    if commits.is_empty() {
+        return Err(invalid_range());
+    }
+    for oid in &commits {
+        verify(ctx, &cid, *oid)?;
+    }
+    require_same_head(ctx, &admin, head)?;
+
+    let mut report = Report::new("shown");
+    report.field("id", json!(cid));
+    report.field("base", json!(base));
+    report.field("head", json!(head.to_string()));
+    report.field("commits", json!(commits.len()));
+    report.text = format!("{head}\n");
+    Ok(report)
+}
