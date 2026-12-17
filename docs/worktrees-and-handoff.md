@@ -535,3 +535,9 @@ workspace and refs intact. A successful rebase preserves the previous saved
 head in Change history. The result distinguishes unchanged, rebased,
 already-integrated and empty Changes. A result with no landing range does not
 identify a pending fast-forward.
+
+Prepare prints a `review_start` argument list and a shell command for the
+separate review request. Add `--reviewer AGENT` to route it to a reviewer.
+Starting the request rechecks the exact saved head and target ref. The
+request appears in the reviewer's `stw review inbox`. Preparing a Change
+does not create a request by itself.

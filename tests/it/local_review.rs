@@ -471,3 +471,81 @@ fn review_rejects_duplicate_inline_keys_without_evaluating_findings() {
     );
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), corrupted);
 }
+
+#[test]
+fn prepared_review_handoff_rechecks_exact_head_and_target() {
+    let fx = fixture();
+    let (id, ws, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let target = "refs/heads/staging";
+    git(&fx.path, &["branch", "staging", &base]);
+    let plan = change(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            target,
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+        ],
+        0,
+    );
+    assert_eq!(
+        plan["review_start"],
+        serde_json::json!([
+            "stw",
+            "review",
+            "start",
+            id,
+            "--expect-head",
+            head,
+            "--base",
+            base,
+            "--into",
+            target
+        ])
+    );
+    let args = [
+        "start",
+        &id,
+        "--expect-head",
+        &head,
+        "--base",
+        &base,
+        "--into",
+        target,
+        "--reviewer",
+        "sol-1",
+    ];
+    git(&fx.path, &["branch", "-f", "staging", &head]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &args, 1)["code"],
+        "review-target-moved"
+    );
+    assert!(git(&fx.path, &["for-each-ref", "refs/stw/review"]).is_empty());
+    git(&fx.path, &["branch", "-f", "staging", &base]);
+    let request = review(&fx.path, "terra-1", &args, 0);
+    assert_eq!(request["request"]["head"], head);
+    assert_eq!(request["request"]["base"], base);
+    assert_eq!(
+        request["request"]["reviewers"],
+        serde_json::json!(["sol-1"])
+    );
+    assert_eq!(
+        review(&fx.path, "sol-1", &["inbox"], 0)["items"][0]["kind"],
+        "review-requested"
+    );
+    let meta = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &meta]);
+    let newer = commit(&ws, "notes.txt", "changed\n", "Work two");
+    change(&ws, &["save", &id], 0);
+    assert_ne!(newer, head);
+    assert_eq!(
+        review(&fx.path, "terra-1", &args, 1)["code"],
+        "review-head-moved"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
+}

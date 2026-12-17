@@ -616,6 +616,12 @@ Options:
       --base <BASE>
 
 
+      --expect-head <EXPECT_HEAD>
+          Require this exact current saved head and an exact --base
+
+      --into <INTO>
+          Require this full local target ref to still point to --base
+
       --ps <PS>
 
 

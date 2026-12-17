@@ -1099,6 +1099,30 @@ pub fn prepare(
     );
     if let Some(range) = &range {
         let _ = writeln!(report.text, "landing range for review: {range}");
+        let target_ref = target.refname.replace('\'', "'\\''");
+        let command = format!(
+            "stw review start {cid} --expect-head {head} --base {old} --into '{target_ref}'"
+        );
+        let _ = writeln!(report.text, "request review: {command}");
+        report.next(
+            command,
+            "request review of the prepared exact head and target",
+        );
+        report.field(
+            "review_start",
+            json!([
+                "stw",
+                "review",
+                "start",
+                cid,
+                "--expect-head",
+                head.to_string(),
+                "--base",
+                old.to_string(),
+                "--into",
+                target.refname,
+            ]),
+        );
     }
     report.field("id", json!(cid));
     report.field("disposition", json!(disposition));

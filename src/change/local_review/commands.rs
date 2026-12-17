@@ -40,6 +40,12 @@ pub(crate) enum Command {
         change: Option<String>,
         #[arg(long)]
         base: Option<String>,
+        /// Require this exact current saved head and an exact --base
+        #[arg(long, requires = "base", conflicts_with = "ps")]
+        expect_head: Option<String>,
+        /// Require this full local target ref to still point to --base
+        #[arg(long, requires = "expect_head")]
+        into: Option<String>,
         #[arg(long)]
         ps: Option<usize>,
         #[arg(long)]
@@ -204,23 +210,62 @@ impl Command {
             Self::Start {
                 change,
                 base,
+                expect_head,
+                into,
                 ps,
                 wip,
                 reviewers,
                 ..
             } => {
-                let subject = versions::resolve(ctx, change.as_deref())?;
+                let mut subject = versions::resolve(ctx, change.as_deref())?;
+                let _lock = if expect_head.is_some() {
+                    let lock = ctx.lock(&subject.change.id)?;
+                    subject = versions::resolve(ctx, Some(&subject.change.id))?;
+                    Some(lock)
+                } else {
+                    None
+                };
                 require_open(&subject)?;
                 if reviewers.len() > 32 || !reviewers.iter().all(|id| super::actor::valid_agent(id))
                 {
                     return Err(Issue::new(2, "usage", "invalid reviewers"));
                 }
                 let ps = subject.current(ps)?;
-                let base = explicit_base(ctx, base.as_deref(), ps.base)?;
+                let base = if let Some(expected) = &expect_head {
+                    if exact(expected)? != ps.head || subject.change.head != ps.head {
+                        return Err(Issue::new(
+                            1,
+                            "review-head-moved",
+                            "the current saved head differs from --expect-head",
+                        ));
+                    }
+                    let base = exact(base.as_deref().unwrap_or_default())?;
+                    if ctx.repo.merge_base(base, ps.head)?.map(|id| id.detach()) != Some(base)
+                        || base == ps.head
+                    {
+                        return Err(Issue::new(
+                            1,
+                            "review-base-mismatch",
+                            "--base must be a strict ancestor of the reviewed head",
+                        ));
+                    }
+                    base
+                } else {
+                    explicit_base(ctx, base.as_deref(), ps.base)?
+                };
                 let patch_id = patch_id(ctx, base, ps.head)?;
                 let state = if wip { "wip" } else { "open" };
                 let head = ps.head;
                 let id = &subject.change.id;
+                if let Some(target) = into {
+                    if !target.starts_with("refs/heads/") || ctx.reference(&target)? != Some(base) {
+                        return Err(Issue::new(
+                            1,
+                            "review-target-moved",
+                            "the full local target ref differs from --base",
+                        ));
+                    }
+                }
                 let entry = append(
                     ctx,
                     &actor,
