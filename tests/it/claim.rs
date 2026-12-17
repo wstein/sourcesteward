@@ -138,7 +138,7 @@ fn reads_moonbit_records_and_rejects_oversized_valid_json() {
     let record = serde_json::json!({
         "v":1, "subject":"branch:main", "branch":"main", "agent":"moon-agent",
         "session":"", "task":"MoonBit task", "ref":"P1", "created":"2025-01-01T00:00:00Z",
-        "epoch":1_735_689_600, "head_at_claim":head, "previous":null,
+        "epoch":"1735689600", "head_at_claim":head, "previous":null,
     });
     let key = "refs/stw/claim/branches/main";
     put_claim(&fx.path, key, &record);

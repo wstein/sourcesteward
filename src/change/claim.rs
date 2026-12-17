@@ -78,9 +78,26 @@ pub(crate) struct Claim {
     task: String,
     #[serde(rename = "ref")]
     reference: String,
+    #[serde(deserialize_with = "claim_epoch")]
     epoch: i64,
     head_at_claim: String,
     previous: Option<Owner>,
+}
+
+fn claim_epoch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<i64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Epoch {
+        Number(i64),
+        // The native MoonBit spike serializes Int64 as a decimal JSON string.
+        Decimal(String),
+    }
+    match Epoch::deserialize(deserializer)? {
+        Epoch::Number(epoch) => Ok(epoch),
+        Epoch::Decimal(epoch) => epoch.parse().map_err(serde::de::Error::custom),
+    }
 }
 
 struct Target {
