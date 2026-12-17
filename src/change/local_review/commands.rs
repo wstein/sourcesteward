@@ -811,6 +811,46 @@ fn require_verified(ctx: &Ctx) -> bool {
         == Some(true)
 }
 
+pub(in crate::change) fn reviewed_landing(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    head: ObjectId,
+) -> crate::change::Result<(String, ObjectId)> {
+    let checked = (|| -> Result<_> {
+        let subject = versions::resolve(ctx, Some(cid))?;
+        let ps = subject.current(None)?;
+        let tip = store::tip(ctx, cid)?
+            .ok_or_else(|| Issue::new(1, "review-required", "no review has been recorded"))?;
+        let history = store::read(&ctx.repo, cid, Some(tip))?;
+        let review = Review::from_subject(ctx, &subject, &history)?;
+        let overview = review.overview(ps);
+        if subject.change.head != head || ps.head != head || review.effective_base(ps) != Some(base)
+        {
+            return Err(Issue::new(
+                1,
+                "review-range-mismatch",
+                "review must cover the exact current head and target",
+            ));
+        }
+        if overview.assessment.verdict != "clear" || !overview.ready(require_verified(ctx)) {
+            return Err(Issue::new(
+                1,
+                "review-required",
+                "a direct CLEAR in an open request with no blockers is required",
+            ));
+        }
+        Ok((store::ref_name(cid), tip))
+    })();
+    checked.map_err(|issue| {
+        crate::change::Refusal::new(
+            issue.code,
+            issue.message,
+            format!("stw review status {cid}"),
+        )
+    })
+}
+
 fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
         let view = review.overview(ps);

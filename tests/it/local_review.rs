@@ -549,3 +549,107 @@ fn prepared_review_handoff_rechecks_exact_head_and_target() {
     );
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
 }
+
+#[test]
+fn reviewed_land_requires_current_clear_and_refuses_a_late_blocker() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let target = "refs/heads/staging";
+    git(&fx.path, &["branch", "staging", &base]);
+    let args = [
+        "land",
+        &id,
+        "--reviewed",
+        "--into",
+        target,
+        "--expect-head",
+        &head,
+        "--expect-target",
+        &base,
+    ];
+    assert_eq!(
+        change(&fx.path, &args, 1)["error"]["code"],
+        "review-required"
+    );
+    review(&fx.path, "terra-1", &["start", &id, "--base", &base], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=+2"],
+        0,
+    );
+    let mut dry = args.to_vec();
+    dry.push("--dry-run");
+    change(&fx.path, &dry, 0);
+    assert_eq!(git(&fx.path, &["rev-parse", target]), base);
+
+    let checked = format!(
+        "'{}' review comment --as sol-2 --head {head} --file notes.txt --line 1 --severity blocking --text 'Late blocker'",
+        env!("CARGO_BIN_EXE_stw")
+    );
+    let mut late = args.to_vec();
+    late.extend(["--check", &checked]);
+    assert_eq!(
+        change(&fx.path, &late, 1)["error"]["code"],
+        "review-required"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", target]), base);
+    review(
+        &fx.path,
+        "terra-1",
+        &[
+            "resolve",
+            "--head",
+            &head,
+            "c1",
+            "--resolved",
+            "--by-head",
+            &head,
+        ],
+        0,
+    );
+    let review_ref = format!("refs/stw/review/{id}/meta");
+    let metadata = git(&fx.path, &["rev-parse", &review_ref]);
+    change(&fx.path, &args, 0);
+    assert_eq!(git(&fx.path, &["rev-parse", target]), head);
+    assert_eq!(git(&fx.path, &["rev-parse", &review_ref]), metadata);
+    assert_eq!(
+        change(&fx.path, &["show", &id], 0)["change"]["status"],
+        "landed"
+    );
+}
+
+#[test]
+fn reviewed_land_refuses_clear_for_a_different_base() {
+    let fx = fixture();
+    let older = git(&fx.path, &["rev-parse", "HEAD"]);
+    commit(&fx.path, "base.txt", "target base\n", "Advance main");
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=+2"],
+        0,
+    );
+    let branch = "refs/heads/older";
+    git(&fx.path, &["branch", "older", &older]);
+    let refusal = change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            branch,
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &older,
+        ],
+        1,
+    );
+    assert_eq!(refusal["error"]["code"], "review-range-mismatch");
+    assert_eq!(git(&fx.path, &["rev-parse", branch]), older);
+}

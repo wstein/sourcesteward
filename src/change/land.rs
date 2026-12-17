@@ -25,6 +25,7 @@ pub struct Options {
     pub checks: Vec<String>,
     pub expect_head: Option<String>,
     pub expect_target: Option<String>,
+    pub reviewed: bool,
     pub force: bool,
     pub expires_days: u64,
     pub dry_run: bool,
@@ -591,8 +592,30 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         .transpose()?;
     require_reviewed(&tips, reviewed, cid)?;
 
+    if options.reviewed {
+        if !target.local
+            || update.changed
+            || tips[0] == old
+            || !is_ancestor(&ctx.repo, old, tips[0])?
+            || reviewed != Some(change.head)
+        {
+            return Err(Refusal::new(
+                "reviewed-land-needs-fast-forward",
+                "reviewed land requires the current saved head to fast-forward a local target",
+                look,
+            ));
+        }
+        super::local_review::reviewed_landing(ctx, cid, old, tips[0])?;
+    }
     let proved = prove_all(ctx, &tips, old)?;
     let contained = proved.is_ok();
+    if options.reviewed && contained {
+        return Err(Refusal::new(
+            "reviewed-land-needs-fast-forward",
+            "the target already contains the Change's work",
+            look,
+        ));
+    }
     let mut head = tips[0];
     let mut checkout = None;
     let mut plan = None;
@@ -782,7 +805,14 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 if target_checkout(ctx, &target)?.is_some() {
                     return Err(checked_out_lease(&target));
                 }
-                ctx.update_refs(&[(target.refname.clone(), Some(expected), Some(head))])?;
+                let mut updates = vec![(target.refname.clone(), Some(expected), Some(head))];
+                if options.reviewed {
+                    let (review_ref, meta) =
+                        super::local_review::reviewed_landing(ctx, cid, expected, head)?;
+                    // Compare the reviewed metadata in the same ref transaction as the target.
+                    updates.push((review_ref, Some(meta), Some(meta)));
+                }
+                ctx.update_refs(&updates)?;
                 moved = true;
                 moved_via = Some("ref compare-and-swap".into());
                 return Ok(());

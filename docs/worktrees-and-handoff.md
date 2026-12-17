@@ -541,3 +541,21 @@ separate review request. Add `--reviewer AGENT` to route it to a reviewer.
 Starting the request rechecks the exact saved head and target ref. The
 request appears in the reviewer's `stw review inbox`. Preparing a Change
 does not create a request by itself.
+
+### Land the exact reviewed range
+
+For an opt-in local review gate, use both full commit leases and a full local
+target ref. Start with `--dry-run` to validate the plan.
+
+```sh
+stw change land CHANGE_ID --reviewed --into refs/heads/staging \
+  --expect-head REVIEWED_HEAD --expect-target REVIEWED_BASE --dry-run
+```
+
+This mode requires an open review with a direct independent CLEAR, no open
+blocking findings, and Verified +1 when configured. The review must cover the
+same saved head and target base, and the target must fast-forward to that head.
+The command rechecks the review after optional checks and verifies the review
+metadata ref in the target update transaction. With the exact target lease,
+the target branch must be unchecked out to move it. Ordinary landing remains
+available through the existing command.

@@ -162,6 +162,9 @@ enum ChangeCommand {
         /// The target commit in full; requires --expect-head and --into with a full ref name
         #[arg(long, value_name = "SHA", requires_all = ["expect_head", "into"])]
         expect_target: Option<String>,
+        /// Require a direct current local CLEAR for the exact leased landing range
+        #[arg(long, requires_all = ["expect_head", "expect_target"], conflicts_with = "force")]
+        reviewed: bool,
         /// Remove ignored entries that are too large to be copied
         #[arg(long, alias = "discard-large")]
         force: bool,
@@ -472,6 +475,7 @@ fn execute(
             check,
             expect_head,
             expect_target,
+            reviewed,
             force,
             expires_days,
             dry_run,
@@ -484,6 +488,7 @@ fn execute(
                 checks: check,
                 expect_head,
                 expect_target,
+                reviewed,
                 force,
                 expires_days,
                 dry_run,

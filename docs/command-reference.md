@@ -2302,6 +2302,9 @@ Options:
       --expect-target <SHA>
           The target commit in full; requires --expect-head and --into with a full ref name
 
+      --reviewed
+          Require a direct current local CLEAR for the exact leased landing range
+
       --force
           Remove ignored entries that are too large to be copied
 
