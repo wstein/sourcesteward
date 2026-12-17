@@ -1317,3 +1317,115 @@ fn a_target_lease_requires_a_full_ref_and_object_id() {
     }
     assert_eq!(snapshot(&fx, &ws), before);
 }
+
+fn prepare_args<'a>(id: &'a str, head: &'a str, target: &'a str) -> [&'a str; 8] {
+    [
+        "prepare",
+        id,
+        "--into",
+        "refs/heads/main",
+        "--expect-head",
+        head,
+        "--expect-target",
+        target,
+    ]
+}
+
+#[test]
+fn prepare_rebases_and_saves_the_landing_range() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "work");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "advance", "target\n", "target");
+    let report = json(&fx.path, &prepare_args(&id, &head, &onto), 0);
+    let prepared = report["head"].as_str().unwrap();
+    assert_eq!(report["disposition"], "rebased");
+    assert_eq!(report["landing_range"], format!("{onto}..{prepared}"));
+    assert_ne!(prepared, head);
+    assert_eq!(main_head(&fx), onto);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), prepared);
+    let stored = json(&fx.path, &["show", &id], 0);
+    assert_eq!(stored["change"]["head"], prepared);
+    assert_eq!(stored["change"]["predecessors"], j!([head]));
+    let plan = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            prepared,
+            "--expect-target",
+            &onto,
+            "--dry-run",
+        ],
+        0,
+    );
+    assert_eq!(report["commits"], plan["commits"]);
+}
+
+#[test]
+fn prepare_distinguishes_unchanged_integrated_and_empty() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "work");
+    json(&fx.path, &["save", &id], 0);
+    let base = main_head(&fx);
+    let before = snapshot(&fx, &ws);
+    let report = json(&fx.path, &prepare_args(&id, &head, &base), 0);
+    assert_eq!(report["disposition"], "unchanged");
+    assert_eq!(report["landing_range"], format!("{base}..{head}"));
+    assert_eq!(snapshot(&fx, &ws), before);
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    let before = snapshot(&fx, &ws);
+    let report = json(&fx.path, &prepare_args(&id, &head, &head), 0);
+    assert_eq!(report["disposition"], "already-integrated");
+    assert_eq!(report["proof"]["kind"], "ancestor");
+    assert_eq!(report["landing_range"], Value::Null);
+    assert_eq!(snapshot(&fx, &ws), before);
+    let (empty, workspace) = start(&fx.path);
+    let before = snapshot(&fx, &workspace);
+    let report = json(&fx.path, &prepare_args(&empty, &head, &head), 0);
+    assert_eq!(report["disposition"], "no-work");
+    assert_eq!(report["landing_range"], Value::Null);
+    assert_eq!(snapshot(&fx, &workspace), before);
+}
+
+#[test]
+fn prepare_refuses_stale_dirty_and_unsaved_states_without_writes() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "work");
+    json(&fx.path, &["save", &id], 0);
+    let base = main_head(&fx);
+    let verify = |reviewed, onto, code| {
+        let before = snapshot(&fx, &ws);
+        let report = json(&fx.path, &prepare_args(&id, reviewed, onto), 1);
+        assert_eq!(report["error"]["code"], code, "{report}");
+        assert_eq!(report["writes"], j!([]));
+        assert_eq!(snapshot(&fx, &ws), before);
+    };
+    verify(&head, &head, "target-outdated");
+    verify(&base, &base, "review-outdated");
+    put(&ws, "dirty", "untracked");
+    verify(&head, &base, "uncommitted-work");
+    fs::remove_file(ws.join("dirty")).unwrap();
+    commit(&ws, "later", "unsaved\n", "unsaved");
+    verify(&head, &base, "unsaved-head");
+}
+
+#[test]
+fn prepare_reports_conflicts_before_writing_objects_or_moving_any_ref() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "work");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "work", "conflict\n", "conflict");
+    let before = (snapshot(&fx, &ws), git(&fx.path, &["count-objects"]));
+    let report = json(&fx.path, &prepare_args(&id, &head, &onto), 1);
+    assert_eq!(report["error"]["code"], "rebase-conflict");
+    assert_eq!(report["writes"], j!([]));
+    assert_eq!(
+        (snapshot(&fx, &ws), git(&fx.path, &["count-objects"])),
+        before
+    );
+    assert_eq!(main_head(&fx), onto);
+}

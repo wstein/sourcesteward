@@ -518,3 +518,20 @@ Exit 0 means the comparison was read completely. Exit 1 means the report is
 incomplete, with available evidence and a reason in `incomplete`. A GitHub
 file or tree limit, a changed PR during the read, or unreadable local context
 can produce a partial result. Exit 2 is reserved for CLI usage errors.
+
+### Prepare a Change for landing review
+
+Run from the detached Change workspace with the exact saved head and target
+commit. Prepare can rebase and save the workspace while keeping the target ref
+in place.
+
+```sh
+stw change prepare CHANGE_ID --into refs/heads/main \
+  --expect-head SAVED_HEAD --expect-target TARGET_HEAD --json
+```
+
+Review the returned `head` and `landing_range`. A conflicting rebase leaves the
+workspace and refs intact. A successful rebase preserves the previous saved
+head in Change history. The result distinguishes unchanged, rebased,
+already-integrated and empty Changes. A result with no landing range does not
+identify a pending fast-forward.

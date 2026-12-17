@@ -132,6 +132,20 @@ enum ChangeCommand {
         #[arg(long)]
         all: bool,
     },
+    /// Rebase and save a Change for review without moving the target
+    Prepare {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Full target branch ref
+        #[arg(long, value_name = "REF")]
+        into: String,
+        /// Exact saved Change head
+        #[arg(long, value_name = "SHA")]
+        expect_head: String,
+        /// Exact current target commit
+        #[arg(long, value_name = "SHA")]
+        expect_target: String,
+    },
     /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
     Land {
         /// Change id or a unique prefix of at least 4 characters
@@ -326,6 +340,7 @@ pub(crate) fn run(
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
+        Some(ChangeCommand::Prepare { .. }) => "change prepare",
         Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Publish { .. }) => "change publish",
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
@@ -441,6 +456,15 @@ fn execute(
                 dry_run,
             };
             publish::publish(&ctx, &cid, options)
+        }
+        Some(ChangeCommand::Prepare {
+            id,
+            into,
+            expect_head,
+            expect_target,
+        }) => {
+            let (cid, _lock) = open_change(&ctx, &id)?;
+            land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
         }
         Some(ChangeCommand::Land {
             id,

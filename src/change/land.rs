@@ -962,3 +962,153 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
     Ok(report)
 }
+
+fn require_prepare_workspace(
+    ctx: &Ctx,
+    ws: &Path,
+    admin: &Path,
+    head: ObjectId,
+    look: &str,
+) -> Result<()> {
+    if admin.join("locked").exists()
+        || OPERATION_MARKERS
+            .iter()
+            .any(|marker| admin.join(marker).exists())
+    {
+        return Err(Refusal::new(
+            "workspace-busy",
+            "the workspace is locked or has a Git operation in progress",
+            look,
+        ));
+    }
+    if ctx.head_of(admin)? != (Some(head), None) {
+        return Err(Refusal::new(
+            "unsaved-head",
+            "the workspace must be detached at the saved head",
+            look,
+        ));
+    }
+    let status = git_runner::shared()
+        .run(ws, Op::Workspace(WorkspaceOp::StatusAll))
+        .map_err(|error| Refusal::failed(format!("git status: {error}")))?;
+    if !status.stdout.is_empty() {
+        return Err(Refusal::new(
+            "uncommitted-work",
+            "the workspace has tracked or untracked changes",
+            look,
+        ));
+    }
+    Ok(())
+}
+
+pub fn prepare(
+    ctx: &Ctx,
+    cid: &str,
+    into: &str,
+    expected_head: &str,
+    expected_target: &str,
+) -> Result<Report> {
+    let look = format!("stw change show {cid}");
+    if !into.starts_with("refs/heads/") && !into.starts_with("refs/remotes/") {
+        return Err(Refusal::usage(
+            "target-ref-required",
+            "--into requires a full branch ref",
+            &look,
+        ));
+    }
+    let old = ObjectId::from_hex(expected_target.as_bytes()).map_err(|_| {
+        Refusal::usage(
+            "short-target-sha",
+            "--expect-target needs the full commit id",
+            &look,
+        )
+    })?;
+    let expected_head = super::full_id(expected_head)?;
+    let change = ctx.load(cid)?;
+    super::require_open(&change)?;
+    require_reviewed(&[change.head], Some(expected_head), cid)?;
+    let target = target(ctx, Some(into))?;
+    target_lease(&target, old, ctx.reference(&target.refname)?)?;
+    let place = close::place(ctx, &change)?;
+    let (ws, admin) = place.here().ok_or_else(|| {
+        Refusal::new(
+            "no-workspace",
+            "prepare requires the Change workspace",
+            &look,
+        )
+    })?;
+    require_prepare_workspace(ctx, ws, admin, change.head, &look)?;
+    if close::unsaved(ctx, &change, &place)?.changed {
+        return Err(Refusal::new(
+            "unsaved-head",
+            "save the workspace before preparing it",
+            &look,
+        ));
+    }
+    let tips = work_heads(ctx, &change)?;
+    let proof = prove_all(ctx, &tips, old)?
+        .ok()
+        .filter(|_| !tips.is_empty());
+    let mut report = Report::new("done");
+    let mut head = change.head;
+    let disposition = if tips.is_empty() {
+        "no-work"
+    } else if proof.is_some() {
+        "already-integrated"
+    } else {
+        require_reviewed(&tips, Some(change.head), cid)?;
+        if !target.local {
+            return Err(Refusal::new(
+                "not-landed",
+                "a remote-tracking ref can only prove integration",
+                &look,
+            ));
+        }
+        let plan = if is_ancestor(&ctx.repo, old, head)? {
+            None
+        } else {
+            Some(plan_rebase(
+                ctx, &change, &place, head, old, &target, false,
+            )?)
+        };
+        let _repository = ctx.repo_lock()?;
+        require_prepare_workspace(ctx, ws, admin, head, &look)?;
+        target_lease(&target, old, ctx.reference(&target.refname)?)?;
+        if let Some(plan) = plan {
+            if crate::signals::stopped() {
+                return Err(Refusal::interrupted());
+            }
+            head = rebase(ctx, &change, ws, admin, plan)?.head;
+            report.writes = vec!["local-ref", "worktree", "file"];
+            "rebased"
+        } else {
+            "unchanged"
+        }
+    };
+    let target_unchanged = ctx.reference(&target.refname)? == Some(old);
+    let ready = matches!(disposition, "rebased" | "unchanged") && head != old && target_unchanged;
+    let list = if ready {
+        commits(ctx, old, head)?
+    } else {
+        Vec::new()
+    };
+    let range = ready.then(|| format!("{old}..{head}"));
+    report.text = format!(
+        "{cid}: {disposition}\nhead: {head}\ntarget: {} at {old}\n",
+        target.refname
+    );
+    if let Some(range) = &range {
+        let _ = writeln!(report.text, "landing range for review: {range}");
+    }
+    report.field("id", json!(cid));
+    report.field("disposition", json!(disposition));
+    report.field("previous_head", json!(change.head.to_string()));
+    report.field("head", json!(head.to_string()));
+    report.field("target", json!(old.to_string()));
+    report.field("target_ref", json!(target.refname));
+    report.field("target_unchanged", json!(target_unchanged));
+    report.field("landing_range", json!(range));
+    report.field("commits", json!(list));
+    report.field("proof", json!(proof));
+    Ok(report)
+}

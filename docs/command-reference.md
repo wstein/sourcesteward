@@ -2011,6 +2011,7 @@ Commands:
   commit   Changes the workspace: commit staged files with the Change's Stw-Id trailer
   check    Reads the workspace: verify Change trailers above an exact base and print the review head
   list     Reads the open changes (the same as `stw change`)
+  prepare  Rebase and save a Change for review without moving the target
   land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
   publish  Changes GitHub or another remote: push a change to a branch of it (no undo)
   abandon  Changes the repository: close a change without landing it and remove its workspace
@@ -2213,6 +2214,45 @@ Usage: stw change list [OPTIONS]
 Options:
       --all
           Also list closed changes
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change prepare`
+
+```text
+Rebase and save a Change for review without moving the target
+
+Usage: stw change prepare [OPTIONS] --into <REF> --expect-head <SHA> --expect-target <SHA> <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --into <REF>
+          Full target branch ref
+
+      --expect-head <SHA>
+          Exact saved Change head
+
+      --expect-target <SHA>
+          Exact current target commit
 
       --json
           Print one JSON object instead of text
