@@ -744,3 +744,24 @@ fn review_patch_id_matches_git_for_rename_and_binary_attributes() {
         patch.split_whitespace().next().unwrap()
     );
 }
+
+#[test]
+fn workflow_reports_unsaved_work_before_requested_review() {
+    let fx = fixture();
+    let (id, work, _) = saved(&fx.path);
+    review(
+        &fx.path,
+        "terra-1",
+        &["start", &id, "--reviewer", "sol-1"],
+        0,
+    );
+    let status = || review(&fx.path, "observer", &["status", &id], 0);
+    assert_eq!(status()["subjects"][0]["workflow"]["next_action"], "review");
+    let unsaved = commit(&work, "notes.txt", "modified\n", "Work two");
+    let report = status();
+    let workflow = &report["subjects"][0]["workflow"];
+    assert_eq!(workflow["next_action"], "save");
+    assert_eq!(workflow["unsaved_head"], unsaved);
+    assert_eq!(workflow["owner"], "terra-1");
+    assert_eq!(workflow["reviewers"], serde_json::json!(["sol-1"]));
+}

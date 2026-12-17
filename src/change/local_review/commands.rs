@@ -833,6 +833,47 @@ pub(in crate::change) fn reviewed_landing(
     })
 }
 
+fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
+    let description = super::super::describe(ctx, &review.subject.change)?;
+    let view = review
+        .subject
+        .versions
+        .last()
+        .map(|&ps| review.overview(ps));
+    let owner = view
+        .as_ref()
+        .map(|view| view.owner.as_str())
+        .filter(|owner| !owner.is_empty())
+        .or(review.claimant.as_deref());
+    let verification_required = require_verified(ctx);
+    let next_action = if review.subject.change.closed {
+        "closed"
+    } else if description["unsaved_head"].is_string() {
+        "save"
+    } else if let Some(view) = &view {
+        match (view.state.as_str(), view.assessment.verdict) {
+            (_, "unknown") => "unknown",
+            ("wip", _) => "finish-wip",
+            ("open", "findings") => "fix-findings",
+            ("open", _) if view.blocking() => "fix-findings",
+            ("open", _) if view.ready(verification_required) => "ready",
+            ("open", "clear" | "clear-carried") => "verify",
+            ("open", _) => "review",
+            _ => "request-review",
+        }
+    } else {
+        "commit"
+    };
+    Ok(json!({
+        "v":1, "owner":owner, "next_action":next_action,
+        "head":review.subject.change.head.to_string(),
+        "unsaved_head":description["unsaved_head"],
+        "reviewers":view.as_ref().map(|view| view.reviewers.as_slice()).unwrap_or_default(),
+        "blocking":view.as_ref().is_some_and(|view| view.blocking()),
+        "review_ready":next_action == "ready",
+    }))
+}
+
 fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
         let view = review.overview(ps);
@@ -867,7 +908,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     }).collect();
     Ok(
         json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
-        "versions":versions?, "orphaned":review.orphaned()}),
+        "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?}),
     )
 }
 
