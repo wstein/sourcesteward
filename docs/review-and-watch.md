@@ -2,6 +2,33 @@
 
 [SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [GitHub access](status-and-sync.md#github-access)
 
+## Review a local Change
+
+The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
+to name the owner, `stw review start CHANGE --reviewer AGENT` to request review, and
+`stw review post --head FULL_SHA --vote Code-Review=+2` to record a vote. Model names are
+optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
+`STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.
+
+`stw review status CHANGE --json` and `stw review status --all --json` expose the
+version-1 projection used by the local Viewer. `comment` anchors an inline finding
+against the exact Git tree. `resolve` records a disposition and `inbox` lists attention
+items. An open blocking finding keeps `check` from approving the Change. `carry` uses each
+patch set's recorded base and the local carry-over proof. `check` only reports eligibility.
+Local landing and formal GitHub review are separate owner operations.
+
+The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Change.
+Action and vote trailers appear in `git log --first-parent`. Inline findings have a
+`comments.json` entry. Additional parents retain the exact reviewed code head and base
+without extra refs. Review writers compare the previous ref value before publishing.
+Review refs stay local. The product Change metadata format is unchanged.
+
+`prune` previews by default. `prune --apply` deletes a review ref only for a closed Change
+whose recovery record has expired. It takes the Change lock used by close and reopen and
+checks the reviewed ref before deletion. A history over 1,000 actions, malformed history
+or legacy per-head refs produce exit 3 with an incomplete JSON response. A live review
+keeps its entire history. These records assume cooperating local agents and carry no identity signature.
+
 ## GitHub reads for review and readiness (internal API)
 
 `stw::github::reads` (`stw status --review` uses `issue_comments`): `Client::issue_comments`, `pr_reviews`, `check_runs`, `commit_statuses`. Every request is counted in the stats (`stw status --stats`) and none starts after the `--timeout`.

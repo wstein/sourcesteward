@@ -1,5 +1,3 @@
-use std::io::IsTerminal;
-
 use serde_json::Value;
 
 use super::{Issue, Result};
@@ -32,19 +30,8 @@ pub(super) fn sanitize_optional_model(entry: &mut Value) {
 
 impl Actor {
     pub fn from_options(id: Option<String>, model: Option<String>) -> Result<Self> {
-        // The claim port supplies the common identity resolver once this Change is stacked on it.
-        let id = id
-            .or_else(|| std::env::var("STW_AGENT").ok())
-            .unwrap_or_else(|| {
-                if std::io::stdin().is_terminal() {
-                    "human".into()
-                } else {
-                    "unknown".into()
-                }
-            });
-        if !valid_agent(&id) {
-            return Err(Issue::new(2, "invalid-agent", "invalid agent identity"));
-        }
+        let id = crate::change::claim::claim_agent(id.as_deref())
+            .map_err(|error| Issue::new(2, "invalid-agent", error.to_string()))?;
         let model = model
             .or_else(|| std::env::var("STW_MODEL").ok())
             .unwrap_or_default();

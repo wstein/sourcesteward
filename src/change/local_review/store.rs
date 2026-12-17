@@ -343,6 +343,21 @@ fn commit(
     parents: Vec<ObjectId>,
     message: String,
 ) -> Result<ObjectId> {
+    let config = repo.config_snapshot();
+    for key in [
+        "author.name",
+        "author.email",
+        "committer.name",
+        "committer.email",
+    ] {
+        if config.string(key).is_some() {
+            return Err(Issue::new(
+                1,
+                "overridden-git-identity",
+                "Git author or committer settings override the configured user identity",
+            ));
+        }
+    }
     let (name, email) = crate::replay::configured_user(repo).ok_or_else(|| {
         Issue::new(
             1,

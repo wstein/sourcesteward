@@ -32,9 +32,15 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let meta = format!("refs/stw/review/{id}/meta");
     let config = fs::read(fx.path.join(".git/config")).unwrap();
+    let claimed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &id, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(claimed.status.success(), "{claimed:?}");
     let start = review(
         &fx.path,
-        "terra-1",
+        "coordinator",
         &[
             "start",
             &id,

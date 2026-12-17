@@ -125,11 +125,15 @@ pub(super) struct Review<'a> {
 
 impl<'a> Review<'a> {
     pub fn from_subject(ctx: &Ctx, subject: &'a Subject, history: &'a [Value]) -> Result<Self> {
-        let _ = ctx;
+        let key = crate::change::claim::claim_change_ref(&subject.change.id)
+            .map_err(|error| Issue::incomplete(error.to_string()))?;
+        let claimant = crate::change::claim::read_claim(&ctx.repo, &key)
+            .map_err(|error| Issue::incomplete(error.to_string()))?
+            .map(|(_, record)| record.agent().to_owned());
         Ok(Self {
             subject,
             history,
-            claimant: None,
+            claimant,
         })
     }
 
