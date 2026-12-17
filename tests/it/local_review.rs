@@ -236,7 +236,14 @@ fn review_concurrent_history_and_malformed_tip() {
         ),
         "10"
     );
-    git(&fx.path, &["update-ref", &reference, &head]);
+    let alias = "refs/heads/review-test";
+    git(&fx.path, &["update-ref", alias, &reference]);
+    git(&fx.path, &["symbolic-ref", &reference, alias]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &id], 3)["state"],
+        "unknown"
+    );
+    git(&fx.path, &["update-ref", "--no-deref", &reference, &head]);
     assert_eq!(
         review(&fx.path, "terra-1", &["status", &id], 3)["state"],
         "unknown"

@@ -218,9 +218,10 @@ pub(super) fn list_refs(ctx: &crate::change::store::Ctx) -> Result<BTreeMap<Stri
                     "the review namespace contains an unsupported or legacy ref",
                 )
             })?;
-        let tip = ctx
-            .reference(&name)?
-            .ok_or_else(|| Issue::incomplete("review ref moved"))?;
+        let tip = found
+            .try_id()
+            .map(|id| id.detach())
+            .ok_or_else(|| Issue::incomplete("review metadata ref must be direct"))?;
         let header = ctx.repo.find_header(tip)?;
         if header.kind() != Kind::Commit || output.len() >= 2000 {
             return Err(Issue::incomplete("invalid or oversized review namespace"));
@@ -228,6 +229,16 @@ pub(super) fn list_refs(ctx: &crate::change::store::Ctx) -> Result<BTreeMap<Stri
         output.insert(id.to_owned(), tip);
     }
     Ok(output)
+}
+
+pub(super) fn tip(ctx: &crate::change::store::Ctx, change: &str) -> Result<Option<ObjectId>> {
+    ctx.reference(&ref_name(change)).map_err(|error| {
+        if error.code == "unsafe-ref" {
+            Issue::incomplete("review metadata ref must be direct")
+        } else {
+            error.into()
+        }
+    })
 }
 
 fn bounded(repo: &gix::Repository, id: ObjectId, kind: Kind, maximum: u64) -> Result<()> {
@@ -448,7 +459,7 @@ pub(super) fn append(
     let subject = format!("change:{change}");
     let head = text(&entry, "head").to_owned();
     for _ in 0..8 {
-        let previous = ctx.reference(&name)?;
+        let previous = tip(ctx, change)?;
         let history = read(&ctx.repo, change, previous)?;
         if history.len() >= LIMIT {
             return Err(Issue::incomplete("review history reached 1000 actions"));

@@ -197,7 +197,7 @@ impl Command {
             store::read(
                 &ctx.repo,
                 &subject.change.id,
-                refs.get(&subject.change.id).copied(),
+                store::tip(ctx, &subject.change.id)?,
             )
         };
         match self {
