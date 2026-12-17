@@ -94,6 +94,8 @@ override can use `--check --force` to report the override without changing
 ownership. `--steal TARGET` takes ownership and records the previous owner.
 Claims older than seven days are marked stale and remain in effect until
 released or taken over. Set `STW_AGENT` to reuse an identity across commands.
+An optional `--model MODEL` (or `STW_MODEL`) is recorded for display. Only the
+agent ID determines ownership.
 
 Claims live in local Git refs. An existing worktree owner marker stays
 readable for worktree protection. A claim can create a marker in a verified

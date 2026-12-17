@@ -2075,6 +2075,9 @@ Options:
       --as <AGENT>
           Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
 
+      --model <MODEL>
+          Optional model label for display [default: STW_MODEL]
+
       --task <TEXT>
           A short description of the work
 

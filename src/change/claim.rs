@@ -46,6 +46,9 @@ pub(crate) struct ClaimArgs {
     /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
     #[arg(long = "as", value_name = "AGENT")]
     agent: Option<String>,
+    /// Optional model label for display [default: STW_MODEL]
+    #[arg(long, value_name = "MODEL")]
+    model: Option<String>,
     /// A short description of the work
     #[arg(long, value_name = "TEXT")]
     task: Option<String>,
@@ -69,6 +72,8 @@ pub(crate) struct Claim {
     branch: String,
     #[serde(flatten)]
     owner: Owner,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
     session: String,
     task: String,
     #[serde(rename = "ref")]
@@ -86,7 +91,7 @@ struct Target {
     marker: Option<PathBuf>,
 }
 
-fn valid_agent(agent: &str) -> bool {
+pub(crate) fn valid_agent(agent: &str) -> bool {
     (1..=40).contains(&agent.len())
         && agent
             .bytes()
@@ -114,6 +119,30 @@ pub(crate) fn claim_agent(explicit: Option<&str>) -> error::Result<String> {
             "agent ID must be 1–40 characters from a–z, 0–9, . _ -",
         ))
     }
+}
+
+pub(crate) fn valid_model(model: &str) -> bool {
+    model.encode_utf16().count() <= 160
+        && model.chars().count() <= 80
+        && model.trim() == model
+        && clean(model) == model
+}
+
+pub(crate) fn claim_model(explicit: Option<&str>) -> error::Result<Option<String>> {
+    let model = match explicit {
+        Some(model) => model.to_owned(),
+        None => match std::env::var("STW_MODEL") {
+            Ok(model) => model,
+            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(_) => return Err(error::Error::usage("STW_MODEL is not valid UTF-8")),
+        },
+    };
+    if !valid_model(&model) {
+        return Err(error::Error::usage(
+            "model labels must be at most 80 characters without surrounding whitespace or controls",
+        ));
+    }
+    Ok((!model.is_empty()).then_some(model))
 }
 
 pub(crate) fn claim_change_ref(change_id: &str) -> error::Result<String> {
@@ -168,6 +197,9 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
     {
         return Err(invalid());
     }
+    claim.model = claim
+        .model
+        .filter(|model| !model.is_empty() && valid_model(model));
     claim.task = clean(&claim.task);
     claim.reference = clean(&claim.reference);
     claim.session = clean(&claim.session);
@@ -439,6 +471,8 @@ fn execute(
     repository: impl FnOnce(Option<&Path>, &str) -> error::Result<PathBuf>,
 ) -> Result<Report> {
     let agent = claim_agent(args.agent.as_deref())?;
+    let model = claim_model(args.model.as_deref())
+        .map_err(|err| Refusal::usage("invalid-model", err.to_string(), HELP))?;
     let ctx = open_place(args.place, "stw claim", repository)?;
     if args.list {
         return list(&ctx);
@@ -509,6 +543,7 @@ fn execute(
             agent: agent.clone(),
             created,
         },
+        model,
         session: input_field(&std::env::var("STW_SESSION").unwrap_or_default())?,
         task: input_field(args.task.as_deref().unwrap_or_default())?,
         reference: input_field(args.reference.as_deref().unwrap_or_default())?,

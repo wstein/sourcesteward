@@ -10,6 +10,7 @@ fn claim(repo: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(repo)
         .env_remove("STW_AGENT")
+        .env_remove("STW_MODEL")
         .args(["claim", "--json"])
         .args(args)
         .output()
@@ -220,4 +221,70 @@ fn branch_claim_from_another_checkout_marks_only_the_named_worktree() {
         .unwrap()
         .contains("author=reviewer\n"));
     assert!(!fx.path.join(".git/owner-agent").exists());
+}
+
+#[test]
+fn model_is_optional_display_metadata_with_explicit_precedence() {
+    let fx = fixture();
+    let with_env = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_MODEL", "environment model")
+            .args(["claim", "--json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let env = with_env(&["--as", "terra-1"]);
+    assert!(env.status.success());
+    let json: Value = serde_json::from_slice(&env.stdout).unwrap();
+    assert_eq!(json["claim"]["model"], "environment model");
+
+    let new = with_env(&[
+        "--as",
+        "sol-1",
+        "--model",
+        "explicit model",
+        "--steal",
+        "main",
+    ]);
+    assert!(new.status.success());
+    let json: Value = serde_json::from_slice(&new.stdout).unwrap();
+    assert_eq!(json["claim"]["model"], "explicit model");
+    assert_eq!(json["claim"]["previous"]["agent"], "terra-1");
+    assert!(json["claim"]["previous"].get("model").is_none());
+    let recorded = git(
+        &fx.path,
+        &["cat-file", "blob", "refs/stw/claim/branches/main"],
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&recorded).unwrap()["model"],
+        "explicit model"
+    );
+
+    let allowed = run(
+        &fx.path,
+        &["--as", "sol-1", "--model", "different", "--check"],
+        0,
+    );
+    assert_eq!(allowed["claim"]["model"], "explicit model");
+    let refused = run(
+        &fx.path,
+        &["--as", "terra-1", "--model", "explicit model", "--check"],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "claimed-by-other");
+    let invalid = run(
+        &fx.path,
+        &["--as", "sol-1", "--model", "bad\nlabel", "--check"],
+        2,
+    );
+    assert_eq!(invalid["error"]["code"], "invalid-model");
+    assert_eq!(
+        git(
+            &fx.path,
+            &["cat-file", "blob", "refs/stw/claim/branches/main"]
+        ),
+        recorded
+    );
 }
