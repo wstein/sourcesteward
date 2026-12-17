@@ -32,7 +32,26 @@ pub(super) struct PatchReview<'a> {
 }
 
 pub(super) fn clean(value: &str, max: usize) -> String {
-    crate::github::reads::escape_untrusted(value, max).0
+    value
+        .chars()
+        .take(max)
+        .map(|c| {
+            if (c.is_control() && !matches!(c, '\n' | '\t'))
+                || crate::github::reads::is_invisible(c)
+            {
+                '�'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+pub(super) fn title(value: &str) -> String {
+    clean(value, 120)
+        .replace(['\n', '\t'], " ")
+        .trim()
+        .to_owned()
 }
 
 fn score(rows: &[&Value], owner: &str, previous: &BTreeMap<String, Assessment>) -> Assessment {
@@ -226,14 +245,11 @@ impl<'a> Review<'a> {
             .iter()
             .rev()
             .find(|row| row["kind"] == "request");
-        clean(
-            if name.is_empty() {
-                snapshot.map_or("", |row| text(row, "title"))
-            } else {
-                name
-            },
-            120,
-        )
+        title(if name.is_empty() {
+            snapshot.map_or("", |row| text(row, "title"))
+        } else {
+            name
+        })
     }
 
     pub fn effective_base(&self, ps: PatchSet) -> Option<ObjectId> {

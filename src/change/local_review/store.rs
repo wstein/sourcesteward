@@ -312,6 +312,17 @@ pub(super) fn read(
         }
         provenance.extend([head, base]);
         actor::sanitize_optional_model(&mut entry);
+        for (field, limit) in [
+            ("text", 2000),
+            ("note", 2000),
+            ("body", 2000),
+            ("file", 4096),
+            ("title", 120),
+        ] {
+            if let Some(value) = entry[field].as_str() {
+                entry[field] = json!(super::policy::clean(value, limit));
+            }
+        }
         entries.push(entry);
         current = previous;
     }

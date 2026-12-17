@@ -230,7 +230,7 @@ impl Command {
                     "request",
                     json!({
                         "state":state, "reviewers":reviewers, "note":"", "patch_id":patch_id,
-                        "title":policy::clean(subject.change.name(),120),
+                        "title":policy::title(subject.change.name()),
                     }),
                     |_| Ok(()),
                 )?;
@@ -268,7 +268,7 @@ impl Command {
                 };
                 let body = body_file.map(read_body).transpose()?.unwrap_or_default();
                 if body.lines().any(|line| {
-                    matches!(crate::review::parse_strict(line), Some(_))
+                    crate::review::parse_strict(line).is_some()
                         || line.trim_start().starts_with("Review:")
                         || line.trim_start().starts_with("Carried-over:")
                 }) {

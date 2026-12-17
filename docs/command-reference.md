@@ -15,7 +15,7 @@ Commands:
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   add          Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
   ready-check  Check the read-only preconditions for marking a pull request ready
-  review       Review helpers (read-only)
+  review       Review saved Changes locally or compare pull-request heads
   prove        Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)
   absorb       Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
@@ -515,26 +515,31 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review`
 
 ```text
-Review helpers (read-only)
+Review saved Changes locally or compare pull-request heads
 
 Usage: stw review <COMMAND>
 
 Commands:
   carry-over  May the review of a pull request head be carried over to a rewritten head? Prints the `Carried-over:` line for a yes; posts nothing
+  start       Open a local review request for a saved Change patch set
+  post        Record review votes for an exact local patch-set head
+  comment     Record an inline finding on the saved Git tree
+  resolve     Resolve, skip or reopen a finding
+  status      Read saved patch sets and their reviews
+  inbox       Read the attention items for this agent
+  check       Check local submission requirements without updating refs
+  carry       Carry a trusted local review over a proven trivial rebase
+  abandon     Abandon the review request while retaining the Change
+  prune       Preview pruning, or delete review refs of closed, expired Changes
   help        Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
           Print help (see a summary with '-h')
 
-Exit codes:
-  0  everything asked for worked
-  1  the command ran, but a repository could not be read, `sync` failed in one, `tidy apply`
-     failed a step (a branch, worktree, registration or the exclude file), `tidy restore` left an
-     entry not restored, or `sync restore` found no run or left an entry unrestored
-  2  usage error or unusable workspace (nothing was done)
-
---json prints one JSON object with "schema_version" (see README.md).
+Local review commands store a Git commit chain in refs/stw/review/<id>/meta.
+Local --json reports v=1. Exit 3 means the review data is incomplete.
+The existing carry-over command separately compares pull-request heads.
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -578,6 +583,384 @@ Exit codes:
   0  carry-over allowed
   1  not allowed, or a step could not run (the result is still printed)
   2  usage error
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review start`
+
+```text
+Open a local review request for a saved Change patch set
+
+Usage: stw review start [OPTIONS] [CHANGE]
+
+Arguments:
+  [CHANGE]
+
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --base <BASE>
+
+
+      --ps <PS>
+
+
+      --wip
+
+
+      --reviewer <REVIEWERS>
+
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review post`
+
+```text
+Record review votes for an exact local patch-set head
+
+Usage: stw review post [OPTIONS] --head <HEAD> --vote <LABEL=VALUE>
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --head <HEAD>
+
+
+      --vote <LABEL=VALUE>
+
+
+      --body-file <FILE|->
+
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review comment`
+
+```text
+Record an inline finding on the saved Git tree
+
+Usage: stw review comment [OPTIONS] --head <HEAD> --file <FILE> --line <LINE> --severity <SEVERITY> --text <TEXT>
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --head <HEAD>
+
+
+      --file <FILE>
+
+
+      --line <LINE>
+
+
+      --severity <SEVERITY>
+          [possible values: blocking, nit, info]
+
+      --text <TEXT>
+
+
+      --reply-to <REPLY_TO>
+
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review resolve`
+
+```text
+Resolve, skip or reopen a finding
+
+Usage: stw review resolve [OPTIONS] --head <HEAD> <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --head <HEAD>
+
+
+      --resolved
+
+
+      --by-head <BY_HEAD>
+
+
+      --skipped
+
+
+      --reopen
+
+
+      --note <NOTE>
+          [default: ""]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review status`
+
+```text
+Read saved patch sets and their reviews
+
+Usage: stw review status [OPTIONS] [CHANGE]
+
+Arguments:
+  [CHANGE]
+
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --all
+
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review inbox`
+
+```text
+Read the attention items for this agent
+
+Usage: stw review inbox [OPTIONS]
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review check`
+
+```text
+Check local submission requirements without updating refs
+
+Usage: stw review check [OPTIONS] [CHANGE]
+
+Arguments:
+  [CHANGE]
+
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review carry`
+
+```text
+Carry a trusted local review over a proven trivial rebase
+
+Usage: stw review carry [OPTIONS] --from <FROM> --to <TO>
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --from <FROM>
+
+
+      --to <TO>
+
+
+      --base <BASE>
+
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review abandon`
+
+```text
+Abandon the review request while retaining the Change
+
+Usage: stw review abandon [OPTIONS] [CHANGE]
+
+Arguments:
+  [CHANGE]
+
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --note <NOTE>
+          [default: ""]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw review prune`
+
+```text
+Preview pruning, or delete review refs of closed, expired Changes
+
+Usage: stw review prune [OPTIONS]
+
+Options:
+  -C <PATH>
+          Repository or worktree directory
+
+          [default: .]
+
+      --as <AGENT>
+          Agent ID (overrides STW_AGENT)
+
+      --model <MODEL>
+          Optional display label (overrides STW_MODEL)
+
+      --json
+          Print JSON version 1
+
+      --plan
+
+
+      --apply
+
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

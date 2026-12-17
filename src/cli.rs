@@ -63,7 +63,7 @@ enum Command {
     /// Check the read-only preconditions for marking a pull request ready
     ReadyCheck(ReadyCheckArgs),
     /// Review saved Changes locally or compare pull-request heads
-    #[command(subcommand_required = true, arg_required_else_help = true, after_help = EXIT_CODES)]
+    #[command(subcommand_required = true, arg_required_else_help = true, after_help = LOCAL_REVIEW_HELP)]
     Review {
         #[command(subcommand)]
         command: ReviewCommand,
@@ -334,6 +334,11 @@ enum TidyCommand {
     #[command(after_help = EXIT_CODES)]
     History(HistoryArgs),
 }
+
+const LOCAL_REVIEW_HELP: &str = "\
+Local review commands store a Git commit chain in refs/stw/review/<id>/meta.
+Local --json reports v=1. Exit 3 means the review data is incomplete.
+The existing carry-over command separately compares pull-request heads.";
 
 #[derive(Subcommand)]
 enum ReviewCommand {

@@ -333,3 +333,60 @@ fn review_prune_requires_exact_closed_expiration() {
         "abandoned"
     );
 }
+
+#[test]
+fn review_rejects_an_oversized_history_and_keeps_the_live_ref() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let meta = format!("refs/stw/review/{id}/meta");
+    let original = git(&fx.path, &["rev-parse", &meta]);
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &original]);
+    let tree = git(&fx.path, &["show", "-s", "--format=%T", &original]);
+    let parents = git(&fx.path, &["show", "-s", "--format=%P", &original]);
+    let parents: Vec<_> = parents.split_whitespace().collect();
+    let mut previous = original;
+    for seq in 2..=1001 {
+        let revised = message.replace("Stw-Sequence: 1\n", &format!("Stw-Sequence: {seq}\n"));
+        previous = git(
+            &fx.path,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &previous,
+                "-p",
+                parents[1],
+                "-p",
+                parents[2],
+                "-m",
+                &revised,
+            ],
+        );
+        if seq == 1000 {
+            git(&fx.path, &["update-ref", &meta, &previous]);
+            assert_eq!(
+                review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0]["versions"][0]
+                    ["entries"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1000
+            );
+            assert_eq!(
+                review(&fx.path, "terra-1", &["start", &id], 3)["code"],
+                "incomplete"
+            );
+            assert_eq!(git(&fx.path, &["rev-parse", &meta]), previous);
+        }
+    }
+    git(&fx.path, &["update-ref", &meta, &previous]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &id], 3)["state"],
+        "unknown"
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["prune", "--apply"], 0)["actions"],
+        serde_json::json!([])
+    );
+}
