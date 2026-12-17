@@ -283,7 +283,7 @@ impl Command {
                     "v":1, "request":entry, "patch_id":patch_id,
                     "summary": format!("review request: head={head} base={base} patch-id={patch_id} subject=change:{id} ps={}", ps.number),
                     "commands":{"worktree":format!("git worktree add --detach <path> {head}"),
-                        "post":format!("stw review post --head {head} --vote Code-Review=+2")},
+                        "post":format!("stw review post --head {head} --vote Code-Review=+2 --body-file RATIONALE")},
                 }))
             }
             Self::Post {
@@ -341,6 +341,8 @@ impl Command {
                                 "clear-with-open-blocking",
                                 "resolve open blocking findings before posting CLEAR",
                             ))
+                        } else if verdict == "CLEAR" && !body.chars().any(|c| c.is_alphanumeric()) {
+                            Err(Issue::new(1, "clear-rationale-required", "give a concise reason for CLEAR with --body-file FILE or --body-file -"))
                         } else {
                             Ok(())
                         }

@@ -137,6 +137,17 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         0,
     );
     review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the changed lines and test results.").unwrap();
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-1",
+            &["post", "--head", &fixed, "--vote", "Code-Review=+2"],
+            1
+        )["code"],
+        "clear-rationale-required"
+    );
     let clear = review(
         &fx.path,
         "sol-1",
@@ -146,6 +157,8 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
             &fixed,
             "--vote",
             "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
             "--model",
             "Sol/1",
         ],
@@ -256,6 +269,8 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, workspace, old) = saved(&fx.path);
     review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the changed lines and test results.").unwrap();
     review(
         &fx.path,
         "sol-1",
@@ -265,6 +280,8 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
             &old,
             "--vote",
             "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
             "--model",
             "Source model",
         ],
