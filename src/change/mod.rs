@@ -110,7 +110,7 @@ enum ChangeCommand {
     Land {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
-        /// Target branch [default: main, else master]; a remote-tracking branch is only proved
+        /// Target branch or full ref [default: main, else master]; a remote-tracking branch is only proved
         #[arg(long, value_name = "BRANCH")]
         into: Option<String>,
         /// Run this shell command in the workspace on the exact head before the move (repeatable)
@@ -119,6 +119,9 @@ enum ChangeCommand {
         /// The reviewed head in full; refuses any other and never rebases
         #[arg(long, value_name = "SHA")]
         expect_head: Option<String>,
+        /// The target commit in full; requires --expect-head and --into with a full ref name
+        #[arg(long, value_name = "SHA", requires_all = ["expect_head", "into"])]
+        expect_target: Option<String>,
         /// Remove ignored entries that are too large to be copied
         #[arg(long, alias = "discard-large")]
         force: bool,
@@ -402,6 +405,7 @@ fn execute(
             into,
             check,
             expect_head,
+            expect_target,
             force,
             expires_days,
             dry_run,
@@ -413,6 +417,7 @@ fn execute(
                 into,
                 checks: check,
                 expect_head,
+                expect_target,
                 force,
                 expires_days,
                 dry_run,

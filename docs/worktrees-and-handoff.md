@@ -75,6 +75,33 @@ Keep the source idle during capture. HEAD or index changes detected before
 publication cause a refusal. Checkpoints survive loss of a worktree while their
 Git objects remain available. Recovery after VM loss needs independent storage.
 
+## Preview a Change landing
+
+Use the full commit IDs of the reviewed work and the expected target, together
+with the target's full ref name.
+
+```sh
+stw change land "$change" --into refs/heads/landing \
+  --expect-head "$reviewed_sha" --expect-target "$target_sha" --dry-run --json
+```
+
+The preview lists `target_ref`, `moved_from`, `work_heads`, and the commits
+under consideration. It writes no refs, objects, or workspace files and runs no
+checks. If the work is already integrated, `would_move` is false and `proof` gives
+the ancestor, patch-ID, or changed-path evidence against the exact target. Apply
+will confirm the proof before closing the Change. A remote-tracking ref can
+supply this proof.
+
+`--expect-target` requires `--expect-head` and a full `--into` ref name. Apply
+refuses a stale target or work head, including when a check moves the target.
+When a ref must move, `lease_apply_supported` requires an unchecked-out local
+target and a fast-forward. Apply updates that ref only if its old commit still
+matches the expected target. A checked-out target can be previewed, and can
+close a Change on proof of integration. Its movement uses the ordinary
+worktree-aware landing path, which does not offer a target lease. A lease
+guards the ref update. Git commands run independently of SourceSteward can
+still race workspace checks or the later close.
+
 ## Local rebase proof: `stw prove` (new)
 
 New behavior without a Go counterpart (AGENTS.md "Scripts first, then product": the owner accepts it live; recipe in the

@@ -1086,3 +1086,234 @@ fn exact_head_rechecks_the_workspace_after_landing_preflight() {
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head);
     assert!(live(&fx, &id) && ws.is_dir());
 }
+
+#[test]
+fn leased_preview_is_read_only_and_checked_out_movement_is_refused() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    let args = [
+        "land",
+        &id,
+        "--into",
+        "refs/heads/main",
+        "--expect-head",
+        &head,
+        "--expect-target",
+        &base,
+        "--check",
+        "touch must-not-exist",
+    ];
+    let before = (snapshot(&fx, &ws), git(&fx.path, &["count-objects"]));
+    let plan = json(&fx.path, &[args.as_slice(), &["--dry-run"]].concat(), 0);
+    assert_eq!(plan["target_ref"], "refs/heads/main");
+    assert_eq!(plan["head"], head);
+    assert_eq!(plan["moved_from"], base);
+    assert_eq!(plan["work_heads"], j!([head]));
+    assert_eq!(plan["commits"][0]["sha"], head);
+    assert_eq!(plan["writes"], j!([]));
+    assert_eq!(plan["would_check"], j!(["touch must-not-exist"]));
+    assert_eq!(plan["would_move"], true);
+    assert_eq!(plan["rebase_needed"], false);
+    assert_eq!(plan["lease_apply_supported"], false);
+    assert_eq!(plan["proof"], Value::Null);
+    refused(&fx, &ws, &args[1..], "target-checked-out");
+    assert_eq!(
+        (snapshot(&fx, &ws), git(&fx.path, &["count-objects"])),
+        before
+    );
+    assert!(!ws.join("must-not-exist").exists());
+}
+
+#[test]
+fn leased_apply_moves_an_unchecked_out_target() {
+    let fx = repo();
+    let (id, _, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    git(&fx.path, &["branch", "landing", &base]);
+    let doc = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--into",
+            "refs/heads/landing",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+        ],
+        0,
+    );
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert_eq!(doc["via"], "ref compare-and-swap");
+    assert_eq!(doc["expect_target"], base);
+    assert_eq!(doc["target_ref"], "refs/heads/landing");
+    assert_eq!(git(&fx.path, &["rev-parse", "refs/heads/landing"]), head);
+    assert_eq!(main_head(&fx), base);
+}
+
+#[test]
+fn leased_apply_refuses_a_stale_target_or_head_and_never_rebases() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    let advanced = commit(&fx.path, "unrelated", "new target\n", "target moved");
+    let args = |wanted, target| {
+        [
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            wanted,
+            "--expect-target",
+            target,
+            "--dry-run",
+        ]
+    };
+    refused(&fx, &ws, &args(&head, &base), "target-outdated");
+    refused(&fx, &ws, &args(&base, &advanced), "review-outdated");
+    refused(&fx, &ws, &args(&head, &advanced), "review-outdated");
+}
+
+#[test]
+fn leased_apply_rechecks_the_target_after_checks() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    git(&fx.path, &["branch", "landing", &base]);
+    json(&fx.path, &["save", &id], 0);
+    let action = format!(
+        "'{}' -C '{}' update-ref refs/heads/landing {head} {base}",
+        real_git().display(),
+        fx.path.display()
+    );
+    let doc = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--into",
+            "refs/heads/landing",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+            "--check",
+            &action,
+        ],
+        1,
+    );
+    assert_eq!(doc["error"]["code"], "target-outdated", "{doc}");
+    assert_eq!(doc["writes"], j!([]));
+    assert!(live(&fx, &id) && ws.is_dir());
+    assert_eq!(git(&fx.path, &["rev-parse", "refs/heads/landing"]), head);
+    assert_eq!(main_head(&fx), base);
+}
+
+#[test]
+fn leased_preview_and_close_report_the_same_proof() {
+    for kind in ["ancestor", "patch-id", "tree"] {
+        let fx = repo();
+        let (id, ws, first) = change_with(&fx, "one");
+        let target = "refs/heads/main";
+        let head = if kind == "ancestor" {
+            git(&fx.path, &["merge", "-q", "--ff-only", &first]);
+            first
+        } else {
+            let second = commit(&ws, "two", "2\n", "two");
+            commit(&fx.path, "unrelated", "u\n", "unrelated");
+            if kind == "patch-id" {
+                git(&fx.path, &["cherry-pick", &first, &second]);
+            } else {
+                git(&fx.path, &["merge", "-q", "--squash", &second]);
+                git(&fx.path, &["commit", "-qm", "squash"]);
+            }
+            second
+        };
+        let against = main_head(&fx);
+        let args = [
+            "land",
+            &id,
+            "--into",
+            target,
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &against,
+        ];
+        let before = snapshot(&fx, &ws);
+        let plan = json(&fx.path, &[args.as_slice(), &["--dry-run"]].concat(), 0);
+        assert_eq!(plan["proof"]["kind"], kind, "{plan}");
+        assert_eq!(plan["proof"]["against"], against);
+        assert_eq!(plan["would_move"], false);
+        assert_eq!(plan["lease_apply_supported"], true);
+        assert_eq!(snapshot(&fx, &ws), before);
+        let actual = json(&fx.path, &args, 0);
+        assert_eq!(actual["moved"], false);
+        assert_eq!(actual["proof"], plan["proof"]);
+        assert_eq!(main_head(&fx), against);
+    }
+}
+
+#[test]
+fn lease_uses_the_qualified_ref_even_when_a_local_branch_shadows_the_remote_name() {
+    let fx = repo();
+    let (id, _, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    let remote = "refs/remotes/origin/main";
+    git(&fx.path, &["branch", "origin/main", &base]);
+    git(&fx.path, &["update-ref", remote, &head]);
+    let plan = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--into",
+            remote,
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &head,
+            "--dry-run",
+        ],
+        0,
+    );
+    assert_eq!(plan["target_ref"], remote);
+    assert_eq!(plan["proof"]["kind"], "ancestor");
+    assert_eq!(plan["would_move"], false);
+    assert_eq!(
+        git(&fx.path, &["rev-parse", "refs/heads/origin/main"]),
+        base
+    );
+}
+
+#[test]
+fn a_target_lease_requires_a_full_ref_and_object_id() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    let before = snapshot(&fx, &ws);
+    for (target, wanted, code) in [
+        ("main", base.as_str(), "target-ref-required"),
+        ("refs/heads/main", &base[..12], "short-target-sha"),
+    ] {
+        let doc = json(
+            &fx.path,
+            &[
+                "land",
+                &id,
+                "--into",
+                target,
+                "--expect-head",
+                &head,
+                "--expect-target",
+                wanted,
+                "--dry-run",
+            ],
+            2,
+        );
+        assert_eq!(doc["error"]["code"], code, "{doc}");
+    }
+    assert_eq!(snapshot(&fx, &ws), before);
+}

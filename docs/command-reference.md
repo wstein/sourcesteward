@@ -1788,13 +1788,16 @@ Arguments:
 
 Options:
       --into <BRANCH>
-          Target branch [default: main, else master]; a remote-tracking branch is only proved
+          Target branch or full ref [default: main, else master]; a remote-tracking branch is only proved
 
       --check <CMD>
           Run this shell command in the workspace on the exact head before the move (repeatable)
 
       --expect-head <SHA>
           The reviewed head in full; refuses any other and never rebases
+
+      --expect-target <SHA>
+          The target commit in full; requires --expect-head and --into with a full ref name
 
       --force
           Remove ignored entries that are too large to be copied

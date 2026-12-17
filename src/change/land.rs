@@ -24,6 +24,7 @@ pub struct Options {
     pub into: Option<String>,
     pub checks: Vec<String>,
     pub expect_head: Option<String>,
+    pub expect_target: Option<String>,
     pub force: bool,
     pub expires_days: u64,
     pub dry_run: bool,
@@ -49,6 +50,25 @@ fn exists(ctx: &Ctx, refname: &str) -> Result<bool> {
 }
 
 fn target(ctx: &Ctx, into: Option<&str>) -> Result<Target> {
+    if let Some(refname) =
+        into.filter(|name| name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
+    {
+        let local = refname.strip_prefix("refs/heads/");
+        if let Some(name) = local.or_else(|| refname.strip_prefix("refs/remotes/")) {
+            if exists(ctx, refname)? {
+                return Ok(Target {
+                    name: name.into(),
+                    refname: refname.into(),
+                    local: local.is_some(),
+                });
+            }
+        }
+        return Err(Refusal::new(
+            "missing-branch",
+            format!("no branch {refname}"),
+            "stw change",
+        ));
+    }
     let names: Vec<&str> = match into {
         Some(name) => vec![name],
         None => vec!["main", "master"],
@@ -454,6 +474,32 @@ fn commits(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+fn target_lease(target: &Target, expected: ObjectId, current: Option<ObjectId>) -> Result<()> {
+    if current == Some(expected) {
+        return Ok(());
+    }
+    let found = current.map_or_else(|| "missing".into(), |oid| oid.to_string());
+    Err(Refusal::new(
+        "target-outdated",
+        format!(
+            "{} was expected at {expected}, found {found}",
+            target.refname
+        ),
+        "repeat the landing preview against the current target",
+    ))
+}
+
+fn checked_out_lease(target: &Target) -> Refusal {
+    Refusal::new(
+        "target-checked-out",
+        format!(
+            "{} is checked out; an exact target lease can only move an unchecked-out branch",
+            target.refname
+        ),
+        "use an unchecked-out target or review the ordinary fast-forward workflow",
+    )
+}
+
 fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) -> Result<()> {
     if let Some(reviewed) = reviewed {
         if tips != [reviewed] {
@@ -475,7 +521,29 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     let look = format!("stw change show {cid}");
-    let (change, aside) = if options.dry_run {
+    let lease = options
+        .expect_target
+        .as_ref()
+        .map(|value| {
+            if !options.into.as_deref().is_some_and(|name| {
+                name.starts_with("refs/heads/") || name.starts_with("refs/remotes/")
+            }) {
+                return Err(Refusal::usage(
+                    "target-ref-required",
+                    "--expect-target needs --into refs/heads/... or --into refs/remotes/...",
+                    "stw change land ID --help",
+                ));
+            }
+            ObjectId::from_hex(value.as_bytes()).map_err(|_| {
+                Refusal::usage(
+                    "short-target-sha",
+                    "--expect-target needs the full commit id",
+                    "stw change land ID --help",
+                )
+            })
+        })
+        .transpose()?;
+    let (change, aside) = if options.dry_run || lease.is_some() {
         (change, None)
     } else {
         close::set_leftover_aside(ctx, change)?
@@ -511,9 +579,11 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         ));
     }
     let target = target(ctx, options.into.as_deref())?;
-    let mut old = ctx
-        .reference(&target.refname)?
-        .ok_or_else(|| Refusal::failed(format!("{} is gone", target.refname)))?;
+    let current = ctx.reference(&target.refname)?;
+    if let Some(expected) = lease {
+        target_lease(&target, expected, current)?;
+    }
+    let mut old = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.refname)))?;
     let reviewed = options
         .expect_head
         .as_deref()
@@ -576,6 +646,9 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             ));
         }
         checkout = target_checkout(ctx, &target)?;
+        if lease.is_some() && checkout.is_some() && !options.dry_run {
+            return Err(checked_out_lease(&target));
+        }
     }
     // what closing would refuse is refused before anything moves
     let removal = close::preflight(ctx, &update.change, &place, options.force)?;
@@ -613,9 +686,30 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 list.len()
             )
         };
+        if let Ok(proof) = &proved {
+            let _ = writeln!(report.text, "proof: {proof}");
+        }
+        if lease.is_some() && checkout.is_some() {
+            report
+                .text
+                .push_str("the target is checked out; leased apply would be refused\n");
+        }
         report.text.push_str("nothing was written\n");
         report.field("id", json!(cid));
         report.field("target", json!(target.name));
+        report.field("target_ref", json!(target.refname));
+        report.field(
+            "work_heads",
+            json!(tips.iter().map(ToString::to_string).collect::<Vec<_>>()),
+        );
+        report.field(
+            "proof",
+            proved.as_ref().ok().cloned().unwrap_or(Value::Null),
+        );
+        report.field(
+            "lease_apply_supported",
+            json!(checkout.is_none() && plan.is_none()),
+        );
         report.field("checkout", json!(checkout.as_deref().map(p2s)));
         report.field("head", json!(head.to_string()));
         report.field("moved_from", json!(old.to_string()));
@@ -683,6 +777,16 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 require_reviewed(&work_heads(ctx, &latest.change)?, reviewed, cid)?;
             }
             let current = ctx.reference(&target.refname)?;
+            if let Some(expected) = lease {
+                target_lease(&target, expected, current)?;
+                if target_checkout(ctx, &target)?.is_some() {
+                    return Err(checked_out_lease(&target));
+                }
+                ctx.update_refs(&[(target.refname.clone(), Some(expected), Some(head))])?;
+                moved = true;
+                moved_via = Some("ref compare-and-swap".into());
+                return Ok(());
+            }
             if current != Some(old) {
                 old = require_forward(ctx, &target, old, current)?;
                 continue;
@@ -724,9 +828,16 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         if crate::signals::stopped() {
             return Err(Refusal::interrupted());
         }
-        let current = ctx
-            .reference(&target.refname)?
-            .ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
+        let _repository = if lease.is_some() {
+            Some(ctx.repo_lock()?)
+        } else {
+            None
+        };
+        let current = ctx.reference(&target.refname)?;
+        if let Some(expected) = lease {
+            target_lease(&target, if moved { head } else { expected }, current)?;
+        }
+        let current = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
         let update = close::unsaved(ctx, &change, &place)?;
         let tips = work_heads(ctx, &update.change)?;
         require_reviewed(&tips, reviewed, cid)?;
@@ -759,8 +870,8 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         Ok(done) => done,
         Err(mut refusal) => {
             if moved {
-                let (action, next) = if refusal.code == "review-outdated" {
-                    ("inspect with", refusal.next.clone())
+                let (action, next) = if refusal.code == "review-outdated" || lease.is_some() {
+                    ("inspect with", format!("stw change show {cid}"))
                 } else {
                     ("finish with", finish)
                 };
@@ -832,6 +943,8 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let list = commits(ctx, old, head)?;
     report.field("id", json!(cid));
     report.field("target", json!(target.name));
+    report.field("target_ref", json!(target.refname));
+    report.field("expect_target", json!(options.expect_target));
     report.field("moved", json!(moved));
     report.field("moved_from", json!(old.to_string()));
     report.field(
