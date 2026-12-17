@@ -75,6 +75,30 @@ Keep the source idle during capture. HEAD or index changes detected before
 publication cause a refusal. Checkpoints survive loss of a worktree while their
 Git objects remain available. Recovery after VM loss needs independent storage.
 
+## Claim a local branch or Change
+
+Use a claim to record who is working on a branch or Change. Inside a Change's
+detached workspace, the default target is that Change. In a branch checkout
+the default is the branch. A detached Change and its base branch have
+independent claims.
+
+```sh
+stw claim --as terra-1 --task "Clarify the review checklist"
+stw claim --list
+stw claim --check --as sol-1 CHANGE_ID
+stw claim --release --as terra-1 CHANGE_ID
+```
+
+A different owner, including `human`, causes the check to exit 1. A planned
+override can use `--check --force` to report the override without changing
+ownership. `--steal TARGET` takes ownership and records the previous owner.
+Claims older than seven days are marked stale and remain in effect until
+released or taken over. Set `STW_AGENT` to reuse an identity across commands.
+
+Claims live in local Git refs. An existing worktree owner marker stays
+readable for worktree protection. A claim can create a marker in a verified
+workspace. Release clears the claim ref. Use `--json` for script output.
+
 ## Author and check a Change
 
 Run these commands in the detached workspace created by `stw change start`.
