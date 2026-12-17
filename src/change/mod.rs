@@ -1,6 +1,7 @@
 //! `stw change`: a change instead of a branch as the unit of work (D-20261213-01). Stage 1 of the port of
 //! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`; stage 2: `land`, `publish`,
 //! `abandon` and `reopen`. Names and output follow the accepted command line design (D-20261214-09).
+pub(crate) mod claim;
 mod close;
 mod edges;
 mod id;
@@ -23,6 +24,8 @@ use crate::error::exit;
 use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
 use crate::output::{p2s, print_json, short};
 use store::{Change, Ctx, Workspace, CLOSED, LIVE};
+
+pub(crate) use claim::{run as run_claim, ClaimArgs};
 
 const NAME_LIMIT: usize = 120;
 
@@ -327,7 +330,11 @@ pub(crate) fn run(
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
     };
     let json = args.place.json;
-    match execute(args, repository) {
+    render_report(command, json, execute(args, repository))
+}
+
+fn render_report(command: &str, json: bool, result: Result<Report>) -> u8 {
+    match result {
         Ok(report) => {
             if json {
                 let mut doc = document(command, report.outcome, &report.writes, &report.next);
@@ -366,15 +373,14 @@ pub(crate) fn run(
     }
 }
 
-fn execute(
-    args: ChangeArgs,
+fn open_place(
+    place: Place,
+    command: &str,
     repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
-) -> Result<Report> {
-    let place = args.place;
+) -> Result<Ctx> {
     if let Some(dir) = &place.directory {
-        std::env::set_current_dir(dir).map_err(|e| {
-            Refusal::usage("usage", format!("-C {}: {e}", dir.display()), "stw change")
-        })?;
+        std::env::set_current_dir(dir)
+            .map_err(|e| Refusal::usage("usage", format!("-C {}: {e}", dir.display()), command))?;
     }
     let dir = match &place.repo {
         Some(name) => repository(place.root.as_deref(), name)?,
@@ -383,7 +389,14 @@ fn execute(
             None => std::env::current_dir()?,
         },
     };
-    let ctx = Ctx::open(&dir)?;
+    Ctx::open(&dir)
+}
+
+fn execute(
+    args: ChangeArgs,
+    repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
+) -> Result<Report> {
+    let ctx = open_place(args.place, "stw change", repository)?;
     match args.command {
         None => overview(&ctx, args.all),
         Some(ChangeCommand::List { all }) => overview(&ctx, all || args.all),

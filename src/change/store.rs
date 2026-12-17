@@ -260,6 +260,10 @@ impl Ctx {
     /// One ref transaction: every `(ref, old, new)` changes only while the ref is at `old` (`None`: absent);
     /// without a new value the ref is deleted.
     pub fn update_refs(&self, updates: &[RefUpdate]) -> Result<()> {
+        self.update_refs_for(updates, "change")
+    }
+
+    pub(super) fn update_refs_for(&self, updates: &[RefUpdate], operation: &str) -> Result<()> {
         let mut edits = Vec::with_capacity(updates.len());
         for (name, old, new) in updates {
             let name: FullName = name
@@ -276,7 +280,7 @@ impl Ctx {
                         log: LogChange {
                             mode: RefLog::AndReference,
                             force_create_reflog: false,
-                            message: "stw: change".into(),
+                            message: format!("stw: {operation}").into(),
                         },
                         expected,
                         new: Target::Object(*new),
@@ -296,8 +300,8 @@ impl Ctx {
         let moved = |why: String| {
             Refusal::new(
                 "moved-since",
-                format!("the refs of the change were not written: {why}"),
-                "stw change",
+                format!("the refs of the {operation} were not written: {why}"),
+                format!("stw {operation}"),
             )
         };
         let done = store

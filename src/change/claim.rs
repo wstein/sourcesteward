@@ -1,0 +1,559 @@
+//! Repository-local claims, in the v1 layout of the accepted MoonBit spike.
+use std::fmt::Write as _;
+use std::fs::{File, OpenOptions};
+use std::io::{self, IsTerminal, Read, Write};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use gix::{ObjectId, Repository};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{
+    current_id, id, open_place, render_report, require_open, Ctx, Place, Refusal, Report, Result,
+    Workspace,
+};
+use crate::error;
+
+const PREFIX: &str = "refs/stw/claim/";
+const MAX_RECORD: u64 = 16 * 1024;
+const MAX_FIELD: usize = 200;
+const MAX_MARKER: u64 = 4096;
+const MAX_CLAIMS: usize = 1000;
+const STALE_AFTER: i64 = 7 * 24 * 60 * 60;
+const HELP: &str = "stw claim --help";
+
+#[derive(Args)]
+pub(crate) struct ClaimArgs {
+    /// Local branch, full Change ID, or change:ID [default: the current branch or Change]
+    target: Option<String>,
+    /// Show repository-local claims. Claims older than seven days are marked stale.
+    #[arg(long, conflicts_with_all = ["target", "release", "steal", "check", "task", "reference"])]
+    list: bool,
+    /// Ask whether the target has a different owner. Writes nothing.
+    #[arg(long, conflicts_with_all = ["release", "steal", "task", "reference"])]
+    check: bool,
+    /// Report that the check was overridden, even if a different owner holds the claim
+    #[arg(long, requires = "check")]
+    force: bool,
+    /// Release a claim held by this agent
+    #[arg(long, conflicts_with_all = ["steal", "task", "reference"])]
+    release: bool,
+    /// Take over a claim and record its previous owner
+    #[arg(long, requires = "target")]
+    steal: bool,
+    /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+    #[arg(long = "as", value_name = "AGENT")]
+    agent: Option<String>,
+    /// A short description of the work
+    #[arg(long, value_name = "TEXT")]
+    task: Option<String>,
+    /// A local reference for the work, such as a ticket identifier
+    #[arg(long = "ref", value_name = "TEXT")]
+    reference: Option<String>,
+    #[command(flatten)]
+    place: Place,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Owner {
+    agent: String,
+    created: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Claim {
+    v: u32,
+    subject: String,
+    branch: String,
+    #[serde(flatten)]
+    owner: Owner,
+    session: String,
+    task: String,
+    #[serde(rename = "ref")]
+    reference: String,
+    epoch: i64,
+    head_at_claim: String,
+    previous: Option<Owner>,
+}
+
+struct Target {
+    subject: String,
+    branch: String,
+    key: String,
+    head: ObjectId,
+    marker: Option<PathBuf>,
+}
+
+fn valid_agent(agent: &str) -> bool {
+    (1..=40).contains(&agent.len())
+        && agent
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
+}
+
+pub(crate) fn claim_agent(explicit: Option<&str>) -> error::Result<String> {
+    let agent = match explicit {
+        Some(agent) => agent.to_owned(),
+        None => match std::env::var("STW_AGENT") {
+            Ok(agent) => agent,
+            Err(std::env::VarError::NotPresent) => if io::stdin().is_terminal() {
+                "human"
+            } else {
+                "unknown"
+            }
+            .to_owned(),
+            Err(_) => return Err(error::Error::usage("STW_AGENT is not valid UTF-8")),
+        },
+    };
+    if valid_agent(&agent) {
+        Ok(agent)
+    } else {
+        Err(error::Error::usage(
+            "agent ID must be 1–40 characters from a–z, 0–9, . _ -",
+        ))
+    }
+}
+
+pub(crate) fn claim_change_ref(change_id: &str) -> error::Result<String> {
+    if !id::is_canonical(change_id) {
+        return Err(error::Error::usage(
+            "claim lookup requires a full canonical Change ID",
+        ));
+    }
+    Ok(format!("{PREFIX}changes/{change_id}"))
+}
+
+impl Claim {
+    pub(crate) fn agent(&self) -> &str {
+        &self.owner.agent
+    }
+}
+
+pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(ObjectId, Claim)>> {
+    let Some(reference) = repo.try_find_reference(key)? else {
+        return Ok(None);
+    };
+    let invalid = || error::Error::repository(format!("invalid claim record at {}", clean(key)));
+    let oid = reference.try_id().ok_or_else(invalid)?.detach();
+    let header = repo.find_header(oid)?;
+    if header.kind() != gix::object::Kind::Blob || header.size() > MAX_RECORD {
+        return Err(invalid());
+    }
+    let mut claim: Claim = serde_json::from_slice(&repo.find_blob(oid)?.data)?;
+    let expected = if let Some(branch) = claim.subject.strip_prefix("branch:") {
+        if branch != claim.branch || branch.is_empty() || clean(branch) != branch {
+            return Err(invalid());
+        }
+        format!("{PREFIX}branches/{branch}")
+    } else if let Some(id) = claim.subject.strip_prefix("change:") {
+        if !claim.branch.is_empty() || !self::id::is_canonical(id) {
+            return Err(invalid());
+        }
+        claim_change_ref(id)?
+    } else {
+        return Err(invalid());
+    };
+    if claim.v != 1
+        || expected != key
+        || !valid_agent(&claim.owner.agent)
+        || claim
+            .previous
+            .as_ref()
+            .is_some_and(|owner| !valid_agent(&owner.agent))
+        || ObjectId::from_hex(claim.head_at_claim.as_bytes())
+            .ok()
+            .is_none_or(|head| head.to_string() != claim.head_at_claim)
+    {
+        return Err(invalid());
+    }
+    claim.task = clean(&claim.task);
+    claim.reference = clean(&claim.reference);
+    claim.session = clean(&claim.session);
+    claim.owner.created = clean(&claim.owner.created);
+    if let Some(previous) = &mut claim.previous {
+        previous.created = clean(&previous.created);
+    }
+    Ok(Some((oid, claim)))
+}
+
+fn clean(value: &str) -> String {
+    crate::absorb::sanitize(&value.replace(['\n', '\t'], " "))
+}
+
+fn input_field(value: &str) -> Result<String> {
+    if value.chars().count() > MAX_FIELD {
+        return Err(Refusal::usage(
+            "field-too-long",
+            "claim fields have a 200-character limit",
+            HELP,
+        ));
+    }
+    Ok(clean(value))
+}
+
+fn incomplete(message: impl Into<String>) -> Refusal {
+    let mut failure = Refusal::new("incomplete", clean(&message.into()), HELP);
+    failure.exit = 3;
+    failure
+}
+
+fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
+    let implicit;
+    let branch = ctx.repo.head_name()?;
+    let implicit_detached = typed.is_none() && branch.is_none();
+    let typed = if let Some(typed) = typed {
+        typed
+    } else if let Some(full) = &branch {
+        implicit = full.as_bstr().to_string();
+        &implicit
+    } else {
+        implicit = current_id(ctx).map_err(|_| {
+            Refusal::new(
+                "not-a-change",
+                "detached HEAD is not in a registered Change workspace",
+                HELP,
+            )
+        })?;
+        &implicit
+    };
+
+    let cid = typed.strip_prefix("change:").unwrap_or(typed);
+    if id::is_canonical(cid) {
+        let change = ctx.load(cid).map_err(|err| {
+            if err.code == "not-found" {
+                Refusal::new("not-a-change", format!("no open Change {cid}"), HELP)
+            } else {
+                err
+            }
+        })?;
+        require_open(&change)?;
+        let marker = match ctx.workspace_state(&change) {
+            Workspace::Ok { path, admin } if ctx.head_of(&admin)?.1.is_none() => {
+                if implicit_detached && path.canonicalize()? != ctx.top {
+                    return Err(Refusal::new(
+                        "not-a-change",
+                        "the current workspace does not belong to this Change",
+                        HELP,
+                    ));
+                }
+                Some(admin.join("owner-agent"))
+            }
+            Workspace::None if !implicit_detached => None,
+            _ => {
+                return Err(incomplete(
+                    "the Change workspace registration is not verified",
+                ))
+            }
+        };
+        return Ok(Target {
+            subject: format!("change:{cid}"),
+            branch: String::new(),
+            key: claim_change_ref(cid)?,
+            head: change.head,
+            marker,
+        });
+    }
+    if typed.starts_with("change:") {
+        return Err(Refusal::usage(
+            "bad-id",
+            "use a full canonical Change ID",
+            HELP,
+        ));
+    }
+    let name = typed.strip_prefix("refs/heads/").unwrap_or(typed);
+    let branch_ref = format!("refs/heads/{name}");
+    gix::refs::FullName::try_from(branch_ref.as_str())
+        .map_err(|_| Refusal::usage("bad-branch", "invalid local branch name", HELP))?;
+    if name.is_empty() || name.chars().count() > MAX_FIELD || clean(name) != name {
+        return Err(Refusal::usage(
+            "bad-branch",
+            "invalid local branch name",
+            HELP,
+        ));
+    }
+    let head = ctx
+        .reference(&branch_ref)?
+        .ok_or_else(|| Refusal::new("unknown-branch", "local branch not found", HELP))?;
+    ctx.repo.find_commit(head)?;
+    let worktrees = crate::repo::worktrees::scan(&ctx.repo)?;
+    let mut matches = worktrees.in_use.iter().filter(|(branch, _)| branch == name);
+    let worktree = matches.next().map(|(_, path)| path);
+    if matches.next().is_some() {
+        return Err(Refusal::new(
+            "ambiguous",
+            "multiple worktrees check out this branch",
+            HELP,
+        ));
+    }
+    let marker = worktree
+        .map(|path| {
+            if path.canonicalize()? == ctx.main {
+                Ok(ctx.common.join("owner-agent"))
+            } else {
+                ctx.admin_dir(path)
+                    .map(|admin| admin.join("owner-agent"))
+                    .ok_or_else(|| incomplete("the branch's worktree registration is not verified"))
+            }
+        })
+        .transpose()?;
+    Ok(Target {
+        subject: format!("branch:{name}"),
+        branch: name.to_owned(),
+        key: format!("{PREFIX}branches/{name}"),
+        head,
+        marker,
+    })
+}
+
+fn legacy_owner(target: &Target) -> Result<Option<Owner>> {
+    let Some(path) = &target.marker else {
+        return Ok(None);
+    };
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(incomplete(format!("cannot read {}: {err}", path.display()))),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(incomplete("worktree owner marker is not a regular file"));
+    }
+    let mut text = String::new();
+    file.take(MAX_MARKER + 1)
+        .read_to_string(&mut text)
+        .map_err(|err| incomplete(format!("cannot read worktree owner marker: {err}")))?;
+    if text.len() as u64 > MAX_MARKER {
+        return Err(incomplete("worktree owner marker exceeds its read limit"));
+    }
+    if text
+        .lines()
+        .any(|line| line.strip_prefix("claim-ref=") == Some(&target.key))
+    {
+        return Ok(None);
+    }
+    let Some(agent) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("author="))
+        .filter(|agent| !agent.trim().is_empty())
+    else {
+        return Err(incomplete("worktree owner marker has no author"));
+    };
+    let created = text
+        .lines()
+        .find_map(|line| line.strip_prefix("created="))
+        .unwrap_or("");
+    Ok(Some(Owner {
+        agent: clean(agent),
+        created: clean(created),
+    }))
+}
+
+fn write_marker(ctx: &Ctx, target: &Target, claim: &Claim) -> Result<bool> {
+    let Some(path) = &target.marker else {
+        return Ok(false);
+    };
+    let admin = path
+        .parent()
+        .expect("owner marker is inside the Git admin directory");
+    let (_, branch) = ctx.head_of(admin)?;
+    let still_matches = if let Some(cid) = target.subject.strip_prefix("change:") {
+        let change = ctx.load(cid)?;
+        !change.closed && branch.is_none() && ctx.marker_names(admin, &change)
+    } else {
+        branch.as_deref() == Some(format!("refs/heads/{}", target.branch).as_str())
+    };
+    if !still_matches {
+        return Ok(false);
+    }
+    // O_EXCL refuses both a filesystem link and any marker installed by another owner.
+    let mut file: File = match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    write!(
+        file,
+        "task={}\nauthor={}\ncreated={}\nref={}\nclaim-ref={}\n",
+        claim.task, claim.owner.agent, claim.owner.created, claim.reference, target.key
+    )?;
+    Ok(true)
+}
+
+fn foreign(owner: &Owner) -> Refusal {
+    Refusal::new(
+        "claimed-by-other",
+        format!("claimed by {} since {}", owner.agent, owner.created),
+        HELP,
+    )
+}
+
+fn list(ctx: &Ctx) -> Result<Report> {
+    let now = gix::date::Time::now_utc().seconds;
+    let mut claims = Vec::new();
+    let mut report = Report::new("shown");
+    for reference in ctx.repo.references()?.prefixed(PREFIX)? {
+        let reference = reference.map_err(|err| incomplete(err.to_string()))?;
+        if claims.len() == MAX_CLAIMS {
+            return Err(incomplete("claim list exceeds 1,000 records"));
+        }
+        let name = reference.name().as_bstr().to_string();
+        let (_, claim) = read_claim(&ctx.repo, &name)
+            .map_err(|err| incomplete(err.to_string()))?
+            .ok_or_else(|| incomplete("a claim changed while it was being read"))?;
+        let stale = now.saturating_sub(claim.epoch) > STALE_AFTER;
+        let _ = writeln!(
+            report.text,
+            "{}  {}  {}{}",
+            claim.subject,
+            claim.owner.agent,
+            claim.owner.created,
+            if stale { "  stale?" } else { "" }
+        );
+        let mut value = serde_json::to_value(claim)?;
+        value["stale"] = json!(stale);
+        claims.push(value);
+    }
+    if claims.is_empty() {
+        report.text = "No local claims.\n".into();
+    }
+    report.field("claims", json!(claims));
+    Ok(report)
+}
+
+pub(crate) fn run(
+    args: ClaimArgs,
+    repository: impl FnOnce(Option<&Path>, &str) -> error::Result<PathBuf>,
+) -> u8 {
+    let json = args.place.json;
+    let result = execute(args, repository);
+    render_report("claim", json, result)
+}
+
+fn execute(
+    args: ClaimArgs,
+    repository: impl FnOnce(Option<&Path>, &str) -> error::Result<PathBuf>,
+) -> Result<Report> {
+    let agent = claim_agent(args.agent.as_deref())?;
+    let ctx = open_place(args.place, "stw claim", repository)?;
+    if args.list {
+        return list(&ctx);
+    }
+    let target = target(&ctx, args.target.as_deref())?;
+    let held = read_claim(&ctx.repo, &target.key).map_err(|err| incomplete(err.to_string()))?;
+    let other = held
+        .as_ref()
+        .filter(|(_, claim)| claim.agent() != agent)
+        .map(|(_, claim)| &claim.owner);
+    if args.check {
+        let legacy = legacy_owner(&target)?;
+        let other = other.or(legacy.as_ref().filter(|own| own.agent != agent));
+        let forced = args.force && other.is_some();
+        if let Some(other) = other.filter(|_| !forced) {
+            return Err(foreign(other));
+        }
+        let mut report = Report::new("shown");
+        report.field("allowed", json!(true));
+        report.field("override", json!(forced));
+        report.field("claim", json!(held.as_ref().map(|(_, claim)| claim)));
+        report.text = if let Some(owner) = other {
+            format!(
+                "Override: {} is claimed by {} since {}.\n",
+                target.subject, owner.agent, owner.created
+            )
+        } else {
+            format!("Allowed: {}.\n", target.subject)
+        };
+        return Ok(report);
+    }
+    if let Some(other) = other.filter(|_| !args.steal) {
+        return Err(foreign(other));
+    }
+    let expected = held.as_ref().map(|(oid, _)| *oid);
+    if args.release {
+        let mut report = Report::new("done");
+        if expected.is_some() {
+            ctx.update_refs_for(&[(target.key, expected, None)], "claim")?;
+            report.writes = vec!["local-refs"];
+        }
+        report.field("released", json!(expected.is_some()));
+        report.text = format!(
+            "{}: {}.\n",
+            if expected.is_some() {
+                "Released"
+            } else {
+                "No claim"
+            },
+            target.subject
+        );
+        return Ok(report);
+    }
+    if let Some((_, claim)) = &held {
+        if !args.steal {
+            return claim_report(claim, Vec::new());
+        }
+    }
+    let time = gix::date::Time::now_utc();
+    let created = time
+        .format(gix::date::time::format::ISO8601_STRICT)?
+        .replace("+00:00", "Z");
+    let claim = Claim {
+        v: 1,
+        subject: target.subject.clone(),
+        branch: target.branch.clone(),
+        owner: Owner {
+            agent: agent.clone(),
+            created,
+        },
+        session: input_field(&std::env::var("STW_SESSION").unwrap_or_default())?,
+        task: input_field(args.task.as_deref().unwrap_or_default())?,
+        reference: input_field(args.reference.as_deref().unwrap_or_default())?,
+        epoch: time.seconds,
+        head_at_claim: target.head.to_string(),
+        previous: held.map(|(_, claim)| claim.owner),
+    };
+    let oid = ctx.write_record(&serde_json::to_value(&claim)?)?;
+    if let Err(mut refusal) =
+        ctx.update_refs_for(&[(target.key.clone(), expected, Some(oid))], "claim")
+    {
+        if let Some((_, winner)) =
+            read_claim(&ctx.repo, &target.key).map_err(|err| incomplete(err.to_string()))?
+        {
+            if winner.owner.agent != agent {
+                refusal = foreign(&winner.owner);
+            }
+        }
+        refusal.writes = vec!["objects"];
+        return Err(refusal);
+    }
+    let mut writes = vec!["objects", "local-refs"];
+    match write_marker(&ctx, &target, &claim) {
+        Ok(true) => writes.push("worktree-owner-marker"),
+        Ok(false) => {}
+        Err(err) => {
+            let mut refusal = Refusal::new(
+                "marker-write-failed",
+                format!(
+                    "claim saved, but could not write the worktree marker: {}",
+                    err.message
+                ),
+                HELP,
+            );
+            refusal.writes = writes;
+            return Err(refusal);
+        }
+    }
+    claim_report(&claim, writes)
+}
+
+fn claim_report(claim: &Claim, writes: Vec<&'static str>) -> Result<Report> {
+    let mut report = Report::new("done");
+    report.field("claim", serde_json::to_value(claim)?);
+    report.writes = writes;
+    report.text = format!("{} claimed by {}.\n", claim.subject, claim.owner.agent);
+    Ok(report)
+}

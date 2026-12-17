@@ -25,6 +25,7 @@ mod change_land;
 mod change_lookup;
 mod change_publish;
 mod change_trailer;
+mod claim;
 mod cli;
 mod conflict_report;
 mod credentials;

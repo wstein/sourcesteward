@@ -23,6 +23,7 @@ Commands:
   undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
+  claim        Claim a local branch or Change, or check who holds its claim
   workspace    Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
@@ -2026,6 +2027,60 @@ Arguments:
           Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at least 4 hex digits)
 
 Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw claim`
+
+```text
+Claim a local branch or Change, or check who holds its claim
+
+Usage: stw claim [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+          Local branch, full Change ID, or change:ID [default: the current branch or Change]
+
+Options:
+      --list
+          Show repository-local claims. Claims older than seven days are marked stale
+
+      --check
+          Ask whether the target has a different owner. Writes nothing
+
+      --force
+          Report that the check was overridden, even if a different owner holds the claim
+
+      --release
+          Release a claim held by this agent
+
+      --steal
+          Take over a claim and record its previous owner
+
+      --as <AGENT>
+          Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+
+      --task <TEXT>
+          A short description of the work
+
+      --ref <TEXT>
+          A local reference for the work, such as a ticket identifier
+
       --json
           Print one JSON object instead of text
 

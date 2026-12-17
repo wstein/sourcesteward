@@ -95,6 +95,8 @@ enum Command {
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
+    /// Claim a local branch or Change, or check who holds its claim
+    Claim(crate::change::ClaimArgs),
     /// Save and resume a local task checkpoint
     Workspace {
         #[command(subcommand)]
@@ -2351,6 +2353,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Add(_) => "add",
         Command::Workspace { .. } => "workspace",
         Command::Change(_) => "change",
+        Command::Claim(_) => "claim",
         Command::Sync(SyncArgs {
             sub: Some(SyncCommand::Restore(_)),
             ..
@@ -2481,6 +2484,9 @@ fn run(command: Command) -> Result<u8> {
             Ok(selected_repo(root, Some(name))?.path)
         })),
         Command::Change(args) => Ok(crate::change::run(args, |root, name| {
+            Ok(selected_repo(root, Some(name))?.path)
+        })),
+        Command::Claim(args) => Ok(crate::change::run_claim(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
         Command::Inspect { source } => {

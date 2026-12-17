@@ -1,0 +1,223 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+use super::change::{fixture, git, start};
+
+fn claim(repo: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_AGENT")
+        .args(["claim", "--json"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn run(repo: &Path, args: &[&str], code: i32) -> Value {
+    let output = claim(repo, args);
+    assert_eq!(output.status.code(), Some(code), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn human_claim_blocks_steals_are_leased_and_release_respects_owner() {
+    let fx = fixture();
+    let head = git(&fx.path, &["rev-parse", "HEAD"]);
+    let created = run(&fx.path, &["--as", "human", "--task", "working"], 0);
+    assert_eq!(created["claim"]["agent"], "human");
+    assert_eq!(created["claim"]["head_at_claim"], head);
+    let name = "refs/stw/claim/branches/main";
+    let recorded = git(&fx.path, &["cat-file", "blob", name]);
+    let record: Value = serde_json::from_str(&recorded).unwrap();
+    assert_eq!(record["v"], 1);
+    assert_eq!(record["subject"], "branch:main");
+    assert_eq!(record["previous"], Value::Null);
+
+    let refused = run(&fx.path, &["--as", "other", "--check", "main"], 1);
+    assert_eq!(refused["error"]["code"], "claimed-by-other");
+    let forced = run(
+        &fx.path,
+        &["--as", "other", "--check", "main", "--force"],
+        0,
+    );
+    assert_eq!(forced["override"], true);
+    assert_eq!(git(&fx.path, &["cat-file", "blob", name]), recorded);
+    let won = run(&fx.path, &["--as", "other", "--steal", "main"], 0);
+    assert_eq!(won["claim"]["previous"]["agent"], "human");
+    assert_eq!(
+        run(&fx.path, &["--as", "human", "--release", "main"], 1)["error"]["code"],
+        "claimed-by-other"
+    );
+    assert_eq!(
+        run(&fx.path, &["--as", "other", "--release", "main"], 0)["released"],
+        true
+    );
+    assert_eq!(
+        run(&fx.path, &["--list"], 0)["claims"],
+        serde_json::json!([])
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn detached_change_and_base_branch_are_independently_claimed() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let own = run(&ws, &["--as", "change-agent"], 0);
+    assert_eq!(own["claim"]["subject"], format!("change:{id}"));
+    let branch = run(&fx.path, &["--as", "branch-agent", "main"], 0);
+    assert_eq!(branch["claim"]["subject"], "branch:main");
+    assert_eq!(
+        run(&fx.path, &["--as", "branch-agent", "--check", &id], 1)["error"]["code"],
+        "claimed-by-other"
+    );
+    let marker_path = git(
+        &ws,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "owner-agent",
+        ],
+    );
+    let marker = fs::read_to_string(marker_path).unwrap();
+    assert!(marker.contains(&format!("claim-ref=refs/stw/claim/changes/{id}\n")));
+    assert!(marker.contains("author=change-agent\n"));
+}
+
+#[test]
+fn legacy_owner_marker_is_preserved_and_protects_the_worktree() {
+    let fx = fixture();
+    let marker = fx.path.join(".git/owner-agent");
+    fs::write(&marker, "task=separate work\nauthor=other-agent\n").unwrap();
+    run(&fx.path, &["--as", "current-agent", "main"], 0);
+    assert_eq!(
+        fs::read_to_string(marker).unwrap(),
+        "task=separate work\nauthor=other-agent\n"
+    );
+    assert_eq!(
+        run(&fx.path, &["--as", "current-agent", "--check", "main"], 1)["error"]["code"],
+        "claimed-by-other"
+    );
+}
+
+#[test]
+fn only_one_of_eight_competing_agents_claims_a_branch() {
+    let fx = fixture();
+    let calls = std::thread::scope(|scope| {
+        let path = &fx.path;
+        (0..8)
+            .map(|id| scope.spawn(move || claim(path, &["--as", &format!("agent-{id}"), "main"])))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|call| call.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let successes = calls.iter().filter(|call| call.status.success()).count();
+    assert_eq!(successes, 1, "{calls:?}");
+    assert!(calls
+        .iter()
+        .all(|call| matches!(call.status.code(), Some(0 | 1))));
+}
+
+fn put_claim(repo: &Path, name: &str, value: &Value) {
+    let path = repo.join(".git/claim-fixture.json");
+    fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+    let oid = git(repo, &["hash-object", "-w", "--", path.to_str().unwrap()]);
+    git(repo, &["update-ref", name, &oid]);
+}
+
+#[test]
+fn reads_moonbit_records_and_rejects_oversized_valid_json() {
+    let fx = fixture();
+    let head = git(&fx.path, &["rev-parse", "HEAD"]);
+    let record = serde_json::json!({
+        "v":1, "subject":"branch:main", "branch":"main", "agent":"moon-agent",
+        "session":"", "task":"MoonBit task", "ref":"P1", "created":"2025-01-01T00:00:00Z",
+        "epoch":1_735_689_600, "head_at_claim":head, "previous":null,
+    });
+    let key = "refs/stw/claim/branches/main";
+    put_claim(&fx.path, key, &record);
+    let list = run(&fx.path, &["--list"], 0);
+    assert_eq!(list["claims"][0]["agent"], "moon-agent");
+    assert_eq!(list["claims"][0]["stale"], true);
+
+    let mut oversized = record;
+    oversized["extension"] = Value::String("x".repeat(17_000));
+    put_claim(&fx.path, key, &oversized);
+    assert_eq!(
+        run(&fx.path, &["--check"], 3)["error"]["code"],
+        "incomplete"
+    );
+}
+
+#[test]
+fn a_released_spike_marker_does_not_block_the_next_agent() {
+    let fx = fixture();
+    git(&fx.path, &["branch", "topic/reviewer"]);
+    git(&fx.path, &["switch", "topic/reviewer"]);
+    run(&fx.path, &["--as", "first"], 0);
+    run(
+        &fx.path,
+        &["--as", "first", "--release", "topic/reviewer"],
+        0,
+    );
+    let allowed = run(
+        &fx.path,
+        &["--as", "second", "--check", "topic/reviewer"],
+        0,
+    );
+    assert_eq!(allowed["allowed"], true);
+    assert_eq!(allowed["override"], false);
+}
+
+#[test]
+fn marker_symlinks_are_never_followed_or_overwritten() {
+    let fx = fixture();
+    let sentinel = fx.path.join("outside-owner-marker");
+    fs::write(&sentinel, "author=foreign\n").unwrap();
+    let marker = fx.path.join(".git/owner-agent");
+    std::os::unix::fs::symlink(&sentinel, &marker).unwrap();
+    assert_eq!(
+        run(&fx.path, &["--as", "first", "main"], 0)["claim"]["agent"],
+        "first"
+    );
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "author=foreign\n");
+    assert_eq!(
+        run(&fx.path, &["--as", "first", "--check", "main"], 3)["error"]["code"],
+        "incomplete"
+    );
+}
+
+#[test]
+fn branch_claim_from_another_checkout_marks_only_the_named_worktree() {
+    let fx = fixture();
+    let linked = fx.path.join("linked-claim");
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "topic/review",
+            linked.to_str().unwrap(),
+        ],
+    );
+    run(&fx.path, &["--as", "reviewer", "topic/review"], 0);
+    let path = git(
+        &linked,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "owner-agent",
+        ],
+    );
+    assert!(fs::read_to_string(path)
+        .unwrap()
+        .contains("author=reviewer\n"));
+    assert!(!fx.path.join(".git/owner-agent").exists());
+}
