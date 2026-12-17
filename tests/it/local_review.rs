@@ -397,3 +397,77 @@ fn review_rejects_an_oversized_history_and_keeps_the_live_ref() {
         serde_json::json!([])
     );
 }
+
+#[test]
+fn review_rejects_duplicate_inline_keys_without_evaluating_findings() {
+    use std::{io::Write, process::Stdio};
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Please clarify",
+        ],
+        0,
+    );
+    let meta = format!("refs/stw/review/{id}/meta");
+    let payload = git(&fx.path, &["show", &format!("{meta}:comments.json")]);
+    let invalid = format!("{{\"id\":\"c1\",{}", &payload[1..]);
+    let file = fx.path.join("duplicate.json");
+    fs::write(&file, invalid).unwrap();
+    let blob = git(
+        &fx.path,
+        &["hash-object", "-w", "--", file.to_str().unwrap()],
+    );
+    let mut tree_writer = Command::new("git")
+        .current_dir(&fx.path)
+        .arg("mktree")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        tree_writer.stdin.take().unwrap(),
+        "100644 blob {blob}\tcomments.json"
+    )
+    .unwrap();
+    let output = tree_writer.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let tree = String::from_utf8(output.stdout).unwrap();
+    let parents = git(&fx.path, &["show", "-s", "--format=%P", &meta]);
+    let parents: Vec<_> = parents.split_whitespace().collect();
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &meta]);
+    let corrupted = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            tree.trim(),
+            "-p",
+            parents[0],
+            "-p",
+            parents[1],
+            "-p",
+            parents[2],
+            "-m",
+            &message,
+        ],
+    );
+    git(&fx.path, &["update-ref", &meta, &corrupted]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &id], 3)["state"],
+        "unknown"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), corrupted);
+}

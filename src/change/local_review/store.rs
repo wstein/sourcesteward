@@ -109,7 +109,7 @@ fn decode(message: &str) -> Result<Map<String, Value>> {
             let value = if bare(field) {
                 json!(value)
             } else {
-                serde_json::from_str(value).map_err(|_| bad())?
+                super::record_json::from_slice(value.as_bytes()).map_err(|_| bad())?
             };
             if out.insert(field.into(), value).is_some() {
                 return Err(bad());
@@ -293,7 +293,12 @@ pub(super) fn read(
             }
             let blob = items[0].oid.to_owned();
             bounded(repo, blob, Kind::Blob, MAX_RECORD)?;
-            let payload: Map<String, Value> = serde_json::from_slice(&repo.find_blob(blob)?.data)?;
+            let payload = super::record_json::from_slice(&repo.find_blob(blob)?.data)?;
+            let Value::Object(payload) = payload else {
+                return Err(Issue::incomplete(
+                    "inline finding payload must be a JSON object",
+                ));
+            };
             for (key, val) in payload {
                 if !INLINE.contains(&key.as_str()) || fields.insert(key, val).is_some() {
                     return Err(Issue::incomplete("unexpected inline review field"));

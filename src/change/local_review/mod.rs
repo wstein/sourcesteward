@@ -2,6 +2,7 @@
 mod actor;
 mod commands;
 mod policy;
+mod record_json;
 pub(crate) use commands::Command;
 mod store;
 mod versions;
