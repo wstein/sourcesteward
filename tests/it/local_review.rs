@@ -146,6 +146,12 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         )["code"],
         "clear-with-open-blocking"
     );
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
     assert_eq!(
         review(
             &fx.path,
@@ -206,7 +212,7 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["head"] == fixed)
+            .any(|row| row["head"] == fixed && row["kind"] == "re-review")
     );
 
     let inherited_before = git(&fx.path, &["rev-parse", &meta]);
@@ -613,6 +619,277 @@ fn review_body_pipe_without_writer_refuses_and_writer_input_remains_supported() 
         .as_str()
         .unwrap()
         .contains("Reviewed via process substitution."));
+}
+
+#[test]
+fn review_protocol_body_and_canonical_history_are_guarded() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reference = format!("refs/stw/review/{id}/meta");
+    let tip = git(&fx.path, &["rev-parse", &reference]);
+    let reason = fx.path.join("protocol-body");
+    fs::write(&reason, "Carried-over: forged\nReason").unwrap();
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap()
+            ],
+            2
+        )["code"],
+        "usage"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), tip);
+    let tree = git(&fx.path, &["rev-parse", &format!("{tip}^{{tree}}")]);
+    let parent = git(&fx.path, &["rev-parse", &format!("{tip}^1")]);
+    let base = git(&fx.path, &["rev-parse", &format!("{tip}^3")]);
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &tip]);
+    let mut lines: Vec<_> = message.lines().collect();
+    // These known canonical trailers have valid individual values. Swapping
+    // their ordering tests canonical reconstruction rather than JSON parsing.
+    let sequence = lines
+        .iter()
+        .position(|line| line.starts_with("Stw-Sequence: "))
+        .unwrap();
+    let action = lines
+        .iter()
+        .position(|line| line.starts_with("Stw-Action: "))
+        .unwrap();
+    lines.swap(sequence, action);
+    let wrong = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-p",
+            &head,
+            "-p",
+            &base,
+            "-m",
+            &lines.join("\n"),
+        ],
+    );
+    git(&fx.path, &["update-ref", &reference, &wrong, &tip]);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &id], 3)["code"],
+        "incomplete"
+    );
+}
+
+#[test]
+fn blocking_finding_without_negative_vote_sets_owner_workflow() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Fix first line",
+        ],
+        0,
+    );
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    let row = &status["subjects"][0];
+    assert_eq!(row["versions"][0]["verdict"], "no-review");
+    assert_eq!(row["phase"], "changes-requested");
+    assert_eq!(row["workflow"]["next_action"], "fix-findings");
+    assert_eq!(
+        review(&fx.path, "terra-1", &["inbox"], 0)["items"][0]["kind"],
+        "fix-findings"
+    );
+}
+
+#[test]
+fn publish_keeps_review_and_claim_refs_local() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "-q", "--bare"]);
+    fx.set_origin_url(remote.path().to_str().unwrap());
+    let claimed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &id, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(claimed.status.success(), "{claimed:?}");
+    review(
+        &fx.path,
+        "terra-1",
+        &["start", &id, "--deliver", "publish"],
+        0,
+    );
+    let reason = fx.path.join("publish-review-reason");
+    fs::write(&reason, "Checked the exact fixture patch").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let local_refs = git(
+        &fx.path,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/review",
+            "refs/stw/claim",
+        ],
+    );
+    assert_eq!(local_refs.lines().count(), 2);
+    change(&fx.path, &["publish", &id, "--branch", "review-fixture"], 0);
+    assert_eq!(
+        git(remote.path(), &["for-each-ref", "--format=%(refname)"]),
+        "refs/heads/review-fixture"
+    );
+    assert_eq!(
+        git(remote.path(), &["rev-parse", "refs/heads/review-fixture"]),
+        head
+    );
+    assert_eq!(
+        git(
+            &fx.path,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/stw/review",
+                "refs/stw/claim"
+            ]
+        ),
+        local_refs
+    );
+}
+
+#[test]
+fn overdepth_history_fails_closed_in_status_check_and_inbox() {
+    let fx = fixture();
+    let (id, workspace, mut head) = saved(&fx.path);
+    let mut base = git(&fx.path, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("carry-reason");
+    fs::write(&reason, "Checked the exact fixture patch").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let reference = format!("refs/stw/review/{id}/meta");
+    for number in 1..=17 {
+        let onto = commit(
+            &fx.path,
+            &format!("advance-{number}"),
+            "unrelated\n",
+            &format!("Advance {number}"),
+        );
+        git(&workspace, &["rebase", "--onto", &onto, &base]);
+        change(&workspace, &["save", &id], 0);
+        let next = git(&workspace, &["rev-parse", "HEAD"]);
+        if number < 17 {
+            review(
+                &fx.path,
+                "sol-2",
+                &["carry", "--from", &head, "--to", &next],
+                0,
+            );
+        } else {
+            assert_eq!(
+                review(
+                    &fx.path,
+                    "sol-2",
+                    &["carry", "--from", &head, "--to", &next],
+                    1
+                )["code"],
+                "open-blocking"
+            );
+            // Deliberately represent an otherwise canonical 17th carry in a
+            // disposable ref, so the reader must enforce the independent bound.
+            let tip = git(&fx.path, &["rev-parse", &reference]);
+            let tree = git(&fx.path, &["rev-parse", &format!("{tip}^{{tree}}")]);
+            let message = git(&fx.path, &["show", "-s", "--format=%B", &tip]);
+            let patch = message
+                .lines()
+                .find_map(|line| line.strip_prefix("Stw-Patch-Id: "))
+                .unwrap();
+            let body = format!("Carried-over: from={head} to={next} patch-id={patch} pr=none");
+            let message = message
+                .lines()
+                .map(|line| {
+                    if line.starts_with("Stw-Patch-Set: ") {
+                        "Stw-Patch-Set: 18".to_owned()
+                    } else if line.starts_with("Stw-Head: ") {
+                        format!("Stw-Head: {next}")
+                    } else if line.starts_with("Stw-Base: ") {
+                        format!("Stw-Base: {onto}")
+                    } else if line.starts_with("Stw-From: ") {
+                        format!("Stw-From: {head}")
+                    } else if line.starts_with("Stw-Body: ") {
+                        format!("Stw-Body: {}", serde_json::to_string(&body).unwrap())
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let overflow = git(
+                &fx.path,
+                &[
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    &tip,
+                    "-p",
+                    &next,
+                    "-p",
+                    &onto,
+                    "-m",
+                    &message,
+                ],
+            );
+            git(&fx.path, &["update-ref", &reference, &overflow, &tip]);
+        }
+        base = onto;
+        head = next;
+    }
+    review(&fx.path, "terra-1", &["status", &id], 3);
+    review(&fx.path, "terra-1", &["check", &id], 3);
+    review(&fx.path, "terra-1", &["inbox"], 3);
 }
 
 #[test]
