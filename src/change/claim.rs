@@ -209,7 +209,7 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
             .is_some_and(|owner| !valid_agent(&owner.agent))
         || ObjectId::from_hex(claim.head_at_claim.as_bytes())
             .ok()
-            .is_none_or(|head| head.to_string() != claim.head_at_claim)
+            .is_none_or(|head| head != claim.head_at_claim)
     {
         return Err(invalid());
     }

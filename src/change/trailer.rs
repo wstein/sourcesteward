@@ -195,7 +195,7 @@ pub(super) fn check(ctx: &Ctx, typed: Option<&str>, base: &str) -> Result<Report
         };
     let base_oid = ObjectId::from_hex(base.as_bytes())
         .ok()
-        .filter(|oid| oid.to_string() == base)
+        .filter(|oid| *oid == base)
         .ok_or_else(invalid_range)?;
     ctx.repo
         .find_commit(base_oid)
