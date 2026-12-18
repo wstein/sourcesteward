@@ -100,6 +100,9 @@ fn score(rows: &[&Value], owner: &str, previous: &BTreeMap<String, Assessment>) 
                             text(row, "patch_id")
                         ) =>
             {
+                if matches!(result.verdict, "clear" | "clear-carried") {
+                    continue;
+                }
                 "unverified-author"
             }
             Some(2) => "clear",

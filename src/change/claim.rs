@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    current_id, id, open_place, render_report, require_open, Ctx, Place, Refusal, Report, Result,
-    Workspace,
+    Ctx, Place, Refusal, Report, Result, Workspace, current_id, id, open_place, render_report,
+    require_open,
 };
 use crate::error;
 
@@ -153,9 +153,9 @@ pub(crate) fn claim_model(explicit: Option<&str>) -> error::Result<Option<String
             Err(_) => return Err(error::Error::usage("STW_MODEL is not valid UTF-8")),
         },
     };
-    if !valid_model(&model) {
+    if !valid_model(&model) || model.chars().count() > 40 {
         return Err(error::Error::usage(
-            "model labels must be at most 80 characters without surrounding whitespace or controls",
+            "model labels must be at most 40 characters without surrounding whitespace or controls",
         ));
     }
     Ok((!model.is_empty()).then_some(model))
@@ -292,7 +292,7 @@ fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
             _ => {
                 return Err(incomplete(
                     "the Change workspace registration is not verified",
-                ))
+                ));
             }
         };
         return Ok(Target {
@@ -541,6 +541,11 @@ fn execute(
     if let Some((_, claim)) = &held {
         if !args.steal {
             return claim_report(claim, Vec::new());
+        }
+    }
+    if held.is_none() {
+        if let Some(legacy) = legacy_owner(&target)?.filter(|owner| owner.agent != agent) {
+            return Err(foreign(&legacy));
         }
     }
     let time = gix::date::Time::now_utc();

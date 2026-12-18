@@ -553,7 +553,8 @@ stw change land CHANGE_ID --reviewed --into refs/heads/staging \
 ```
 
 This mode requires an open review with a direct independent CLEAR, no open
-blocking findings, and Verified +1 when configured. The review must cover the
+blocking findings, and a concise CLEAR rationale. Verified is reserved for
+published CI evidence. The review must cover the
 same saved head and target base, and the target must fast-forward to that head.
 The command rechecks the review after optional checks and verifies the review
 metadata ref in the target update transaction. With the exact target lease,

@@ -94,7 +94,10 @@ fn legacy_owner_marker_is_preserved_and_protects_the_worktree() {
     let fx = fixture();
     let marker = fx.path.join(".git/owner-agent");
     fs::write(&marker, "task=separate work\nauthor=other-agent\n").unwrap();
-    run(&fx.path, &["--as", "current-agent", "main"], 0);
+    assert_eq!(
+        run(&fx.path, &["--as", "current-agent", "main"], 1)["error"]["code"],
+        "claimed-by-other"
+    );
     assert_eq!(
         fs::read_to_string(marker).unwrap(),
         "task=separate work\nauthor=other-agent\n"
@@ -119,9 +122,11 @@ fn only_one_of_eight_competing_agents_claims_a_branch() {
     });
     let successes = calls.iter().filter(|call| call.status.success()).count();
     assert_eq!(successes, 1, "{calls:?}");
-    assert!(calls
-        .iter()
-        .all(|call| matches!(call.status.code(), Some(0 | 1))));
+    assert!(
+        calls
+            .iter()
+            .all(|call| matches!(call.status.code(), Some(0 | 1)))
+    );
 }
 
 fn put_claim(repo: &Path, name: &str, value: &Value) {
@@ -183,8 +188,8 @@ fn marker_symlinks_are_never_followed_or_overwritten() {
     let marker = fx.path.join(".git/owner-agent");
     std::os::unix::fs::symlink(&sentinel, &marker).unwrap();
     assert_eq!(
-        run(&fx.path, &["--as", "first", "main"], 0)["claim"]["agent"],
-        "first"
+        run(&fx.path, &["--as", "first", "main"], 3)["error"]["code"],
+        "incomplete"
     );
     assert_eq!(fs::read_to_string(sentinel).unwrap(), "author=foreign\n");
     assert_eq!(
@@ -217,9 +222,11 @@ fn branch_claim_from_another_checkout_marks_only_the_named_worktree() {
             "owner-agent",
         ],
     );
-    assert!(fs::read_to_string(path)
-        .unwrap()
-        .contains("author=reviewer\n"));
+    assert!(
+        fs::read_to_string(path)
+            .unwrap()
+            .contains("author=reviewer\n")
+    );
     assert!(!fx.path.join(".git/owner-agent").exists());
 }
 
@@ -280,6 +287,15 @@ fn model_is_optional_display_metadata_with_explicit_precedence() {
         2,
     );
     assert_eq!(invalid["error"]["code"], "invalid-model");
+    let too_long = "x".repeat(41);
+    assert_eq!(
+        run(
+            &fx.path,
+            &["--as", "sol-1", "--model", &too_long, "--check"],
+            2
+        )["error"]["code"],
+        "invalid-model"
+    );
     assert_eq!(
         git(
             &fx.path,

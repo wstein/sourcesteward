@@ -306,6 +306,16 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         ),
         "+1"
     );
+    review(
+        &fx.path,
+        "terra-1",
+        &["post", "--head", &fixed, "--vote", "Code-Review=+2"],
+        0,
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 0)["head"],
+        fixed
+    );
     assert_eq!(fs::read(fx.path.join(".git/config")).unwrap(), config);
     assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
 }

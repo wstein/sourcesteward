@@ -351,6 +351,7 @@ pub(super) fn read(
     }
     entries.reverse();
     let mut heads = BTreeMap::new();
+    let mut comments = BTreeMap::new();
     for entry in &entries {
         let head = text(entry, "head");
         let base = text(entry, "base");
@@ -362,6 +363,17 @@ pub(super) fn read(
             return Err(Issue::incomplete("inconsistent review sequence or base"));
         }
         *seq += 1;
+        let body = text(entry, "body");
+        if body.chars().count() > 2000 || body.split('\n').count() > 15 {
+            return Err(Issue::incomplete("review body exceeds action limits"));
+        }
+        if entry["kind"] == "comment" {
+            let count = comments.entry(head).or_insert(0usize);
+            *count += 1;
+            if *count > 300 || text(entry, "id") != format!("c{count}") {
+                return Err(Issue::incomplete("review comment IDs or count are invalid"));
+            }
+        }
     }
     Ok(entries)
 }
