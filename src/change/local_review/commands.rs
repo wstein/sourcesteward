@@ -1062,7 +1062,7 @@ pub(in crate::change) fn reviewed_landing(
                 "review must cover the exact current head and target",
             ));
         }
-        if overview.assessment.verdict != "clear" || !overview.ready(false) {
+        if overview.assessment.verdict != "clear" || !overview.ready() {
             return Err(Issue::new(
                 1,
                 "review-required",
@@ -1092,7 +1092,6 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         .map(|view| view.owner.as_str())
         .filter(|owner| !owner.is_empty())
         .or(review.claimant.as_deref());
-    let verification_required = false;
     let next_action = if review.subject.change.closed {
         "closed"
     } else if description["unsaved_head"].is_string() {
@@ -1104,8 +1103,7 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
             ("wip", _) => "finish-wip",
             ("open", "findings") => "fix-findings",
             ("open", _) if view.blocking() => "fix-findings",
-            ("open", _) if view.ready(verification_required) => "ready",
-            ("open", "clear" | "clear-carried") => "verify",
+            ("open", _) if view.ready() => "ready",
             ("open", _) => "review",
             _ => "request-review",
         }
@@ -1143,6 +1141,17 @@ fn delivery(review: &Review<'_>) -> &'static str {
     }
 }
 
+fn base_dependency<'a>(
+    review: &Review<'_>,
+    subjects: &'a [Subject],
+) -> Result<Option<&'a Subject>> {
+    let base = review.subject.change.base()?;
+    Ok(subjects.iter().find(|subject| {
+        subject.change.id != review.subject.change.id
+            && subject.versions.iter().any(|version| version.head == base)
+    }))
+}
+
 fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
     if review.subject.change.closed {
         return Ok(if review.subject.change.status() == "landed" {
@@ -1170,12 +1179,8 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
     if view.blocking() || view.assessment.verdict == "findings" {
         return Ok("changes-requested");
     }
-    if view.ready(false) {
-        let base = review.subject.change.base()?;
-        if versions::subjects(ctx, false)?.iter().any(|subject| {
-            subject.change.id != review.subject.change.id
-                && subject.versions.iter().any(|version| version.head == base)
-        }) {
+    if view.ready() {
+        if base_dependency(review, &versions::subjects(ctx, false)?)?.is_some() {
             return Ok("waiting-for-base");
         }
         return Ok(if delivery(review) == "publish" {
@@ -1184,7 +1189,7 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
             "ready-to-land"
         });
     }
-    Ok(if !view.last_reviewer.is_empty() {
+    Ok(if !view.previous_reviewers.is_empty() {
         "awaiting-re-review"
     } else {
         "awaiting-review"
@@ -1219,26 +1224,38 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
                 _ => Value::Null,
             }
         } else {Value::Null};
+        let entries = view.rows.iter().map(|entry| {
+            let mut projected = (**entry).clone();
+            if let Some(votes) = projected.get_mut("votes").and_then(Value::as_object_mut) { votes.remove("Verified"); }
+            projected
+        }).collect::<Vec<_>>();
         let mut row = json!({
             "ps":ps.number, "head":ps.head.to_string(),
             "base":review.effective_base(ps).map(|id|id.to_string()).unwrap_or_default(),
             "state":view.state, "verdict":view.assessment.verdict, "author":view.assessment.author,
-            "owner":view.owner, "votes":votes, "reviewer":view.assessment.author, "reviewer_votes":votes_summary(&view)["votes"], "entries":view.rows,
+            "owner":view.owner, "votes":votes, "reviewer":view.assessment.author, "reviewer_votes":votes_summary(&view)["votes"], "entries":entries,
             "open_findings":view.findings.iter().take(20).collect::<Vec<_>>(),
             "open_findings_truncated":view.findings.len()>20,"blocking_open":view.blocking(),"carry_over":carry_over,
         });
         if !view.assessment.model.is_empty() { row["author_model"] = json!(view.assessment.model); }
         Ok(row)
     }).collect();
-    Ok(
-        json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
-        "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))}),
-    )
+    let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
+        "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
+    if review
+        .history
+        .iter()
+        .any(|entry| entry["votes"].get("Verified").is_some())
+    {
+        result["ignored_labels"] = json!(["Verified"]);
+    }
+    Ok(result)
 }
 
 fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool) -> Result<Value> {
     let mut items = Vec::new();
-    for subject in versions::subjects(ctx, false)? {
+    let subjects = versions::subjects(ctx, false)?;
+    for subject in &subjects {
         let Some(&ps) = subject.versions.last() else {
             continue;
         };
@@ -1247,7 +1264,7 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
             &subject.change.id,
             refs.get(&subject.change.id).copied(),
         )?;
-        let review = Review::from_subject(ctx, &subject, &history)?;
+        let review = Review::from_subject(ctx, subject, &history)?;
         let view = review.overview(ps);
         if view.assessment.verdict == "unknown" {
             return Err(Issue::incomplete("review history is incomplete"));
@@ -1260,12 +1277,38 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
             "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
                 "fix-findings"
             }
-            "open" if (owner || actor.id == "human") && view.ready(false) => phase(ctx, &review)?,
+            "open" if view.ready() => {
+                if let Some(parent) = base_dependency(&review, &subjects)? {
+                    let history = store::read(
+                        &ctx.repo,
+                        &parent.change.id,
+                        refs.get(&parent.change.id).copied(),
+                    )?;
+                    let parent_review = Review::from_subject(ctx, parent, &history)?;
+                    let parent_owner = parent
+                        .versions
+                        .last()
+                        .map(|&ps| parent_review.overview(ps).owner)
+                        .unwrap_or_default();
+                    if actor.id != parent_owner {
+                        continue;
+                    }
+                    "waiting-for-base"
+                } else if owner || actor.id == "human" {
+                    if delivery(&review) == "publish" {
+                        "ready-to-publish"
+                    } else {
+                        "ready-to-land"
+                    }
+                } else {
+                    continue;
+                }
+            }
             "open"
                 if !owner
                     && matches!(view.assessment.verdict, "no-review" | "unverified-author") =>
             {
-                if view.last_reviewer == actor.id {
+                if view.previous_reviewers.contains(&actor.id) {
                     "re-review"
                 } else if view.reviewers.is_empty() || view.reviewers.contains(&actor.id) {
                     "review-requested"

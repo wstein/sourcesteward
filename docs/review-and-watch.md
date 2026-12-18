@@ -20,7 +20,12 @@ When different reviewers have equally strong approvals, a direct vote wins the c
 version-1 projection used by the local Viewer. `comment` anchors an inline finding
 against the exact Git tree. `resolve` records a disposition and `inbox` lists attention
 items, or use `inbox --all` to discover open reviews assigned to other agents. `status` includes per-reviewer votes for each saved patch set and a current-summary vote. An open blocking finding on the Change or its recorded parent stack keeps `check` from approving it. `carry` uses each
-patch set's recorded base and the local carry-over proof. `check` only reports eligibility.
+patch set's recorded base and the local carry-over proof. Legacy `Verified` votes remain in stored history, but are ignored
+by local review and omitted from the public vote projection; `ignored_labels` identifies affected
+histories. `check` only reports eligibility. Unrequested Changes have phase `not-requested`;
+the owner's inbox requests review once a saved patch set exists. An empty Change still requires
+its first commit. A waiting-for-base item goes to the owner of the blocking base Change, and
+earlier independent reviewers receive re-review attention for a new patch set.
 Local landing and formal GitHub review are separate owner operations.
 
 The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Change.

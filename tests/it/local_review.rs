@@ -897,6 +897,7 @@ fn independent_negative_votes_veto_until_each_reviewer_changes_their_vote() {
             exit,
         )
     };
+    post("opus-1", "Code-Review=+2");
     post("sol-1", "Code-Review=-2");
     post("sol-2", "Code-Review=-1");
     post("opus-1", "Code-Review=+2");
@@ -1036,6 +1037,10 @@ fn historical_negative_vote_does_not_veto_new_patch_set_but_prevents_carry() {
         status["subjects"][0]["votes_summary"]["code_review"],
         Value::Null
     );
+    for reviewer in ["sol-1", "opus-1"] {
+        let inbox = review(&fx.path, reviewer, &["inbox"], 0);
+        assert_eq!(inbox["items"][0]["kind"], "re-review");
+    }
     review(
         &fx.path,
         "opus-1",
@@ -1054,6 +1059,103 @@ fn historical_negative_vote_does_not_veto_new_patch_set_but_prevents_carry() {
         review(&fx.path, "terra-1", &["check", &id], 0)["judgment"],
         "clear"
     );
+}
+
+#[test]
+fn legacy_verified_is_ignored_and_not_exposed_in_review_status() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let meta = format!("refs/stw/review/{id}/meta");
+    let tip = git(&fx.path, &["rev-parse", &meta]);
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &tip]);
+    let tree = git(&fx.path, &["show", "-s", "--format=%T", &tip]);
+    let parents = git(&fx.path, &["show", "-s", "--format=%P", &tip]);
+    let parents: Vec<_> = parents.split_whitespace().collect();
+    let old = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            parents[0],
+            "-p",
+            parents[1],
+            "-p",
+            parents[2],
+            "-m",
+            &format!("{message}\nVerified: -1"),
+        ],
+    );
+    git(&fx.path, &["update-ref", &meta, &old, &tip]);
+    let status = review(&fx.path, "terra", &["status", &id], 0);
+    let subject = &status["subjects"][0];
+    assert_eq!(subject["ignored_labels"], serde_json::json!(["Verified"]));
+    assert!(!subject["versions"].to_string().contains("Verified"));
+    assert_eq!(subject["votes_summary"]["code_review"], 2);
+    assert_eq!(
+        review(&fx.path, "terra", &["check", &id], 0)["judgment"],
+        "clear"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), old);
+    // A legacy Verified-only action must neither approve a patch nor appear
+    // as a Code-Review vote in the projection.
+    let pure_message = message
+        .lines()
+        .filter(|line| {
+            !line.starts_with("Code-Review:")
+                && !line.starts_with("Stw-Independent:")
+                && !line.starts_with("Stw-Protocol-Line:")
+        })
+        .map(|line| match line {
+            "Review action: review" => "Review action: vote",
+            "Stw-Action: review" => "Stw-Action: vote",
+            _ => line,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pure = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            parents[0],
+            "-p",
+            parents[1],
+            "-p",
+            parents[2],
+            "-m",
+            &format!("{pure_message}\nVerified: +1"),
+        ],
+    );
+    git(&fx.path, &["update-ref", &meta, &pure, &old]);
+    let status = review(&fx.path, "terra", &["status", &id], 0);
+    let subject = &status["subjects"][0];
+    assert_eq!(subject["ignored_labels"], serde_json::json!(["Verified"]));
+    assert!(!subject["versions"].to_string().contains("Verified"));
+    assert_eq!(subject["votes_summary"]["code_review"], Value::Null);
+    assert_eq!(
+        review(&fx.path, "terra", &["check", &id], 1)["code"],
+        "no-review"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), pure);
 }
 
 #[test]
@@ -1405,6 +1507,12 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
 fn review_phase_waits_for_a_parent_historical_patch_set() {
     let fx = fixture();
     let (parent, parent_workspace, parent_head) = saved(&fx.path);
+    let owner = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &parent, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(owner.status.success());
     let doc = change(
         &fx.path,
         &["start", "--name", "Child", "--base", &parent_head],
@@ -1443,13 +1551,20 @@ fn review_phase_waits_for_a_parent_historical_patch_set() {
     assert_ne!(newest_parent, parent_head);
     let status = review(&fx.path, "terra-2", &["status", id], 0);
     assert_eq!(status["subjects"][0]["phase"], "waiting-for-base");
-    let inbox = review(&fx.path, "terra-2", &["inbox"], 0);
+    let inbox = review(&fx.path, "terra-1", &["inbox"], 0);
     assert!(
         inbox["items"]
             .as_array()
             .unwrap()
             .iter()
             .any(|item| item["head"] == head && item["kind"] == "waiting-for-base")
+    );
+    assert!(
+        !review(&fx.path, "terra-2", &["inbox"], 0)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["head"] == head)
     );
     assert_eq!(
         review(&fx.path, "terra-2", &["check", id], 0)["submittable"],

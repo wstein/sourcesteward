@@ -25,7 +25,6 @@ pub(super) struct Assessment {
     pub verdict: &'static str,
     pub author: String,
     pub model: String,
-    pub verified: i64,
     pub depth: usize,
     pub votes: BTreeMap<String, ReviewVote>,
     pub informational: BTreeMap<String, ReviewVote>,
@@ -54,7 +53,7 @@ pub(super) struct PatchReview<'a> {
     pub state: String,
     pub owner: String,
     pub reviewers: Vec<String>,
-    pub last_reviewer: String,
+    pub previous_reviewers: BTreeSet<String>,
     pub has_request: bool,
     pub since: String,
     pub request_model: String,
@@ -113,9 +112,6 @@ fn score(
                         .is_some_and(|vote| !vote.carried)
                 {
                     exhausted = false;
-                    if old.verified == 1 && row["votes"]["Verified"] == 1 {
-                        result.verified = 1;
-                    }
                     result.votes.insert(
                         old.author.clone(),
                         ReviewVote {
@@ -133,9 +129,6 @@ fn score(
         }
         if !matches!(kind, "review" | "vote") {
             continue;
-        }
-        if let Some(vote) = row["votes"]["Verified"].as_i64() {
-            result.verified = vote;
         }
         let Some(value) = row["votes"]["Code-Review"].as_i64() else {
             continue;
@@ -286,7 +279,7 @@ impl<'a> Review<'a> {
         let mut state_ps = 0;
         let mut prior = BTreeMap::new();
         let mut findings = Vec::new();
-        let mut last_reviewer = String::new();
+        let mut previous_reviewers = BTreeSet::new();
         let mut legacy_owner = "";
         for version in self
             .subject
@@ -310,10 +303,14 @@ impl<'a> Review<'a> {
             {
                 legacy_owner = text(request, "author");
             }
-            if version.number < ps.number
-                && matches!(assessment.verdict, "findings" | "clear" | "clear-carried")
-            {
-                last_reviewer = assessment.author.clone();
+            if version.number < ps.number {
+                previous_reviewers.extend(
+                    assessment
+                        .votes
+                        .iter()
+                        .filter(|(_, vote)| vote.value < 0 || vote.value == 2)
+                        .map(|(author, _)| author.clone()),
+                );
             }
             prior.insert(version.head.to_string(), assessment);
         }
@@ -342,7 +339,7 @@ impl<'a> Review<'a> {
             state,
             owner,
             reviewers,
-            last_reviewer,
+            previous_reviewers,
             has_request: latest_request.is_some(),
             since: text(notification, "created").into(),
             request_model: text(notification, "model").into(),
@@ -393,11 +390,10 @@ impl PatchReview<'_> {
             .iter()
             .any(|row| row["severity"] == "blocking")
     }
-    pub fn ready(&self, verification_required: bool) -> bool {
+    pub fn ready(&self) -> bool {
         self.state == "open"
             && matches!(self.assessment.verdict, "clear" | "clear-carried")
             && !self.blocking()
-            && (!verification_required || self.assessment.verified == 1)
     }
 }
 
