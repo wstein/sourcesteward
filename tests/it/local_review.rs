@@ -1989,3 +1989,39 @@ fn review_phase_distinguishes_draft_review_publish_and_rereview() {
     change(&workspace, &["save", &id], 0);
     assert_eq!(phase(), "awaiting-re-review");
 }
+
+#[test]
+fn human_inbox_includes_ready_changes_owned_by_another_agent() {
+    for (delivery, expected) in [("land", "ready-to-land"), ("publish", "ready-to-publish")] {
+        let fx = fixture();
+        let (id, _, head) = saved(&fx.path);
+        review(&fx.path, "terra", &["start", &id, "--deliver", delivery], 0);
+        let reason = fx.path.join("rationale.txt");
+        fs::write(&reason, "Reviewed exact changes.").unwrap();
+        review(
+            &fx.path,
+            "sol",
+            &[
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        );
+        for agent in ["terra", "human"] {
+            let inbox = review(&fx.path, agent, &["inbox"], 0);
+            let item = &inbox["items"][0];
+            assert_eq!(item["kind"], expected);
+            assert_eq!(item["subject"], format!("change:{id}"));
+            assert_eq!(item["head"], head);
+        }
+        assert_eq!(
+            review(&fx.path, "outsider", &["inbox"], 0)["items"],
+            serde_json::json!([])
+        );
+    }
+}
