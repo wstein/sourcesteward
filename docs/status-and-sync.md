@@ -355,6 +355,53 @@ with `--offline`.
 | `--stats` | One line after the summary: `stats: API: 4 reqs (4,896/5,000 left, reset 22:13 UTC) \| 1.4s elapsed (local 110ms, remote 1.3s)`. `local` includes the fetch of `--fetch`; `elapsed` ends before the `agent-rules` read. With `--json` the member `stats`. |
 | `--verbose` | Implies `--stats`. Before the stats line: `Diagnostic breakdown:` with the requests and the summed request time per repository and source (`pulls`, `issues`; the comment reads of `--review` count as `pulls`). With `--json` the breakdown and the stats line go to stderr, so stdout stays one document. |
 
+### Open Changes in repository status
+
+Both `stw status` and `stw status PATH` show local saved Changes per
+repository, including with `--offline`. The compact PATH form retains its
+one-line display for repositories without open or provably unpushed Changes. The section has a total, phase
+counts, and rows ordered by required action (unsaved work, findings, ready,
+draft or request, review, base dependency), then latest recorded activity
+and canonical ID. CR is the effective independent vote from the same
+policy as `stw review status`; a dash means no effective vote, and `~`
+marks carried evidence. Votes by the owner remain informational.
+
+The additive `repos[].open_changes` field keeps `schema_version: 2`.
+It contains `state` (`ok`, `partial`, `unknown`), `count`, `phases`,
+`truncated`, `items`, `landed_unpushed` and `landed_unpushed_complete`.
+Each item contains `id`, `title`, exact saved `head`, `phase`, `workflow`,
+`votes_summary`, `activity_epoch`, `blocking_count`, `nit_count`,
+`commit_count`, and `net_diff` (`additions`, `deletions`, `files`). The
+review projection is shared with the local review command. A null count
+or statistic is unknown. A truncated list has phase counts for the
+returned rows only, while `count` is the total number of recorded open
+IDs if the namespace could be read.
+
+Statistics describe the net saved commit tree difference from the
+recorded base. A nonempty range requires one current work head, a linear
+path to the base, and exclusive recorded ownership with exactly one
+canonical Change trailer for each commit. Merges, competing records,
+legacy unverified commits, missing objects and limits leave statistics
+unknown. Unsaved work is indicated separately and never added to saved
+statistics. Renames count once, binary files count as files without line
+counts, and changes reverted within the range count only if they survive
+in the final tree. Git 2.46 or newer is required for the bounded local
+numstat call; no lazy object fetch, external diff or text conversion is
+permitted.
+
+The local projection reads at most 100 Change rows per repository and 200
+commits per verified range. Change metadata blobs beyond 1 MiB and local
+state files beyond 64 KiB, symlinks or special files are unreadable. New projection work starts within an eight-second
+shared status budget and a three-second per-repository budget; individual
+numstat calls have a two-second timeout. A completed count is distinguished
+from partial rows. Landed work is counted only where a retained ancestor
+proof establishes the saved head on the checked-out branch and outside its
+local upstream tip. The `landed_unpushed_complete` flag is false for
+unavailable upstreams, non-ancestor landing proofs or read limits. This
+count covers the retained local records and local tracking snapshot; it makes
+no claim about the current server state and performs no additional network
+requests.
+
 ### Differences from the Go `stw status` flags
 
 - `--long`: the Go default is a compact overview (one line per repository), `--long` the expanded one. The Rust default text is

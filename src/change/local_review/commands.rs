@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use gix::ObjectId;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::{
-    Issue, Result,
     actor::Actor,
     policy::{self, Review},
     store::{self, oid, text},
     versions::{self, PatchSet, Subject},
+    Issue, Result,
 };
 use crate::change::store::Ctx;
 
@@ -1167,6 +1167,15 @@ fn base_dependency<'a>(
 }
 
 fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
+    phase_with_dependency(review, || {
+        Ok(base_dependency(review, &versions::subjects(ctx, false)?)?.is_some())
+    })
+}
+
+fn phase_with_dependency(
+    review: &Review<'_>,
+    dependency: impl FnOnce() -> Result<bool>,
+) -> Result<&'static str> {
     if review.subject.change.closed {
         return Ok(if review.subject.change.status() == "landed" {
             "landed"
@@ -1194,7 +1203,7 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
         return Ok("changes-requested");
     }
     if view.ready() {
-        if base_dependency(review, &versions::subjects(ctx, false)?)?.is_some() {
+        if dependency()? {
             return Ok("waiting-for-base");
         }
         return Ok(if delivery(review) == "publish" {
@@ -1215,6 +1224,48 @@ fn votes_summary(view: &policy::PatchReview<'_>) -> Value {
     latest.extend(view.assessment.votes.clone());
     let selected = view.assessment.selected_vote().map(|(_, vote)| vote);
     json!({"code_review":selected.map(|vote|vote.value),"carried":selected.is_some_and(|vote|vote.carried),"votes":latest.iter().map(|(author,vote)|json!({"author":author,"model":vote.model,"value":vote.value,"carried":vote.carried,"independent":vote.independent})).collect::<Vec<_>>()})
+}
+
+/// Latest saved patch-set projection for the repository status. Keep the
+/// same decision and vote selection as `review status` without historical
+/// patch comparisons, which are unnecessary for a repository overview.
+pub(super) fn status_row(
+    ctx: &Ctx,
+    subject: &Subject,
+    subjects: Option<&[Subject]>,
+) -> Result<Value> {
+    let history = store::read(
+        &ctx.repo,
+        &subject.change.id,
+        store::tip(ctx, &subject.change.id)?,
+    )?;
+    let review = Review::from_subject(ctx, subject, &history)?;
+    let view = subject.versions.last().map(|&ps| review.overview(ps));
+    let last_activity = subject.change.meta["facts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|fact| fact["at"].as_i64())
+        .chain(
+            history
+                .iter()
+                .filter_map(|entry| crate::github::parse_utc(text(entry, "created"))),
+        )
+        .max();
+    Ok(json!({
+        "id": subject.change.id,
+        "title": review.title(),
+        "head": subject.change.head.to_string(),
+        "phase": phase_with_dependency(&review, || {
+            let subjects = subjects.ok_or_else(|| Issue::incomplete("base dependency could not be read"))?;
+            Ok(base_dependency(&review, subjects)?.is_some())
+        })?,
+        "workflow": workflow(ctx, &review)?,
+        "votes_summary": view.as_ref().map(votes_summary).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]})),
+        "blocking_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "blocking").count()),
+        "nit_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "nit").count()),
+        "activity_epoch": last_activity,
+    }))
 }
 
 fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {

@@ -532,6 +532,13 @@ pub fn render(
             dirty_cell(s),
             github_cell(s, note_code)
         );
+        if s.open_changes["count"] != 0
+            || s.open_changes["landed_unpushed"]
+                .as_u64()
+                .is_some_and(|count| count > 0)
+        {
+            status::render_open_changes(&mut out, &s.open_changes);
+        }
     }
     let t = status::totals(list);
     out += &format!(

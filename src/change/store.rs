@@ -10,7 +10,7 @@
 //! Refs and objects are written with gix; only the worktree itself is created by `git`.
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ pub struct Ctx {
     pub common: PathBuf,
     pub top: PathBuf,
     pub main: PathBuf,
+    pub(super) status_reads: bool,
 }
 
 impl Ctx {
@@ -61,7 +62,22 @@ impl Ctx {
             common,
             top,
             main,
+            status_reads: false,
         })
+    }
+
+    pub(super) fn open_for_status(dir: &Path) -> Result<Self> {
+        let mut ctx = Self::open(dir)?;
+        ctx.status_reads = true;
+        Ok(ctx)
+    }
+
+    fn read_text(&self, path: &Path) -> std::io::Result<String> {
+        if self.status_reads {
+            String::from_utf8(read_status_file(path)?).map_err(std::io::Error::other)
+        } else {
+            fs::read_to_string(path)
+        }
     }
 
     /// `<common>/stw/changes`; a symbolic link as `stw` or `changes` is refused.
@@ -146,6 +162,15 @@ impl Ctx {
     }
 
     pub fn load(&self, cid: &str) -> Result<Change> {
+        self.load_record(cid, false)
+    }
+
+    /// Automatic status reads must never open an unbounded or special local file.
+    pub(super) fn load_for_status(&self, cid: &str) -> Result<Change> {
+        self.load_record(cid, true)
+    }
+
+    fn load_record(&self, cid: &str, bounded: bool) -> Result<Change> {
         for (namespace, closed) in [(LIVE, false), (CLOSED, true)] {
             let Some(meta_oid) = self.reference(&format!("{namespace}{cid}/meta"))? else {
                 continue;
@@ -160,6 +185,12 @@ impl Ctx {
             let head = self
                 .reference(&format!("{namespace}{cid}/head"))?
                 .ok_or_else(|| unreadable("it has no head ref".into()))?;
+            if bounded {
+                let header = self.repo.find_header(meta_oid)?;
+                if header.kind() != gix::objs::Kind::Blob || header.size() > 1 << 20 {
+                    return Err(unreadable("metadata is not a bounded blob".into()));
+                }
+            }
             let blob = self.repo.find_object(meta_oid)?;
             let meta: Value =
                 serde_json::from_slice(&blob.data).map_err(|e| unreadable(e.to_string()))?;
@@ -172,7 +203,11 @@ impl Ctx {
                 meta_oid: Some(meta_oid),
                 head,
                 closed,
-                local: self.local(cid)?,
+                local: if bounded {
+                    self.local_for_status(cid)?
+                } else {
+                    self.local(cid)?
+                },
             });
         }
         Err(Refusal::new(
@@ -188,6 +223,16 @@ impl Ctx {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn local_for_status(&self, cid: &str) -> Result<Map<String, Value>> {
+        let path = self.local_dir()?.join(format!("{cid}.json"));
+        let bytes = match read_status_file(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     /// Replace the local record atomically.
@@ -319,7 +364,7 @@ impl Ctx {
     /// The git dir of a worktree at `ws`, only when it lies directly below `<common>/worktrees`: a folder
     /// whose `.git` file is gone must never be taken for the surrounding repository.
     pub fn admin_dir(&self, ws: &Path) -> Option<PathBuf> {
-        let text = fs::read_to_string(ws.join(".git")).ok()?;
+        let text = self.read_text(&ws.join(".git")).ok()?;
         let target = Path::new(text.strip_prefix("gitdir:")?.trim());
         let admin = ws.join(target).canonicalize().ok()?;
         (admin.parent() == Some(&self.common.join("worktrees"))).then_some(admin)
@@ -332,7 +377,7 @@ impl Ctx {
             .ok()?
             .filter_map(|e| Some(e.ok()?.path()))
             .find(|admin| {
-                fs::read_to_string(admin.join("gitdir"))
+                self.read_text(&admin.join("gitdir"))
                     .is_ok_and(|t| Path::new(t.trim()) == wanted)
             })
     }
@@ -353,7 +398,13 @@ impl Ctx {
 
     /// The marker names this change (and, for a slot, this slot).
     pub fn marker_names(&self, admin: &Path, change: &Change) -> bool {
-        let lines = Self::marker(admin);
+        let lines = if self.status_reads {
+            self.read_text(&admin.join(MARKER))
+                .map(|text| text.lines().map(str::to_string).collect())
+                .unwrap_or_default()
+        } else {
+            Self::marker(admin)
+        };
         let common = self.common.to_string_lossy().into_owned();
         lines.len() >= 3
             && lines[..3] == ["stw-change", change.id.as_str(), common.as_str()]
@@ -391,13 +442,30 @@ impl Ctx {
 
     /// The commit at `HEAD` of a worktree and, when it is on a branch, the branch.
     pub fn head_of(&self, admin: &Path) -> Result<(Option<ObjectId>, Option<String>)> {
-        let text = fs::read_to_string(admin.join("HEAD"))?;
+        let text = self.read_text(&admin.join("HEAD"))?;
         let text = text.trim();
         match text.strip_prefix("ref: ") {
             Some(branch) => Ok((self.reference(branch)?, Some(branch.to_string()))),
             None => Ok((ObjectId::from_hex(text.as_bytes()).ok(), None)),
         }
     }
+}
+
+/// Read only bounded ordinary files when status automatically inspects Change state.
+fn read_status_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let file = crate::git_runner::open_owner_marker(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return Err(std::io::Error::other(
+            "Change state is not a bounded regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 64 * 1024 {
+        return Err(std::io::Error::other("Change state exceeds its limit"));
+    }
+    Ok(bytes)
 }
 
 /// `(ref, old, new)` of one ref transaction.

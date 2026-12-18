@@ -249,6 +249,7 @@ fn plan_rebase(
         common: ctx.common.clone(),
         top: ctx.top.clone(),
         main: ctx.main.clone(),
+        status_reads: false,
     };
     let written = changed_paths(&mem, head, replay.tip)?;
     let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();

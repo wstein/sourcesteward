@@ -77,6 +77,10 @@ fn unit_trailer(message: &[u8], line: &[u8]) -> bool {
     candidates(message).eq([line])
 }
 
+pub(super) fn has_single_canonical_line(message: &[u8], cid: &str) -> bool {
+    unit_trailer(message, &canonical_line(cid))
+}
+
 fn trailer_error(cid: &str, description: &str) -> Refusal {
     Refusal::new(
         "invalid-change-trailer",

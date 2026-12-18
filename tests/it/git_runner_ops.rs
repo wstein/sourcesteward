@@ -332,6 +332,13 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             },
             Version(2, 30, 0),
         ),
+        (
+            Op::DiffNumstat {
+                base: h('e'),
+                head: h('f'),
+            },
+            Version(2, 46, 0),
+        ),
         (Op::PatchIdStable, Version(2, 30, 0)),
         (
             Op::Workspace(stw::git_runner::WorkspaceOp::IndexEntries),
@@ -366,6 +373,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::UpdateBranchCas { .. }
         | Op::RangeDiff { .. }
         | Op::DiffRange { .. }
+        | Op::DiffNumstat { .. }
         | Op::PatchIdStable
         | Op::BlameLines { .. }
         | Op::SubmoduleSync { .. }

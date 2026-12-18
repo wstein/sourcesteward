@@ -5,8 +5,10 @@ mod policy;
 mod record_json;
 pub(super) use commands::reviewed_landing;
 pub(crate) use commands::Command;
+mod repository_status;
 mod store;
 mod versions;
+pub(crate) use repository_status::open_changes;
 
 use serde_json::{json, Value};
 

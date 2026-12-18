@@ -394,6 +394,11 @@ pub enum Op {
         base: Hex40,
         head: Hex40,
     },
+    /// Bounded local net file and line counts for two exact commit trees.
+    DiffNumstat {
+        base: Hex40,
+        head: Hex40,
+    },
     /// `git patch-id --stable`, reading the diff on stdin (`Runner::run_with_stdin`): the first field of the first
     /// output line is the patch-id of the diff.
     PatchIdStable,
@@ -844,6 +849,7 @@ impl Op {
             Op::RangeDiff { .. } => Version(2, 41, 0),
             // `git diff` and `git patch-id --stable` (2.0) with options that exist since 2.30 or are ignored
             Op::DiffRange { .. } | Op::PatchIdStable => Version(2, 30, 0),
+            Op::DiffNumstat { .. } => Version(2, 46, 0),
             // `--no-update-refs` and `rebase.updateRefs` exist since 2.38
             Op::SyncRebase { .. } => Version(2, 38, 0),
             Op::SubmoduleSync { .. }
@@ -1022,6 +1028,17 @@ impl Op {
                 a.push("--".to_string());
                 a
             }
+            Op::DiffNumstat { base, head } => v(&[
+                "diff",
+                "--numstat",
+                "-z",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                base.as_str(),
+                head.as_str(),
+                "--",
+            ]),
             Op::PatchIdStable => v(&["patch-id", "--stable"]),
             Op::BlameLines {
                 rev,
@@ -1129,7 +1146,7 @@ impl Op {
             Op::BlameLines { .. } => {
                 &["--literal-pathspecs", "-c", "core.attributesFile=/dev/null"]
             }
-            Op::DiffRange { .. } => &[
+            Op::DiffRange { .. } | Op::DiffNumstat { .. } => &[
                 "-c",
                 "diff.ignoreSubmodules=none",
                 "-c",
@@ -1705,7 +1722,7 @@ impl Runner {
         ) {
             set("GIT_ATTR_NOSYSTEM", "1".into());
         }
-        if matches!(op, Op::DiffRange { .. }) {
+        if matches!(op, Op::DiffRange { .. } | Op::DiffNumstat { .. }) {
             set("GIT_NO_REPLACE_OBJECTS", "1".into());
         }
         if let Op::Workspace(workspace) = op {
@@ -1714,7 +1731,10 @@ impl Runner {
                 set("GIT_INDEX_FILE", index.as_os_str().to_owned());
             }
         }
-        if matches!(op, Op::BlameLines { .. } | Op::Workspace(_)) {
+        if matches!(
+            op,
+            Op::BlameLines { .. } | Op::DiffNumstat { .. } | Op::Workspace(_)
+        ) {
             // a partial clone must not fetch a missing object: the call fails instead
             set("GIT_NO_LAZY_FETCH", "1".into());
         }
@@ -1796,6 +1816,10 @@ impl Runner {
         self.apply_env(&mut cmd, Some(repo), &op);
         // a diff of a large pull request is bigger than the default bound of a call
         let limits = match op {
+            Op::DiffNumstat { .. } => Limits {
+                timeout: Duration::from_secs(2),
+                ..self.limits
+            },
             Op::DiffRange { .. }
             | Op::Workspace(WorkspaceOp::StatusAll | WorkspaceOp::IgnoredEntries) => Limits {
                 max_stdout: 64 << 20,

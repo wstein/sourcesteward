@@ -2632,3 +2632,354 @@ fn human_inbox_includes_ready_changes_owned_by_another_agent() {
         );
     }
 }
+
+#[test]
+fn repository_status_projects_open_changes_and_net_saved_range() {
+    let fx = fixture();
+    let status = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args([
+                "status",
+                "--root",
+                fx.path.to_str().unwrap(),
+                "--offline",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"].clone()
+    };
+    assert_eq!(status()["count"], 0);
+    let (active, workspace) = start(&fx.path);
+    commit(
+        &workspace,
+        "notes.txt",
+        "first\nsecond\n",
+        &format!("Work one\n\nStw-Id: {active}"),
+    );
+    change(&workspace, &["save", &active], 0);
+    let head = commit(
+        &workspace,
+        "notes.txt",
+        "third\n",
+        &format!("Replace both lines\n\nStw-Id: {active}"),
+    );
+    change(&workspace, &["save", &active], 0);
+    let (empty, _) = start(&fx.path);
+    review(&fx.path, "owner", &["start", &active], 0);
+    review(
+        &fx.path,
+        "owner",
+        &["post", "--head", &head, "--vote", "Code-Review=+2"],
+        0,
+    );
+    let owner_only = status();
+    let self_row = owner_only["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == active)
+        .unwrap();
+    assert!(self_row["votes_summary"]["code_review"].is_null());
+    assert_eq!(self_row["phase"], "awaiting-review");
+    review(
+        &fx.path,
+        "reviewer",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    review(
+        &fx.path,
+        "reviewer",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "nit",
+            "--text",
+            "A nit",
+        ],
+        0,
+    );
+    let result = status();
+    assert_eq!(result["count"], 2);
+    assert_eq!(result["phases"]["changes-requested"], 1);
+    assert_eq!(result["phases"]["not-requested"], 1);
+    let rows = result["items"].as_array().unwrap();
+    assert_eq!(rows[0]["id"], active);
+    assert_eq!(rows[0]["phase"], "changes-requested");
+    assert_eq!(rows[0]["votes_summary"]["code_review"], -1);
+    assert_eq!(rows[0]["nit_count"], 1);
+    assert_eq!(rows[0]["commit_count"], 2);
+    assert_eq!(
+        rows[0]["net_diff"],
+        serde_json::json!({"additions":1,"deletions":0,"files":1})
+    );
+    assert_eq!(rows[1]["id"], empty);
+    assert_eq!(rows[1]["commit_count"], 0);
+    assert!(rows[1]["votes_summary"]["code_review"].is_null());
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact saved work").unwrap();
+    review(
+        &fx.path,
+        "reviewer",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let ready = status();
+    assert_eq!(ready["items"][0]["phase"], "ready-to-land");
+    assert_eq!(ready["items"][0]["votes_summary"]["code_review"], 2);
+}
+
+#[test]
+fn repository_status_counts_binary_rename_cancellation_and_unsaved_work() {
+    let fx = fixture();
+    let (id, workspace) = start(&fx.path);
+    git(&workspace, &["mv", "a", "renamed"]);
+    fs::write(workspace.join("binary"), b"\x00fixture").unwrap();
+    commit(
+        &workspace,
+        "temporary",
+        "cancelled\n",
+        &format!("Rename and add\n\nStw-Id: {id}"),
+    );
+    change(&workspace, &["save", &id], 0);
+    git(&workspace, &["rm", "temporary"]);
+    git(
+        &workspace,
+        &["commit", "-qm", &format!("Cancel edit\n\nStw-Id: {id}")],
+    );
+    change(&workspace, &["save", &id], 0);
+    commit(
+        &workspace,
+        "unsaved",
+        "not part of saved review\n",
+        "Unsaved work",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = &value["repos"][0]["open_changes"]["items"][0];
+    assert_eq!(row["id"], id);
+    assert_eq!(row["workflow"]["next_action"], "save");
+    assert_eq!(row["commit_count"], 2);
+    assert_eq!(
+        row["net_diff"],
+        serde_json::json!({"additions":0,"deletions":0,"files":2})
+    );
+    let text = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["status", fx.path.to_str().unwrap(), "--offline"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        text.contains("Open Changes: 1") && text.contains(&id) && text.contains("unsaved work"),
+        "{text}"
+    );
+}
+
+#[test]
+fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
+    let fx = fixture();
+    let (id, workspace) = start(&fx.path);
+    let head = commit(
+        &workspace,
+        "a",
+        "owned\n",
+        &format!("Own work\n\nStw-Id: {id}"),
+    );
+    change(&workspace, &["save", &id], 0);
+    let (other, second) = start(&fx.path);
+    git(&second, &["reset", "--hard", &head]);
+    change(&second, &["save", &other], 0);
+    let (legacy, legacy_ws) = start(&fx.path);
+    commit(
+        &legacy_ws,
+        "unverified",
+        "no ownership trailer\n",
+        "Unverified range",
+    );
+    change(&legacy_ws, &["save", &legacy], 0);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let projection = &value["repos"][0]["open_changes"];
+    assert_eq!(projection["count"], 3);
+    assert_eq!(projection["state"], "partial");
+    for row in projection["items"].as_array().unwrap() {
+        assert!(row["net_diff"].is_null(), "{row}");
+    }
+}
+
+#[test]
+fn repository_status_counts_retained_landed_ancestry_ahead_of_tracking_tip() {
+    let fx = super::change_close::repo();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["update-ref", "refs/remotes/origin/main", &base]);
+    git(
+        &fx.path,
+        &["branch", "--set-upstream-to", "origin/main", "main"],
+    );
+    let (id, workspace) = start(&fx.path);
+    let head = commit(
+        &workspace,
+        "landed",
+        "one\n",
+        &format!("Land work\n\nStw-Id: {id}"),
+    );
+    change(&workspace, &["save", &id], 0);
+    change(&fx.path, &["land", &id], 0);
+    let status = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args([
+                "status",
+                "--root",
+                fx.path.to_str().unwrap(),
+                "--offline",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"].clone()
+    };
+    let result = status();
+    assert_eq!(result["count"], 0);
+    assert_eq!(result["landed_unpushed"], 1);
+    assert_eq!(result["landed_unpushed_complete"], true);
+    git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
+    assert_eq!(status()["landed_unpushed"], 0);
+}
+
+#[test]
+fn repository_status_count_survives_bounded_rows() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let template: Value = serde_json::from_str(&git(
+        &fx.path,
+        &["cat-file", "blob", &format!("refs/stw/changes/{id}/meta")],
+    ))
+    .unwrap();
+    let head = git(&fx.path, &["rev-parse", "HEAD"]);
+    let metadata = fx.path.join("metadata-fixture.json");
+    for number in 0..100 {
+        let other = format!("G{number:011}");
+        let mut record = template.clone();
+        record["id"] = Value::String(other.clone());
+        fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
+        let blob = git(&fx.path, &["hash-object", "-w", metadata.to_str().unwrap()]);
+        git(
+            &fx.path,
+            &[
+                "update-ref",
+                &format!("refs/stw/changes/{other}/meta"),
+                &blob,
+            ],
+        );
+        git(
+            &fx.path,
+            &[
+                "update-ref",
+                &format!("refs/stw/changes/{other}/head"),
+                &head,
+            ],
+        );
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let projection = &value["repos"][0]["open_changes"];
+    assert_eq!(projection["count"], 101);
+    assert_eq!(projection["truncated"], true);
+    let rows = projection["items"].as_array().unwrap().len();
+    assert!(rows > 0 && rows <= 100);
+    let counted: u64 = projection["phases"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|value| value.as_u64().unwrap())
+        .sum();
+    assert_eq!(counted, rows as u64);
+}
+
+#[test]
+fn repository_status_refuses_special_local_change_state_without_blocking() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let local = fx.path.join(format!(".git/stw/changes/{id}.json"));
+    fs::remove_file(&local).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&local)
+        .status()
+        .unwrap()
+        .success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("status blocked while opening special local Change state");
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let projection = &doc["repos"][0]["open_changes"];
+    assert_eq!(projection["count"], 1);
+    assert_eq!(projection["items"][0]["phase"], "unknown");
+    assert!(projection["items"][0]["net_diff"].is_null());
+}

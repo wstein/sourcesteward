@@ -170,6 +170,17 @@ fn find_commit(ctx: &Ctx, hex: &str) -> Result<Commit> {
 /// base the record ever had ends a walk: after a rebase the old line runs into the old base, and what
 /// lies below it belongs to the target.
 fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
+    lists_before(ctx, change, wanted, None)
+}
+
+/// The overview must distinguish absence from an incomplete competing walk.
+pub(super) fn lists_before(
+    ctx: &Ctx,
+    change: &Change,
+    wanted: ObjectId,
+    deadline: Option<std::time::Instant>,
+) -> Result<bool> {
+    let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
     change.base()?;
     let bases: HashSet<ObjectId> = change
         .facts("base")
@@ -198,6 +209,9 @@ fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
     for tip in tips {
         let mut current = tip;
         for _ in 0..WALK_LIMIT {
+            if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                return Err(incomplete());
+            }
             if bases.contains(&current) {
                 break;
             }
@@ -205,13 +219,20 @@ fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
                 return Ok(true);
             }
             let Ok(commit) = ctx.repo.find_commit(current) else {
+                if deadline.is_some() {
+                    return Err(incomplete());
+                }
                 break;
             };
             let parent = commit.parent_ids().next().map(|p| p.detach());
             match parent {
                 Some(parent) => current = parent,
+                None if deadline.is_some() => return Err(incomplete()),
                 None => break,
             }
+        }
+        if deadline.is_some() && !bases.contains(&current) {
+            return Err(incomplete());
         }
     }
     Ok(false)

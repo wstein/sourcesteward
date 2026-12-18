@@ -351,6 +351,8 @@ pub struct StatusOpts {
     pub review: bool,
     /// `status PATH`: also read the stack of the current branch (`status_all`).
     pub stack: bool,
+    /// Shared deadline for local Change projections across the whole status run.
+    pub change_deadline: Option<std::time::Instant>,
 }
 
 /// What `--fetch` did for one repository.
@@ -479,6 +481,7 @@ pub struct RepoStatus {
     pub error: Option<String>,
     pub facts: HeadFacts,
     pub changes: Changes,
+    pub open_changes: Value,
     pub stash: usize,
     pub op: Option<&'static str>,
     pub pin: Option<String>,
@@ -548,6 +551,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         error: None,
         facts: HeadFacts::default(),
         changes: Changes::default(),
+        open_changes: Value::Null,
         stash: 0,
         op: None,
         pin: None,
@@ -595,6 +599,12 @@ pub fn collect_local(
     let mut run = || -> Result<()> {
         let repo = repo::open(&r.path)?;
         s.facts = head_facts(&repo)?;
+        s.open_changes = crate::change::local_review::open_changes(
+            &r.path,
+            s.facts.head,
+            s.facts.upstream.tip,
+            opts.change_deadline,
+        );
         s.changes = changes(&repo, true)?;
         s.stash = stash_count(&repo);
         s.branches_local = repo::local_branches(&repo).ok().map(|b| b.len());
@@ -1069,6 +1079,7 @@ pub fn to_json(
                 "ahead": s.facts.ahead, "behind": s.facts.behind,
                 "changes": {"staged": s.changes.staged, "unstaged": s.changes.unstaged,
                             "untracked": s.changes.untracked, "conflicts": s.changes.conflicts},
+                "open_changes": s.open_changes,
                 "stash": s.stash,
                 "operation": jopt(s.op),
                 "gitlink": {"recorded": jopt(s.pin.as_deref()), "state": jopt(s.pinstate)},
@@ -1445,6 +1456,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
                 out += &format!("    {l}\n");
             }
         }
+        render_open_changes(&mut out, &s.open_changes);
         if let Some(op) = s.op {
             out += &format!("    operation in progress: {op}\n");
         }
@@ -1583,4 +1595,98 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
     }
     out += view.diagnostics;
     out
+}
+
+pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
+    let Some(count) = changes["count"].as_u64() else {
+        if changes["state"] == "unknown" {
+            out.push_str("    Open Changes: unknown\n");
+        }
+        return;
+    };
+    out.push_str(&format!("    Open Changes: {count}\n"));
+    if let Some(phases) = changes["phases"]
+        .as_object()
+        .filter(|phases| !phases.is_empty())
+    {
+        let summary = phases
+            .iter()
+            .map(|(phase, count)| format!("{phase}: {count}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        out.push_str(&format!("      {summary}\n"));
+    }
+    if let Some(rows) = changes["items"].as_array() {
+        if !rows.is_empty() {
+            out.push_str(
+                "      Stw-Id       Phase               CR  Commits   +LOC   -LOC Files  Title\n",
+            );
+        }
+        for row in rows {
+            let number = |value: &Value| {
+                value
+                    .as_u64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "?".into())
+            };
+            let vote = row["votes_summary"]["code_review"]
+                .as_i64()
+                .map(|vote| {
+                    format!(
+                        "{}{vote:+}",
+                        if row["votes_summary"]["carried"] == true {
+                            "~"
+                        } else {
+                            ""
+                        }
+                    )
+                })
+                .unwrap_or_else(|| {
+                    if row["votes_summary"].is_null() {
+                        "?".into()
+                    } else {
+                        "–".into()
+                    }
+                });
+            let title: String = row["title"]
+                .as_str()
+                .unwrap_or("Unknown")
+                .chars()
+                .take(70)
+                .collect();
+            out.push_str(&format!(
+                "      {:12} {:19} {:>3}  {:>6} {:>6} {:>6} {:>5}  {}",
+                row["id"].as_str().unwrap_or("?"),
+                row["phase"].as_str().unwrap_or("unknown"),
+                vote,
+                number(&row["commit_count"]),
+                number(&row["net_diff"]["additions"]),
+                number(&row["net_diff"]["deletions"]),
+                number(&row["net_diff"]["files"]),
+                esc(&title)
+            ));
+            for (field, label) in [("blocking_count", "blocking"), ("nit_count", "nits")] {
+                if let Some(count) = row[field].as_u64().filter(|count| *count > 0) {
+                    out.push_str(&format!(" · {count} {label}"));
+                }
+            }
+            if row["workflow"]["next_action"] == "save" {
+                out.push_str(" · unsaved work");
+            }
+            out.push('\n');
+        }
+    }
+    if changes["truncated"] == true {
+        out.push_str("      Additional Changes not read within status limits.\n");
+    }
+    if let Some(count) = changes["landed_unpushed"].as_u64() {
+        out.push_str(&format!(
+            "      Landed, ahead of local upstream: {}{count}\n",
+            if changes["landed_unpushed_complete"] == true {
+                ""
+            } else {
+                "at least "
+            }
+        ));
+    }
 }

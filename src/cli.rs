@@ -2215,6 +2215,7 @@ fn run_status(a: StatusArgs) -> Result<u8> {
         fetch: a.fetch,
         review: a.review,
         stack: res.is_some(),
+        change_deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(8)),
     };
     let mut list = match &res {
         Some(r) => repo::par_map(&r.targets, repo::MAX_PARALLEL, |t| {
