@@ -333,7 +333,7 @@ impl Command {
                         "give a concise reason for CLEAR",
                     ));
                 }
-                inherit_request(ctx, &actor, &review, ps, base)?;
+                let inheritance = inherit_request(ctx, &review, ps, base)?;
                 let kind = if code.is_some() { "review" } else { "vote" };
                 let entry = append(
                     ctx,
@@ -343,7 +343,7 @@ impl Command {
                     base,
                     kind,
                     json!({
-                        "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line,
+                        "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line,
                     }),
                     |entries| {
                         if code == Some(2) && policy::direct_blocking(entries) {
@@ -376,7 +376,7 @@ impl Command {
                 let base = actionable_base(&review, ps)?;
                 anchor(ctx, ps.head, &file, line)?;
                 bounded_note(&message, true)?;
-                inherit_request(ctx, &actor, &review, ps, base)?;
+                let inheritance = inherit_request(ctx, &review, ps, base)?;
                 append(
                     ctx,
                     &actor,
@@ -385,7 +385,7 @@ impl Command {
                     base,
                     "comment",
                     json!({
-                        "parent":reply_to, "file":policy::clean(&file,4096), "line":line, "side":"new",
+                        "inheritance":inheritance, "parent":reply_to, "file":policy::clean(&file,4096), "line":line, "side":"new",
                         "severity":severity, "text":policy::clean(&message,2000),
                     }),
                     |entries| {
@@ -664,15 +664,9 @@ fn actionable_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {
     necessary_base(review.effective_base(ps))
 }
 
-fn inherit_request(
-    ctx: &Ctx,
-    actor: &Actor,
-    review: &Review<'_>,
-    ps: PatchSet,
-    base: ObjectId,
-) -> Result<()> {
+fn inherit_request(ctx: &Ctx, review: &Review<'_>, ps: PatchSet, base: ObjectId) -> Result<Value> {
     if !review.rows(ps.head).is_empty() {
-        return Ok(());
+        return Ok(Value::Null);
     }
     let source = review
         .history
@@ -685,19 +679,9 @@ fn inherit_request(
                 })
         })
         .ok_or_else(|| Issue::new(1, "unknown-head", "no previous request to inherit"))?;
-    append(
-        ctx,
-        actor,
-        review.subject,
-        ps,
-        base,
-        "request",
-        json!({
-            "state":"open", "reviewers":source["reviewers"], "inherited_from":source["head"], "title":review.title(), "note":"Inherited active request", "patch_id":policy::patch_id(ctx,base,ps.head)?,
-        }),
-        |_| Ok(()),
-    )?;
-    Ok(())
+    Ok(json!({
+        "state":"open", "reviewers":source["reviewers"], "inherited_from":source["head"], "title":review.title(), "note":"Inherited active request", "patch_id":policy::patch_id(ctx,base,ps.head)?,
+    }))
 }
 
 fn requested_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {

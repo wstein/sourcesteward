@@ -462,6 +462,10 @@ pub(super) fn append(
     verify: impl Fn(&[&Value]) -> Result<()>,
 ) -> Result<Value> {
     let name = ref_name(change);
+    let inherited = entry
+        .as_object_mut()
+        .and_then(|fields| fields.remove("inheritance"))
+        .filter(|value| !value.is_null());
     let subject = format!("change:{change}");
     let head = text(&entry, "head").to_owned();
     for _ in 0..8 {
@@ -484,7 +488,10 @@ pub(super) fn append(
                 "patch set already has a different review base",
             ));
         }
-        if entries.is_empty() && !matches!(text(&entry, "kind"), "request" | "carry" | "state") {
+        if entries.is_empty()
+            && inherited.is_none()
+            && !matches!(text(&entry, "kind"), "request" | "carry" | "state")
+        {
             return Err(Issue::new(
                 1,
                 "unknown-head",
@@ -492,7 +499,28 @@ pub(super) fn append(
             ));
         }
         verify(&entries)?;
-        entry["seq"] = json!(entries.len() + 1);
+        let mut parent = previous;
+        let prefix = entries.is_empty() && inherited.is_some();
+        if prefix {
+            if history.len() + 2 > LIMIT {
+                return Err(Issue::incomplete("review history reached 1000 actions"));
+            }
+            let mut request = inherited.clone().unwrap();
+            for key in [
+                "v", "subject", "head", "base", "ps", "created", "author", "model",
+            ] {
+                if !entry[key].is_null() {
+                    request[key] = entry[key].clone();
+                }
+            }
+            request["kind"] = json!("request");
+            request["seq"] = json!(1);
+            if !valid(&request, &subject) {
+                return Err(Issue::incomplete("invalid inherited request"));
+            }
+            parent = Some(write(&ctx.repo, previous, &request)?);
+        }
+        entry["seq"] = json!(entries.len() + 1 + usize::from(prefix));
         if entry["kind"] == "comment" {
             let count = entries
                 .iter()
@@ -506,7 +534,7 @@ pub(super) fn append(
         if !valid(&entry, &subject) {
             return Err(Issue::incomplete("invalid review action"));
         }
-        let next = write(&ctx.repo, previous, &entry)?;
+        let next = write(&ctx.repo, parent, &entry)?;
         match ctx.update_refs(&[(name.clone(), previous, Some(next))]) {
             Ok(()) => return Ok(entry),
             Err(error) if error.code == "moved-since" => {}

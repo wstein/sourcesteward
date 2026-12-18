@@ -156,6 +156,50 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         .iter()
         .any(|row| row["head"] == fixed));
 
+    let inherited_before = git(&fx.path, &["rev-parse", &meta]);
+    let invalid_reason = fx.path.join("bad-reason.txt");
+    fs::write(&invalid_reason, "Review: invalid protocol").unwrap();
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "post",
+                "--head",
+                &fixed,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                invalid_reason.to_str().unwrap()
+            ],
+            2
+        )["code"],
+        "usage"
+    );
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "comment",
+                "--head",
+                &fixed,
+                "--file",
+                "notes.txt",
+                "--line",
+                "1",
+                "--severity",
+                "nit",
+                "--text",
+                "Invalid reply",
+                "--reply-to",
+                "c9"
+            ],
+            1
+        )["code"],
+        "unknown-comment"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), inherited_before);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the changed lines and test results.").unwrap();
     assert_eq!(
