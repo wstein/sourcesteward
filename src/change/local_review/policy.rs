@@ -183,11 +183,11 @@ impl<'a> Review<'a> {
             .filter(|version| version.number <= ps.number)
             .map(|version| version.head.to_string())
             .collect();
-        let latest_request = self
-            .history
-            .iter()
-            .rev()
-            .find(|row| row["kind"] == "request" && active.contains(text(row, "head")));
+        let latest_request = self.history.iter().rev().find(|row| {
+            row["kind"] == "request"
+                && row["inherited_from"].is_null()
+                && active.contains(text(row, "head"))
+        });
         let owner = self
             .claimant
             .clone()
