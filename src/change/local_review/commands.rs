@@ -295,7 +295,7 @@ impl Command {
                 let (subject, ps) = for_head(ctx, &head)?;
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
-                let base = requested_base(&review, ps)?;
+                let base = actionable_base(&review, ps)?;
                 let votes = parse_votes(&votes)?;
                 let code = votes.get("Code-Review").and_then(Value::as_i64);
                 let patch_id = policy::patch_id(ctx, base, ps.head)?;
@@ -323,6 +323,17 @@ impl Command {
                         "review body must not contain protocol lines",
                     ));
                 }
+                if review.rows(ps.head).is_empty()
+                    && verdict == "CLEAR"
+                    && !body.chars().any(|c| c.is_alphanumeric())
+                {
+                    return Err(Issue::new(
+                        1,
+                        "clear-rationale-required",
+                        "give a concise reason for CLEAR",
+                    ));
+                }
+                inherit_request(ctx, &actor, &review, ps, base)?;
                 let kind = if code.is_some() { "review" } else { "vote" };
                 let entry = append(
                     ctx,
@@ -362,9 +373,10 @@ impl Command {
                 let (subject, ps) = for_head(ctx, &head)?;
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
-                let base = requested_base(&review, ps)?;
+                let base = actionable_base(&review, ps)?;
                 anchor(ctx, ps.head, &file, line)?;
                 bounded_note(&message, true)?;
+                inherit_request(ctx, &actor, &review, ps, base)?;
                 append(
                     ctx,
                     &actor,
@@ -635,6 +647,57 @@ fn explicit_base(
             .map_err(|_| Issue::new(1, "unknown-base", "invalid review base")),
         None => necessary_base(fallback),
     }
+}
+
+fn actionable_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {
+    if review.rows(ps.head).is_empty()
+        && (review.subject.change.head != ps.head
+            || review.overview(ps).state != "open"
+            || review.subject.change.closed)
+    {
+        return Err(Issue::new(
+            1,
+            "unknown-head",
+            "no active review request for this head",
+        ));
+    }
+    necessary_base(review.effective_base(ps))
+}
+
+fn inherit_request(
+    ctx: &Ctx,
+    actor: &Actor,
+    review: &Review<'_>,
+    ps: PatchSet,
+    base: ObjectId,
+) -> Result<()> {
+    if !review.rows(ps.head).is_empty() {
+        return Ok(());
+    }
+    let source = review
+        .history
+        .iter()
+        .rev()
+        .find(|row| {
+            row["kind"] == "request"
+                && review.subject.versions.iter().any(|version| {
+                    version.number < ps.number && text(row, "head") == version.head.to_string()
+                })
+        })
+        .ok_or_else(|| Issue::new(1, "unknown-head", "no previous request to inherit"))?;
+    append(
+        ctx,
+        actor,
+        review.subject,
+        ps,
+        base,
+        "request",
+        json!({
+            "state":"open", "reviewers":source["reviewers"], "inherited_from":source["head"], "title":review.title(), "note":"Inherited active request", "patch_id":policy::patch_id(ctx,base,ps.head)?,
+        }),
+        |_| Ok(()),
+    )?;
+    Ok(())
 }
 
 fn requested_base(review: &Review<'_>, ps: PatchSet) -> Result<ObjectId> {
@@ -931,6 +994,10 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>) -> Result<
         let owner = actor.id == view.owner;
         let kind = match view.state.as_str() {
             "wip" if owner => "finish-wip",
+            "open" if view.rows.is_empty() && review.effective_base(ps).is_none() && owner => {
+                "request-review"
+            }
+            "open" if view.rows.is_empty() && review.effective_base(ps).is_none() => continue,
             "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
                 "fix-findings"
             }

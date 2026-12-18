@@ -90,7 +90,18 @@ fn score(rows: &[&Value], owner: &str, previous: &BTreeMap<String, Assessment>) 
         let author = text(row, "author");
         let verdict = match row["votes"]["Code-Review"].as_i64() {
             Some(-2..=-1) => "findings",
-            Some(2) if author == owner || author == "unknown" => "unverified-author",
+            Some(2)
+                if author == owner
+                    || author == "unknown"
+                    || text(row, "line")
+                        != format!(
+                            "Review: CLEAR head={} patch-id={} pr=none",
+                            text(row, "head"),
+                            text(row, "patch_id")
+                        ) =>
+            {
+                "unverified-author"
+            }
             Some(2) => "clear",
             Some(_) if author == result.author => "no-review",
             _ => continue,
@@ -180,7 +191,17 @@ impl<'a> Review<'a> {
         let owner = self
             .claimant
             .clone()
-            .or_else(|| latest_request.map(|row| text(row, "author").to_owned()))
+            .or_else(|| {
+                self.history
+                    .iter()
+                    .rev()
+                    .find(|row| {
+                        row["kind"] == "request"
+                            && row["inherited_from"].is_null()
+                            && active.contains(text(row, "head"))
+                    })
+                    .map(|row| text(row, "author").to_owned())
+            })
             .unwrap_or_default();
         let mut state = String::new();
         let mut state_ps = 0;

@@ -26,6 +26,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("Stw-Note", "note"),
     ("Stw-Patch-Id", "patch_id"),
     ("Stw-From", "from"),
+    ("Stw-Inherited-From", "inherited_from"),
     ("Stw-Body", "body"),
     ("Stw-Protocol-Line", "line"),
 ];

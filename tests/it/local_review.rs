@@ -75,6 +75,19 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         review(&fx.path, "terra-1", &["check", &id], 1)["code"],
         "unverified-author"
     );
+    let steal = |agent: &str| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(["claim", &id, "--steal", "--as", agent, "--json"])
+            .output()
+            .unwrap()
+    };
+    assert!(steal("terra-2").status.success());
+    assert_eq!(
+        review(&fx.path, "terra-2", &["check", &id], 1)["code"],
+        "unverified-author"
+    );
+    assert!(steal("terra-1").status.success());
     let comment = [
         "comment",
         "--head",
@@ -136,7 +149,13 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         ],
         0,
     );
-    review(&fx.path, "terra-1", &["start", &id], 0);
+    let inbox = review(&fx.path, "sol-1", &["inbox"], 0);
+    assert!(inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["head"] == fixed));
+
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the changed lines and test results.").unwrap();
     assert_eq!(
