@@ -765,7 +765,24 @@ fn publish_keeps_review_and_claim_refs_local() {
         ],
     );
     assert_eq!(local_refs.lines().count(), 2);
-    change(&fx.path, &["publish", &id, "--branch", "review-fixture"], 0);
+    let home = tempfile::tempdir().unwrap();
+    let publish = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "change",
+            "publish",
+            &id,
+            "--branch",
+            "review-fixture",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(publish.status.success(), "{publish:?}");
     assert_eq!(
         git(remote.path(), &["for-each-ref", "--format=%(refname)"]),
         "refs/heads/review-fixture"
@@ -786,6 +803,138 @@ fn publish_keeps_review_and_claim_refs_local() {
         ),
         local_refs
     );
+}
+
+/// Import canonical vote actions in one Git process. The real request and vote
+/// supply the exact message format and provenance parents for the fixture.
+fn import_review_votes(repo: &Path, tip: &str, head: &str, base: &str) -> String {
+    use std::{fmt::Write as _, io::Write as _, process::Stdio};
+
+    let template = git(repo, &["show", "-s", "--format=%B", tip]);
+    assert!(template.contains("Stw-Sequence: 2\n"));
+    let identity = git(repo, &["show", "-s", "--format=%cn <%ce>", tip]);
+    let imported = "refs/stw/test-review-limit";
+    let marks = repo.join(".git/review-limit-marks");
+    let mut stream = String::new();
+    for number in 3..=999 {
+        let message =
+            template.replace("Stw-Sequence: 2\n", &format!("Stw-Sequence: {number}\n")) + "\n";
+        let previous = if number == 3 {
+            tip.to_owned()
+        } else {
+            format!(":{}", number - 1)
+        };
+        write!(stream, "commit {imported}\nmark :{number}\ncommitter {identity} 1700000000 +0000\ndata {}\n{message}\nfrom {previous}\nmerge {head}\nmerge {base}\ndeleteall\n\n", message.len()).unwrap();
+    }
+    let mut process = Command::new("git")
+        .current_dir(repo)
+        .args([
+            "-c",
+            "maintenance.auto=false",
+            "fast-import",
+            "--quiet",
+            &format!("--export-marks={}", marks.display()),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    process
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    let output = process.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let marks = fs::read_to_string(marks).unwrap();
+    marks
+        .lines()
+        .find_map(|line| line.strip_prefix(":999 "))
+        .unwrap()
+        .to_owned()
+}
+
+fn assert_incomplete_review(doc: Value) {
+    assert_eq!(doc["code"], "incomplete");
+    // Error responses use state, not the phase of a successful subject row.
+    assert_eq!(doc["state"], "unknown");
+    assert_eq!(doc["incomplete"], true);
+}
+
+#[test]
+fn review_action_history_limits_read_and_append() {
+    let fx = fixture();
+    let (id, workspace, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let vote = ["post", "--head", &head, "--vote", "Code-Review=+1"];
+    review(&fx.path, "sol-1", &vote, 0);
+    let reference = format!("refs/stw/review/{id}/meta");
+    let tip = git(&fx.path, &["rev-parse", &reference]);
+    let below = import_review_votes(&fx.path, &tip, &head, &base);
+    git(&fx.path, &["update-ref", &reference, &below, &tip]);
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(
+        status["subjects"][0]["versions"][0]["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        999
+    );
+    let last = review(&fx.path, "sol-1", &vote, 0);
+    assert_eq!(last["entry"]["seq"], 1000);
+    let at_limit = git(&fx.path, &["rev-parse", &reference]);
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(
+        status["subjects"][0]["versions"][0]["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1000
+    );
+    let refusal = review(&fx.path, "sol-1", &vote, 3);
+    assert_eq!(refusal["message"], "review history reached 1000 actions");
+    assert_incomplete_review(refusal);
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), at_limit);
+    // The limit counts actions across patch sets, not just sequence numbers.
+    // Start of a new patch set at 1000 would have sequence 1, but must refuse.
+    let next = commit(&workspace, "notes.txt", "updated\n", "Second patch set");
+    change(&workspace, &["save", &id], 0);
+    let refusal = review(&fx.path, "terra-1", &["start", &id], 3);
+    assert_eq!(refusal["message"], "review history reached 1000 actions");
+    assert_incomplete_review(refusal);
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), at_limit);
+    // Obtain a genuinely canonical new-patch-set request at 999 actions,
+    // then attach that action to the original 1000-action tip in the fixture.
+    git(&fx.path, &["update-ref", &reference, &below, &at_limit]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let request = git(&fx.path, &["rev-parse", &reference]);
+    let tree = git(&fx.path, &["rev-parse", &format!("{request}^{{tree}}")]);
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &request]);
+    let overflow = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &at_limit,
+            "-p",
+            &next,
+            "-p",
+            &base,
+            "-m",
+            &message,
+        ],
+    );
+    git(&fx.path, &["update-ref", &reference, &overflow, &request]);
+    for args in [vec!["status", &id], vec!["check", &id], vec!["inbox"]] {
+        let refusal = review(&fx.path, "terra-1", &args, 3);
+        assert_eq!(refusal["message"], "review history exceeds 1000 actions");
+        assert_incomplete_review(refusal);
+    }
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), overflow);
 }
 
 #[test]
@@ -887,9 +1036,9 @@ fn overdepth_history_fails_closed_in_status_check_and_inbox() {
         base = onto;
         head = next;
     }
-    review(&fx.path, "terra-1", &["status", &id], 3);
-    review(&fx.path, "terra-1", &["check", &id], 3);
-    review(&fx.path, "terra-1", &["inbox"], 3);
+    for args in [vec!["status", &id], vec!["check", &id], vec!["inbox"]] {
+        assert_incomplete_review(review(&fx.path, "terra-1", &args, 3));
+    }
 }
 
 #[test]
