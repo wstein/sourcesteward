@@ -13,6 +13,8 @@ Each independent reviewer's latest vote on the current patch set is effective. A
 negative vote blocks submission until that reviewer changes it, even when another reviewer records
 CLEAR. Self and unidentified votes remain informational. Independence is recorded when the vote is
 posted; later claim transfers do not turn informational votes into independent votes or remove a veto.
+A carried approval cannot replace that reviewer's direct vote on the destination patch set.
+When different reviewers have equally strong approvals, a direct vote wins the carried tie.
 
 `stw review status CHANGE --json` and `stw review status --all --json` expose the
 version-1 projection used by the local Viewer. `comment` anchors an inline finding
@@ -26,6 +28,10 @@ Action and vote trailers appear in `git log --first-parent`. Inline findings hav
 `comments.json` entry. Additional parents retain the exact reviewed code head and base
 without extra refs. Review writers compare the previous ref value before publishing.
 Review refs stay local. The product Change metadata format is unchanged.
+The current reader accepts older format-1 actions without the optional `Stw-Independent` and
+`Stw-Deliver` trailers. Once a newer writer records these trailers, an older `stw 0.6.0` reader
+refuses the history as incomplete. Use the newer reader for those local review chains; no
+rewriting or migration of existing review actions is needed.
 
 `prune` previews by default. `prune --apply` deletes a review ref only for a closed Change
 whose recovery record has expired. It takes the Change lock used by close and reopen and

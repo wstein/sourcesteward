@@ -515,7 +515,7 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     let updated = git(&workspace, &["rev-parse", "HEAD"]);
     review(
         &fx.path,
-        "sol-1",
+        "sol-3",
         &["post", "--head", &updated, "--vote", "Code-Review=+1"],
         0,
     );
@@ -527,7 +527,7 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     );
     review(
         &fx.path,
-        "sol-1",
+        "sol-3",
         &["post", "--head", &updated, "--vote", "Code-Review=+1"],
         0,
     );
@@ -1569,4 +1569,308 @@ fn review_discovery_text_vote_and_line_contract() {
     assert!(text(&["check", &id]).starts_with("findings:"));
     assert!(text(&["status", &id]).contains("changes-requested"));
     assert!(text(&["inbox"]).starts_with("No review items."));
+}
+
+#[test]
+fn review_without_request_is_not_requested_and_only_owner_has_action() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &id, "--as", "terra", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let status = review(&fx.path, "terra", &["status", &id], 0);
+    assert_eq!(status["subjects"][0]["phase"], "not-requested");
+    assert_eq!(
+        status["subjects"][0]["workflow"]["next_action"],
+        "request-review"
+    );
+    assert_eq!(
+        review(&fx.path, "terra", &["inbox"], 0)["items"][0]["kind"],
+        "request-review"
+    );
+    assert_eq!(
+        review(&fx.path, "sol", &["inbox"], 0)["items"],
+        serde_json::json!([])
+    );
+    review(&fx.path, "terra", &["start", &id, "--wip"], 0);
+    let status = review(&fx.path, "terra", &["status", &id], 0);
+    assert_eq!(status["subjects"][0]["phase"], "draft");
+    assert_eq!(status["subjects"][0]["phase_head"], head);
+    assert_eq!(
+        review(&fx.path, "terra", &["inbox"], 0)["items"][0]["kind"],
+        "finish-wip"
+    );
+    let (empty, _) = start(&fx.path);
+    let empty_status = review(&fx.path, "terra", &["status", &empty], 0);
+    assert_eq!(empty_status["subjects"][0]["phase"], "not-requested");
+    assert_eq!(
+        empty_status["subjects"][0]["workflow"]["next_action"],
+        "commit"
+    );
+    assert_eq!(
+        empty_status["subjects"][0]["versions"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn direct_clear_wins_a_carried_clear_tie_even_when_carry_is_newer() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, workspace, old) = saved(&fx.path);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    let post = |agent: &str, head: &str| {
+        review(
+            &fx.path,
+            agent,
+            &[
+                "post",
+                "--head",
+                head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        )
+    };
+    post("sol-1", &old);
+    let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
+    git(&workspace, &["rebase", "--onto", &newer, &base]);
+    change(&workspace, &["save", &id], 0);
+    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    post("opus-1", &updated);
+    review(
+        &fx.path,
+        "sol-2",
+        &["carry", "--from", &old, "--to", &updated],
+        0,
+    );
+    let status = review(&fx.path, "terra", &["status", &id], 0);
+    assert_eq!(status["subjects"][0]["votes_summary"]["carried"], false);
+    assert_eq!(
+        review(&fx.path, "terra", &["check", &id], 0)["judgment"],
+        "clear"
+    );
+    post("sol-1", &updated);
+    review(
+        &fx.path,
+        "sol-2",
+        &["carry", "--from", &old, "--to", &updated],
+        0,
+    );
+    let status = review(&fx.path, "terra", &["status", &id], 0);
+    let votes = status["subjects"][0]["votes_summary"]["votes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        votes.iter().find(|row| row["author"] == "sol-1").unwrap()["carried"],
+        false
+    );
+    assert_eq!(status["subjects"][0]["votes_summary"]["carried"], false);
+    assert_eq!(status["subjects"][0]["phase"], "ready-to-land");
+    git(&fx.path, &["branch", "direct-tie-target", &newer]);
+    change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/direct-tie-target",
+            "--expect-head",
+            &updated,
+            "--expect-target",
+            &newer,
+            "--dry-run",
+        ],
+        0,
+    );
+}
+
+#[test]
+fn carried_clear_cannot_replace_a_reviewers_direct_advisory_vote() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, workspace, old) = saved(&fx.path);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
+    git(&workspace, &["rebase", "--onto", &newer, &base]);
+    change(&workspace, &["save", &id], 0);
+    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    for value in ["Code-Review=+1", "Code-Review=0"] {
+        review(
+            &fx.path,
+            "sol",
+            &["post", "--head", &updated, "--vote", value],
+            0,
+        );
+        review(
+            &fx.path,
+            "peer",
+            &["carry", "--from", &old, "--to", &updated],
+            0,
+        );
+        let status = review(&fx.path, "terra", &["status", &id], 0);
+        let expected = if value.ends_with("+1") { 1 } else { 0 };
+        assert_eq!(
+            status["subjects"][0]["votes_summary"]["code_review"],
+            expected
+        );
+        assert_eq!(status["subjects"][0]["votes_summary"]["carried"], false);
+        assert_eq!(status["subjects"][0]["phase"], "awaiting-re-review");
+        assert_eq!(
+            review(&fx.path, "terra", &["check", &id], 1)["code"],
+            "no-review"
+        );
+    }
+}
+
+#[test]
+fn legacy_lineless_owner_clear_cannot_become_independent_after_claim_transfer() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let claim = |agent: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(["claim", &id, "--steal", "--as", agent, "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    claim("terra-1");
+    review(&fx.path, "human", &["start", &id], 0);
+    let vote = review(
+        &fx.path,
+        "terra-1",
+        &["post", "--head", &head, "--vote", "Code-Review=+2"],
+        0,
+    );
+    assert_eq!(vote["line"], "");
+    assert_eq!(vote["entry"]["independent"], false);
+    let meta = format!("refs/stw/review/{id}/meta");
+    let tip = git(&fx.path, &["rev-parse", &meta]);
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &tip]);
+    assert!(message.lines().any(|line| line == "Stw-Independent: false"));
+    let legacy_message = message
+        .lines()
+        .filter(|line| !line.starts_with("Stw-Independent:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tree = git(&fx.path, &["show", "-s", "--format=%T", &tip]);
+    let parent_text = git(&fx.path, &["show", "-s", "--format=%P", &tip]);
+    let parents: Vec<_> = parent_text.split_whitespace().collect();
+    let legacy = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            parents[0],
+            "-p",
+            parents[1],
+            "-p",
+            parents[2],
+            "-m",
+            &legacy_message,
+        ],
+    );
+    git(&fx.path, &["update-ref", &meta, &legacy, &tip]);
+    claim("terra-2");
+    let status = review(&fx.path, "terra-2", &["status", &id], 0);
+    assert_eq!(
+        status["subjects"][0]["versions"][0]["verdict"],
+        "unverified-author"
+    );
+    assert!(status["subjects"][0]["votes_summary"]["code_review"].is_null());
+    assert_eq!(
+        review(&fx.path, "terra-2", &["check", &id], 1)["code"],
+        "unverified-author"
+    );
+    git(&fx.path, &["branch", "legacy-review-target", &base]);
+    let refused = change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/legacy-review-target",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+            "--dry-run",
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), legacy);
+}
+
+#[test]
+fn review_phase_distinguishes_draft_review_publish_and_rereview() {
+    let fx = fixture();
+    let (id, workspace, head) = saved(&fx.path);
+    let phase = || review(&fx.path, "terra", &["status", &id], 0)["subjects"][0]["phase"].clone();
+    review(
+        &fx.path,
+        "terra",
+        &["start", &id, "--wip", "--deliver", "publish"],
+        0,
+    );
+    assert_eq!(phase(), "draft");
+    review(
+        &fx.path,
+        "terra",
+        &["start", &id, "--deliver", "publish"],
+        0,
+    );
+    assert_eq!(phase(), "awaiting-review");
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(phase(), "ready-to-publish");
+    git(
+        &workspace,
+        &["commit", "--amend", "-qm", "Revised description"],
+    );
+    change(&workspace, &["save", &id], 0);
+    assert_eq!(phase(), "awaiting-re-review");
 }

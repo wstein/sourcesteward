@@ -1100,6 +1100,7 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     } else if let Some(view) = &view {
         match (view.state.as_str(), view.assessment.verdict) {
             (_, "unknown") => "unknown",
+            _ if !view.has_request => "request-review",
             ("wip", _) => "finish-wip",
             ("open", "findings") => "fix-findings",
             ("open", _) if view.blocking() => "fix-findings",
@@ -1151,7 +1152,7 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
         });
     }
     let Some(&ps) = review.subject.versions.last() else {
-        return Ok("draft");
+        return Ok("not-requested");
     };
     let view = review.overview(ps);
     if view.state == "abandoned" {
@@ -1160,8 +1161,11 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
     if view.assessment.verdict == "unknown" {
         return Err(Issue::incomplete("unknown review phase"));
     }
-    if view.state == "wip" || view.state.is_empty() {
+    if view.state == "wip" {
         return Ok("draft");
+    }
+    if !view.has_request {
+        return Ok("not-requested");
     }
     if view.blocking() || view.assessment.verdict == "findings" {
         return Ok("changes-requested");
@@ -1250,11 +1254,9 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
         }
         let owner = actor.id == view.owner;
         let kind = match view.state.as_str() {
+            _ if !view.has_request && owner => "request-review",
+            _ if !view.has_request => continue,
             "wip" if owner => "finish-wip",
-            "open" if view.rows.is_empty() && review.effective_base(ps).is_none() && owner => {
-                "request-review"
-            }
-            "open" if view.rows.is_empty() && review.effective_base(ps).is_none() => continue,
             "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
                 "fix-findings"
             }

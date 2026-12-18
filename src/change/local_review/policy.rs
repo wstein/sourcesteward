@@ -40,6 +40,7 @@ impl Assessment {
                 } else {
                     10 - vote.value
                 },
+                vote.carried,
                 std::cmp::Reverse(vote.sequence),
             )
         })
@@ -54,6 +55,7 @@ pub(super) struct PatchReview<'a> {
     pub owner: String,
     pub reviewers: Vec<String>,
     pub last_reviewer: String,
+    pub has_request: bool,
     pub since: String,
     pub request_model: String,
 }
@@ -108,7 +110,7 @@ fn score(
                     && !result
                         .votes
                         .get(&old.author)
-                        .is_some_and(|vote| vote.value < 0)
+                        .is_some_and(|vote| !vote.carried)
                 {
                     exhausted = false;
                     if old.verified == 1 && row["votes"]["Verified"] == 1 {
@@ -341,6 +343,7 @@ impl<'a> Review<'a> {
             owner,
             reviewers,
             last_reviewer,
+            has_request: latest_request.is_some(),
             since: text(notification, "created").into(),
             request_model: text(notification, "model").into(),
         }
