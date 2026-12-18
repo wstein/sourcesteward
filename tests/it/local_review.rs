@@ -71,6 +71,15 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         0,
     );
     assert_eq!(self_vote["line"], "");
+    let self_status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(
+        self_status["subjects"][0]["votes_summary"]["code_review"],
+        Value::Null
+    );
+    assert_eq!(
+        self_status["subjects"][0]["votes_summary"]["votes"][0]["independent"],
+        false
+    );
     assert_eq!(
         review(&fx.path, "terra-1", &["check", &id], 1)["code"],
         "unverified-author"
@@ -510,6 +519,39 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
         &["post", "--head", &updated, "--vote", "Code-Review=+1"],
         0,
     );
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &updated, "--vote", "Code-Review=-1"],
+        0,
+    );
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &updated, "--vote", "Code-Review=+1"],
+        0,
+    );
+    assert_eq!(
+        review(
+            &fx.path,
+            "opus-1",
+            &["carry", "--from", &old, "--to", &updated],
+            1
+        )["code"],
+        "destination-findings"
+    );
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &updated, "--vote", "Code-Review=0"],
+        0,
+    );
+    review(
+        &fx.path,
+        "terra-1",
+        &["post", "--head", &updated, "--vote", "Code-Review=-2"],
+        0,
+    );
     let carry = review(
         &fx.path,
         "sol-2",
@@ -809,6 +851,209 @@ fn prepared_review_handoff_rechecks_exact_head_and_target() {
         "review-head-moved"
     );
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
+}
+
+#[test]
+fn independent_negative_votes_veto_until_each_reviewer_changes_their_vote() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["branch", "veto-target", &base]);
+    review(&fx.path, "terra-1", &["start", &id, "--base", &base], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes and test results.").unwrap();
+    let post = |agent: &str, vote: &str| {
+        review(
+            &fx.path,
+            agent,
+            &[
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                vote,
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        )
+    };
+    let status = || review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0].clone();
+    let land = |exit| {
+        change(
+            &fx.path,
+            &[
+                "land",
+                &id,
+                "--reviewed",
+                "--into",
+                "refs/heads/veto-target",
+                "--expect-head",
+                &head,
+                "--expect-target",
+                &base,
+                "--dry-run",
+            ],
+            exit,
+        )
+    };
+    post("sol-1", "Code-Review=-2");
+    post("sol-2", "Code-Review=-1");
+    post("opus-1", "Code-Review=+2");
+    let blocked = status();
+    assert_eq!(blocked["phase"], "changes-requested");
+    assert_eq!(blocked["votes_summary"]["code_review"], -2);
+    assert!(
+        blocked["votes_summary"]["votes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["author"] == "opus-1" && row["value"] == 2)
+    );
+    let check = review(&fx.path, "terra-1", &["check", &id], 1);
+    assert_eq!(check["code"], "findings");
+    let message = check["message"].as_str().unwrap();
+    assert!(message.contains("Code-Review=-2 from sol-1"));
+    assert!(message.contains("Code-Review=-1 from sol-2"));
+    assert_eq!(land(1)["error"]["code"], "review-required");
+    post("sol-1", "Code-Review=0");
+    assert_eq!(status()["votes_summary"]["code_review"], -1);
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 1)["code"],
+        "findings"
+    );
+    post("sol-2", "Code-Review=+1");
+    post("terra-1", "Code-Review=-2");
+    post("unknown", "Code-Review=-2");
+    let cleared = status();
+    assert_eq!(cleared["phase"], "ready-to-land");
+    assert_eq!(cleared["votes_summary"]["code_review"], 2);
+    assert!(
+        cleared["votes_summary"]["votes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["author"] == "terra-1"
+                && row["value"] == -2
+                && row["independent"] == false)
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 0)["judgment"],
+        "clear"
+    );
+    land(0);
+    assert_eq!(
+        git(&fx.path, &["rev-parse", "refs/heads/veto-target"]),
+        base
+    );
+}
+
+#[test]
+fn review_independence_is_preserved_when_claim_ownership_changes() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let claim = |agent: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(["claim", &id, "--steal", "--as", agent, "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    claim("terra-1");
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let post = |agent: &str, vote: &str| {
+        review(
+            &fx.path,
+            agent,
+            &["post", "--head", &head, "--vote", vote],
+            0,
+        )
+    };
+    let own = post("terra-1", "Code-Review=-2");
+    assert_eq!(own["entry"]["independent"], false);
+    assert_eq!(own["line"], "");
+    let negative = post("sol-1", "Code-Review=-1");
+    assert_eq!(negative["entry"]["independent"], true);
+    claim("sol-1");
+    post("sol-1", "Code-Review=+1");
+    let blocked = review(&fx.path, "sol-1", &["status", &id], 0);
+    assert_eq!(blocked["subjects"][0]["votes_summary"]["code_review"], -1);
+    assert_eq!(
+        review(&fx.path, "sol-1", &["check", &id], 1)["code"],
+        "findings"
+    );
+    claim("terra-1");
+    post("sol-1", "Code-Review=0");
+    let summary = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(summary["subjects"][0]["votes_summary"]["code_review"], 0);
+}
+
+#[test]
+fn historical_negative_vote_does_not_veto_new_patch_set_but_prevents_carry() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, workspace, old) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed exact changes and test results.").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &old, "--vote", "Code-Review=-1"],
+        0,
+    );
+    review(
+        &fx.path,
+        "opus-1",
+        &[
+            "post",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
+    git(&workspace, &["rebase", "--onto", &newer, &base]);
+    change(&workspace, &["save", &id], 0);
+    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-2",
+            &["carry", "--from", &old, "--to", &updated],
+            1
+        )["code"],
+        "source-not-clear"
+    );
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(status["subjects"][0]["versions"][0]["verdict"], "findings");
+    assert_eq!(
+        status["subjects"][0]["votes_summary"]["code_review"],
+        Value::Null
+    );
+    review(
+        &fx.path,
+        "opus-1",
+        &[
+            "post",
+            "--head",
+            &updated,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 0)["judgment"],
+        "clear"
+    );
 }
 
 #[test]

@@ -10,6 +10,16 @@ use super::{
 };
 use crate::change::store::Ctx;
 
+#[derive(Clone)]
+pub(super) struct ReviewVote {
+    pub value: i64,
+    pub model: String,
+    pub carried: bool,
+    pub independent: bool,
+    sequence: u64,
+    depth: usize,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Assessment {
     pub verdict: &'static str,
@@ -17,6 +27,23 @@ pub(super) struct Assessment {
     pub model: String,
     pub verified: i64,
     pub depth: usize,
+    pub votes: BTreeMap<String, ReviewVote>,
+    pub informational: BTreeMap<String, ReviewVote>,
+}
+
+impl Assessment {
+    pub fn selected_vote(&self) -> Option<(&String, &ReviewVote)> {
+        self.votes.iter().min_by_key(|(_, vote)| {
+            (
+                if vote.value < 0 {
+                    vote.value
+                } else {
+                    10 - vote.value
+                },
+                std::cmp::Reverse(vote.sequence),
+            )
+        })
+    }
 }
 
 pub(super) struct PatchReview<'a> {
@@ -54,29 +81,50 @@ pub(super) fn title(value: &str) -> String {
         .to_owned()
 }
 
-fn score(rows: &[&Value], owner: &str, previous: &BTreeMap<String, Assessment>) -> Assessment {
+fn score(
+    rows: &[&Value],
+    owner: &str,
+    legacy_owner: &str,
+    previous: &BTreeMap<String, Assessment>,
+) -> Assessment {
     let mut result = Assessment {
         verdict: "no-review",
         ..Assessment::default()
     };
+    let mut exhausted = false;
+    let mut request_owner = legacy_owner;
     for row in rows {
         let kind = text(row, "kind");
+        let author = text(row, "author");
+        let sequence = row["seq"].as_u64().unwrap_or_default();
+        if kind == "request" && row["inherited_from"].is_null() {
+            request_owner = author;
+        }
         if kind == "carry" {
             if let Some(old) = previous.get(text(row, "from")) {
                 if old.depth >= crate::review::MAX_LINKS {
-                    result.verdict = "unknown";
-                } else if matches!(old.verdict, "clear" | "clear-carried") {
-                    let verified = if old.verified == 1 && row["votes"]["Verified"] == 1 {
-                        1
-                    } else {
-                        result.verified
-                    };
-                    result = Assessment {
-                        verdict: "clear-carried",
-                        verified,
-                        depth: old.depth + 1,
-                        ..old.clone()
-                    };
+                    exhausted = true;
+                } else if matches!(old.verdict, "clear" | "clear-carried")
+                    && !result
+                        .votes
+                        .get(&old.author)
+                        .is_some_and(|vote| vote.value < 0)
+                {
+                    exhausted = false;
+                    if old.verified == 1 && row["votes"]["Verified"] == 1 {
+                        result.verified = 1;
+                    }
+                    result.votes.insert(
+                        old.author.clone(),
+                        ReviewVote {
+                            value: 2,
+                            model: old.model.clone(),
+                            carried: true,
+                            independent: true,
+                            sequence,
+                            depth: old.depth + 1,
+                        },
+                    );
                 }
             }
             continue;
@@ -85,37 +133,69 @@ fn score(rows: &[&Value], owner: &str, previous: &BTreeMap<String, Assessment>) 
             continue;
         }
         if let Some(vote) = row["votes"]["Verified"].as_i64() {
-            result.verified = vote
+            result.verified = vote;
         }
-        let author = text(row, "author");
-        let verdict = match row["votes"]["Code-Review"].as_i64() {
-            Some(-2..=-1) => "findings",
-            Some(2)
-                if author == owner
-                    || author == "unknown"
-                    || text(row, "line")
-                        != format!(
-                            "Review: CLEAR head={} patch-id={} pr=none",
-                            text(row, "head"),
-                            text(row, "patch_id")
-                        ) =>
-            {
-                if matches!(result.verdict, "clear" | "clear-carried") {
-                    continue;
-                }
-                "unverified-author"
-            }
-            Some(2) => "clear",
-            Some(_) if author == result.author => "no-review",
-            _ => continue,
+        let Some(value) = row["votes"]["Code-Review"].as_i64() else {
+            continue;
         };
-        result = Assessment {
-            verdict,
-            author: author.into(),
+        // New actions preserve independence at write time. Old records had no
+        // such field; use their request owner and the current claim conservatively.
+        let independent = row["independent"]
+            .as_bool()
+            .unwrap_or(author != owner && author != request_owner)
+            && author != "unknown";
+        // A positive approval requires its exact CLEAR protocol. A stored
+        // independent negative is a veto even in a legacy action without a line.
+        let independent = independent
+            && (value != 2
+                || text(row, "line")
+                    == format!(
+                        "Review: CLEAR head={} patch-id={} pr=none",
+                        text(row, "head"),
+                        text(row, "patch_id")
+                    ));
+        let vote = ReviewVote {
+            value,
             model: text(row, "model").into(),
-            verified: result.verified,
+            carried: false,
+            independent,
+            sequence,
             depth: 0,
         };
+        if independent {
+            if value == 2 || value < 0 {
+                exhausted = false;
+            }
+            result.votes.insert(author.into(), vote);
+        } else {
+            result.informational.insert(author.into(), vote);
+        }
+    }
+    if exhausted {
+        result.verdict = "unknown";
+    } else if let Some((author, vote)) = result.selected_vote() {
+        let (author, vote) = (author.clone(), vote.clone());
+        result.verdict = match vote.value {
+            -2..=-1 => "findings",
+            2 if vote.carried => "clear-carried",
+            2 => "clear",
+            _ => "no-review",
+        };
+        result.author = author;
+        result.model = vote.model;
+        result.depth = vote.depth;
+    }
+    if result.verdict == "no-review" {
+        if let Some((author, vote)) = result
+            .informational
+            .iter()
+            .filter(|(_, vote)| vote.value == 2)
+            .max_by_key(|(_, vote)| vote.sequence)
+        {
+            result.verdict = "unverified-author";
+            result.author = author.clone();
+            result.model = vote.model.clone();
+        }
     }
     result
 }
@@ -205,6 +285,7 @@ impl<'a> Review<'a> {
         let mut prior = BTreeMap::new();
         let mut findings = Vec::new();
         let mut last_reviewer = String::new();
+        let mut legacy_owner = "";
         for version in self
             .subject
             .versions
@@ -219,7 +300,14 @@ impl<'a> Review<'a> {
                 }
             }
             findings.extend(open_findings(&rows, version.number));
-            let assessment = score(&rows, &owner, &prior);
+            let assessment = score(&rows, &owner, legacy_owner, &prior);
+            if let Some(request) = rows
+                .iter()
+                .rev()
+                .find(|row| row["kind"] == "request" && row["inherited_from"].is_null())
+            {
+                legacy_owner = text(request, "author");
+            }
             if version.number < ps.number
                 && matches!(assessment.verdict, "findings" | "clear" | "clear-carried")
             {
@@ -395,4 +483,43 @@ pub(super) fn compare(
         ));
     }
     Ok(new_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_carry_cannot_replace_the_same_reviewers_current_negative_vote() {
+        let clear = json!({"kind":"review", "author":"sol-1", "head":"old", "patch_id":"patch",
+            "line":"Review: CLEAR head=old patch-id=patch pr=none", "votes":{"Code-Review":2}});
+        let source = score(&[&clear], "terra", "terra", &BTreeMap::new());
+        assert_eq!(source.verdict, "clear");
+        let previous = BTreeMap::from([("old".to_owned(), source)]);
+        let negative = json!({"kind":"review", "author":"sol-1", "head":"new", "patch_id":"patch",
+            "line":"Review: FINDINGS head=new patch-id=patch pr=none", "votes":{"Code-Review":-1}});
+        let carry =
+            json!({"kind":"carry", "author":"sol-2", "from":"old", "votes":{"Code-Review":2}});
+        let result = score(&[&negative, &carry], "terra", "terra", &previous);
+        assert_eq!(result.verdict, "findings");
+        assert_eq!(result.selected_vote().unwrap().1.value, -1);
+    }
+
+    #[test]
+    fn legacy_independent_negative_without_a_protocol_line_still_vetoes() {
+        let negative = json!({"kind":"review", "author":"sol-1", "votes":{"Code-Review":-1}});
+        let result = score(&[&negative], "terra", "terra", &BTreeMap::new());
+        assert_eq!(result.verdict, "findings");
+    }
+
+    #[test]
+    fn legacy_request_owner_negative_remains_informational_after_claim_transfer() {
+        let request = json!({"kind":"request", "author":"terra-1"});
+        let negative = json!({"kind":"review", "author":"terra-1", "head":"head", "patch_id":"patch",
+            "line":"Review: FINDINGS head=head patch-id=patch pr=none", "votes":{"Code-Review":-2}});
+        let result = score(&[&request, &negative], "terra-2", "", &BTreeMap::new());
+        assert_eq!(result.verdict, "no-review");
+        assert!(result.selected_vote().is_none());
+        assert_eq!(result.informational["terra-1"].value, -2);
+    }
 }

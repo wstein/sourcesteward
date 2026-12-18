@@ -306,10 +306,12 @@ impl Command {
                 let code = votes.get("Code-Review").and_then(Value::as_i64);
                 let patch_id = policy::patch_id(ctx, base, ps.head)?;
                 let overview = review.overview(ps);
-                let trusted = actor.id != overview.owner && actor.id != "unknown";
+                let trusted = !overview.owner.is_empty()
+                    && actor.id != overview.owner
+                    && actor.id != "unknown";
                 let verdict = match code {
                     Some(2) if trusted => "CLEAR",
-                    Some(-2..=-1) => "FINDINGS",
+                    Some(-2..=-1) if trusted => "FINDINGS",
                     _ => "",
                 };
                 let line = if verdict.is_empty() {
@@ -348,7 +350,7 @@ impl Command {
                     ps,
                     base,
                     json!({"kind":kind,
-                        "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line,
+                        "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line, "independent":code.map(|_| trusted),
                     }),
                     |_, history| {
                         if code == Some(2)
@@ -576,17 +578,24 @@ impl Command {
                     json!({"kind":"carry",
                         "from":from,"patch_id":patch_id,"votes":votes,"body":body,
                     }),
-                    |rows, _| {
-                        if rows
-                            .iter()
-                            .rev()
-                            .find_map(|row| row["votes"]["Code-Review"].as_i64())
-                            .is_some_and(|vote| vote < 0)
-                        {
+                    |_, history| {
+                        let review = Review::from_subject(ctx, &subject, history)?;
+                        if review.overview(new).assessment.verdict == "findings" {
                             return Err(Issue::new(
                                 1,
                                 "destination-findings",
                                 "destination has FINDINGS",
+                            ));
+                        }
+                        let source = review.overview(old);
+                        if !matches!(source.assessment.verdict, "clear" | "clear-carried")
+                            || source.blocking()
+                            || source.assessment.depth >= crate::review::MAX_LINKS
+                        {
+                            return Err(Issue::new(
+                                1,
+                                "source-not-clear",
+                                "source no longer has trusted CLEAR",
                             ));
                         }
                         Ok(())
@@ -928,20 +937,14 @@ fn check_failures(view: &policy::PatchReview<'_>) -> Vec<String> {
     match view.assessment.verdict {
         "clear" | "clear-carried" => (),
         "findings" => {
-            let author = &view.assessment.author;
-            let vote = view
-                .rows
-                .iter()
-                .rev()
-                .find(|row| {
-                    row["author"] == author.as_str()
-                        && row["votes"]["Code-Review"].as_i64().is_some()
-                })
-                .and_then(|row| row["votes"]["Code-Review"].as_i64());
-            failures.push(format!(
-                "Code-Review={} from {author} requests changes.",
-                vote.unwrap_or(-1)
-            ));
+            for (author, vote) in &view.assessment.votes {
+                if vote.value < 0 {
+                    failures.push(format!(
+                        "Code-Review={} from {author} requests changes.",
+                        vote.value
+                    ));
+                }
+            }
         }
         "unverified-author" => {
             failures.push("CLEAR must come from an independent reviewer.".into())
@@ -1185,24 +1188,10 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
 }
 
 fn votes_summary(view: &policy::PatchReview<'_>) -> Value {
-    let mut latest = BTreeMap::new();
-    for row in &view.rows {
-        if row["kind"] == "review" {
-            if let Some(vote) = row["votes"]["Code-Review"].as_i64() {
-                latest.insert(text(row, "author"), (vote, text(row, "model"), false));
-            }
-        }
-    }
-    if view.assessment.verdict == "clear-carried" {
-        latest.insert(
-            view.assessment.author.as_str(),
-            (2, view.assessment.model.as_str(), true),
-        );
-    }
-    let selected = latest
-        .values()
-        .min_by_key(|(vote, _, _)| if *vote < 0 { *vote } else { 10 - *vote });
-    json!({"code_review":selected.map(|row|row.0),"carried":selected.is_some_and(|row|row.2),"votes":latest.iter().map(|(author,(vote,model,carried))|json!({"author":author,"model":model,"value":vote,"carried":carried})).collect::<Vec<_>>()})
+    let mut latest = view.assessment.informational.clone();
+    latest.extend(view.assessment.votes.clone());
+    let selected = view.assessment.selected_vote().map(|(_, vote)| vote);
+    json!({"code_review":selected.map(|vote|vote.value),"carried":selected.is_some_and(|vote|vote.carried),"votes":latest.iter().map(|(author,vote)|json!({"author":author,"model":vote.model,"value":vote.value,"carried":vote.carried,"independent":vote.independent})).collect::<Vec<_>>()})
 }
 
 fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {

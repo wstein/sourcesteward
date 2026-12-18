@@ -9,6 +9,10 @@ to name the owner, `stw review start CHANGE --reviewer AGENT` to request review,
 `stw review post --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.
+Each independent reviewer's latest vote on the current patch set is effective. Any independent
+negative vote blocks submission until that reviewer changes it, even when another reviewer records
+CLEAR. Self and unidentified votes remain informational. Independence is recorded when the vote is
+posted; later claim transfers do not turn informational votes into independent votes or remove a veto.
 
 `stw review status CHANGE --json` and `stw review status --all --json` expose the
 version-1 projection used by the local Viewer. `comment` anchors an inline finding

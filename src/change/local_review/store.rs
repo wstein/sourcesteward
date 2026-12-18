@@ -30,6 +30,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("Stw-Inherited-From", "inherited_from"),
     ("Stw-Body", "body"),
     ("Stw-Protocol-Line", "line"),
+    ("Stw-Independent", "independent"),
 ];
 const INLINE: &[&str] = &[
     "id",
@@ -165,6 +166,11 @@ fn valid(entry: &Value, subject: &str) -> bool {
             .as_u64()
             .is_some_and(|n| (1..=LIMIT as u64).contains(&n))
         || !entry["ps"].as_u64().is_some_and(|n| n > 0)
+    {
+        return false;
+    }
+    if !entry["independent"].is_null()
+        && (text(entry, "kind") != "review" || !entry["independent"].is_boolean())
     {
         return false;
     }
