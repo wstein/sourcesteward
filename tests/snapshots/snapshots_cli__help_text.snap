@@ -13,7 +13,7 @@ Commands:
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   add          Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
   ready-check  Check the read-only preconditions for marking a pull request ready
-  review       Review helpers (read-only)
+  review       Review saved Changes locally or compare pull-request heads
   prove        Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)
   absorb       Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
@@ -21,6 +21,7 @@ Commands:
   undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
+  claim        Claim a local branch or Change, or check who holds its claim
   workspace    Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
