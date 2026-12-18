@@ -135,6 +135,27 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     );
     let fixed = commit(&workspace, "notes.txt", "first\nupdated\n", "Fix finding");
     change(&workspace, &["save", &id], 0);
+    let prior = git(&fx.path, &["rev-parse", &meta]);
+    let reason_before_resolve = fx.path.join("before-resolve.txt");
+    fs::write(&reason_before_resolve, "Review rationale").unwrap();
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "post",
+                "--head",
+                &fixed,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason_before_resolve.to_str().unwrap()
+            ],
+            1
+        )["code"],
+        "clear-with-open-blocking"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), prior);
     review(
         &fx.path,
         "terra-1",
@@ -150,11 +171,13 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         0,
     );
     let inbox = review(&fx.path, "sol-1", &["inbox"], 0);
-    assert!(inbox["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|row| row["head"] == fixed));
+    assert!(
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["head"] == fixed)
+    );
 
     let inherited_before = git(&fx.path, &["rev-parse", &meta]);
     let invalid_reason = fx.path.join("bad-reason.txt");
@@ -677,10 +700,12 @@ fn reviewed_land_requires_current_clear_and_refuses_a_late_blocker() {
     git(&fx.path, &["switch", "staging"]);
     let checked_out = change(&fx.path, &args, 1);
     assert_eq!(checked_out["error"]["code"], "target-checked-out");
-    assert!(checked_out["next"][0]["command"]
-        .as_str()
-        .unwrap()
-        .contains("git switch --detach"));
+    assert!(
+        checked_out["next"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("git switch --detach")
+    );
     assert_eq!(git(&fx.path, &["rev-parse", target]), base);
     git(&fx.path, &["switch", "--detach"]);
 

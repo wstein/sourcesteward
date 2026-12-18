@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gix::{objs::Kind, ObjectId};
-use serde_json::{json, Map, Value};
+use gix::{ObjectId, objs::Kind};
+use serde_json::{Map, Value, json};
 
-use super::{actor, Issue, Result};
+use super::{Issue, Result, actor};
 
 pub(super) const PREFIX: &str = "refs/stw/review/";
 const ROOT: &str = "Initialize review history\n\nStw-Review-Format: 1\n";
@@ -459,7 +459,7 @@ pub(super) fn append(
     ctx: &crate::change::store::Ctx,
     change: &str,
     mut entry: Value,
-    verify: impl Fn(&[&Value]) -> Result<()>,
+    verify: impl Fn(&[&Value], &[Value]) -> Result<()>,
 ) -> Result<Value> {
     let name = ref_name(change);
     let inherited = entry
@@ -498,7 +498,7 @@ pub(super) fn append(
                 "no review requested for this head",
             ));
         }
-        verify(&entries)?;
+        verify(&entries, &history)?;
         let mut parent = previous;
         let prefix = entries.is_empty() && inherited.is_some();
         if prefix {

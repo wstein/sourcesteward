@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gix::ObjectId;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
+    Issue, Result,
     store::{self, text},
     versions::{PatchSet, Subject},
-    Issue, Result,
 };
 use crate::change::store::Ctx;
 
@@ -139,12 +139,6 @@ fn open_findings(rows: &[&Value], ps: usize) -> Vec<Value> {
         .into_values()
         .filter(|row| row["state"] == "open")
         .collect()
-}
-
-pub(super) fn direct_blocking(rows: &[&Value]) -> bool {
-    open_findings(rows, 0)
-        .iter()
-        .any(|finding| finding["severity"] == "blocking")
 }
 
 pub(super) struct Review<'a> {

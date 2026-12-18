@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use gix::ObjectId;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
+    Issue, Result,
     actor::Actor,
     policy::{self, Review},
     store::{self, oid, text},
     versions::{self, PatchSet, Subject},
-    Issue, Result,
 };
 use crate::change::store::Ctx;
 
@@ -277,7 +277,7 @@ impl Command {
                         "state":state, "reviewers":reviewers, "note":"", "patch_id":patch_id,
                         "title":policy::title(subject.change.name()),
                     }),
-                    |_| Ok(()),
+                    |_, _| Ok(()),
                 )?;
                 Ok(json!({
                     "v":1, "request":entry, "patch_id":patch_id,
@@ -345,15 +345,23 @@ impl Command {
                     json!({
                         "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line,
                     }),
-                    |entries| {
-                        if code == Some(2) && policy::direct_blocking(entries) {
+                    |_, history| {
+                        if code == Some(2)
+                            && Review::from_subject(ctx, &subject, history)?
+                                .overview(ps)
+                                .blocking()
+                        {
                             Err(Issue::new(
                                 1,
                                 "clear-with-open-blocking",
                                 "resolve open blocking findings before posting CLEAR",
                             ))
                         } else if verdict == "CLEAR" && !body.chars().any(|c| c.is_alphanumeric()) {
-                            Err(Issue::new(1, "clear-rationale-required", "give a concise reason for CLEAR with --body-file FILE or --body-file -"))
+                            Err(Issue::new(
+                                1,
+                                "clear-rationale-required",
+                                "give a concise reason for CLEAR with --body-file FILE or --body-file -",
+                            ))
                         } else {
                             Ok(())
                         }
@@ -388,7 +396,7 @@ impl Command {
                         "inheritance":inheritance, "parent":reply_to, "file":policy::clean(&file,4096), "line":line, "side":"new",
                         "severity":severity, "text":policy::clean(&message,2000),
                     }),
-                    |entries| {
+                    |entries, _| {
                         if reply_to.as_ref().is_some_and(|id| {
                             !entries
                                 .iter()
@@ -467,7 +475,7 @@ impl Command {
                     json!({
                         "target":id, "state":state, "by_head":by_head, "note":policy::clean(&note,2000), "authorized":true,
                     }),
-                    |_| Ok(()),
+                    |_, _| Ok(()),
                 )
             }
             Self::Status { change, all, .. } => {
@@ -581,7 +589,7 @@ impl Command {
                     json!({
                         "from":from,"patch_id":patch_id,"votes":votes,"body":body,
                     }),
-                    |rows| {
+                    |rows, _| {
                         if rows
                             .iter()
                             .rev()
@@ -625,7 +633,7 @@ impl Command {
                     base,
                     "state",
                     json!({"state":"abandoned","note":policy::clean(&note,2000)}),
-                    |_| Ok(()),
+                    |_, _| Ok(()),
                 )
             }
             Self::Prune { apply, .. } => prune(ctx, &refs, apply),
@@ -731,7 +739,7 @@ fn append(
     base: ObjectId,
     kind: &str,
     mut fields: Value,
-    verify: impl Fn(&[&Value]) -> Result<()>,
+    verify: impl Fn(&[&Value], &[Value]) -> Result<()>,
 ) -> Result<Value> {
     let id = &subject.change.id;
     versions::require_unique(ctx, id, ps.head)?;
