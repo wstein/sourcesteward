@@ -1157,6 +1157,62 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
 }
 
 #[test]
+fn review_phase_waits_for_a_parent_historical_patch_set() {
+    let fx = fixture();
+    let (parent, parent_workspace, parent_head) = saved(&fx.path);
+    let doc = change(
+        &fx.path,
+        &["start", "--name", "Child", "--base", &parent_head],
+        0,
+    );
+    let id = doc["change"]["id"].as_str().unwrap();
+    let workspace = Path::new(doc["change"]["workspace"].as_str().unwrap());
+    let head = commit(workspace, "child.txt", "child\n", "Child patch");
+    change(workspace, &["save", id], 0);
+    review(&fx.path, "terra-2", &["start", id], 0);
+    let reason = fx.path.join("child-review-reason");
+    fs::write(&reason, "Reviewed exact child patch").unwrap();
+    review(
+        &fx.path,
+        "sol-2",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let status = review(&fx.path, "terra-2", &["status", id], 0);
+    assert_eq!(status["subjects"][0]["phase"], "waiting-for-base");
+    let newest_parent = commit(
+        &parent_workspace,
+        "parent-update.txt",
+        "new parent\n",
+        "Next parent patch set",
+    );
+    change(&parent_workspace, &["save", &parent], 0);
+    assert_ne!(newest_parent, parent_head);
+    let status = review(&fx.path, "terra-2", &["status", id], 0);
+    assert_eq!(status["subjects"][0]["phase"], "waiting-for-base");
+    let inbox = review(&fx.path, "terra-2", &["inbox"], 0);
+    assert!(
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["head"] == head && item["kind"] == "waiting-for-base")
+    );
+    assert_eq!(
+        review(&fx.path, "terra-2", &["check", id], 0)["submittable"],
+        true
+    );
+}
+
+#[test]
 fn review_discovery_text_vote_and_line_contract() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);

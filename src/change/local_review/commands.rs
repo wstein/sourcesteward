@@ -1166,7 +1166,8 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
     if view.ready(false) {
         let base = review.subject.change.base()?;
         if versions::subjects(ctx, false)?.iter().any(|subject| {
-            subject.change.id != review.subject.change.id && subject.change.head == base
+            subject.change.id != review.subject.change.id
+                && subject.versions.iter().any(|version| version.head == base)
         }) {
             return Ok("waiting-for-base");
         }
