@@ -2,7 +2,6 @@
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -360,11 +359,7 @@ fn legacy_owner(target: &Target) -> Result<Option<Owner>> {
     let Some(path) = &target.marker else {
         return Ok(None);
     };
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let file = match crate::git_runner::open_owner_marker(path) {
         Ok(file) => file,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(incomplete(format!("cannot read {}: {err}", path.display()))),
