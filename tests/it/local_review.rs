@@ -257,15 +257,27 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     review(
         &fx.path,
         "sol-2",
-        &["post", "--head", &fixed, "--vote", "Verified=+1"],
+        &["post", "--head", &fixed, "--vote", "Code-Review=+1"],
         0,
+    );
+    assert_eq!(
+        review(
+            &fx.path,
+            "sol-2",
+            &["post", "--head", &fixed, "--vote", "Verified=+1"],
+            1
+        )["code"],
+        "reserved-label"
     );
     let json = review(&fx.path, "terra-1", &["status", &id], 0);
     let versions = json["subjects"][0]["versions"].as_array().unwrap();
+    assert_eq!(json["subjects"][0]["phase"], "ready-to-land");
+    assert_eq!(json["subjects"][0]["phase_head"], fixed);
+    assert_eq!(json["subjects"][0]["votes_summary"]["code_review"], 2);
     assert_eq!(versions.len(), 2);
     assert_eq!(versions[1]["author"], "sol-1");
     assert_eq!(versions[1]["author_model"], "Sol/1");
-    assert_eq!(versions[1]["votes"]["Verified"], 1);
+    assert_eq!(versions[1]["votes"]["Code-Review"], 1);
     assert_eq!(versions[1]["blocking_open"], false);
     assert_eq!(
         review(&fx.path, "terra-1", &["check", &id], 0)["head"],
@@ -273,7 +285,7 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     );
     assert_eq!(
         review(&fx.path, "terra-1", &["inbox"], 0)["items"][0]["kind"],
-        "ready"
+        "ready-to-land"
     );
     assert_eq!(
         git(
@@ -288,7 +300,7 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
             &[
                 "show",
                 "-s",
-                "--format=%(trailers:key=Verified,valueonly)",
+                "--format=%(trailers:key=Code-Review,valueonly)",
                 &meta
             ]
         ),
@@ -396,7 +408,7 @@ fn review_concurrent_history_and_malformed_tip() {
                     review(
                         path,
                         &format!("sol-{i}"),
-                        &["post", "--head", head, "--vote", "Verified=+1"],
+                        &["post", "--head", head, "--vote", "Code-Review=+1"],
                         0,
                     )["entry"]["seq"]
                         .as_u64()

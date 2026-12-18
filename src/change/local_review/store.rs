@@ -21,6 +21,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("Stw-Head", "head"),
     ("Stw-Base", "base"),
     ("Stw-State", "state"),
+    ("Stw-Deliver", "deliver"),
     ("Stw-Title", "title"),
     ("Stw-Reviewers", "reviewers"),
     ("Stw-Note", "note"),
