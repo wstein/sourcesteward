@@ -299,6 +299,90 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
 }
 
 #[test]
+fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear() {
+    let fx = fixture();
+    let (id, workspace, prior) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/claim"]), "");
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let head = commit(
+        &workspace,
+        "notes.txt",
+        "first\nupdated\n",
+        "Next patch set",
+    );
+    change(&workspace, &["save", &id], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "2",
+            "--severity",
+            "nit",
+            "--text",
+            "Review new text",
+        ],
+        0,
+    );
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    let version = &status["subjects"][0]["versions"][1];
+    assert_eq!(version["entries"][0]["inherited_from"], prior);
+    assert_eq!(version["entries"][0]["author"], "sol-1");
+    assert_eq!(version["owner"], "terra-1");
+    let reason = fx.path.join("self-review-reason");
+    fs::write(&reason, "Reviewed exact changes").unwrap();
+    let vote = review(
+        &fx.path,
+        "terra-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(vote["line"], "");
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &id], 1)["code"],
+        "unverified-author"
+    );
+    git(&fx.path, &["branch", "inherited-review-target", &base]);
+    let refused = change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/inherited-review-target",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", "refs/heads/inherited-review-target"]
+        ),
+        base
+    );
+}
+
+#[test]
 fn review_concurrent_history_and_malformed_tip() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
