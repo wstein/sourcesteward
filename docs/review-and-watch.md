@@ -6,14 +6,14 @@
 
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
 to name the owner, `stw review start CHANGE --reviewer AGENT` to request review, and
-`stw review post --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Model names are
+`stw review post --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.
 
 `stw review status CHANGE --json` and `stw review status --all --json` expose the
 version-1 projection used by the local Viewer. `comment` anchors an inline finding
 against the exact Git tree. `resolve` records a disposition and `inbox` lists attention
-items. An open blocking finding keeps `check` from approving the Change. `carry` uses each
+items, or use `inbox --all` to discover open reviews assigned to other agents. `status` includes per-reviewer votes for each saved patch set and a current-summary vote. An open blocking finding on the Change or its recorded parent stack keeps `check` from approving it. `carry` uses each
 patch set's recorded base and the local carry-over proof. `check` only reports eligibility.
 Local landing and formal GitHub review are separate owner operations.
 

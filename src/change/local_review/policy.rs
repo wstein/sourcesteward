@@ -290,10 +290,8 @@ impl<'a> Review<'a> {
         self.history
             .iter()
             .map(|row| text(row, "head"))
-            .filter_map(|head| {
-                (!known.contains(head) && seen.insert(head))
-                    .then(|| json!({"head":head, "state":"orphaned"}))
-            })
+            .filter(|&head| !known.contains(head) && seen.insert(head))
+            .map(|head| json!({"head":head, "state":"orphaned"}))
             .collect()
     }
 }

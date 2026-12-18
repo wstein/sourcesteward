@@ -631,6 +631,10 @@ Options:
       --reviewer <REVIEWERS>
 
 
+      --deliver <DELIVER>
+          [default: land]
+          [possible values: land, publish]
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -826,6 +830,9 @@ Options:
 
       --json
           Print JSON version 1
+
+      --all
+          Also discover active reviews assigned to other reviewers
 
   -h, --help
           Print help (see a summary with '-h')

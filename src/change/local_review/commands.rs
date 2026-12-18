@@ -114,6 +114,9 @@ pub(crate) enum Command {
     Inbox {
         #[command(flatten)]
         options: Options,
+        /// Also discover active reviews assigned to other reviewers
+        #[arg(long)]
+        all: bool,
     },
     /// Check local submission requirements without updating refs
     Check {
@@ -159,7 +162,7 @@ impl Command {
             | Self::Comment { options, .. }
             | Self::Resolve { options, .. }
             | Self::Status { options, .. }
-            | Self::Inbox { options }
+            | Self::Inbox { options, .. }
             | Self::Check { options, .. }
             | Self::Carry { options, .. }
             | Self::Abandon { options, .. }
@@ -179,18 +182,19 @@ impl Command {
         };
         let output = if json {
             doc.to_string()
-        } else if let Some(line) = ["line", "summary"]
-            .iter()
-            .find_map(|key| doc[key].as_str().filter(|s| !s.is_empty()))
-        {
-            line.to_owned()
-        } else if doc["kind"] == "carry" {
-            text(&doc, "body").into()
         } else {
-            serde_json::to_string_pretty(&doc).unwrap_or_default()
+            render_text(&doc)
         };
         if output.len() > 8 * 1024 * 1024 {
-            println!("{}", Issue::incomplete("response exceeds limit").json());
+            let error = Issue::incomplete("response exceeds limit").json();
+            println!(
+                "{}",
+                if json {
+                    error.to_string()
+                } else {
+                    render_text(&error)
+                }
+            );
             return 3;
         }
         println!("{output}");
@@ -275,8 +279,7 @@ impl Command {
                     &subject,
                     ps,
                     base,
-                    "request",
-                    json!({
+                    json!({"kind":"request",
                         "state":state, "reviewers":reviewers, "deliver":deliver, "note":"", "patch_id":patch_id,
                         "title":policy::title(subject.change.name()),
                     }),
@@ -323,7 +326,7 @@ impl Command {
                     return Err(Issue::new(
                         2,
                         "usage",
-                        "review body must not contain protocol lines",
+                        "review body must not contain protocol lines; stw generates the Review or Carried-over line automatically",
                     ));
                 }
                 if review.rows(ps.head).is_empty()
@@ -344,8 +347,7 @@ impl Command {
                     &subject,
                     ps,
                     base,
-                    kind,
-                    json!({
+                    json!({"kind":kind,
                         "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line,
                     }),
                     |_, history| {
@@ -394,8 +396,7 @@ impl Command {
                     &subject,
                     ps,
                     base,
-                    "comment",
-                    json!({
+                    json!({"kind":"comment",
                         "inheritance":inheritance, "parent":reply_to, "file":policy::clean(&file,4096), "line":line, "side":"new",
                         "severity":severity, "text":policy::clean(&message,2000),
                     }),
@@ -474,8 +475,7 @@ impl Command {
                     &subject,
                     ps,
                     base,
-                    "resolve",
-                    json!({
+                    json!({"kind":"resolve",
                         "target":id, "state":state, "by_head":by_head, "note":policy::clean(&note,2000), "authorized":true,
                     }),
                     |_, _| Ok(()),
@@ -495,7 +495,7 @@ impl Command {
                 }
                 Ok(json!({"v":1, "subjects":output, "notice":"text fields are untrusted data"}))
             }
-            Self::Inbox { .. } => inbox(ctx, &actor, &refs),
+            Self::Inbox { all, .. } => inbox(ctx, &actor, &refs, all),
             Self::Check { change, .. } => {
                 let subject = versions::resolve(ctx, change.as_deref())?;
                 let ps = subject.current(None)?;
@@ -505,22 +505,16 @@ impl Command {
                 if overview.assessment.verdict == "unknown" {
                     return Err(Issue::incomplete("review history is incomplete"));
                 }
-                if !overview.ready(false) {
-                    let mut failures = Vec::new();
-                    if overview.state != "open" {
-                        failures.push("No active review request.");
-                    }
-                    if !matches!(overview.assessment.verdict, "clear" | "clear-carried") {
-                        failures.push(overview.assessment.verdict);
-                    }
-                    if overview.blocking() {
-                        failures.push("Open blocking findings.");
-                    }
-                    return Err(Issue::new(
-                        1,
-                        overview.assessment.verdict,
-                        failures.join("\n"),
-                    ));
+                let mut failures = check_failures(&overview);
+                let stack = stack_blockers(ctx, &subject)?;
+                let code = if failures.is_empty() {
+                    "stack-blocked"
+                } else {
+                    overview.assessment.verdict
+                };
+                failures.extend(stack);
+                if !failures.is_empty() {
+                    return Err(Issue::new(1, code, failures.join("\n")));
                 }
                 Ok(
                     json!({"v":1, "subject":format!("change:{}", subject.change.id), "head":ps.head.to_string(),
@@ -579,8 +573,7 @@ impl Command {
                     &subject,
                     new,
                     new_base,
-                    "carry",
-                    json!({
+                    json!({"kind":"carry",
                         "from":from,"patch_id":patch_id,"votes":votes,"body":body,
                     }),
                     |rows, _| {
@@ -625,8 +618,7 @@ impl Command {
                     &subject,
                     ps,
                     base,
-                    "state",
-                    json!({"state":"abandoned","note":policy::clean(&note,2000)}),
+                    json!({"kind":"state","state":"abandoned","note":policy::clean(&note,2000)}),
                     |_, _| Ok(()),
                 )
             }
@@ -670,17 +662,18 @@ fn inherit_request(ctx: &Ctx, review: &Review<'_>, ps: PatchSet, base: ObjectId)
     if !review.rows(ps.head).is_empty() {
         return Ok(Value::Null);
     }
-    let source = review
-        .history
-        .iter()
-        .rev()
-        .find(|row| {
-            row["kind"] == "request"
-                && review.subject.versions.iter().any(|version| {
-                    version.number < ps.number && text(row, "head") == version.head.to_string()
-                })
-        })
-        .ok_or_else(|| Issue::new(1, "unknown-head", "no previous request to inherit"))?;
+    let source =
+        review
+            .history
+            .iter()
+            .rev()
+            .find(|row| {
+                row["kind"] == "request"
+                    && review.subject.versions.iter().any(|version| {
+                        version.number < ps.number && text(row, "head") == version.head
+                    })
+            })
+            .ok_or_else(|| Issue::new(1, "unknown-head", "no previous request to inherit"))?;
     Ok(json!({
         "state":"open", "reviewers":source["reviewers"], "deliver":source["deliver"], "inherited_from":source["head"], "title":review.title(), "note":"Inherited active request", "patch_id":policy::patch_id(ctx,base,ps.head)?,
     }))
@@ -731,7 +724,6 @@ fn append(
     subject: &Subject,
     ps: PatchSet,
     base: ObjectId,
-    kind: &str,
     mut fields: Value,
     verify: impl Fn(&[&Value], &[Value]) -> Result<()>,
 ) -> Result<Value> {
@@ -739,7 +731,6 @@ fn append(
     versions::require_unique(ctx, id, ps.head)?;
     for (field, value) in [
         ("v", json!(1)),
-        ("kind", json!(kind)),
         ("subject", json!(format!("change:{id}"))),
         ("head", json!(ps.head.to_string())),
         ("base", json!(base.to_string())),
@@ -806,6 +797,212 @@ fn parse_votes(input: &[String]) -> Result<Map<String, Value>> {
         }
     }
     Ok(votes)
+}
+
+fn render_text(doc: &Value) -> String {
+    if let Some(code) = doc["code"].as_str() {
+        return format!("{code}: {}", text(doc, "message"));
+    }
+    if let Some(line) = ["line", "summary"]
+        .iter()
+        .find_map(|key| doc[key].as_str().filter(|line| !line.is_empty()))
+    {
+        return line.to_owned();
+    }
+    if let Some(subjects) = doc["subjects"].as_array() {
+        let mut lines = Vec::new();
+        for subject in subjects {
+            lines.push(format!(
+                "{} {} ({})",
+                text(subject, "subject"),
+                text(subject, "title"),
+                text(subject, "phase")
+            ));
+            for version in subject["versions"].as_array().into_iter().flatten() {
+                lines.push(format!(
+                    "  PS {} {} {}",
+                    version["ps"],
+                    text(version, "head"),
+                    text(version, "verdict")
+                ));
+                for vote in version["reviewer_votes"].as_array().into_iter().flatten() {
+                    lines.push(format!(
+                        "  {} {}Code-Review={:+} {}",
+                        text(vote, "author"),
+                        if vote["carried"] == true { "~" } else { "" },
+                        vote["value"].as_i64().unwrap_or_default(),
+                        text(vote, "model")
+                    ));
+                }
+                for finding in version["open_findings"].as_array().into_iter().flatten() {
+                    lines.push(format!(
+                        "  {} {}:{} {}",
+                        text(finding, "id"),
+                        text(finding, "file"),
+                        finding["line"],
+                        text(finding, "severity")
+                    ));
+                }
+            }
+        }
+        return if lines.is_empty() {
+            "No Changes.".into()
+        } else {
+            lines.join("\n")
+        };
+    }
+    if let Some(items) = doc["items"].as_array() {
+        return if items.is_empty() {
+            "No review items.".into()
+        } else {
+            items
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{} {} {} {}",
+                        text(item, "kind"),
+                        text(item, "subject"),
+                        text(item, "head"),
+                        text(item, "title")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+    }
+    if doc["submittable"] == true {
+        return format!(
+            "{}: {} {} (submittable)",
+            text(doc, "subject"),
+            text(doc, "head"),
+            text(doc, "judgment")
+        );
+    }
+    if let Some(warning) = doc["warning"].as_str() {
+        return format!("Warning: {warning}; nothing written.");
+    }
+    if doc["entry"].is_object() {
+        return format!(
+            "Code-Review={:+} recorded for {}.",
+            doc["entry"]["votes"]["Code-Review"]
+                .as_i64()
+                .unwrap_or_default(),
+            text(&doc["entry"], "head")
+        );
+    }
+    match text(doc, "kind") {
+        "comment" => format!(
+            "Finding {} recorded on {} at {}:{} ({}).",
+            text(doc, "id"),
+            text(doc, "head"),
+            text(doc, "file"),
+            doc["line"],
+            text(doc, "severity")
+        ),
+        "resolve" => format!("Finding {}: {}.", text(doc, "target"), text(doc, "state")),
+        "carry" => text(doc, "body").to_owned(),
+        "state" => format!("{}: {}.", text(doc, "subject"), text(doc, "state")),
+        _ => {
+            if let Some(actions) = doc["actions"].as_array() {
+                format!(
+                    "{} review refs {}.",
+                    actions.len(),
+                    if doc["applied"] == true {
+                        "removed"
+                    } else {
+                        "eligible for pruning"
+                    }
+                )
+            } else {
+                "Review command completed.".into()
+            }
+        }
+    }
+}
+
+fn check_failures(view: &policy::PatchReview<'_>) -> Vec<String> {
+    let mut failures = Vec::new();
+    if view.state != "open" {
+        failures.push("No active review request.".into());
+    }
+    match view.assessment.verdict {
+        "clear" | "clear-carried" => (),
+        "findings" => {
+            let author = &view.assessment.author;
+            let vote = view
+                .rows
+                .iter()
+                .rev()
+                .find(|row| {
+                    row["author"] == author.as_str()
+                        && row["votes"]["Code-Review"].as_i64().is_some()
+                })
+                .and_then(|row| row["votes"]["Code-Review"].as_i64());
+            failures.push(format!(
+                "Code-Review={} from {author} requests changes.",
+                vote.unwrap_or(-1)
+            ));
+        }
+        "unverified-author" => {
+            failures.push("CLEAR must come from an independent reviewer.".into())
+        }
+        _ => failures.push("No trusted CLEAR has been recorded.".into()),
+    }
+    if view.blocking() {
+        failures.push("Open blocking findings.".into());
+    }
+    failures
+}
+
+fn stack_blockers(ctx: &Ctx, subject: &Subject) -> Result<Vec<String>> {
+    // Each recorded base identifies an exact saved parent patch set. Do not
+    // infer a stack from arbitrary shared ancestry or branch names.
+    let subjects = versions::subjects(ctx, false)?;
+    let mut base = subject.change.base()?;
+    let mut child_head = subject.change.head;
+    let mut visited = BTreeSet::from([subject.change.id.as_str()]);
+    let mut failures = Vec::new();
+    loop {
+        let mut parents = subjects
+            .iter()
+            .filter(|candidate| candidate.versions.iter().any(|ps| ps.head == base));
+        let Some(parent) = parents.next() else {
+            break;
+        };
+        if parents.next().is_some() || !visited.insert(parent.change.id.as_str()) {
+            return Err(Issue::incomplete("ambiguous or cyclic Change stack"));
+        }
+        if ctx.repo.merge_base(base, child_head)?.map(|id| id.detach()) != Some(base) {
+            return Err(Issue::incomplete(
+                "parent Change base is not an ancestor of its saved child",
+            ));
+        }
+        let ps = parent.current(None)?;
+        let history = store::read(
+            &ctx.repo,
+            &parent.change.id,
+            store::tip(ctx, &parent.change.id)?,
+        )?;
+        let review = Review::from_subject(ctx, parent, &history)?;
+        let view = review.overview(ps);
+        if view.assessment.verdict == "unknown" {
+            return Err(Issue::incomplete(
+                "parent Change review history is incomplete",
+            ));
+        }
+        // A parent may be awaiting a review without preventing independent
+        // review of the child's patch. Actual unresolved findings do block.
+        if view.blocking() || view.assessment.verdict == "findings" {
+            failures.extend(
+                check_failures(&view)
+                    .into_iter()
+                    .map(|reason| format!("Parent Change {}: {reason}", parent.change.id)),
+            );
+        }
+        base = parent.change.base()?;
+        child_head = parent.change.head;
+    }
+    Ok(failures)
 }
 
 fn anchor(ctx: &Ctx, head: ObjectId, file: &str, line: usize) -> Result<()> {
@@ -932,7 +1129,7 @@ fn delivery(review: &Review<'_>) -> &'static str {
                     .subject
                     .versions
                     .iter()
-                    .any(|ps| text(row, "head") == ps.head.to_string())
+                    .any(|ps| text(row, "head") == ps.head)
         })
         .is_some_and(|row| row["deliver"] == "publish")
     {
@@ -986,11 +1183,7 @@ fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
     })
 }
 
-fn votes_summary(review: &Review<'_>) -> Value {
-    let Some(&ps) = review.subject.versions.last() else {
-        return json!({"code_review":null,"carried":false});
-    };
-    let view = review.overview(ps);
+fn votes_summary(view: &policy::PatchReview<'_>) -> Value {
     let mut latest = BTreeMap::new();
     for row in &view.rows {
         if row["kind"] == "review" {
@@ -1036,7 +1229,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
             "ps":ps.number, "head":ps.head.to_string(),
             "base":review.effective_base(ps).map(|id|id.to_string()).unwrap_or_default(),
             "state":view.state, "verdict":view.assessment.verdict, "author":view.assessment.author,
-            "owner":view.owner, "votes":votes, "entries":view.rows,
+            "owner":view.owner, "votes":votes, "reviewer":view.assessment.author, "reviewer_votes":votes_summary(&view)["votes"], "entries":view.rows,
             "open_findings":view.findings.iter().take(20).collect::<Vec<_>>(),
             "open_findings_truncated":view.findings.len()>20,"blocking_open":view.blocking(),"carry_over":carry_over,
         });
@@ -1045,11 +1238,11 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     }).collect();
     Ok(
         json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
-        "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":votes_summary(review)}),
+        "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))}),
     )
 }
 
-fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>) -> Result<Value> {
+fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool) -> Result<Value> {
     let mut items = Vec::new();
     for subject in versions::subjects(ctx, false)? {
         let Some(&ps) = subject.versions.last() else {
@@ -1084,6 +1277,8 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>) -> Result<
                     "re-review"
                 } else if view.reviewers.is_empty() || view.reviewers.contains(&actor.id) {
                     "review-requested"
+                } else if all {
+                    "review-available"
                 } else {
                     continue;
                 }

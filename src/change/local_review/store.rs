@@ -425,7 +425,7 @@ fn commit(
 }
 
 fn write(repo: &gix::Repository, previous: Option<ObjectId>, entry: &Value) -> Result<ObjectId> {
-    let empty = repo.write_object(&gix::objs::Tree::default())?.detach();
+    let empty = repo.write_object(gix::objs::Tree::default())?.detach();
     let prior = match previous {
         Some(id) => id,
         None => commit(repo, empty, Vec::new(), ROOT.into())?,

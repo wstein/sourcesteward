@@ -87,6 +87,27 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         review(&fx.path, "terra-2", &["check", &id], 1)["code"],
         "unverified-author"
     );
+    git(&fx.path, &["branch", "self-review-target", &base]);
+    let refused = change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/self-review-target",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(
+        git(&fx.path, &["rev-parse", "refs/heads/self-review-target"]),
+        base
+    );
     assert!(steal("terra-1").status.success());
     let comment = [
         "comment",
@@ -504,6 +525,29 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
         0,
     );
     assert_eq!(carry["model"], "Carry model");
+    git(&fx.path, &["branch", "carry-review-target", &newer]);
+    let refused = change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/carry-review-target",
+            "--expect-head",
+            &updated,
+            "--expect-target",
+            &newer,
+            "--dry-run",
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(
+        git(&fx.path, &["rev-parse", "refs/heads/carry-review-target"]),
+        newer
+    );
+
     let status = review(&fx.path, "terra-1", &["status", &id], 0);
     assert_eq!(status["subjects"][0]["versions"][1]["base"], newer);
     assert_eq!(status["subjects"][0]["votes_summary"]["code_review"], 2);
@@ -966,4 +1010,262 @@ fn workflow_reports_unsaved_work_before_requested_review() {
     assert_eq!(workflow["unsaved_head"], unsaved);
     assert_eq!(workflow["owner"], "terra-1");
     assert_eq!(workflow["reviewers"], serde_json::json!(["sol-1"]));
+}
+
+#[test]
+fn review_check_reports_open_findings_in_exact_parent_chain() {
+    let fx = fixture();
+    let (parent, _, parent_head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &parent], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment",
+            "--head",
+            &parent_head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Fix parent",
+        ],
+        0,
+    );
+
+    let doc = change(
+        &fx.path,
+        &["start", "--name", "Child", "--base", &parent_head],
+        0,
+    );
+    let id = doc["change"]["id"].as_str().unwrap();
+    let workspace = Path::new(doc["change"]["workspace"].as_str().unwrap());
+    let head = commit(workspace, "child.txt", "child\n", "Child patch");
+    change(workspace, &["save", id], 0);
+    review(&fx.path, "terra-2", &["start", id], 0);
+    let reason = fx.path.join("reason-child");
+    fs::write(&reason, "Reviewed exact child patch").unwrap();
+    review(
+        &fx.path,
+        "sol-2",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let inherited = review(&fx.path, "terra-2", &["check", id], 1);
+    assert_eq!(inherited["code"], "stack-blocked");
+    assert!(
+        inherited["message"]
+            .as_str()
+            .unwrap()
+            .contains("Open blocking findings.")
+    );
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &parent_head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let refused = review(&fx.path, "terra-2", &["check", id], 1);
+    assert_eq!(refused["code"], "stack-blocked");
+    let message = refused["message"].as_str().unwrap();
+    let grandchild = change(
+        &fx.path,
+        &["start", "--name", "Grandchild", "--base", &head],
+        0,
+    );
+    let grandchild_id = grandchild["change"]["id"].as_str().unwrap();
+    let grandchild_ws = Path::new(grandchild["change"]["workspace"].as_str().unwrap());
+    let grandchild_head = commit(
+        grandchild_ws,
+        "grandchild.txt",
+        "grandchild\n",
+        "Grandchild patch",
+    );
+    change(grandchild_ws, &["save", grandchild_id], 0);
+    review(&fx.path, "terra-3", &["start", grandchild_id], 0);
+    review(
+        &fx.path,
+        "sol-3",
+        &[
+            "post",
+            "--head",
+            &grandchild_head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(
+        review(&fx.path, "terra-3", &["check", grandchild_id], 1)["code"],
+        "stack-blocked"
+    );
+    assert!(
+        message.contains(&parent) && message.contains("sol-1") && message.contains("-1"),
+        "{message}"
+    );
+    review(
+        &fx.path,
+        "terra-1",
+        &[
+            "resolve",
+            "--head",
+            &parent_head,
+            "c1",
+            "--skipped",
+            "--note",
+            "Resolved separately in fixture",
+        ],
+        0,
+    );
+    let refused = review(&fx.path, "terra-2", &["check", id], 1);
+    assert_eq!(refused["code"], "stack-blocked");
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &parent_head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(
+        review(&fx.path, "terra-2", &["check", id], 0)["submittable"],
+        true
+    );
+    assert_eq!(
+        review(&fx.path, "terra-3", &["check", grandchild_id], 0)["submittable"],
+        true
+    );
+}
+
+#[test]
+fn review_discovery_text_vote_and_line_contract() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(
+        &fx.path,
+        "terra-1",
+        &["start", &id, "--reviewer", "sol-1"],
+        0,
+    );
+    assert!(
+        review(&fx.path, "sol-2", &["inbox"], 0)["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let available = review(&fx.path, "sol-2", &["inbox", "--all"], 0);
+    assert_eq!(available["items"][0]["kind"], "review-available");
+    let reference = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &reference]);
+    for line in ["0", "3"] {
+        let invalid = review(
+            &fx.path,
+            "sol-1",
+            &[
+                "comment",
+                "--head",
+                &head,
+                "--file",
+                "notes.txt",
+                "--line",
+                line,
+                "--severity",
+                "nit",
+                "--text",
+                "Invalid line",
+            ],
+            1,
+        );
+        assert_eq!(invalid["code"], "bad-anchor");
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    }
+    let reason = fx.path.join("body-protocol");
+    fs::write(&reason, "Review: fake").unwrap();
+    let bad = review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        2,
+    );
+    assert!(bad["message"].as_str().unwrap().contains("generates"));
+    let text = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .arg("review")
+            .args(args)
+            .args(["--as", "sol-1"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(
+        text(&[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "2",
+            "--severity",
+            "nit",
+            "--text",
+            "Second line"
+        ])
+        .contains("Finding c1")
+    );
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &head, "--vote", "Code-Review=+1"],
+        0,
+    );
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    let row = &status["subjects"][0]["versions"][0];
+    assert_eq!(row["reviewer"], "sol-1");
+    assert_eq!(row["reviewer_votes"].as_array().unwrap().len(), 2);
+    assert_eq!(status["subjects"][0]["votes_summary"]["code_review"], -1);
+    let failed = review(&fx.path, "terra-1", &["check", &id], 1);
+    assert!(
+        failed["message"]
+            .as_str()
+            .unwrap()
+            .contains("Code-Review=-1 from sol-1")
+    );
+    assert!(text(&["check", &id]).starts_with("findings:"));
+    assert!(text(&["status", &id]).contains("changes-requested"));
+    assert!(text(&["inbox"]).starts_with("No review items."));
 }
