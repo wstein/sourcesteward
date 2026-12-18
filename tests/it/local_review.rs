@@ -435,6 +435,37 @@ fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear(
 }
 
 #[test]
+fn invalid_review_body_files_are_usage_errors_without_writes() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reference = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &reference]);
+    let invalid = fx.path.join("invalid-utf8");
+    fs::write(&invalid, [0xff]).unwrap();
+    let large = fx.path.join("large-body");
+    fs::write(&large, "x".repeat(16_385)).unwrap();
+    for path in [fx.path.join("missing-body"), invalid, large] {
+        let result = review(
+            &fx.path,
+            "sol-1",
+            &[
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                path.to_str().unwrap(),
+            ],
+            2,
+        );
+        assert_eq!(result["code"], "usage");
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    }
+}
+
+#[test]
 fn review_concurrent_history_and_malformed_tip() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);

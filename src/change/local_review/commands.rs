@@ -775,10 +775,18 @@ fn read_body(path: PathBuf) -> Result<String> {
     let reader: Box<dyn Read> = if path.as_os_str() == "-" {
         Box::new(std::io::stdin().lock())
     } else {
-        Box::new(std::fs::File::open(path)?)
+        Box::new(std::fs::File::open(path).map_err(|error| {
+            Issue::new(2, "usage", format!("cannot open review body file: {error}"))
+        })?)
     };
     let mut body = String::new();
-    reader.take(16_385).read_to_string(&mut body)?;
+    reader
+        .take(16_385)
+        .read_to_string(&mut body)
+        .map_err(|error| Issue::new(2, "usage", format!("cannot read review body: {error}")))?;
+    if body.len() > 16_384 {
+        return Err(Issue::new(2, "usage", "review body exceeds 16 KiB"));
+    }
     bounded_note(&body, false)?;
     if body.lines().count() > 15 {
         return Err(Issue::new(2, "usage", "review body exceeds 15 lines"));
