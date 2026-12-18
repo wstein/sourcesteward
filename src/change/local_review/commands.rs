@@ -1000,11 +1000,10 @@ fn votes_summary(review: &Review<'_>) -> Value {
         }
     }
     if view.assessment.verdict == "clear-carried" {
-        latest.entry(view.assessment.author.as_str()).or_insert((
-            2,
-            view.assessment.model.as_str(),
-            true,
-        ));
+        latest.insert(
+            view.assessment.author.as_str(),
+            (2, view.assessment.model.as_str(), true),
+        );
     }
     let selected = latest
         .values()

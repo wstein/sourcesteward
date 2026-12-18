@@ -153,9 +153,9 @@ pub(crate) fn claim_model(explicit: Option<&str>) -> error::Result<Option<String
             Err(_) => return Err(error::Error::usage("STW_MODEL is not valid UTF-8")),
         },
     };
-    if !valid_model(&model) || model.chars().count() > 40 {
+    if !valid_model(&model) {
         return Err(error::Error::usage(
-            "model labels must be at most 40 characters without surrounding whitespace or controls",
+            "model labels must be at most 80 characters without surrounding whitespace or controls",
         ));
     }
     Ok((!model.is_empty()).then_some(model))

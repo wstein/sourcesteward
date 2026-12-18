@@ -220,7 +220,9 @@ impl<'a> Review<'a> {
             }
             findings.extend(open_findings(&rows, version.number));
             let assessment = score(&rows, &owner, &prior);
-            if version.number < ps.number && assessment.verdict == "findings" {
+            if version.number < ps.number
+                && matches!(assessment.verdict, "findings" | "clear" | "clear-carried")
+            {
                 last_reviewer = assessment.author.clone();
             }
             prior.insert(version.head.to_string(), assessment);

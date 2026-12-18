@@ -287,7 +287,7 @@ fn model_is_optional_display_metadata_with_explicit_precedence() {
         2,
     );
     assert_eq!(invalid["error"]["code"], "invalid-model");
-    let too_long = "x".repeat(41);
+    let too_long = "x".repeat(81);
     assert_eq!(
         run(
             &fx.path,

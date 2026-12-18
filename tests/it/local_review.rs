@@ -483,6 +483,12 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     git(&workspace, &["rebase", "--onto", &newer, &base]);
     change(&workspace, &["save", &id], 0);
     let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &updated, "--vote", "Code-Review=+1"],
+        0,
+    );
     let carry = review(
         &fx.path,
         "sol-2",
@@ -500,6 +506,8 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     assert_eq!(carry["model"], "Carry model");
     let status = review(&fx.path, "terra-1", &["status", &id], 0);
     assert_eq!(status["subjects"][0]["versions"][1]["base"], newer);
+    assert_eq!(status["subjects"][0]["votes_summary"]["code_review"], 2);
+    assert_eq!(status["subjects"][0]["votes_summary"]["carried"], true);
     assert_eq!(
         status["subjects"][0]["versions"][1]["author_model"],
         "Source model"

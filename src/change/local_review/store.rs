@@ -364,7 +364,7 @@ pub(super) fn read(
         }
         *seq += 1;
         let body = text(entry, "body");
-        if body.chars().count() > 2000 || body.split('\n').count() > 15 {
+        if body.chars().count() > 2000 || body.lines().count() > 15 {
             return Err(Issue::incomplete("review body exceeds action limits"));
         }
         if entry["kind"] == "comment" {
