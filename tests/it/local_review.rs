@@ -436,6 +436,7 @@ fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear(
 
 #[test]
 fn invalid_review_body_files_are_usage_errors_without_writes() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
     review(&fx.path, "terra-1", &["start", &id], 0);
@@ -445,7 +446,28 @@ fn invalid_review_body_files_are_usage_errors_without_writes() {
     fs::write(&invalid, [0xff]).unwrap();
     let large = fx.path.join("large-body");
     fs::write(&large, "x".repeat(16_385)).unwrap();
-    for path in [fx.path.join("missing-body"), invalid, large] {
+    let at_limit = fx.path.join("at-limit");
+    fs::write(&at_limit, "x".repeat(16_384)).unwrap();
+    let missing = fx.path.join("missing-body");
+    let dangling = fx.path.join("dangling-body");
+    symlink(&missing, &dangling).unwrap();
+    let denied = fx.path.join("denied-body");
+    fs::write(&denied, "fixture").unwrap();
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0)).unwrap();
+    let mut cases = vec![
+        (missing, "cannot open review body file:"),
+        (invalid, "cannot read review body:"),
+        (large, "review body exceeds 16 KiB"),
+        (at_limit, "text must contain no more than 2000 characters"),
+        (fx.path.clone(), "review body"),
+        (dangling, "cannot open review body file:"),
+    ];
+    // Root may read a mode-000 regular file; assert the ordinary-user case
+    // when the operating system actually denies the test process access.
+    if fs::File::open(&denied).is_err() {
+        cases.push((denied.clone(), "cannot open review body file:"));
+    }
+    for (path, message) in cases {
         let result = review(
             &fx.path,
             "sol-1",
@@ -461,8 +483,136 @@ fn invalid_review_body_files_are_usage_errors_without_writes() {
             2,
         );
         assert_eq!(result["code"], "usage");
+        assert!(
+            result["message"].as_str().unwrap().contains(message),
+            "{path:?}: {result}"
+        );
         assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
     }
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn review_body_pipe_without_writer_refuses_and_writer_input_remains_supported() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reference = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &reference]);
+    let fifo = fx.path.join("review-body.fifo");
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let run = |mut command: Command| {
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("review body-file blocked on pipe input");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        child.wait_with_output().unwrap()
+    };
+    let command = |path: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+        command.current_dir(&fx.path).args([
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            path.to_str().unwrap(),
+            "--as",
+            "sol-1",
+            "--json",
+        ]);
+        command
+    };
+    let refused = run(command(&fifo));
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["code"], "usage");
+    assert!(
+        refused["message"].as_str().unwrap().contains("pipe"),
+        "{refused}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+
+    // A connected writer that never closes is also bounded. Its process
+    // is ours and is reaped after the review reader returns.
+    let mut stalled = Command::new("sh")
+        .args([
+            "-c",
+            "exec 3>\"$1\"; printf 'Incomplete body' >&3; exec sleep 5",
+            "sh",
+            fifo.to_str().unwrap(),
+        ])
+        .spawn()
+        .unwrap();
+    let refused = run(command(&fifo));
+    if stalled.try_wait().unwrap().is_none() {
+        stalled.kill().unwrap();
+    }
+    stalled.wait().unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["code"], "usage");
+    assert!(
+        refused["message"].as_str().unwrap().contains("pipe"),
+        "{refused}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+
+    let mut writer = Command::new("sh")
+        .args([
+            "-c",
+            "sleep 0.1; printf 'Reviewed the exact changes.' > \"$1\"",
+            "sh",
+            fifo.to_str().unwrap(),
+        ])
+        .spawn()
+        .unwrap();
+    let accepted = run(command(&fifo));
+    if writer.try_wait().unwrap().is_none() {
+        writer.kill().unwrap();
+    }
+    writer.wait().unwrap();
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    let accepted: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert!(accepted["line"]
+        .as_str()
+        .unwrap()
+        .starts_with("Review: CLEAR "));
+    assert!(accepted["entry"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("Reviewed the exact changes."));
+    let mut substitution = Command::new("bash");
+    substitution.current_dir(&fx.path).args(["-c", "exec \"$1\" review post --head \"$2\" --vote Code-Review=+2 --body-file <(printf 'Reviewed via process substitution.') --as sol-2 --json", "bash", env!("CARGO_BIN_EXE_stw"), &head]);
+    let accepted = run(substitution);
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    let accepted: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert!(accepted["line"]
+        .as_str()
+        .unwrap()
+        .starts_with("Review: CLEAR "));
+    assert!(accepted["entry"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("Reviewed via process substitution."));
 }
 
 #[test]

@@ -772,17 +772,23 @@ fn bounded_note(note: &str, required: bool) -> Result<()> {
 }
 
 fn read_body(path: PathBuf) -> Result<String> {
-    let reader: Box<dyn Read> = if path.as_os_str() == "-" {
-        Box::new(std::io::stdin().lock())
+    let read_error =
+        |error: std::io::Error| Issue::new(2, "usage", format!("cannot read review body: {error}"));
+    let bytes = if path.as_os_str() == "-" {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .lock()
+            .take(16_385)
+            .read_to_end(&mut bytes)
+            .map_err(read_error)?;
+        bytes
     } else {
-        Box::new(std::fs::File::open(path).map_err(|error| {
+        let file = crate::git_runner::open_review_body_file(&path).map_err(|error| {
             Issue::new(2, "usage", format!("cannot open review body file: {error}"))
-        })?)
+        })?;
+        crate::git_runner::read_review_body_file(file, 16_385).map_err(read_error)?
     };
-    let mut body = String::new();
-    reader
-        .take(16_385)
-        .read_to_string(&mut body)
+    let body = String::from_utf8(bytes)
         .map_err(|error| Issue::new(2, "usage", format!("cannot read review body: {error}")))?;
     if body.len() > 16_384 {
         return Err(Issue::new(2, "usage", "review body exceeds 16 KiB"));

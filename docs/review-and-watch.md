@@ -16,6 +16,10 @@ posted; later claim transfers do not turn informational votes into independent v
 A carried approval cannot replace that reviewer's direct vote on the destination patch set.
 When different reviewers have equally strong approvals, a direct vote wins the carried tie.
 
+An explicit `--body-file` path may name a regular file or a nonempty pipe, including
+process substitution. Path reads are limited to two seconds and 16 KiB of accepted UTF-8.
+A pipe without readable input is refused. `--body-file -` continues to read explicit stdin.
+
 `stw review status CHANGE --json` and `stw review status --all --json` expose the
 version-1 projection used by the local Viewer. `comment` anchors an inline finding
 against the exact Git tree. `resolve` records a disposition and `inbox` lists attention
