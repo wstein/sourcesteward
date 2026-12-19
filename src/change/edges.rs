@@ -196,6 +196,18 @@ fn beneath_commits(log: &[Entry], head: ObjectId) -> ObjectId {
     at
 }
 
+/// `stw change absorb` made `new` out of a HEAD that is `old` or has it below: the fold replaces every commit it read,
+/// so the old head is not a second tip.
+fn absorb_evidence(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
+    let Some(entry) = log
+        .iter()
+        .find(|e| e.new == new && action(&e.subject) == "absorb")
+    else {
+        return Ok(false);
+    };
+    Ok(entry.old == old || is_ancestor(&ctx.repo, old, entry.old)?)
+}
+
 /// `new` is the result of a rebase that started on the old head (or on work containing it).
 fn rebase_evidence(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
     let Some(at) = log
@@ -302,6 +314,16 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
         }
         if kind == "commit (amend)" {
             candidates.retain(|c| Some(*c) != previous);
+        }
+        if kind == "absorb" {
+            // the fold rewrote the HEAD it started on and every commit below it that it read
+            let mut left = Vec::new();
+            for c in candidates {
+                if c != entry.old && !is_ancestor(&ctx.repo, c, entry.old).unwrap_or(false) {
+                    left.push(c);
+                }
+            }
+            candidates = left;
         }
         if !moving(&entry.subject) && !candidates.contains(&entry.new) {
             candidates.push(entry.new);
@@ -475,7 +497,8 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
             supersedes = (class.kind == "amend" && amend_evidence(log, head, old))
                 // a detached rebase logs no end: `rebase --quit` halfway looks like a finished one
                 || (rebase_evidence(ctx, log, beneath_commits(log, head), old)?
-                    && all_taken_over(ctx, old, head)?);
+                    && all_taken_over(ctx, old, head)?)
+                || (matches!(class.kind, "amend" | "rewrite") && absorb_evidence(ctx, log, head, old)?);
         }
         next.add_fact(
             "edge",

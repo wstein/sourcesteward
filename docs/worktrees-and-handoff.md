@@ -169,7 +169,10 @@ stw change save
   so the fold has no journal record; the way back is `git reset --soft OLD` in the worktree (the output names it): HEAD
   moves, the staged hunks stay staged.
 - `stw change save` is a separate step and is named in the output. Until it runs, the record keeps the old head and
-  `stw change show` lists the new one as `unsaved_head`.
+  `stw change show` lists the new one as `unsaved_head`. The save reads the fold (reflog entry `absorb: ...`) as a
+  rewrite that replaces the old head: the edge `old head -> new head` has `supersedes`, the old head stays a predecessor,
+  and there is one work head, so `stw change land` sees no second tip. Commits made after the last save and folded into
+  are replaced as well. Without the save the record is not changed and has no second tip either.
 - Outside the detached worktree of a Change the command refuses with `not-a-change` and names `stw absorb`.
 
 ## Close and reopen a Change

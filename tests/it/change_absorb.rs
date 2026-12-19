@@ -213,3 +213,51 @@ fn a_base_that_is_no_ancestor_of_head_names_the_save_command() {
     assert!(message.contains(&id), "{doc}");
     assert!(message.contains("stw change save --base"), "{doc}");
 }
+
+/// The edges of the record, newest last.
+fn edges(fx: &Fx, id: &str) -> Vec<Value> {
+    json(&fx.path, &["show", id], 0)["change"]["edges"]
+        .as_array()
+        .cloned()
+        .unwrap()
+}
+
+fn fold(ws: &Path, content: &str) -> Value {
+    stage(ws, "f", content);
+    let sum = plan(ws, &[])["plan_sum"].as_str().unwrap().to_string();
+    json(ws, &["absorb", "--apply", "--plan-sum", &sum], 0)
+}
+
+#[test]
+fn save_after_a_fold_replaces_the_old_head_and_leaves_one_work_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    let before = git(&ws, &["rev-parse", "HEAD"]);
+    let done = fold(&ws, &with_line(&text, 3, "l03 folded"));
+    let after = done["new_head"].as_str().unwrap();
+    let saved = json(&ws, &["save"], 0);
+    assert_eq!(saved["outcome"], "done", "{saved}");
+    assert_eq!(saved["change"]["head"], after, "{saved}");
+    assert!(saved["change"]["unsaved_head"].is_null(), "{saved}");
+    let last = edges(&fx, &id).pop().unwrap();
+    assert_eq!(last["old"], before.as_str(), "{last}");
+    assert_eq!(last["new"], after, "{last}");
+    assert_eq!(last["origin"], "work", "{last}");
+    assert_eq!(last["supersedes"], true, "{last}");
+    let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+}
+
+#[test]
+fn a_fold_into_an_unsaved_commit_leaves_no_second_work_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    let text = with_line(&text, 9, "l09 by own3");
+    let unsaved = commit(&ws, "f", &text, "own3");
+    let done = fold(&ws, &with_line(&text, 9, "l09 folded"));
+    let after = done["new_head"].as_str().unwrap();
+    let saved = json(&ws, &["save"], 0);
+    assert_eq!(saved["change"]["head"], after, "{saved}");
+    let kept = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
+    assert!(!kept.contains(&unsaved), "the unsaved commit is replaced: {kept}");
+    let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+}
