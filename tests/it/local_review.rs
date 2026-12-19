@@ -465,7 +465,7 @@ fn invalid_review_body_files_are_usage_errors_without_writes() {
         (invalid, "cannot read review body:"),
         (large, "review body exceeds 16 KiB"),
         (at_limit, "text must contain no more than 2000 characters"),
-        (fx.path.clone(), "review body"),
+        (fx.path.clone(), "cannot read review body:"),
         (dangling, "cannot open review body file:"),
     ];
     // Root may read a mode-000 regular file; assert the ordinary-user case
@@ -490,7 +490,7 @@ fn invalid_review_body_files_are_usage_errors_without_writes() {
         );
         assert_eq!(result["code"], "usage");
         assert!(
-            result["message"].as_str().unwrap().contains(message),
+            result["message"].as_str().unwrap().starts_with(message),
             "{path:?}: {result}"
         );
         assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
@@ -578,6 +578,24 @@ fn review_body_pipe_without_writer_refuses_and_writer_input_remains_supported() 
     assert_eq!(refused["code"], "usage");
     assert!(
         refused["message"].as_str().unwrap().contains("pipe"),
+        "{refused}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+
+    let mut empty_substitution = Command::new("bash");
+    empty_substitution.current_dir(&fx.path).args([
+        "-c",
+        "exec \"$1\" review post --head \"$2\" --vote Code-Review=+2 --body-file <(true) --as sol-2 --json",
+        "bash",
+        env!("CARGO_BIN_EXE_stw"),
+        &head,
+    ]);
+    let refused = run(empty_substitution);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["code"], "usage");
+    assert!(
+        refused["message"].as_str().unwrap().contains("pipe has no readable input"),
         "{refused}"
     );
     assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
