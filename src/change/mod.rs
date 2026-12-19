@@ -1310,7 +1310,7 @@ fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> Result<Obje
         if ctx.repo.find_commit(commit)?.parent_ids().count() > 1 {
             continue;
         }
-        if trailer::verify(ctx, cid, commit).is_err() {
+        if !carries_id(ctx, cid, commit)? {
             return Err(Refusal::new(
                 "base-foreign-commit",
                 format!("commit {commit} between {base} and the head has no Stw-Id: {cid}"),
