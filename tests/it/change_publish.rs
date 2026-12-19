@@ -30,11 +30,25 @@ fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "Fix it: don't $(touch pwned)");
     let one = commit(&ws, "one", "1\n", "one");
-    let doc = json(&fx.path, &["publish", &id, "--dry-run"], 0);
+    let doc = json(
+        &fx.path,
+        &[
+            "publish",
+            &id,
+            "--branch",
+            "fix-it-don-t-touch-pwned",
+            "--dry-run",
+        ],
+        0,
+    );
     assert_eq!(doc["outcome"], "planned", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 
-    let doc = json(&fx.path, &["publish", &id], 0);
+    let doc = json(
+        &fx.path,
+        &["publish", &id, "--branch", "fix-it-don-t-touch-pwned"],
+        0,
+    );
     assert_eq!(doc["branch"], "fix-it-don-t-touch-pwned", "{doc}");
     assert_eq!(doc["kind"], "create");
     assert_eq!(git(&bare, &["rev-parse", "fix-it-don-t-touch-pwned"]), one);
@@ -53,7 +67,11 @@ fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
     // again, after an amend of a commit that was never saved: the lease is the last push
     git(&ws, &["commit", "-q", "--amend", "-m", "one, again"]);
     let two = git(&ws, &["rev-parse", "HEAD"]);
-    let doc = json(&fx.path, &["publish", &id], 0);
+    let doc = json(
+        &fx.path,
+        &["publish", &id, "--branch", "fix-it-don-t-touch-pwned"],
+        0,
+    );
     assert_eq!(doc["kind"], "update", "{doc}");
     assert_eq!(git(&bare, &["rev-parse", "fix-it-don-t-touch-pwned"]), two);
 }
@@ -75,11 +93,11 @@ fn publish_never_writes_over_what_it_did_not_push() {
     assert_eq!(doc["error"]["code"], "lease-rejected", "{doc}");
     assert_ne!(git(&bare, &["rev-parse", "taken"]), one);
 
-    json(&fx.path, &["publish", &id], 0);
+    json(&fx.path, &["publish", &id, "--branch", "one"], 0);
     // somebody else moved the branch
     git(&bare, &["update-ref", "refs/heads/one", &base]);
     commit(&ws, "two", "2\n", "two");
-    let doc = json(&fx.path, &["publish", &id], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "one"], 1);
     assert_eq!(doc["error"]["code"], "lease-rejected", "{doc}");
     assert_eq!(git(&bare, &["rev-parse", "one"]), base);
 }
@@ -88,7 +106,7 @@ fn publish_never_writes_over_what_it_did_not_push() {
 fn publish_refuses_names_and_remotes_before_anything() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "x");
-    let doc = json(&fx.path, &["publish", &id], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "no-commits", "{doc}");
     commit(&ws, "one", "1\n", "one");
     for branch in ["-f", "+x", "refs/heads/x", "stw/x", "HEAD", "a..b", "x/"] {
@@ -102,20 +120,26 @@ fn publish_refuses_names_and_remotes_before_anything() {
     for remote in ["elsewhere", "/tmp", "--all"] {
         let doc = json(
             &fx.path,
-            &["publish", &id, &format!("--remote={remote}")],
+            &[
+                "publish",
+                &id,
+                "--branch",
+                "x",
+                &format!("--remote={remote}"),
+            ],
             1,
         );
         assert_eq!(doc["error"]["code"], "unknown-remote", "{doc}");
     }
     git(&ws, &["switch", "-qc", "mine"]);
-    let doc = json(&fx.path, &["publish", &id], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "workspace-on-branch", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 
     // a key of the repository that would run a program
     git(&ws, &["switch", "-q", "--detach"]);
     git_config(&fx, "[core]\n\tsshCommand = touch no\n");
-    let doc = json(&fx.path, &["publish", &id], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "push-failed", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 }
@@ -128,9 +152,13 @@ fn a_named_remote_is_used_and_remembered_and_closing_names_its_branch() {
     git(&fx.path, &["remote", "add", "fork", fork.to_str().unwrap()]);
     let (id, ws) = named(&fx, "x");
     commit(&ws, "one", "1\n", "one");
-    json(&fx.path, &["publish", &id, "--remote", "fork"], 0);
+    json(
+        &fx.path,
+        &["publish", &id, "--branch", "x", "--remote", "fork"],
+        0,
+    );
     let two = commit(&ws, "two", "2\n", "two");
-    json(&fx.path, &["publish", &id], 0);
+    json(&fx.path, &["publish", &id, "--branch", "x"], 0);
     assert_eq!(git(&fork, &["rev-parse", "x"]), two);
     assert_eq!(git(&origin, &["for-each-ref"]), "");
     put(&ws, ".env", "y");
@@ -152,11 +180,11 @@ fn publish_pushes_the_work_not_where_the_workspace_points_now() {
     let work = commit(&ws, "one", "1\n", "one");
     commit(&fx.path, "m", "m\n", "m");
     git(&ws, &["checkout", "-q", "--detach", "main"]);
-    json(&fx.path, &["publish", &id], 0);
+    json(&fx.path, &["publish", &id, "--branch", "x"], 0);
     assert_eq!(git(&bare, &["rev-parse", "x"]), work);
     // two commits beside each other: stw does not pick one
     commit(&ws, "two", "2\n", "two");
-    let doc = json(&fx.path, &["publish", &id], 1);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
 }
 
@@ -176,7 +204,11 @@ fn a_program_that_the_repository_names_for_any_remote_stops_the_push() {
             "touch no; git-receive-pack",
         ],
     );
-    let doc = json(&fx.path, &["publish", &id, "--remote", "fork"], 1);
+    let doc = json(
+        &fx.path,
+        &["publish", &id, "--branch", "x", "--remote", "fork"],
+        1,
+    );
     assert!(
         doc["error"]["message"]
             .as_str()
@@ -185,4 +217,204 @@ fn a_program_that_the_repository_names_for_any_remote_stops_the_push() {
         "{doc}"
     );
     assert_eq!(git(&fork, &["for-each-ref"]), "");
+}
+
+fn assert_publish_refused(
+    fx: &Fx,
+    bare: &std::path::Path,
+    args: &[&str],
+    code: &str,
+    exit: i32,
+) -> serde_json::Value {
+    let before = git(&fx.path, &["for-each-ref"]);
+    let remote_before = git(bare, &["for-each-ref"]);
+    let local = fx
+        .path
+        .join(".git/stw/changes")
+        .join(format!("{}.json", args[1]));
+    let local_before = std::fs::read(&local).unwrap();
+    let doc = json(&fx.path, args, exit);
+    assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
+    assert_eq!(doc["writes"], j!([]), "{doc}");
+    assert_eq!(git(&fx.path, &["for-each-ref"]), before);
+    assert_eq!(git(bare, &["for-each-ref"]), remote_before);
+    assert_eq!(std::fs::read(local).unwrap(), local_before);
+    doc
+}
+
+#[test]
+fn publish_refuses_stw_targets_in_every_form() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "!!!");
+    commit(&ws, "one", "1\n", "one");
+    for branch in [
+        "refs/stw/changes/X/meta",
+        "refs/stw/*",
+        "refs/stw/x",
+        "+refs/stw/x",
+        "HEAD:refs/stw/x",
+        "x:refs/stw/y",
+        "refs/heads/x:refs/stw/y",
+        ":refs/stw/x",
+        "*",
+        "refs/*:refs/*",
+        "stw",
+        "stw/x",
+        "Refs/stw/x",
+        "REFS/STW/X",
+        "refs/stw",
+        "bad\tname",
+        "bad\nname",
+        "bad name",
+        "",
+        &"a".repeat(256),
+    ] {
+        for dry_run in [false, true] {
+            let option = format!("--branch={branch}");
+            let mut args = vec!["publish", &id, &option];
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let doc = assert_publish_refused(&fx, &bare, &args, "bad-branch", 2);
+            let lower = branch.to_ascii_lowercase();
+            if lower.starts_with("refs/") || lower == "stw" || lower.starts_with("stw/") {
+                assert!(
+                    doc["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("refs/stw/ is local state and never pushed"),
+                    "{doc}"
+                );
+            }
+        }
+    }
+    for remote in ["refs/stw/x", "--mirror"] {
+        let option = format!("--remote={remote}");
+        assert_publish_refused(
+            &fx,
+            &bare,
+            &["publish", &id, "--branch", "safe", &option],
+            "unknown-remote",
+            1,
+        );
+    }
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+}
+
+#[test]
+fn publish_without_branch_is_refused_even_with_a_published_fact() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "A slug must not be used");
+    let head = commit(&ws, "one", "1\n", "one");
+    for dry_run in [false, true] {
+        let mut args = vec!["publish", &id];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let doc = assert_publish_refused(&fx, &bare, &args, "bad-branch", 2);
+        assert!(
+            doc["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("name the branch with --branch"),
+            "{doc}"
+        );
+    }
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    json(&fx.path, &["publish", &id, "--branch", "explicit"], 0);
+    assert_eq!(
+        git(
+            &bare,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        format!("refs/heads/explicit {head}")
+    );
+    // The existing published branch is also not a default.
+    commit(&ws, "two", "2\n", "two");
+    for dry_run in [false, true] {
+        let mut args = vec!["publish", &id];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        assert_publish_refused(&fx, &bare, &args, "bad-branch", 2);
+    }
+}
+
+#[test]
+fn publish_refuses_stw_target_from_recorded_fact() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "x");
+    let head = commit(&ws, "one", "1\n", "one");
+    let reference = format!("refs/stw/changes/{id}/meta");
+    let mut meta: serde_json::Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &reference])).unwrap();
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(j!({"k":"published","remote":"origin","branch":"refs/stw/x","sha":head,"at":1}));
+    let file = fx.path.join(".git/forged-meta.json");
+    std::fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let oid = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &reference, &oid]);
+    for args in [
+        vec!["publish", &id, "--branch", "explicit"],
+        vec!["publish", &id, "--branch", "explicit", "--dry-run"],
+    ] {
+        let doc = assert_publish_refused(&fx, &bare, &args, "bad-branch", 2);
+        assert!(
+            doc["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("refs/stw/ is local state and never pushed"),
+            "{doc}"
+        );
+    }
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+}
+
+#[test]
+fn publish_refuses_hostile_push_config_before_writes() {
+    for config in [
+        "[remote \"origin\"]\n mirror = true\n",
+        "[remote \"origin\"]\n push = +refs/stw/*:refs/stw/*\n",
+        "[url \"file:///invalid\"]\n pushInsteadOf = unused\n",
+    ] {
+        let (fx, _dir, bare) = published_repo();
+        let (id, ws) = named(&fx, "x");
+        commit(&ws, "one", "1\n", "one");
+        git_config(&fx, config);
+        for dry_run in [false, true] {
+            let mut args = vec!["publish", &id, "--branch", "explicit"];
+            if dry_run {
+                args.push("--dry-run");
+            }
+            assert_publish_refused(&fx, &bare, &args, "push-failed", 1);
+        }
+        assert_eq!(git(&bare, &["for-each-ref"]), "");
+    }
+}
+
+#[test]
+fn publish_uses_only_explicit_ref_under_push_default_and_pushurl() {
+    let (fx, dir, bare) = published_repo();
+    let fork = dir.path().join("push.git");
+    git(&fx.path, &["init", "-q", "--bare", fork.to_str().unwrap()]);
+    git_config(
+        &fx,
+        &format!(
+            "[push]\n default = matching\n[remote \"origin\"]\n pushurl = {}\n",
+            fork.display()
+        ),
+    );
+    let (id, ws) = named(&fx, "x");
+    let head = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["publish", &id, "--branch", "explicit"], 0);
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    assert_eq!(
+        git(
+            &fork,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        format!("refs/heads/explicit {head}")
+    );
 }

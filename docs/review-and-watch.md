@@ -36,6 +36,14 @@ The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Ch
 Action and vote trailers appear in `git log --first-parent`. Inline findings have a
 `comments.json` entry. Additional parents retain the exact reviewed code head and base
 without extra refs. Review writers compare the previous ref value before publishing.
+
+`stw change publish ID --branch NAME` requires the destination branch on
+each call, including a preview. It sends a single work head to the named
+branch of a configured remote. Names in the `refs/` or `stw/` namespace,
+including a recorded publication branch, are refused. Repository-local
+mirror or push refspec configuration is refused before saving or sending
+anything.
+
 Review refs stay local. The product Change metadata format is unchanged.
 The current reader accepts older format-1 actions without the optional `Stw-Independent` and
 `Stw-Deliver` trailers. Once a newer writer records these trailers, an older `stw 0.6.0` reader

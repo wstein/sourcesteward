@@ -19,32 +19,70 @@ pub struct Options {
     pub dry_run: bool,
 }
 
-/// A branch name from the name of the change.
-fn slug(name: &str, fallback: &str) -> String {
-    let mut out = String::new();
-    for c in name.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let cut: String = out.trim_matches('-').chars().take(48).collect();
-    let cut = cut.trim_matches('-');
-    if cut.is_empty() {
-        fallback.to_string()
-    } else {
-        cut.to_string()
-    }
+fn reserved_branch(branch: &str) -> bool {
+    let lower = branch.to_ascii_lowercase();
+    lower.starts_with("refs/") || lower == "stw" || lower.starts_with("stw/")
 }
 
 fn branch_ref(branch: &str) -> Option<BranchRef> {
-    let reserved = branch.starts_with(['-', '+'])
-        || branch.starts_with("refs/")
-        || branch.starts_with("stw/")
+    let reserved = reserved_branch(branch)
+        || branch.starts_with(['-', '+'])
         || branch.ends_with('/')
         || branch == "HEAD";
     BranchRef::parse(&format!("refs/heads/{branch}")).filter(|_| !reserved)
+}
+
+fn checked_branch(cid: &str, branch: &str) -> Result<BranchRef> {
+    branch_ref(branch).ok_or_else(|| {
+        let reason = if reserved_branch(branch) {
+            ": refs/stw/ is local state and never pushed"
+        } else {
+            ""
+        };
+        Refusal::usage(
+            "bad-branch",
+            format!("branch name {} is not allowed{reason}", printable(branch)),
+            format!("stw change publish {cid} --branch NAME"),
+        )
+    })
+}
+
+fn select_branch(change: &super::Change, branch: Option<&str>) -> Result<BranchRef> {
+    let cid = &change.id;
+    let branch = branch.ok_or_else(|| {
+        Refusal::usage(
+            "bad-branch",
+            "name the branch with --branch",
+            format!("stw change publish {cid} --branch NAME"),
+        )
+    })?;
+    let reference = checked_branch(cid, branch)?;
+    if let Some(recorded) = change
+        .published()
+        .as_ref()
+        .and_then(|p| p["branch"].as_str())
+    {
+        checked_branch(cid, recorded)?;
+    }
+    Ok(reference)
+}
+
+fn check_config(ctx: &Ctx, cid: &str) -> Result<()> {
+    git_runner::check_config_for_publish(&ctx.main).map_err(|e| {
+        Refusal::new(
+            "push-failed",
+            format!("git push: {e}"),
+            format!("stw change show {cid}"),
+        )
+    })
+}
+
+/// Check pure input and local configuration before taking the Change lock.
+pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
+    let change = ctx.load(cid)?;
+    super::require_open(&change)?;
+    select_branch(&change, options.branch.as_deref())?;
+    check_config(ctx, cid)
 }
 
 /// A word for a shell, in single quotes: nothing in it is expanded.
@@ -61,6 +99,8 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     let look = format!("stw change show {cid}");
+    let reference = select_branch(&change, options.branch.as_deref())?;
+    check_config(ctx, cid)?;
     let place = close::place(ctx, &change)?;
     if let Some((ws, admin)) = place.here() {
         if let Some(marker) = OPERATION_MARKERS.iter().find(|m| admin.join(m).exists()) {
@@ -90,14 +130,14 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 "no-commits",
                 format!("change {cid} has no commits of its own"),
                 look,
-            ))
+            ));
         }
         many => {
             return Err(Refusal::new(
                 "several-work-heads",
                 format!("change {cid} has {} unrelated work heads", many.len()),
                 look,
-            ))
+            ));
         }
     };
     let last = change.published();
@@ -124,17 +164,7 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 format!("stw change publish {cid} --remote NAME"),
             )
         })?;
-    let branch = options
-        .branch
-        .or_else(|| last_of("branch"))
-        .unwrap_or_else(|| slug(change.name(), &cid.to_lowercase()));
-    let reference = branch_ref(&branch).ok_or_else(|| {
-        Refusal::usage(
-            "bad-branch",
-            format!("branch name {} is not allowed", printable(&branch)),
-            format!("stw change publish {cid} --branch NAME"),
-        )
-    })?;
+    let branch = options.branch.expect("validated explicit branch");
     // the lease: what this change pushed there last, else the branch must not exist
     let expected = last_of("sha")
         .filter(|_| {
@@ -256,4 +286,21 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         "once the pull request is merged and the main line is synced",
     );
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_ref_rejects_nul_and_local_state_names() {
+        for name in ["x\0y", "refs/stw/x", "Refs/stw/x", "stw", "stw/x"] {
+            assert!(branch_ref(name).is_none(), "{name:?}");
+        }
+        assert!(BranchRef::parse("refs/stw/x").is_none());
+        assert_eq!(
+            branch_ref("topic/explicit").unwrap().as_str(),
+            "refs/heads/topic/explicit"
+        );
+    }
 }

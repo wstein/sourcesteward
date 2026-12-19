@@ -2027,6 +2027,15 @@ fn runs_a_command(section: &str, sub: Option<&str>, key: &str) -> bool {
     }
 }
 
+/// Publish uses an explicit destination. Refuse repository-local program and
+/// implicit refspec configuration before any state is saved or push is started.
+pub(crate) fn check_config_for_publish(repo: &Path) -> std::result::Result<(), GitError> {
+    refuse_config(repo, &|section, sub, key| {
+        runs_a_command(section, sub, key)
+            || (section == "remote" && matches!(key, "receivepack" | "vcs" | "mirror" | "push"))
+    })
+}
+
 /// Read the repository's config with gix and refuse when a local or worktree section sets such a key. A
 /// directory that is not a usable repository is refused too (fail closed).
 fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), GitError> {
@@ -2035,10 +2044,11 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
     // a merge or rebase starts the merge driver a `merge.<name>.driver` names
     let merges = matches!(op, Op::SyncMerge { .. } | Op::SyncRebase { .. });
     // a push goes to any remote, not only to `origin`
-    let pushes = matches!(op, Op::PublishBranch { .. });
+    if matches!(op, Op::PublishBranch { .. }) {
+        return check_config_for_publish(repo);
+    }
     refuse_config(repo, &|section, sub, key| {
         runs_a_command(section, sub, key)
-            || (pushes && section == "remote" && matches!(key, "receivepack" | "vcs"))
             || (merges && section == "merge" && sub.is_some() && key == "driver")
             || (patch
                 && section == "diff"

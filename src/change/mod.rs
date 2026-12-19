@@ -36,7 +36,8 @@ Its workspace is a detached worktree in .worktrees/, so no branch is blocked and
 `land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
-to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
+one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
+refs/stw/ stays local. Opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
@@ -179,7 +180,7 @@ enum ChangeCommand {
     Publish {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
-        /// Branch on the remote [default: the one published last, else from the name of the change]
+        /// Explicit branch name on the remote (required; refs/stw stays local)
         #[arg(long, value_name = "NAME")]
         branch: Option<String>,
         /// Remote [default: the one published last, else origin]
@@ -452,12 +453,14 @@ fn execute(
             remote,
             dry_run,
         }) => {
-            let (cid, _lock) = open_change(&ctx, &id)?;
             let options = publish::Options {
                 branch,
                 remote,
                 dry_run,
             };
+            let cid = ctx.resolve(&id)?;
+            publish::preflight(&ctx, &cid, &options)?;
+            let (cid, _lock) = open_change(&ctx, &id)?;
             publish::publish(&ctx, &cid, options)
         }
         Some(ChangeCommand::Prepare {
@@ -743,7 +746,10 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         let is_head = found.commit.id == change.head;
         let role = match (found.via.contains(&"record"), is_head) {
             (true, true) => "the head of the change".to_string(),
-            (true, false) => format!("an earlier commit of the change; the head is {}", short(&head)),
+            (true, false) => format!(
+                "an earlier commit of the change; the head is {}",
+                short(&head)
+            ),
             (false, _) => format!(
                 "names the change in its trailer Stw-Id; the record does not list it (the head is {})",
                 short(&head)

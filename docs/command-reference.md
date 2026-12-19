@@ -2056,7 +2056,8 @@ Its workspace is a detached worktree in .worktrees/, so no branch is blocked and
 `land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
-to a remote and creates no local branch; opening the pull request is left to you. Neither runs a git
+one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
+refs/stw/ stays local. Opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
@@ -2354,7 +2355,7 @@ Arguments:
 
 Options:
       --branch <NAME>
-          Branch on the remote [default: the one published last, else from the name of the change]
+          Explicit branch name on the remote (required; refs/stw stays local)
 
       --remote <NAME>
           Remote [default: the one published last, else origin]
