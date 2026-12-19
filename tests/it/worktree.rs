@@ -50,7 +50,7 @@ fn fixture() -> Fx {
 
 fn command(repo: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
-    cmd.current_dir(repo).stdin(Stdio::null()).arg("workspace");
+    cmd.current_dir(repo).stdin(Stdio::null()).arg("worktree");
     cmd.args(args).arg("--json");
     cmd
 }
@@ -58,7 +58,7 @@ fn command(repo: &Path, args: &[&str]) -> Command {
 fn document(result: Output, exit: i32) -> Value {
     assert_eq!(result.status.code(), Some(exit), "{result:?}");
     let doc: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["schema_version"], 2);
     doc
 }
 
@@ -138,7 +138,7 @@ fn a_saved_plan_refuses_changed_selection_base_or_ref_before_writing_objects() {
 }
 
 #[test]
-fn plan_and_resume_preserve_the_selected_workspace_state() {
+fn plan_and_resume_preserve_the_selected_worktree_state() {
     let fx = fixture();
     let index_path = fx.path.join(".git/index");
     let before = fs::read(&index_path).unwrap();
@@ -508,10 +508,10 @@ fn retirement_plan_reports_an_unmerged_index_and_ignored_captured_file() {
 }
 
 #[test]
-fn worktree_plan_leaves_source_intact_and_apply_checks_out_the_saved_commit() {
+fn add_plan_leaves_source_intact_and_apply_checks_out_the_saved_commit() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("new workspace");
+    let target = root.with_file_name("new worktree");
     let source_index = root.join(".git/index");
     let base = fx.repo().head_id().unwrap().detach();
     let base_text = base.to_string();
@@ -527,13 +527,13 @@ fn worktree_plan_leaves_source_intact_and_apply_checks_out_the_saved_commit() {
     let index_before = fs::read(&source_index).unwrap();
     let report = run(
         root,
-        &["worktree-plan", "named-base", target.to_str().unwrap()],
+        &["add-plan", "named-base", target.to_str().unwrap()],
         0,
     );
     let plan = &report["plan"];
     assert_eq!(plan["base"], base_text);
     assert_eq!(plan["revision"], "named-base");
-    let canonical_target = root.canonicalize().unwrap().with_file_name("new workspace");
+    let canonical_target = root.canonicalize().unwrap().with_file_name("new worktree");
     assert_eq!(plan["destination"], canonical_target.to_str().unwrap());
     assert!(!target.exists());
     assert_eq!(snapshot(), before);
@@ -548,7 +548,7 @@ fn worktree_plan_leaves_source_intact_and_apply_checks_out_the_saved_commit() {
     let refs_before = git(root, &["show-ref", "--head"]);
     let plan_path = root.with_file_name("plan.json");
     fs::write(&plan_path, serde_json::to_vec(plan).unwrap()).unwrap();
-    let report = run(root, &["worktree-apply", plan_path.to_str().unwrap()], 0);
+    let report = run(root, &["add-apply", plan_path.to_str().unwrap()], 0);
     assert_eq!(report["base"], base_text);
     assert_eq!(report["created"], true);
     assert_eq!(report["tip_drift"], true);
@@ -579,16 +579,16 @@ fn worktree_plan_leaves_source_intact_and_apply_checks_out_the_saved_commit() {
 }
 
 #[test]
-fn worktree_apply_surfaces_tip_drift_and_keeps_pinned_base() {
+fn add_apply_surfaces_tip_drift_and_keeps_pinned_base() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("drift workspace");
+    let target = root.with_file_name("drift worktree");
     let base = fx.repo().head_id().unwrap().detach();
     let base_text = base.to_string();
     git(root, &["branch", "topic"]);
     let report = run(
         root,
-        &["worktree-plan", "topic", target.to_str().unwrap()],
+        &["add-plan", "topic", target.to_str().unwrap()],
         0,
     );
     let plan = report["plan"].clone();
@@ -596,7 +596,7 @@ fn worktree_apply_surfaces_tip_drift_and_keeps_pinned_base() {
     git(root, &["branch", "-f", "topic", &later.to_string()]);
     let plan_path = root.with_file_name("drift-plan.json");
     fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
-    let report = run(root, &["worktree-apply", plan_path.to_str().unwrap()], 0);
+    let report = run(root, &["add-apply", plan_path.to_str().unwrap()], 0);
     assert_eq!(report["outcome"], "ok");
     assert_eq!(report["tip_drift"], true);
     assert_eq!(report["base"], base_text);
@@ -608,19 +608,19 @@ fn worktree_apply_surfaces_tip_drift_and_keeps_pinned_base() {
 }
 
 #[test]
-fn worktree_apply_reports_no_drift_when_the_revision_still_resolves_to_the_pin() {
+fn add_apply_reports_no_drift_when_the_revision_still_resolves_to_the_pin() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("steady workspace");
+    let target = root.with_file_name("steady worktree");
     git(root, &["branch", "steady"]);
     let report = run(
         root,
-        &["worktree-plan", "steady", target.to_str().unwrap()],
+        &["add-plan", "steady", target.to_str().unwrap()],
         0,
     );
     let plan_path = root.with_file_name("steady-plan.json");
     fs::write(&plan_path, serde_json::to_vec(&report["plan"]).unwrap()).unwrap();
-    let report = run(root, &["worktree-apply", plan_path.to_str().unwrap()], 0);
+    let report = run(root, &["add-apply", plan_path.to_str().unwrap()], 0);
     assert_eq!(report["created"], true);
     assert_eq!(report["tip_drift"], false);
     assert!(report.get("notices").is_none());
@@ -628,21 +628,21 @@ fn worktree_apply_reports_no_drift_when_the_revision_still_resolves_to_the_pin()
 }
 
 #[test]
-fn worktree_apply_notices_a_revision_that_no_longer_resolves() {
+fn add_apply_notices_a_revision_that_no_longer_resolves() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("gone workspace");
+    let target = root.with_file_name("gone worktree");
     let base_text = fx.repo().head_id().unwrap().to_string();
     git(root, &["branch", "short-lived"]);
     let report = run(
         root,
-        &["worktree-plan", "short-lived", target.to_str().unwrap()],
+        &["add-plan", "short-lived", target.to_str().unwrap()],
         0,
     );
     git(root, &["branch", "-D", "short-lived"]);
     let plan_path = root.with_file_name("gone-plan.json");
     fs::write(&plan_path, serde_json::to_vec(&report["plan"]).unwrap()).unwrap();
-    let report = run(root, &["worktree-apply", plan_path.to_str().unwrap()], 0);
+    let report = run(root, &["add-apply", plan_path.to_str().unwrap()], 0);
     assert_eq!(report["created"], true);
     assert_eq!(report["tip_drift"], true);
     assert_eq!(report["revision"], "short-lived");
@@ -657,15 +657,15 @@ fn worktree_apply_notices_a_revision_that_no_longer_resolves() {
 }
 
 #[test]
-fn worktree_apply_text_output_names_both_tips_and_the_options() {
+fn add_apply_text_output_names_both_tips_and_the_options() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("text workspace");
+    let target = root.with_file_name("text worktree");
     let base = fx.repo().head_id().unwrap().detach();
     git(root, &["branch", "texty"]);
     let report = run(
         root,
-        &["worktree-plan", "texty", target.to_str().unwrap()],
+        &["add-plan", "texty", target.to_str().unwrap()],
         0,
     );
     let later = fx.commit(Some(base), &[("mixed", Some("ahead\n"))], "ahead");
@@ -675,7 +675,7 @@ fn worktree_apply_text_output_names_both_tips_and_the_options() {
     let result = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(root)
         .stdin(Stdio::null())
-        .args(["workspace", "worktree-apply", plan_path.to_str().unwrap()])
+        .args(["worktree", "add-apply", plan_path.to_str().unwrap()])
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(0), "{result:?}");
@@ -686,45 +686,45 @@ fn worktree_apply_text_output_names_both_tips_and_the_options() {
         .unwrap_or_else(|| panic!("{text}"));
     assert!(notice.contains(&later.to_string()) && notice.contains(&base.to_string()));
     assert!(
-        text.contains("worktree-plan texty") && text.contains("continue at the pinned base"),
+        text.contains("add-plan texty") && text.contains("continue at the pinned base"),
         "{text}"
     );
 }
 
 #[test]
-fn worktree_apply_accepts_legacy_plans_without_revision() {
+fn add_apply_accepts_legacy_plans_without_revision() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("legacy workspace");
+    let target = root.with_file_name("legacy worktree");
     let report = run(
         root,
-        &["worktree-plan", "HEAD", target.to_str().unwrap()],
+        &["add-plan", "HEAD", target.to_str().unwrap()],
         0,
     );
     let mut plan = report["plan"].clone();
     plan.as_object_mut().unwrap().remove("revision");
     let plan_path = root.with_file_name("legacy-plan.json");
     fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
-    let report = run(root, &["worktree-apply", plan_path.to_str().unwrap()], 0);
+    let report = run(root, &["add-apply", plan_path.to_str().unwrap()], 0);
     assert_eq!(report["created"], true);
     assert!(report.get("tip_drift").is_none());
     assert!(report.get("notices").is_none());
 }
 
 #[test]
-fn worktree_apply_refuses_invalid_plans_and_occupied_destinations() {
+fn add_apply_refuses_invalid_plans_and_occupied_destinations() {
     let fx = fixture();
     let root = &fx.path;
-    let target = root.with_file_name("new workspace");
+    let target = root.with_file_name("new worktree");
     let report = run(
         root,
-        &["worktree-plan", "HEAD", target.to_str().unwrap()],
+        &["add-plan", "HEAD", target.to_str().unwrap()],
         0,
     );
     let plan_path = root.with_file_name("plan.json");
     let apply = |plan: &Value, exit: i32| {
         fs::write(&plan_path, serde_json::to_vec(plan).unwrap()).unwrap();
-        run(root, &["worktree-apply", plan_path.to_str().unwrap()], exit)
+        run(root, &["add-apply", plan_path.to_str().unwrap()], exit)
     };
     let plan = report["plan"].clone();
     let before = git(root, &["worktree", "list", "--porcelain"]);
@@ -745,7 +745,7 @@ fn worktree_apply_refuses_invalid_plans_and_occupied_destinations() {
         ),
         (
             "destination",
-            format!("{}/../new workspace", root.display()),
+            format!("{}/../new worktree", root.display()),
             2,
             "not canonical",
         ),

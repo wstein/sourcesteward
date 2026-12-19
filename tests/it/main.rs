@@ -109,6 +109,5 @@ mod watch_command;
 mod watch_core;
 mod watch_reader;
 mod watch_scenarios;
+mod worktree;
 mod worktrees;
-
-mod workspace;

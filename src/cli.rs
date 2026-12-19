@@ -98,9 +98,9 @@ enum Command {
     /// Claim a local branch or Change, or check who holds its claim
     Claim(crate::change::ClaimArgs),
     /// Save and resume a local task checkpoint
-    Workspace {
+    Worktree {
         #[command(subcommand)]
-        command: crate::workspace::WorkspaceCommand,
+        command: crate::worktree::WorktreeCommand,
     },
     /// Inspect published PR changes or compare local revisions without checking them out
     Inspect {
@@ -2359,7 +2359,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Status(a) if a.fetch => "status --fetch",
         Command::Status(_) => "status",
         Command::Add(_) => "add",
-        Command::Workspace { .. } => "workspace",
+        Command::Worktree { .. } => "worktree",
         Command::Change(_) => "change",
         Command::Claim(_) => "claim",
         Command::Sync(SyncArgs {
@@ -2487,7 +2487,7 @@ fn run(command: Command) -> Result<u8> {
             Ok(exit::OK)
         }
         Command::Add(a) => run_add(a),
-        Command::Workspace { command } => crate::workspace::run(command),
+        Command::Worktree { command } => crate::worktree::run(command),
         Command::Undo(args) => Ok(crate::undo::run(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),

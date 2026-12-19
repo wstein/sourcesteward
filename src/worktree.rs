@@ -13,11 +13,11 @@ use crate::git_runner::{self, Hex40, Op, WorktreeOp as Git};
 
 const FORMAT: &str = "stw-workspace-v1";
 const PLAN_FORMAT: &str = "stw-workspace-plan-v1";
-const WORKTREE_PLAN_FORMAT: &str = "stw-worktree-plan-v1";
+const ADD_PLAN_FORMAT: &str = "stw-worktree-plan-v1";
 const TASK_REFS: &str = "refs/stw/tasks/";
 
 #[derive(Subcommand)]
-pub(crate) enum WorkspaceCommand {
+pub(crate) enum WorktreeCommand {
     /// Save the index and working tree under a local task ref
     Checkpoint(CheckpointArgs),
     /// Show the published checkpoint of a task
@@ -25,9 +25,9 @@ pub(crate) enum WorkspaceCommand {
     /// Preview whether a checkpoint covers the worktree before retirement
     RetirementPlan(TaskArgs),
     /// Plan a detached linked worktree at a local revision
-    WorktreePlan(WorktreePlanArgs),
+    AddPlan(AddPlanArgs),
     /// Create a detached linked worktree from a saved plan
-    WorktreeApply(WorktreeApplyArgs),
+    AddApply(AddApplyArgs),
     /// Preview a commit made from selected index or worktree content
     CommitPlan(CommitPlanArgs),
     /// Apply a saved selective commit plan after revalidating its inputs
@@ -65,7 +65,7 @@ pub(crate) struct TaskArgs {
 }
 
 #[derive(Args)]
-pub(crate) struct WorktreePlanArgs {
+pub(crate) struct AddPlanArgs {
     /// Local revision to resolve to a commit
     revision: String,
     /// Path of the new linked worktree
@@ -75,7 +75,7 @@ pub(crate) struct WorktreePlanArgs {
 }
 
 #[derive(Args)]
-pub(crate) struct WorktreeApplyArgs {
+pub(crate) struct AddApplyArgs {
     /// File containing the JSON plan object
     plan: PathBuf,
     #[command(flatten)]
@@ -153,7 +153,7 @@ struct CheckpointPlan {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct WorktreePlan {
+struct AddPlan {
     format: String,
     /// Pinned commit OID. Apply checks out this SHA, never a live tip.
     base: String,
@@ -173,19 +173,19 @@ struct Record {
     omitted: BTreeSet<String>,
 }
 
-pub(crate) fn run(command: WorkspaceCommand) -> Result<u8> {
+pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
     let (name, opts) = match &command {
-        WorkspaceCommand::Checkpoint(a) => ("checkpoint", &a.output),
-        WorkspaceCommand::Inspect(a) => ("inspect", &a.output),
-        WorkspaceCommand::RetirementPlan(a) => ("retirement-plan", &a.output),
-        WorkspaceCommand::WorktreePlan(a) => ("worktree-plan", &a.output),
-        WorkspaceCommand::WorktreeApply(a) => ("worktree-apply", &a.output),
-        WorkspaceCommand::Resume(a) => ("resume", &a.output),
-        WorkspaceCommand::CommitPlan(a) => ("commit-plan", &a.output),
-        WorkspaceCommand::CommitApply(a) => ("commit-apply", &a.output),
+        WorktreeCommand::Checkpoint(a) => ("checkpoint", &a.output),
+        WorktreeCommand::Inspect(a) => ("inspect", &a.output),
+        WorktreeCommand::RetirementPlan(a) => ("retirement-plan", &a.output),
+        WorktreeCommand::AddPlan(a) => ("add-plan", &a.output),
+        WorktreeCommand::AddApply(a) => ("add-apply", &a.output),
+        WorktreeCommand::Resume(a) => ("resume", &a.output),
+        WorktreeCommand::CommitPlan(a) => ("commit-plan", &a.output),
+        WorktreeCommand::CommitApply(a) => ("commit-apply", &a.output),
     };
     let mut report =
-        json!({"schema_version": 1, "command": format!("workspace {name}"), "via": "git"});
+        json!({"schema_version": 2, "command": format!("worktree {name}"), "via": "git"});
     let mut printed = None;
     let result = (|| {
         let cwd = opts.repo.clone().unwrap_or(std::env::current_dir()?);
@@ -196,13 +196,13 @@ pub(crate) fn run(command: WorkspaceCommand) -> Result<u8> {
             .ok_or_else(|| Error::usage("a worktree is required"))?
             .canonicalize()?;
         match &command {
-            WorkspaceCommand::Checkpoint(a) => checkpoint(&repo, &root, a, &mut report),
-            WorkspaceCommand::Inspect(a) => inspect(&repo, &root, a, &mut report),
-            WorkspaceCommand::RetirementPlan(a) => retirement_plan(&repo, &root, a, &mut report),
-            WorkspaceCommand::WorktreePlan(a) => worktree_plan(&repo, &root, a, &mut report),
-            WorkspaceCommand::WorktreeApply(a) => worktree_apply(&repo, &root, a, &mut report),
-            WorkspaceCommand::Resume(a) => resume(&repo, &root, a, &mut report),
-            WorkspaceCommand::CommitPlan(a) => {
+            WorktreeCommand::Checkpoint(a) => checkpoint(&repo, &root, a, &mut report),
+            WorktreeCommand::Inspect(a) => inspect(&repo, &root, a, &mut report),
+            WorktreeCommand::RetirementPlan(a) => retirement_plan(&repo, &root, a, &mut report),
+            WorktreeCommand::AddPlan(a) => add_plan(&repo, &root, a, &mut report),
+            WorktreeCommand::AddApply(a) => add_apply(&repo, &root, a, &mut report),
+            WorktreeCommand::Resume(a) => resume(&repo, &root, a, &mut report),
+            WorktreeCommand::CommitPlan(a) => {
                 if a.list_hunks || !a.hunk.is_empty() {
                     printed = Some(hunk_commit_plan(&root, a));
                     return Ok(());
@@ -221,7 +221,7 @@ pub(crate) fn run(command: WorkspaceCommand) -> Result<u8> {
                     serde_json::to_value(selective_commit::plan(&root, source, &a.paths)?)?;
                 Ok(())
             }
-            WorkspaceCommand::CommitApply(a) => {
+            WorktreeCommand::CommitApply(a) => {
                 let bytes = fs::read(&a.plan)?;
                 let doc: Value = serde_json::from_slice(&bytes)?;
                 if crate::hunk_select::is_hunk_plan(&doc) {
@@ -261,17 +261,17 @@ pub(crate) fn run(command: WorkspaceCommand) -> Result<u8> {
         println!("{report}");
     } else if code != exit::OK {
         eprintln!(
-            "stw workspace {name}: {}",
+            "stw worktree {name}: {}",
             report["blocker"].as_str().unwrap_or_default()
         );
     } else {
-        println!("workspace {name}: {report}");
+        println!("worktree {name}: {report}");
         print_tip_drift(&report);
     }
     Ok(code)
 }
 
-/// Text mode of `worktree-apply`: the notice and the two ways to go on.
+/// Text mode of `add-apply`: the notice and the two ways to go on.
 fn print_tip_drift(report: &Value) {
     if report["tip_drift"] != true {
         return;
@@ -282,7 +282,7 @@ fn print_tip_drift(report: &Value) {
     let revision = report["revision"].as_str().unwrap_or_default();
     let destination = report["destination"].as_str().unwrap_or_default();
     println!(
-        "to use the current commit of the revision: run `stw workspace worktree-plan {revision} <destination>` again; \
+        "to use the current commit of the revision: run `stw worktree add-plan {revision} <destination>` again; \
          to continue at the pinned base: work in {destination}"
     );
 }
@@ -299,7 +299,7 @@ fn hunk_commit_plan(root: &Path, args: &CommitPlanArgs) -> u8 {
             "outcome": "refused",
         });
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
-        eprintln!("stw workspace commit-plan: hunk-and-paths: --hunk and PATHS cannot be combined");
+        eprintln!("stw worktree commit-plan: hunk-and-paths: --hunk and PATHS cannot be combined");
         return crate::error::exit::FAILED;
     }
     if matches!(args.source, Some(CommitSource::Index)) {
@@ -316,7 +316,7 @@ fn hunk_commit_plan(root: &Path, args: &CommitPlanArgs) -> u8 {
         });
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
         eprintln!(
-            "stw workspace commit-plan: source-worktree: hunk selection requires --source worktree"
+            "stw worktree commit-plan: source-worktree: hunk selection requires --source worktree"
         );
         return crate::error::exit::USAGE;
     }
@@ -375,30 +375,30 @@ fn git_paths(root: &Path, op: Git) -> Result<BTreeSet<String>> {
         .collect()
 }
 
-fn workspace_config(repo: &gix::Repository) -> Result<()> {
+fn worktree_config(repo: &gix::Repository) -> Result<()> {
     if repo.state().is_some() {
         return Err(Error::repository("a Git operation is in progress"));
     }
-    full_workspace_config(repo)
+    full_worktree_config(repo)
 }
 
-fn full_workspace_config(repo: &gix::Repository) -> Result<()> {
+fn full_worktree_config(repo: &gix::Repository) -> Result<()> {
     let config = repo.config_snapshot();
     if config.boolean("core.sparseCheckout").unwrap_or(false) {
         return Err(Error::repository(
-            "sparse checkout is outside workspace checkpoint support",
+            "sparse checkout is outside worktree checkpoint support",
         ));
     }
     if config.boolean("core.splitIndex").unwrap_or(false) {
         return Err(Error::repository(
-            "split indexes are outside workspace checkpoint support",
+            "split indexes are outside worktree checkpoint support",
         ));
     }
     for dir in [repo.common_dir(), repo.git_dir()] {
         match fs::read(dir.join("info/attributes")) {
             Ok(bytes) if !bytes.is_empty() => {
                 return Err(Error::repository(
-                    "info/attributes is outside workspace checkpoint support",
+                    "info/attributes is outside worktree checkpoint support",
                 ))
             }
             Ok(_) => (),
@@ -418,7 +418,7 @@ fn check_index_flags(repo: &gix::Repository) -> Result<()> {
             .intersects(Flags::INTENT_TO_ADD | Flags::ASSUME_VALID | Flags::SKIP_WORKTREE)
     }) {
         return Err(Error::repository(
-            "intent-to-add and hidden index entries are outside workspace checkpoint support",
+            "intent-to-add and hidden index entries are outside worktree checkpoint support",
         ));
     }
 
@@ -434,7 +434,7 @@ fn check_entries(root: &Path, entries: &[u8], index: bool) -> Result<()> {
         let (meta, name) = (&entry[..tab], &entry[tab + 1..]);
         if meta.starts_with(b"160000 ") {
             return Err(Error::repository(
-                "submodules are outside workspace checkpoint support",
+                "submodules are outside worktree checkpoint support",
             ));
         }
         if index && !meta.ends_with(b" 0") {
@@ -456,7 +456,7 @@ fn check_path(root: &Path, name: &str) -> Result<()> {
             .any(|dir| root.join(dir).join(".gitattributes").exists())
     {
         return Err(Error::repository(
-            "worktree attributes are outside workspace checkpoint support",
+            "worktree attributes are outside worktree checkpoint support",
         ));
     }
     Ok(())
@@ -483,7 +483,7 @@ fn checkpoint(
     report["base"] = json!(base.as_str());
     report["checkpoint"] = json!(previous.as_ref().map(Hex40::as_str));
     report["published"] = json!(false);
-    workspace_config(repo)?;
+    worktree_config(repo)?;
 
     check_index_flags(repo)?;
 
@@ -575,7 +575,7 @@ fn checkpoint(
         )?;
     }
     let worktree_tree = output_id(git(root, Git::WriteTree(index))?)?;
-    let saved_index = commit_tree(root, index_tree, vec![base], b"STW workspace index\n")?;
+    let saved_index = commit_tree(root, index_tree, vec![base], b"STW worktree index\n")?;
     record.index = saved_index.as_str().into();
     let parents = std::iter::once(saved_index).chain(previous).collect();
     let candidate = commit_tree(root, worktree_tree, parents, &serde_json::to_vec(&record)?)?;
@@ -616,7 +616,7 @@ fn record(root: &Path, checkpoint: Hex40) -> Result<Record> {
             .find_map(|line| line.strip_prefix("parent "))
             != Some(&record.index)
     {
-        return Err(Error::repository("invalid workspace checkpoint metadata"));
+        return Err(Error::repository("invalid worktree checkpoint metadata"));
     }
     let index = parse_id(&record.index)?;
     let index_raw = git(root, Git::ReadCommit(index))?;
@@ -662,7 +662,7 @@ fn retirement_plan(
     let record = record(root, checkpoint)?;
     describe(checkpoint, &record, report);
     // Unlike capture, preview must observe active operations and unmerged entries.
-    full_workspace_config(repo)?;
+    full_worktree_config(repo)?;
     check_index_flags(repo)?;
     let head = parse_id(&repo.head_id()?.detach().to_string())?;
     let index_commit = parse_id(&record.index)?;
@@ -757,20 +757,20 @@ fn require_vacant(destination: &Path) -> Result<()> {
     }
 }
 
-fn worktree_plan(
+fn add_plan(
     repo: &gix::Repository,
     root: &Path,
-    args: &WorktreePlanArgs,
+    args: &AddPlanArgs,
     report: &mut Value,
 ) -> Result<()> {
     let base = output_id(git(root, Git::ResolveCommit(args.revision.clone()))?)?;
-    full_workspace_config(repo)?;
+    full_worktree_config(repo)?;
     check_entries(root, &git(root, Git::TreeEntries(base))?, false)?;
     let destination = canonical_destination(repo, &args.destination)?;
     require_vacant(&destination)?;
     let common_dir = repo.common_dir().canonicalize()?;
-    let plan = WorktreePlan {
-        format: WORKTREE_PLAN_FORMAT.into(),
+    let plan = AddPlan {
+        format: ADD_PLAN_FORMAT.into(),
         base: base.as_str().into(),
         destination: destination
             .to_str()
@@ -783,20 +783,20 @@ fn worktree_plan(
         revision: Some(args.revision.clone()),
     };
     report["plan"] = json!(plan);
-    report["next"] = json!("worktree-apply");
+    report["next"] = json!("add-apply");
     Ok(())
 }
 
-fn worktree_apply(
+fn add_apply(
     repo: &gix::Repository,
     root: &Path,
-    args: &WorktreeApplyArgs,
+    args: &AddApplyArgs,
     report: &mut Value,
 ) -> Result<()> {
     report["created"] = json!(false);
-    let plan: WorktreePlan = serde_json::from_slice(&fs::read(&args.plan)?)
+    let plan: AddPlan = serde_json::from_slice(&fs::read(&args.plan)?)
         .map_err(|error| Error::usage(format!("invalid saved worktree plan: {error}")))?;
-    if plan.format != WORKTREE_PLAN_FORMAT {
+    if plan.format != ADD_PLAN_FORMAT {
         return Err(Error::usage("invalid saved worktree plan format"));
     }
     if repo.common_dir().canonicalize()?.to_str() != Some(plan.common_dir.as_str()) {
@@ -851,7 +851,7 @@ fn worktree_apply(
             report["notices"] = json!([notice]);
         }
     }
-    full_workspace_config(repo)?;
+    full_worktree_config(repo)?;
     check_entries(root, &git(root, Git::TreeEntries(base))?, false)?;
     let destination = canonical_destination(repo, Path::new(&plan.destination))?;
     if destination.to_str() != Some(plan.destination.as_str()) {
@@ -891,7 +891,7 @@ fn resume(
     let record = record(root, id)?;
     describe(id, &record, report);
     report["restored"] = json!(false);
-    workspace_config(repo)?;
+    worktree_config(repo)?;
     let base = parse_id(&record.base)?;
     let index = parse_id(&record.index)?;
     for tree in [base, index, id] {

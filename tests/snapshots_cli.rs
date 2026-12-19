@@ -11,7 +11,7 @@ fn agent_hint_appears_once_at_the_end_of_short_long_and_nested_help() {
         &["watch", "-h"][..],
         &["watch", "--help"][..],
         &["help", "watch"][..],
-        &["workspace", "checkpoint", "-h"][..],
+        &["worktree", "checkpoint", "-h"][..],
     ] {
         let help = stw_stdout(args);
         assert_eq!(help.matches(hint).count(), 1, "{args:?}: {help}");

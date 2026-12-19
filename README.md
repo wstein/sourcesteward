@@ -83,12 +83,12 @@ checks the branch's expected current SHA and saves a backup ref.
 ### Save a handoff or review only the selected changes
 
 ```sh
-stw workspace checkpoint --task renderer-fix --plan --json
-stw workspace commit-plan --source index src/lib.rs --json
+stw worktree checkpoint --task renderer-fix --plan --json
+stw worktree commit-plan --source index src/lib.rs --json
 ```
 
 A checkpoint preserves the staged index and working-tree contents separately.
-`stw workspace resume` restores them into a fresh linked worktree.
+`stw worktree resume` restores them into a fresh linked worktree.
 `commit-plan` previews a commit limited to the selected paths. For a published
 pull request, `stw inspect github OWNER/REPO PR` reads the changed paths and
 comparison context without checking out the branch.

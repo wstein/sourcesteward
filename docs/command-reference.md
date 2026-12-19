@@ -24,7 +24,7 @@ Commands:
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
   claim        Claim a local branch or Change, or check who holds its claim
-  workspace    Save and resume a local task checkpoint
+  worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
   lint         Check work products against the working rules (read-only)
@@ -2708,19 +2708,19 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace`
+## `stw worktree`
 
 ```text
 Save and resume a local task checkpoint
 
-Usage: stw workspace <COMMAND>
+Usage: stw worktree <COMMAND>
 
 Commands:
   checkpoint       Save the index and working tree under a local task ref
   inspect          Show the published checkpoint of a task
   retirement-plan  Preview whether a checkpoint covers the worktree before retirement
-  worktree-plan    Plan a detached linked worktree at a local revision
-  worktree-apply   Create a detached linked worktree from a saved plan
+  add-plan         Plan a detached linked worktree at a local revision
+  add-apply        Create a detached linked worktree from a saved plan
   commit-plan      Preview a commit made from selected index or worktree content
   commit-apply     Apply a saved selective commit plan after revalidating its inputs
   resume           Restore a checkpoint into a new linked worktree
@@ -2733,12 +2733,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace checkpoint`
+## `stw worktree checkpoint`
 
 ```text
 Save the index and working tree under a local task ref
 
-Usage: stw workspace checkpoint [OPTIONS] --task <TASK>
+Usage: stw worktree checkpoint [OPTIONS] --task <TASK>
 
 Options:
       --task <TASK>
@@ -2767,12 +2767,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace inspect`
+## `stw worktree inspect`
 
 ```text
 Show the published checkpoint of a task
 
-Usage: stw workspace inspect [OPTIONS] --task <TASK>
+Usage: stw worktree inspect [OPTIONS] --task <TASK>
 
 Options:
       --task <TASK>
@@ -2790,12 +2790,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace retirement-plan`
+## `stw worktree retirement-plan`
 
 ```text
 Preview whether a checkpoint covers the worktree before retirement
 
-Usage: stw workspace retirement-plan [OPTIONS] --task <TASK>
+Usage: stw worktree retirement-plan [OPTIONS] --task <TASK>
 
 Options:
       --task <TASK>
@@ -2813,12 +2813,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace worktree-plan`
+## `stw worktree add-plan`
 
 ```text
 Plan a detached linked worktree at a local revision
 
-Usage: stw workspace worktree-plan [OPTIONS] <REVISION> <DESTINATION>
+Usage: stw worktree add-plan [OPTIONS] <REVISION> <DESTINATION>
 
 Arguments:
   <REVISION>
@@ -2840,12 +2840,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace worktree-apply`
+## `stw worktree add-apply`
 
 ```text
 Create a detached linked worktree from a saved plan
 
-Usage: stw workspace worktree-apply [OPTIONS] <PLAN>
+Usage: stw worktree add-apply [OPTIONS] <PLAN>
 
 Arguments:
   <PLAN>
@@ -2864,12 +2864,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace commit-plan`
+## `stw worktree commit-plan`
 
 ```text
 Preview a commit made from selected index or worktree content
 
-Usage: stw workspace commit-plan [OPTIONS] [PATHS]...
+Usage: stw worktree commit-plan [OPTIONS] [PATHS]...
 
 Arguments:
   [PATHS]...
@@ -2899,12 +2899,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace commit-apply`
+## `stw worktree commit-apply`
 
 ```text
 Apply a saved selective commit plan after revalidating its inputs
 
-Usage: stw workspace commit-apply [OPTIONS] --message <MESSAGE> <PLAN>
+Usage: stw worktree commit-apply [OPTIONS] --message <MESSAGE> <PLAN>
 
 Arguments:
   <PLAN>
@@ -2929,12 +2929,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw workspace resume`
+## `stw worktree resume`
 
 ```text
 Restore a checkpoint into a new linked worktree
 
-Usage: stw workspace resume [OPTIONS] <CHECKPOINT> <DESTINATION>
+Usage: stw worktree resume [OPTIONS] <CHECKPOINT> <DESTINATION>
 
 Arguments:
   <CHECKPOINT>

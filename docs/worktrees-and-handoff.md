@@ -2,12 +2,12 @@
 
 [SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [Carry-over check](review-and-watch.md#carry-over-check-stw-review-carry-over-m4)
 
-## Workspace checkpoints
+## Worktree checkpoints
 
-Use `stw workspace worktree-plan REV DESTINATION --json` to resolve a local
+Use `stw worktree add-plan REV DESTINATION --json` to resolve a local
 revision to a commit, without creating a worktree. Save the result's `plan`
 object outside the source worktree, then run
-`stw workspace worktree-apply PLAN --json` in the same repository. Apply checks
+`stw worktree add-apply PLAN --json` in the same repository. Apply checks
 that the plan identifies the Git common directory, that the pinned SHA-1
 commit is available locally, and that the canonical destination is still
 vacant. The destination's parent must already exist.
@@ -31,24 +31,24 @@ again and compares it with the pin:
   `"tip_drift": true`, `revision`, `pinned_base` and, when the revision still
   resolves, `revision_tip`, plus a `notices` array with one sentence naming
   both commits. Text output prints the same notice and two ways to go on:
-  run `worktree-plan` for the revision again to get a plan for its current
+  run `add-plan` for the revision again to get a plan for its current
   commit, or continue at the pinned commit.
 - Plan without `revision`: no check; `tip_drift` and `notices` are absent.
 
 All of these fields are additive; `base`, `destination` and `created` keep
 their meaning.
 
-Use `stw workspace checkpoint --task NAME --plan --json` to inspect the selection,
+Use `stw worktree checkpoint --task NAME --plan --json` to inspect the selection,
 then omit `--plan` to save it. Use `--include PATH` for each explicitly selected
 non-ignored untracked file. Paths are relative to the worktree root. The
 checkpoint records the source base, staged index contents, and working-tree
 contents separately. Git publishes it under `refs/stw/tasks/NAME` only if the
 ref still matches the value observed at the start. Earlier checkpoints remain
 reachable through the task history. Source branch, index, and files are left as
-they were. If the command stops around publication, `workspace inspect` reports
+they were. If the command stops around publication, `worktree inspect` reports
 the checkpoint currently selected by the task ref.
 
-`workspace retirement-plan --task NAME --json` compares the current HEAD,
+`worktree retirement-plan --task NAME --json` compares the current HEAD,
 index, and worktree with the task's published checkpoint. It reports staged
 differences, worktree differences (including uncaptured untracked files), ignored
 files, local-only commits, and active Git operations. On Unix it also reports
@@ -60,7 +60,7 @@ a blocker or if HEAD moved from the checkpoint base. It writes only a temporary
 index. Keep the worktree idle during inspection and rerun the preview if its
 state changes.
 
-`workspace resume CHECKPOINT DESTINATION` creates a fresh detached linked worktree
+`worktree resume CHECKPOINT DESTINATION` creates a fresh detached linked worktree
 at the recorded base. It restores the index and worktree separately, so selected
 untracked files remain untracked. Choose a fresh destination with an existing
 parent. A failed or interrupted restore leaves a sibling
@@ -434,10 +434,10 @@ gix engine, not `git merge-tree`: the kinds agree with git, the paths of `rename
 
 ## Prepare a review handoff
 
-Use `stw workspace commit-plan --source index|worktree PATH... --json`
+Use `stw worktree commit-plan --source index|worktree PATH... --json`
 to preview which version of each selected file enters the commit. Save the
 JSON outside the worktree and apply it with
-`stw workspace commit-apply PLAN --message MESSAGE --json`. Use
+`stw worktree commit-apply PLAN --message MESSAGE --json`. Use
 `--repo PATH` when running outside the worktree. Apply rechecks the branch,
 index, and selected contents, keeps unrelated staged changes, and leaves
 worktree bytes alone. It handles existing regular files. The worktree source
@@ -449,13 +449,13 @@ index. Inspect the branch and index before retrying after such an interruption.
 
 ### Hunks from the work tree
 
-`stw workspace commit-plan --list-hunks --source worktree` lists the work tree
+`stw worktree commit-plan --list-hunks --source worktree` lists the work tree
 against HEAD as one JSON document (`command` is `hunk-select list`). Optional
 paths limit that list. `--source index` is refused: hunk selection reads the
 work tree. Repeat `--hunk ID` to bind a plan to the branch tip, the work-tree
 blob, the index entry and the HEAD blob. `--hunk` together with paths is
 refused (`hunk-and-paths`). Apply that plan with the existing
-`stw workspace commit-apply PLAN --message MESSAGE`. The apply builds the
+`stw worktree commit-apply PLAN --message MESSAGE`. The apply builds the
 commit in a temporary index, moves the branch by compare-and-swap, and updates
 the real index only for the selected paths. The plan's `plan_sum` is required
 (`plan-sum-required`). A hunk whose text does not match the 8 hex digits in its
@@ -472,7 +472,7 @@ untracked file is committed with no hunk body. A file that ends in a lone CR
 keeps that byte. An untracked executable is committed as mode 100755. A path
 recorded with `git add -N` is refused (`intent-to-add`). Apply runs no hooks
 and writes no backup ref and no oplog entry. The branch reflog line is
-`stw: workspace commit-apply`. A missing `plan_sum`, or one that is not a
+`stw: worktree commit-apply`. A missing `plan_sum`, or one that is not a
 string, is refused with `plan_sum is missing or not a string`.
 
 Worked example, in a disposable repository. `ID1` and `ID2` are the first and
@@ -489,10 +489,10 @@ git add staged.txt
 printf 'keep\n' > keep.txt
 git add keep.txt && git commit -m keep -- keep.txt
 printf 'keep\nedited\n' > keep.txt
-stw workspace commit-plan --list-hunks --source worktree --json
-stw workspace commit-plan --source worktree --hunk ID1 --hunk ID2 --json > /tmp/hs-plan.json
+stw worktree commit-plan --list-hunks --source worktree --json
+stw worktree commit-plan --source worktree --hunk ID1 --hunk ID2 --json > /tmp/hs-plan.json
 printf 'p\n' > parallel.txt && git add parallel.txt
-stw workspace commit-apply /tmp/hs-plan.json --message 'two hunks' --json
+stw worktree commit-apply /tmp/hs-plan.json --message 'two hunks' --json
 ```
 
 `git commit -m keep -- keep.txt` commits only `keep.txt`. Without the path,

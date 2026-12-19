@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Breaking: "workspace" names the workspace repository only.** The checkout of a Change is a worktree, and the
+  command group `stw workspace` is `stw worktree`, with no alias for the old name. `worktree-plan` and
+  `worktree-apply` are `add-plan` and `add-apply`; the other subcommands keep their names. JSON of `stw change`
+  (`schema_version` 3): `workspace` is `worktree`, `workspace_state` is `worktree_state`, `workspaces` is `worktrees`,
+  `workspace_removed` is `worktree_removed`. JSON of `stw worktree` (`schema_version` 2): `command` reads
+  `worktree <subcommand>`. Error codes `workspace-*` are `worktree-*`, `no-workspace` is `no-worktree`,
+  `caller-in-workspace` is `caller-in-worktree`, `change-workspace-required` is `change-worktree-required`. The
+  local record of a Change (`<common>/stw/changes/<id>.json`) names its checkout `worktree`; a record without the
+  key uses `.worktrees/<id>`. The stored checkpoint format `stw-workspace-v1` is unchanged.
 - **`stw undo`.** Takes back the newest operation of the current worktree, or the operation named by its id:
   `sync`, `tidy`, `absorb` and `restack` write each ref change into a journal (`<git dir>/stw/journal`, 30 days,
   at least 50 operations; `stw oplog operations` lists it). A ref that moved since is refused; an operation of

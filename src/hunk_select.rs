@@ -1,4 +1,4 @@
-//! Selected work-tree hunks for `stw workspace commit-plan`.
+//! Selected work-tree hunks for `stw worktree commit-plan`.
 //!
 //! The list, plan and apply documents follow the spike `spikes/stw/hunk-select/`
 //! (sourcesteward#39). Git runs only through `git_runner`.
@@ -1831,7 +1831,7 @@ pub fn print_list(root: &Path, paths: &[String]) -> u8 {
         }
         Err(fail) => {
             emit(&refused("list", &fail));
-            eprintln!("stw workspace commit-plan: {}: {}", fail.code, fail.message);
+            eprintln!("stw worktree commit-plan: {}: {}", fail.code, fail.message);
             fail.status
         }
     }
@@ -1845,7 +1845,7 @@ pub fn print_plan(root: &Path, ids: &[String]) -> u8 {
         }
         Err(fail) => {
             emit(&refused("plan", &fail));
-            eprintln!("stw workspace commit-plan: {}: {}", fail.code, fail.message);
+            eprintln!("stw worktree commit-plan: {}: {}", fail.code, fail.message);
             fail.status
         }
     }
@@ -1860,7 +1860,7 @@ pub fn print_apply(root: &Path, plan: &Value, message: &str, expected: Option<&s
         Err(fail) => {
             emit(&refused("apply", &fail));
             eprintln!(
-                "stw workspace commit-apply: {}: {}",
+                "stw worktree commit-apply: {}: {}",
                 fail.code, fail.message
             );
             fail.status

@@ -53,4 +53,4 @@ pub mod undo;
 pub mod watch;
 pub mod watch_reader;
 
-pub(crate) mod workspace;
+pub(crate) mod worktree;

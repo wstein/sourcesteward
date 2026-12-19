@@ -22,7 +22,7 @@ Commands:
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
   claim        Claim a local branch or Change, or check who holds its claim
-  workspace    Save and resume a local task checkpoint
+  worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
   lint         Check work products against the working rules (read-only)

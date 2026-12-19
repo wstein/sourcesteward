@@ -124,7 +124,7 @@ fn list_modified_hunks() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -151,7 +151,7 @@ fn list_untracked_deleted_binary_and_newline() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -176,7 +176,7 @@ fn list_untracked_deleted_binary_and_newline() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -197,7 +197,7 @@ fn list_untracked_deleted_binary_and_newline() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -225,7 +225,7 @@ fn list_binary_refused_and_mode_and_rename() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -243,7 +243,7 @@ fn list_binary_refused_and_mode_and_rename() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -262,7 +262,7 @@ fn list_binary_refused_and_mode_and_rename() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -284,7 +284,7 @@ fn list_binary_refused_and_mode_and_rename() {
         let (code, doc, raw) = stw(
             repo.path(),
             &[
-                "workspace",
+                "worktree",
                 "commit-plan",
                 "--list-hunks",
                 "--source",
@@ -316,7 +316,7 @@ fn commit_two_of_three_and_skip_middle() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -337,7 +337,7 @@ fn commit_two_of_three_and_skip_middle() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -352,7 +352,7 @@ fn commit_two_of_three_and_skip_middle() {
     let (code, applied, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -416,7 +416,7 @@ fn pure_insertions_skip_unselected() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -437,7 +437,7 @@ fn pure_insertions_skip_unselected() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -452,7 +452,7 @@ fn pure_insertions_skip_unselected() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -484,7 +484,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -503,7 +503,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -516,7 +516,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -544,7 +544,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -565,7 +565,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -580,7 +580,7 @@ fn staged_new_file_is_added_and_unrelated_stays() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -618,7 +618,7 @@ fn stale_and_unknown_and_usage() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -637,7 +637,7 @@ fn stale_and_unknown_and_usage() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -652,7 +652,7 @@ fn stale_and_unknown_and_usage() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -667,7 +667,7 @@ fn stale_and_unknown_and_usage() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -682,7 +682,7 @@ fn stale_and_unknown_and_usage() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -697,7 +697,7 @@ fn stale_and_unknown_and_usage() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -722,7 +722,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -739,7 +739,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (code, plan, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -761,7 +761,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -780,7 +780,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -797,7 +797,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (_, plan, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -813,7 +813,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -837,7 +837,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -855,7 +855,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -870,7 +870,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (_, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -886,7 +886,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -904,7 +904,7 @@ fn stale_worktree_and_index_and_unrelated_and_lock() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -943,7 +943,7 @@ fn an_unselected_same_size_edit_stays_visible() {
     let (_, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -962,7 +962,7 @@ fn an_unselected_same_size_edit_stays_visible() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -976,7 +976,7 @@ fn an_unselected_same_size_edit_stays_visible() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1027,7 +1027,7 @@ fn a_fully_staged_hunk_keeps_the_index_timestamp() {
     let (_, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1046,7 +1046,7 @@ fn a_fully_staged_hunk_keeps_the_index_timestamp() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1064,7 +1064,7 @@ fn a_fully_staged_hunk_keeps_the_index_timestamp() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1162,7 +1162,7 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1182,7 +1182,7 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1201,7 +1201,7 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
     let (_, plan, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1214,7 +1214,7 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1232,7 +1232,7 @@ fn crlf_and_untracked_apply_and_plan_sum_mismatch() {
     let (code, doc, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1266,7 +1266,7 @@ fn executable_mode_survives_the_index_update() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1283,7 +1283,7 @@ fn executable_mode_survives_the_index_update() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1297,7 +1297,7 @@ fn executable_mode_survives_the_index_update() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1361,7 +1361,7 @@ fn plan_sum_binds_head_and_hunk_body() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1373,7 +1373,7 @@ fn plan_sum_binds_head_and_hunk_body() {
     let (_, again, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1386,7 +1386,7 @@ fn plan_sum_binds_head_and_hunk_body() {
     let (_, plan, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1415,7 +1415,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
     let (_, listed, _) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1426,7 +1426,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
     let (_, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1443,7 +1443,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             missing_path.to_str().unwrap(),
             "--message",
@@ -1469,7 +1469,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             missing_path.to_str().unwrap(),
             "--message",
@@ -1489,7 +1489,7 @@ fn path_plan_still_rejects_a_missing_path_argument() {
     let repo = Repo::new();
     seed(&repo);
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .args(["workspace", "commit-plan", "--source", "worktree", "--repo"])
+        .args(["worktree", "commit-plan", "--source", "worktree", "--repo"])
         .arg(repo.path())
         .output()
         .unwrap();
@@ -1534,7 +1534,7 @@ fn a_non_ascii_path_is_not_committed_into_the_previous_file() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1557,7 +1557,7 @@ fn a_non_ascii_path_is_not_committed_into_the_previous_file() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1570,7 +1570,7 @@ fn a_non_ascii_path_is_not_committed_into_the_previous_file() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1607,7 +1607,7 @@ fn a_path_with_a_space_stays_that_file() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1648,7 +1648,7 @@ fn a_path_with_a_space_stays_that_file() {
         ids.push(hunk["id"].as_str().unwrap().to_string());
     }
     let mut plan_args = vec![
-        "workspace".to_string(),
+        "worktree".to_string(),
         "commit-plan".to_string(),
         "--source".to_string(),
         "worktree".to_string(),
@@ -1665,7 +1665,7 @@ fn a_path_with_a_space_stays_that_file() {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1698,7 +1698,7 @@ fn a_path_with_a_space_stays_that_file() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1730,7 +1730,7 @@ fn a_home_diff_config_does_not_merge_or_reprefix_hunks() {
     let (code, listed, raw) = stw_home(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1757,7 +1757,7 @@ fn a_home_diff_config_does_not_merge_or_reprefix_hunks() {
     let (code, plan, raw) = stw_home(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1771,7 +1771,7 @@ fn a_home_diff_config_does_not_merge_or_reprefix_hunks() {
     let (code, _, raw) = stw_home(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1799,7 +1799,7 @@ fn apply_whitespace_config_keeps_the_committed_bytes() {
         let (code, listed, raw) = stw(
             repo.path(),
             &[
-                "workspace",
+                "worktree",
                 "commit-plan",
                 "--list-hunks",
                 "--source",
@@ -1815,7 +1815,7 @@ fn apply_whitespace_config_keeps_the_committed_bytes() {
         let (code, plan, raw) = stw(
             repo.path(),
             &[
-                "workspace",
+                "worktree",
                 "commit-plan",
                 "--source",
                 "worktree",
@@ -1828,7 +1828,7 @@ fn apply_whitespace_config_keeps_the_committed_bytes() {
         let (code, _, raw) = stw(
             repo.path(),
             &[
-                "workspace",
+                "worktree",
                 "commit-apply",
                 plan_path.to_str().unwrap(),
                 "--message",
@@ -1860,7 +1860,7 @@ fn a_symlink_is_not_committed_as_the_target_file() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1890,7 +1890,7 @@ fn a_symlink_is_not_committed_as_the_target_file() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1910,7 +1910,7 @@ fn commit_one(repo: &Repo, path: &str, message: &str) -> String {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -1927,7 +1927,7 @@ fn commit_one(repo: &Repo, path: &str, message: &str) -> String {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -1941,7 +1941,7 @@ fn commit_one(repo: &Repo, path: &str, message: &str) -> String {
     let (code, _, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             plan_path.to_str().unwrap(),
             "--message",
@@ -1977,7 +1977,7 @@ fn intent_to_add_and_tracked_newline_changes_keep_the_worktree_bytes() {
     let (code, listed, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -2001,7 +2001,7 @@ fn intent_to_add_and_tracked_newline_changes_keep_the_worktree_bytes() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2066,7 +2066,7 @@ fn apply_saved(repo: &Repo, plan: &Value, message: &str) -> (u8, Value, String) 
     stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-apply",
             path.to_str().unwrap(),
             "--message",
@@ -2081,7 +2081,7 @@ fn list(repo: &Repo) -> Value {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--list-hunks",
             "--source",
@@ -2202,7 +2202,7 @@ fn a_quoted_summary_path_is_unquoted_and_a_rename_with_b_slash_keeps_both_sides(
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2240,7 +2240,7 @@ fn empty_cr_and_executable_untracked_files_commit_their_bytes() {
         let (code, plan, raw) = stw(
             repo.path(),
             &[
-                "workspace",
+                "worktree",
                 "commit-plan",
                 "--source",
                 "worktree",
@@ -2273,7 +2273,7 @@ fn intent_to_add_is_named() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2297,7 +2297,7 @@ fn index_source_with_a_hunk_names_the_plan() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "index",
@@ -2310,7 +2310,7 @@ fn index_source_with_a_hunk_names_the_plan() {
     let (code, doc, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "index",
@@ -2337,7 +2337,7 @@ fn apply_records_the_commit_apply_reflog_and_mode_deleted_renamed_hunks() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2349,7 +2349,7 @@ fn apply_records_the_commit_apply_reflog_and_mode_deleted_renamed_hunks() {
     let (code, _, raw) = apply_saved(&repo, &plan, "delete");
     assert_eq!(code, 0, "{raw}");
     let reflog = git(repo.path(), &["reflog", "-1", "--format=%gs", "main"]);
-    assert!(reflog.contains("stw: workspace commit-apply"), "{reflog}");
+    assert!(reflog.contains("stw: worktree commit-apply"), "{reflog}");
     assert!(git(repo.path(), &["ls-tree", "-r", "--name-only", "HEAD"])
         .lines()
         .all(|line| line != "gone.txt"));
@@ -2370,7 +2370,7 @@ fn apply_records_the_commit_apply_reflog_and_mode_deleted_renamed_hunks() {
         let (code, plan, raw) = stw(
             repo.path(),
             &[
-                "workspace",
+                "worktree",
                 "commit-plan",
                 "--source",
                 "worktree",
@@ -2400,7 +2400,7 @@ fn a_fully_staged_hunk_is_left_in_the_index() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2438,7 +2438,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     let (code, mut plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2457,7 +2457,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     let (code, mut plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2478,7 +2478,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     let (code, mut plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2503,7 +2503,7 @@ fn plan_sum_checks_every_hunk_and_rejects_a_bad_id() {
     let (code, mut plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",
@@ -2543,7 +2543,7 @@ fn a_crlf_hunk_commits_the_worktree_bytes() {
     let (code, plan, raw) = stw(
         repo.path(),
         &[
-            "workspace",
+            "worktree",
             "commit-plan",
             "--source",
             "worktree",

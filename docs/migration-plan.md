@@ -52,7 +52,7 @@ command in `src/cli.rs`. Decisions are recommendations unless recorded in Chartr
 | Sync and rules update | `internal/stwsync/` | `src/sync/`, `src/cli.rs` SyncArgs | Keep ff-only; no automatic stash, reset, merge, or rebase. |
 | Tidy plan/apply/restore | `internal/tidywizard/` | `src/tidy.rs`, `src/tidy_apply.rs:495,908` | Keep manifest-first and fresh-state checks; do not copy wizard/authorization ceremony. |
 | Tidy recovery retention/history | recovery and journals in `internal/tidywizard/` | `src/tidy_apply.rs:90,936`; JSONL stores OIDs, no retention refs | Add a backup ref per new mutation (M5, slimmed 2026-11-10, see Cutover section); object IDs alone do not survive GC. `tidy history` (done 2026-11-11) lists the manifests; `sync` journals with recovery refs (done 2026-11-11). |
-| Isolated workspace creation/retirement | `internal/inspection/jj_workspace.go`, `internal/workspace/` | `src/workspace.rs`: native worktree entry, checkpoint/resume and retirement preview | Retire the Go wizard ([#36](https://github.com/wstein/whr-anchorage/issues/36)). Safe ref recovery remains in [#29](https://github.com/wstein/whr-anchorage/issues/29). M12 still covers owned conflict-resolution worktrees. |
+| Isolated workspace creation/retirement | `internal/inspection/jj_workspace.go`, `internal/workspace/` | `src/worktree.rs`: native worktree entry, checkpoint/resume and retirement preview | Retire the Go wizard ([#36](https://github.com/wstein/whr-anchorage/issues/36)). Safe ref recovery remains in [#29](https://github.com/wstein/whr-anchorage/issues/29). M12 still covers owned conflict-resolution worktrees. |
 | Stack/conflict plan | `internal/restack/replay.go`, `internal/conflicts/` | `stw restack plan` (`src/restack_plan.rs`); one branch `prepare` / `apply` / `undo` (`src/restack_apply.rs`, engine `src/replay.rs`) | The read-only preview and the single-branch apply are present. Conflicts, merges and a stack of more than one branch stay open. |
 | Review carry-over | `internal/carryover/`, especially `git.go` guards | absent | Port proof semantics, not permissive grammar (M4). |
 | Ready check | `internal/readycheck/` | absent | Port read-only gates with exact-head evidence and pending guard (M4/M12). |
@@ -219,10 +219,10 @@ The Rust column records the corresponding command or workflow where present. Go 
 | `land` | Git and `gh` for PR workflows | M11 (historical) | **drop**, owner decision [#37](https://github.com/wstein/whr-anchorage/issues/37). | `internal/land` (42), `landcmd` (25) |
 | `watch` | `stw watch --once`, `--stream` (`--interval`, `--max-idle`, `--until-event`) and `--status` | M13 | **port**. W5 accepted on 2026-11-26. See [watch acceptance](#watch-acceptance). | `internal/watch` (89), `watchcmd` (50) |
 | `issues` | counts in `stw status`, full lists pending | - | **drop** the standalone command. Add full lists to default `stw status` and `stw status --json` ([#35](https://github.com/wstein/whr-anchorage/issues/35)). | `internal/issues` (39), `issuescmd` (28) |
-| `workspace plan` | `workspace worktree-plan` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | `internal/workspace` (965, `testdata/`), `internal/acceptance` |
-| `workspace apply` | `workspace worktree-apply` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
-| `workspace handoff` | `workspace checkpoint` and `workspace resume` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
-| `workspace retire-plan` | `workspace retirement-plan` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
+| `workspace plan` | `worktree add-plan` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | `internal/workspace` (965, `testdata/`), `internal/acceptance` |
+| `workspace apply` | `worktree add-apply` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
+| `workspace handoff` | `worktree checkpoint` and `worktree resume` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
+| `workspace retire-plan` | `worktree retirement-plan` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
 | `release check` (h) | owner release workflow | - | **drop**, owner decision [#37](https://github.com/wstein/whr-anchorage/issues/37). | `internal/release` (356), `cli/release_*_test.go`, `releaseworkflow` |
 | `release plan` (h) | owner release workflow | - | **drop**, owner decision [#37](https://github.com/wstein/whr-anchorage/issues/37). | same |
 | `release verify` (h) | owner release workflow | - | **drop**, owner decision [#37](https://github.com/wstein/whr-anchorage/issues/37). | same |
@@ -276,10 +276,10 @@ The inventory records the decisions under [#32](https://github.com/wstein/whr-an
   failure, identify the affected repository and mark coverage incomplete. An
   empty list requires a successful read. The local spike must demonstrate a
   second page and partial failure before live acceptance and the Rust port. [#35](https://github.com/wstein/whr-anchorage/issues/35)
-- **Workspace entry and handoff.** Native `workspace worktree-plan` and
-  `workspace worktree-apply` shipped in [`356a989`](https://github.com/wstein/whr-anchorage/commit/356a989a2a23d14fb1183e025bc1d8447447dd90).
-  Rust also has `workspace checkpoint`, `workspace resume` and
-  `workspace retirement-plan`. Revisit a guided entry point if a concrete
+- **Worktree entry and handoff.** Native `worktree add-plan` and
+  `worktree add-apply` shipped in [`356a989`](https://github.com/wstein/whr-anchorage/commit/356a989a2a23d14fb1183e025bc1d8447447dd90).
+  Rust also has `worktree checkpoint`, `worktree resume` and
+  `worktree retirement-plan`. Revisit a guided entry point if a concrete
   usability problem warrants it. The ref-recovery check for changes since the
   preview remains pending in [#29](https://github.com/wstein/whr-anchorage/issues/29). [#36](https://github.com/wstein/whr-anchorage/issues/36)
 - **Publication.** In repositories that use PRs, agents can push their own topic

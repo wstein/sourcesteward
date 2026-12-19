@@ -788,7 +788,7 @@ impl WorktreeOp {
                 "update-ref",
                 "--no-deref",
                 "-m",
-                "stw: workspace commit-apply",
+                "stw: worktree commit-apply",
                 reference.as_str(),
                 new.as_str(),
                 expected.as_str(),
@@ -877,7 +877,7 @@ impl Op {
     fn validate(&self) -> std::result::Result<(), GitError> {
         match self {
             Op::Worktree(WorktreeOp::Publish { task, .. }) if !valid_task_name(task) => {
-                Err(GitError::Argument("invalid workspace task name".into()))
+                Err(GitError::Argument("invalid worktree task name".into()))
             }
             Op::Worktree(
                 WorktreeOp::UpdateIndexAdd { mode, .. }
@@ -2303,7 +2303,7 @@ mod move_branch_args {
             expected: Hex40::parse("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap(),
         };
         let args = op.args();
-        assert!(args.iter().any(|arg| arg == "stw: workspace commit-apply"));
+        assert!(args.iter().any(|arg| arg == "stw: worktree commit-apply"));
         assert!(args
             .iter()
             .any(|arg| arg == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));

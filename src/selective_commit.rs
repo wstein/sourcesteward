@@ -180,7 +180,7 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
         &saved.r#ref,
         current.head,
         commit,
-        "stw workspace commit-apply",
+        "stw worktree commit-apply",
     )?;
     if changed {
         // Ref and index publication are separate. If the rename fails, only restore the ref
@@ -191,7 +191,7 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
                 &saved.r#ref,
                 commit,
                 current.head,
-                "stw workspace commit-apply rollback",
+                "stw worktree commit-apply rollback",
             );
             let outcome = match rollback {
                 Ok(()) => format!("branch restored to {}", current.head),

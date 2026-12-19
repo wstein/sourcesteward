@@ -19,17 +19,17 @@ printf 'staged\n' > selected
 printf 'other staged\n' > other
 git add selected other
 printf 'worktree\n' > selected
-"$stw" workspace commit-plan --source index selected --json >"$scratch/plan.json"
-"$stw" workspace commit-apply "$scratch/plan.json" --message 'selected' --json
+"$stw" worktree commit-plan --source index selected --json >"$scratch/plan.json"
+"$stw" worktree commit-apply "$scratch/plan.json" --message 'selected' --json
 test "$(git show HEAD:selected)" = staged
 test "$(git diff --cached --name-only)" = other
 test "$(cat selected)" = worktree
-"$stw" workspace commit-plan --source worktree selected --json >"$scratch/stale.json"
+"$stw" worktree commit-plan --source worktree selected --json >"$scratch/stale.json"
 before=$(git rev-parse HEAD)
 cp .git/index "$scratch/index-before"
 printf 'newer\n' > selected
 code=0
-"$stw" workspace commit-apply "$scratch/stale.json" --message 'stale' --json >"$scratch/refusal.json" || code=$?
+"$stw" worktree commit-apply "$scratch/stale.json" --message 'stale' --json >"$scratch/refusal.json" || code=$?
 test "$code" = 1
 jq -e '.schema_version == 1 and .outcome == "refused"' "$scratch/refusal.json" >/dev/null
 test "$(git rev-parse HEAD)" = "$before"
