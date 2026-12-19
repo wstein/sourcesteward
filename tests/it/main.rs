@@ -20,6 +20,7 @@ mod auth;
 mod carryover;
 mod carryover_cli;
 mod change;
+mod change_absorb;
 mod change_close;
 mod change_land;
 mod change_lookup;

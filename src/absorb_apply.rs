@@ -35,6 +35,8 @@ pub struct Applied {
     pub backup_ref: String,
     pub plan_sum: String,
     pub keep: bool,
+    /// `stw change absorb`: the change whose worktree HEAD moved.
+    pub change: Option<String>,
     /// The operation id in the common journal (`stw undo ID`).
     pub operation: String,
 }
@@ -48,16 +50,35 @@ impl Applied {
             "old_head": self.old_head,
             "new_head": self.new_head,
             "branch": self.branch,
+            "change": self.change,
             "ref": self.reference,
             "backup_ref": self.backup_ref,
             "plan_sum": self.plan_sum,
-            "way_back": way_back(&self.operation),
-            "operation": self.operation,
-            "undo": way_back(&self.operation),
+            "way_back": self.way_back(),
+            "operation": (!self.operation.is_empty()).then_some(&self.operation),
+            "undo": self.way_back(),
         })
     }
 
+    fn way_back(&self) -> String {
+        if self.change.is_some() {
+            way_back_change(&self.old_head)
+        } else {
+            way_back(&self.operation)
+        }
+    }
+
     pub fn render_human(&self) -> String {
+        if let Some(cid) = &self.change {
+            return format!(
+                "change absorb apply: head {} -> {} in change {cid}\nbackup ref: {} (holds {})\nway back:   {} (in the worktree; moves HEAD only)\nnext:       stw change save {cid} records the new head\n",
+                &self.old_head[..7],
+                &self.new_head[..7],
+                self.backup_ref,
+                &self.old_head[..7],
+                self.way_back(),
+            );
+        }
         format!(
             "absorb apply: head {} -> {} on {}\nbackup ref: {} (holds {})\nway back:   {}\n",
             &self.old_head[..7],
@@ -74,6 +95,12 @@ impl Applied {
 /// touched by an absorb), so a staged change that is left over does not matter.
 fn way_back(operation: &str) -> String {
     format!("stw undo {operation}")
+}
+
+/// The way back of a fold in a change worktree: only the detached HEAD moves, so a soft reset to the old head is the undo
+/// (index and files are not touched).
+fn way_back_change(old_head: &str) -> String {
+    format!("git reset --soft {old_head}")
 }
 
 fn fail(code: &'static str, message: impl Into<String>) -> Fail {
@@ -126,16 +153,17 @@ pub fn apply(
             "the plan absorbs nothing; nothing was written",
         ));
     }
+    let change = opts.change.clone();
     let reference = std::str::from_utf8(&plan.reference)
         .ok()
-        .filter(|r| r.starts_with("refs/heads/"))
+        .filter(|r| r.starts_with("refs/heads/") || (change.is_some() && *r == "HEAD"))
         .ok_or_else(|| {
             fail(
                 "apply-failed",
                 "the plan has no supported local branch; nothing was written",
             )
         })?;
-    let branch = &reference["refs/heads/".len()..];
+    let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
     let old_head = plan.head;
     let files = worktree_bytes(&repo, &plan.absorbed)?;
     let keep = worktree_matches_index(&repo, &files);
@@ -186,25 +214,32 @@ pub fn apply(
             "the index changed while apply ran; the branch was not moved",
         ));
     }
+    // `stw undo` and `stw oplog undo` move local branches only: the detached HEAD of a change has no journal record
     let workdir = repo.workdir().unwrap_or(dir).to_path_buf();
-    let mut journal = crate::journal::Journal::begin(
-        &repo,
-        crate::journal::new_id("absorb"),
-        "absorb",
-        &workdir,
-        "",
-    );
-    let entry = journal
-        .prepare_ref(&repo, reference, Some(old_head), Some(tip), false, "")
-        .map_err(|e| {
-            fail(
-                "journal-failed",
-                format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
-            )
-        })?;
-    if let Err(e) = move_branch(&repo, reference, old_head, tip) {
-        let _ = journal.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
-        let _ = journal.finish();
+    let mut journal = None;
+    if change.is_none() {
+        let mut j = crate::journal::Journal::begin(
+            &repo,
+            crate::journal::new_id("absorb"),
+            "absorb",
+            &workdir,
+            "",
+        );
+        let entry = j
+            .prepare_ref(&repo, reference, Some(old_head), Some(tip), false, "")
+            .map_err(|e| {
+                fail(
+                    "journal-failed",
+                    format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
+                )
+            })?;
+        journal = Some((j, entry));
+    }
+    if let Err(e) = move_branch(&repo, reference, old_head, tip, change.is_some()) {
+        if let Some((j, entry)) = journal.as_mut() {
+            let _ = j.finish_ref(&repo, *entry, crate::journal::STATE_FAILED, None);
+            let _ = j.finish();
+        }
         return Err(fail(
             "apply-failed",
             format!(
@@ -222,7 +257,7 @@ pub fn apply(
         },
     );
     if let Err(reason) = same_bytes(&repo, &files) {
-        let outcome = match move_branch(&repo, reference, tip, old_head) {
+        let outcome = match move_branch(&repo, reference, tip, old_head, change.is_some()) {
             Ok(()) => {
                 log_ref_update(
                     &repo,
@@ -232,8 +267,10 @@ pub fn apply(
                         new: Some(old_head),
                     },
                 );
-                let _ = journal.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
-                let _ = journal.finish();
+                if let Some((j, entry)) = journal.as_mut() {
+                    let _ = j.finish_ref(&repo, *entry, crate::journal::STATE_FAILED, None);
+                    let _ = j.finish();
+                }
                 format!("the branch was moved back to {}", old_head)
             }
             Err(error) => format!("could not move the branch back to {} ({error})", old_head),
@@ -243,18 +280,21 @@ pub fn apply(
             format!("{reason}; {outcome}; backup {backup_ref}"),
         ));
     }
-    journal
-        .finish_ref(&repo, entry, crate::journal::STATE_COMPLETED, Some(tip))
-        .and_then(|()| journal.finish())
-        .map_err(|e| {
-            fail(
-                "journal-failed",
-                format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
-            )
-        })?;
-    crate::journal::retain(&repo, crate::journal::now_secs());
+    let mut operation = String::new();
+    if let Some((j, entry)) = journal.as_mut() {
+        j.finish_ref(&repo, *entry, crate::journal::STATE_COMPLETED, Some(tip))
+            .and_then(|()| j.finish())
+            .map_err(|e| {
+                fail(
+                    "journal-failed",
+                    format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
+                )
+            })?;
+        crate::journal::retain(&repo, crate::journal::now_secs());
+        operation = j.id().to_string();
+    }
     Ok(Applied {
-        operation: journal.id().to_string(),
+        operation,
         old_head: old_head.to_string(),
         new_head: tip.to_string(),
         branch: branch.to_owned(),
@@ -262,6 +302,7 @@ pub fn apply(
         backup_ref,
         plan_sum: given_sum.to_string(),
         keep,
+        change,
     })
 }
 
@@ -583,6 +624,7 @@ fn move_branch(
     name: &str,
     old: ObjectId,
     new: ObjectId,
+    detached: bool,
 ) -> Result<(), String> {
     let mut store = repo.refs.clone();
     store.write_reflog = gix::refs::store::WriteReflog::Always;
@@ -592,7 +634,12 @@ fn move_branch(
             log: LogChange {
                 mode: RefLog::AndReference,
                 force_create_reflog: true,
-                message: "stw absorb apply".into(),
+                // the edge of `stw change save` reads this reflog text: `absorb` replaces the head it started on
+                message: if detached {
+                    "absorb: fold the staged changes into the change".into()
+                } else {
+                    "stw absorb apply".into()
+                },
             },
             expected: PreviousValue::MustExistAndMatch(Target::Object(old)),
             new: Target::Object(new),

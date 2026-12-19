@@ -41,6 +41,10 @@ pub struct Options {
     pub base: Option<String>,
     pub max_stack: usize,
     pub ambiguous_newest: bool,
+    /// `stw change absorb`: the id of the change whose detached worktree this is. `base` is then the base of the change
+    /// (the stack is base..HEAD), HEAD may be detached, and a hunk whose lines come from a commit outside the stack is
+    /// skipped as `outside-change`.
+    pub change: Option<String>,
 }
 
 /// A refusal with a typed code.
@@ -91,14 +95,24 @@ impl Plan {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let short = |v: &Value| text(v).chars().take(7).collect::<String>();
         let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "absorb plan (read-only): head {} on {}, stack {} commit(s), ends at {}",
-            short(&d["head"]),
-            text(&d["branch"]),
-            d["stack"].as_array().map_or(0, Vec::len),
-            text(&d["stack_end"])
-        );
+        let stack = d["stack"].as_array().map_or(0, Vec::len);
+        if d["change"].is_string() {
+            let _ = writeln!(
+                out,
+                "change absorb plan (read-only): change {}, head {}, stack {stack} commit(s) of the change, ends at {}",
+                text(&d["change"]),
+                short(&d["head"]),
+                text(&d["stack_end"])
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "absorb plan (read-only): head {} on {}, stack {stack} commit(s), ends at {}",
+                short(&d["head"]),
+                text(&d["branch"]),
+                text(&d["stack_end"])
+            );
+        }
         for h in d["hunks"].as_array().into_iter().flatten() {
             let range = format!(
                 "-{},{} +{},{}",
@@ -152,6 +166,12 @@ impl Plan {
             "rewrite: {} commit(s) get new SHAs{oldest}; nothing was written",
             rw["count"]
         );
+        if d["change"].is_string() && rw["count"] != 0 {
+            let _ = writeln!(
+                out,
+                "after a fold the head of the change is new: `stw change save` records it"
+            );
+        }
         out
     }
 }
@@ -451,10 +471,17 @@ impl Planner<'_> {
         if head.is_unborn() {
             return fail("no-commits", "the repository has no commit yet");
         }
-        let Some(name) = head.referent_name() else {
-            return fail("detached-head", "HEAD is not on a branch");
-        };
-        self.ref_name = name.as_bstr().to_vec();
+        match (head.referent_name(), self.opts.change.is_some()) {
+            (Some(name), false) => self.ref_name = name.as_bstr().to_vec(),
+            (None, false) => return fail("detached-head", "HEAD is not on a branch"),
+            (None, true) => self.ref_name = b"HEAD".to_vec(),
+            (Some(_), true) => {
+                return fail(
+                    "worktree-on-branch",
+                    "the worktree of a change stays detached; HEAD is on a branch",
+                )
+            }
+        }
         drop(head);
         self.head = self.rd("reading HEAD", self.repo.head_id())?.detach();
         self.ident = self.identity()?;
@@ -501,6 +528,15 @@ impl Planner<'_> {
             .map_err(|_| bad())?
             .detach();
         if !repo::is_ancestor(&self.repo, id, self.head).unwrap_or(false) {
+            if let Some(cid) = &self.opts.change {
+                return fail(
+                    "base-not-ancestor",
+                    format!(
+                        "the base {id} of change {} is not an ancestor of HEAD; record the new base with `stw change save --base REV` first",
+                        sanitize(cid)
+                    ),
+                );
+            }
             return fail(
                 "bad-base",
                 format!("--base {} is not an ancestor of HEAD", sanitize(rev)),
@@ -860,12 +896,20 @@ impl Planner<'_> {
                 e.target = Some(i);
                 e.basis = Some(basis);
                 let ok = self.consistent(i, path, &commuted)?;
-                match decide(ok, e.origins.len(), self.opts.ambiguous_newest) {
-                    Ok(()) => {
-                        e.absorbed = true;
-                        e.apply = Some((isolated.clone(), commuted));
+                let outside = self.opts.change.is_some()
+                    && e.origins
+                        .iter()
+                        .any(|(s, _)| !self.stack.iter().any(|r| r.id == *s));
+                if outside {
+                    e.reason = Some("outside-change");
+                } else {
+                    match decide(ok, e.origins.len(), self.opts.ambiguous_newest) {
+                        Ok(()) => {
+                            e.absorbed = true;
+                            e.apply = Some((isolated.clone(), commuted));
+                        }
+                        Err(why) => e.reason = Some(why),
                     }
-                    Err(why) => e.reason = Some(why),
                 }
             }
         }
@@ -967,6 +1011,9 @@ impl Planner<'_> {
         if outside.is_empty() {
             return Ok("no-candidate");
         }
+        if self.opts.change.is_some() {
+            return Ok("outside-change");
+        }
         if outside.iter().any(|s| self.remote.contains(s)) {
             return Ok("published");
         }
@@ -1053,7 +1100,7 @@ impl Planner<'_> {
             "schema_version": SCHEMA_VERSION, "command": "absorb", "mode": "plan",
             "head": self.head.to_string(), "branch": branch,
             "index_digest": self.index_digest,
-            "base": base, "max_stack": self.opts.max_stack,
+            "base": base, "max_stack": if self.opts.change.is_some() { Value::Null } else { json!(self.opts.max_stack) },
             "stack": self.stack.iter().enumerate().map(|(i, _)| target(i)).collect::<Vec<_>>(),
             "stack_end": self.stack_end,
             "hunks": hunks,
@@ -1065,8 +1112,15 @@ impl Planner<'_> {
                 "skipped": self.entries.len() - absorbed, "fixups": fixups.len(), "rewritten": rewritten.len()},
             "effects": {"writes": [], "index_refresh": false, "network": false, "hooks": false, "prompts": false},
         });
-        let options = json!({"base": self.opts.base, "max_stack": self.opts.max_stack,
+        let mut options = json!({"base": self.opts.base, "max_stack": self.opts.max_stack,
             "ambiguous_newest": self.opts.ambiguous_newest});
+        if let (Some(cid), Value::Object(m), Value::Object(d)) =
+            (&self.opts.change, &mut options, &mut doc)
+        {
+            m.insert("change".into(), json!(cid));
+            d.insert("change".into(), json!(cid));
+            d.insert("branch".into(), Value::Null);
+        }
         let raw: Vec<Vec<u8>> = self.entries.iter().map(|e| e.path.clone()).collect();
         let sum = plan_sum(&options, &raw, &doc);
         if let Value::Object(m) = &mut doc {

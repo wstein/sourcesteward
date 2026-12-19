@@ -11,6 +11,11 @@
   into the closed record and shown by `stw change show`, and the status stays `landed`. A landed Change has no worktree,
   so there is no `unsaved-commits` check. An abandoned Change is refused with the new code `change-abandoned`
   (next: `stw change reopen`); the code `change-closed` remains for other closed states.
+- **`stw change absorb`.** Folds the staged hunks into the commits of the current Change only: the stack is the base of
+  the Change up to the HEAD of its worktree (no `--base`, no `--max-stack`), a hunk whose lines come from a commit outside
+  it is skipped as `outside-change`. Plan by default, `--apply --plan-sum SUM` folds it with the backup ref and op log
+  of `stw absorb`; the detached HEAD moves, and the way back is `git reset --soft OLD` (`stw undo` moves branches only). Run `stw change save` afterwards (the save reads the fold as a
+  rewrite that replaces the old head). Outside a Change worktree it refuses with `not-a-change`. `stw absorb` is unchanged.
 - **Breaking: "workspace" names the workspace repository only.** The checkout of a Change is a worktree, and the
   command group `stw workspace` is `stw worktree`, with no alias for the old name. `worktree-plan` and
   `worktree-apply` are `add-plan` and `add-apply`; the other subcommands keep their names. JSON of `stw change`

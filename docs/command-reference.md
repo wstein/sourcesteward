@@ -2031,6 +2031,7 @@ Commands:
   start    Changes the repository: a new change and its detached worktree in .worktrees/
   save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite)
   commit   Changes the worktree: commit staged files with the Change's Stw-Id trailer
+  absorb   Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
   check    Reads the worktree: verify Change trailers above an exact base and print the review head
   list     Reads the open changes (the same as `stw change`)
   prepare  Rebase and save a Change for review without moving the target
@@ -2074,6 +2075,9 @@ it names the change that lists the commit (an earlier commit, too, so an old has
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
+`absorb` (in the worktree of a change) folds the staged hunks into the commits of that change only: the stack is its base up to the
+worktree HEAD, a hunk of an older commit is skipped as `outside-change`, there is no --base and no --max-stack; a plan by default,
+`--apply --plan-sum SUM` folds it. It moves the detached HEAD and leaves the record alone: run `save` afterwards.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
@@ -2184,6 +2188,47 @@ Options:
 
       --amend
           Replace the current commit, which must already carry this Change's trailer
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change absorb`
+
+```text
+Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+
+Usage: stw change absorb [OPTIONS]
+
+Options:
+      --plan
+          The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
+
+      --apply
+          Fold the staged changes of the plan. Requires `--plan-sum`. Writes a backup ref first
+
+      --plan-sum <SUM>
+          SHA-256 `plan_sum` of the plan this fold must match
+
+      --ambiguous-newest
+          A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
+
+      --human
+          Print the human list (the default)
 
       --json
           Print one JSON object instead of text

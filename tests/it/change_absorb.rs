@@ -1,0 +1,215 @@
+//! `stw change absorb`: the staged changes are folded into the commits of the current change only.
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::change::{commit, fixture, git, json, start, stw};
+use crate::common::Fx;
+
+const TEN: &str = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\n";
+
+fn with_line(text: &str, n: usize, new: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines[n - 1] = new;
+    lines.join("\n") + "\n"
+}
+
+/// `f` has ten lines, line 5 changed by a second commit of main (both before the change starts), then the change
+/// starts and edits line 3 (`own1`) and line 8 (`own2`) in two commits. Returns (fixture, id, worktree, text at HEAD).
+fn two_commit_change() -> (Fx, String, PathBuf, String) {
+    let fx = fixture();
+    commit(&fx.path, "f", TEN, "main: f");
+    let text = with_line(TEN, 5, "l05 by main");
+    commit(&fx.path, "f", &text, "main: line 5");
+    let (id, ws) = start(&fx.path);
+    let text = with_line(&text, 3, "l03 by own1");
+    commit(&ws, "f", &text, "own1");
+    let text = with_line(&text, 8, "l08 by own2");
+    commit(&ws, "f", &text, "own2");
+    json(&fx.path, &["save", &id], 0);
+    (fx, id, ws, text)
+}
+
+fn stage(ws: &Path, file: &str, content: &str) {
+    fs::write(ws.join(file), content).unwrap();
+    git(ws, &["add", file]);
+}
+
+fn plan(ws: &Path, extra: &[&str]) -> Value {
+    let mut args = vec!["absorb", "--plan"];
+    args.extend_from_slice(extra);
+    json(ws, &args, 0)
+}
+
+fn hunk<'a>(doc: &'a Value, line: i64) -> &'a Value {
+    doc["hunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["old"]["start"] == line)
+        .unwrap_or_else(|| panic!("no hunk at line {line}: {doc}"))
+}
+
+#[test]
+fn the_stack_is_the_commits_of_the_change_and_no_more() {
+    let (_fx, id, ws, text) = two_commit_change();
+    stage(&ws, "f", &with_line(&text, 3, "l03 again"));
+    let doc = plan(&ws, &[]);
+    assert_eq!(doc["command"], "change absorb", "{doc}");
+    assert_eq!(doc["mode"], "plan", "{doc}");
+    assert_eq!(doc["change"], id.as_str(), "{doc}");
+    let stack: Vec<&str> = doc["stack"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["subject"].as_str().unwrap())
+        .collect();
+    assert_eq!(stack, ["own2", "own1"], "{doc}");
+    assert_eq!(doc["stack_end"], "base", "{doc}");
+    let h = hunk(&doc, 3);
+    assert_eq!(h["assignment"], "absorbed", "{doc}");
+    assert_eq!(h["target"]["subject"], "own1", "{doc}");
+    assert!(doc["max_stack"].is_null(), "{doc}");
+    assert_eq!(doc["effects"]["writes"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_hunk_of_a_commit_below_the_base_is_outside_the_change_and_skipped() {
+    let (_fx, _id, ws, text) = two_commit_change();
+    // line 5 comes from the last commit of main, which no remote contains: `stw absorb` would take it
+    stage(&ws, "f", &with_line(&text, 5, "l05 again"));
+    let doc = plan(&ws, &[]);
+    let h = hunk(&doc, 5);
+    assert_eq!(h["assignment"], "skipped", "{doc}");
+    assert_eq!(h["reason"], "outside-change", "{doc}");
+    assert_eq!(doc["summary"]["absorbed"], 0, "{doc}");
+    let out = stw(&ws, &["absorb", "--apply", "--plan-sum", doc["plan_sum"].as_str().unwrap(), "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(err["error"]["code"], "nothing-to-apply", "{err}");
+}
+
+#[test]
+fn a_hunk_between_a_line_of_the_change_and_one_below_it_is_not_folded() {
+    let (_fx, _id, ws, text) = two_commit_change();
+    // one hunk over line 3 (own1) and line 5 (main): its lines come from two commits, one of them outside
+    let both = with_line(&with_line(&text, 3, "x3"), 4, "x4");
+    let both = with_line(&both, 5, "x5");
+    stage(&ws, "f", &both);
+    let doc = plan(&ws, &[]);
+    assert_eq!(doc["summary"]["absorbed"], 0, "{doc}");
+    assert_eq!(hunk(&doc, 3)["reason"], "outside-change", "{doc}");
+}
+
+#[test]
+fn apply_rewrites_only_the_commits_of_the_change_and_moves_the_worktree_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    let base = git(&ws, &["rev-parse", "HEAD~2"]);
+    let before = git(&ws, &["rev-parse", "HEAD"]);
+    let new = with_line(&with_line(&text, 3, "l03 folded"), 8, "l08 folded");
+    stage(&ws, "f", &new);
+    let doc = plan(&ws, &[]);
+    assert_eq!(doc["summary"]["absorbed"], 2, "{doc}");
+    let sum = doc["plan_sum"].as_str().unwrap().to_string();
+    let done = json(&ws, &["absorb", "--apply", "--plan-sum", &sum], 0);
+    assert_eq!(done["outcome"], "done", "{done}");
+    assert_eq!(done["old_head"], before.as_str(), "{done}");
+    let after = git(&ws, &["rev-parse", "HEAD"]);
+    assert_eq!(done["new_head"], after.as_str(), "{done}");
+    assert_ne!(after, before);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD~2"]), base, "the base is kept");
+    assert_eq!(git(&ws, &["log", "--format=%s", &format!("{base}..HEAD")]), "own2\nown1");
+    assert_eq!(git(&ws, &["show", "HEAD:f"]), new.trim_end());
+    assert!(
+        git(&ws, &["show", "HEAD~1:f"]).contains("l03 folded"),
+        "own1 holds line 3"
+    );
+    assert!(git(&ws, &["status", "--porcelain"]).is_empty());
+    assert!(done["next"].to_string().contains(&format!("stw change save {id}")), "{done}");
+    // the record is untouched until `stw change save`
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["head"], before.as_str(), "{shown}");
+    assert_eq!(shown["change"]["unsaved_head"], after.as_str(), "{shown}");
+    let backup = done["backup_ref"].as_str().unwrap();
+    assert_eq!(git(&ws, &["rev-parse", backup]), before);
+    let text = stw(&ws, &["absorb"]);
+    assert_eq!(text.status.code(), Some(1), "nothing is staged any more");
+}
+
+#[test]
+fn the_named_way_back_restores_the_head_and_leaves_the_staged_change() {
+    let (_fx, _id, ws, text) = two_commit_change();
+    let before = git(&ws, &["rev-parse", "HEAD"]);
+    stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
+    let sum = plan(&ws, &[])["plan_sum"].as_str().unwrap().to_string();
+    let done = json(&ws, &["absorb", "--apply", "--plan-sum", &sum], 0);
+    let back = done["way_back"].as_str().unwrap();
+    assert_eq!(back, format!("git reset --soft {before}"), "{done}");
+    assert!(git(&ws, &["diff", "--cached", "--name-only"]).is_empty(), "the fold took the staged hunk");
+    git(&ws, &["reset", "--soft", &before]);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "f");
+}
+
+#[test]
+fn a_wrong_checksum_and_a_missing_one_write_nothing() {
+    let (_fx, _id, ws, text) = two_commit_change();
+    let before = git(&ws, &["rev-parse", "HEAD"]);
+    stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
+    let missing = json(&ws, &["absorb", "--apply"], 1);
+    assert_eq!(missing["error"]["code"], "plan-sum-required", "{missing}");
+    let sum = "a".repeat(64);
+    let wrong = json(&ws, &["absorb", "--apply", "--plan-sum", &sum], 1);
+    assert_eq!(wrong["error"]["code"], "plan-sum-mismatch", "{wrong}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
+    assert!(git(&ws, &["for-each-ref", "refs/stw/backup"]).is_empty());
+}
+
+#[test]
+fn outside_the_worktree_of_a_change_it_refuses_and_names_stw_absorb() {
+    let (fx, _id, _ws, _text) = two_commit_change();
+    let doc = json(&fx.path, &["absorb"], 1);
+    assert_eq!(doc["error"]["code"], "not-a-change", "{doc}");
+    assert_eq!(doc["error"]["next"], "stw absorb", "{doc}");
+    assert_eq!(doc["outcome"], "refused", "{doc}");
+}
+
+#[test]
+fn base_and_max_stack_are_not_offered() {
+    let (_fx, _id, ws, _text) = two_commit_change();
+    for flag in [&["--base", "HEAD~1"][..], &["--max-stack", "3"][..]] {
+        let mut args = vec!["absorb"];
+        args.extend_from_slice(flag);
+        let out = stw(&ws, &args);
+        assert_eq!(out.status.code(), Some(2), "{flag:?}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unexpected argument"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn unsaved_commits_of_the_worktree_are_part_of_the_stack() {
+    let (_fx, _id, ws, text) = two_commit_change();
+    let text = with_line(&text, 9, "l09 by own3");
+    commit(&ws, "f", &text, "own3");
+    stage(&ws, "f", &with_line(&text, 9, "l09 folded"));
+    let doc = plan(&ws, &[]);
+    assert_eq!(doc["summary"]["absorbed"], 1, "{doc}");
+    assert_eq!(hunk(&doc, 9)["target"]["subject"], "own3", "{doc}");
+}
+
+#[test]
+fn a_base_that_is_no_ancestor_of_head_names_the_save_command() {
+    let (_fx, id, ws, _text) = two_commit_change();
+    let root = git(&ws, &["rev-list", "--max-parents=0", "HEAD"]);
+    git(&ws, &["reset", "-q", "--hard", &root]);
+    stage(&ws, "a", "a\nb\n");
+    let doc = json(&ws, &["absorb"], 1);
+    assert_eq!(doc["error"]["code"], "base-not-ancestor", "{doc}");
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&id), "{doc}");
+    assert!(message.contains("stw change save --base"), "{doc}");
+}

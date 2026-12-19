@@ -15,7 +15,7 @@ fn selected_id(ctx: &Ctx, typed: Option<&str>) -> Result<String> {
     typed.map_or_else(|| current_id(ctx), |typed| ctx.resolve(typed))
 }
 
-fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
+pub(super) fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     let change = ctx.load(cid)?;
     require_open(&change)?;
     if let Worktree::Ok { path, admin } = ctx.worktree_state(&change) {
@@ -30,7 +30,7 @@ fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     ))
 }
 
-fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
+pub(super) fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
     if let Some(marker) = close::OPERATION_MARKERS
         .iter()
         .find(|m| admin.join(m).exists())

@@ -890,6 +890,7 @@ fn run_absorb(a: AbsorbArgs) -> Result<u8> {
         base: a.base.clone(),
         max_stack: a.max_stack as usize,
         ambiguous_newest: a.ambiguous_newest,
+        change: None,
     };
     let refused = |f: absorb::Fail| {
         eprintln!("stw absorb: {}: {}", f.code, f.message);

@@ -1,6 +1,7 @@
 //! `stw change`: a change instead of a branch as the unit of work (D-20261213-01). Stage 1 of the port of
 //! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`; stage 2: `land`, `publish`,
 //! `abandon` and `reopen`. Names and output follow the accepted command line design (D-20261214-09).
+mod absorb;
 pub(crate) mod claim;
 mod close;
 mod edges;
@@ -45,6 +46,9 @@ it names the change that lists the commit (an earlier commit, too, so an old has
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
+`absorb` (in the worktree of a change) folds the staged hunks into the commits of that change only: the stack is its base up to the
+worktree HEAD, a hunk of an older commit is skipped as `outside-change`, there is no --base and no --max-stack; a plan by default,
+`--apply --plan-sum SUM` folds it. It moves the detached HEAD and leaves the record alone: run `save` afterwards.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
@@ -127,6 +131,24 @@ enum ChangeCommand {
         /// Replace the current commit, which must already carry this Change's trailer
         #[arg(long)]
         amend: bool,
+    },
+    /// Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+    Absorb {
+        /// The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
+        #[arg(long)]
+        plan: bool,
+        /// Fold the staged changes of the plan. Requires `--plan-sum`. Writes a backup ref first.
+        #[arg(long)]
+        apply: bool,
+        /// SHA-256 `plan_sum` of the plan this fold must match
+        #[arg(long, value_name = "SUM", requires = "apply")]
+        plan_sum: Option<String>,
+        /// A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
+        #[arg(long)]
+        ambiguous_newest: bool,
+        /// Print the human list (the default)
+        #[arg(long, conflicts_with = "json")]
+        human: bool,
     },
     /// Reads the worktree: verify Change trailers above an exact base and print the review head
     Check {
@@ -379,6 +401,7 @@ pub(crate) fn run(
         None => "change",
         Some(ChangeCommand::Start { .. }) => "change start",
         Some(ChangeCommand::Save { .. }) => "change save",
+        Some(ChangeCommand::Absorb { .. }) => "change absorb",
         Some(ChangeCommand::Commit { .. }) => "change commit",
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
@@ -493,6 +516,12 @@ fn execute(
         Some(ChangeCommand::Commit { id, message, amend }) => {
             trailer::commit(&ctx, id.as_deref(), &message, amend)
         }
+        Some(ChangeCommand::Absorb {
+            apply,
+            plan_sum,
+            ambiguous_newest,
+            ..
+        }) => absorb::run(&ctx, apply, plan_sum.as_deref(), ambiguous_newest),
         Some(ChangeCommand::Check { id, base }) => trailer::check(&ctx, id.as_deref(), &base),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
         Some(ChangeCommand::Abandon {

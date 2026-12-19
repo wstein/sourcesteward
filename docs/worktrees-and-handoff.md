@@ -144,6 +144,34 @@ Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
 does not change the head. For a stacked child, REV can be the head of the
 parent Change.
 
+### Fold into a Change: `stw change absorb`
+
+`stw absorb` puts the staged hunks into the unpushed commits that own the changed lines. In the worktree of a Change
+the same job has a narrower scope: `stw change absorb` folds only into the commits of this Change.
+
+```sh
+git add -- path/to/file
+stw change absorb
+stw change absorb --apply --plan-sum "$sum"
+stw change save
+```
+
+- The stack is the base of the Change (its record) up to the HEAD of the worktree, the first-parent chain, also the
+  commits not saved yet. A remote-tracking branch or another local branch does not cut it, and there is no `--base`
+  and no `--max-stack`: the border is the Change. A merge commit or a commit of another author ends the stack, as in
+  `stw absorb`.
+- A hunk whose removed lines come from a commit outside the stack (the base, the target, any older commit) is not
+  folded: the plan names it `outside-change` and skips it. It stays staged.
+- Options as for `stw absorb`: the plan is the default (`--plan` is accepted), `--apply --plan-sum SUM` folds it,
+  `--ambiguous-newest`, `--json` or `--human`. The plan and the fold are the code of `stw absorb`.
+- The fold writes `refs/stw/backup/<run>/1`, the op log and the detached HEAD of the worktree (reflog entry
+  `absorb: ...`). It does not touch the index or the files. `stw undo` and `stw oplog undo` move local branches only,
+  so the fold has no journal record; the way back is `git reset --soft OLD` in the worktree (the output names it): HEAD
+  moves, the staged hunks stay staged.
+- `stw change save` is a separate step and is named in the output. Until it runs, the record keeps the old head and
+  `stw change show` lists the new one as `unsaved_head`.
+- Outside the detached worktree of a Change the command refuses with `not-a-change` and names `stw absorb`.
+
 ## Close and reopen a Change
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
