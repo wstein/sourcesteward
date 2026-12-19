@@ -701,6 +701,18 @@ fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_sub
 }
 
 #[test]
+fn a_record_without_a_path_finds_its_worktree_below_the_work_tree_of_a_submodule() {
+    let (_inner, _outer, _sub, id, ws, common) = submodule_with_change();
+    let path = common.join("stw/changes").join(format!("{id}.json"));
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc.as_object_mut().unwrap().remove("worktree");
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    // the git dir of the submodule is .git/modules/sub: only core.worktree leads to <sub>/.worktrees/<id>
+    let shown = json(&ws, &["show", &id], 0);
+    assert_eq!(shown["change"]["worktree_state"], "ok", "{shown}");
+}
+
+#[test]
 fn a_legacy_workspace_key_is_read_and_a_save_writes_worktree() {
     let (_inner, _outer, sub, id, ws, common) = submodule_with_change();
     legacy_record(&common, &id);
