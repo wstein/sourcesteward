@@ -331,7 +331,7 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// `add::RepoName`), never free text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
-    Workspace(WorkspaceOp),
+    Worktree(WorktreeOp),
     /// `git fetch origin` for an ssh or local-path remote (no tags, no submodules).
     FetchOrigin,
     /// `FetchOrigin` with an explicit prune choice (`stw sync --prune` / `--no-prune`): `prune: true` adds `--prune`
@@ -466,9 +466,9 @@ pub enum Op {
     },
 }
 
-/// Local Git plumbing for workspace checkpoints. Alternate indexes are owned by STW.
+/// Local Git plumbing for worktree checkpoints. Alternate indexes are owned by STW.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WorkspaceOp {
+pub enum WorktreeOp {
     IndexEntries,
     Untracked {
         ignored: bool,
@@ -503,17 +503,17 @@ pub enum WorkspaceOp {
         checkout: bool,
     },
     /// `git status --porcelain --untracked-files=all --ignore-submodules=none -z` (`stw change`, before a
-    /// workspace is closed). Read-only.
+    /// worktree is closed). Read-only.
     StatusAll,
     /// `git ls-files --others --ignored --exclude-standard --directory -z`: the ignored files and folders that
-    /// closing a workspace would remove, a folder as one entry.
+    /// closing a worktree would remove, a folder as one entry.
     IgnoredEntries,
-    /// `git reset --keep <target> --` in a clean detached workspace: move it to the rebased commits of
+    /// `git reset --keep <target> --` in a clean detached worktree: move it to the rebased commits of
     /// `stw change land`. Own process group, so that Ctrl-C does not stop it halfway.
     MoveHead {
         target: Hex40,
     },
-    /// `git worktree remove -- <path>`, never forced: git refuses a workspace with uncommitted work. Runs in its
+    /// `git worktree remove -- <path>`, never forced: git refuses a worktree with uncommitted work. Runs in its
     /// own process group, so that Ctrl-C does not stop it halfway.
     RemoveWorktree {
         path: String,
@@ -584,7 +584,7 @@ pub enum WorkspaceOp {
     },
 }
 
-impl WorkspaceOp {
+impl WorktreeOp {
     fn args(&self) -> Vec<String> {
         let v = |words: &[&str]| {
             words
@@ -869,23 +869,23 @@ impl Op {
             | Op::UpdateBranchCas { .. }
             | Op::PublishBranch { .. } => Version(2, 30, 0),
             // `GIT_NO_LAZY_FETCH` is honored since 2.46; an older git would fetch missing objects of a partial clone
-            Op::BlameLines { .. } | Op::Workspace(_) => Version(2, 46, 0),
+            Op::BlameLines { .. } | Op::Worktree(_) => Version(2, 46, 0),
         }
     }
 
     /// A variable part out of range (a pull request number of 0).
     fn validate(&self) -> std::result::Result<(), GitError> {
         match self {
-            Op::Workspace(WorkspaceOp::Publish { task, .. }) if !valid_task_name(task) => {
+            Op::Worktree(WorktreeOp::Publish { task, .. }) if !valid_task_name(task) => {
                 Err(GitError::Argument("invalid workspace task name".into()))
             }
-            Op::Workspace(
-                WorkspaceOp::UpdateIndexAdd { mode, .. }
-                | WorkspaceOp::UpdateIndexCacheinfo { mode, .. },
+            Op::Worktree(
+                WorktreeOp::UpdateIndexAdd { mode, .. }
+                | WorktreeOp::UpdateIndexCacheinfo { mode, .. },
             ) if !mode_octal(mode) => Err(GitError::Argument(
                 "index mode must be six octal digits".into(),
             )),
-            Op::Workspace(WorkspaceOp::ApplyCached { patch, .. })
+            Op::Worktree(WorktreeOp::ApplyCached { patch, .. })
                 if !patch.is_absolute()
                     || patch
                         .to_str()
@@ -910,7 +910,7 @@ impl Op {
     fn args(&self) -> Vec<String> {
         let v = |a: &[&str]| a.iter().map(|s| (*s).to_string()).collect::<Vec<String>>();
         match self {
-            Op::Workspace(op) => op.args(),
+            Op::Worktree(op) => op.args(),
             Op::FetchOrigin => v(&[
                 "fetch",
                 "--quiet",
@@ -1138,11 +1138,11 @@ impl Op {
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
             | Op::FetchPullHead { .. } => &[],
-            Op::Workspace(WorkspaceOp::DiffWorktreeU0 | WorkspaceOp::DiffSummary) => {
+            Op::Worktree(WorktreeOp::DiffWorktreeU0 | WorktreeOp::DiffSummary) => {
                 HUNK_DIFF_LEADING
             }
-            Op::Workspace(WorkspaceOp::CommitChange { .. }) => &[],
-            Op::Workspace(_) => WORKSPACE_LEADING,
+            Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
+            Op::Worktree(_) => WORKTREE_LEADING,
             Op::BlameLines { .. } => {
                 &["--literal-pathspecs", "-c", "core.attributesFile=/dev/null"]
             }
@@ -1232,8 +1232,8 @@ impl Op {
     }
 }
 
-/// Leading arguments of every workspace call. `core.symlinks=true` so a link is not read as a file.
-const WORKSPACE_LEADING: &[&str] = &[
+/// Leading arguments of every worktree call. `core.symlinks=true` so a link is not read as a file.
+const WORKTREE_LEADING: &[&str] = &[
     "--literal-pathspecs",
     "-c",
     "core.attributesFile=/dev/null",
@@ -1247,7 +1247,7 @@ const WORKSPACE_LEADING: &[&str] = &[
     "core.symlinks=true",
 ];
 
-/// Workspace leading plus the diff knobs `DiffRange` pins. A global `diff.mnemonicPrefix`,
+/// Worktree leading plus the diff knobs `DiffRange` pins. A global `diff.mnemonicPrefix`,
 /// `diff.noprefix`, `diff.interHunkContext` or `color.ui` would change the text the hunk parser reads.
 const HUNK_DIFF_LEADING: &[&str] = &[
     "--literal-pathspecs",
@@ -1656,8 +1656,8 @@ impl Runner {
         op.validate()?;
         let mut v: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_owned()];
         v.extend(LEADING.iter().map(OsString::from));
-        // Explicit authoring uses normal Git hooks. Automated workspace operations still disable them.
-        if !matches!(op, Op::Workspace(WorkspaceOp::CommitChange { .. })) {
+        // Explicit authoring uses normal Git hooks. Automated worktree operations still disable them.
+        if !matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
             v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));
         }
         v.extend(op.extra_leading().iter().map(OsString::from));
@@ -1728,15 +1728,15 @@ impl Runner {
         if matches!(op, Op::DiffRange { .. } | Op::DiffNumstat { .. }) {
             set("GIT_NO_REPLACE_OBJECTS", "1".into());
         }
-        if let Op::Workspace(workspace) = op {
+        if let Op::Worktree(worktree) = op {
             set("GIT_NO_REPLACE_OBJECTS", "1".into());
-            if let Some(index) = workspace.index() {
+            if let Some(index) = worktree.index() {
                 set("GIT_INDEX_FILE", index.as_os_str().to_owned());
             }
         }
         if matches!(
             op,
-            Op::BlameLines { .. } | Op::DiffNumstat { .. } | Op::Workspace(_)
+            Op::BlameLines { .. } | Op::DiffNumstat { .. } | Op::Worktree(_)
         ) {
             // a partial clone must not fetch a missing object: the call fails instead
             set("GIT_NO_LAZY_FETCH", "1".into());
@@ -1800,7 +1800,7 @@ impl Runner {
                 | Op::SyncMerge { .. }
                 | Op::SyncRebase { .. }
                 | Op::LandFastForward { .. }
-                | Op::Workspace(_)
+                | Op::Worktree(_)
         ) {
             // the checkout of a reset, merge or rebase runs the clean/smudge filters of the repository
             refuse_config(repo, &|section, sub_name, key| {
@@ -1824,12 +1824,12 @@ impl Runner {
                 ..self.limits
             },
             Op::DiffRange { .. }
-            | Op::Workspace(WorkspaceOp::StatusAll | WorkspaceOp::IgnoredEntries) => Limits {
+            | Op::Worktree(WorktreeOp::StatusAll | WorktreeOp::IgnoredEntries) => Limits {
                 max_stdout: 64 << 20,
                 ..self.limits
             },
             // removing or rewriting a large work tree, or sending its objects, takes longer than a read
-            Op::Workspace(WorkspaceOp::RemoveWorktree { .. } | WorkspaceOp::MoveHead { .. })
+            Op::Worktree(WorktreeOp::RemoveWorktree { .. } | WorktreeOp::MoveHead { .. })
             | Op::LandFastForward { .. }
             | Op::PublishBranch { .. } => Limits {
                 timeout: Duration::from_secs(900),
@@ -1839,7 +1839,7 @@ impl Runner {
         };
         // a step that changes files must not be stopped halfway by the Ctrl-C that stw handles itself
         let group = match op {
-            Op::Workspace(WorkspaceOp::RemoveWorktree { .. } | WorkspaceOp::MoveHead { .. })
+            Op::Worktree(WorktreeOp::RemoveWorktree { .. } | WorktreeOp::MoveHead { .. })
             | Op::LandFastForward { .. } => GroupMode::Own,
             _ => self.group,
         };
@@ -1852,7 +1852,7 @@ impl Runner {
         let stderr = shorten(&redact(&text, &self.secrets), 600);
         let diff_differences = matches!(
             op,
-            Op::Workspace(WorkspaceOp::DiffWorktreeU0 | WorkspaceOp::DiffSummary)
+            Op::Worktree(WorktreeOp::DiffWorktreeU0 | WorktreeOp::DiffSummary)
         ) && status.code() == Some(1);
         if status.success() || diff_differences {
             return Ok(Output { stdout, stderr });
@@ -2295,11 +2295,11 @@ fn mask_authorization(s: &str) -> String {
 
 #[cfg(test)]
 mod move_branch_args {
-    use super::{BranchRef, Hex40, WorkspaceOp};
+    use super::{BranchRef, Hex40, WorktreeOp};
 
     #[test]
     fn move_branch_keeps_the_expected_value_and_names_the_reflog() {
-        let op = WorkspaceOp::MoveBranch {
+        let op = WorktreeOp::MoveBranch {
             reference: BranchRef::parse("refs/heads/topic").unwrap(),
             new: Hex40::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
             expected: Hex40::parse("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap(),

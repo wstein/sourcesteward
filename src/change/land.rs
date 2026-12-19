@@ -14,7 +14,7 @@ use super::close::{self, Place, OPERATION_MARKERS};
 use super::proof::{changed_paths, proof, work_heads};
 use super::store::{Change, Ctx};
 use super::{edges, write_update, Refusal, Report, Result};
-use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::{p2s, short};
 use crate::repo::{is_ancestor, range_commits};
 
@@ -254,7 +254,7 @@ fn plan_rebase(
     let written = changed_paths(&mem, head, replay.tip)?;
     let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();
     let ignored = git_runner::shared()
-        .run(ws, Op::Workspace(WorkspaceOp::Untracked { ignored: true }))
+        .run(ws, Op::Worktree(WorktreeOp::Untracked { ignored: true }))
         .map_err(|e| Refusal::failed(format!("git ls-files: {e}")))?
         .stdout;
     let blocked: Vec<String> = ignored
@@ -306,7 +306,7 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
     let target = Hex40::parse(&new.to_string())
         .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
     git_runner::shared()
-        .run(ws, Op::Workspace(WorkspaceOp::MoveHead { target }))
+        .run(ws, Op::Worktree(WorktreeOp::MoveHead { target }))
         .map_err(|e| {
             Refusal::new(
                 "rebase-failed",
@@ -354,7 +354,7 @@ fn run_checks(
             );
         }
         let left = git_runner::shared()
-            .run(ws, Op::Workspace(WorkspaceOp::StatusAll))
+            .run(ws, Op::Worktree(WorktreeOp::StatusAll))
             .map_err(|e| Refusal::failed(format!("git status: {e}")))?
             .stdout;
         if !left.is_empty() {
@@ -1069,7 +1069,7 @@ fn require_prepare_workspace(
         ));
     }
     let status = git_runner::shared()
-        .run(ws, Op::Workspace(WorkspaceOp::StatusAll))
+        .run(ws, Op::Worktree(WorktreeOp::StatusAll))
         .map_err(|error| Refusal::failed(format!("git status: {error}")))?;
     if !status.stdout.is_empty() {
         return Err(Refusal::new(

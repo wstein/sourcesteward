@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::store::{now, Change, Ctx, RefUpdate, Workspace, CLOSED, LIVE};
 use super::{edges, Refusal, Result};
-use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::p2s;
 
 /// Ignored entries up to this size are copied; a larger one needs `--force` and is removed without a copy.
@@ -39,16 +39,16 @@ fn archive_limit() -> u64 {
         .unwrap_or(ARCHIVE_LIMIT)
 }
 
-fn run(dir: &Path, op: WorkspaceOp) -> std::result::Result<String, git_runner::GitError> {
+fn run(dir: &Path, op: WorktreeOp) -> std::result::Result<String, git_runner::GitError> {
     git_runner::shared()
-        .run(dir, Op::Workspace(op))
+        .run(dir, Op::Worktree(op))
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// The NUL separated output of a git call, as bytes (a file name need not be UTF-8).
-fn names(dir: &Path, op: WorkspaceOp) -> Result<Vec<PathBuf>> {
+fn names(dir: &Path, op: WorktreeOp) -> Result<Vec<PathBuf>> {
     let out = git_runner::shared()
-        .run(dir, Op::Workspace(op))
+        .run(dir, Op::Worktree(op))
         .map_err(|e| Refusal::failed(format!("git in {}: {e}", dir.display())))?;
     Ok(out
         .stdout
@@ -233,7 +233,7 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Resu
             format!("{} is a sparse checkout", ws.display()),
         );
     }
-    let dirty = names(ws, WorkspaceOp::StatusAll)?;
+    let dirty = names(ws, WorktreeOp::StatusAll)?;
     if !dirty.is_empty() {
         let shown: Vec<String> = dirty.iter().take(10).map(|p| p2s(p)).collect();
         return refuse(
@@ -260,7 +260,7 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Resu
         ..Removal::default()
     };
     let mut nested = Vec::new();
-    for entry in names(ws, WorkspaceOp::IgnoredEntries)? {
+    for entry in names(ws, WorktreeOp::IgnoredEntries)? {
         let mut walk = Walk::default();
         walk.visit(ws, &entry);
         nested.append(&mut walk.nested);
@@ -565,7 +565,7 @@ fn add_workspace(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()
     fs::create_dir(path)?;
     let made = run(
         &ctx.main,
-        WorkspaceOp::AddWorktree {
+        WorktreeOp::AddWorktree {
             path: target.to_string(),
             base,
             checkout: true,
@@ -727,7 +727,7 @@ pub fn close(
         if let Err(e) = ctx.save_local(&cid, &change.local) {
             return Err(undo_closing(ctx, change, ws, copy, e));
         }
-        if let Err(e) = run(&ctx.main, WorkspaceOp::RemoveWorktree { path }) {
+        if let Err(e) = run(&ctx.main, WorktreeOp::RemoveWorktree { path }) {
             let e = Refusal::new(
                 "worktree-remove-failed",
                 format!("git worktree remove: {e}"),
@@ -792,7 +792,7 @@ fn undo_closing(
     let back = (|| -> Result<bool> {
         if !ws.exists() {
             add_workspace(ctx, &cid, ws, change.head)?;
-        } else if ctx.admin_dir(ws).is_none() || !names(ws, WorkspaceOp::StatusAll)?.is_empty() {
+        } else if ctx.admin_dir(ws).is_none() || !names(ws, WorktreeOp::StatusAll)?.is_empty() {
             return Ok(false);
         }
         match &copy {
@@ -853,7 +853,7 @@ pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<P
     }
     let half = match ctx.workspace_state(&change) {
         Workspace::Ok { .. } => {
-            let out = run(&ws, WorkspaceOp::StatusAll)
+            let out = run(&ws, WorktreeOp::StatusAll)
                 .map_err(|e| Refusal::failed(format!("git status: {e}")))?;
             let lines: Vec<&str> = out.split('\0').filter(|l| !l.is_empty()).collect();
             // files that the removal had taken, next to files written since: nothing tracked was edited
@@ -904,7 +904,7 @@ fn resumable(ctx: &Ctx, change: &Change, path: &Path) -> Result<bool> {
     if head != Some(change.head) {
         return Ok(true);
     }
-    let out = run(path, WorkspaceOp::StatusAll)
+    let out = run(path, WorktreeOp::StatusAll)
         .map_err(|e| Refusal::failed(format!("git status: {e}")))?;
     Ok(!out
         .split('\0')

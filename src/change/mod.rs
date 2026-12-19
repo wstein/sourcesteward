@@ -23,7 +23,7 @@ use gix::ObjectId;
 use serde_json::{json, Map, Value};
 
 use crate::error::exit;
-use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::{p2s, print_json, short};
 use store::{Change, Ctx, Workspace, CLOSED, LIVE};
 
@@ -1170,7 +1170,7 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
     };
     let added = git_runner::shared().run(
         &ctx.main,
-        Op::Workspace(WorkspaceOp::AddWorktree {
+        Op::Worktree(WorktreeOp::AddWorktree {
             path: target.clone(),
             base: hex,
             checkout: true,

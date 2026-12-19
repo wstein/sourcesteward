@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{exit, Error, Result};
-use crate::git_runner::{self, Hex40, Op, WorkspaceOp as Git};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp as Git};
 
 const FORMAT: &str = "stw-workspace-v1";
 const PLAN_FORMAT: &str = "stw-workspace-plan-v1";
@@ -337,7 +337,7 @@ fn hunk_commit_apply(root: &Path, args: &CommitApplyArgs, doc: &Value) -> u8 {
 }
 
 fn git(root: &Path, op: Git) -> Result<Vec<u8>> {
-    Ok(git_runner::shared().run(root, Op::Workspace(op))?.stdout)
+    Ok(git_runner::shared().run(root, Op::Worktree(op))?.stdout)
 }
 
 fn parse_id(text: &str) -> Result<Hex40> {
@@ -465,7 +465,7 @@ fn check_path(root: &Path, name: &str) -> Result<()> {
 fn commit_tree(root: &Path, tree: Hex40, parents: Vec<Hex40>, message: &[u8]) -> Result<Hex40> {
     let out = git_runner::shared().run_with_stdin(
         root,
-        Op::Workspace(Git::CommitTree { tree, parents }),
+        Op::Worktree(Git::CommitTree { tree, parents }),
         Some(message),
     )?;
     output_id(out.stdout)

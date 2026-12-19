@@ -341,7 +341,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         ),
         (Op::PatchIdStable, Version(2, 30, 0)),
         (
-            Op::Workspace(stw::git_runner::WorkspaceOp::IndexEntries),
+            Op::Worktree(stw::git_runner::WorktreeOp::IndexEntries),
             Version(2, 46, 0),
         ),
         // `GIT_NO_LAZY_FETCH` is honored since 2.46; an older git would fetch missing objects of a partial clone
@@ -365,7 +365,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
     ];
     // no wildcard: a new `Op` does not compile until it is listed above
     let listed = |op: &Op| match op {
-        Op::Workspace(_)
+        Op::Worktree(_)
         | Op::FetchOrigin
         | Op::FetchOriginPrune { .. }
         | Op::FetchOriginNoPruneTags

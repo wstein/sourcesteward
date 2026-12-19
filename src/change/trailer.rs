@@ -7,7 +7,7 @@ use serde_json::json;
 use super::{
     close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Workspace,
 };
-use crate::git_runner::{self, Op, WorkspaceOp};
+use crate::git_runner::{self, Op, WorktreeOp};
 
 const REVIEW_LIMIT: usize = 200;
 
@@ -67,7 +67,7 @@ fn parse(ctx: &Ctx, message: &[u8]) -> Result<Vec<u8>> {
     Ok(git_runner::shared()
         .run_with_stdin(
             &ctx.top,
-            Op::Workspace(WorkspaceOp::InterpretChangeTrailers),
+            Op::Worktree(WorktreeOp::InterpretChangeTrailers),
             Some(message),
         )?
         .stdout)
@@ -138,7 +138,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     require_same_head(ctx, &admin, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
-        Op::Workspace(WorkspaceOp::CommitChange { amend }),
+        Op::Worktree(WorktreeOp::CommitChange { amend }),
         Some(&prepared),
     );
     let (after, branch) = ctx.head_of(&admin)?;

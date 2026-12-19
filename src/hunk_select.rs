@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::error::exit;
-use crate::git_runner::{self, BlamePath, BranchRef, GitError, Hex40, Op, WorkspaceOp};
+use crate::git_runner::{self, BlamePath, BranchRef, GitError, Hex40, Op, WorktreeOp};
 
 const SCHEMA: u8 = 1;
 const COMMAND: &str = "hunk-select";
@@ -33,20 +33,20 @@ impl Fail {
     }
 }
 
-fn git(root: &Path, op: WorkspaceOp) -> Result<Vec<u8>, Fail> {
+fn git(root: &Path, op: WorktreeOp) -> Result<Vec<u8>, Fail> {
     git_in(root, op, None)
 }
 
-fn git_in(root: &Path, op: WorkspaceOp, input: Option<&[u8]>) -> Result<Vec<u8>, Fail> {
-    match git_runner::shared().run_with_stdin(root, Op::Workspace(op), input) {
+fn git_in(root: &Path, op: WorktreeOp, input: Option<&[u8]>) -> Result<Vec<u8>, Fail> {
+    match git_runner::shared().run_with_stdin(root, Op::Worktree(op), input) {
         Ok(out) => Ok(out.stdout),
         Err(GitError::Exit { stderr, .. }) => Err(Fail::new("git", stderr, 1)),
         Err(error) => Err(Fail::new("git", error.to_string(), 1)),
     }
 }
 
-fn git_missing(root: &Path, op: WorkspaceOp) -> Result<Option<Vec<u8>>, Fail> {
-    match git_runner::shared().run(root, Op::Workspace(op)) {
+fn git_missing(root: &Path, op: WorktreeOp) -> Result<Option<Vec<u8>>, Fail> {
+    match git_runner::shared().run(root, Op::Worktree(op)) {
         Ok(out) => Ok(Some(out.stdout)),
         Err(GitError::Exit { .. }) => Ok(None),
         Err(error) => Err(Fail::new("git", error.to_string(), 1)),
@@ -273,10 +273,10 @@ fn effects() -> Value {
 }
 
 fn head_state(root: &Path) -> Result<(String, String), Fail> {
-    let head = text(&git(root, WorkspaceOp::RevParseHead)?)
+    let head = text(&git(root, WorktreeOp::RevParseHead)?)
         .trim()
         .to_string();
-    let symbolic = git_missing(root, WorkspaceOp::SymbolicRefHead)?;
+    let symbolic = git_missing(root, WorktreeOp::SymbolicRefHead)?;
     let Some(symbolic) = symbolic else {
         return Err(Fail::new("detached-head", "HEAD is detached", 1));
     };
@@ -290,7 +290,7 @@ fn head_state(root: &Path) -> Result<(String, String), Fail> {
 fn index_entry_for(root: &Path, path: &str) -> Result<Option<String>, Fail> {
     let out = git(
         root,
-        WorkspaceOp::LsFilesStage {
+        WorktreeOp::LsFilesStage {
             path: path_arg(path)?,
         },
     )?;
@@ -306,7 +306,7 @@ fn index_entry_for(root: &Path, path: &str) -> Result<Option<String>, Fail> {
 fn intent_to_add(root: &Path, path: &str) -> Result<bool, Fail> {
     let out = text(&git(
         root,
-        WorkspaceOp::LsFilesDebug {
+        WorktreeOp::LsFilesDebug {
             path: path_arg(path)?,
         },
     )?);
@@ -321,7 +321,7 @@ fn intent_to_add(root: &Path, path: &str) -> Result<bool, Fail> {
 }
 
 fn blob_hash_bytes(root: &Path, data: &[u8]) -> Result<String, Fail> {
-    Ok(text(&git_in(root, WorkspaceOp::HashObject, Some(data))?)
+    Ok(text(&git_in(root, WorktreeOp::HashObject, Some(data))?)
         .trim()
         .to_string())
 }
@@ -353,7 +353,7 @@ fn worktree_blob(root: &Path, path: &str) -> Result<Option<String>, Fail> {
 fn head_blob(root: &Path, path: &str) -> Result<Option<String>, Fail> {
     let Some(out) = git_missing(
         root,
-        WorkspaceOp::RevParseHeadPath {
+        WorktreeOp::RevParseHeadPath {
             path: path_arg(path)?,
         },
     )?
@@ -811,7 +811,7 @@ fn summary_path(raw: &str) -> Result<String, (&'static str, String)> {
 }
 
 fn summary_meta(root: &Path) -> Result<(Vec<Value>, Vec<Value>), Fail> {
-    let out = text(&git(root, WorkspaceOp::DiffSummary)?);
+    let out = text(&git(root, WorktreeOp::DiffSummary)?);
     let mut found = Vec::new();
     let mut refused = Vec::new();
     for line in out.lines() {
@@ -1025,7 +1025,7 @@ pub fn list_hunks(root: &Path, only: &[String]) -> Result<Value, Fail> {
     let (head, reference) = head_state(root)?;
     let mut refused = Vec::new();
     let mut hunks = Vec::new();
-    let diff = git(root, WorkspaceOp::DiffWorktreeU0)?;
+    let diff = git(root, WorktreeOp::DiffWorktreeU0)?;
     for raw in parse_diff_hunks(&diff) {
         if let Some(reason) = raw.fault {
             refused.push(json!({
@@ -1118,7 +1118,7 @@ pub fn list_hunks(root: &Path, only: &[String]) -> Result<Value, Fail> {
             hunks.push(meta);
         }
     }
-    let others = git(root, WorkspaceOp::LsFilesOthers)?;
+    let others = git(root, WorktreeOp::LsFilesOthers)?;
     for raw_path in others.split(|b| *b == 0) {
         if raw_path.is_empty() {
             continue;
@@ -1382,7 +1382,7 @@ fn tree_entry(root: &Path, commit: &str, path: &str) -> Result<Option<(String, S
         Hex40::parse(commit).ok_or_else(|| Fail::new("bad-plan", "commit id is not 40 hex", 1))?;
     let out = git(
         root,
-        WorkspaceOp::LsTreePath {
+        WorktreeOp::LsTreePath {
             treeish,
             path: path_arg(path)?,
         },
@@ -1446,7 +1446,7 @@ fn plan_index_actions(root: &Path, plan: &Value, new_commit: &str) -> Result<Vec
 }
 
 fn git_dir(root: &Path) -> Result<PathBuf, Fail> {
-    let raw = text(&git(root, WorkspaceOp::GitDir)?).trim().to_string();
+    let raw = text(&git(root, WorktreeOp::GitDir)?).trim().to_string();
     let path = PathBuf::from(&raw);
     if path.is_absolute() {
         Ok(path)
@@ -1546,7 +1546,7 @@ fn build_prepared_index(
             "remove" => {
                 git(
                     root,
-                    WorkspaceOp::UpdateIndexRemove {
+                    WorktreeOp::UpdateIndexRemove {
                         index: prepared.clone(),
                         path: path_arg(path)?,
                     },
@@ -1557,14 +1557,14 @@ fn build_prepared_index(
                 let oid = Hex40::parse(action["oid"].as_str().unwrap_or(""))
                     .ok_or_else(|| Fail::new("bad-index-action", "oid is not 40 hex", 1))?;
                 let op = if action["action"] == "add" {
-                    WorkspaceOp::UpdateIndexAdd {
+                    WorktreeOp::UpdateIndexAdd {
                         index: prepared.clone(),
                         mode,
                         oid,
                         path: path_arg(path)?,
                     }
                 } else {
-                    WorkspaceOp::UpdateIndexCacheinfo {
+                    WorktreeOp::UpdateIndexCacheinfo {
                         index: prepared.clone(),
                         mode,
                         oid,
@@ -1621,7 +1621,7 @@ fn publish(
         .map_err(|_| Fail::new("index-locked", "the real index is locked", 1))?;
     let result = (|| {
         recheck(root, plan)?;
-        let tip = text(&git(root, WorkspaceOp::RevParseHead)?)
+        let tip = text(&git(root, WorktreeOp::RevParseHead)?)
             .trim()
             .to_string();
         if tip != old_head {
@@ -1640,7 +1640,7 @@ fn publish(
         if index_entries_stay(actions) {
             git(
                 root,
-                WorkspaceOp::MoveBranch {
+                WorktreeOp::MoveBranch {
                     reference: branch,
                     new,
                     expected,
@@ -1655,7 +1655,7 @@ fn publish(
             .map_err(|e| Fail::new("index", e.to_string(), 1))?;
         git(
             root,
-            WorkspaceOp::MoveBranch {
+            WorktreeOp::MoveBranch {
                 reference: branch.clone(),
                 new,
                 expected,
@@ -1664,7 +1664,7 @@ fn publish(
         if let Err(error) = fs::rename(&lock_path, &index_path) {
             let rollback = git(
                 root,
-                WorkspaceOp::MoveBranch {
+                WorktreeOp::MoveBranch {
                     reference: branch,
                     new: expected,
                     expected: new,
@@ -1748,7 +1748,7 @@ pub fn apply_plan(
     let index_file = tmp.path().join("index");
     git(
         root,
-        WorkspaceOp::ReadTreeHead {
+        WorktreeOp::ReadTreeHead {
             index: index_file.clone(),
         },
     )?;
@@ -1761,16 +1761,16 @@ pub fn apply_plan(
         fs::write(&patch_path, &patch).map_err(|e| Fail::new("patch", e.to_string(), 1))?;
         git(
             root,
-            WorkspaceOp::ApplyCached {
+            WorktreeOp::ApplyCached {
                 index: index_file.clone(),
                 patch: patch_path,
             },
         )?;
     }
-    let tree = text(&git(root, WorkspaceOp::WriteTree(index_file))?)
+    let tree = text(&git(root, WorktreeOp::WriteTree(index_file))?)
         .trim()
         .to_string();
-    let head_tree = text(&git(root, WorkspaceOp::RevParseHeadTree)?)
+    let head_tree = text(&git(root, WorktreeOp::RevParseHeadTree)?)
         .trim()
         .to_string();
     if tree == head_tree {
@@ -1790,7 +1790,7 @@ pub fn apply_plan(
     }
     let commit = text(&git_in(
         root,
-        WorkspaceOp::CommitTree {
+        WorktreeOp::CommitTree {
             tree: tree_id,
             parents: vec![parent],
         },
