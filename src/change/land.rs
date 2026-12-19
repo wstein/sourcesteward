@@ -519,6 +519,30 @@ fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) ->
     Ok(())
 }
 
+/// The target already has the reviewed saved head: landing moves nothing and only closes the change, so
+/// older saved heads (a rewrite, kept commits) do not hold it back. They stay reachable through the
+/// recovery refs of the closed change. Anything else, also unsaved work, keeps the tips as they are.
+fn tips_of_a_closing(
+    ctx: &Ctx,
+    stored: &Change,
+    unsaved: bool,
+    tips: Vec<ObjectId>,
+    reviewed: Option<ObjectId>,
+    target: ObjectId,
+) -> Result<Vec<ObjectId>> {
+    match reviewed {
+        Some(head)
+            if !unsaved
+                && head == stored.head
+                && tips.contains(&head)
+                && is_ancestor(&ctx.repo, head, target)? =>
+        {
+            Ok(vec![head])
+        }
+        _ => Ok(tips),
+    }
+}
+
 pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
@@ -591,6 +615,14 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         .as_deref()
         .map(super::full_id)
         .transpose()?;
+    let tips = tips_of_a_closing(
+        ctx,
+        &change,
+        update.change.head != change.head,
+        tips,
+        reviewed,
+        old,
+    )?;
     require_reviewed(&tips, reviewed, cid)?;
 
     if options.reviewed {
@@ -882,6 +914,14 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         let current = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
         let update = close::unsaved(ctx, &change, &place)?;
         let tips = work_heads(ctx, &update.change)?;
+        let tips = tips_of_a_closing(
+            ctx,
+            &change,
+            update.change.head != change.head,
+            tips,
+            reviewed,
+            current,
+        )?;
         require_reviewed(&tips, reviewed, cid)?;
         let change = write_update(ctx, &change, &update)?;
         let proof = prove_all(ctx, &tips, current)?.map_err(|(tip, why)| {

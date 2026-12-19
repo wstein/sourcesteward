@@ -1429,3 +1429,97 @@ fn prepare_reports_conflicts_before_writing_objects_or_moving_any_ref() {
     );
     assert_eq!(main_head(&fx), onto);
 }
+
+/// A change with the commits `old` (by subject), saved, and then written again beside them with the same
+/// subjects and another patch (what a rebase with a conflict resolution makes). `again` of the new
+/// commits are made, after `parents` commits that no old head has. The second save is a rewrite, so the
+/// first head stays a predecessor. Returns the id, the workspace, the old and the new saved head.
+fn rewritten_change(
+    fx: &Fx,
+    old: &[(&str, &str)],
+    again: &[(&str, &str)],
+    parents: usize,
+) -> (String, PathBuf, String, String) {
+    let (id, ws) = start(&fx.path);
+    let mut first = String::new();
+    for (file, subject) in old {
+        first = commit(&ws, file, &format!("{subject}\n"), subject);
+    }
+    json(&ws, &["save"], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    for n in 0..parents {
+        commit(&ws, &format!("parent{n}"), "p\n", &format!("parent {n}"));
+    }
+    let mut new = String::new();
+    for (file, subject) in again {
+        new = commit(&ws, file, "resolved\n", subject);
+    }
+    let doc = json(&ws, &["save"], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(doc["new_head"], new.as_str(), "{doc}");
+    (id, ws, first, new)
+}
+
+const AB: [(&str, &str); 2] = [("a1", "feat a"), ("b1", "feat b")];
+
+#[test]
+fn a_head_that_the_target_has_closes_despite_older_saved_heads() {
+    // also when the commits below the head were never in base..head (a rewritten parent change)
+    for parents in [0, 2] {
+        let fx = repo();
+        let (id, _ws, old, new) = rewritten_change(&fx, &AB, &AB, parents);
+        git(&fx.path, &["merge", "-q", "--ff-only", &new]);
+        let doc = json(&fx.path, &["land", &id, "--expect-head", &new], 0);
+        assert_eq!(doc["moved"], false, "{doc}");
+        assert_eq!(main_head(&fx), new);
+        assert!(!live(&fx, &id));
+        // the older head stays reachable
+        assert_eq!(git(&fx.path, &["cat-file", "-t", &old]), "commit");
+    }
+}
+
+#[test]
+fn a_head_that_the_target_lacks_keeps_the_old_refusals() {
+    let fx = repo();
+    // "feat b" is not written again: the new head would lose it
+    let (id, ws, _old, new) = rewritten_change(&fx, &AB, &AB[..1], 0);
+    refused(&fx, &ws, &[&id, "--expect-head", &new], "review-outdated");
+    refused(&fx, &ws, &[&id], "several-work-heads");
+}
+
+#[test]
+fn two_commits_with_one_subject_and_one_taken_over_stay_refused() {
+    let fx = repo();
+    let old = [("a1", "feat a"), ("b1", "feat b"), ("b2", "feat b")];
+    let (id, ws, _old, new) = rewritten_change(&fx, &old, &old[..2], 0);
+    refused(&fx, &ws, &[&id, "--expect-head", &new], "review-outdated");
+    refused(&fx, &ws, &[&id], "several-work-heads");
+}
+
+#[test]
+fn an_old_head_in_the_target_is_not_the_reviewed_head() {
+    let fx = repo();
+    let (id, ws, old, new) = rewritten_change(&fx, &AB, &AB, 0);
+    git(&fx.path, &["merge", "-q", "--ff-only", &old]);
+    refused(&fx, &ws, &[&id, "--expect-head", &old], "review-outdated");
+    refused(&fx, &ws, &[&id, "--expect-head", &new], "review-outdated");
+}
+
+#[test]
+fn an_unsaved_commit_is_not_hidden_by_a_head_that_the_target_has() {
+    let fx = repo();
+    let (id, ws, _old, new) = rewritten_change(&fx, &AB, &AB, 0);
+    git(&fx.path, &["merge", "-q", "--ff-only", &new]);
+    commit(&ws, "late", "l\n", "late");
+    refused(&fx, &ws, &[&id, "--expect-head", &new], "review-outdated");
+}
+
+#[test]
+fn expect_head_lands_a_change_without_older_heads_as_before() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    json(&ws, &["save"], 0);
+    let doc = json(&fx.path, &["land", &id, "--expect-head", &head], 0);
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert_eq!(main_head(&fx), head);
+}
