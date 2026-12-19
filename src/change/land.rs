@@ -519,15 +519,16 @@ fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) ->
     Ok(())
 }
 
-/// The work tips of a landing: with `--expect-head` the saved predecessors of the change are no work.
+/// The work tips of a landing: with `--expect-head` the saved predecessors that the head took over are no work.
 fn reviewed_tips(
+    ctx: &Ctx,
     stored: &Change,
     tips: Vec<ObjectId>,
     reviewed: Option<ObjectId>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>> {
     match reviewed {
-        Some(head) => without_saved_predecessors(stored, tips, head),
-        None => tips,
+        Some(head) => without_saved_predecessors(ctx, stored, tips, head),
+        None => Ok(tips),
     }
 }
 
@@ -589,7 +590,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         .as_deref()
         .map(super::full_id)
         .transpose()?;
-    let tips = reviewed_tips(&change, work_heads(ctx, &update.change)?, reviewed);
+    let tips = reviewed_tips(ctx, &change, work_heads(ctx, &update.change)?, reviewed)?;
     if tips.is_empty() {
         return Err(Refusal::new(
             "no-commits",
@@ -810,7 +811,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             }
             if reviewed.is_some() {
                 let latest = close::unsaved(ctx, &change, &place)?;
-                let tips = reviewed_tips(&change, work_heads(ctx, &latest.change)?, reviewed);
+                let tips = reviewed_tips(ctx, &change, work_heads(ctx, &latest.change)?, reviewed)?;
                 require_reviewed(&tips, reviewed, cid)?;
             }
             let current = ctx.reference(&target.refname)?;
@@ -894,7 +895,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
         let current = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
         let update = close::unsaved(ctx, &change, &place)?;
-        let tips = reviewed_tips(&change, work_heads(ctx, &update.change)?, reviewed);
+        let tips = reviewed_tips(ctx, &change, work_heads(ctx, &update.change)?, reviewed)?;
         require_reviewed(&tips, reviewed, cid)?;
         let change = write_update(ctx, &change, &update)?;
         let proof = prove_all(ctx, &tips, current)?.map_err(|(tip, why)| {

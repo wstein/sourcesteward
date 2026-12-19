@@ -1430,14 +1430,20 @@ fn prepare_reports_conflicts_before_writing_objects_or_moving_any_ref() {
     assert_eq!(main_head(&fx), onto);
 }
 
-/// A change whose second save is a rewrite beside the first: the first head stays as a predecessor.
-/// Returns the id, the workspace, the old and the new saved head.
-fn rewritten_change(fx: &Fx) -> (String, PathBuf, String, String) {
-    let (id, ws, old) = change_with(fx, "one");
+/// A change with the commits "feat a" and "feat b", saved, and then written again beside them with the
+/// same subjects and author but another patch (what a rebase with a conflict resolution makes). Only
+/// the first `again` commits are written again. The second save is a rewrite: the first head stays a
+/// predecessor. Returns the id, the workspace, the old and the new saved head.
+fn rewritten_change(fx: &Fx, again: usize) -> (String, PathBuf, String, String) {
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "a1", "a\n", "feat a");
+    let old = commit(&ws, "b1", "b\n", "feat b");
     json(&ws, &["save"], 0);
     git(&ws, &["checkout", "-q", "--detach", "main"]);
-    commit(&ws, "pad", "p\n", "pad");
-    let new = commit(&ws, "two", "2\n", "two");
+    let mut new = String::new();
+    for (file, subject) in [("a1", "feat a"), ("b1", "feat b")].iter().take(again) {
+        new = commit(&ws, file, "resolved\n", subject);
+    }
     let doc = json(&ws, &["save"], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
     assert_eq!(doc["new_head"], new.as_str(), "{doc}");
@@ -1447,7 +1453,7 @@ fn rewritten_change(fx: &Fx) -> (String, PathBuf, String, String) {
 #[test]
 fn expect_head_ignores_saved_predecessor_tips() {
     let fx = repo();
-    let (id, ws, old, new) = rewritten_change(&fx);
+    let (id, ws, old, new) = rewritten_change(&fx, 2);
     assert_ne!(old, new);
     // without a reviewed head the two saved heads are still two works
     refused(&fx, &ws, &[&id], "several-work-heads");
@@ -1460,7 +1466,7 @@ fn expect_head_ignores_saved_predecessor_tips() {
 #[test]
 fn a_saved_predecessor_does_not_keep_a_contained_head_from_closing() {
     let fx = repo();
-    let (id, _ws, _old, new) = rewritten_change(&fx);
+    let (id, _ws, _old, new) = rewritten_change(&fx, 2);
     git(&fx.path, &["merge", "-q", "--ff-only", &new]);
     let out = stw(&fx.path, &["land", &id, "--expect-head", &new]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -1468,6 +1474,19 @@ fn a_saved_predecessor_does_not_keep_a_contained_head_from_closing() {
     assert!(text.contains("its work is in main already"), "{text}");
     assert_eq!(main_head(&fx), new);
     assert!(!live(&fx, &id));
+}
+
+#[test]
+fn a_saved_predecessor_with_a_commit_that_was_dropped_stays_work() {
+    let fx = repo();
+    // "feat b" is not written again: landing the new head would lose it
+    let (id, ws, old, new) = rewritten_change(&fx, 1);
+    let doc = refused(&fx, &ws, &[&id, "--expect-head", &new], "review-outdated");
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(&old),
+        "{doc}"
+    );
+    assert!(!git(&fx.path, &["branch", "--contains", &old]).contains("main"));
 }
 
 #[test]
@@ -1488,7 +1507,7 @@ fn an_unsaved_second_work_tip_is_not_a_saved_predecessor() {
 #[test]
 fn a_wrong_expect_head_stays_review_outdated_with_saved_predecessors() {
     let fx = repo();
-    let (id, ws, old, new) = rewritten_change(&fx);
+    let (id, ws, old, new) = rewritten_change(&fx, 2);
     // the old head is a predecessor, not the current head of the change
     refused(&fx, &ws, &[&id, "--expect-head", &old], "review-outdated");
     let other = main_head(&fx);
