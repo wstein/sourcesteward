@@ -14,6 +14,12 @@ const MAY_SAY_WORKSPACE: &[&str] = &[
     "reads the workspace name from its environment",
     "workspace with it; without it the helper finds no token",
     "for the Workspace (`clone = false`)",
+    // the key of local change records written before the rename is read as data, in these places only
+    "LEGACY_WORKTREE_KEY",
+    "written before the rename names the checkout",
+    "legacy_workspace_key",
+    "doc[\"workspace\"] = ws;",
+    "file.get(\"workspace\")",
     // formats of data that is already stored: renaming them would orphan checkpoints and saved plans
     "\"stw-workspace-v1\"",
     "\"stw-workspace-plan-v1\"",
@@ -44,6 +50,7 @@ fn worktree_files() -> Vec<PathBuf> {
         "git_runner",
         "hunk_select",
         "selective_commit",
+        "check_runner",
         "worktree",
         "workspace",
     ] {
