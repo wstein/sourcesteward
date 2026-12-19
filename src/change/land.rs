@@ -525,11 +525,16 @@ fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) ->
 fn tips_of_a_closing(
     ctx: &Ctx,
     stored: &Change,
-    unsaved: bool,
+    looked_at: &Change,
     tips: Vec<ObjectId>,
     reviewed: Option<ObjectId>,
     target: ObjectId,
 ) -> Result<Vec<ObjectId>> {
+    // work that the record does not hold yet: another head, or a tip that the saved record lacks
+    let unsaved = looked_at.head != stored.head || {
+        let saved = work_heads(ctx, stored).unwrap_or_default();
+        tips.iter().any(|tip| !saved.contains(tip))
+    };
     match reviewed {
         Some(head)
             if !unsaved
@@ -615,14 +620,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         .as_deref()
         .map(super::full_id)
         .transpose()?;
-    let tips = tips_of_a_closing(
-        ctx,
-        &change,
-        update.change.head != change.head,
-        tips,
-        reviewed,
-        old,
-    )?;
+    let tips = tips_of_a_closing(ctx, &change, &update.change, tips, reviewed, old)?;
     require_reviewed(&tips, reviewed, cid)?;
 
     if options.reviewed {
@@ -914,14 +912,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         let current = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
         let update = close::unsaved(ctx, &change, &place)?;
         let tips = work_heads(ctx, &update.change)?;
-        let tips = tips_of_a_closing(
-            ctx,
-            &change,
-            update.change.head != change.head,
-            tips,
-            reviewed,
-            current,
-        )?;
+        let tips = tips_of_a_closing(ctx, &change, &update.change, tips, reviewed, current)?;
         require_reviewed(&tips, reviewed, cid)?;
         let change = write_update(ctx, &change, &update)?;
         let proof = prove_all(ctx, &tips, current)?.map_err(|(tip, why)| {

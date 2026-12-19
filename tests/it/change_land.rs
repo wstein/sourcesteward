@@ -1523,3 +1523,21 @@ fn expect_head_lands_a_change_without_older_heads_as_before() {
     assert_eq!(doc["moved"], true, "{doc}");
     assert_eq!(main_head(&fx), head);
 }
+
+#[test]
+fn an_unsaved_commit_below_a_workspace_back_at_the_head_is_not_closed_over() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    json(&ws, &["save"], 0);
+    // a commit that no record has, then the workspace is at the saved head again
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let lost = commit(&ws, "lost", "l\n", "lost");
+    git(&ws, &["checkout", "-q", "--detach", &head]);
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    let doc = refused(&fx, &ws, &[&id, "--expect-head", &head], "review-outdated");
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(&lost),
+        "{doc}"
+    );
+    assert!(git(&fx.path, &["branch", "--contains", &lost]).is_empty());
+}
