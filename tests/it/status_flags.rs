@@ -252,6 +252,21 @@ fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_list
         before["repos"][0]["counts"]["worktrees"]
     );
     assert!(!v.to_string().contains(".trash"), "{v}");
+    // only `.worktrees/.trash` is the trash: a `.trash` folder anywhere else is a worktree in use
+    fx.branch("elsewhere", c0);
+    real_worktree_at(
+        &fx,
+        "elsewhere",
+        "elsewhere",
+        &fx.path.join("other/.trash/x"),
+    );
+    let v = json_of(&stw(None, &args));
+    assert_eq!(
+        v["repos"][0]["counts"]["worktrees"].as_u64().unwrap(),
+        before["repos"][0]["counts"]["worktrees"].as_u64().unwrap() + 1,
+        "{v}"
+    );
+    assert!(v.to_string().contains("other/.trash/x"), "{v}");
 }
 
 #[test]

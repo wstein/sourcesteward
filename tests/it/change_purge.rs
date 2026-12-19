@@ -366,3 +366,54 @@ fn stw_text(fx: &Fx, args: &[&str]) -> String {
         .unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
+
+#[test]
+fn a_trash_that_turns_into_a_link_during_apply_stops_the_deletions() {
+    let fx = repo();
+    let (_, first) = closed_at(&fx, OLD);
+    let (_, second) = closed_at(&fx, "20200102T000000Z");
+    let sum = text(&json(&fx.path, &["purge"], 0)["plan_sum"]);
+    // right after git removed the first entry, `.trash` is replaced by a link to its folder
+    let wt = fx.path.join(".worktrees");
+    let swap = format!(
+        "if [ ! -L '{t}' ]; then mv '{t}' '{r}' && ln -s '{r}' '{t}'; fi",
+        t = wt.join(".trash").display(),
+        r = wt.join("trash-real").display()
+    );
+    let bin = tempfile::tempdir().unwrap();
+    let path = fake_git_wrapping(bin.path(), "worktree remove", "", &swap);
+    let doc = json_with_path(
+        &fx.path,
+        &["purge", "--apply", "--plan-sum", &sum],
+        &path,
+        1,
+    );
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("failed 1"),
+        "{doc}"
+    );
+    assert!(!wt
+        .join("trash-real")
+        .join(first.file_name().unwrap())
+        .exists());
+    assert!(wt
+        .join("trash-real")
+        .join(second.file_name().unwrap())
+        .is_dir());
+}
+
+#[test]
+fn a_worktrees_folder_that_is_a_link_keeps_every_entry() {
+    let fx = repo();
+    let real = fx.path.join("real-worktrees");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, fx.path.join(".worktrees")).unwrap();
+    let (id, dir) = closed_at(&fx, OLD);
+    let doc = json(&fx.path, &["purge"], 0);
+    assert_eq!(doc["delete_count"], 0, "{doc}");
+    assert_eq!(entry(&doc, &id)["reason"], "registered-elsewhere", "{doc}");
+    assert!(real.join(".trash").join(dir.file_name().unwrap()).is_dir());
+}

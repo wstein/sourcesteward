@@ -82,7 +82,10 @@ in that folder). Kept with a reason and never deleted: a link or a file (`not-a-
 registered for another path (`registered-elsewhere`). `purge` is not journaled: no ref moves, so `stw undo` has nothing to
 take back, and a deleted entry is gone. `abandon` and `land` write no operation record either (see `stw undo`).
 
-`stw change reopen` takes the folder that the closed record names (`closed.trash`), else the newest entry of the id.
+`stw change reopen` takes the folder that the closed record names (`closed.trash`); when that folder is gone the answer is
+`trash-missing` and no other entry of the id stands in for it. Only a record without a name (an older version, a close that
+a second run finished) falls back to the newest entry of the id. When `.worktrees` is a link, `purge` keeps every entry
+(`registered-elsewhere`): the registrations name the real path.
 `stw status` does not count or list worktrees below `.worktrees/.trash/`.
 
 A run that is killed inside `git worktree move` (UNKNOWN: not tested at that instant) can leave the folder at its new
