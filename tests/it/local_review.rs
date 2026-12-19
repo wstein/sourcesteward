@@ -1060,6 +1060,108 @@ fn overdepth_history_fails_closed_in_status_check_and_inbox() {
 }
 
 #[test]
+fn review_post_leases_current_head_and_requires_explicit_historical_vote() {
+    let fx = fixture();
+    let (id, workspace, old) = saved(&fx.path);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let meta = format!("refs/stw/review/{id}/meta");
+    let saved_ref = format!("refs/stw/changes/{id}/head");
+    let prior = git(&fx.path, &["rev-parse", &meta]);
+    let new = commit(&workspace, "new", "new\n", "New work");
+    let marker = fx.path.join("post-leased");
+    let reached = marker.with_extension("reached");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "review",
+            "post",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+1",
+            "--as",
+            "sol",
+            "--json",
+        ])
+        .env("STW_UNDO_PAUSE_AT", "before-review-post-refs")
+        .env("STW_UNDO_PAUSE_FILE", &marker)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..250 {
+        if reached.exists() {
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            panic!("review post exited before its ref lease");
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if !reached.exists() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("review post did not reach its ref lease");
+    }
+    git(&fx.path, &["update-ref", &saved_ref, &new, &old]);
+    fs::write(&marker, "release").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()["code"],
+        "review-head-moved"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), prior);
+    assert_eq!(git(&fx.path, &["rev-parse", &saved_ref]), new);
+    git(&fx.path, &["update-ref", &saved_ref, &old, &new]);
+    change(&workspace, &["save", &id], 0);
+    let refused = review(
+        &fx.path,
+        "sol",
+        &["post", "--head", &old, "--vote", "Code-Review=+1"],
+        1,
+    );
+    assert_eq!(refused["code"], "review-head-moved");
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), prior);
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            "--historical",
+            "--head",
+            &old,
+            "--vote",
+            "Code-Review=+1",
+        ],
+        0,
+    );
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "comment",
+            "--head",
+            &old,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "nit",
+            "--text",
+            "Historical finding",
+        ],
+        0,
+    );
+    review(
+        &fx.path,
+        "sol",
+        &["post", "--head", &new, "--vote", "Code-Review=+1"],
+        0,
+    );
+}
+
+#[test]
 fn review_concurrent_history_and_malformed_tip() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
@@ -1979,6 +2081,89 @@ fn legacy_verified_is_ignored_and_not_exposed_in_review_status() {
         "no-review"
     );
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), pure);
+}
+
+#[test]
+fn reviewed_land_leases_saved_head_and_metadata_in_target_transaction() {
+    for race in ["head", "meta"] {
+        let fx = fixture();
+        let (id, workspace, head) = saved(&fx.path);
+        let base = git(&fx.path, &["rev-parse", "HEAD"]);
+        let target = "refs/heads/staging";
+        git(&fx.path, &["branch", "staging", &base]);
+        review(&fx.path, "terra", &["start", &id, "--base", &base], 0);
+        let reason = fx.path.join("rationale.txt");
+        fs::write(&reason, "Reviewed exact changes.").unwrap();
+        review(
+            &fx.path,
+            "sol",
+            &[
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        );
+        let marker = fx.path.join("land-leased");
+        let reached = marker.with_extension("reached");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args([
+                "change",
+                "land",
+                &id,
+                "--reviewed",
+                "--into",
+                target,
+                "--expect-head",
+                &head,
+                "--expect-target",
+                &base,
+                "--json",
+            ])
+            .env("STW_UNDO_PAUSE_AT", "before-reviewed-land-refs")
+            .env("STW_UNDO_PAUSE_FILE", &marker)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..250 {
+            if reached.exists() {
+                break;
+            }
+            if child.try_wait().unwrap().is_some() {
+                panic!("reviewed land exited before its target lease");
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !reached.exists() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("reviewed land did not reach its target lease");
+        }
+        let reference = format!("refs/stw/changes/{id}/{race}");
+        let prior = git(&fx.path, &["rev-parse", &reference]);
+        let replacement = if race == "head" {
+            base.clone()
+        } else {
+            let mut record: Value =
+                serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &prior])).unwrap();
+            record["fixture_race"] = json!(true);
+            let file = fx.path.join("racing-meta");
+            fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+            git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()])
+        };
+        git(&fx.path, &["update-ref", &reference, &replacement, &prior]);
+        fs::write(&marker, "release").unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(1), "{race} {result:?}");
+        assert_eq!(git(&fx.path, &["rev-parse", target]), base, "{race}");
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), replacement);
+        assert_eq!(git(&workspace, &["rev-parse", "HEAD"]), head);
+    }
 }
 
 #[test]

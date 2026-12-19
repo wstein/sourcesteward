@@ -65,6 +65,9 @@ pub(crate) enum Command {
         votes: Vec<String>,
         #[arg(long, value_name = "FILE|-")]
         body_file: Option<PathBuf>,
+        /// Explicitly post to a previously requested historical patch set
+        #[arg(long)]
+        historical: bool,
     },
     /// Record an inline finding on the saved Git tree
     Comment {
@@ -302,11 +305,27 @@ impl Command {
                 head,
                 votes,
                 body_file,
+                historical,
                 ..
             } => {
                 let (subject, ps) = for_head(ctx, &head)?;
+                let prior = subject.change.head != ps.head || subject.change.closed;
+                if prior && !historical {
+                    return Err(Issue::new(
+                        1,
+                        "review-head-moved",
+                        "post requires the current saved head; use --historical for a requested prior patch set",
+                    ));
+                }
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
+                if prior && review.rows(ps.head).is_empty() {
+                    return Err(Issue::new(
+                        1,
+                        "unknown-head",
+                        "no review requested for this historical head",
+                    ));
+                }
                 let base = actionable_base(&review, ps)?;
                 let votes = parse_votes(&votes)?;
                 let code = votes.get("Code-Review").and_then(Value::as_i64);
@@ -349,37 +368,33 @@ impl Command {
                 }
                 let inheritance = inherit_request(ctx, &review, ps, base)?;
                 let kind = if code.is_some() { "review" } else { "vote" };
-                let entry = append(
-                    ctx,
-                    &actor,
-                    &subject,
-                    ps,
-                    base,
-                    json!({"kind":kind,
-                        "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line, "independent":code.map(|_| trusted),
-                    }),
-                    |_, history| {
-                        if code == Some(2)
-                            && Review::from_subject(ctx, &subject, history)?
-                                .overview(ps)
-                                .blocking()
-                        {
-                            Err(Issue::new(
-                                1,
-                                "clear-with-open-blocking",
-                                "resolve open blocking findings before posting CLEAR",
-                            ))
-                        } else if verdict == "CLEAR" && !body.chars().any(|c| c.is_alphanumeric()) {
-                            Err(Issue::new(
-                                1,
-                                "clear-rationale-required",
-                                "give a concise reason for CLEAR with --body-file FILE or --body-file -",
-                            ))
-                        } else {
-                            Ok(())
-                        }
-                    },
-                )?;
+                let mut fields = json!({"kind":kind,
+                    "inheritance":inheritance, "votes":votes, "body":policy::clean(&body, 2000), "patch_id":patch_id, "line":line, "independent":code.map(|_| trusted),
+                });
+                if prior {
+                    fields["historical"] = json!(true);
+                }
+                let entry = append(ctx, &actor, &subject, ps, base, fields, |_, history| {
+                    if code == Some(2)
+                        && Review::from_subject(ctx, &subject, history)?
+                            .overview(ps)
+                            .blocking()
+                    {
+                        Err(Issue::new(
+                            1,
+                            "clear-with-open-blocking",
+                            "resolve open blocking findings before posting CLEAR",
+                        ))
+                    } else if verdict == "CLEAR" && !body.chars().any(|c| c.is_alphanumeric()) {
+                        Err(Issue::new(
+                            1,
+                            "clear-rationale-required",
+                            "give a concise reason for CLEAR with --body-file FILE or --body-file -",
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })?;
                 Ok(json!({"v":1, "entry":entry, "line":line}))
             }
             Self::Comment {
@@ -842,7 +857,19 @@ fn append(
     if !actor.model.is_empty() {
         fields["model"] = json!(actor.model);
     }
-    store::append(ctx, id, fields, verify)
+    let saved =
+        if matches!(text(&fields, "kind"), "review" | "vote") && fields["historical"] != true {
+            Some((
+                ps.head,
+                subject
+                    .change
+                    .meta_oid
+                    .ok_or_else(|| Issue::incomplete("missing saved Change metadata"))?,
+            ))
+        } else {
+            None
+        };
+    store::append(ctx, id, fields, saved, verify)
 }
 
 fn bounded_note(note: &str, required: bool) -> Result<()> {
@@ -1155,7 +1182,7 @@ pub(in crate::change) fn reviewed_landing(
     cid: &str,
     base: ObjectId,
     head: ObjectId,
-) -> crate::change::Result<(String, ObjectId)> {
+) -> crate::change::Result<(String, ObjectId, ObjectId)> {
     let checked = (|| -> Result<_> {
         let subject = versions::resolve(ctx, Some(cid))?;
         let ps = subject.current(None)?;
@@ -1179,7 +1206,11 @@ pub(in crate::change) fn reviewed_landing(
                 "a direct CLEAR in an open request with no blockers is required",
             ));
         }
-        Ok((store::ref_name(cid), tip))
+        let meta = subject
+            .change
+            .meta_oid
+            .ok_or_else(|| Issue::incomplete("missing saved Change metadata"))?;
+        Ok((store::ref_name(cid), tip, meta))
     })();
     checked.map_err(|issue| {
         crate::change::Refusal::new(

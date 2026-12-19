@@ -672,6 +672,9 @@ Options:
       --body-file <FILE|->
 
 
+      --historical
+          Explicitly post to a previously requested historical patch set
+
   -h, --help
           Print help (see a summary with '-h')
 

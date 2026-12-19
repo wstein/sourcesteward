@@ -808,10 +808,21 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 }
                 let mut updates = vec![(target.refname.clone(), Some(expected), Some(head))];
                 if options.reviewed {
-                    let (review_ref, meta) =
+                    let (review_ref, review_meta, change_meta) =
                         super::local_review::reviewed_landing(ctx, cid, expected, head)?;
-                    // Compare the reviewed metadata in the same ref transaction as the target.
-                    updates.push((review_ref, Some(meta), Some(meta)));
+                    // Lease all three saved values in the same transaction as the target.
+                    updates.push((review_ref, Some(review_meta), Some(review_meta)));
+                    updates.push((
+                        format!("{}{cid}/head", super::store::LIVE),
+                        Some(head),
+                        Some(head),
+                    ));
+                    updates.push((
+                        format!("{}{cid}/meta", super::store::LIVE),
+                        Some(change_meta),
+                        Some(change_meta),
+                    ));
+                    crate::journal::pause_point("before-reviewed-land-refs");
                 }
                 ctx.update_refs(&updates)?;
                 moved = true;

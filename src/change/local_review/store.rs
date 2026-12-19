@@ -28,6 +28,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("Stw-Patch-Id", "patch_id"),
     ("Stw-From", "from"),
     ("Stw-Carry-Proof", "proof"),
+    ("Stw-Historical", "historical"),
     ("Stw-Inherited-From", "inherited_from"),
     ("Stw-Body", "body"),
     ("Stw-Protocol-Line", "line"),
@@ -186,6 +187,11 @@ fn valid(entry: &Value, subject: &str) -> bool {
         }
     }
     if !entry["proof"].is_null() && (text(entry, "kind") != "carry" || entry["proof"] != "msg-only")
+    {
+        return false;
+    }
+    if !entry["historical"].is_null()
+        && (!matches!(text(entry, "kind"), "review" | "vote") || entry["historical"] != true)
     {
         return false;
     }
@@ -493,6 +499,7 @@ pub(super) fn append(
     ctx: &crate::change::store::Ctx,
     change: &str,
     mut entry: Value,
+    saved: Option<(ObjectId, ObjectId)>,
     verify: impl Fn(&[&Value], &[Value]) -> Result<()>,
 ) -> Result<Value> {
     let name = ref_name(change);
@@ -502,7 +509,21 @@ pub(super) fn append(
         .filter(|value| !value.is_null());
     let subject = format!("change:{change}");
     let head = text(&entry, "head").to_owned();
+    let head_ref = format!("{}{change}/", crate::change::store::LIVE);
+    let saved_head = format!("{head_ref}head");
+    let saved_meta = format!("{head_ref}meta");
     for _ in 0..8 {
+        if let Some((head, meta)) = saved {
+            if ctx.reference(&saved_head)? != Some(head)
+                || ctx.reference(&saved_meta)? != Some(meta)
+            {
+                return Err(Issue::new(
+                    1,
+                    "review-head-moved",
+                    "the saved Change head or metadata changed before posting",
+                ));
+            }
+        }
         let previous = tip(ctx, change)?;
         let history = read(&ctx.repo, change, previous)?;
         if history.len() >= LIMIT {
@@ -569,7 +590,13 @@ pub(super) fn append(
             return Err(Issue::incomplete("invalid review action"));
         }
         let next = write(&ctx.repo, parent, &entry)?;
-        match ctx.update_refs(&[(name.clone(), previous, Some(next))]) {
+        let mut updates = vec![(name.clone(), previous, Some(next))];
+        if let Some((head, meta)) = saved {
+            updates.push((saved_head.clone(), Some(head), Some(head)));
+            updates.push((saved_meta.clone(), Some(meta), Some(meta)));
+            crate::journal::pause_point("before-review-post-refs");
+        }
+        match ctx.update_refs(&updates) {
             Ok(()) => return Ok(entry),
             Err(error) if error.code == "moved-since" => {}
             Err(error) => return Err(error.into()),
