@@ -16,7 +16,27 @@ use crate::output::short;
 pub struct Options {
     pub branch: Option<String>,
     pub remote: Option<String>,
+    /// The commit the remote branch must be at: sets the lease explicitly (`--expect`).
+    pub expect: Option<String>,
     pub dry_run: bool,
+}
+
+/// `--expect`: a full SHA-1 in lower-case hex.
+fn checked_expect(cid: &str, expect: Option<&str>) -> Result<Option<Hex40>> {
+    expect
+        .map(|text| {
+            Hex40::parse(text).ok_or_else(|| {
+                Refusal::usage(
+                    "bad-expect",
+                    format!(
+                        "--expect needs a full 40-digit lower-case hex commit id, not {}",
+                        printable(text)
+                    ),
+                    format!("stw change publish {cid} --branch NAME --expect SHA"),
+                )
+            })
+        })
+        .transpose()
 }
 
 fn reserved_branch(branch: &str) -> bool {
@@ -82,6 +102,7 @@ pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     select_branch(&change, options.branch.as_deref())?;
+    checked_expect(cid, options.expect.as_deref())?;
     check_config(ctx, cid)
 }
 
@@ -100,6 +121,7 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     super::require_open(&change)?;
     let look = format!("stw change show {cid}");
     let reference = select_branch(&change, options.branch.as_deref())?;
+    let explicit = checked_expect(cid, options.expect.as_deref())?;
     check_config(ctx, cid)?;
     let place = close::place(ctx, &change)?;
     if let Some((ws, admin)) = place.here() {
@@ -165,13 +187,16 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             )
         })?;
     let branch = options.branch.expect("validated explicit branch");
-    // the lease: what this change pushed there last, else the branch must not exist
-    let expected = last_of("sha")
+    // the lease: `--expect`, else what this change pushed there last, else the branch must not exist
+    let recorded = last_of("sha")
         .filter(|_| {
             last_of("remote").as_deref() == Some(remote.as_str())
                 && last_of("branch").as_deref() == Some(branch.as_str())
         })
-        .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok());
+        .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok())
+        .map(hex)
+        .transpose()?;
+    let expected = explicit.or(recorded);
     let kind = if expected.is_some() {
         "update"
     } else {
@@ -201,9 +226,15 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     report.field("branch", json!(branch));
     report.field("sha", json!(tip.to_string()));
     report.field("kind", json!(kind));
+    if let Some(expect) = &explicit {
+        report.field("expect", json!(expect.as_str()));
+    }
     if options.dry_run {
+        let lease = explicit.as_ref().map_or(String::new(), |e| {
+            format!(", only if it is at {}", e.as_str())
+        });
         report.text = format!(
-            "would {kind} {remote}/{branch} at {}\nnothing was written or sent\n",
+            "would {kind} {remote}/{branch} at {}{lease}\nnothing was written or sent\n",
             short(&tip.to_string())
         );
         return Ok(report);
@@ -216,7 +247,7 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             remote: name,
             branch: reference,
             new: hex(tip)?,
-            expected: expected.map(hex).transpose()?,
+            expected,
         },
     );
     if let Err(e) = pushed {
@@ -228,11 +259,13 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         let mut refusal = if crate::signals::stopped() {
             Refusal::interrupted()
         } else if lease {
+            let was = match &explicit {
+                Some(e) => format!("not at {}", e.as_str()),
+                None => "not what this change pushed last (it exists or has moved)".to_string(),
+            };
             Refusal::new(
                 "lease-rejected",
-                format!(
-                    "{remote}/{branch} is not what this change pushed last (it exists or has moved); nothing was pushed: {text}"
-                ),
+                format!("{remote}/{branch} is {was}; nothing was pushed: {text}"),
                 format!("stw change publish {cid} --branch NAME"),
             )
         } else {

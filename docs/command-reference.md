@@ -2368,6 +2368,9 @@ Options:
       --remote <NAME>
           Remote [default: the one published last, else origin]
 
+      --expect <SHA>
+          Update the branch only while it is at this commit (40 lower-case hex digits; sets the lease)
+
       --dry-run
           Show what would happen; write and send nothing
 

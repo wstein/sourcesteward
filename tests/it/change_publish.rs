@@ -491,3 +491,156 @@ fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
     );
     assert!(!String::from_utf8_lossy(&out.stdout).contains("SECRET-VALUE"));
 }
+
+/// The push is refused by the lease: the exit code, the code, and the remote refs unchanged.
+fn lease_rejected(
+    fx: &Fx,
+    bare: &std::path::Path,
+    args: &[&str],
+    code: &str,
+    exit: i32,
+) -> serde_json::Value {
+    let remote_before = git(bare, &["for-each-ref"]);
+    let doc = json(&fx.path, args, exit);
+    assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
+    assert_eq!(git(bare, &["for-each-ref"]), remote_before);
+    doc
+}
+
+/// A change with a commit pushed by hand to `ext` of the bare remote, and a newer commit after it.
+fn change_with_foreign_branch() -> (Fx, tempfile::TempDir, PathBuf, String, String, String) {
+    let (fx, dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "x");
+    let old = commit(&ws, "one", "1\n", "one");
+    git(
+        &ws,
+        &[
+            "push",
+            "-q",
+            bare.to_str().unwrap(),
+            &format!("{old}:refs/heads/ext"),
+        ],
+    );
+    let new = commit(&ws, "two", "2\n", "two");
+    (fx, dir, bare, id, old, new)
+}
+
+#[test]
+fn expect_updates_an_existing_remote_branch_at_the_named_commit() {
+    let (fx, _dir, bare, id, old, new) = change_with_foreign_branch();
+    // without the option: the branch exists, the lease expects none
+    lease_rejected(
+        &fx,
+        &bare,
+        &["publish", &id, "--branch", "ext"],
+        "lease-rejected",
+        1,
+    );
+    assert_eq!(git(&bare, &["rev-parse", "ext"]), old);
+
+    let doc = json(
+        &fx.path,
+        &[
+            "publish",
+            &id,
+            "--branch",
+            "ext",
+            "--expect",
+            &old,
+            "--dry-run",
+        ],
+        0,
+    );
+    assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert_eq!(doc["expect"], old.as_str(), "{doc}");
+    assert_eq!(doc["kind"], "update");
+    assert_eq!(git(&bare, &["rev-parse", "ext"]), old);
+
+    let doc = json(
+        &fx.path,
+        &["publish", &id, "--branch", "ext", "--expect", &old],
+        0,
+    );
+    assert_eq!(doc["kind"], "update", "{doc}");
+    assert_eq!(doc["expect"], old.as_str());
+    assert_eq!(git(&bare, &["rev-parse", "ext"]), new);
+}
+
+#[test]
+fn expect_with_another_commit_or_a_missing_branch_is_lease_rejected() {
+    let (fx, _dir, bare, id, old, new) = change_with_foreign_branch();
+    // the remote is at `old`; the caller believes it is at `new`
+    let doc = lease_rejected(
+        &fx,
+        &bare,
+        &["publish", &id, "--branch", "ext", "--expect", &new],
+        "lease-rejected",
+        1,
+    );
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(&new),
+        "{doc}"
+    );
+    assert_eq!(git(&bare, &["rev-parse", "ext"]), old);
+    // a branch the remote does not have: the lease holds there too
+    lease_rejected(
+        &fx,
+        &bare,
+        &["publish", &id, "--branch", "absent", "--expect", &old],
+        "lease-rejected",
+        1,
+    );
+    assert_eq!(
+        git(&bare, &["for-each-ref", "--format=%(refname)"]),
+        "refs/heads/ext"
+    );
+}
+
+#[test]
+fn expect_refuses_anything_but_a_full_lower_case_sha_before_anything() {
+    let (fx, _dir, bare, id, old, _new) = change_with_foreign_branch();
+    let upper = old.to_ascii_uppercase();
+    for bad in ["", "abc", &old[..39], &format!("{old}0"), &upper, "main"] {
+        for dry_run in [false, true] {
+            let mut args = vec!["publish", &id, "--branch", "ext", "--expect", bad];
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let out = stw(&fx.path, &[&args[..], &["--json"]].concat());
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
+                .unwrap_or_else(|e| panic!("{bad:?}: {e}: {out:?}"));
+            assert_eq!(doc["error"]["code"], "bad-expect", "{bad:?}: {doc}");
+            assert_ne!(out.status.code(), Some(0));
+            assert_eq!(doc["writes"], j!([]), "{doc}");
+        }
+    }
+    assert_eq!(git(&bare, &["rev-parse", "ext"]), old);
+}
+
+#[test]
+fn without_expect_the_recorded_push_is_still_the_lease() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "x");
+    let one = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["publish", &id, "--branch", "b"], 0);
+    let two = commit(&ws, "two", "2\n", "two");
+    let doc = json(&fx.path, &["publish", &id, "--branch", "b"], 0);
+    assert_eq!(doc["kind"], "update", "{doc}");
+    assert!(doc.get("expect").is_none(), "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "b"]), two);
+    // an explicit expectation replaces the recorded one: `one` is no longer there
+    let three = commit(&ws, "three", "3\n", "three");
+    lease_rejected(
+        &fx,
+        &bare,
+        &["publish", &id, "--branch", "b", "--expect", &one],
+        "lease-rejected",
+        1,
+    );
+    json(
+        &fx.path,
+        &["publish", &id, "--branch", "b", "--expect", &two],
+        0,
+    );
+    assert_eq!(git(&bare, &["rev-parse", "b"]), three);
+}

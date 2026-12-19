@@ -191,6 +191,9 @@ enum ChangeCommand {
         /// Remote [default: the one published last, else origin]
         #[arg(long, value_name = "NAME")]
         remote: Option<String>,
+        /// Update the branch only while it is at this commit (40 lower-case hex digits; sets the lease)
+        #[arg(long, value_name = "SHA")]
+        expect: Option<String>,
         /// Show what would happen; write and send nothing
         #[arg(long)]
         dry_run: bool,
@@ -476,11 +479,13 @@ fn execute(
             id,
             branch,
             remote,
+            expect,
             dry_run,
         }) => {
             let options = publish::Options {
                 branch,
                 remote,
+                expect,
                 dry_run,
             };
             let cid = ctx.resolve(&id)?;
