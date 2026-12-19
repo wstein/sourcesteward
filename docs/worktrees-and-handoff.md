@@ -103,6 +103,11 @@ worktree. Release clears the claim ref. Use `--json` for script output.
 
 ## Author and check a Change
 
+Create the Change with `stw change start --name "<what the change does>"`. The name is required: an empty or blank
+name is refused with the code `name-required` (exit 2) and writes no record and no worktree. A record that already has
+an empty name is read and shown as before. The name is stored without surrounding blanks; a control character in it is
+refused with `bad-name`.
+
 Run these commands in the detached worktree created by `stw change start`.
 Stage the files with Git, then commit with the Change trailer.
 

@@ -2102,7 +2102,7 @@ Usage: stw change start [OPTIONS]
 
 Options:
       --name <TEXT>
-          What the change is for
+          What the change is for (required, not blank)
 
       --base <REV>
           Where the change starts [default: HEAD]

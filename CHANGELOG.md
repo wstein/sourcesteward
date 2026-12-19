@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`stw change start` refuses an empty name.** `--name` is required and must contain more than blanks: a missing,
+  empty or blank name is refused with the new code `name-required` (exit 2, next
+  `stw change start --name "<what the change does>"`), also with `--dry-run`; no record, ref or worktree is written.
+  Records that already have an empty name are read and shown as before.
 - **`stw change publish` works for a landed Change.** Landed and published are independent facts: the gate (independent
   CLEAR on the stored head), the lease, `--expect` and the push are as for an open Change, the fact `published` is written
   into the closed record and shown by `stw change show`, and the status stays `landed`. A landed Change has no worktree,

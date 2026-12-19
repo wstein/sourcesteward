@@ -93,7 +93,7 @@ struct Place {
 enum ChangeCommand {
     /// Changes the repository: a new change and its detached worktree in .worktrees/
     Start {
-        /// What the change is for
+        /// What the change is for (required, not blank)
         #[arg(long, value_name = "TEXT")]
         name: Option<String>,
         /// Where the change starts [default: HEAD]
@@ -1099,6 +1099,13 @@ worktree   {}
 
 fn clean_name(name: Option<&str>) -> Result<String> {
     let name = name.unwrap_or("").trim();
+    if name.is_empty() {
+        return Err(Refusal::usage(
+            "name-required",
+            "a change needs a name that says what it does",
+            "stw change start --name \"<what the change does>\"",
+        ));
+    }
     if name.chars().count() > NAME_LIMIT || name.chars().any(char::is_control) {
         return Err(Refusal::usage(
             "bad-name",

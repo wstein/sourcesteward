@@ -245,12 +245,12 @@ fn start_takes_a_base_and_a_dry_run_writes_nothing() {
     let first = git(&fx.path, &["rev-parse", "HEAD"]);
     commit(&fx.path, "b", "b\n", "second");
     let before = state(&fx);
-    let plan = json(&fx.path, &["start", "--base", "HEAD~1", "--dry-run"], 0);
+    let plan = json(&fx.path, &["start", "--name", "work", "--base", "HEAD~1", "--dry-run"], 0);
     assert_eq!(plan["outcome"], "planned");
     assert_eq!(plan["writes"], serde_json::json!([]));
     assert_eq!(plan["base"], first.as_str());
     assert_eq!(state(&fx), before);
-    let doc = json(&fx.path, &["start", "--base", "HEAD~1"], 0);
+    let doc = json(&fx.path, &["start", "--name", "work", "--base", "HEAD~1"], 0);
     assert_eq!(doc["change"]["base"], first.as_str());
 }
 
@@ -259,10 +259,10 @@ fn a_refused_start_writes_nothing() {
     let fx = fixture();
     let before = state(&fx);
     for (args, exit, code) in [
-        (vec!["start", "--base", "nope"], 1, "missing-rev"),
+        (vec!["start", "--name", "work", "--base", "nope"], 1, "missing-rev"),
         (vec!["start", "--name", "two\nlines"], 2, "bad-name"),
         (
-            vec!["start", "--dry-run", "--base", "nope"],
+            vec!["start", "--name", "work", "--dry-run", "--base", "nope"],
             1,
             "missing-rev",
         ),
@@ -275,8 +275,62 @@ fn a_refused_start_writes_nothing() {
     }
     assert_eq!(state(&fx), before);
     let outside = tempfile::tempdir().unwrap();
-    let doc = json(outside.path(), &["start"], 2);
+    let doc = json(outside.path(), &["start", "--name", "work"], 2);
     assert_eq!(doc["error"]["code"], "not-a-repository");
+}
+
+#[test]
+fn start_refuses_a_missing_or_blank_name_and_writes_nothing() {
+    let fx = fixture();
+    let before = state(&fx);
+    for name in [None, Some(""), Some("   "), Some("\t"), Some("\n"), Some(" \t\n ")] {
+        for dry in [false, true] {
+            let mut args = vec!["start"];
+            if let Some(name) = name {
+                args.extend(["--name", name]);
+            }
+            if dry {
+                args.push("--dry-run");
+            }
+            let doc = json(&fx.path, &args, 2);
+            assert_eq!(doc["outcome"], "refused", "{args:?}: {doc}");
+            assert_eq!(doc["error"]["code"], "name-required", "{args:?}: {doc}");
+            assert!(
+                text(&doc["error"]["next"]).contains("--name"),
+                "{args:?}: {doc}"
+            );
+            assert_eq!(doc["writes"], serde_json::json!([]));
+        }
+    }
+    let doc = json(&fx.path, &["start", "--name", "a\u{7}b"], 2);
+    assert_eq!(doc["error"]["code"], "bad-name", "{doc}");
+    assert_eq!(state(&fx), before);
+    assert_eq!(lock_files(&fx.path), Vec::<String>::new());
+    let doc = json(&fx.path, &["start", "--name", "  fix it  "], 0);
+    assert_eq!(doc["change"]["name"], "fix it", "{doc}");
+}
+
+#[test]
+fn a_record_with_an_empty_name_is_still_read() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let mut meta = record(&fx, &id);
+    for fact in meta["facts"].as_array_mut().unwrap() {
+        if fact["k"] == "name" {
+            fact["v"] = serde_json::json!("");
+        }
+    }
+    let file = fx.path.join(".git/record.json");
+    fs::write(&file, meta.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    let doc = json(&fx.path, &[], 0);
+    assert_eq!(doc["changes"][0]["name"], "", "{doc}");
+    let doc = json(&fx.path, &["show", &id], 0);
+    assert_eq!(doc["change"]["name"], "", "{doc}");
 }
 
 #[test]
@@ -284,7 +338,7 @@ fn a_start_that_git_refuses_leaves_no_folder_and_no_ref() {
     let fx = fixture();
     git_config(&fx, "[filter \"x\"]\n\tsmudge = cat\n");
     let refs = git(&fx.path, &["for-each-ref"]);
-    let doc = json(&fx.path, &["start"], 1);
+    let doc = json(&fx.path, &["start", "--name", "work"], 1);
     assert_eq!(doc["error"]["code"], "git-failed", "{doc}");
     assert_eq!(git(&fx.path, &["for-each-ref"]), refs);
     assert!(!fx.path.join(".worktrees").exists());
@@ -810,7 +864,7 @@ fn a_refused_start_leaves_nothing_and_no_start_leaves_a_lock_file() {
         bin.path(),
         r#"case "$*" in *"worktree add"*) echo no >&2; exit 1;; esac"#,
     );
-    let doc = json_with_path(&fx.path, &["start"], &path, 1);
+    let doc = json_with_path(&fx.path, &["start", "--name", "work"], &path, 1);
     assert_eq!(doc["error"]["code"], "git-failed", "{doc}");
     assert!(!fx.path.join(".worktrees").exists());
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
@@ -840,7 +894,7 @@ fn only_one_worktree_add_runs_at_a_time() {
     );
     std::thread::scope(|scope| {
         let runs: Vec<_> = (0..4)
-            .map(|_| scope.spawn(|| json_with_path(&fx.path, &["start"], &path, 0)))
+            .map(|_| scope.spawn(|| json_with_path(&fx.path, &["start", "--name", "work"], &path, 0)))
             .collect();
         for run in runs {
             run.join().unwrap();
