@@ -195,7 +195,7 @@ fn facts<'a>(record: &'a Value, kind: &str) -> Vec<&'a Value> {
 }
 
 #[test]
-fn start_creates_a_detached_workspace_and_no_branch() {
+fn start_creates_a_detached_worktree_and_no_branch() {
     let fx = fixture();
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let branches = git(&fx.path, &["for-each-ref", "refs/heads"]);
@@ -365,7 +365,7 @@ fn save_keeps_a_commit_that_head_left_and_marks_a_foreign_head() {
 }
 
 #[test]
-fn save_without_an_id_works_inside_the_workspace_only() {
+fn save_without_an_id_works_inside_the_worktree_only() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     let one = commit(&ws, "one", "1\n", "one");
@@ -591,7 +591,7 @@ fn records_of_the_spike_are_read() {
 }
 
 #[test]
-fn parallel_starts_get_their_own_workspaces() {
+fn parallel_starts_get_their_own_worktrees() {
     let fx = fixture();
     let started: Vec<(String, PathBuf)> = std::thread::scope(|scope| {
         let runs: Vec<_> = (0..8).map(|_| scope.spawn(|| start(&fx.path))).collect();
@@ -607,7 +607,7 @@ fn parallel_starts_get_their_own_workspaces() {
 }
 
 #[test]
-fn a_submodule_repository_gets_its_workspace_inside_itself() {
+fn a_submodule_repository_gets_its_worktree_inside_itself() {
     let inner = fixture();
     let outer = fixture();
     git(
@@ -646,7 +646,7 @@ fn help_says_what_reads_and_what_changes() {
 }
 
 #[test]
-fn broken_records_and_orphaned_workspaces_are_findings_not_failures() {
+fn broken_records_and_orphaned_worktrees_are_findings_not_failures() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     let (other, _) = start(&fx.path);
@@ -686,7 +686,7 @@ fn broken_records_and_orphaned_workspaces_are_findings_not_failures() {
 }
 
 #[test]
-fn tidy_apply_leaves_the_workspace_of_a_change() {
+fn tidy_apply_leaves_the_worktree_of_a_change() {
     let fx = fixture();
     let (_, ws) = start(&fx.path);
     let manifests = tempfile::tempdir().unwrap();

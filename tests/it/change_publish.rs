@@ -235,7 +235,7 @@ fn a_named_remote_is_used_and_remembered_and_closing_names_its_branch() {
 }
 
 #[test]
-fn publish_pushes_the_work_not_where_the_workspace_points_now() {
+fn publish_pushes_the_work_not_where_the_worktree_points_now() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "x");
     let work = commit(&ws, "one", "1\n", "one");
@@ -509,7 +509,7 @@ fn challenge_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicBool>) {
 }
 
 #[test]
-fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
+fn the_push_gives_the_credential_helper_the_worktree_name_but_no_token() {
     use std::os::unix::fs::PermissionsExt;
     let (fx, dir, _bare) = published_repo();
     let (id, ws) = named(&fx, "x");

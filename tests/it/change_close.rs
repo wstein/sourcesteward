@@ -295,7 +295,7 @@ fn a_large_ignored_entry_needs_force_and_is_named() {
 }
 
 #[test]
-fn a_workspace_deleted_by_hand_still_closes_and_keeps_its_commits() {
+fn a_worktree_deleted_by_hand_still_closes_and_keeps_its_commits() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     let one = commit(&ws, "one", "1\n", "one");
@@ -331,7 +331,7 @@ fn a_failed_removal_leaves_the_change_open_and_no_copy() {
 }
 
 #[test]
-fn an_interrupt_during_the_removal_puts_the_workspace_back() {
+fn an_interrupt_during_the_removal_puts_the_worktree_back() {
     for signal in ["INT", "TERM"] {
         let fx = repo();
         let (id, ws) = start(&fx.path);
@@ -682,7 +682,7 @@ fn a_reopen_killed_during_the_restore_goes_on() {
 }
 
 #[test]
-fn a_reopen_killed_while_git_adds_the_workspace_starts_again() {
+fn a_reopen_killed_while_git_adds_the_worktree_starts_again() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     let one = commit(&ws, "one", "1\n", "one");

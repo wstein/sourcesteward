@@ -5,7 +5,7 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Workspace,
+    close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -15,10 +15,10 @@ fn selected_id(ctx: &Ctx, typed: Option<&str>) -> Result<String> {
     typed.map_or_else(|| current_id(ctx), |typed| ctx.resolve(typed))
 }
 
-fn workspace(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
+fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     let change = ctx.load(cid)?;
     require_open(&change)?;
-    if let Workspace::Ok { path, admin } = ctx.workspace_state(&change) {
+    if let Worktree::Ok { path, admin } = ctx.worktree_state(&change) {
         if path.canonicalize()? == ctx.top {
             return Ok(admin);
         }
@@ -103,7 +103,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     let cid = selected_id(ctx, typed)?;
     let _lock = ctx.lock(&cid)?;
     crate::signals::arm_stop().map_err(Refusal::failed)?;
-    let admin = workspace(ctx, &cid)?;
+    let admin = worktree(ctx, &cid)?;
     let before = detached_head(ctx, &admin)?;
     if amend {
         verify(ctx, &cid, before)?;
@@ -187,7 +187,7 @@ fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> 
 
 pub(super) fn check(ctx: &Ctx, typed: Option<&str>, base: &str) -> Result<Report> {
     let cid = selected_id(ctx, typed)?;
-    let admin = workspace(ctx, &cid)?;
+    let admin = worktree(ctx, &cid)?;
     let head = detached_head(ctx, &admin)?;
     let invalid_range =
         || {

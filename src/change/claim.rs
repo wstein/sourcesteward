@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    Ctx, Place, Refusal, Report, Result, Workspace, current_id, id, open_place, render_report,
+    Ctx, Place, Refusal, Report, Result, Worktree, current_id, id, open_place, render_report,
     require_open,
 };
 use crate::error;
@@ -277,8 +277,8 @@ fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
             }
         })?;
         require_open(&change)?;
-        let marker = match ctx.workspace_state(&change) {
-            Workspace::Ok { path, admin } if ctx.head_of(&admin)?.1.is_none() => {
+        let marker = match ctx.worktree_state(&change) {
+            Worktree::Ok { path, admin } if ctx.head_of(&admin)?.1.is_none() => {
                 if implicit_detached && path.canonicalize()? != ctx.top {
                     return Err(Refusal::new(
                         "not-a-change",
@@ -288,7 +288,7 @@ fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
                 }
                 Some(admin.join("owner-agent"))
             }
-            Workspace::None if !implicit_detached => None,
+            Worktree::None if !implicit_detached => None,
             _ => {
                 return Err(incomplete(
                     "the Change workspace registration is not verified",

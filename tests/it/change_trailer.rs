@@ -78,7 +78,7 @@ fn authored_commits_amend_and_check_a_multi_commit_range() {
 }
 
 #[test]
-fn refuses_foreign_workspace_imports_and_noncanonical_trailers() {
+fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, ws) = start(&fx.path);

@@ -19,16 +19,16 @@ fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
 }
 
 fn saved(repo: &Path) -> (String, std::path::PathBuf, String) {
-    let (id, workspace) = start(repo);
-    let head = commit(&workspace, "notes.txt", "first\nsecond\n", "Work one");
-    change(&workspace, &["save", &id], 0);
-    (id, workspace, head)
+    let (id, worktree) = start(repo);
+    let head = commit(&worktree, "notes.txt", "first\nsecond\n", "Work one");
+    change(&worktree, &["save", &id], 0);
+    (id, worktree, head)
 }
 
 #[test]
 fn local_review_roundtrip_with_exact_model_and_finding() {
     let fx = fixture();
-    let (id, workspace, head) = saved(&fx.path);
+    let (id, worktree, head) = saved(&fx.path);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let meta = format!("refs/stw/review/{id}/meta");
     let config = fs::read(fx.path.join(".git/config")).unwrap();
@@ -169,8 +169,8 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         )["warning"],
         "not-author"
     );
-    let fixed = commit(&workspace, "notes.txt", "first\nupdated\n", "Fix finding");
-    change(&workspace, &["save", &id], 0);
+    let fixed = commit(&worktree, "notes.txt", "first\nupdated\n", "Fix finding");
+    change(&worktree, &["save", &id], 0);
     let prior = git(&fx.path, &["rev-parse", &meta]);
     let reason_before_resolve = fx.path.join("before-resolve.txt");
     fs::write(&reason_before_resolve, "Review rationale").unwrap();
@@ -359,17 +359,17 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
 #[test]
 fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear() {
     let fx = fixture();
-    let (id, workspace, prior) = saved(&fx.path);
+    let (id, worktree, prior) = saved(&fx.path);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/claim"]), "");
     review(&fx.path, "terra-1", &["start", &id], 0);
     let head = commit(
-        &workspace,
+        &worktree,
         "notes.txt",
         "first\nupdated\n",
         "Next patch set",
     );
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     review(
         &fx.path,
         "sol-1",
@@ -884,7 +884,7 @@ fn assert_incomplete_review(doc: Value) {
 #[test]
 fn review_action_history_limits_read_and_append() {
     let fx = fixture();
-    let (id, workspace, head) = saved(&fx.path);
+    let (id, worktree, head) = saved(&fx.path);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     review(&fx.path, "terra-1", &["start", &id], 0);
     let vote = ["post", "--head", &head, "--vote", "Code-Review=+1"];
@@ -918,8 +918,8 @@ fn review_action_history_limits_read_and_append() {
     assert_eq!(git(&fx.path, &["rev-parse", &reference]), at_limit);
     // The limit counts actions across patch sets, not just sequence numbers.
     // Start of a new patch set at 1000 would have sequence 1, but must refuse.
-    let next = commit(&workspace, "notes.txt", "updated\n", "Second patch set");
-    change(&workspace, &["save", &id], 0);
+    let next = commit(&worktree, "notes.txt", "updated\n", "Second patch set");
+    change(&worktree, &["save", &id], 0);
     let refusal = review(&fx.path, "terra-1", &["start", &id], 3);
     assert_eq!(refusal["message"], "review history reached 1000 actions");
     assert_incomplete_review(refusal);
@@ -958,7 +958,7 @@ fn review_action_history_limits_read_and_append() {
 #[test]
 fn overdepth_history_fails_closed_in_status_check_and_inbox() {
     let fx = fixture();
-    let (id, workspace, mut head) = saved(&fx.path);
+    let (id, worktree, mut head) = saved(&fx.path);
     let mut base = git(&fx.path, &["rev-parse", "HEAD"]);
     review(&fx.path, "terra-1", &["start", &id], 0);
     let reason = fx.path.join("carry-reason");
@@ -985,9 +985,9 @@ fn overdepth_history_fails_closed_in_status_check_and_inbox() {
             "unrelated\n",
             &format!("Advance {number}"),
         );
-        git(&workspace, &["rebase", "--onto", &onto, &base]);
-        change(&workspace, &["save", &id], 0);
-        let next = git(&workspace, &["rev-parse", "HEAD"]);
+        git(&worktree, &["rebase", "--onto", &onto, &base]);
+        change(&worktree, &["save", &id], 0);
+        let next = git(&worktree, &["rev-parse", "HEAD"]);
         if number < 17 {
             review(
                 &fx.path,
@@ -1062,12 +1062,12 @@ fn overdepth_history_fails_closed_in_status_check_and_inbox() {
 #[test]
 fn review_post_leases_current_head_and_requires_explicit_historical_vote() {
     let fx = fixture();
-    let (id, workspace, old) = saved(&fx.path);
+    let (id, worktree, old) = saved(&fx.path);
     review(&fx.path, "terra", &["start", &id], 0);
     let meta = format!("refs/stw/review/{id}/meta");
     let saved_ref = format!("refs/stw/changes/{id}/head");
     let prior = git(&fx.path, &["rev-parse", &meta]);
-    let new = commit(&workspace, "new", "new\n", "New work");
+    let new = commit(&worktree, "new", "new\n", "New work");
     let marker = fx.path.join("post-leased");
     let reached = marker.with_extension("reached");
     let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -1113,7 +1113,7 @@ fn review_post_leases_current_head_and_requires_explicit_historical_vote() {
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), prior);
     assert_eq!(git(&fx.path, &["rev-parse", &saved_ref]), new);
     git(&fx.path, &["update-ref", &saved_ref, &old, &new]);
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     let refused = review(
         &fx.path,
         "sol",
@@ -1230,13 +1230,13 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
         "header",
     ] {
         let fx = fixture();
-        let (id, workspace) = start(&fx.path);
+        let (id, worktree) = start(&fx.path);
         let base = git(&fx.path, &["rev-parse", "HEAD"]);
         let message = format!("Original message\n\nStw-Id: {id}");
-        let first = commit(&workspace, "one", "one\n", &message);
-        change(&workspace, &["save", &id], 0);
-        let old = commit(&workspace, "two", "two\n", &message);
-        change(&workspace, &["save", &id], 0);
+        let first = commit(&worktree, "one", "one\n", &message);
+        change(&worktree, &["save", &id], 0);
+        let old = commit(&worktree, "two", "two\n", &message);
+        change(&worktree, &["save", &id], 0);
         review(&fx.path, "terra", &["start", &id], 0);
         let reason = fx.path.join("reason.txt");
         fs::write(&reason, "Reviewed exact changes.").unwrap();
@@ -1258,17 +1258,17 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
         let amended = format!("Improved message\n\nStw-Id: {id}");
         match mode {
             "tree" => {
-                fs::write(workspace.join("two"), "changed\n").unwrap();
-                git(&workspace, &["add", "two"]);
-                git(&workspace, &["commit", "--amend", "-m", &amended]);
+                fs::write(worktree.join("two"), "changed\n").unwrap();
+                git(&worktree, &["add", "two"]);
+                git(&worktree, &["commit", "--amend", "-m", &amended]);
             }
             "intermediate-tree" => {
-                git(&workspace, &["reset", "--hard", &base]);
-                commit(&workspace, "two", "two\n", &amended);
-                commit(&workspace, "one", "one\n", &amended);
+                git(&worktree, &["reset", "--hard", &base]);
+                commit(&worktree, "two", "two\n", &amended);
+                commit(&worktree, "one", "one\n", &amended);
             }
             "signature" | "header" => {
-                let raw = git(&workspace, &["cat-file", "commit", &old]);
+                let raw = git(&worktree, &["cat-file", "commit", &old]);
                 let (headers, _) = raw.split_once("\n\n").unwrap();
                 let mut lines = headers
                     .lines()
@@ -1286,11 +1286,11 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 let file = fx.path.join("synthetic-commit");
                 fs::write(&file, raw).unwrap();
                 let oid = git(
-                    &workspace,
+                    &worktree,
                     &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()],
                 );
                 git(
-                    &workspace,
+                    &worktree,
                     &[
                         "update-ref",
                         "-m",
@@ -1303,7 +1303,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
             }
             "author-date" => {
                 git(
-                    &workspace,
+                    &worktree,
                     &[
                         "commit",
                         "--amend",
@@ -1315,7 +1315,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
             }
             "protocol" => {
                 git(
-                    &workspace,
+                    &worktree,
                     &[
                         "commit",
                         "--amend",
@@ -1326,7 +1326,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
             }
             "refs-finding" => {
                 git(
-                    &workspace,
+                    &worktree,
                     &[
                         "commit",
                         "--amend",
@@ -1336,36 +1336,36 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 );
             }
             "trailer" => {
-                git(&workspace, &["commit", "--amend", "-m", "Missing trailer"]);
+                git(&worktree, &["commit", "--amend", "-m", "Missing trailer"]);
             }
             "valid-chain" => {
-                git(&workspace, &["reset", "--hard", &base]);
-                git(&workspace, &["cherry-pick", &first]);
-                git(&workspace, &["commit", "--amend", "-m", &amended]);
-                git(&workspace, &["cherry-pick", &old]);
+                git(&worktree, &["reset", "--hard", &base]);
+                git(&worktree, &["cherry-pick", &first]);
+                git(&worktree, &["commit", "--amend", "-m", &amended]);
+                git(&worktree, &["cherry-pick", &old]);
             }
             "count" => {
-                git(&workspace, &["reset", "--hard", &base]);
-                git(&workspace, &["commit", "--allow-empty", "-m", &amended]);
-                git(&workspace, &["cherry-pick", &first, &old]);
+                git(&worktree, &["reset", "--hard", &base]);
+                git(&worktree, &["commit", "--allow-empty", "-m", &amended]);
+                git(&worktree, &["cherry-pick", &first, &old]);
             }
             "merge" => {
-                git(&workspace, &["reset", "--hard", &base]);
-                git(&workspace, &["commit", "--allow-empty", "-m", &amended]);
-                let side = git(&workspace, &["rev-parse", "HEAD"]);
-                git(&workspace, &["reset", "--hard", &old]);
-                git(&workspace, &["merge", "--no-ff", "-m", &amended, &side]);
+                git(&worktree, &["reset", "--hard", &base]);
+                git(&worktree, &["commit", "--allow-empty", "-m", &amended]);
+                let side = git(&worktree, &["rev-parse", "HEAD"]);
+                git(&worktree, &["reset", "--hard", &old]);
+                git(&worktree, &["merge", "--no-ff", "-m", &amended, &side]);
             }
             "base" => {
                 let newer = commit(&fx.path, "upstream", "upstream\n", "Upstream");
-                git(&workspace, &["rebase", "--onto", &newer, &base]);
+                git(&worktree, &["rebase", "--onto", &newer, &base]);
             }
             _ => {
-                git(&workspace, &["commit", "--amend", "-m", &amended]);
+                git(&worktree, &["commit", "--amend", "-m", &amended]);
             }
         }
-        change(&workspace, &["save", &id], 0);
-        let new = git(&workspace, &["rev-parse", "HEAD"]);
+        change(&worktree, &["save", &id], 0);
+        let new = git(&worktree, &["rev-parse", "HEAD"]);
         if matches!(
             mode,
             "intermediate-tree" | "count" | "merge" | "signature" | "header" | "valid-chain"
@@ -1414,7 +1414,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
 fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
-    let (id, workspace, old) = saved(&fx.path);
+    let (id, worktree, old) = saved(&fx.path);
     review(&fx.path, "terra-1", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the changed lines and test results.").unwrap();
@@ -1435,9 +1435,9 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
         0,
     );
     let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
-    git(&workspace, &["rebase", "--onto", &newer, &base]);
-    change(&workspace, &["save", &id], 0);
-    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    git(&worktree, &["rebase", "--onto", &newer, &base]);
+    change(&worktree, &["save", &id], 0);
+    let updated = git(&worktree, &["rev-parse", "HEAD"]);
     review(
         &fx.path,
         "sol-3",
@@ -1919,7 +1919,7 @@ fn review_independence_is_preserved_when_claim_ownership_changes() {
 fn historical_negative_vote_does_not_veto_new_patch_set_but_prevents_carry() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
-    let (id, workspace, old) = saved(&fx.path);
+    let (id, worktree, old) = saved(&fx.path);
     review(&fx.path, "terra-1", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Reviewed exact changes and test results.").unwrap();
@@ -1944,9 +1944,9 @@ fn historical_negative_vote_does_not_veto_new_patch_set_but_prevents_carry() {
         0,
     );
     let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
-    git(&workspace, &["rebase", "--onto", &newer, &base]);
-    change(&workspace, &["save", &id], 0);
-    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    git(&worktree, &["rebase", "--onto", &newer, &base]);
+    change(&worktree, &["save", &id], 0);
+    let updated = git(&worktree, &["rev-parse", "HEAD"]);
     assert_eq!(
         review(
             &fx.path,
@@ -2087,7 +2087,7 @@ fn legacy_verified_is_ignored_and_not_exposed_in_review_status() {
 fn reviewed_land_leases_saved_head_and_metadata_in_target_transaction() {
     for race in ["head", "meta"] {
         let fx = fixture();
-        let (id, workspace, head) = saved(&fx.path);
+        let (id, worktree, head) = saved(&fx.path);
         let base = git(&fx.path, &["rev-parse", "HEAD"]);
         let target = "refs/heads/staging";
         git(&fx.path, &["branch", "staging", &base]);
@@ -2162,7 +2162,7 @@ fn reviewed_land_leases_saved_head_and_metadata_in_target_transaction() {
         assert_eq!(result.status.code(), Some(1), "{race} {result:?}");
         assert_eq!(git(&fx.path, &["rev-parse", target]), base, "{race}");
         assert_eq!(git(&fx.path, &["rev-parse", &reference]), replacement);
-        assert_eq!(git(&workspace, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), head);
     }
 }
 
@@ -2397,9 +2397,9 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
         0,
     );
     let id = doc["change"]["id"].as_str().unwrap();
-    let workspace = Path::new(doc["change"]["workspace"].as_str().unwrap());
-    let head = commit(workspace, "child.txt", "child\n", "Child patch");
-    change(workspace, &["save", id], 0);
+    let worktree = Path::new(doc["change"]["workspace"].as_str().unwrap());
+    let head = commit(worktree, "child.txt", "child\n", "Child patch");
+    change(worktree, &["save", id], 0);
     review(&fx.path, "terra-2", &["start", id], 0);
     let reason = fx.path.join("reason-child");
     fs::write(&reason, "Reviewed exact child patch").unwrap();
@@ -2514,7 +2514,7 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
 #[test]
 fn review_phase_waits_for_a_parent_historical_patch_set() {
     let fx = fixture();
-    let (parent, parent_workspace, parent_head) = saved(&fx.path);
+    let (parent, parent_worktree, parent_head) = saved(&fx.path);
     let owner = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .args(["claim", &parent, "--as", "terra-1", "--json"])
@@ -2527,9 +2527,9 @@ fn review_phase_waits_for_a_parent_historical_patch_set() {
         0,
     );
     let id = doc["change"]["id"].as_str().unwrap();
-    let workspace = Path::new(doc["change"]["workspace"].as_str().unwrap());
-    let head = commit(workspace, "child.txt", "child\n", "Child patch");
-    change(workspace, &["save", id], 0);
+    let worktree = Path::new(doc["change"]["workspace"].as_str().unwrap());
+    let head = commit(worktree, "child.txt", "child\n", "Child patch");
+    change(worktree, &["save", id], 0);
     review(&fx.path, "terra-2", &["start", id], 0);
     let reason = fx.path.join("child-review-reason");
     fs::write(&reason, "Reviewed exact child patch").unwrap();
@@ -2550,12 +2550,12 @@ fn review_phase_waits_for_a_parent_historical_patch_set() {
     let status = review(&fx.path, "terra-2", &["status", id], 0);
     assert_eq!(status["subjects"][0]["phase"], "waiting-for-base");
     let newest_parent = commit(
-        &parent_workspace,
+        &parent_worktree,
         "parent-update.txt",
         "new parent\n",
         "Next parent patch set",
     );
-    change(&parent_workspace, &["save", &parent], 0);
+    change(&parent_worktree, &["save", &parent], 0);
     assert_ne!(newest_parent, parent_head);
     let status = review(&fx.path, "terra-2", &["status", id], 0);
     assert_eq!(status["subjects"][0]["phase"], "waiting-for-base");
@@ -2743,7 +2743,7 @@ fn review_without_request_is_not_requested_and_only_owner_has_action() {
 fn direct_clear_wins_a_carried_clear_tie_even_when_carry_is_newer() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
-    let (id, workspace, old) = saved(&fx.path);
+    let (id, worktree, old) = saved(&fx.path);
     review(&fx.path, "terra", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Reviewed exact changes.").unwrap();
@@ -2765,9 +2765,9 @@ fn direct_clear_wins_a_carried_clear_tie_even_when_carry_is_newer() {
     };
     post("sol-1", &old);
     let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
-    git(&workspace, &["rebase", "--onto", &newer, &base]);
-    change(&workspace, &["save", &id], 0);
-    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    git(&worktree, &["rebase", "--onto", &newer, &base]);
+    change(&worktree, &["save", &id], 0);
+    let updated = git(&worktree, &["rev-parse", "HEAD"]);
     post("opus-1", &updated);
     review(
         &fx.path,
@@ -2821,7 +2821,7 @@ fn direct_clear_wins_a_carried_clear_tie_even_when_carry_is_newer() {
 fn carried_clear_cannot_replace_a_reviewers_direct_advisory_vote() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
-    let (id, workspace, old) = saved(&fx.path);
+    let (id, worktree, old) = saved(&fx.path);
     review(&fx.path, "terra", &["start", &id], 0);
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Reviewed exact changes.").unwrap();
@@ -2840,9 +2840,9 @@ fn carried_clear_cannot_replace_a_reviewers_direct_advisory_vote() {
         0,
     );
     let newer = commit(&fx.path, "upstream", "unrelated\n", "Upstream");
-    git(&workspace, &["rebase", "--onto", &newer, &base]);
-    change(&workspace, &["save", &id], 0);
-    let updated = git(&workspace, &["rev-parse", "HEAD"]);
+    git(&worktree, &["rebase", "--onto", &newer, &base]);
+    change(&worktree, &["save", &id], 0);
+    let updated = git(&worktree, &["rev-parse", "HEAD"]);
     for value in ["Code-Review=+1", "Code-Review=0"] {
         review(
             &fx.path,
@@ -2957,7 +2957,7 @@ fn legacy_lineless_owner_clear_cannot_become_independent_after_claim_transfer() 
 #[test]
 fn review_phase_distinguishes_draft_review_publish_and_rereview() {
     let fx = fixture();
-    let (id, workspace, head) = saved(&fx.path);
+    let (id, worktree, head) = saved(&fx.path);
     let phase = || review(&fx.path, "terra", &["status", &id], 0)["subjects"][0]["phase"].clone();
     review(
         &fx.path,
@@ -2991,10 +2991,10 @@ fn review_phase_distinguishes_draft_review_publish_and_rereview() {
     );
     assert_eq!(phase(), "ready-to-publish");
     git(
-        &workspace,
+        &worktree,
         &["commit", "--amend", "-qm", "Revised description"],
     );
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     assert_eq!(phase(), "awaiting-re-review");
 }
 
@@ -3059,21 +3059,21 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
     assert!(text.status.success());
     assert!(!String::from_utf8_lossy(&text.stdout).contains("Open Changes: 0"));
     assert!(!String::from_utf8_lossy(&text.stdout).contains("Landed, ahead of local upstream: 0"));
-    let (active, workspace) = start(&fx.path);
+    let (active, worktree) = start(&fx.path);
     commit(
-        &workspace,
+        &worktree,
         "notes.txt",
         "first\nsecond\n",
         &format!("Work one\n\nStw-Id: {active}"),
     );
-    change(&workspace, &["save", &active], 0);
+    change(&worktree, &["save", &active], 0);
     let head = commit(
-        &workspace,
+        &worktree,
         "notes.txt",
         "third\n",
         &format!("Replace both lines\n\nStw-Id: {active}"),
     );
-    change(&workspace, &["save", &active], 0);
+    change(&worktree, &["save", &active], 0);
     let (empty, _) = start(&fx.path);
     review(&fx.path, "owner", &["start", &active], 0);
     review(
@@ -3167,24 +3167,24 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
 #[test]
 fn repository_status_counts_binary_rename_cancellation_and_unsaved_work() {
     let fx = fixture();
-    let (id, workspace) = start(&fx.path);
-    git(&workspace, &["mv", "a", "renamed"]);
-    fs::write(workspace.join("binary"), b"\x00fixture").unwrap();
+    let (id, worktree) = start(&fx.path);
+    git(&worktree, &["mv", "a", "renamed"]);
+    fs::write(worktree.join("binary"), b"\x00fixture").unwrap();
     commit(
-        &workspace,
+        &worktree,
         "temporary",
         "cancelled\n",
         &format!("Rename and add\n\nStw-Id: {id}"),
     );
-    change(&workspace, &["save", &id], 0);
-    git(&workspace, &["rm", "temporary"]);
+    change(&worktree, &["save", &id], 0);
+    git(&worktree, &["rm", "temporary"]);
     git(
-        &workspace,
+        &worktree,
         &["commit", "-qm", &format!("Cancel edit\n\nStw-Id: {id}")],
     );
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     commit(
-        &workspace,
+        &worktree,
         "unsaved",
         "not part of saved review\n",
         "Unsaved work",
@@ -3224,14 +3224,14 @@ fn repository_status_counts_binary_rename_cancellation_and_unsaved_work() {
 #[test]
 fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
     let fx = fixture();
-    let (id, workspace) = start(&fx.path);
+    let (id, worktree) = start(&fx.path);
     let head = commit(
-        &workspace,
+        &worktree,
         "a",
         "owned\n",
         &format!("Own work\n\nStw-Id: {id}"),
     );
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     let (other, second) = start(&fx.path);
     git(&second, &["reset", "--hard", &head]);
     change(&second, &["save", &other], 0);
@@ -3266,14 +3266,14 @@ fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
 #[test]
 fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_records() {
     let fx = fixture();
-    let (id, workspace) = start(&fx.path);
+    let (id, worktree) = start(&fx.path);
     let head = commit(
-        &workspace,
+        &worktree,
         "owned-new",
         "owned\n",
         &format!("Own work\n\nStw-Id: {id}"),
     );
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let template: Value = serde_json::from_str(&git(
         &fx.path,
@@ -3350,14 +3350,14 @@ fn repository_status_counts_retained_landed_ancestry_ahead_of_tracking_tip() {
         &fx.path,
         &["branch", "--set-upstream-to", "origin/main", "main"],
     );
-    let (id, workspace) = start(&fx.path);
+    let (id, worktree) = start(&fx.path);
     let head = commit(
-        &workspace,
+        &worktree,
         "landed",
         "one\n",
         &format!("Land work\n\nStw-Id: {id}"),
     );
-    change(&workspace, &["save", &id], 0);
+    change(&worktree, &["save", &id], 0);
     change(&fx.path, &["land", &id], 0);
     let status = || {
         let output = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -3482,7 +3482,7 @@ fn repository_status_refuses_special_local_change_state_without_blocking() {
 }
 
 fn cross_change_finding(repo: &Path) -> (String, std::path::PathBuf, String) {
-    let (id, workspace, head) = saved(repo);
+    let (id, worktree, head) = saved(repo);
     review(repo, "terra-1", &["start", &id], 0);
     review(
         repo,
@@ -3502,14 +3502,14 @@ fn cross_change_finding(repo: &Path) -> (String, std::path::PathBuf, String) {
         ],
         0,
     );
-    (id, workspace, head)
+    (id, worktree, head)
 }
 
 fn cross_change_target(repo: &Path, file: &str) -> (String, std::path::PathBuf, String) {
-    let (id, workspace) = start(repo);
-    let head = commit(&workspace, file, "replacement evidence\n", file);
-    change(&workspace, &["save", &id], 0);
-    (id, workspace, head)
+    let (id, worktree) = start(repo);
+    let head = commit(&worktree, file, "replacement evidence\n", file);
+    change(&worktree, &["save", &id], 0);
+    (id, worktree, head)
 }
 
 fn cross_resolution(
@@ -3747,21 +3747,21 @@ fn resolve_by_change_refuses_unreadable_saved_target() {
 fn resolve_by_change_accepts_landed_and_historical_target_heads() {
     let fx = fixture();
     let (a, _, from) = cross_change_finding(&fx.path);
-    let (b, workspace, head) = cross_change_target(&fx.path, "follow-up.txt");
-    fs::write(workspace.join("follow-up.txt"), "rewritten evidence\n").unwrap();
-    git(&workspace, &["add", "follow-up.txt"]);
+    let (b, worktree, head) = cross_change_target(&fx.path, "follow-up.txt");
+    fs::write(worktree.join("follow-up.txt"), "rewritten evidence\n").unwrap();
+    git(&worktree, &["add", "follow-up.txt"]);
     git(
-        &workspace,
+        &worktree,
         &["commit", "--amend", "-qm", "Rewrite evidence"],
     );
-    let latest = git(&workspace, &["rev-parse", "HEAD"]);
+    let latest = git(&worktree, &["rev-parse", "HEAD"]);
     let ancestry = Command::new("git")
         .current_dir(&fx.path)
         .args(["merge-base", "--is-ancestor", &head, &latest])
         .status()
         .unwrap();
     assert_eq!(ancestry.code(), Some(1));
-    change(&workspace, &["save", &b], 0);
+    change(&worktree, &["save", &b], 0);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     git(&fx.path, &["branch", "landing", &base]);
     change(
@@ -3790,9 +3790,9 @@ fn resolve_by_change_accepts_landed_and_historical_target_heads() {
 #[test]
 fn resolve_by_change_keeps_same_change_order_and_legacy_fields() {
     let fx = fixture();
-    let (a, workspace, from) = cross_change_finding(&fx.path);
-    let later = commit(&workspace, "later.txt", "new\n", "Later");
-    change(&workspace, &["save", &a], 0);
+    let (a, worktree, from) = cross_change_finding(&fx.path);
+    let later = commit(&worktree, "later.txt", "new\n", "Later");
+    change(&worktree, &["save", &a], 0);
     // An explicitly named source Change uses the original version-order rule.
     let entry = cross_resolution(&fx.path, "terra-1", &from, &a, &later, 0);
     assert_eq!(entry["by_change"], a);
@@ -3844,7 +3844,7 @@ fn resolve_by_change_keeps_same_change_order_and_legacy_fields() {
 #[test]
 fn resolve_by_change_survives_source_restack_and_target_rewrite() {
     let fx = fixture();
-    let (a, workspace, from) = cross_change_finding(&fx.path);
+    let (a, worktree, from) = cross_change_finding(&fx.path);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (b, follow_up, head) = cross_change_target(&fx.path, "follow-up.txt");
     cross_resolution(&fx.path, "terra-1", &from, &b, &head, 0);
@@ -3873,9 +3873,9 @@ fn resolve_by_change_survives_source_restack_and_target_rewrite() {
         0,
     );
     let onto = commit(&fx.path, "upstream.txt", "upstream\n", "Upstream");
-    git(&workspace, &["rebase", "--onto", &onto, &base]);
-    change(&workspace, &["save", &a], 0);
-    let to = git(&workspace, &["rev-parse", "HEAD"]);
+    git(&worktree, &["rebase", "--onto", &onto, &base]);
+    change(&worktree, &["save", &a], 0);
+    let to = git(&worktree, &["rev-parse", "HEAD"]);
     review(
         &fx.path,
         "sol-1",

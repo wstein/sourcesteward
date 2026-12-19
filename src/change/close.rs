@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use gix::ObjectId;
 use serde_json::{json, Value};
 
-use super::store::{now, Change, Ctx, RefUpdate, Workspace, CLOSED, LIVE};
+use super::store::{now, Change, Ctx, RefUpdate, Worktree, CLOSED, LIVE};
 use super::{edges, Refusal, Result};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::p2s;
@@ -99,11 +99,11 @@ pub fn place(ctx: &Ctx, change: &Change) -> Result<Place> {
             look,
         ));
     }
-    Ok(match ctx.workspace_state(change) {
-        Workspace::Ok { path, admin } => Place::Here { path, admin },
-        Workspace::None => {
+    Ok(match ctx.worktree_state(change) {
+        Worktree::Ok { path, admin } => Place::Here { path, admin },
+        Worktree::None => {
             let admin = ctx
-                .workspace_of(change)
+                .worktree_of(change)
                 .and_then(|path| ctx.registered_admin(&path))
                 .filter(|admin| ctx.marker_names(admin, change));
             Place::Gone { admin }
@@ -554,14 +554,14 @@ pub fn extract(copy: &Path, ws: &Path, resume: bool) -> Result<(usize, Vec<Strin
 }
 
 /// `git worktree add --detach` at `head` plus the marker of the change.
-fn add_workspace(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()> {
+fn add_worktree(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()> {
     let _repository = ctx.repo_lock()?;
     let target = path
         .to_str()
         .ok_or_else(|| Refusal::failed("the repository path is not UTF-8"))?;
     let base = Hex40::parse(&head.to_string())
         .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
-    fs::create_dir_all(ctx.workspaces())?;
+    fs::create_dir_all(ctx.worktrees())?;
     fs::create_dir(path)?;
     let made = run(
         &ctx.main,
@@ -579,7 +579,7 @@ fn add_workspace(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()
         ctx.write_marker(&admin, cid)
     });
     if made.is_err() {
-        super::discard_workspace(ctx, path);
+        super::discard_worktree(ctx, path);
     }
     made
 }
@@ -598,7 +598,7 @@ pub struct Closed {
     pub not_archived: Vec<String>,
     pub archive: Option<PathBuf>,
     pub process_check: &'static str,
-    pub workspace_removed: bool,
+    pub worktree_removed: bool,
     pub expires_at: u64,
     pub recovery_ref: String,
     pub remote_branch: Option<Value>,
@@ -611,7 +611,7 @@ impl Closed {
             "not_archived": self.not_archived,
             "archive": self.archive.as_deref().map(p2s),
             "process_check": self.process_check,
-            "workspace_removed": self.workspace_removed,
+            "workspace_removed": self.worktree_removed,
             "expires_at": self.expires_at,
             "recovery_ref": self.recovery_ref,
             "remote_branch": self.remote_branch,
@@ -770,7 +770,7 @@ pub fn close(
         not_archived: removal.not_archived,
         archive: copy.map(|c| c.path),
         process_check: removal.process_check,
-        workspace_removed: place.here().is_some(),
+        worktree_removed: place.here().is_some(),
         expires_at,
         recovery_ref: format!("{CLOSED}{cid}/head"),
         remote_branch: change
@@ -791,7 +791,7 @@ fn undo_closing(
     let cid = change.id.clone();
     let back = (|| -> Result<bool> {
         if !ws.exists() {
-            add_workspace(ctx, &cid, ws, change.head)?;
+            add_worktree(ctx, &cid, ws, change.head)?;
         } else if ctx.admin_dir(ws).is_none() || !names(ws, WorktreeOp::StatusAll)?.is_empty() {
             return Ok(false);
         }
@@ -840,7 +840,7 @@ pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<P
     if change.local.get("closing").and_then(Value::as_str) != Some(&change.head.to_string()) {
         return Ok((change, None));
     }
-    let Some(ws) = ctx.workspace_of(&change).filter(|ws| ws.is_dir()) else {
+    let Some(ws) = ctx.worktree_of(&change).filter(|ws| ws.is_dir()) else {
         return Ok((change, None));
     };
     let admin = ctx
@@ -851,8 +851,8 @@ pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<P
             return Ok((change, None));
         }
     }
-    let half = match ctx.workspace_state(&change) {
-        Workspace::Ok { .. } => {
+    let half = match ctx.worktree_state(&change) {
+        Worktree::Ok { .. } => {
             let out = run(&ws, WorktreeOp::StatusAll)
                 .map_err(|e| Refusal::failed(format!("git status: {e}")))?;
             let lines: Vec<&str> = out.split('\0').filter(|l| !l.is_empty()).collect();
@@ -865,7 +865,7 @@ pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<P
         // the removal took `.git`; a folder that has one is something else
         _ => ws.join(".git").symlink_metadata().is_err(),
     };
-    if !half || !ws.starts_with(ctx.workspaces()) {
+    if !half || !ws.starts_with(ctx.worktrees()) {
         return Ok((change, None));
     }
     let change = match &admin {
@@ -885,7 +885,7 @@ pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<P
 
 /// A free name for a folder that is moved aside.
 fn leftover(ctx: &Ctx, cid: &str) -> PathBuf {
-    ctx.workspaces().join(format!("{cid}.leftover-{}", now()))
+    ctx.worktrees().join(format!("{cid}.leftover-{}", now()))
 }
 
 /// Is the folder that an unfinished `reopen` left a workspace that it can go on with? Its git dir names
@@ -913,7 +913,7 @@ fn resumable(ctx: &Ctx, change: &Change, path: &Path) -> Result<bool> {
 
 /// What `reopen` did.
 pub struct Reopened {
-    pub workspace: PathBuf,
+    pub worktree: PathBuf,
     pub status: String,
     pub restored: usize,
     pub skipped: Vec<String>,
@@ -932,14 +932,14 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
             look,
         ));
     }
-    let default = ctx.workspaces().join(cid);
+    let default = ctx.worktrees().join(cid);
     let path = change
         .local
         .get("workspace")
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .unwrap_or_else(|| default.clone());
-    if path.parent() != Some(ctx.workspaces().as_path())
+    if path.parent() != Some(ctx.worktrees().as_path())
         || matches!(path.components().next_back(), Some(Component::ParentDir))
     {
         return Err(Refusal::new(
@@ -947,7 +947,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
             format!(
                 "the recorded workspace {} is not below {}",
                 path.display(),
-                ctx.workspaces().display()
+                ctx.worktrees().display()
             ),
             look,
         ));
@@ -980,7 +980,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
     let copy = Some(archive_path(ctx, cid)?).filter(|c| c.is_dir());
     let tarball = ctx.local_dir()?.join(format!("{cid}.ignored.tar.gz"));
     let mut done = Reopened {
-        workspace: path.clone(),
+        worktree: path.clone(),
         status: status.clone(),
         restored: 0,
         skipped: Vec::new(),
@@ -1003,7 +1003,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
         {
             fs::remove_dir_all(admin)?;
         }
-        add_workspace(ctx, cid, &path, change.head)?;
+        add_worktree(ctx, cid, &path, change.head)?;
     }
     let back = (|| -> Result<()> {
         if let Some(copy) = &copy {
@@ -1021,7 +1021,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
     if let Err(e) = back {
         // a folder that was found may hold work: it stays, and the next `reopen` goes on
         if !resume {
-            super::discard_workspace(ctx, &path);
+            super::discard_worktree(ctx, &path);
         }
         return Err(e);
     }

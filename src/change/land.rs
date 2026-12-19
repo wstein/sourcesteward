@@ -1043,7 +1043,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     Ok(report)
 }
 
-fn require_prepare_workspace(
+fn require_prepare_worktree(
     ctx: &Ctx,
     ws: &Path,
     admin: &Path,
@@ -1117,7 +1117,7 @@ pub fn prepare(
             &look,
         )
     })?;
-    require_prepare_workspace(ctx, ws, admin, change.head, &look)?;
+    require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
     if close::unsaved(ctx, &change, &place)?.changed {
         return Err(Refusal::new(
             "unsaved-head",
@@ -1152,7 +1152,7 @@ pub fn prepare(
             )?)
         };
         let _repository = ctx.repo_lock()?;
-        require_prepare_workspace(ctx, ws, admin, head, &look)?;
+        require_prepare_worktree(ctx, ws, admin, head, &look)?;
         target_lease(&target, old, ctx.reference(&target.refname)?)?;
         if let Some(plan) = plan {
             if crate::signals::stopped() {

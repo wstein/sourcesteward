@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 use crate::error::exit;
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::{p2s, print_json, short};
-use store::{Change, Ctx, Workspace, CLOSED, LIVE};
+use store::{Change, Ctx, Worktree, CLOSED, LIVE};
 
 pub(crate) use claim::{run as run_claim, ClaimArgs};
 
@@ -33,7 +33,7 @@ const NAME_LIMIT: usize = 120;
 
 pub(crate) const HELP: &str = "\
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
-Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
+Its worktree is a detached worktree in .worktrees/, so no branch is blocked and none is created.
 `land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
@@ -543,9 +543,9 @@ fn execute(
 
 /// The fields of one change, the same in every command.
 fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
-    let workspace = ctx.workspace_state(change);
-    let unsaved = match &workspace {
-        Workspace::Ok { admin, .. } if !change.closed => {
+    let worktree = ctx.worktree_state(change);
+    let unsaved = match &worktree {
+        Worktree::Ok { admin, .. } if !change.closed => {
             ctx.head_of(admin)?.0.filter(|head| *head != change.head)
         }
         _ => None,
@@ -567,8 +567,8 @@ fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "head": change.head.to_string(),
         "first_commit": change.value("first"),
         "predecessors": predecessors,
-        "workspace": ctx.workspace_of(change).map(|p| p2s(&p)),
-        "workspace_state": workspace.label(),
+        "workspace": ctx.worktree_of(change).map(|p| p2s(&p)),
+        "workspace_state": worktree.label(),
         "slot": change.slot(),
         "unsaved_head": unsaved.map(|u| u.to_string()),
         "published": change.published(),
@@ -621,8 +621,8 @@ fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
                     format!("the head ref of {cid} moved outside stw"),
                 );
             }
-            match ctx.workspace_state(&change) {
-                Workspace::Ok { admin, path } => {
+            match ctx.worktree_state(&change) {
+                Worktree::Ok { admin, path } => {
                     if let (_, Some(branch)) = ctx.head_of(&admin)? {
                         find(
                             "workspace-on-branch",
@@ -644,7 +644,7 @@ fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
                 }
                 state => find(
                     match state {
-                        Workspace::Foreign => "workspace-foreign",
+                        Worktree::Foreign => "workspace-foreign",
                         _ => "workspace-missing",
                     },
                     cid,
@@ -685,7 +685,7 @@ fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
     }
     for cid in &closed {
         let unfinished = ctx.load(cid).ok().filter(|c| {
-            c.local.contains_key("reopening") && ctx.workspace_of(c).is_some_and(|ws| ws.is_dir())
+            c.local.contains_key("reopening") && ctx.worktree_of(c).is_some_and(|ws| ws.is_dir())
         });
         if unfinished.is_some() {
             find(
@@ -1055,11 +1055,11 @@ fn reopen(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
     }
     report.text = format!(
         "{} {cid} at {}
-workspace  {}
+worktree  {}
 ",
         if dry_run { "would reopen" } else { "reopened" },
         short(&change.head.to_string()),
-        done.workspace.display()
+        done.worktree.display()
     );
     if !done.skipped.is_empty() {
         let _ = writeln!(report.text, "not restored: {}", done.skipped.join(", "));
@@ -1086,7 +1086,7 @@ workspace  {}
     }
     report.field("id", json!(cid));
     report.field("status", json!(done.status));
-    report.field("workspace", json!(p2s(&done.workspace)));
+    report.field("workspace", json!(p2s(&done.worktree)));
     report.field("ignored_restored", json!(done.restored));
     report.field("skipped", json!(done.skipped));
     report.field("copy", json!(done.copy.as_deref().map(p2s)));
@@ -1106,7 +1106,7 @@ fn clean_name(name: Option<&str>) -> Result<String> {
 }
 
 /// Remove a workspace that this run created: its folder below `.worktrees/` and its own admin entry.
-fn discard_workspace(ctx: &Ctx, path: &std::path::Path) {
+fn discard_worktree(ctx: &Ctx, path: &std::path::Path) {
     let admin = ctx.registered_admin(path);
     let _ = fs::remove_dir_all(path);
     if let Some(admin) = admin {
@@ -1134,11 +1134,11 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
         ctx.local_dir()?;
         let mut report = Report::new("planned");
         report.field("base", json!(base.to_string()));
-        report.field("workspaces", json!(p2s(&ctx.workspaces())));
+        report.field("workspaces", json!(p2s(&ctx.worktrees())));
         report.text = format!(
             "would start a change at {}\nworkspace  {}/<id>\nnothing was written\n",
             short(&base.to_string()),
-            ctx.workspaces().display()
+            ctx.worktrees().display()
         );
         return Ok(report);
     }
@@ -1147,10 +1147,10 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
     known.extend(ctx.ids(CLOSED)?);
     let cid = std::iter::repeat_with(|| id::encode(id::random()))
         .take(20)
-        .find(|cid| !known.contains(cid) && !ctx.workspaces().join(cid).exists())
+        .find(|cid| !known.contains(cid) && !ctx.worktrees().join(cid).exists())
         .ok_or_else(|| Refusal::failed("no free change id after 20 tries"))?;
     let _lock = ctx.lock(&cid)?;
-    let path = ctx.workspaces().join(&cid);
+    let path = ctx.worktrees().join(&cid);
     let target = path
         .to_str()
         .ok_or_else(|| Refusal::failed("the repository path is not UTF-8"))?
@@ -1159,13 +1159,13 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
         .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
     // one `git worktree add` at a time (it races inside git), and nothing left of a refused one
     let _repository = ctx.repo_lock()?;
-    let had_workspaces = ctx.workspaces().exists();
-    fs::create_dir_all(ctx.workspaces())?;
+    let had_worktrees = ctx.worktrees().exists();
+    fs::create_dir_all(ctx.worktrees())?;
     fs::create_dir(&path)?;
     let undo = || {
-        discard_workspace(ctx, &path);
-        if !had_workspaces {
-            let _ = fs::remove_dir(ctx.workspaces());
+        discard_worktree(ctx, &path);
+        if !had_worktrees {
+            let _ = fs::remove_dir(ctx.worktrees());
         }
     };
     let added = git_runner::shared().run(
@@ -1352,11 +1352,11 @@ fn save(
             look,
         ));
     }
-    let (path, admin) = match ctx.workspace_state(&change) {
-        Workspace::Ok { path, admin } => (path, admin),
+    let (path, admin) = match ctx.worktree_state(&change) {
+        Worktree::Ok { path, admin } => (path, admin),
         state => {
             let code = match state {
-                Workspace::Foreign => "workspace-foreign",
+                Worktree::Foreign => "workspace-foreign",
                 _ => "workspace-missing",
             };
             return Err(Refusal::new(

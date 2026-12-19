@@ -610,7 +610,7 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
 }
 
 #[test]
-fn work_is_followed_through_moves_amends_and_rebases_of_the_workspace() {
+fn work_is_followed_through_moves_amends_and_rebases_of_the_worktree() {
     // saved work, then the workspace moved: the work is still the saved head
     let fx = repo();
     let (id, ws, work) = change_with(&fx, "one");
@@ -711,7 +711,7 @@ fn odd_file_names_are_compared_as_bytes() {
 }
 
 #[test]
-fn a_stopped_rebase_in_the_workspace_is_refused_and_a_resolved_one_lands() {
+fn a_stopped_rebase_in_the_worktree_is_refused_and_a_resolved_one_lands() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     commit(&ws, "a", "mine\n", "mine");
@@ -747,7 +747,7 @@ fn local_changes_in_the_way_stay_and_are_not_stashed() {
 }
 
 #[test]
-fn land_works_from_inside_the_workspace_it_removes_only_when_the_caller_is_outside() {
+fn land_works_from_inside_the_worktree_it_removes_only_when_the_caller_is_outside() {
     let fx = repo();
     let (id, ws, _) = change_with(&fx, "one");
     let doc = json(&ws, &["land", &id], 1);
@@ -1064,7 +1064,7 @@ fn exact_head_does_not_close_a_late_patch_equivalent_amend() {
 }
 
 #[test]
-fn exact_head_rechecks_the_workspace_after_landing_preflight() {
+fn exact_head_rechecks_the_worktree_after_landing_preflight() {
     let fx = repo();
     let base = main_head(&fx);
     let (id, ws, head) = change_with(&fx, "one");
@@ -1383,12 +1383,12 @@ fn prepare_distinguishes_unchanged_integrated_and_empty() {
     assert_eq!(report["proof"]["kind"], "ancestor");
     assert_eq!(report["landing_range"], Value::Null);
     assert_eq!(snapshot(&fx, &ws), before);
-    let (empty, workspace) = start(&fx.path);
-    let before = snapshot(&fx, &workspace);
+    let (empty, worktree) = start(&fx.path);
+    let before = snapshot(&fx, &worktree);
     let report = json(&fx.path, &prepare_args(&empty, &head, &head), 0);
     assert_eq!(report["disposition"], "no-work");
     assert_eq!(report["landing_range"], Value::Null);
-    assert_eq!(snapshot(&fx, &workspace), before);
+    assert_eq!(snapshot(&fx, &worktree), before);
 }
 
 #[test]
@@ -1530,7 +1530,7 @@ fn expect_head_lands_a_change_without_older_heads_as_before() {
 }
 
 #[test]
-fn an_unsaved_commit_below_a_workspace_back_at_the_head_is_not_closed_over() {
+fn an_unsaved_commit_below_a_worktree_back_at_the_head_is_not_closed_over() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");
     json(&ws, &["save"], 0);

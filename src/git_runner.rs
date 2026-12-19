@@ -1138,9 +1138,7 @@ impl Op {
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
             | Op::FetchPullHead { .. } => &[],
-            Op::Worktree(WorktreeOp::DiffWorktreeU0 | WorktreeOp::DiffSummary) => {
-                HUNK_DIFF_LEADING
-            }
+            Op::Worktree(WorktreeOp::DiffWorktreeU0 | WorktreeOp::DiffSummary) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
             Op::Worktree(_) => WORKTREE_LEADING,
             Op::BlameLines { .. } => {

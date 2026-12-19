@@ -96,7 +96,7 @@ impl Ctx {
         Ok(dir)
     }
 
-    pub fn workspaces(&self) -> PathBuf {
+    pub fn worktrees(&self) -> PathBuf {
         self.main.join(".worktrees")
     }
 
@@ -416,31 +416,31 @@ impl Ctx {
                 .is_none_or(|slot| lines.get(3).map(String::as_str) == Some(slot))
     }
 
-    pub fn workspace_of(&self, change: &Change) -> Option<PathBuf> {
+    pub fn worktree_of(&self, change: &Change) -> Option<PathBuf> {
         if let Some(path) = change.local.get("workspace").and_then(Value::as_str) {
             return Some(PathBuf::from(path));
         }
-        let default = self.workspaces().join(&change.id);
+        let default = self.worktrees().join(&change.id);
         default.is_dir().then_some(default)
     }
 
-    pub fn workspace_state(&self, change: &Change) -> Workspace {
-        let Some(path) = self.workspace_of(change) else {
-            return Workspace::None;
+    pub fn worktree_state(&self, change: &Change) -> Worktree {
+        let Some(path) = self.worktree_of(change) else {
+            return Worktree::None;
         };
         if !path.is_dir() {
-            return Workspace::None;
+            return Worktree::None;
         }
         let Some(admin) = self.admin_dir(&path) else {
-            return Workspace::Foreign;
+            return Worktree::Foreign;
         };
         if !admin.join(MARKER).is_file() {
-            return Workspace::Unmarked;
+            return Worktree::Unmarked;
         }
         if !self.marker_names(&admin, change) {
-            return Workspace::Foreign;
+            return Worktree::Foreign;
         }
-        Workspace::Ok { path, admin }
+        Worktree::Ok { path, admin }
     }
 
     /// The commit at `HEAD` of a worktree and, when it is on a branch, the branch.
@@ -515,7 +515,7 @@ impl Drop for Lock {
 }
 
 /// What the workspace of a change looks like.
-pub enum Workspace {
+pub enum Worktree {
     Ok {
         path: PathBuf,
         admin: PathBuf,
@@ -528,13 +528,13 @@ pub enum Workspace {
     Foreign,
 }
 
-impl Workspace {
+impl Worktree {
     pub fn label(&self) -> &'static str {
         match self {
-            Workspace::Ok { .. } => "ok",
-            Workspace::None => "no-workspace",
-            Workspace::Unmarked => "missing",
-            Workspace::Foreign => "foreign",
+            Worktree::Ok { .. } => "ok",
+            Worktree::None => "no-workspace",
+            Worktree::Unmarked => "missing",
+            Worktree::Foreign => "foreign",
         }
     }
 }
