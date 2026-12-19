@@ -776,3 +776,85 @@ fn a_rejected_push_records_no_published_fact() {
     assert_eq!(doc["change"]["published"], serde_json::Value::Null, "{doc}");
     assert_eq!(doc["change"]["status"], "open", "{doc}");
 }
+
+#[test]
+fn a_landed_change_is_published_from_its_closed_record_and_stays_landed() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "landed work");
+    let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
+    json(&fx.path, &["land", &id], 0);
+    assert!(!ws.exists());
+
+    let doc = json(
+        &fx.path,
+        &["publish", &id, "--branch", "landed-work", "--dry-run"],
+        0,
+    );
+    assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert_eq!(doc["sha"], one.as_str(), "{doc}");
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+
+    let doc = json(&fx.path, &["publish", &id, "--branch", "landed-work"], 0);
+    assert_eq!(doc["kind"], "create", "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "landed-work"]), one);
+    // the fact lands in the closed record; the status stays
+    let doc = json(&fx.path, &["show", &id], 0);
+    assert_eq!(doc["change"]["status"], "landed", "{doc}");
+    let fact = &doc["change"]["published"];
+    assert_eq!(fact["remote"], "origin", "{doc}");
+    assert_eq!(fact["branch"], "landed-work", "{doc}");
+    assert_eq!(fact["sha"], one.as_str(), "{doc}");
+    let out = stw(&fx.path, &["show", &id]);
+    let shown = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        shown.contains(&format!(
+            "  published       origin/landed-work at {}",
+            &one[..7]
+        )),
+        "{shown}"
+    );
+    assert!(!git(&fx.path, &["for-each-ref", "refs/stw/recovery"]).is_empty());
+    assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/changes"]), "");
+
+    // the lease is the recorded push: the same branch again is an update
+    let doc = json(&fx.path, &["publish", &id, "--branch", "landed-work"], 0);
+    assert_eq!(doc["kind"], "update", "{doc}");
+    assert_eq!(
+        json(&fx.path, &["show", &id], 0)["change"]["status"],
+        "landed"
+    );
+}
+
+#[test]
+fn a_landed_change_without_an_independent_clear_is_not_published() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "unreviewed");
+    commit(&ws, "one", "1\n", "one");
+    json(&ws, &["save", &id], 0);
+    json(&fx.path, &["land", &id], 0);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    assert_eq!(doc["error"]["code"], "review-required", "{doc}");
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    assert_eq!(
+        json(&fx.path, &["show", &id], 0)["change"]["published"],
+        j!(null)
+    );
+}
+
+#[test]
+fn an_abandoned_change_is_not_published() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "dropped");
+    let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
+    json(&fx.path, &["abandon", &id], 0);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    assert_eq!(doc["error"]["code"], "change-abandoned", "{doc}");
+    assert_eq!(
+        doc["error"]["next"],
+        format!("stw change reopen {id}"),
+        "{doc}"
+    );
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+}

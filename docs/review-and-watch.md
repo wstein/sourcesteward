@@ -50,6 +50,16 @@ including a recorded publication branch, are refused. Repository-local
 mirror or push refspec configuration is refused before saving or sending
 anything.
 
+`stw change publish` also works for a landed Change: landed and published
+are independent facts, and the status stays `landed`. The record is in the
+closed namespace (`refs/stw/recovery/<ID>/...`). The gate checks the stored
+head of that record (independent CLEAR on the exact head, as `review check`;
+the request that the landing closed does not count against it),
+the push sends the stored head, and the fact `published` goes into the closed
+record, where `change show` reads it. A landed Change has no worktree, so
+the refusal `unsaved-commits` does not apply. An abandoned Change is refused
+with `change-abandoned` (dropped work); `stw change reopen ID` brings it back.
+
 A follow-up Change can resolve an earlier finding with
 `stw review resolve --head SOURCE_HEAD c1 --resolved --by-head TARGET_HEAD --by-change TARGET_ID`.
 The target may be a unique ID prefix or an exact ID, including a landed

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`stw change publish` works for a landed Change.** Landed and published are independent facts: the gate (independent
+  CLEAR on the stored head), the lease, `--expect` and the push are as for an open Change, the fact `published` is written
+  into the closed record and shown by `stw change show`, and the status stays `landed`. A landed Change has no worktree,
+  so there is no `unsaved-commits` check. An abandoned Change is refused with the new code `change-abandoned`
+  (next: `stw change reopen`); the code `change-closed` remains for other closed states.
 - **Breaking: "workspace" names the workspace repository only.** The checkout of a Change is a worktree, and the
   command group `stw workspace` is `stw worktree`, with no alias for the old name. `worktree-plan` and
   `worktree-apply` are `add-plan` and `add-apply`; the other subcommands keep their names. JSON of `stw change`

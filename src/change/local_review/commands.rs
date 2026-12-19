@@ -531,7 +531,7 @@ impl Command {
             }
             Self::Inbox { all, .. } => inbox(ctx, &actor, &refs, all),
             Self::Check { change, .. } => {
-                let (id, head, verdict) = submittable(ctx, change.as_deref())?;
+                let (id, head, verdict) = submittable(ctx, change.as_deref(), false)?;
                 Ok(json!({"v":1, "subject":format!("change:{id}"), "head":head.to_string(),
                     "judgment":verdict,"submittable":true}))
             }
@@ -1046,9 +1046,10 @@ fn render_text(doc: &Value) -> String {
     }
 }
 
-fn check_failures(view: &policy::PatchReview<'_>) -> Vec<String> {
+/// `merged_ok`: the request of a landed change (state `merged`) counts as active; the verdict decides.
+fn check_failures(view: &policy::PatchReview<'_>, merged_ok: bool) -> Vec<String> {
     let mut failures = Vec::new();
-    if view.state != "open" {
+    if view.state != "open" && !(merged_ok && view.state == "merged") {
         failures.push("No active review request.".into());
     }
     match view.assessment.verdict {
@@ -1114,7 +1115,7 @@ fn stack_blockers(ctx: &Ctx, subject: &Subject) -> Result<Vec<String>> {
         // review of the child's patch. Actual unresolved findings do block.
         if view.blocking() || view.assessment.verdict == "findings" {
             failures.extend(
-                check_failures(&view)
+                check_failures(&view, false)
                     .into_iter()
                     .map(|reason| format!("Parent Change {}: {reason}", parent.change.id)),
             );
@@ -1159,7 +1160,11 @@ fn anchor(ctx: &Ctx, head: ObjectId, file: &str, line: usize) -> Result<()> {
 
 /// The check of `review check`: the current patch set has an independent CLEAR (carried over at the same
 /// patch-id) in an open request, no blocker and no blocking stack base. Returns change id, head, judgment.
-fn submittable(ctx: &Ctx, change: Option<&str>) -> Result<(String, ObjectId, &'static str)> {
+fn submittable(
+    ctx: &Ctx,
+    change: Option<&str>,
+    merged_ok: bool,
+) -> Result<(String, ObjectId, &'static str)> {
     let subject = versions::resolve(ctx, change)?;
     let ps = subject.current(None)?;
     let history = store::read(
@@ -1172,7 +1177,7 @@ fn submittable(ctx: &Ctx, change: Option<&str>) -> Result<(String, ObjectId, &'s
     if overview.assessment.verdict == "unknown" {
         return Err(Issue::incomplete("review history is incomplete"));
     }
-    let mut failures = check_failures(&overview);
+    let mut failures = check_failures(&overview, merged_ok);
     let stack = stack_blockers(ctx, &subject)?;
     let code = if failures.is_empty() {
         "stack-blocked"
@@ -1190,16 +1195,21 @@ fn submittable(ctx: &Ctx, change: Option<&str>) -> Result<(String, ObjectId, &'s
     ))
 }
 
-/// The gate of `stw change publish`: the saved head `tip` passes `review check`.
+/// The gate of `stw change publish`: the saved head `tip` passes `review check`; the request of a landed
+/// change is closed by the landing, which the gate accepts (the CLEAR on the exact head still decides).
 pub(in crate::change) fn published_gate(
     ctx: &Ctx,
     cid: &str,
     tip: ObjectId,
 ) -> crate::change::Result<()> {
     let refuse = |message: String| {
-        crate::change::Refusal::new("review-required", message, format!("stw review status {cid}"))
+        crate::change::Refusal::new(
+            "review-required",
+            message,
+            format!("stw review status {cid}"),
+        )
     };
-    match submittable(ctx, Some(cid)) {
+    match submittable(ctx, Some(cid), true) {
         Ok((_, head, _)) if head == tip => Ok(()),
         Ok((_, head, _)) => Err(refuse(format!(
             "the review covers {head}, not the head {tip} to publish"

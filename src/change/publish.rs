@@ -8,9 +8,10 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::close::{self, OPERATION_MARKERS};
+use super::edges;
 use super::proof::work_heads;
-use super::store::{Ctx, LIVE};
-use super::{printable, write_update, Refusal, Report, Result};
+use super::store::{Ctx, CLOSED, LIVE};
+use super::{printable, write_update, Change, Refusal, Report, Result};
 use crate::git_runner::{self, BranchRef, GitError, Hex40, Op, RemoteName};
 use crate::output::short;
 
@@ -98,10 +99,26 @@ fn check_config(ctx: &Ctx, cid: &str) -> Result<()> {
     })
 }
 
+/// An open change, or a landed one (its record is in the closed namespace). An abandoned change is
+/// dropped work: it is brought back with `reopen` first.
+fn require_publishable(change: &Change) -> Result<()> {
+    if change.closed && change.status() == "abandoned" {
+        return Err(Refusal::new(
+            "change-abandoned",
+            format!("change {} is abandoned; its work was dropped", change.id),
+            format!("stw change reopen {}", change.id),
+        ));
+    }
+    if change.closed && change.status() != "landed" {
+        return super::require_open(change);
+    }
+    Ok(())
+}
+
 /// Check pure input and local configuration before taking the Change lock.
 pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
     let change = ctx.load(cid)?;
-    super::require_open(&change)?;
+    require_publishable(&change)?;
     select_branch(&change, options.branch.as_deref())?;
     checked_expect(cid, options.expect.as_deref())?;
     check_config(ctx, cid)
@@ -119,49 +136,55 @@ fn hex(id: ObjectId) -> Result<Hex40> {
 
 pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
-    super::require_open(&change)?;
+    require_publishable(&change)?;
     let look = format!("stw change show {cid}");
     let reference = select_branch(&change, options.branch.as_deref())?;
     let explicit = checked_expect(cid, options.expect.as_deref())?;
     check_config(ctx, cid)?;
-    let place = close::place(ctx, &change)?;
-    if let Some((ws, admin)) = place.here() {
-        if let Some(marker) = OPERATION_MARKERS.iter().find(|m| admin.join(m).exists()) {
-            return Err(Refusal::new(
-                "operation-in-progress",
-                format!(
-                    "{marker} is present in {}; finish or abort it",
-                    ws.display()
-                ),
-                look,
-            ));
+    // a landed change has no worktree: its stored head is the head to publish
+    let (update, tip) = if change.closed {
+        (edges::Update::none(&change), change.head)
+    } else {
+        let place = close::place(ctx, &change)?;
+        if let Some((ws, admin)) = place.here() {
+            if let Some(marker) = OPERATION_MARKERS.iter().find(|m| admin.join(m).exists()) {
+                return Err(Refusal::new(
+                    "operation-in-progress",
+                    format!(
+                        "{marker} is present in {}; finish or abort it",
+                        ws.display()
+                    ),
+                    look,
+                ));
+            }
+            if let (_, Some(branch)) = ctx.head_of(admin)? {
+                return Err(Refusal::new(
+                    "worktree-on-branch",
+                    format!("{} is on {branch}; worktrees stay detached", ws.display()),
+                    look,
+                ));
+            }
         }
-        if let (_, Some(branch)) = ctx.head_of(admin)? {
-            return Err(Refusal::new(
-                "worktree-on-branch",
-                format!("{} is on {branch}; worktrees stay detached", ws.display()),
-                look,
-            ));
-        }
-    }
-    let update = close::unsaved(ctx, &change, &place)?;
-    let tips = work_heads(ctx, &update.change)?;
-    let tip = match tips.as_slice() {
-        [tip] => *tip,
-        [] => {
-            return Err(Refusal::new(
-                "no-commits",
-                format!("change {cid} has no commits of its own"),
-                look,
-            ));
-        }
-        many => {
-            return Err(Refusal::new(
-                "several-work-heads",
-                format!("change {cid} has {} unrelated work heads", many.len()),
-                look,
-            ));
-        }
+        let update = close::unsaved(ctx, &change, &place)?;
+        let tips = work_heads(ctx, &update.change)?;
+        let tip = match tips.as_slice() {
+            [tip] => *tip,
+            [] => {
+                return Err(Refusal::new(
+                    "no-commits",
+                    format!("change {cid} has no commits of its own"),
+                    look,
+                ));
+            }
+            many => {
+                return Err(Refusal::new(
+                    "several-work-heads",
+                    format!("change {cid} has {} unrelated work heads", many.len()),
+                    look,
+                ));
+            }
+        };
+        (update, tip)
     };
     let last = change.published();
     let last_of = |key: &str| {
@@ -292,7 +315,12 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         json!({"remote": remote, "branch": branch, "sha": tip.to_string()}),
     );
     let recorded = ctx.write_record(&record.meta).and_then(|meta| {
-        ctx.update_refs(&[(format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta))])
+        let namespace = if change.closed { CLOSED } else { LIVE };
+        ctx.update_refs(&[(
+            format!("{namespace}{cid}/meta"),
+            change.meta_oid,
+            Some(meta),
+        )])
     });
     if let Err(mut refusal) = recorded {
         let _ = write!(
@@ -322,10 +350,12 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     );
     report.field("gh", json!(gh));
     report.next(look, "the change and its history");
-    report.next(
-        format!("stw change land {cid}"),
-        "once the pull request is merged and the main line is synced",
-    );
+    if !change.closed {
+        report.next(
+            format!("stw change land {cid}"),
+            "once the pull request is merged and the main line is synced",
+        );
+    }
     Ok(report)
 }
 

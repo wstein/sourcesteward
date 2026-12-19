@@ -185,7 +185,7 @@ enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes GitHub or another remote: push the saved head of a change with an independent CLEAR to a branch of it (no undo)
+    /// Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
     Publish {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
