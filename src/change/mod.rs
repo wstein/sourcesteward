@@ -49,8 +49,9 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
 files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
-and `reopen` moves it back. `purge` shows which trash entries are older than 14 days (--older-than Nd) or
-beyond 2 GiB in all (--max-size, oldest first); `purge --apply --plan-sum SUM` deletes them.
+and `reopen` moves it back. `purge` shows which trash entries are older than 30 days (abandoned) or 3 days
+(landed; --older-than Nd replaces both) or beyond 2 GiB in all (--max-size, oldest first);
+`purge --apply --plan-sum SUM` deletes them.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -238,10 +239,10 @@ enum ChangeCommand {
     },
     /// Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
     Purge {
-        /// Delete entries closed at least this long ago, as days (14d)
-        #[arg(long, value_name = "Nd", default_value = "14d")]
-        older_than: String,
-        /// Delete the oldest entries until the trash is at most this large (2GiB, 500MiB)
+        /// Delete entries closed at least this long ago, as days (30d); replaces the defaults of 30 days for an abandoned and 3 days for a landed Change (30 when the kind is unknown)
+        #[arg(long, value_name = "Nd")]
+        older_than: Option<String>,
+        /// Then delete the oldest entries until the trash is at most this large (2GiB, 500MiB); kept entries count, a hard link once per link, a sparse file at its apparent size
         #[arg(long, value_name = "SIZE", default_value = trash::DEFAULT_MAX_SIZE)]
         max_size: String,
         /// Delete what the plan names; needs --plan-sum
@@ -505,7 +506,7 @@ fn execute(
             max_size,
             apply,
             plan_sum,
-        }) => trash::purge(&ctx, &older_than, &max_size, apply, plan_sum.as_deref()),
+        }) => trash::purge(&ctx, older_than.as_deref(), &max_size, apply, plan_sum.as_deref()),
         Some(ChangeCommand::Publish {
             id,
             branch,

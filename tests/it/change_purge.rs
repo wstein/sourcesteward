@@ -45,15 +45,16 @@ fn the_plan_names_old_entries_and_deletes_nothing() {
     let doc = json(&fx.path, &["purge"], 0);
     assert_eq!(doc["outcome"], "planned", "{doc}");
     assert_eq!(doc["writes"], j!([]), "{doc}");
-    assert_eq!(doc["older_than_days"], 14);
+    assert_eq!(doc["older_than_days"], j!(null));
+    assert_eq!(doc["keep_days"], j!({"abandoned": 30, "landed": 3}));
     assert_eq!(doc["max_size"], 2u64 << 30);
     assert_eq!(entry(&doc, &old)["decision"], "delete", "{doc}");
-    assert_eq!(entry(&doc, &old)["reason"], "older-than-14d");
+    assert_eq!(entry(&doc, &old)["reason"], "older-than-30d");
     assert_eq!(entry(&doc, &fresh)["decision"], "keep", "{doc}");
     assert_eq!(doc["delete_count"], 1);
     assert_eq!(doc["plan_sum"].as_str().unwrap().len(), 64);
     assert!(old_dir.is_dir() && fresh_dir.is_dir());
-    // the age is a day count: 14d keeps what is younger, 0d takes everything
+    // the age is a day count: 0d takes everything
     let doc = json(&fx.path, &["purge", "--older-than", "0d"], 0);
     assert_eq!(doc["delete_count"], 2, "{doc}");
     let doc = json(&fx.path, &["purge", "--older-than", "99999d"], 0);
@@ -245,4 +246,123 @@ fn an_empty_or_missing_trash_has_an_empty_plan_and_bad_options_are_usage_errors(
         let doc = json(&fx.path, &args, 2);
         assert_eq!(doc["error"]["code"], code, "{doc}");
     }
+}
+
+fn stamp_ago(days: i64, extra_secs: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    stw::lint_pr_cmd::rfc3339_utc(now - days * 86_400 - extra_secs).replace(['-', ':'], "")
+}
+
+/// A landed Change whose trash folder has the date `stamp`.
+fn landed_at(fx: &Fx, stamp: &str) -> (String, PathBuf) {
+    let (id, ws) = start(&fx.path);
+    commit(&ws, &format!("f-{id}"), "x\n", "work");
+    let from = text(&json(&fx.path, &["land", &id], 0)["trash"]);
+    let to = fx.path.join(format!(".worktrees/.trash/{id}-{stamp}"));
+    if Path::new(&from) != to {
+        git(
+            &fx.path,
+            &["worktree", "move", &from, &to.display().to_string()],
+        );
+    }
+    (id, to)
+}
+
+#[test]
+fn an_abandoned_change_stays_30_days_a_landed_one_3_and_older_than_replaces_both() {
+    let fx = repo();
+    let (ab4, _) = closed_at(&fx, &stamp_ago(4, 0));
+    let (ab31, _) = closed_at(&fx, &stamp_ago(31, 0));
+    let (la2, _) = landed_at(&fx, &stamp_ago(2, 0));
+    // exactly three days: the boundary is `>=`
+    let (la3, _) = landed_at(&fx, &stamp_ago(3, 0));
+    // no record: the longer value applies
+    let unknown = |days: i64| {
+        let dir = fx.path.join(format!(
+            ".worktrees/.trash/K7M39QW2X4TB-{}",
+            stamp_ago(days, 0)
+        ));
+        put(&dir, "f", "x");
+        dir.file_name().unwrap().to_string_lossy().into_owned()
+    };
+    let (unk31, unk10) = (unknown(31), unknown(10));
+    let doc = json(&fx.path, &["purge"], 0);
+    let at = |id: &str| {
+        (
+            entry(&doc, id)["decision"].clone(),
+            entry(&doc, id)["reason"].clone(),
+        )
+    };
+    assert_eq!(at(&ab4).0, "keep", "{doc}");
+    assert_eq!(at(&ab31), (j!("delete"), j!("older-than-30d")), "{doc}");
+    assert_eq!(at(&la2).0, "keep", "{doc}");
+    assert_eq!(at(&la3), (j!("delete"), j!("older-than-3d")), "{doc}");
+    assert_eq!(entry(&doc, &ab4)["kind"], "abandoned");
+    assert_eq!(entry(&doc, &la2)["kind"], "landed");
+    assert_eq!(at(&unk31), (j!("delete"), j!("older-than-30d")), "{doc}");
+    assert_eq!(at(&unk10).0, "keep", "{doc}");
+    // --older-than replaces both values
+    let doc = json(&fx.path, &["purge", "--older-than", "1d"], 0);
+    for id in [&ab4, &ab31, &la2, &la3] {
+        assert_eq!(entry(&doc, id)["decision"], "delete", "{id}: {doc}");
+        assert_eq!(entry(&doc, id)["reason"], "older-than-1d");
+    }
+    let doc = json(&fx.path, &["purge", "--older-than", "40d"], 0);
+    assert_eq!(doc["delete_count"], 0, "{doc}");
+}
+
+#[test]
+fn a_trash_that_is_a_link_is_refused_by_the_plan_and_by_apply_and_nothing_outside_is_deleted() {
+    let fx = repo();
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join(format!("W7RX2G077QV4-{OLD}"));
+    put(&victim, "precious", "keep");
+    fs::create_dir_all(fx.path.join(".worktrees")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), fx.path.join(".worktrees/.trash")).unwrap();
+    let doc = json(&fx.path, &["purge"], 1);
+    assert_eq!(doc["error"]["code"], "unsafe-path", "{doc}");
+    let sum = "0".repeat(64);
+    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 1);
+    assert_eq!(doc["error"]["code"], "unsafe-path", "{doc}");
+    assert!(victim.join("precious").is_file());
+}
+
+#[test]
+fn an_entry_that_appears_after_the_plan_is_not_covered_by_its_checksum() {
+    let fx = repo();
+    let (_, first) = closed_at(&fx, OLD);
+    let sum = text(&json(&fx.path, &["purge"], 0)["plan_sum"]);
+    let (_, second) = closed_at(&fx, "20200102T000000Z");
+    let doc = json(&fx.path, &["purge", "--apply", "--plan-sum", &sum], 1);
+    assert_eq!(doc["error"]["code"], "plan-sum-mismatch", "{doc}");
+    assert!(first.is_dir() && second.is_dir());
+}
+
+#[test]
+fn the_plan_names_nested_repositories_and_commits_that_only_the_trash_holds() {
+    let fx = repo();
+    let (id, dir) = closed_at(&fx, OLD);
+    let (quiet, _) = closed_at(&fx, "20200102T000000Z");
+    put(&dir, "build/sub/.git/HEAD", "ref: refs/heads/x\n");
+    commit(&dir, "late", "l\n", "late");
+    let doc = json(&fx.path, &["purge"], 0);
+    let notes = entry(&doc, &id)["notes"].to_string();
+    assert!(notes.contains("git repository of its own"), "{notes}");
+    assert!(notes.contains("not the recorded head"), "{notes}");
+    assert_eq!(entry(&doc, &quiet)["notes"], j!([]), "{doc}");
+    let text = stw_text(&fx, &["purge"]);
+    assert!(text.contains("note: holds a git repository"), "{text}");
+}
+
+fn stw_text(fx: &Fx, args: &[&str]) -> String {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .arg("change")
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }

@@ -15,6 +15,9 @@ use crate::output::p2s;
 
 pub const DIR: &str = ".trash";
 pub const DEFAULT_MAX_SIZE: &str = "2GiB";
+/// How long the worktree of an abandoned Change stays in the trash, and (also for a Change of unknown kind) of a landed one.
+pub const KEEP_ABANDONED_DAYS: u64 = 30;
+pub const KEEP_LANDED_DAYS: u64 = 3;
 const STAMP: usize = 16;
 
 pub fn dir(ctx: &Ctx) -> PathBuf {
@@ -26,17 +29,26 @@ pub fn stamp(secs: u64) -> String {
     crate::lint_pr_cmd::rfc3339_utc(secs as i64).replace(['-', ':'], "")
 }
 
-/// A folder of the trash that nobody else uses. A second closing in the same second gets `-1`, `-2`, ...
+/// The trash must be a real folder: a link (checked without following it) would lead out of `.worktrees/`.
+/// `Ok(false)` when there is none yet.
+pub fn plain_dir(ctx: &Ctx) -> Result<bool> {
+    let trash = dir(ctx);
+    match trash.symlink_metadata() {
+        Err(_) => Ok(false),
+        Ok(m) if m.is_dir() => Ok(true),
+        Ok(_) => Err(Refusal::new(
+            "unsafe-path",
+            format!("{} is not a plain folder (a link?)", trash.display()),
+            "stw change",
+        )),
+    }
+}
+
+/// A folder of the trash that nobody else uses; nothing is created. A second closing in the same second
+/// gets `-1`, `-2`, ...
 pub fn fresh_path(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     let trash = dir(ctx);
-    if trash.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
-        return Err(Refusal::new(
-            "unsafe-path",
-            format!("{} is not a plain folder", trash.display()),
-            "stw change",
-        ));
-    }
-    fs::create_dir_all(&trash)?;
+    plain_dir(ctx)?;
     let base = format!("{cid}-{}", stamp(now()));
     let mut path = trash.join(&base);
     let mut n = 0;
@@ -117,21 +129,21 @@ pub fn relocate(ctx: &Ctx, from: &Path, to: &Path) -> std::result::Result<(), St
         .map_err(|e| e.to_string())
 }
 
-/// Bytes of the files below `path`, links not followed.
-fn size_of(path: &Path) -> u64 {
+/// Bytes of the files below `path` (links not followed) and whether a git repository of its own lies below it.
+fn size_of(path: &Path, depth: u32) -> (u64, bool) {
     let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
+        return (0, false);
     };
-    if meta.is_dir() {
-        fs::read_dir(path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| size_of(&e.path()))
-            .fold(0, u64::saturating_add)
-    } else {
-        meta.len()
+    if !meta.is_dir() {
+        return (meta.len(), false);
     }
+    let mut total = (0u64, false);
+    for e in fs::read_dir(path).into_iter().flatten().flatten() {
+        let (size, nested) = size_of(&e.path(), depth + 1);
+        total.0 = total.0.saturating_add(size);
+        total.1 |= nested || (depth > 0 && e.file_name() == ".git");
+    }
+    total
 }
 
 /// `2GiB`, `500MiB`, `10K`, `1024`: powers of 1024.
@@ -197,14 +209,26 @@ struct Item {
     stamp: Option<String>,
     secs: Option<u64>,
     size: u64,
+    kind: Option<String>,
+    notes: Vec<String>,
     tie: Tie,
     keep: Option<&'static str>,
     delete: Option<String>,
 }
 
 pub struct Options {
-    pub older_days: u64,
+    /// `--older-than`: replaces the days of both kinds.
+    pub older_days: Option<u64>,
     pub max_size: u64,
+}
+
+impl Options {
+    fn days(&self, kind: Option<&str>) -> u64 {
+        self.older_days.unwrap_or(match kind {
+            Some("landed") => KEEP_LANDED_DAYS,
+            _ => KEEP_ABANDONED_DAYS,
+        })
+    }
 }
 
 fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
@@ -228,8 +252,33 @@ fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
         } else {
             None
         };
+        let record = parsed.and_then(|(cid, ..)| ctx.load(cid).ok());
+        let kind = record.as_ref().and_then(|c| {
+            c.facts("closed").last()?["status"]
+                .as_str()
+                .map(str::to_string)
+        });
+        let mut notes = Vec::new();
+        let (size, nested) = if real { size_of(&path, 0) } else { (0, false) };
+        if nested {
+            notes.push("holds a git repository of its own below it".to_string());
+        }
+        if let (Some(change), Tie::Registered) = (&record, &tie) {
+            let head = ctx
+                .admin_dir(&path)
+                .and_then(|admin| ctx.head_of(&admin).ok())
+                .and_then(|(head, _)| head);
+            if head.is_some_and(|head| head != change.head) {
+                notes.push(
+                    "HEAD is not the recorded head: commits made there stay only in this folder"
+                        .to_string(),
+                );
+            }
+        }
         items.push(Item {
-            size: if real { size_of(&path) } else { 0 },
+            size,
+            kind,
+            notes,
             id: parsed.map(|p| p.0.to_string()),
             stamp: parsed.map(|p| p.1.to_string()),
             secs: parsed.and_then(|p| epoch(p.1)),
@@ -244,8 +293,9 @@ fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
     items.sort_by(|a, b| (&a.stamp, &a.name).cmp(&(&b.stamp, &b.name)));
     for item in items.iter_mut().filter(|i| i.keep.is_none()) {
         let age = item.secs.map(|s| at.saturating_sub(s) / 86_400);
-        if age.is_some_and(|age| age >= options.older_days) {
-            item.delete = Some(format!("older-than-{}d", options.older_days));
+        let days = options.days(item.kind.as_deref());
+        if age.is_some_and(|age| age >= days) {
+            item.delete = Some(format!("older-than-{days}d"));
         }
     }
     let mut total: u64 = items
@@ -275,6 +325,8 @@ fn plan_doc(ctx: &Ctx, options: &Options, items: &[Item], at: u64) -> Value {
                 "closed": i.stamp,
                 "age_days": i.secs.map(|s| at.saturating_sub(s) / 86_400),
                 "size": i.size,
+                "kind": i.kind,
+                "notes": i.notes,
                 "decision": if i.delete.is_some() { "delete" } else { "keep" },
                 "reason": i.delete.as_deref().or(i.keep).unwrap_or("kept"),
             })
@@ -284,6 +336,7 @@ fn plan_doc(ctx: &Ctx, options: &Options, items: &[Item], at: u64) -> Value {
     let mut doc = json!({
         "trash": p2s(&dir(ctx)),
         "older_than_days": options.older_days,
+        "keep_days": {"abandoned": KEEP_ABANDONED_DAYS, "landed": KEEP_LANDED_DAYS},
         "max_size": options.max_size,
         "entries": entries,
         "delete_count": doomed.len(),
@@ -303,6 +356,9 @@ fn describe(doc: &Value) -> String {
             e["size"],
             e["reason"].as_str().unwrap_or("")
         ));
+        for note in e["notes"].as_array().into_iter().flatten() {
+            out.push_str(&format!("       note: {}\n", note.as_str().unwrap_or("")));
+        }
     }
     out.push_str(&format!(
         "{} of {} entries to delete ({} bytes)\n",
@@ -315,6 +371,7 @@ fn describe(doc: &Value) -> String {
 
 /// Remove one entry that the plan named. The path is checked again here: below the trash, no link.
 fn remove(ctx: &Ctx, item: &Item) -> std::result::Result<(), String> {
+    plain_dir(ctx).map_err(|e| e.message)?;
     let trash = dir(ctx).canonicalize().map_err(|e| e.to_string())?;
     let meta = item.path.symlink_metadata().map_err(|e| e.to_string())?;
     let inside = item.path.parent().and_then(|p| p.canonicalize().ok()) == Some(trash);
@@ -349,19 +406,23 @@ fn remove(ctx: &Ctx, item: &Item) -> std::result::Result<(), String> {
 
 pub fn purge(
     ctx: &Ctx,
-    older_than: &str,
+    older_than: Option<&str>,
     max_size: &str,
     apply: bool,
     plan_sum: Option<&str>,
 ) -> Result<Report> {
     let options = Options {
-        older_days: parse_days(older_than).ok_or_else(|| {
-            Refusal::usage(
-                "bad-older-than",
-                format!("--older-than {older_than:?} is not a number of days like 14d"),
-                "stw change purge --help",
-            )
-        })?,
+        older_days: older_than
+            .map(|text| {
+                parse_days(text).ok_or_else(|| {
+                    Refusal::usage(
+                        "bad-older-than",
+                        format!("--older-than {text:?} is not a number of days like 14d"),
+                        "stw change purge --help",
+                    )
+                })
+            })
+            .transpose()?,
         max_size: parse_size(max_size).ok_or_else(|| {
             Refusal::usage(
                 "bad-max-size",
@@ -393,6 +454,8 @@ pub fn purge(
             ));
         }
     }
+    // plan and apply: a trash that is a link would lead the deletion out of `.worktrees/`
+    plain_dir(ctx)?;
     let _repository = if apply { Some(ctx.repo_lock()?) } else { None };
     let at = now();
     let items = collect(ctx, &options, at)?;
@@ -434,8 +497,10 @@ pub fn purge(
         if doc["delete_count"] != 0 {
             report.next(
                 format!(
-                    "stw change purge --older-than {}d --max-size {} --apply --plan-sum {}",
-                    options.older_days,
+                    "stw change purge{} --max-size {} --apply --plan-sum {}",
+                    options
+                        .older_days
+                        .map_or(String::new(), |d| format!(" --older-than {d}d")),
                     max_size,
                     doc["plan_sum"].as_str().unwrap_or("")
                 ),

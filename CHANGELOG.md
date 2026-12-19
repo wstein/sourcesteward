@@ -20,7 +20,9 @@
   `abandon` and `land`: `removed_ignored`, `not_archived`, `archive` and `leftover` are `trash` (the new folder or
   null). `stw change reopen ID` moves the newest trash entry back (JSON `from`, `trash`; `--fresh` makes a clean
   worktree when it is gone, error `trash-missing`); a copy of an older version is still restored. New: `stw change purge`
-  (plan by default, `--older-than Nd`, `--max-size SIZE`, `--apply --plan-sum SUM`).
+  (plan by default; an abandoned Change stays 30 days, a landed one 3 days, 30 when the kind is unknown; `--older-than Nd`
+  replaces both; `--max-size SIZE`, default 2GiB, oldest first; `--apply --plan-sum SUM`). `stw status` leaves the
+  worktrees in the trash out of its count and list.
 - **`stw undo`.** Takes back the newest operation of the current worktree, or the operation named by its id:
   `sync`, `tidy`, `absorb` and `restack` write each ref change into a journal (`<git dir>/stw/journal`, 30 days,
   at least 50 operations; `stw oplog operations` lists it). A ref that moved since is refused; an operation of
