@@ -2133,6 +2133,9 @@ Options:
       --expect-head <SHA>
           Refuse unless the recorded head is this full commit id
 
+      --base <REV>
+          Also record this commit as the base (after a rebase with conflicts); the commits from REV to the head must all be the change's own
+
       --dry-run
           Show what would be recorded and write nothing
 

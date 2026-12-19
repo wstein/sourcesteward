@@ -123,6 +123,16 @@ run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the workspace for inspection.
 Commit and amend leave saving the Change record to `stw change save`.
 
+`stw change save` records a new base by itself only after a rebase that keeps
+the patches of every commit. After a rebase with conflict resolution the
+patches differ, the save records a rewrite, and the base stays old. Name the
+base then: `stw change save --base REV`. REV must be a commit and an ancestor
+of the workspace head. Every commit above it (merges aside) must carry this
+Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
+`base-not-ancestor`, `base-foreign-commit`) and writes nothing. The option
+does not change the head. For a stacked child, REV can be the head of the
+parent Change.
+
 ## Preview a Change landing
 
 Use the full commit IDs of the reviewed work and the expected target, together
