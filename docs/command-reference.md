@@ -2023,13 +2023,14 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 
 ```text
 Reads the open changes (no subcommand): a change is the unit of work instead of a branch.
-`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.
+`start`, `save`, `repair`, `publish`, `land`, `abandon` and `reopen` write.
 
 Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start    Changes the repository: a new change and its detached worktree in .worktrees/
   save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
+  repair   Changes a change: judge the stored edges again and mark those that replaced their old head
   commit   Changes the worktree: commit staged files with the Change's Stw-Id trailer
   absorb   Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
   check    Reads the worktree: verify Change trailers above an exact base and print the review head
@@ -2150,6 +2151,39 @@ Options:
       --base <REV>
           Also record this commit as the base (after a rebase with conflicts); the commits from REV to the head must all be the change's own
 
+      --dry-run
+          Show what would be recorded and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change repair`
+
+```text
+Changes a change: judge the stored edges again and mark those that replaced their old head
+
+Usage: stw change repair [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
+
+Options:
       --dry-run
           Show what would be recorded and write nothing
 

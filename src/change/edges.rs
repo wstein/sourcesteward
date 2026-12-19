@@ -8,9 +8,9 @@ use std::path::Path;
 use gix::ObjectId;
 use serde_json::json;
 
+use super::Result;
 use super::proof::{changed_paths, entry};
 use super::store::{Change, Ctx};
-use super::Result;
 use crate::patch_id::commit_patch_id;
 use crate::repo::{is_ancestor, range_commits};
 
@@ -564,6 +564,93 @@ impl Update {
     }
 }
 
+/// Why an edit replaces the old head, or `None` when the old head stays work of its own. An edit replaces
+/// the old head only if it is recognisably the same work: commit on top, amend, rebase, or a rewrite that
+/// keeps the tree; a reflog that shows an amend, or folds and rebases from the old head (`replaced_by_work`), counts too.
+/// `save` and `repair` both ask here.
+fn replaces(
+    ctx: &Ctx,
+    log: &[Entry],
+    old: ObjectId,
+    head: ObjectId,
+    origin: &str,
+    class: &Class,
+) -> Result<Option<&'static str>> {
+    if class.kind == "commit" {
+        return Ok(Some("commit on top"));
+    }
+    if matches!(class.kind, "amend" | "rebase") && class.same_patches {
+        return Ok(Some("same patches"));
+    }
+    if class.kind == "rewrite"
+        && ctx.repo.find_commit(head)?.tree_id()? == ctx.repo.find_commit(old)?.tree_id()?
+    {
+        return Ok(Some("same tree"));
+    }
+    if origin == "work" {
+        if class.kind == "amend" && amend_evidence(log, head, old) {
+            return Ok(Some("amend in the reflog"));
+        }
+        // the reflog from the new head back through commits, folds and rebases reaches the old head
+        if replaced_by_work(ctx, log, head, old)? {
+            return Ok(Some("folds and rebases in the reflog"));
+        }
+    }
+    Ok(None)
+}
+
+/// An edge that was stored as no replacement and is one by today's rules.
+pub struct Healed {
+    pub old: ObjectId,
+    pub new: ObjectId,
+    pub kind: &'static str,
+    pub evidence: &'static str,
+}
+
+/// Every edge of the record that says `supersedes: false` is judged again with the rules of `save`, the
+/// base it had then and the reflog of the worktree. An edge that is proved a replacement turns to `true`;
+/// no edge turns the other way, and no head, fact or commit is added. Writes nothing.
+pub fn repair(ctx: &Ctx, change: &Change, log: &[Entry]) -> Result<(Change, Vec<Healed>)> {
+    let mut next = change.clone();
+    let mut healed = Vec::new();
+    let mut base = None;
+    let facts = next.meta["facts"].as_array_mut().into_iter().flatten();
+    for fact in facts {
+        if fact["k"] == "base" {
+            base = oid(&fact["v"]).or(base);
+        }
+        if fact["k"] != "edge"
+            || fact["supersedes"].as_bool() != Some(false)
+            || fact["origin"].as_str() != Some("work")
+        {
+            continue;
+        }
+        let (Some(old), Some(new), Some(base)) = (oid(&fact["old"]), oid(&fact["new"]), base)
+        else {
+            continue;
+        };
+        // objects that are gone cannot be judged
+        if [old, new, base]
+            .iter()
+            .any(|c| ctx.repo.find_commit(*c).is_err())
+        {
+            continue;
+        }
+        let class = classify(ctx, base, old, new)?;
+        if let Some(evidence) = replaces(ctx, log, old, new, "work", &class)? {
+            fact["supersedes"] = json!(true);
+            fact["repaired"] = json!({"evidence": evidence, "at": super::store::now()});
+            healed.push(Healed {
+                old,
+                new,
+                kind: class.kind,
+                evidence,
+            });
+        }
+    }
+    Ok((next, healed))
+}
+
 /// The facts that `head` adds to the change. Writes nothing.
 pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Result<Update> {
     let mut next = change.clone();
@@ -580,18 +667,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
             class.kind = "move";
             class.base = None;
         }
-        // An edit replaces the old head only if it is recognisably the same work: commit on top,
-        // amend, rebase, or a rewrite that keeps the tree. Anything else leaves the old head as work.
-        let mut supersedes = class.kind == "commit"
-            || (matches!(class.kind, "amend" | "rebase") && class.same_patches)
-            || (class.kind == "rewrite"
-                && ctx.repo.find_commit(head)?.tree_id()?
-                    == ctx.repo.find_commit(old)?.tree_id()?);
-        if !supersedes && origin == "work" {
-            supersedes = (class.kind == "amend" && amend_evidence(log, head, old))
-                // a detached rebase logs no end: `rebase --quit` halfway looks like a finished one
-                || replaced_by_work(ctx, log, head, old)?;
-        }
+        let supersedes = replaces(ctx, log, old, head, origin, &class)?.is_some();
         next.add_fact(
             "edge",
             json!({"old": old.to_string(), "new": head.to_string(), "kind": class.kind,

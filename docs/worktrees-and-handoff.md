@@ -185,6 +185,15 @@ stw change save
   save are followed through the reflog the same way. Commits made after the last save and folded into
   are replaced as well. Without the save the record is not changed and has no second tip either.
 - Outside the detached worktree of a Change the command refuses with `not-a-change` and names `stw absorb`.
+`stw change save` stores for each new head whether it replaces the old one (`supersedes`). A rewrite that the save
+did not recognise at that time (for example a rebase with conflict resolution followed by commits) leaves the old head
+as a second work head, and `stw change land` then refuses with `review-outdated` or `several-work-heads`. Later saves
+do not judge an old edge again. `stw change repair [ID]` does: it judges every stored edge of an open Change with
+the rules of `save` today (the base the edge had, the patch ids and the reflog of the worktree) and sets
+`supersedes` from false to true where that proves the replacement. It takes no claim of a person, never turns an edge
+the other way, adds no head and no commit, and an old head that is a real second tip stays one. `--dry-run` shows
+each edge with its evidence and the work heads before and after; a second run reports `no edge changes`. A closed
+Change is refused (`change-closed`, next: `stw change reopen`).
 
 ## Close and reopen a Change
 

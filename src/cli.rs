@@ -93,7 +93,7 @@ enum Command {
     #[command(long_about = crate::undo::REDO_HELP)]
     Redo(crate::undo::RedoArgs),
     /// Reads the open changes: a change is the unit of work instead of a branch
-    #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
+    #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `repair`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
     /// Claim a local branch or Change, or check who holds its claim
     Claim(crate::change::ClaimArgs),

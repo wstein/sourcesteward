@@ -12,6 +12,7 @@ pub(crate) mod local_review;
 mod lookup;
 mod proof;
 mod publish;
+mod repair;
 mod store;
 mod trailer;
 mod trash;
@@ -117,6 +118,14 @@ enum ChangeCommand {
         /// Also record this commit as the base (after a rebase with conflicts); the commits from REV to the head must all be the change's own
         #[arg(long, value_name = "REV")]
         base: Option<String>,
+        /// Show what would be recorded and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes a change: judge the stored edges again and mark those that replaced their old head
+    Repair {
+        /// Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
+        id: Option<String>,
         /// Show what would be recorded and write nothing
         #[arg(long)]
         dry_run: bool,
@@ -402,6 +411,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Start { .. }) => "change start",
         Some(ChangeCommand::Save { .. }) => "change save",
         Some(ChangeCommand::Absorb { .. }) => "change absorb",
+        Some(ChangeCommand::Repair { .. }) => "change repair",
         Some(ChangeCommand::Commit { .. }) => "change commit",
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
@@ -513,6 +523,7 @@ fn execute(
             base.as_deref(),
             dry_run,
         ),
+        Some(ChangeCommand::Repair { id, dry_run }) => repair::run(&ctx, id.as_deref(), dry_run),
         Some(ChangeCommand::Commit { id, message, amend }) => {
             trailer::commit(&ctx, id.as_deref(), &message, amend)
         }

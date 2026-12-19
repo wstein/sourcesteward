@@ -8,7 +8,7 @@ use serde_json::json;
 use super::change::{commit, fixture, git, json, reference, start, state, stw};
 
 /// A commit of the change itself: staged, then committed with its `Stw-Id` trailer.
-fn own(ws: &Path, file: &str, content: &str, message: &str) -> String {
+pub(super) fn own(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
     git(ws, &["add", "-A"]);
     json(ws, &["commit", "-m", message], 0);
@@ -16,7 +16,7 @@ fn own(ws: &Path, file: &str, content: &str, message: &str) -> String {
 }
 
 /// Rebases onto `onto`, takes `resolved` for the file `a` where it conflicts, and finishes the rebase.
-fn rebase_with_conflict(ws: &Path, onto: &str, resolved: &str) {
+pub(super) fn rebase_with_conflict(ws: &Path, onto: &str, resolved: &str) {
     let out = Command::new("git")
         .current_dir(ws)
         .args(["rebase", onto])
@@ -36,7 +36,7 @@ fn rebase_with_conflict(ws: &Path, onto: &str, resolved: &str) {
 
 /// A change with one commit that edits `a`, saved; the main checkout then edits `a` too.
 /// Returns (id, worktree, new base on main).
-fn conflicting() -> (crate::common::Fx, String, std::path::PathBuf, String) {
+pub(super) fn conflicting() -> (crate::common::Fx, String, std::path::PathBuf, String) {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     own(&ws, "a", "own\n", "own edit");

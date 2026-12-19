@@ -28,6 +28,7 @@ mod change_land;
 mod change_lookup;
 mod change_publish;
 mod change_purge;
+mod change_repair;
 mod change_save_base;
 mod change_trailer;
 mod claim;
