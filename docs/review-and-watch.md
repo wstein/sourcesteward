@@ -32,6 +32,8 @@ its first commit. A waiting-for-base item goes to the owner of the blocking base
 earlier independent reviewers receive re-review attention for a new patch set.
 Local landing and formal GitHub review are separate owner operations.
 
+For a message-only amendment, use `stw review carry --msg-only --from OLD --to NEW` explicitly. Both saved versions must belong to the same Change and share the same exact recorded base. The proof compares up to 200 ordered linear commits, preserving every tree, mapped parent, author identity and date, committer identity, encoding, and other semantic headers. Git may regenerate the committer timestamp and signature bytes; signature header presence and type must match, and this check does not validate signatures. Both ranges must have exactly the canonical Change trailer, with no review protocol or `Refs-Finding` lines in the new messages. The canonical range patch ID must match. Existing carry review, blocker, and chain-depth checks still apply. The action records `proof: "msg-only"` in status JSON and `Stw-Carry-Proof` in the local review commit. Older review records remain readable; older readers cannot read the new proof trailer.
+
 The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Change.
 Action and vote trailers appear in `git log --first-parent`. Inline findings have a
 `comments.json` entry. Additional parents retain the exact reviewed code head and base

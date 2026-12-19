@@ -906,6 +906,9 @@ Options:
       --base <BASE>
 
 
+      --msg-only
+          Prove an exact same-base commit-message-only rewrite
+
   -h, --help
           Print help (see a summary with '-h')
 

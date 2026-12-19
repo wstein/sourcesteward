@@ -1111,6 +1111,204 @@ fn review_concurrent_history_and_malformed_tip() {
 }
 
 #[test]
+fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
+    for mode in [
+        "valid",
+        "valid-chain",
+        "tree",
+        "intermediate-tree",
+        "author-date",
+        "protocol",
+        "refs-finding",
+        "trailer",
+        "count",
+        "merge",
+        "base",
+        "signature",
+        "header",
+    ] {
+        let fx = fixture();
+        let (id, workspace) = start(&fx.path);
+        let base = git(&fx.path, &["rev-parse", "HEAD"]);
+        let message = format!("Original message\n\nStw-Id: {id}");
+        let first = commit(&workspace, "one", "one\n", &message);
+        change(&workspace, &["save", &id], 0);
+        let old = commit(&workspace, "two", "two\n", &message);
+        change(&workspace, &["save", &id], 0);
+        review(&fx.path, "terra", &["start", &id], 0);
+        let reason = fx.path.join("reason.txt");
+        fs::write(&reason, "Reviewed exact changes.").unwrap();
+        review(
+            &fx.path,
+            "reviewer",
+            &[
+                "post",
+                "--head",
+                &old,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        );
+        let meta = format!("refs/stw/review/{id}/meta");
+        let amended = format!("Improved message\n\nStw-Id: {id}");
+        match mode {
+            "tree" => {
+                fs::write(workspace.join("two"), "changed\n").unwrap();
+                git(&workspace, &["add", "two"]);
+                git(&workspace, &["commit", "--amend", "-m", &amended]);
+            }
+            "intermediate-tree" => {
+                git(&workspace, &["reset", "--hard", &base]);
+                commit(&workspace, "two", "two\n", &amended);
+                commit(&workspace, "one", "one\n", &amended);
+            }
+            "signature" | "header" => {
+                let raw = git(&workspace, &["cat-file", "commit", &old]);
+                let (headers, _) = raw.split_once("\n\n").unwrap();
+                let mut lines = headers
+                    .lines()
+                    .filter(|line| !line.starts_with("gpgsig") && !line.starts_with(' '))
+                    .collect::<Vec<_>>();
+                if mode == "header" {
+                    lines = headers.lines().collect();
+                    lines.push("custom-proof different");
+                } else if !headers.contains("\ngpgsig ") {
+                    lines.push("gpgsig -----BEGIN SSH SIGNATURE-----");
+                    lines.push(" fake");
+                    lines.push(" -----END SSH SIGNATURE-----");
+                }
+                let raw = format!("{}\n\n{amended}\n", lines.join("\n"));
+                let file = fx.path.join("synthetic-commit");
+                fs::write(&file, raw).unwrap();
+                let oid = git(
+                    &workspace,
+                    &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()],
+                );
+                git(
+                    &workspace,
+                    &[
+                        "update-ref",
+                        "-m",
+                        "commit (amend): synthetic metadata",
+                        "HEAD",
+                        &oid,
+                        &old,
+                    ],
+                );
+            }
+            "author-date" => {
+                git(
+                    &workspace,
+                    &[
+                        "commit",
+                        "--amend",
+                        "--date=2000-01-01T00:00:00Z",
+                        "-m",
+                        &amended,
+                    ],
+                );
+            }
+            "protocol" => {
+                git(
+                    &workspace,
+                    &[
+                        "commit",
+                        "--amend",
+                        "-m",
+                        &format!("Review: CLEAR\n\nStw-Id: {id}"),
+                    ],
+                );
+            }
+            "refs-finding" => {
+                git(
+                    &workspace,
+                    &[
+                        "commit",
+                        "--amend",
+                        "-m",
+                        &format!("Improved message\n\nRefs-Finding: c1\nStw-Id: {id}"),
+                    ],
+                );
+            }
+            "trailer" => {
+                git(&workspace, &["commit", "--amend", "-m", "Missing trailer"]);
+            }
+            "valid-chain" => {
+                git(&workspace, &["reset", "--hard", &base]);
+                git(&workspace, &["cherry-pick", &first]);
+                git(&workspace, &["commit", "--amend", "-m", &amended]);
+                git(&workspace, &["cherry-pick", &old]);
+            }
+            "count" => {
+                git(&workspace, &["reset", "--hard", &base]);
+                git(&workspace, &["commit", "--allow-empty", "-m", &amended]);
+                git(&workspace, &["cherry-pick", &first, &old]);
+            }
+            "merge" => {
+                git(&workspace, &["reset", "--hard", &base]);
+                git(&workspace, &["commit", "--allow-empty", "-m", &amended]);
+                let side = git(&workspace, &["rev-parse", "HEAD"]);
+                git(&workspace, &["reset", "--hard", &old]);
+                git(&workspace, &["merge", "--no-ff", "-m", &amended, &side]);
+            }
+            "base" => {
+                let newer = commit(&fx.path, "upstream", "upstream\n", "Upstream");
+                git(&workspace, &["rebase", "--onto", &newer, &base]);
+            }
+            _ => {
+                git(&workspace, &["commit", "--amend", "-m", &amended]);
+            }
+        }
+        change(&workspace, &["save", &id], 0);
+        let new = git(&workspace, &["rev-parse", "HEAD"]);
+        if matches!(
+            mode,
+            "intermediate-tree" | "count" | "merge" | "signature" | "header" | "valid-chain"
+        ) {
+            review(&fx.path, "terra", &["start", &id, "--base", &base], 0);
+        }
+        let before = git(&fx.path, &["rev-parse", &meta]);
+        if mode == "valid" || mode == "valid-chain" {
+            let normal = review(&fx.path, "sol", &["carry", "--from", &old, "--to", &new], 1);
+            assert_eq!(normal["code"], "range-diff-not-equal");
+            let result = review(
+                &fx.path,
+                "sol",
+                &["carry", "--msg-only", "--from", &old, "--to", &new],
+                0,
+            );
+            assert_eq!(result["proof"], "msg-only");
+            let status = review(&fx.path, "terra", &["status", &id], 0);
+            let latest = status["subjects"][0]["versions"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            assert_eq!(latest["verdict"], "clear-carried");
+            assert!(
+                latest["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["proof"] == "msg-only")
+            );
+        } else {
+            let result = review(
+                &fx.path,
+                "sol",
+                &["carry", "--msg-only", "--from", &old, "--to", &new],
+                1,
+            );
+            assert_eq!(result["code"], "msg-only-unproved", "{mode}: {result}");
+            assert_eq!(git(&fx.path, &["rev-parse", &meta]), before, "{mode}");
+        }
+    }
+}
+
+#[test]
 fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);

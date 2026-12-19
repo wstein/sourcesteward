@@ -411,6 +411,127 @@ pub(super) fn patch_id(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<Stri
     Ok(expectation.patch_id)
 }
 
+fn signature_type(value: &[u8]) -> Option<&[u8]> {
+    let kind = value.split(|byte| *byte == b'\n').next()?;
+    matches!(
+        kind,
+        b"-----BEGIN SSH SIGNATURE-----"
+            | b"-----BEGIN PGP SIGNATURE-----"
+            | b"-----BEGIN SIGNED MESSAGE-----"
+    )
+    .then_some(kind)
+}
+
+/// A new signature covers a new commit object, so the signature bytes may
+/// change. Presence, type and every other header remain fixed. This is
+/// structural comparison, not signature validation.
+fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>) -> bool {
+    a.extra_headers.len() == b.extra_headers.len()
+        && a.extra_headers
+            .iter()
+            .zip(&b.extra_headers)
+            .all(|((key, old), (new_key, new))| {
+                let name: &[u8] = key.as_ref();
+                key == new_key
+                    && if matches!(name, b"gpgsig" | b"gpgsig-sha256") {
+                        signature_type(old.as_ref()).is_some()
+                            && signature_type(old.as_ref()) == signature_type(new.as_ref())
+                    } else {
+                        old == new
+                    }
+            })
+}
+
+/// A message-only rewrite has the same ordered snapshots and parent mapping.
+/// Exact parent trees and commit trees prove the same per-commit patches.
+/// The committer timestamp may change when Git creates the rewritten object.
+pub(super) fn compare_msg_only(
+    ctx: &Ctx,
+    cid: &str,
+    old: PatchSet,
+    old_base: ObjectId,
+    new: PatchSet,
+    new_base: ObjectId,
+) -> Result<String> {
+    let refuse = |message| Issue::new(1, "msg-only-unproved", message);
+    if old_base != new_base {
+        return Err(refuse(
+            "message-only carry requires the same recorded exact base",
+        ));
+    }
+    let (mut before, mut after) = (old.head, new.head);
+    for _ in 0..200 {
+        if before == old_base || after == new_base {
+            break;
+        }
+        let a = ctx.repo.find_commit(before)?;
+        let b = ctx.repo.find_commit(after)?;
+        let (a_info, b_info) = (a.decode()?, b.decode()?);
+        let (a_writer, b_writer) = (a.committer()?, b.committer()?);
+        if a_info.tree != b_info.tree
+            || a_info.author != b_info.author
+            || a_writer.name != b_writer.name
+            || a_writer.email != b_writer.email
+            || a_info.encoding != b_info.encoding
+            || !same_extra_headers(&a_info, &b_info)
+        {
+            return Err(refuse(
+                "message-only carry changed a tree or commit metadata",
+            ));
+        }
+        let (mut a_parents, mut b_parents) = (a.parent_ids(), b.parent_ids());
+        let (Some(a_parent), Some(b_parent)) = (a_parents.next(), b_parents.next()) else {
+            return Err(refuse("message-only carry requires a linear range"));
+        };
+        if a_parents.next().is_some() || b_parents.next().is_some() {
+            return Err(refuse("message-only carry requires a linear range"));
+        }
+        for oid in [before, after] {
+            crate::change::trailer::verify(ctx, cid, oid).map_err(|_| {
+                refuse("message-only carry requires unchanged canonical Stw-Id trailers")
+            })?;
+        }
+        let message = std::str::from_utf8(b_info.message.as_ref())
+            .map_err(|_| refuse("message-only carry requires a readable commit message"))?;
+        if message.lines().any(|line| {
+            let Some((key, _)) = line.split_once(':') else {
+                return false;
+            };
+            matches!(
+                key.trim().to_ascii_lowercase().as_str(),
+                "review"
+                    | "carried-over"
+                    | "review action"
+                    | "refs-finding"
+                    | "code-review"
+                    | "verified"
+                    | "stw-protocol-line"
+                    | "stw-review-format"
+                    | "stw-action"
+                    | "stw-carry-proof"
+                    | "stw-patch-id"
+            )
+        }) {
+            return Err(refuse(
+                "message-only carry refuses review protocol or Refs-Finding text",
+            ));
+        }
+        before = a_parent.detach();
+        after = b_parent.detach();
+    }
+    if before != old_base || after != new_base {
+        return Err(refuse(
+            "message-only carry requires equal complete ranges of at most 200 commits",
+        ));
+    }
+    let old_id = patch_id(ctx, old_base, old.head)?;
+    let new_id = patch_id(ctx, new_base, new.head)?;
+    if old_id != new_id {
+        return Err(refuse("canonical patch IDs differ"));
+    }
+    Ok(new_id)
+}
+
 pub(super) fn compare(
     ctx: &Ctx,
     old: PatchSet,
@@ -487,6 +608,29 @@ pub(super) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn msg_only_signature_headers_allow_regeneration_not_type_or_presence_changes() {
+        let raw = |headers: &str| {
+            format!(
+                "tree 1111111111111111111111111111111111111111\nauthor A <a@example.test> 1 +0000\ncommitter A <a@example.test> 1 +0000\n{headers}\nMessage\n"
+            )
+        };
+        let ssh = raw("gpgsig -----BEGIN SSH SIGNATURE-----\n old\n");
+        let regenerated = raw("gpgsig -----BEGIN SSH SIGNATURE-----\n new\n");
+        let pgp = raw("gpgsig -----BEGIN PGP SIGNATURE-----\n new\n");
+        let unsigned = raw("");
+        let other = raw("gpgsig -----BEGIN SSH SIGNATURE-----\n new\ncustom-header extra\n");
+        fn decode(bytes: &[u8]) -> gix::objs::CommitRef<'_> {
+            gix::objs::CommitRef::from_bytes(bytes, gix::hash::Kind::Sha1).unwrap()
+        }
+        let source = decode(ssh.as_bytes());
+        assert!(same_extra_headers(&source, &decode(regenerated.as_bytes())));
+        assert!(!same_extra_headers(&source, &decode(pgp.as_bytes())));
+        assert!(!same_extra_headers(&source, &decode(unsigned.as_bytes())));
+        assert!(!same_extra_headers(&source, &decode(other.as_bytes())));
+        assert!(!same_extra_headers(&decode(unsigned.as_bytes()), &source));
+    }
 
     #[test]
     fn legacy_carry_cannot_replace_the_same_reviewers_current_negative_vote() {

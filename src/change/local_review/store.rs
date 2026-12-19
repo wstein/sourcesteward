@@ -27,6 +27,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("Stw-Note", "note"),
     ("Stw-Patch-Id", "patch_id"),
     ("Stw-From", "from"),
+    ("Stw-Carry-Proof", "proof"),
     ("Stw-Inherited-From", "inherited_from"),
     ("Stw-Body", "body"),
     ("Stw-Protocol-Line", "line"),
@@ -183,6 +184,10 @@ fn valid(entry: &Value, subject: &str) -> bool {
         {
             return false;
         }
+    }
+    if !entry["proof"].is_null() && (text(entry, "kind") != "carry" || entry["proof"] != "msg-only")
+    {
+        return false;
     }
     match text(entry, "kind") {
         "request" => {

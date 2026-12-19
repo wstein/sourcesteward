@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use gix::ObjectId;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
+    Issue, Result,
     actor::Actor,
     policy::{self, Review},
     store::{self, oid, text},
     versions::{self, PatchSet, Subject},
-    Issue, Result,
 };
 use crate::change::store::Ctx;
 
@@ -137,6 +137,9 @@ pub(crate) enum Command {
         to: String,
         #[arg(long)]
         base: Option<String>,
+        /// Prove an exact same-base commit-message-only rewrite
+        #[arg(long)]
+        msg_only: bool,
     },
     /// Abandon the review request while retaining the Change
     Abandon {
@@ -537,7 +540,13 @@ impl Command {
                     "judgment":overview.assessment.verdict,"submittable":true}),
                 )
             }
-            Self::Carry { from, to, base, .. } => {
+            Self::Carry {
+                from,
+                to,
+                base,
+                msg_only,
+                ..
+            } => {
                 let (subject, new) = for_head(ctx, &to)?;
                 let old = subject.patch(exact(&from)?).map_err(|_| {
                     Issue::new(
@@ -579,19 +588,34 @@ impl Command {
                 }
                 let old_base = explicit_base(ctx, None, review.effective_base(old))?;
                 let new_base = explicit_base(ctx, base.as_deref(), review.effective_base(new))?;
-                let patch_id = policy::compare(ctx, old, old_base, new, new_base)?;
+                let patch_id = if msg_only {
+                    if review.effective_base(old) != Some(old_base)
+                        || review.effective_base(new) != Some(new_base)
+                    {
+                        return Err(Issue::new(
+                            1,
+                            "msg-only-unproved",
+                            "message-only carry requires recorded review bases",
+                        ));
+                    }
+                    policy::compare_msg_only(ctx, &subject.change.id, old, old_base, new, new_base)?
+                } else {
+                    policy::compare(ctx, old, old_base, new, new_base)?
+                };
                 let votes = json!({"Code-Review":2});
                 let body =
                     crate::carryover::line(&from, &to, &patch_id, crate::review::PrRef::None);
+                let mut fields = json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
+                if msg_only {
+                    fields["proof"] = json!("msg-only");
+                }
                 append(
                     ctx,
                     &actor,
                     &subject,
                     new,
                     new_base,
-                    json!({"kind":"carry",
-                        "from":from,"patch_id":patch_id,"votes":votes,"body":body,
-                    }),
+                    fields,
                     |_, history| {
                         let review = Review::from_subject(ctx, &subject, history)?;
                         if review.overview(new).assessment.verdict == "findings" {
@@ -599,6 +623,16 @@ impl Command {
                                 1,
                                 "destination-findings",
                                 "destination has FINDINGS",
+                            ));
+                        }
+                        if msg_only
+                            && (review.effective_base(old) != Some(old_base)
+                                || review.effective_base(new) != Some(new_base))
+                        {
+                            return Err(Issue::new(
+                                1,
+                                "msg-only-unproved",
+                                "recorded review bases changed",
                             ));
                         }
                         let source = review.overview(old);
