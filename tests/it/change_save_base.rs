@@ -141,11 +141,11 @@ fn save_base_refuses_what_is_no_base_of_the_head() {
     refused(&other, "base-not-ancestor");
     // `onto` is a commit of main between the old base and the own commits
     refused(&fixture_base, "base-foreign-commit");
-    // a commit of the change itself is a valid base only if everything above it is the change's own
+    // a commit of the change itself, or its head, is no base: the record would lose its own commits
     let first_own = git(&ws, &["rev-parse", "HEAD^"]);
     assert_ne!(first_own, own_two);
-    let doc = json(&fx.path, &["save", &id, "--base", &first_own], 0);
-    assert_eq!(doc["change"]["base"], first_own.as_str(), "{doc}");
+    refused(&first_own, "base-own-commit");
+    refused(&own_two, "base-own-commit");
 }
 
 #[test]

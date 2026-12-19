@@ -1265,6 +1265,15 @@ fn current_id(ctx: &Ctx) -> Result<String> {
     }
 }
 
+/// Does the commit carry exactly this change's `Stw-Id`? Only a wrong trailer says no; other errors pass.
+fn carries_id(ctx: &Ctx, cid: &str, commit: ObjectId) -> Result<bool> {
+    match trailer::verify(ctx, cid, commit) {
+        Ok(()) => Ok(true),
+        Err(refusal) if refusal.code == "invalid-change-trailer" => Ok(false),
+        Err(other) => Err(other),
+    }
+}
+
 /// The commit that `--base REV` names, checked against the head that is about to be saved: an ancestor
 /// of it, with only the change's own commits (merges aside) between the two.
 fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> Result<ObjectId> {
@@ -1286,6 +1295,14 @@ fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> Result<Obje
         return Err(Refusal::new(
             "base-not-ancestor",
             format!("{base} is not an ancestor of the workspace head {head}"),
+            look,
+        ));
+    }
+    // the record stops listing a change's commits at any base it ever had: its own commit is no base
+    if base == head || carries_id(ctx, cid, base)? {
+        return Err(Refusal::new(
+            "base-own-commit",
+            format!("{base} is the head or a commit of change {cid}; name the commit below the first one"),
             look,
         ));
     }
