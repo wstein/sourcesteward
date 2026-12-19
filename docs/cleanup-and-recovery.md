@@ -61,9 +61,21 @@ below `.git/modules/...`).
 
 `stw change reopen ID` moves the newest entry of the id back to the recorded path (refused with `worktree-exists`
 when the path is taken, `trash-foreign` when the entry is not the worktree stw moved). When the entry is gone, for
-example when it was deleted by hand, the answer is `trash-missing`; `stw change reopen ID --fresh` then makes a clean worktree at the
+example after a purge, the answer is `trash-missing`; `stw change reopen ID --fresh` then makes a clean worktree at the
 recorded head (its ignored files are not restored). A Change that an older version closed has no trash entry: its
 `.ignored` copy is restored into a new worktree as before (JSON `from`: `trash`, `ignored-copy`, `fresh`).
+
+`stw change purge` deletes old entries of the trash. It is a plan by default: every entry with its Change, closing date,
+size, decision (`delete` or `keep`) and reason, and a `plan_sum`. `--older-than Nd` (default `14d`) deletes entries
+closed N or more days ago; `--max-size SIZE` (default `2GiB`; `500MiB`, `10K`, plain bytes) then deletes the oldest of
+the rest until the trash is not larger. `stw change purge --apply --plan-sum SUM` deletes what a plan with the same
+options names and refuses with `plan-sum-mismatch` when the trash or the options changed. It removes only folders
+directly below `.worktrees/.trash/`, through `git worktree remove --force` for a registered one (a locked one is
+reported as failed, the others are still deleted). Kept with a reason and never deleted: a link or a file
+(`not-a-directory`), a name that is not `<id>-<date>` (`unknown-name`), an entry of an open Change (`change-open`), a
+folder that is a repository of its own or registered for another path (`registered-elsewhere`). `purge` is not
+journaled: no ref moves, so `stw undo` has nothing to take back, and a deleted entry is gone. `abandon` and `land` write
+no operation record either (see `stw undo`).
 
 ## Backup branches
 

@@ -510,10 +510,11 @@ pub enum WorktreeOp {
     MoveHead {
         target: Hex40,
     },
-    /// `git worktree remove -- <path>`, never forced: git refuses a worktree with uncommitted work. Runs in its
-    /// own process group, so that Ctrl-C does not stop it halfway.
+    /// `git worktree remove [--force] -- <path>`. Without `force` git refuses a worktree with uncommitted work.
+    /// Runs in its own process group, so that Ctrl-C does not stop it halfway.
     RemoveWorktree {
         path: String,
+        force: bool,
     },
     /// `git worktree move -- <from> <to>`: rename a registered worktree and keep its registration. Git refuses a
     /// locked worktree and one with a submodule. Runs in its own process group, so that Ctrl-C does not stop it
@@ -703,7 +704,14 @@ impl WorktreeOp {
                 "--ignore-submodules=none",
                 "-z",
             ]),
-            Self::RemoveWorktree { path } => v(&["worktree", "remove", "--", path]),
+            Self::RemoveWorktree { path, force } => {
+                let mut args = v(&["worktree", "remove"]);
+                if *force {
+                    args.push("--force".into());
+                }
+                args.extend(v(&["--", path]));
+                args
+            }
             Self::MoveWorktree { from, to } => v(&["worktree", "move", "--", from, to]),
             Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
             Self::Materialize { checkpoint, .. } => {

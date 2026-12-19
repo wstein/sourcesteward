@@ -1,14 +1,20 @@
 //! The trash of closed change worktrees. Closing moves the whole worktree, ignored files included, to
 //! `<repo>/.worktrees/.trash/<ID>-<UTC date>` with `git worktree move`, so the git registration follows it;
-//! `reopen` moves it back.
+//! `reopen` moves it back. `purge` empties the trash by age and size: a plan first, then `--apply --plan-sum`.
+//! It deletes only folders directly below the trash, never through a link, and never one that a git
+//! registration or an open change ties to another place.
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::store::{now, Ctx};
-use super::{id, Refusal, Result};
+use serde_json::{json, Value};
+
+use super::store::{now, Ctx, LIVE};
+use super::{id, Refusal, Report, Result};
 use crate::git_runner::{self, Op, WorktreeOp};
+use crate::output::p2s;
 
 pub const DIR: &str = ".trash";
+pub const DEFAULT_MAX_SIZE: &str = "2GiB";
 const STAMP: usize = 16;
 
 pub fn dir(ctx: &Ctx) -> PathBuf {
@@ -61,6 +67,24 @@ fn parse(name: &str) -> Option<(&str, &str, u64)> {
     shape.then_some((cid, stamp, n))
 }
 
+/// Seconds since the epoch of a stamp (UTC).
+fn epoch(stamp: &str) -> Option<u64> {
+    let n = |r: std::ops::Range<usize>| stamp.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(4..6)?, n(6..8)?);
+    let (h, mi, s) = (n(9..11)?, n(11..13)?, n(13..15)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    // days from civil (Howard Hinnant)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + h * 3600 + mi * 60 + s).ok()
+}
+
 /// The newest folder of the trash that holds the worktree of `cid`.
 pub fn newest(ctx: &Ctx, cid: &str) -> Option<PathBuf> {
     fs::read_dir(dir(ctx))
@@ -93,6 +117,338 @@ pub fn relocate(ctx: &Ctx, from: &Path, to: &Path) -> std::result::Result<(), St
         .map_err(|e| e.to_string())
 }
 
+/// Bytes of the files below `path`, links not followed.
+fn size_of(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.is_dir() {
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| size_of(&e.path()))
+            .fold(0, u64::saturating_add)
+    } else {
+        meta.len()
+    }
+}
+
+/// `2GiB`, `500MiB`, `10K`, `1024`: powers of 1024.
+pub fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (digits, unit) = text.split_at(split);
+    let value: u64 = digits.parse().ok()?;
+    let shift = match unit.to_ascii_lowercase().as_str() {
+        "" | "b" => 0,
+        "k" | "kib" => 10,
+        "m" | "mib" => 20,
+        "g" | "gib" => 30,
+        "t" | "tib" => 40,
+        _ => return None,
+    };
+    value.checked_mul(1u64 << shift)
+}
+
+/// `14d` as 14.
+pub fn parse_days(text: &str) -> Option<u64> {
+    text.trim().strip_suffix('d')?.parse().ok()
+}
+
+enum Tie {
+    /// Registered with git at this folder.
+    Registered,
+    /// No registration (or one that git pruned): a plain folder.
+    Plain,
+    /// A repository of its own, or a registration for another place.
+    Elsewhere,
+}
+
+fn tie(ctx: &Ctx, entry: &Path) -> Tie {
+    if ctx.registered_admin(entry).is_some() {
+        return Tie::Registered;
+    }
+    match entry.join(".git").symlink_metadata() {
+        Err(_) => Tie::Plain,
+        // a `.git` file that names this repository's admin dir for another place
+        Ok(m) if m.is_file() && ctx.admin_dir(entry).is_none() => {
+            let text = fs::read_to_string(entry.join(".git")).unwrap_or_default();
+            let inside = text
+                .trim()
+                .strip_prefix("gitdir:")
+                .map(|t| Path::new(t.trim()).starts_with(ctx.common.join("worktrees")));
+            if inside == Some(true) {
+                Tie::Plain
+            } else {
+                Tie::Elsewhere
+            }
+        }
+        Ok(_) => Tie::Elsewhere,
+    }
+}
+
+struct Item {
+    name: String,
+    path: PathBuf,
+    id: Option<String>,
+    stamp: Option<String>,
+    secs: Option<u64>,
+    size: u64,
+    tie: Tie,
+    keep: Option<&'static str>,
+    delete: Option<String>,
+}
+
+pub struct Options {
+    pub older_days: u64,
+    pub max_size: u64,
+}
+
+fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
+    let live = ctx.ids(LIVE)?;
+    let mut items = Vec::new();
+    for entry in fs::read_dir(dir(ctx)).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        let kind = path.symlink_metadata().map(|m| m.file_type());
+        let real = kind.as_ref().is_ok_and(|t| t.is_dir());
+        let parsed = parse(&name);
+        let tie = if real { tie(ctx, &path) } else { Tie::Plain };
+        let keep = if !real {
+            Some("not-a-directory")
+        } else if parsed.is_none() {
+            Some("unknown-name")
+        } else if parsed.is_some_and(|(cid, ..)| live.contains(cid)) {
+            Some("change-open")
+        } else if matches!(tie, Tie::Elsewhere) {
+            Some("registered-elsewhere")
+        } else {
+            None
+        };
+        items.push(Item {
+            size: if real { size_of(&path) } else { 0 },
+            id: parsed.map(|p| p.0.to_string()),
+            stamp: parsed.map(|p| p.1.to_string()),
+            secs: parsed.and_then(|p| epoch(p.1)),
+            name,
+            path,
+            tie,
+            keep,
+            delete: None,
+        });
+    }
+    // oldest first; a name without a date sorts first and is never deleted
+    items.sort_by(|a, b| (&a.stamp, &a.name).cmp(&(&b.stamp, &b.name)));
+    for item in items.iter_mut().filter(|i| i.keep.is_none()) {
+        let age = item.secs.map(|s| at.saturating_sub(s) / 86_400);
+        if age.is_some_and(|age| age >= options.older_days) {
+            item.delete = Some(format!("older-than-{}d", options.older_days));
+        }
+    }
+    let mut total: u64 = items
+        .iter()
+        .filter(|i| i.delete.is_none())
+        .map(|i| i.size)
+        .fold(0, u64::saturating_add);
+    for item in items.iter_mut() {
+        if total <= options.max_size {
+            break;
+        }
+        if item.keep.is_none() && item.delete.is_none() {
+            item.delete = Some("over-max-size".to_string());
+            total = total.saturating_sub(item.size);
+        }
+    }
+    Ok(items)
+}
+
+fn plan_doc(ctx: &Ctx, options: &Options, items: &[Item], at: u64) -> Value {
+    let entries: Vec<Value> = items
+        .iter()
+        .map(|i| {
+            json!({
+                "name": i.name,
+                "id": i.id,
+                "closed": i.stamp,
+                "age_days": i.secs.map(|s| at.saturating_sub(s) / 86_400),
+                "size": i.size,
+                "decision": if i.delete.is_some() { "delete" } else { "keep" },
+                "reason": i.delete.as_deref().or(i.keep).unwrap_or("kept"),
+            })
+        })
+        .collect();
+    let doomed: Vec<&Item> = items.iter().filter(|i| i.delete.is_some()).collect();
+    let mut doc = json!({
+        "trash": p2s(&dir(ctx)),
+        "older_than_days": options.older_days,
+        "max_size": options.max_size,
+        "entries": entries,
+        "delete_count": doomed.len(),
+        "delete_bytes": doomed.iter().map(|i| i.size).fold(0, u64::saturating_add),
+    });
+    doc["plan_sum"] = json!(crate::hunk_select::plan_sum_of(&doc));
+    doc
+}
+
+fn describe(doc: &Value) -> String {
+    let mut out = String::new();
+    for e in doc["entries"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "{:<6} {}  {} bytes  {}\n",
+            e["decision"].as_str().unwrap_or(""),
+            e["name"].as_str().unwrap_or(""),
+            e["size"],
+            e["reason"].as_str().unwrap_or("")
+        ));
+    }
+    out.push_str(&format!(
+        "{} of {} entries to delete ({} bytes)\n",
+        doc["delete_count"],
+        doc["entries"].as_array().map_or(0, Vec::len),
+        doc["delete_bytes"]
+    ));
+    out
+}
+
+/// Remove one entry that the plan named. The path is checked again here: below the trash, no link.
+fn remove(ctx: &Ctx, item: &Item) -> std::result::Result<(), String> {
+    let trash = dir(ctx).canonicalize().map_err(|e| e.to_string())?;
+    let meta = item.path.symlink_metadata().map_err(|e| e.to_string())?;
+    let inside = item.path.parent().and_then(|p| p.canonicalize().ok()) == Some(trash);
+    let plain_name = item
+        .path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy() == item.name && !item.name.contains(['/', '\\']));
+    if !meta.is_dir() || !inside || !plain_name || item.name.starts_with('.') {
+        return Err("not a folder directly below the trash".into());
+    }
+    let path = item
+        .path
+        .to_str()
+        .ok_or("the path is not UTF-8")?
+        .to_string();
+    if matches!(item.tie, Tie::Registered) {
+        git_runner::shared()
+            .run(
+                &ctx.main,
+                Op::Worktree(WorktreeOp::RemoveWorktree { path, force: true }),
+            )
+            .map_err(|e| e.to_string())?;
+        // git leaves nothing, but a folder that stays is removed here, in the same checked place
+        if item.path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            fs::remove_dir_all(&item.path).map_err(|e| e.to_string())?;
+        }
+    } else {
+        fs::remove_dir_all(&item.path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn purge(
+    ctx: &Ctx,
+    older_than: &str,
+    max_size: &str,
+    apply: bool,
+    plan_sum: Option<&str>,
+) -> Result<Report> {
+    let options = Options {
+        older_days: parse_days(older_than).ok_or_else(|| {
+            Refusal::usage(
+                "bad-older-than",
+                format!("--older-than {older_than:?} is not a number of days like 14d"),
+                "stw change purge --help",
+            )
+        })?,
+        max_size: parse_size(max_size).ok_or_else(|| {
+            Refusal::usage(
+                "bad-max-size",
+                format!("--max-size {max_size:?} is not a size like 2GiB or 500MiB"),
+                "stw change purge --help",
+            )
+        })?,
+    };
+    if apply && plan_sum.is_none() {
+        return Err(Refusal::usage(
+            "plan-sum-required",
+            "--apply needs --plan-sum with the plan_sum of the plan",
+            "stw change purge",
+        ));
+    }
+    if let Some(sum) = plan_sum {
+        if !apply {
+            return Err(Refusal::usage(
+                "usage",
+                "--plan-sum belongs to --apply",
+                "stw change purge --help",
+            ));
+        }
+        if sum.len() != 64 || !sum.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(Refusal::usage(
+                "bad-plan-sum",
+                "--plan-sum must be 64 lower-case hex digits; nothing was deleted",
+                "stw change purge",
+            ));
+        }
+    }
+    let _repository = if apply { Some(ctx.repo_lock()?) } else { None };
+    let at = now();
+    let items = collect(ctx, &options, at)?;
+    let doc = plan_doc(ctx, &options, &items, at);
+    let mut report = Report::new(if apply { "done" } else { "planned" });
+    if let Some(sum) = plan_sum {
+        if doc["plan_sum"].as_str() != Some(sum) {
+            return Err(Refusal::new(
+                "plan-sum-mismatch",
+                "the trash or the options changed since the plan; nothing was deleted",
+                "stw change purge",
+            ));
+        }
+        let mut failed = Vec::new();
+        let mut gone = 0;
+        for item in items.iter().filter(|i| i.delete.is_some()) {
+            if crate::signals::stopped() {
+                return Err(Refusal::interrupted());
+            }
+            match remove(ctx, item) {
+                Ok(()) => gone += 1,
+                Err(why) => failed.push(format!("{}: {why}", item.name)),
+            }
+        }
+        if !failed.is_empty() {
+            let mut refusal = Refusal::failed(format!(
+                "deleted {gone}, failed {}: {}",
+                failed.len(),
+                failed.join("; ")
+            ));
+            refusal.writes = vec!["worktree", "file"];
+            return Err(refusal);
+        }
+        report.writes = vec!["worktree", "file"];
+        report.text = format!("deleted {gone} entries of the trash\n");
+        report.field("deleted", json!(gone));
+    } else {
+        report.text = describe(&doc);
+        if doc["delete_count"] != 0 {
+            report.next(
+                format!(
+                    "stw change purge --older-than {}d --max-size {} --apply --plan-sum {}",
+                    options.older_days,
+                    max_size,
+                    doc["plan_sum"].as_str().unwrap_or("")
+                ),
+                "delete these entries",
+            );
+        }
+    }
+    for (key, value) in doc.as_object().into_iter().flatten() {
+        report.field(key, value.clone());
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,11 +457,23 @@ mod tests {
     fn names_round_trip() {
         let name = format!("W7RX2G077QV4-{}", stamp(1_766_137_500));
         assert_eq!(name, "W7RX2G077QV4-20251219T094500Z");
-        let (cid, _, n) = parse(&name).unwrap();
+        let (cid, st, n) = parse(&name).unwrap();
         assert_eq!((cid, n), ("W7RX2G077QV4", 0));
+        assert_eq!(epoch(st), Some(1_766_137_500));
         assert!(parse("W7RX2G077QV4-20251219T094500Z-2").is_some());
         assert!(parse("W7RX2G077QV4-20251219T094500Z-0").is_none());
         assert!(parse("W7RX2G077QV4-2025").is_none());
         assert!(parse("junk-20251219T094500Z").is_none());
+    }
+
+    #[test]
+    fn sizes_and_days() {
+        assert_eq!(parse_size("2GiB"), Some(2 << 30));
+        assert_eq!(parse_size("500mib"), Some(500 << 20));
+        assert_eq!(parse_size("1024"), Some(1024));
+        assert_eq!(parse_size("5x"), None);
+        assert_eq!(parse_size("GiB"), None);
+        assert_eq!(parse_days("14d"), Some(14));
+        assert_eq!(parse_days("14"), None);
     }
 }

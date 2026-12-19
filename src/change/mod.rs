@@ -49,7 +49,8 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
 files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
-and `reopen` moves it back.
+and `reopen` moves it back. `purge` shows which trash entries are older than 14 days (--older-than Nd) or
+beyond 2 GiB in all (--max-size, oldest first); `purge --apply --plan-sum SUM` deletes them.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -235,6 +236,21 @@ enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
+    Purge {
+        /// Delete entries closed at least this long ago, as days (14d)
+        #[arg(long, value_name = "Nd", default_value = "14d")]
+        older_than: String,
+        /// Delete the oldest entries until the trash is at most this large (2GiB, 500MiB)
+        #[arg(long, value_name = "SIZE", default_value = trash::DEFAULT_MAX_SIZE)]
+        max_size: String,
+        /// Delete what the plan names; needs --plan-sum
+        #[arg(long)]
+        apply: bool,
+        /// The plan_sum of the plan to apply
+        #[arg(long, value_name = "SUM")]
+        plan_sum: Option<String>,
+    },
     /// Reads one change with its history, by its id or by one of its commits
     Show {
         /// Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at
@@ -372,6 +388,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Publish { .. }) => "change publish",
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
+        Some(ChangeCommand::Purge { .. }) => "change purge",
     };
     let json = args.place.json;
     render_report(command, json, execute(args, repository))
@@ -483,6 +500,12 @@ fn execute(
             dry_run,
         }) => abandon(&ctx, &id, expires_days, dry_run),
         Some(ChangeCommand::Reopen { id, fresh, dry_run }) => reopen(&ctx, &id, dry_run, fresh),
+        Some(ChangeCommand::Purge {
+            older_than,
+            max_size,
+            apply,
+            plan_sum,
+        }) => trash::purge(&ctx, &older_than, &max_size, apply, plan_sum.as_deref()),
         Some(ChangeCommand::Publish {
             id,
             branch,

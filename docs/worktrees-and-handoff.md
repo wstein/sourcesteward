@@ -147,7 +147,7 @@ files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../
 with `git worktree move`; nothing is copied. The worktree stays registered with Git at its new path. `stw change
 reopen ID` moves the newest entry of that id back to `.worktrees/<id>`, so build output and local files are there
 again. A closed Change whose trash entry is gone (`trash-missing`) opens with `stw change reopen ID --fresh`: a clean
-worktree at the recorded head, without ignored files. See
+worktree at the recorded head, without ignored files. `stw change purge` empties the trash by age and size; see
 [Closed Change worktrees: the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
 
 ## Preview a Change landing

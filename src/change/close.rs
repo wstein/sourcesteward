@@ -682,7 +682,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
         return Err(Refusal::new(
             "trash-missing",
             format!(
-                "the worktree of {cid} is not in {}; it was deleted, the commits are kept",
+                "the worktree of {cid} is not in {}; a purge or a delete removed it, the commits are kept",
                 trash::dir(ctx).display()
             ),
             format!("stw change reopen {cid} --fresh"),

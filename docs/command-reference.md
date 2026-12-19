@@ -2039,6 +2039,7 @@ Commands:
   label    Reads or modifies repository-local Change labels
   abandon  Changes the repository: close a change without landing it and remove its worktree
   reopen   Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
+  purge    Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
   show     Reads one change with its history, by its id or by one of its commits
   help     Print this message or the help of the given subcommand(s)
 
@@ -2077,7 +2078,8 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
 files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
-and `reopen` moves it back.
+and `reopen` moves it back. `purge` shows which trash entries are older than 14 days (--older-than Nd) or
+beyond 2 GiB in all (--max-size, oldest first); `purge --apply --plan-sum SUM` deletes them.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -2600,6 +2602,48 @@ Options:
 
       --dry-run
           Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change purge`
+
+```text
+Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
+
+Usage: stw change purge [OPTIONS]
+
+Options:
+      --older-than <Nd>
+          Delete entries closed at least this long ago, as days (14d)
+
+          [default: 14d]
+
+      --max-size <SIZE>
+          Delete the oldest entries until the trash is at most this large (2GiB, 500MiB)
+
+          [default: 2GiB]
+
+      --apply
+          Delete what the plan names; needs --plan-sum
+
+      --plan-sum <SUM>
+          The plan_sum of the plan to apply
 
       --json
           Print one JSON object instead of text
