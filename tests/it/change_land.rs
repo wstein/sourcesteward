@@ -1469,8 +1469,13 @@ fn a_head_that_the_target_has_closes_despite_older_saved_heads() {
         let fx = repo();
         let (id, _ws, old, new) = rewritten_change(&fx, &AB, &AB, parents);
         git(&fx.path, &["merge", "-q", "--ff-only", &new]);
-        let doc = json(&fx.path, &["land", &id, "--expect-head", &new], 0);
-        assert_eq!(doc["moved"], false, "{doc}");
+        let out = stw(&fx.path, &["land", &id, "--expect-head", &new]);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(
+            text.contains("older saved heads stay in refs/stw/recovery"),
+            "{text}"
+        );
         assert_eq!(main_head(&fx), new);
         assert!(!live(&fx, &id));
         // the older head stays reachable

@@ -2322,7 +2322,7 @@ Options:
           Run this shell command in the workspace on the exact head before the move (repeatable)
 
       --expect-head <SHA>
-          The reviewed head in full; refuses any other and never rebases
+          The reviewed head in full; refuses any other and never rebases; a head that the target has closes the change, older saved heads stay in refs/stw/recovery
 
       --expect-target <SHA>
           The target commit in full; requires --expect-head and --into with a full ref name

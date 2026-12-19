@@ -620,7 +620,9 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         .as_deref()
         .map(super::full_id)
         .transpose()?;
+    let listed = tips.len();
     let tips = tips_of_a_closing(ctx, &change, &update.change, tips, reviewed, old)?;
+    let older_heads_left = tips.len() < listed;
     require_reviewed(&tips, reviewed, cid)?;
 
     if options.reviewed {
@@ -979,6 +981,11 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             "closed {cid}: its work is in {} already",
             target.name
         );
+        if older_heads_left {
+            report
+                .text
+                .push_str("older saved heads stay in refs/stw/recovery\n");
+        }
     }
     for r in &rebased {
         let _ = writeln!(
