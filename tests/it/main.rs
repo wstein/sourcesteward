@@ -110,4 +110,5 @@ mod watch_core;
 mod watch_reader;
 mod watch_scenarios;
 mod worktree;
+mod worktree_naming;
 mod worktrees;
