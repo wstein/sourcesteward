@@ -666,18 +666,20 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
         .facts("closed")
         .last()
         .is_some_and(|f| f["trash"].is_string());
+    let named = change
+        .facts("closed")
+        .last()
+        .and_then(|f| f["trash"].as_str().map(str::to_string));
     let in_trash = if resume || fresh {
         None
+    } else if let Some(name) =
+        named.filter(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.'))
+    {
+        // the folder that the record names; when it is gone no other entry of the id stands in for it
+        Some(trash::dir(ctx).join(name)).filter(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
     } else {
-        // the folder that the record names, else the newest one of the id
-        change
-            .facts("closed")
-            .last()
-            .and_then(|f| f["trash"].as_str().map(str::to_string))
-            .filter(|name| !name.is_empty() && !name.contains('/') && !name.starts_with('.'))
-            .map(|name| trash::dir(ctx).join(name))
-            .filter(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
-            .or_else(|| trash::newest(ctx, cid))
+        // a record that names none (an older version, a close that was finished by a second run)
+        trash::newest(ctx, cid)
     };
     // closings of older versions copied the ignored files; a newer trash entry wins over the copy
     let copy = Some(archive_path(ctx, cid)?)

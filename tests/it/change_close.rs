@@ -439,7 +439,7 @@ fn a_commit_made_after_the_checks_stops_the_close() {
         "status --porcelain",
         "",
         &format!(
-            "cd '{}'; '{}' -C '{}' -c core.hooksPath=/dev/null commit -q --allow-empty -m late >&2",
+            "cd '{}'; '{}' -C '{}' -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false commit -q --allow-empty -m late >&2",
             fx.path.display(),
             git_bin.display(),
             ws.display()
@@ -677,4 +677,39 @@ fn a_reopen_killed_after_the_move_goes_on() {
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
     assert!(live(&fx, &id) && trashed(&fx, &id).is_empty());
     assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+}
+
+#[test]
+fn a_named_entry_that_is_gone_is_trash_missing_and_never_another_one() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    json(&fx.path, &["abandon", &id], 0);
+    // the first closing's folder ends up with an old date
+    let first = trashed(&fx, &id).remove(0);
+    let old = fx
+        .path
+        .join(format!(".worktrees/.trash/{id}-20200101T000000Z"));
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "move",
+            &first.display().to_string(),
+            &old.display().to_string(),
+        ],
+    );
+    json(&fx.path, &["reopen", &id, "--fresh"], 0);
+    let newer = commit(&ws, "newer", "n\n", "newer");
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    // the folder that the record names is deleted by hand
+    let named = text(&doc["trash"]);
+    git(&fx.path, &["worktree", "remove", "--force", &named]);
+    let doc = json(&fx.path, &["reopen", &id], 1);
+    assert_eq!(doc["error"]["code"], "trash-missing", "{doc}");
+    assert!(doc["error"]["next"].as_str().unwrap().contains("--fresh"));
+    // the older entry of the id is untouched and its old head did not come back
+    assert!(old.is_dir() && !ws.exists() && !live(&fx, &id));
+    let doc = json(&fx.path, &["reopen", &id, "--fresh"], 0);
+    assert_eq!(doc["from"], "fresh", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), newer);
 }
