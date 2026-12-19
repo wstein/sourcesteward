@@ -531,29 +531,9 @@ impl Command {
             }
             Self::Inbox { all, .. } => inbox(ctx, &actor, &refs, all),
             Self::Check { change, .. } => {
-                let subject = versions::resolve(ctx, change.as_deref())?;
-                let ps = subject.current(None)?;
-                let history = load(&subject)?;
-                let review = Review::from_subject(ctx, &subject, &history)?;
-                let overview = review.overview(ps);
-                if overview.assessment.verdict == "unknown" {
-                    return Err(Issue::incomplete("review history is incomplete"));
-                }
-                let mut failures = check_failures(&overview);
-                let stack = stack_blockers(ctx, &subject)?;
-                let code = if failures.is_empty() {
-                    "stack-blocked"
-                } else {
-                    overview.assessment.verdict
-                };
-                failures.extend(stack);
-                if !failures.is_empty() {
-                    return Err(Issue::new(1, code, failures.join("\n")));
-                }
-                Ok(
-                    json!({"v":1, "subject":format!("change:{}", subject.change.id), "head":ps.head.to_string(),
-                    "judgment":overview.assessment.verdict,"submittable":true}),
-                )
+                let (id, head, verdict) = submittable(ctx, change.as_deref())?;
+                Ok(json!({"v":1, "subject":format!("change:{id}"), "head":head.to_string(),
+                    "judgment":verdict,"submittable":true}))
             }
             Self::Carry {
                 from,
@@ -1175,6 +1155,60 @@ fn anchor(ctx: &Ctx, head: ObjectId, file: &str, line: usize) -> Result<()> {
         return Err(bad());
     }
     Ok(())
+}
+
+/// The check of `review check`: the current patch set has an independent CLEAR (carried over at the same
+/// patch-id) in an open request, no blocker and no blocking stack base. Returns change id, head, judgment.
+fn submittable(ctx: &Ctx, change: Option<&str>) -> Result<(String, ObjectId, &'static str)> {
+    let subject = versions::resolve(ctx, change)?;
+    let ps = subject.current(None)?;
+    let history = store::read(
+        &ctx.repo,
+        &subject.change.id,
+        store::tip(ctx, &subject.change.id)?,
+    )?;
+    let review = Review::from_subject(ctx, &subject, &history)?;
+    let overview = review.overview(ps);
+    if overview.assessment.verdict == "unknown" {
+        return Err(Issue::incomplete("review history is incomplete"));
+    }
+    let mut failures = check_failures(&overview);
+    let stack = stack_blockers(ctx, &subject)?;
+    let code = if failures.is_empty() {
+        "stack-blocked"
+    } else {
+        overview.assessment.verdict
+    };
+    failures.extend(stack);
+    if !failures.is_empty() {
+        return Err(Issue::new(1, code, failures.join("\n")));
+    }
+    Ok((
+        subject.change.id.clone(),
+        ps.head,
+        overview.assessment.verdict,
+    ))
+}
+
+/// The gate of `stw change publish`: the saved head `tip` passes `review check`.
+pub(in crate::change) fn published_gate(
+    ctx: &Ctx,
+    cid: &str,
+    tip: ObjectId,
+) -> crate::change::Result<()> {
+    let refuse = |message: String| {
+        crate::change::Refusal::new("review-required", message, format!("stw review status {cid}"))
+    };
+    match submittable(ctx, Some(cid)) {
+        Ok((_, head, _)) if head == tip => Ok(()),
+        Ok((_, head, _)) => Err(refuse(format!(
+            "the review covers {head}, not the head {tip} to publish"
+        ))),
+        Err(issue) => Err(refuse(format!(
+            "publishing needs an independent CLEAR of the saved head ({}: {})",
+            issue.code, issue.message
+        ))),
+    }
 }
 
 pub(in crate::change) fn reviewed_landing(

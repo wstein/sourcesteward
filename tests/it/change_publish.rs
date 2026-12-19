@@ -1,5 +1,6 @@
 //! `stw change publish`, against local bare repositories as remotes.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::json as j;
 
@@ -25,11 +26,50 @@ fn named(fx: &Fx, name: &str) -> (String, PathBuf) {
     )
 }
 
+fn review(fx: &Fx, agent: &str, args: &[&str], exit: i32) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_remove("STW_MODEL")
+        .arg("review")
+        .args(args)
+        .args(["--as", agent, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {output:?}"))
+}
+
+/// Save the work and give its head an independent CLEAR (the gate of `publish`). `start` opens the
+/// review request; later heads of the same change are voted on directly.
+fn cleared(fx: &Fx, id: &str, dir: &Path, head: &str, start: bool) {
+    json(dir, &["save", id], 0);
+    if start {
+        review(fx, "author-1", &["start", id], 0);
+    }
+    let why = fx.path.join(format!("why-{head}.txt"));
+    std::fs::write(&why, "Checked the head.").unwrap();
+    review(
+        fx,
+        "rev-1",
+        &[
+            "post",
+            "--head",
+            head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            why.to_str().unwrap(),
+        ],
+        0,
+    );
+}
+
 #[test]
 fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "Fix it: don't $(touch pwned)");
     let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
     let doc = json(
         &fx.path,
         &[
@@ -61,12 +101,28 @@ fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
         r"gh pr create --head 'fix-it-don-t-touch-pwned' --base main --title 'Fix it: don'\''t $(touch pwned)'"
     );
     assert!(doc["writes"].as_array().unwrap().contains(&j!("remote")));
+    // published is a fact beside the status: the change stays open
     let doc = json(&fx.path, &["show", &id], 0);
-    assert_eq!(doc["change"]["status"], "published", "{doc}");
+    assert_eq!(doc["change"]["status"], "open", "{doc}");
+    let fact = &doc["change"]["published"];
+    assert_eq!(fact["remote"], "origin", "{doc}");
+    assert_eq!(fact["branch"], "fix-it-don-t-touch-pwned", "{doc}");
+    assert_eq!(fact["sha"], one.as_str(), "{doc}");
+    assert!(fact["at"].as_u64().unwrap() > 0, "{doc}");
+    let out = stw(&fx.path, &["show", &id]);
+    let shown = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        shown.contains(&format!(
+            "  published       origin/fix-it-don-t-touch-pwned at {}",
+            &one[..7]
+        )),
+        "{shown}"
+    );
 
-    // again, after an amend of a commit that was never saved: the lease is the last push
+    // again, after an amend, saved and cleared: the lease is the last push
     git(&ws, &["commit", "-q", "--amend", "-m", "one, again"]);
     let two = git(&ws, &["rev-parse", "HEAD"]);
+    cleared(&fx, &id, &ws, &two, false);
     let doc = json(
         &fx.path,
         &["publish", &id, "--branch", "fix-it-don-t-touch-pwned"],
@@ -89,6 +145,7 @@ fn publish_never_writes_over_what_it_did_not_push() {
     git(&fx.path, &["update-ref", "refs/remotes/origin/taken", &old]);
     let (id, ws) = named(&fx, "one");
     let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
     let doc = json(&fx.path, &["publish", &id, "--branch", "taken"], 1);
     assert_eq!(doc["error"]["code"], "lease-rejected", "{doc}");
     assert_ne!(git(&bare, &["rev-parse", "taken"]), one);
@@ -96,7 +153,8 @@ fn publish_never_writes_over_what_it_did_not_push() {
     json(&fx.path, &["publish", &id, "--branch", "one"], 0);
     // somebody else moved the branch
     git(&bare, &["update-ref", "refs/heads/one", &base]);
-    commit(&ws, "two", "2\n", "two");
+    let two = commit(&ws, "two", "2\n", "two");
+    cleared(&fx, &id, &ws, &two, false);
     let doc = json(&fx.path, &["publish", &id, "--branch", "one"], 1);
     assert_eq!(doc["error"]["code"], "lease-rejected", "{doc}");
     assert_eq!(git(&bare, &["rev-parse", "one"]), base);
@@ -108,7 +166,7 @@ fn publish_refuses_names_and_remotes_before_anything() {
     let (id, ws) = named(&fx, "x");
     let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "no-commits", "{doc}");
-    commit(&ws, "one", "1\n", "one");
+    let one = commit(&ws, "one", "1\n", "one");
     for branch in ["-f", "+x", "refs/heads/x", "stw/x", "HEAD", "a..b", "x/"] {
         let doc = json(
             &fx.path,
@@ -138,6 +196,7 @@ fn publish_refuses_names_and_remotes_before_anything() {
 
     // a key of the repository that would run a program
     git(&ws, &["switch", "-q", "--detach"]);
+    cleared(&fx, &id, &ws, &one, true);
     git_config(&fx, "[core]\n\tsshCommand = touch no\n");
     let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "push-failed", "{doc}");
@@ -151,13 +210,15 @@ fn a_named_remote_is_used_and_remembered_and_closing_names_its_branch() {
     git(&fx.path, &["init", "-q", "--bare", fork.to_str().unwrap()]);
     git(&fx.path, &["remote", "add", "fork", fork.to_str().unwrap()]);
     let (id, ws) = named(&fx, "x");
-    commit(&ws, "one", "1\n", "one");
+    let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
     json(
         &fx.path,
         &["publish", &id, "--branch", "x", "--remote", "fork"],
         0,
     );
     let two = commit(&ws, "two", "2\n", "two");
+    cleared(&fx, &id, &ws, &two, false);
     json(&fx.path, &["publish", &id, "--branch", "x"], 0);
     assert_eq!(git(&fork, &["rev-parse", "x"]), two);
     assert_eq!(git(&origin, &["for-each-ref"]), "");
@@ -170,7 +231,7 @@ fn a_named_remote_is_used_and_remembered_and_closing_names_its_branch() {
     );
     assert_eq!(git(&fork, &["rev-parse", "x"]), two);
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["status"], "published", "{doc}");
+    assert_eq!(doc["status"], "open", "{doc}");
 }
 
 #[test]
@@ -178,6 +239,7 @@ fn publish_pushes_the_work_not_where_the_workspace_points_now() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "x");
     let work = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &work, true);
     commit(&fx.path, "m", "m\n", "m");
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     json(&fx.path, &["publish", &id, "--branch", "x"], 0);
@@ -195,7 +257,8 @@ fn a_program_that_the_repository_names_for_any_remote_stops_the_push() {
     git(&fx.path, &["init", "-q", "--bare", fork.to_str().unwrap()]);
     git(&fx.path, &["remote", "add", "fork", fork.to_str().unwrap()]);
     let (id, ws) = named(&fx, "x");
-    commit(&ws, "one", "1\n", "one");
+    let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
     git(
         &fx.path,
         &[
@@ -321,6 +384,7 @@ fn publish_without_branch_is_refused_even_with_a_published_fact() {
         );
     }
     assert_eq!(git(&bare, &["for-each-ref"]), "");
+    cleared(&fx, &id, &ws, &head, true);
     json(&fx.path, &["publish", &id, "--branch", "explicit"], 0);
     assert_eq!(
         git(
@@ -408,6 +472,7 @@ fn publish_uses_only_explicit_ref_under_push_default_and_pushurl() {
     );
     let (id, ws) = named(&fx, "x");
     let head = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &head, true);
     json(&fx.path, &["publish", &id, "--branch", "explicit"], 0);
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     assert_eq!(
@@ -448,7 +513,8 @@ fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
     use std::os::unix::fs::PermissionsExt;
     let (fx, dir, _bare) = published_repo();
     let (id, ws) = named(&fx, "x");
-    commit(&ws, "one", "1\n", "one");
+    let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
     let (port, stop) = challenge_server();
     fx.set_origin_url(&format!("http://127.0.0.1:{port}/o/r.git"));
     // a helper in the user's global config, like `whr-gh-token`: it reads the workspace name from its environment
@@ -522,6 +588,7 @@ fn change_with_foreign_branch() -> (Fx, tempfile::TempDir, PathBuf, String, Stri
         ],
     );
     let new = commit(&ws, "two", "2\n", "two");
+    cleared(&fx, &id, &ws, &new, true);
     (fx, dir, bare, id, old, new)
 }
 
@@ -622,14 +689,17 @@ fn without_expect_the_recorded_push_is_still_the_lease() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "x");
     let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
     json(&fx.path, &["publish", &id, "--branch", "b"], 0);
     let two = commit(&ws, "two", "2\n", "two");
+    cleared(&fx, &id, &ws, &two, false);
     let doc = json(&fx.path, &["publish", &id, "--branch", "b"], 0);
     assert_eq!(doc["kind"], "update", "{doc}");
     assert!(doc.get("expect").is_none(), "{doc}");
     assert_eq!(git(&bare, &["rev-parse", "b"]), two);
     // an explicit expectation replaces the recorded one: `one` is no longer there
     let three = commit(&ws, "three", "3\n", "three");
+    cleared(&fx, &id, &ws, &three, false);
     lease_rejected(
         &fx,
         &bare,
@@ -643,4 +713,66 @@ fn without_expect_the_recorded_push_is_still_the_lease() {
         0,
     );
     assert_eq!(git(&bare, &["rev-parse", "b"]), three);
+}
+
+#[test]
+fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "gate");
+    let one = commit(&ws, "one", "1\n", "one");
+    let publish = ["publish", id.as_str(), "--branch", "gate"];
+    // never saved, never reviewed
+    let doc = json(&fx.path, &publish, 1);
+    assert_eq!(doc["error"]["code"], "unsaved-commits", "{doc}");
+    json(&fx.path, &["save", &id], 0);
+    let doc = json(&fx.path, &publish, 1);
+    assert_eq!(doc["error"]["code"], "review-required", "{doc}");
+    let doc = json(&fx.path, &[publish.as_slice(), &["--dry-run"]].concat(), 1);
+    assert_eq!(doc["error"]["code"], "review-required", "{doc}");
+    // a request without a vote
+    review(&fx, "author-1", &["start", &id], 0);
+    let doc = json(&fx.path, &publish, 1);
+    assert_eq!(doc["error"]["code"], "review-required", "{doc}");
+    // the author's own vote is no independent review
+    let why = fx.path.join("why.txt");
+    std::fs::write(&why, "Checked the head.").unwrap();
+    review(
+        &fx,
+        "author-1",
+        &[
+            "post", "--head", &one, "--vote", "Code-Review=+2", "--body-file",
+            why.to_str().unwrap(),
+        ],
+        0,
+    );
+    let doc = json(&fx.path, &publish, 1);
+    assert_eq!(doc["error"]["code"], "review-required", "{doc}");
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    let doc = json(&fx.path, &["show", &id], 0);
+    assert_eq!(doc["change"]["published"], serde_json::Value::Null, "{doc}");
+
+    // CLEAR of the head, then a new head: the new head has none
+    cleared(&fx, &id, &ws, &one, false);
+    let two = commit(&ws, "two", "2\n", "two");
+    json(&fx.path, &["save", &id], 0);
+    let doc = json(&fx.path, &publish, 1);
+    assert_eq!(doc["error"]["code"], "review-required", "{doc}");
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    cleared(&fx, &id, &ws, &two, false);
+    json(&fx.path, &publish, 0);
+    assert_eq!(git(&bare, &["rev-parse", "gate"]), two);
+}
+
+#[test]
+fn a_rejected_push_records_no_published_fact() {
+    let (fx, _dir, _bare) = published_repo();
+    git(&fx.path, &["push", "-q", "origin", "HEAD~1:refs/heads/x"]);
+    let (id, ws) = named(&fx, "x");
+    let one = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &one, true);
+    let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    assert_eq!(doc["error"]["code"], "lease-rejected", "{doc}");
+    let doc = json(&fx.path, &["show", &id], 0);
+    assert_eq!(doc["change"]["published"], serde_json::Value::Null, "{doc}");
+    assert_eq!(doc["change"]["status"], "open", "{doc}");
 }

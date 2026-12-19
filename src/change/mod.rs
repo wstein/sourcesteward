@@ -184,7 +184,7 @@ enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes GitHub or another remote: push a change to a branch of it (no undo)
+    /// Changes GitHub or another remote: push the saved head of a change with an independent CLEAR to a branch of it (no undo)
     Publish {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
@@ -892,6 +892,16 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         .collect();
     if !predecessors.is_empty() {
         let _ = writeln!(text, "  {:<15} {}", "predecessors", predecessors.join(" "));
+    }
+    if let Some(branch) = doc["published"]["branch"].as_str() {
+        let _ = writeln!(
+            text,
+            "  {:<15} {}/{} at {}",
+            "published",
+            printable(doc["published"]["remote"].as_str().unwrap_or("")),
+            printable(branch),
+            short(doc["published"]["sha"].as_str().unwrap_or(""))
+        );
     }
     if doc["unsaved_head"].is_string() {
         report.next(

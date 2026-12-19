@@ -574,7 +574,7 @@ impl Change {
 
     pub fn published(&self) -> Option<Value> {
         let fact = self.last("published")?;
-        Some(json!({"remote": fact["remote"], "branch": fact["branch"], "sha": fact["sha"]}))
+        Some(json!({"remote": fact["remote"], "branch": fact["branch"], "sha": fact["sha"], "at": fact["at"]}))
     }
 
     pub(super) fn labels(&self) -> super::label::State {

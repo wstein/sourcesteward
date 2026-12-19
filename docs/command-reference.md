@@ -2035,7 +2035,7 @@ Commands:
   list     Reads the open changes (the same as `stw change`)
   prepare  Rebase and save a Change for review without moving the target
   land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
-  publish  Changes GitHub or another remote: push a change to a branch of it (no undo)
+  publish  Changes GitHub or another remote: push the saved head of a change with an independent CLEAR to a branch of it (no undo)
   label    Reads or modifies repository-local Change labels
   abandon  Changes the repository: close a change without landing it and remove its workspace
   reopen   Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
@@ -2362,7 +2362,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change publish`
 
 ```text
-Changes GitHub or another remote: push a change to a branch of it (no undo)
+Changes GitHub or another remote: push the saved head of a change with an independent CLEAR to a branch of it (no undo)
 
 Usage: stw change publish [OPTIONS] <ID>
 

@@ -1,6 +1,7 @@
-//! `stw change publish`: push the work head to a branch of a remote with a lease, without creating a
-//! local branch. It is the only command of `stw change` that reaches a remote. Opening the pull request
-//! is left to the user.
+//! `stw change publish`: push the saved work head to a branch of a remote with a lease, without creating
+//! a local branch, once the head has an independent CLEAR (the check of `stw review check`). It then records
+//! the fact `published` (remote, branch, head, time); the status of the change stays as it is. It is the only
+//! command of `stw change` that reaches a remote. Opening the pull request is left to the user.
 use std::fmt::Write as _;
 
 use gix::ObjectId;
@@ -202,6 +203,14 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     } else {
         "create"
     };
+    if change.head != tip {
+        return Err(Refusal::new(
+            "unsaved-commits",
+            format!("{cid} has commits that are not saved; the review covers the saved head"),
+            format!("stw change save {cid}"),
+        ));
+    }
+    super::local_review::published_gate(ctx, cid, tip)?;
     let base = ["main", "master"]
         .into_iter()
         .find(|b| {
@@ -282,7 +291,6 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         "published",
         json!({"remote": remote, "branch": branch, "sha": tip.to_string()}),
     );
-    record.add_fact("status", json!({"v": "published"}));
     let recorded = ctx.write_record(&record.meta).and_then(|meta| {
         ctx.update_refs(&[(format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta))])
     });
