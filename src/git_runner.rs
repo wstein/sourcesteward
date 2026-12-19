@@ -505,9 +505,6 @@ pub enum WorktreeOp {
     /// `git status --porcelain --untracked-files=all --ignore-submodules=none -z` (`stw change`, before a
     /// worktree is closed). Read-only.
     StatusAll,
-    /// `git ls-files --others --ignored --exclude-standard --directory -z`: the ignored files and folders that
-    /// closing a worktree would remove, a folder as one entry.
-    IgnoredEntries,
     /// `git reset --keep <target> --` in a clean detached worktree: move it to the rebased commits of
     /// `stw change land`. Own process group, so that Ctrl-C does not stop it halfway.
     MoveHead {
@@ -517,6 +514,13 @@ pub enum WorktreeOp {
     /// own process group, so that Ctrl-C does not stop it halfway.
     RemoveWorktree {
         path: String,
+    },
+    /// `git worktree move -- <from> <to>`: rename a registered worktree and keep its registration. Git refuses a
+    /// locked worktree and one with a submodule. Runs in its own process group, so that Ctrl-C does not stop it
+    /// halfway.
+    MoveWorktree {
+        from: String,
+        to: String,
     },
     Materialize {
         index: PathBuf,
@@ -699,15 +703,8 @@ impl WorktreeOp {
                 "--ignore-submodules=none",
                 "-z",
             ]),
-            Self::IgnoredEntries => v(&[
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "--directory",
-                "-z",
-            ]),
             Self::RemoveWorktree { path } => v(&["worktree", "remove", "--", path]),
+            Self::MoveWorktree { from, to } => v(&["worktree", "move", "--", from, to]),
             Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
             Self::Materialize { checkpoint, .. } => {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
@@ -1821,13 +1818,16 @@ impl Runner {
                 timeout: Duration::from_secs(2),
                 ..self.limits
             },
-            Op::DiffRange { .. }
-            | Op::Worktree(WorktreeOp::StatusAll | WorktreeOp::IgnoredEntries) => Limits {
+            Op::DiffRange { .. } | Op::Worktree(WorktreeOp::StatusAll) => Limits {
                 max_stdout: 64 << 20,
                 ..self.limits
             },
             // removing or rewriting a large work tree, or sending its objects, takes longer than a read
-            Op::Worktree(WorktreeOp::RemoveWorktree { .. } | WorktreeOp::MoveHead { .. })
+            Op::Worktree(
+                WorktreeOp::RemoveWorktree { .. }
+                | WorktreeOp::MoveWorktree { .. }
+                | WorktreeOp::MoveHead { .. },
+            )
             | Op::LandFastForward { .. }
             | Op::PublishBranch { .. } => Limits {
                 timeout: Duration::from_secs(900),
@@ -1837,7 +1837,11 @@ impl Runner {
         };
         // a step that changes files must not be stopped halfway by the Ctrl-C that stw handles itself
         let group = match op {
-            Op::Worktree(WorktreeOp::RemoveWorktree { .. } | WorktreeOp::MoveHead { .. })
+            Op::Worktree(
+                WorktreeOp::RemoveWorktree { .. }
+                | WorktreeOp::MoveWorktree { .. }
+                | WorktreeOp::MoveHead { .. },
+            )
             | Op::LandFastForward { .. } => GroupMode::Own,
             _ => self.group,
         };

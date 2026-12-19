@@ -12,6 +12,14 @@
   local record of a Change (`<common>/stw/changes/<id>.json`) names its checkout `worktree`; a record that still has
   the key `workspace` is read as `worktree` and written as `worktree`; a record without a key uses `.worktrees/<id>`.
   Commits of this rename are marked `!`; this entry is their breaking-change note. The stored checkpoint format `stw-workspace-v1` is unchanged.
+- **Breaking: closing a Change moves its worktree to a trash.** `stw change land` and `stw change abandon` move the whole
+  worktree, ignored files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` with `git worktree move` instead of
+  copying the ignored files to `<git dir>/stw/changes/<id>.ignored/` and removing the worktree. The 64 MiB limit, the
+  error `large-ignored`, the options `--force`/`--discard-large` of `land` and `abandon`, the `nested-repository`
+  refusal, the finding `stale-temp-archive` and the `leftover` folder of an interrupted close are gone. JSON of
+  `abandon` and `land`: `removed_ignored`, `not_archived`, `archive` and `leftover` are `trash` (the new folder or
+  null). `stw change reopen ID` moves the newest trash entry back (JSON `from`, `trash`; `--fresh` makes a clean
+  worktree when it is gone, error `trash-missing`); a copy of an older version is still restored.
 - **`stw undo`.** Takes back the newest operation of the current worktree, or the operation named by its id:
   `sync`, `tidy`, `absorb` and `restack` write each ref change into a journal (`<git dir>/stw/journal`, 30 days,
   at least 50 operations; `stw oplog operations` lists it). A ref that moved since is refused; an operation of

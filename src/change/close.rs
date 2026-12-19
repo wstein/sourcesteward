@@ -1,24 +1,21 @@
-//! Closing a change (`abandon`, and the end of `land`) and the way back (`reopen`), as the accepted
-//! spike does it. Every refusal that can be known comes before the first change. The ignored files that
-//! closing removes are copied to `<common>/stw/changes/<id>.ignored/` first; no run deletes or shrinks
-//! a copy that it did not create, and a run that fails or is interrupted puts the worktree back or
-//! leaves the copy and says where it is.
+//! Closing a change (`abandon`, and the end of `land`) and the way back (`reopen`). Closing moves the whole
+//! worktree to the trash (`.worktrees/.trash/<id>-<date>`, see `trash.rs`) with `git worktree move`; nothing
+//! is copied or deleted, and a run that fails or is interrupted moves it back. Every refusal that can be
+//! known comes before the first change. Closings of older versions left copies of the ignored files in
+//! `<common>/stw/changes/<id>.ignored/`; `reopen` still restores them.
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 
 use gix::ObjectId;
 use serde_json::{json, Value};
 
 use super::store::{now, Change, Ctx, RefUpdate, Worktree, CLOSED, LIVE};
-use super::{edges, Refusal, Result};
+use super::{edges, trash, Refusal, Result};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::p2s;
 
-/// Ignored entries up to this size are copied; a larger one needs `--force` and is removed without a copy.
-const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024;
 pub const DEFAULT_EXPIRY_DAYS: u64 = 14;
 
 /// Files of the git dir that say that an operation is open in a worktree.
@@ -31,13 +28,6 @@ pub const OPERATION_MARKERS: [&str; 7] = [
     "BISECT_LOG",
     "sequencer",
 ];
-
-fn archive_limit() -> u64 {
-    std::env::var("STW_CHANGE_ARCHIVE_LIMIT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(ARCHIVE_LIMIT)
-}
 
 fn run(dir: &Path, op: WorktreeOp) -> std::result::Result<String, git_runner::GitError> {
     git_runner::shared()
@@ -144,20 +134,14 @@ pub fn unsaved(ctx: &Ctx, change: &Change, place: &Place) -> Result<edges::Updat
     Ok(update)
 }
 
-/// What closing a worktree would remove.
+/// What `preflight` found out.
 #[derive(Default)]
 pub struct Removal {
-    /// Ignored files and folders, as git names them.
-    pub removed: Vec<String>,
-    /// The files that are copied, relative to the worktree.
-    files: Vec<PathBuf>,
-    /// Entries that get no copy.
-    pub not_archived: Vec<String>,
     pub process_check: &'static str,
 }
 
 /// Every refusal of closing that can be known before anything changes.
-pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Result<Removal> {
+pub fn preflight(ctx: &Ctx, change: &Change, place: &Place) -> Result<Removal> {
     let Some((ws, admin)) = place.here() else {
         return Ok(Removal {
             process_check: "no worktree",
@@ -254,66 +238,16 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Resu
         );
     }
 
-    let limit = archive_limit();
-    let mut removal = Removal {
-        process_check,
-        ..Removal::default()
-    };
-    let mut nested = Vec::new();
-    for entry in names(ws, WorktreeOp::IgnoredEntries)? {
-        let mut walk = Walk::default();
-        walk.visit(ws, &entry);
-        nested.append(&mut walk.nested);
-        let name = p2s(&entry);
-        removal.removed.push(name.clone());
-        if walk.size > limit {
-            removal.not_archived.push(name);
-        } else {
-            removal.files.append(&mut walk.files);
-            removal
-                .not_archived
-                .extend(walk.special.iter().map(|p| p2s(p)));
-        }
-    }
-    if !nested.is_empty() {
-        let shown: Vec<String> = nested.iter().take(10).map(|p| p2s(p)).collect();
-        return refuse(
-            "nested-repository",
-            format!(
-                "ignored folders contain git repositories that no copy would keep: {}",
-                shown.join(", ")
-            ),
-        );
-    }
-    let large: Vec<&String> = removal
-        .not_archived
-        .iter()
-        .filter(|n| removal.removed.contains(n))
-        .collect();
-    if !large.is_empty() && !force {
-        return refuse(
-            "large-ignored",
-            format!(
-                "ignored entries over {limit} bytes get no copy ({}); --force removes them anyway",
-                large
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        );
-    }
-    Ok(removal)
+    Ok(Removal { process_check })
 }
 
-/// One ignored entry, read without following a link.
+/// A copy of an older version, read without following a link.
 #[derive(Default)]
 struct Walk {
     files: Vec<PathBuf>,
     /// Sockets, pipes and devices: they cannot be copied.
     special: Vec<PathBuf>,
     nested: Vec<PathBuf>,
-    size: u64,
 }
 
 impl Walk {
@@ -331,7 +265,6 @@ impl Walk {
                 }
             }
         } else if meta.is_file() || meta.is_symlink() {
-            self.size = self.size.saturating_add(meta.len());
             self.files.push(rel.components().collect());
         } else {
             self.special.push(rel.components().collect());
@@ -360,28 +293,6 @@ pub fn archive_path(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     Ok(ctx.local_dir()?.join(format!("{cid}.ignored")))
 }
 
-/// Copies of a run that was killed: its change is not locked, so nobody writes them any more.
-pub fn stale_copies(ctx: &Ctx) -> Vec<(String, PathBuf)> {
-    let Ok(dir) = ctx.local_dir() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some((cid, _)) = name
-            .split_once(".ignored.")
-            .filter(|_| name.ends_with(".tmp"))
-        else {
-            continue;
-        };
-        if ctx.lock(cid).is_ok() {
-            out.push((cid.to_string(), entry.path()));
-        }
-    }
-    out.sort();
-    out
-}
-
 /// The parents of `rel` below `root`, made as needed: an entry that is no directory (a file, a link) is
 /// refused, so that nothing is written through a link.
 fn parents(root: &Path, rel: &Path) -> std::io::Result<bool> {
@@ -404,113 +315,6 @@ fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
         std::os::unix::fs::symlink(fs::read_link(from)?, to)
     } else {
         fs::copy(from, to).map(|_| ())
-    }
-}
-
-/// The copy that this run made or added to.
-struct Copy {
-    path: PathBuf,
-    /// The inode, when this run created the copy: only then may it delete it.
-    owned: Option<u64>,
-}
-
-impl Copy {
-    /// Copy `files` of `ws`. The copy is built under a temporary name; a copy that exists already (a
-    /// killed run saved it) is added to, and what it held under the same name is moved aside.
-    fn make(ctx: &Ctx, cid: &str, ws: &Path, files: &[PathBuf]) -> Result<Option<Copy>> {
-        let path = archive_path(ctx, cid)?;
-        if files.is_empty() {
-            return Ok(path.is_dir().then_some(Copy { path, owned: None }));
-        }
-        let dir = ctx.local_dir()?;
-        fs::create_dir_all(&dir)?;
-        let staging = dir.join(format!("{cid}.ignored.{}.tmp", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&staging)?;
-        let built = Copy::fill(&dir, cid, ws, files, &staging, &path);
-        if built.is_err() {
-            let _ = fs::remove_dir_all(&staging);
-        }
-        built.map(Some).map_err(|e| {
-            Refusal::new(
-                "archive-failed",
-                format!("copying the ignored files failed, nothing was removed: {e}"),
-                format!("stw change show {cid}"),
-            )
-        })
-    }
-
-    fn fill(
-        dir: &Path,
-        cid: &str,
-        ws: &Path,
-        files: &[PathBuf],
-        staging: &Path,
-        path: &Path,
-    ) -> std::io::Result<Copy> {
-        let mut copied = Vec::new();
-        for rel in files {
-            parents(staging, rel)?;
-            match copy_entry(&ws.join(rel), &staging.join(rel)) {
-                Ok(()) => copied.push(rel),
-                // gone meanwhile: nothing to keep
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(std::io::Error::new(
-                        e.kind(),
-                        format!("{}: {e}", rel.display()),
-                    ))
-                }
-            }
-        }
-        if !path.is_dir() {
-            fs::rename(staging, path)?;
-            let owned = Some(fs::metadata(path)?.ino());
-            return Ok(Copy {
-                path: path.to_path_buf(),
-                owned,
-            });
-        }
-        let aside = dir.join(format!("{cid}.replaced-{}-{}", now(), std::process::id()));
-        for rel in copied {
-            Copy::replace(staging, path, &aside, rel)
-                .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", rel.display())))?;
-        }
-        fs::remove_dir_all(staging)?;
-        Ok(Copy {
-            path: path.to_path_buf(),
-            owned: None,
-        })
-    }
-
-    /// Move `rel` of `staging` into the copy at `path`. Whatever of the old copy stands in the way goes
-    /// to `aside`, never away.
-    fn replace(staging: &Path, path: &Path, aside: &Path, rel: &Path) -> std::io::Result<()> {
-        let mut at = PathBuf::new();
-        for part in rel.components() {
-            at.push(part);
-            let Ok(meta) = fs::symlink_metadata(path.join(&at)) else {
-                break;
-            };
-            if !meta.is_dir() || at == *rel {
-                // the root must be there before a folder below it can be made
-                fs::create_dir_all(aside)?;
-                parents(aside, &at)?;
-                fs::rename(path.join(&at), aside.join(&at))?;
-                break;
-            }
-        }
-        parents(path, rel)?;
-        fs::rename(staging.join(rel), path.join(rel))
-    }
-
-    /// Delete the copy, only when this run created it.
-    fn drop_own(&self) {
-        if self
-            .owned
-            .is_some_and(|ino| fs::metadata(&self.path).is_ok_and(|m| m.ino() == ino))
-        {
-            let _ = fs::remove_dir_all(&self.path);
-        }
     }
 }
 
@@ -594,11 +398,10 @@ pub struct Ending<'a> {
 
 /// What closing did.
 pub struct Closed {
-    pub removed_ignored: Vec<String>,
-    pub not_archived: Vec<String>,
-    pub archive: Option<PathBuf>,
     pub process_check: &'static str,
     pub worktree_removed: bool,
+    /// Where the worktree went.
+    pub trash: Option<PathBuf>,
     pub expires_at: u64,
     pub recovery_ref: String,
     pub remote_branch: Option<Value>,
@@ -607,9 +410,7 @@ pub struct Closed {
 impl Closed {
     pub fn to_json(&self) -> Value {
         json!({
-            "removed_ignored": self.removed_ignored,
-            "not_archived": self.not_archived,
-            "archive": self.archive.as_deref().map(p2s),
+            "trash": self.trash.as_deref().map(p2s),
             "process_check": self.process_check,
             "worktree_removed": self.worktree_removed,
             "expires_at": self.expires_at,
@@ -620,19 +421,10 @@ impl Closed {
 
     pub fn text(&self) -> String {
         let mut out = String::new();
-        if !self.removed_ignored.is_empty() {
+        if let Some(trash) = &self.trash {
             out.push_str(&format!(
-                "removed ignored: {}\n",
-                self.removed_ignored.join(", ")
-            ));
-        }
-        if let Some(archive) = &self.archive {
-            out.push_str(&format!("copy of them:    {}\n", archive.display()));
-        }
-        if !self.not_archived.is_empty() {
-            out.push_str(&format!(
-                "without a copy:  {}\n",
-                self.not_archived.join(", ")
+                "worktree moved to the trash: {}\n",
+                trash.display()
             ));
         }
         if self.process_check == "UNKNOWN" {
@@ -683,7 +475,7 @@ fn moved_refs(
 /// holds the lock of the change.
 pub fn close(
     ctx: &Ctx,
-    mut change: Change,
+    change: Change,
     place: &Place,
     removal: Removal,
     ending: Ending,
@@ -691,50 +483,33 @@ pub fn close(
     let cid = change.id.clone();
     let expires_at = now() + ending.expires_days.saturating_mul(86_400);
     stopped()?;
-    // without a worktree, a copy of a killed run may still be there: it is named
-    let mut copy = Some(archive_path(ctx, &cid)?)
-        .filter(|path| place.here().is_none() && path.is_dir())
-        .map(|path| Copy { path, owned: None });
+    let mut trashed: Option<(PathBuf, PathBuf)> = None;
     if let Some((ws, admin)) = place.here() {
-        change.local.remove("closing");
-        copy = match Copy::make(ctx, &cid, ws, &removal.files) {
-            Ok(copy) => copy,
-            Err(e) => return Err(undo_closing(ctx, change, ws, None, e)),
-        };
-        // a commit made while the copy was written must not go with the worktree
-        let ready = stopped().and_then(|()| {
-            if ctx.head_of(admin)?.0 == Some(change.head) {
-                Ok(())
-            } else {
-                Err(Refusal::new(
-                    "moved-since",
-                    format!("the worktree of {cid} moved while closing; nothing was removed"),
-                    format!("stw change show {cid}"),
-                ))
-            }
-        });
-        if let Err(e) = ready {
-            return Err(undo_closing(ctx, change, ws, copy, e));
-        }
-        let path = ws
-            .to_str()
-            .ok_or_else(|| Refusal::failed("the worktree path is not UTF-8"))?
-            .to_string();
-        // said right before the removal, so that a run killed in it is recognised and finished
-        change
-            .local
-            .insert("closing".into(), json!(change.head.to_string()));
-        if let Err(e) = ctx.save_local(&cid, &change.local) {
-            return Err(undo_closing(ctx, change, ws, copy, e));
-        }
-        if let Err(e) = run(&ctx.main, WorktreeOp::RemoveWorktree { path }) {
-            let e = Refusal::new(
-                "worktree-remove-failed",
-                format!("git worktree remove: {e}"),
+        // a commit made since the checks must not go with the worktree
+        if ctx.head_of(admin)?.0 != Some(change.head) {
+            return Err(Refusal::new(
+                "moved-since",
+                format!("the worktree of {cid} moved while closing; nothing was moved"),
                 format!("stw change show {cid}"),
-            );
-            return Err(undo_closing(ctx, change, ws, copy, e));
+            ));
         }
+        let to = trash::fresh_path(ctx, &cid)?;
+        if let Err(why) = trash::relocate(ctx, ws, &to) {
+            let mut message = format!("git worktree move: {why}");
+            // git failed after the folder had moved: put it back
+            if !ws.exists() && to.exists() && trash::relocate(ctx, &to, ws).is_err() {
+                message.push_str(&format!(
+                    "; the folder is at {}: run `git worktree repair` there",
+                    to.display()
+                ));
+            }
+            return Err(Refusal::new(
+                "worktree-move-failed",
+                message,
+                format!("stw change show {cid}"),
+            ));
+        }
+        trashed = Some((ws.to_path_buf(), to));
     }
 
     let recorded = stopped().and_then(|()| {
@@ -743,8 +518,7 @@ pub fn close(
         record.add_fact("status", json!({"v": ending.status, "prior": prior}));
         let mut closed = json!({
             "status": ending.status, "expires_at": expires_at, "prior_status": prior,
-            "removed_ignored": removal.removed, "archived_ignored": copy.is_some(),
-            "not_archived": removal.not_archived,
+            "trash": trashed.as_ref().and_then(|(_, to)| to.file_name()).map(|n| n.to_string_lossy()),
         });
         if let Some(proof) = &ending.proof {
             closed["proof"] = proof.clone();
@@ -754,23 +528,21 @@ pub fn close(
         ctx.update_refs(&moved_refs(ctx, &change, LIVE, CLOSED, meta)?)
     });
     if let Err(e) = recorded {
-        return Err(match place.here() {
-            Some((ws, _)) => undo_closing(ctx, change, ws, copy, e),
+        return Err(match &trashed {
+            Some((ws, to)) => undo_closing(ctx, &cid, ws, to, e),
             None => e,
         });
     }
-    change.local.remove("closing");
+    let mut change = change;
     change.local.insert("closed".into(), json!(true));
     change
         .local
         .insert("closed_status".into(), json!(ending.status));
     ctx.save_local(&cid, &change.local)?;
     Ok(Closed {
-        removed_ignored: removal.removed,
-        not_archived: removal.not_archived,
-        archive: copy.map(|c| c.path),
         process_check: removal.process_check,
         worktree_removed: place.here().is_some(),
+        trash: trashed.map(|(_, to)| to),
         expires_at,
         recovery_ref: format!("{CLOSED}{cid}/head"),
         remote_branch: change
@@ -779,108 +551,19 @@ pub fn close(
     })
 }
 
-/// Put the worktree back after a close that did not finish. The copy goes only when everything is
-/// back; else it stays and the message names it.
-fn undo_closing(
-    ctx: &Ctx,
-    mut change: Change,
-    ws: &Path,
-    copy: Option<Copy>,
-    mut why: Refusal,
-) -> Refusal {
-    let cid = change.id.clone();
-    let back = (|| -> Result<bool> {
-        if !ws.exists() {
-            add_worktree(ctx, &cid, ws, change.head)?;
-        } else if ctx.admin_dir(ws).is_none() || !names(ws, WorktreeOp::StatusAll)?.is_empty() {
-            return Ok(false);
-        }
-        match &copy {
-            // files that are still there are left alone
-            Some(copy) => {
-                let (_, skipped) = extract(&copy.path, ws, false)?;
-                Ok(skipped
-                    .iter()
-                    .all(|rel| ws.join(rel).symlink_metadata().is_ok()))
-            }
-            None => Ok(true),
-        }
-    })()
-    .unwrap_or(false);
-    if back {
-        if let Some(copy) = &copy {
-            copy.drop_own();
-        }
-        change.local.remove("closing");
-        let _ = ctx.save_local(&cid, &change.local);
-        why.message
-            .push_str("; the change stays open with its worktree");
-    } else {
-        why.message.push_str(&format!(
-            "; {} could not be put back, run `stw change abandon {cid}` to finish",
-            ws.display()
-        ));
-        if let Some(copy) = &copy {
-            why.message.push_str(&format!(
-                "; the copy of the ignored files stays at {}",
-                copy.path.display()
-            ));
-        }
+/// Move the worktree back after a close that did not finish.
+fn undo_closing(ctx: &Ctx, cid: &str, ws: &Path, trash: &Path, mut why: Refusal) -> Refusal {
+    match trash::relocate(ctx, trash, ws) {
+        Ok(()) => why
+            .message
+            .push_str("; the change stays open with its worktree"),
+        Err(e) => why.message.push_str(&format!(
+            "; {} could not be moved back ({e}); the worktree is at {}, run `stw change abandon {cid}` to finish",
+            ws.display(),
+            trash.display()
+        )),
     }
     why
-}
-
-/// A close that was killed while it removed the worktree leaves a worktree that is only partly there.
-/// It is moved aside, never deleted, so that the change can be closed. Only when the removal had started,
-/// `HEAD` is still the head that was being closed and tracked files (or `.git`) are really gone. What the
-/// worktree holds and the record does not is saved before its git dir goes. Returns the change as it is
-/// now and where the folder went.
-pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<PathBuf>)> {
-    // written right before the removal, never before: a run killed earlier removed nothing
-    if change.local.get("closing").and_then(Value::as_str) != Some(&change.head.to_string()) {
-        return Ok((change, None));
-    }
-    let Some(ws) = ctx.worktree_of(&change).filter(|ws| ws.is_dir()) else {
-        return Ok((change, None));
-    };
-    let admin = ctx
-        .registered_admin(&ws)
-        .filter(|admin| ctx.marker_names(admin, &change));
-    if let Some(admin) = &admin {
-        if ctx.head_of(admin)? != (Some(change.head), None) {
-            return Ok((change, None));
-        }
-    }
-    let half = match ctx.worktree_state(&change) {
-        Worktree::Ok { .. } => {
-            let out = run(&ws, WorktreeOp::StatusAll)
-                .map_err(|e| Refusal::failed(format!("git status: {e}")))?;
-            let lines: Vec<&str> = out.split('\0').filter(|l| !l.is_empty()).collect();
-            // files that the removal had taken, next to files written since: nothing tracked was edited
-            lines.iter().any(|l| l.starts_with(" D"))
-                && lines
-                    .iter()
-                    .all(|l| l.starts_with(" D") || l.starts_with("??"))
-        }
-        // the removal took `.git`; a folder that has one is something else
-        _ => ws.join(".git").symlink_metadata().is_err(),
-    };
-    if !half || !ws.starts_with(ctx.worktrees()) {
-        return Ok((change, None));
-    }
-    let change = match &admin {
-        Some(admin) => {
-            let update = edges::update(ctx, &change, change.head, &edges::reflog(admin))?;
-            super::write_update(ctx, &change, &update)?
-        }
-        None => change,
-    };
-    let aside = leftover(ctx, &change.id);
-    fs::rename(&ws, &aside)?;
-    if let Some(admin) = admin {
-        fs::remove_dir_all(admin)?;
-    }
-    Ok((change, Some(aside)))
 }
 
 /// A free name for a folder that is moved aside.
@@ -915,14 +598,20 @@ fn resumable(ctx: &Ctx, change: &Change, path: &Path) -> Result<bool> {
 pub struct Reopened {
     pub worktree: PathBuf,
     pub status: String,
+    /// `trash`, `ignored-copy` (a closing of an older version), `fresh` or `unfinished-reopen`.
+    pub from: &'static str,
+    /// The folder of the trash that the worktree came from.
+    pub trash: Option<PathBuf>,
     pub restored: usize,
     pub skipped: Vec<String>,
     /// A copy that stays because not everything of it went back.
     pub copy: Option<PathBuf>,
 }
 
-/// Bring a closed change back into a worktree of its own. The caller holds the lock of the change.
-pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
+/// Bring a closed change back into a worktree of its own: out of the trash, else (closings of older
+/// versions) from a copy of its ignored files, else, with `fresh`, a clean one. The caller holds the lock
+/// of the change.
+pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<Reopened> {
     let cid = &change.id;
     let look = format!("stw change show {cid}");
     if !change.closed {
@@ -977,14 +666,57 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
         .and_then(|f| f["prior_status"].as_str())
         .unwrap_or("open")
         .to_string();
-    let copy = Some(archive_path(ctx, cid)?).filter(|c| c.is_dir());
-    let tarball = ctx.local_dir()?.join(format!("{cid}.ignored.tar.gz"));
+    let closed_here = change
+        .facts("closed")
+        .last()
+        .is_some_and(|f| f["trash"].is_string());
+    let in_trash = if resume || fresh {
+        None
+    } else {
+        trash::newest(ctx, cid)
+    };
+    // closings of older versions copied the ignored files; a newer trash entry wins over the copy
+    let copy = Some(archive_path(ctx, cid)?)
+        .filter(|c| c.is_dir() && in_trash.is_none() && !fresh && !resume);
+    if closed_here && !fresh && !resume && in_trash.is_none() && copy.is_none() {
+        return Err(Refusal::new(
+            "trash-missing",
+            format!(
+                "the worktree of {cid} is not in {}; it was deleted, the commits are kept",
+                trash::dir(ctx).display()
+            ),
+            format!("stw change reopen {cid} --fresh"),
+        ));
+    }
+    if let Some(entry) = &in_trash {
+        let marked = ctx.registered_admin(entry).is_some()
+            && ctx
+                .admin_dir(entry)
+                .is_some_and(|admin| ctx.marker_names(&admin, change));
+        if !marked {
+            return Err(Refusal::new(
+                "trash-foreign",
+                format!(
+                    "{} is not the worktree that stw moved for {cid}; not touching it",
+                    entry.display()
+                ),
+                look,
+            ));
+        }
+    }
     let mut done = Reopened {
         worktree: path.clone(),
         status: status.clone(),
+        from: match (&in_trash, &copy, resume) {
+            (Some(_), ..) => "trash",
+            (None, Some(_), _) => "ignored-copy",
+            (None, None, true) => "unfinished-reopen",
+            _ => "fresh",
+        },
+        trash: in_trash.clone(),
         restored: 0,
         skipped: Vec::new(),
-        copy: tarball.is_file().then_some(tarball),
+        copy: None,
     };
     if dry_run {
         return Ok(done);
@@ -1003,7 +735,24 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
         {
             fs::remove_dir_all(admin)?;
         }
-        add_worktree(ctx, cid, &path, change.head)?;
+        match &in_trash {
+            Some(entry) => {
+                if let Err(why) = trash::relocate(ctx, entry, &path) {
+                    // git failed after the folder had moved: put it back
+                    if path.exists() && !entry.exists() {
+                        let _ = trash::relocate(ctx, &path, entry);
+                    }
+                    local.remove("reopening");
+                    ctx.save_local(cid, &local)?;
+                    return Err(Refusal::new(
+                        "worktree-move-failed",
+                        format!("git worktree move: {why}"),
+                        look,
+                    ));
+                }
+            }
+            None => add_worktree(ctx, cid, &path, change.head)?,
+        }
     }
     let back = (|| -> Result<()> {
         if let Some(copy) = &copy {
@@ -1021,7 +770,12 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
     if let Err(e) = back {
         // a folder that was found may hold work: it stays, and the next `reopen` goes on
         if !resume {
-            super::discard_worktree(ctx, &path);
+            match &in_trash {
+                Some(entry) => {
+                    let _ = trash::relocate(ctx, &path, entry);
+                }
+                None => super::discard_worktree(ctx, &path),
+            }
         }
         return Err(e);
     }

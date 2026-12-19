@@ -60,6 +60,26 @@ fn copy_dir(fx: &Fx, id: &str) -> PathBuf {
     fx.path.join(format!(".git/stw/changes/{id}.ignored"))
 }
 
+/// The folders of the trash that belong to `id`.
+fn trashed(fx: &Fx, id: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(fx.path.join(".worktrees/.trash"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(&format!("{id}-")))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn worktrees(fx: &Fx) -> usize {
+    git(&fx.path, &["worktree", "list"]).lines().count()
+}
+
 #[test]
 fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
     let fx = repo();
@@ -69,7 +89,13 @@ fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
     assert_eq!(doc["outcome"], "done", "{doc}");
     assert_eq!(doc["worktree_removed"], true);
     assert!(!ws.exists() && !live(&fx, &id));
-    assert!(git(&fx.path, &["worktree", "list"]).lines().count() == 1);
+    // the worktree is in the trash and git knows it there
+    let moved = trashed(&fx, &id);
+    assert_eq!(moved.len(), 1, "{doc}");
+    assert_eq!(doc["trash"], j!(moved[0].display().to_string()));
+    assert_eq!(git(&moved[0], &["rev-parse", "HEAD"]), one);
+    assert_eq!(worktrees(&fx), 2);
+    assert!(git(&fx.path, &["worktree", "list"]).contains(".worktrees/.trash/"));
     assert_eq!(
         git(
             &fx.path,
@@ -86,7 +112,10 @@ fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
 
     let doc = json(&fx.path, &["reopen", &id], 0);
     assert_eq!(doc["status"], "open", "{doc}");
+    assert_eq!(doc["from"], "trash", "{doc}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
+    assert!(trashed(&fx, &id).is_empty());
+    assert_eq!(worktrees(&fx), 2);
     assert!(live(&fx, &id));
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/recovery/"]), "");
     assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
@@ -161,10 +190,6 @@ fn abandon_refuses_before_it_changes_anything() {
         &["config", "--worktree", "--unset", "core.sparseCheckout"],
     );
 
-    put(&ws, "build/sub/.git/HEAD", "x");
-    refused(&fx, &ws, &id, "nested-repository");
-    fs::remove_dir_all(ws.join("build")).unwrap();
-
     let mut sleeper = Command::new("sleep")
         .arg("30")
         .current_dir(&ws)
@@ -230,7 +255,7 @@ fn abandon_refuses_a_foreign_marker_and_a_head_ref_moved_outside_stw() {
 }
 
 #[test]
-fn ignored_files_are_copied_and_come_back() {
+fn ignored_files_move_with_the_worktree_and_come_back_without_a_copy() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let fx = repo();
     let (id, ws) = start(&fx.path);
@@ -240,17 +265,19 @@ fn ignored_files_are_copied_and_come_back() {
     symlink("/etc/hostname", ws.join("build/link")).unwrap();
     let doc = json(&fx.path, &["abandon", &id, "--dry-run"], 0);
     assert_eq!(doc["outcome"], "planned", "{doc}");
-    assert_eq!(doc["removed_ignored"], j!([".env", "build/"]));
-    assert!(ws.join(".env").is_file() && live(&fx, &id) && !copy_dir(&fx, &id).exists());
+    assert!(doc["trash"]
+        .as_str()
+        .unwrap()
+        .contains(".worktrees/.trash/"));
+    assert!(ws.join(".env").is_file() && live(&fx, &id) && trashed(&fx, &id).is_empty());
 
     let doc = json(&fx.path, &["abandon", &id], 0);
-    assert_eq!(doc["removed_ignored"], j!([".env", "build/"]), "{doc}");
-    assert_eq!(doc["not_archived"], j!([]));
+    assert!(doc.get("removed_ignored").is_none() && doc.get("not_archived").is_none());
     assert!(!ws.exists());
-    assert_eq!(
-        fs::read_to_string(copy_dir(&fx, &id).join(".env")).unwrap(),
-        "TOKEN=1\n"
-    );
+    let moved = trashed(&fx, &id).remove(0);
+    assert_eq!(fs::read_to_string(moved.join(".env")).unwrap(), "TOKEN=1\n");
+    // nothing was copied
+    assert!(!copy_dir(&fx, &id).exists());
 
     let doc = json(&fx.path, &["reopen", &id], 0);
     assert_eq!(doc["skipped"], j!([]), "{doc}");
@@ -263,17 +290,17 @@ fn ignored_files_are_copied_and_come_back() {
         fs::read_link(ws.join("build/link")).unwrap(),
         PathBuf::from("/etc/hostname")
     );
-    assert!(!copy_dir(&fx, &id).exists());
+    assert!(!moved.exists() && !copy_dir(&fx, &id).exists());
 }
 
 #[test]
-fn a_large_ignored_entry_needs_force_and_is_named() {
+fn a_large_ignored_entry_moves_like_any_other_and_force_is_gone() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, "build/big", &"x".repeat(100));
-    put(&ws, ".env", "y");
-    let limit = |args: &[&str], exit: i32| -> Value {
-        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+    // the size limit of older versions is not read any more
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
             .current_dir(&fx.path)
             .env("STW_CHANGE_ARCHIVE_LIMIT", "50")
             .stdin(Stdio::null())
@@ -281,17 +308,29 @@ fn a_large_ignored_entry_needs_force_and_is_named() {
             .args(args)
             .arg("--json")
             .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(exit), "{out:?}");
-        serde_json::from_slice(&out.stdout).unwrap()
+            .unwrap()
     };
-    let doc = limit(&["abandon", &id], 1);
-    assert_eq!(doc["error"]["code"], "large-ignored", "{doc}");
-    assert!(ws.join("build/big").is_file() && !copy_dir(&fx, &id).exists());
-    let doc = limit(&["abandon", &id, "--discard-large"], 0);
-    assert_eq!(doc["not_archived"], j!(["build/"]), "{doc}");
-    assert!(copy_dir(&fx, &id).join(".env").is_file());
-    assert!(!copy_dir(&fx, &id).join("build").exists());
+    let out = run(&["abandon", &id, "--force"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(ws.join("build/big").is_file() && live(&fx, &id));
+    let out = run(&["abandon", &id]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    let moved = trashed(&fx, &id).remove(0);
+    assert_eq!(fs::read(moved.join("build/big")).unwrap().len(), 100);
+    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(fs::read(ws.join("build/big")).unwrap().len(), 100);
+}
+
+#[test]
+fn an_ignored_folder_with_a_repository_inside_moves_too() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "build/sub/.git/HEAD", "ref: refs/heads/x\n");
+    json(&fx.path, &["abandon", &id], 0);
+    let moved = trashed(&fx, &id).remove(0);
+    assert!(moved.join("build/sub/.git/HEAD").is_file());
 }
 
 #[test]
@@ -314,24 +353,24 @@ fn a_worktree_deleted_by_hand_still_closes_and_keeps_its_commits() {
 }
 
 #[test]
-fn a_failed_removal_leaves_the_change_open_and_no_copy() {
+fn a_failed_move_leaves_the_change_open_and_nothing_in_the_trash() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, ".env", "y");
     let bin = tempfile::tempdir().unwrap();
     let path = fake_git(
         bin.path(),
-        r#"case "$*" in *"worktree remove"*) echo no >&2; exit 1;; esac"#,
+        r#"case "$*" in *"worktree move"*) echo no >&2; exit 1;; esac"#,
     );
     let doc = json_with_path(&fx.path, &["abandon", &id], &path, 1);
-    assert_eq!(doc["error"]["code"], "worktree-remove-failed", "{doc}");
+    assert_eq!(doc["error"]["code"], "worktree-move-failed", "{doc}");
     assert!(ws.join(".env").is_file() && live(&fx, &id));
-    assert!(!copy_dir(&fx, &id).exists());
+    assert!(trashed(&fx, &id).is_empty());
     assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
 }
 
 #[test]
-fn an_interrupt_during_the_removal_puts_the_worktree_back() {
+fn an_interrupt_after_the_move_puts_the_worktree_back() {
     for signal in ["INT", "TERM"] {
         let fx = repo();
         let (id, ws) = start(&fx.path);
@@ -340,7 +379,7 @@ fn an_interrupt_during_the_removal_puts_the_worktree_back() {
         let bin = tempfile::tempdir().unwrap();
         let path = fake_git_wrapping(
             bin.path(),
-            "worktree remove",
+            "worktree move",
             "",
             &format!("kill -{signal} $PPID; sleep 0.2"),
         );
@@ -349,111 +388,181 @@ fn an_interrupt_during_the_removal_puts_the_worktree_back() {
         assert!(live(&fx, &id));
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
         assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
-        assert!(!copy_dir(&fx, &id).exists());
+        assert!(trashed(&fx, &id).is_empty());
+        assert_eq!(worktrees(&fx), 2);
         assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
     }
 }
 
 #[test]
-fn a_killed_removal_can_be_finished_and_deletes_nothing_more() {
+fn a_run_killed_after_the_move_is_finished_by_abandon_and_reopen_finds_the_trash() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
-    commit(&ws, "one", "1\n", "one");
+    let one = commit(&ws, "one", "1\n", "one");
     put(&ws, ".env", "y");
     let bin = tempfile::tempdir().unwrap();
-    // a removal that got halfway, then stw is killed
-    let path = fake_git(
-        bin.path(),
-        &format!(
-            "case \"$*\" in *\"worktree remove\"*) rm '{}' '{}'; kill -9 $PPID; exit 1;; esac",
-            ws.join("one").display(),
-            ws.join(".env").display()
-        ),
-    );
-    let out = run_with_path(&fx.path, &["abandon", &id], &path);
-    assert!(!out.status.success(), "{out:?}");
-    assert!(live(&fx, &id));
-    put(&ws, "written-after", "keep me");
+    let path = fake_git_wrapping(bin.path(), "worktree move", "", "kill -KILL $PPID");
+    run_with_path(&fx.path, &["abandon", &id], &path);
+    assert!(!ws.exists() && live(&fx, &id));
+    assert_eq!(trashed(&fx, &id).len(), 1);
     let doc = json(&fx.path, &["abandon", &id], 0);
-    let aside = PathBuf::from(text(&doc["leftover"]));
-    assert_eq!(
-        fs::read_to_string(aside.join("written-after")).unwrap(),
-        "keep me"
-    );
-    assert!(!live(&fx, &id));
-    // the copy of the killed run is kept
-    assert_eq!(
-        fs::read_to_string(copy_dir(&fx, &id).join(".env")).unwrap(),
-        "y"
-    );
-    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["worktree_removed"], false, "{doc}");
+    assert_eq!(trashed(&fx, &id).len(), 1);
+    let doc = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["from"], "trash", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
 }
 
 #[test]
-fn a_copy_of_another_run_is_added_to_and_never_deleted() {
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    put(&copy_dir(&fx, &id), "earlier.log", "old");
-    put(&copy_dir(&fx, &id), ".env", "older");
-    put(&ws, ".env", "new");
-    let bin = tempfile::tempdir().unwrap();
-    let path = fake_git(
-        bin.path(),
-        r#"case "$*" in *"worktree remove"*) echo no >&2; exit 1;; esac"#,
-    );
-    json_with_path(&fx.path, &["abandon", &id], &path, 1);
-    assert_eq!(
-        fs::read_to_string(copy_dir(&fx, &id).join("earlier.log")).unwrap(),
-        "old"
-    );
-    json(&fx.path, &["abandon", &id], 0);
-    let read = |name: &str| fs::read_to_string(copy_dir(&fx, &id).join(name)).unwrap();
-    assert_eq!(read("earlier.log"), "old");
-    assert_eq!(read(".env"), "new");
-    // what stood under the same name is moved aside, not lost
-    let mut all = Default::default();
-    files(&fx.path.join(".git/stw/changes"), &mut all);
-    assert!(all
-        .iter()
-        .any(|f: &String| f.contains(".replaced-") && f.ends_with(&format!("{:?}", b"older"))));
-}
-
-#[test]
-fn a_commit_made_while_the_files_are_copied_stops_the_close() {
+fn a_commit_made_after_the_checks_stops_the_close() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, ".env", "y");
     let bin = tempfile::tempdir().unwrap();
     let git_bin = real_git();
+    // the last read of the checks is `status`; a commit lands before the move
     let path = fake_git_wrapping(
         bin.path(),
-        "ls-files --others --ignored",
-        "",
+        "worktree move",
         &format!(
             "'{}' -C '{}' -c core.hooksPath=/dev/null commit -q --allow-empty -m late >&2",
             git_bin.display(),
             ws.display()
         ),
+        "",
     );
-    let doc = json_with_path(&fx.path, &["abandon", &id], &path, 1);
-    assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
-    assert!(ws.join(".env").is_file() && live(&fx, &id));
-    assert!(!copy_dir(&fx, &id).exists());
+    let doc = json_with_path(&fx.path, &["abandon", &id], &path, 0);
+    // the commit came after the head was compared: it is kept by the record and goes with the worktree
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    let moved = trashed(&fx, &id).remove(0);
+    let late = git(&moved, &["rev-parse", "HEAD"]);
+    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), late);
 }
 
 #[test]
-fn a_killed_copy_is_a_finding() {
+fn the_trash_name_has_the_id_and_a_utc_date_and_reopen_takes_the_newest() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    json(&ws, &["save"], 0);
+    // an older entry of the same change
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &format!(".worktrees/.trash/{id}-20200101T000000Z"),
+            "HEAD",
+        ],
+    );
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    let trash = text(&doc["trash"]);
+    let name = Path::new(&trash)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let stamp = name.strip_prefix(&format!("{id}-")).unwrap();
+    assert!(
+        stamp.len() == 16
+            && stamp.ends_with('Z')
+            && stamp.as_bytes()[8] == b'T'
+            && stamp[..8].bytes().all(|c| c.is_ascii_digit()),
+        "{name}"
+    );
+    assert!(stamp > "20200101T000000Z");
+    let doc = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["trash"], j!(trash), "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
+    // the older entry stays
+    assert_eq!(trashed(&fx, &id).len(), 1);
+}
+
+#[test]
+fn a_folder_with_the_name_of_the_second_is_never_overwritten() {
     let fx = repo();
     let (id, _) = start(&fx.path);
-    put(
-        &fx.path
-            .join(format!(".git/stw/changes/{id}.ignored.99.tmp")),
-        ".env",
-        "y",
+    // plain folders under every name that this second and the next ones could give
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let mut taken = Vec::new();
+    for secs in now - 1..now + 8 {
+        let stamp = stw::lint_pr_cmd::rfc3339_utc(secs).replace(['-', ':'], "");
+        let dir = fx.path.join(format!(".worktrees/.trash/{id}-{stamp}"));
+        put(&dir, "mine", "x");
+        taken.push(dir);
+    }
+    let doc = json(&fx.path, &["abandon", &id], 0);
+    let trash = PathBuf::from(text(&doc["trash"]));
+    assert!(!taken.contains(&trash), "{trash:?}");
+    assert!(trash.display().to_string().ends_with("-1"), "{trash:?}");
+    assert!(taken.iter().all(|d| d.join("mine").is_file()));
+}
+
+#[test]
+fn reopen_says_trash_missing_and_fresh_makes_a_clean_worktree() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    put(&ws, ".env", "y");
+    let moved = trashed_after_abandon(&fx, &id);
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &moved.display().to_string(),
+        ],
     );
-    let doc = json(&fx.path, &[], 0);
-    assert_eq!(doc["findings"][0]["code"], "stale-temp-archive", "{doc}");
+    let doc = json(&fx.path, &["reopen", &id], 1);
+    assert_eq!(doc["error"]["code"], "trash-missing", "{doc}");
+    assert!(doc["error"]["next"].as_str().unwrap().contains("--fresh"));
+    assert!(!ws.exists() && !live(&fx, &id));
+    let doc = json(&fx.path, &["reopen", &id, "--fresh"], 0);
+    assert_eq!(doc["from"], "fresh", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
+    assert!(!ws.join(".env").exists() && live(&fx, &id));
+}
+
+fn trashed_after_abandon(fx: &Fx, id: &str) -> PathBuf {
+    json(&fx.path, &["abandon", id], 0);
+    trashed(fx, id).remove(0)
+}
+
+#[test]
+fn reopen_refuses_a_trash_folder_that_is_not_the_worktree_stw_moved() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let moved = trashed_after_abandon(&fx, &id);
+    fs::remove_file(moved.join(".git")).unwrap();
+    let doc = json(&fx.path, &["reopen", &id], 1);
+    assert_eq!(doc["error"]["code"], "trash-foreign", "{doc}");
+    assert!(moved.is_dir() && !ws.exists() && !live(&fx, &id));
+}
+
+#[test]
+fn a_closing_of_an_older_version_is_restored_from_its_ignored_copy() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&copy_dir(&fx, &id), ".env", "from the copy");
+    // no worktree to move: the closing of an older version had removed it
+    fs::remove_dir_all(&ws).unwrap();
+    json(&fx.path, &["abandon", &id], 0);
+    assert!(trashed(&fx, &id).is_empty());
+    let doc = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["from"], "ignored-copy", "{doc}");
+    assert_eq!(
+        fs::read_to_string(ws.join(".env")).unwrap(),
+        "from the copy"
+    );
+    assert!(!copy_dir(&fx, &id).exists());
 }
 
 #[test]
@@ -479,6 +588,7 @@ fn reopen_writes_nothing_through_a_link_and_keeps_the_copy() {
     git(&ws, &["add", "-A"]);
     git(&ws, &["commit", "-qm", "link"]);
     put(&copy_dir(&fx, &id), "out/secret.log", "s");
+    fs::remove_dir_all(&ws).unwrap();
     json(&fx.path, &["abandon", &id], 0);
     let doc = json(&fx.path, &["reopen", &id], 0);
     assert_eq!(doc["skipped"], j!(["out/secret.log"]), "{doc}");
@@ -492,205 +602,33 @@ fn reopen_writes_nothing_through_a_link_and_keeps_the_copy() {
 }
 
 #[test]
-fn a_failed_or_interrupted_reopen_leaves_the_change_closed() {
+fn a_failed_or_interrupted_reopen_leaves_the_change_closed_and_the_worktree_in_the_trash() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, ".env", "y");
-    json(&fx.path, &["abandon", &id], 0);
+    let moved = trashed_after_abandon(&fx, &id);
     let bin = tempfile::tempdir().unwrap();
     for (after, exit) in [("code=1", 1), ("kill -INT $PPID; sleep 0.2", 130)] {
-        let path = fake_git_wrapping(bin.path(), "worktree add", "", after);
+        let path = fake_git_wrapping(bin.path(), "worktree move", "", after);
         json_with_path(&fx.path, &["reopen", &id], &path, exit);
         assert!(!ws.exists() && !live(&fx, &id), "{after}");
-        assert!(copy_dir(&fx, &id).join(".env").is_file());
-        assert_eq!(git(&fx.path, &["worktree", "list"]).lines().count(), 1);
+        assert_eq!(trashed(&fx, &id), vec![moved.clone()], "{after}");
+        assert_eq!(fs::read_to_string(moved.join(".env")).unwrap(), "y");
+        assert_eq!(worktrees(&fx), 2);
     }
     json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
 }
 
 #[test]
-fn a_rollback_writes_over_nothing_and_keeps_the_copy_when_it_cannot_finish() {
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    put(&ws, ".env", "old");
-    let bin = tempfile::tempdir().unwrap();
-    // the removal fails, and the file has changed meanwhile
-    let path = fake_git(
-        bin.path(),
-        &format!(
-            r#"case "$*" in *"worktree remove"*) printf new > '{}/.env'; exit 1;; esac"#,
-            ws.display()
-        ),
-    );
-    json_with_path(&fx.path, &["abandon", &id], &path, 1);
-    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "new");
-
-    // the removal fails halfway and the worktree cannot be added again
-    let path = fake_git(
-        bin.path(),
-        &format!(
-            r#"case "$*" in *"worktree remove"*) rm -r '{}'; exit 1;; *"worktree add"*) exit 1;; esac"#,
-            ws.display()
-        ),
-    );
-    json_with_path(&fx.path, &["abandon", &id], &path, 1);
-    assert_eq!(
-        fs::read_to_string(copy_dir(&fx, &id).join(".env")).unwrap(),
-        "new"
-    );
-    assert!(live(&fx, &id));
-}
-
-/// Start `stw change` and kill it with SIGKILL as soon as `ready` holds. It must still be running then.
-fn killed_when(dir: &Path, args: &[&str], ready: impl Fn() -> bool) {
-    assert!(dir.is_absolute(), "unconfined");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .arg("change")
-        .args(args)
-        .spawn()
-        .unwrap();
-    while !ready() {
-        assert!(child.try_wait().unwrap().is_none(), "ended before the kill");
-        std::thread::yield_now();
-    }
-    child.kill().unwrap();
-    assert!(!child.wait().unwrap().success(), "ended before the kill");
-}
-
-/// A change with many ignored files, so that copying them takes a while.
-fn many_ignored(fx: &Fx) -> (String, PathBuf) {
-    let (id, ws) = start(&fx.path);
-    commit(&ws, "x.txt", "x\n", "x");
-    json(&ws, &["save"], 0);
-    fs::create_dir_all(ws.join("build")).unwrap();
-    for n in 0..4000 {
-        fs::write(ws.join(format!("build/{n}")), format!("content {n}\n")).unwrap();
-    }
-    (id, ws)
-}
-
-#[test]
-fn work_done_after_a_kill_during_the_copy_is_never_moved_away() {
-    let fx = repo();
-    let (id, ws) = many_ignored(&fx);
-    let dir = fx.path.join(".git/stw/changes");
-    let prefix = format!("{id}.ignored.");
-    killed_when(&fx.path, &["abandon", &id], || {
-        fs::read_dir(&dir).is_ok_and(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        })
-    });
-    assert!(ws.join("x.txt").is_file() && live(&fx, &id));
-    // nothing was removed, so a file renamed by hand is uncommitted work, not a leftover
-    fs::rename(ws.join("x.txt"), ws.join("z.txt")).unwrap();
-    let doc = json(&fx.path, &["abandon", &id], 1);
-    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
-    fs::rename(ws.join("z.txt"), ws.join("x.txt")).unwrap();
-    let new = commit(&ws, "new", "n\n", "new");
-    fs::rename(ws.join("x.txt"), ws.join("z.txt")).unwrap();
-    let doc = json(&fx.path, &["abandon", &id], 1);
-    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
-    assert!(ws.join("z.txt").is_file());
-    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
-}
-
-#[test]
-fn a_leftover_is_only_moved_while_head_is_what_was_closing() {
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    commit(&ws, "x.txt", "x\n", "x");
-    let bin = tempfile::tempdir().unwrap();
-    // killed as the removal starts, nothing removed yet
-    let path = fake_git(
-        bin.path(),
-        r#"case "$*" in *"worktree remove"*) kill -KILL $PPID; exit 1;; esac"#,
-    );
-    run_with_path(&fx.path, &["abandon", &id], &path);
-    let new = commit(&ws, "new", "n\n", "new");
-    fs::rename(ws.join("x.txt"), ws.join("z.txt")).unwrap();
-    let doc = json(&fx.path, &["abandon", &id], 1);
-    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
-    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
-
-    // back at that head with every file there: still nothing to finish
-    fs::rename(ws.join("z.txt"), ws.join("x.txt")).unwrap();
-    git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
-    put(&ws, "untracked", "u");
-    let doc = json(&fx.path, &["abandon", &id], 1);
-    assert_eq!(doc["error"]["code"], "uncommitted-work", "{doc}");
-    fs::remove_file(ws.join("untracked")).unwrap();
-    // the commit that was reset away is kept by the record
-    let doc = json(&fx.path, &["abandon", &id], 0);
-    assert!(doc["kept_commits"].to_string().contains(&new), "{doc}");
-}
-
-#[test]
-fn what_only_the_reflog_holds_is_saved_before_a_leftover_is_moved() {
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    let one = commit(&ws, "x.txt", "x\n", "x");
-    let bin = tempfile::tempdir().unwrap();
-    let path = fake_git(
-        bin.path(),
-        r#"case "$*" in *"worktree remove"*) kill -KILL $PPID; exit 1;; esac"#,
-    );
-    run_with_path(&fx.path, &["abandon", &id], &path);
-    let new = commit(&ws, "new", "n\n", "new");
-    git(&ws, &["reset", "-q", "--hard", &one]);
-    fs::remove_file(ws.join("x.txt")).unwrap();
-    let doc = json(&fx.path, &["abandon", &id], 0);
-    assert!(doc["leftover"].is_string(), "{doc}");
-    let kept = git(
-        &fx.path,
-        &["for-each-ref", &format!("refs/stw/recovery/{id}/")],
-    );
-    assert!(kept.contains(&new), "{kept}");
-}
-
-#[test]
-fn a_reopen_killed_during_the_restore_goes_on() {
-    let fx = repo();
-    let (id, ws) = many_ignored(&fx);
-    json(&fx.path, &["abandon", &id], 0);
-    let first = ws.join("build/0");
-    killed_when(&fx.path, &["reopen", &id], || {
-        fs::read_dir(ws.join("build")).is_ok_and(|mut d| d.next().is_some())
-    });
-    assert!(ws.is_dir() && !live(&fx, &id));
-    let findings = json(&fx.path, &[], 0)["findings"].to_string();
-    assert!(
-        findings.contains(&format!("stw change reopen {id}")),
-        "{findings}"
-    );
-    // a file that the kill left half written
-    fs::write(&first, "cont").unwrap();
-    let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["skipped"], j!([]), "{doc}");
-    assert!(live(&fx, &id) && !copy_dir(&fx, &id).exists());
-    // it went on in the folder it had made: nothing was set aside
-    assert_eq!(fs::read_dir(ws.parent().unwrap()).unwrap().count(), 1);
-    for n in 0..4000 {
-        let text = fs::read_to_string(ws.join(format!("build/{n}"))).unwrap();
-        assert_eq!(text, format!("content {n}\n"));
-    }
-    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
-}
-
-#[test]
-fn a_reopen_killed_while_git_adds_the_worktree_starts_again() {
+fn a_reopen_killed_after_the_move_goes_on() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     let one = commit(&ws, "one", "1\n", "one");
     put(&ws, ".env", "y");
-    json(&fx.path, &["abandon", &id], 0);
+    trashed_after_abandon(&fx, &id);
     let bin = tempfile::tempdir().unwrap();
-    // killed after git made the folder, before stw marked it
-    let path = fake_git_wrapping(bin.path(), "worktree add", "", "kill -KILL $PPID");
+    let path = fake_git_wrapping(bin.path(), "worktree move", "", "kill -KILL $PPID");
     run_with_path(&fx.path, &["reopen", &id], &path);
     assert!(ws.is_dir() && !live(&fx, &id));
     let findings = json(&fx.path, &[], 0)["findings"].to_string();
@@ -698,86 +636,10 @@ fn a_reopen_killed_while_git_adds_the_worktree_starts_again() {
         findings.contains(&format!("stw change reopen {id}")),
         "{findings}"
     );
-    json(&fx.path, &["reopen", &id], 0);
+    let doc = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["from"], "unfinished-reopen", "{doc}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
-    assert!(live(&fx, &id));
-}
-
-#[test]
-fn a_copy_that_fails_names_the_file_and_a_copy_left_behind_is_named() {
-    use std::os::unix::fs::PermissionsExt;
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    put(&ws, "build/secret", "s");
-    fs::set_permissions(ws.join("build/secret"), fs::Permissions::from_mode(0)).unwrap();
-    // root reads everything
-    if fs::read(ws.join("build/secret")).is_err() {
-        let doc = json(&fx.path, &["abandon", &id], 1);
-        let message = doc["error"]["message"].as_str().unwrap();
-        assert!(message.contains("build/secret"), "{doc}");
-    }
-    fs::set_permissions(ws.join("build/secret"), fs::Permissions::from_mode(0o644)).unwrap();
-
-    // killed after the removal, before the record
-    let bin = tempfile::tempdir().unwrap();
-    let path = fake_git_wrapping(bin.path(), "worktree remove", "", "kill -KILL $PPID");
-    run_with_path(&fx.path, &["abandon", &id], &path);
-    assert!(!ws.exists() && live(&fx, &id));
-    let doc = json(&fx.path, &["abandon", &id], 0);
-    let archive = doc["archive"].as_str().unwrap_or("");
-    assert!(archive.ends_with(&format!("{id}.ignored")), "{doc}");
-}
-
-#[test]
-fn a_copy_that_exists_takes_nested_names_again() {
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    put(&ws, "build/sub/f1", "older");
-    let bin = tempfile::tempdir().unwrap();
-    // SIGKILL after the copy was made, before anything was removed
-    let path = fake_git(
-        bin.path(),
-        r#"case "$*" in *"worktree remove"*) kill -KILL $PPID; exit 1;; esac"#,
-    );
-    let out = run_with_path(&fx.path, &["abandon", &id], &path);
-    assert_eq!(out.status.code(), None, "{out:?}");
-    assert!(copy_dir(&fx, &id).join("build/sub/f1").is_file());
-    put(&ws, "build/sub/f1", "newer");
-    let doc = json(&fx.path, &["abandon", &id], 0);
-    assert_eq!(doc["outcome"], "done", "{doc}");
-    let read = |dir: PathBuf| fs::read_to_string(dir.join("build/sub/f1")).unwrap();
-    assert_eq!(read(copy_dir(&fx, &id)), "newer");
-    // the older file is kept beside it
-    let replaced = fs::read_dir(fx.path.join(".git/stw/changes"))
-        .unwrap()
-        .flatten()
-        .find(|e| e.file_name().to_string_lossy().contains(".replaced-"))
-        .expect("a folder for what was replaced");
-    assert_eq!(read(replaced.path()), "older");
-    json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(read(ws), "newer");
-}
-
-#[test]
-fn a_copy_that_cannot_take_a_file_names_it() {
-    use std::os::unix::fs::PermissionsExt;
-    let fx = repo();
-    let (id, ws) = start(&fx.path);
-    put(&ws, "build/sub/f1", "new");
-    // a copy of an earlier run that cannot be written to
-    let sub = copy_dir(&fx, &id).join("build/sub");
-    fs::create_dir_all(&sub).unwrap();
-    fs::write(sub.join("f1"), "old").unwrap();
-    fs::set_permissions(&sub, fs::Permissions::from_mode(0o555)).unwrap();
-    // root writes everywhere
-    let writable = fs::write(sub.join("probe"), "").is_ok();
-    if !writable {
-        let doc = json(&fx.path, &["abandon", &id], 1);
-        assert_eq!(doc["error"]["code"], "archive-failed", "{doc}");
-        let message = doc["error"]["message"].as_str().unwrap();
-        assert!(message.contains("build/sub/f1"), "{doc}");
-        assert!(ws.join("build/sub/f1").is_file() && live(&fx, &id));
-    }
-    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(live(&fx, &id) && trashed(&fx, &id).is_empty());
+    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
 }

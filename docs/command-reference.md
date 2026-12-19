@@ -2075,8 +2075,9 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
-refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
-copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
+refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
+files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
+and `reopen` moves it back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -2330,9 +2331,6 @@ Options:
       --reviewed
           Require a direct current local CLEAR for the exact leased landing range
 
-      --force
-          Remove ignored entries that are too large to be copied
-
       --expires-days <N>
           How long the closed change is kept
 
@@ -2559,9 +2557,6 @@ Arguments:
           Change id or a unique prefix of at least 4 characters
 
 Options:
-      --force
-          Remove ignored entries that are too large to be copied
-
       --expires-days <N>
           How long the closed change is kept
 
@@ -2600,6 +2595,9 @@ Arguments:
           Change id or a unique prefix of at least 4 characters
 
 Options:
+      --fresh
+          Make a clean worktree at the recorded head instead of the one in the trash (its ignored files are not restored)
+
       --dry-run
           Show what would happen and write nothing
 

@@ -13,6 +13,7 @@ mod proof;
 mod publish;
 mod store;
 mod trailer;
+mod trash;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -46,8 +47,9 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
-refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
-copied to <git dir>/stw/changes/<id>.ignored/, entries up to 64 MiB; --force removes larger ones.
+refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
+files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
+and `reopen` moves it back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -172,11 +174,8 @@ enum ChangeCommand {
         #[arg(long, value_name = "SHA", requires_all = ["expect_head", "into"])]
         expect_target: Option<String>,
         /// Require a direct current local CLEAR for the exact leased landing range
-        #[arg(long, requires_all = ["expect_head", "expect_target"], conflicts_with = "force")]
+        #[arg(long, requires_all = ["expect_head", "expect_target"])]
         reviewed: bool,
-        /// Remove ignored entries that are too large to be copied
-        #[arg(long, alias = "discard-large")]
-        force: bool,
         /// How long the closed change is kept
         #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
         expires_days: u64,
@@ -218,9 +217,6 @@ enum ChangeCommand {
     Abandon {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
-        /// Remove ignored entries that are too large to be copied
-        #[arg(long, alias = "discard-large")]
-        force: bool,
         /// How long the closed change is kept
         #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
         expires_days: u64,
@@ -232,6 +228,9 @@ enum ChangeCommand {
     Reopen {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
+        /// Make a clean worktree at the recorded head instead of the one in the trash (its ignored files are not restored)
+        #[arg(long)]
+        fresh: bool,
         /// Show what would happen and write nothing
         #[arg(long)]
         dry_run: bool,
@@ -480,11 +479,10 @@ fn execute(
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
         Some(ChangeCommand::Abandon {
             id,
-            force,
             expires_days,
             dry_run,
-        }) => abandon(&ctx, &id, force, expires_days, dry_run),
-        Some(ChangeCommand::Reopen { id, dry_run }) => reopen(&ctx, &id, dry_run),
+        }) => abandon(&ctx, &id, expires_days, dry_run),
+        Some(ChangeCommand::Reopen { id, fresh, dry_run }) => reopen(&ctx, &id, dry_run, fresh),
         Some(ChangeCommand::Publish {
             id,
             branch,
@@ -519,7 +517,6 @@ fn execute(
             expect_head,
             expect_target,
             reviewed,
-            force,
             expires_days,
             dry_run,
         }) => {
@@ -532,7 +529,6 @@ fn execute(
                 expect_head,
                 expect_target,
                 reviewed,
-                force,
                 expires_days,
                 dry_run,
             };
@@ -694,16 +690,6 @@ fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
                 format!("a reopen did not finish; run `stw change reopen {cid}`"),
             );
         }
-    }
-    for (cid, path) in close::stale_copies(ctx) {
-        find(
-            "stale-temp-archive",
-            &cid,
-            format!(
-                "a killed run left a partial copy of ignored files at {}",
-                path.display()
-            ),
-        );
     }
     changes.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
     let changes: Vec<Value> = changes.into_iter().map(|c| c.1).collect();
@@ -970,18 +956,13 @@ fn require_open(change: &Change) -> Result<()> {
     Ok(())
 }
 
-fn abandon(ctx: &Ctx, typed: &str, force: bool, days: u64, dry_run: bool) -> Result<Report> {
+fn abandon(ctx: &Ctx, typed: &str, days: u64, dry_run: bool) -> Result<Report> {
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
-    let (change, aside) = if dry_run {
-        (change, None)
-    } else {
-        close::set_leftover_aside(ctx, change)?
-    };
     let place = close::place(ctx, &change)?;
     let update = close::unsaved(ctx, &change, &place)?;
-    let removal = close::preflight(ctx, &update.change, &place, force)?;
+    let removal = close::preflight(ctx, &update.change, &place)?;
     let way_back = format!("stw change reopen {cid}");
     let kept: Vec<String> = update
         .change
@@ -990,19 +971,21 @@ fn abandon(ctx: &Ctx, typed: &str, force: bool, days: u64, dry_run: bool) -> Res
         .collect();
     if dry_run {
         let mut report = Report::new("planned");
-        report.field("removed_ignored", json!(removal.removed));
-        report.field("not_archived", json!(removal.not_archived));
+        let to = place
+            .here()
+            .map(|_| trash::fresh_path(ctx, &cid))
+            .transpose()?;
+        report.field("trash", json!(to.as_deref().map(p2s)));
         report.text = format!(
             "would abandon {cid} at {}
-removed ignored: {}
-nothing was written
+{}nothing was written
 ",
             short(&update.change.head.to_string()),
-            if removal.removed.is_empty() {
-                "nothing".to_string()
-            } else {
-                removal.removed.join(", ")
-            },
+            to.map_or_else(String::new, |to| format!(
+                "worktree would move to {}
+",
+                to.display()
+            )),
         );
         return Ok(report);
     }
@@ -1027,28 +1010,20 @@ nothing was written
         short(&head.to_string()),
         closed.text()
     );
-    if let Some(aside) = &aside {
-        let _ = writeln!(
-            report.text,
-            "the rest of an interrupted close was moved to {}",
-            aside.display()
-        );
-    }
     let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
     report.next(way_back, "bring the change and its worktree back");
     report.field("id", json!(cid));
     report.field("kept_commits", json!(kept));
-    report.field("leftover", json!(aside.map(|a| p2s(&a))));
     for (key, value) in closed.to_json().as_object().into_iter().flatten() {
         report.field(key, value.clone());
     }
     Ok(report)
 }
 
-fn reopen(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
+fn reopen(ctx: &Ctx, typed: &str, dry_run: bool, fresh: bool) -> Result<Report> {
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
-    let done = close::reopen(ctx, &change, dry_run)?;
+    let done = close::reopen(ctx, &change, dry_run, fresh)?;
     let mut report = Report::new(if dry_run { "planned" } else { "done" });
     if !dry_run {
         report.writes = vec!["local-ref", "worktree", "file"];
@@ -1061,6 +1036,9 @@ worktree   {}
         short(&change.head.to_string()),
         done.worktree.display()
     );
+    if let Some(trash) = &done.trash {
+        let _ = writeln!(report.text, "from       {}", trash.display());
+    }
     if !done.skipped.is_empty() {
         let _ = writeln!(report.text, "not restored: {}", done.skipped.join(", "));
     }
@@ -1087,6 +1065,8 @@ worktree   {}
     report.field("id", json!(cid));
     report.field("status", json!(done.status));
     report.field("worktree", json!(p2s(&done.worktree)));
+    report.field("from", json!(done.from));
+    report.field("trash", json!(done.trash.as_deref().map(p2s)));
     report.field("ignored_restored", json!(done.restored));
     report.field("skipped", json!(done.skipped));
     report.field("copy", json!(done.copy.as_deref().map(p2s)));

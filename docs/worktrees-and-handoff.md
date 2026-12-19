@@ -139,6 +139,17 @@ Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
 does not change the head. For a stacked child, REV can be the head of the
 parent Change.
 
+## Close and reopen a Change
+
+`stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
+(`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored
+files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../.trash/W7RX2G077QV4-20261219T101500Z`)
+with `git worktree move`; nothing is copied. The worktree stays registered with Git at its new path. `stw change
+reopen ID` moves the newest entry of that id back to `.worktrees/<id>`, so build output and local files are there
+again. A closed Change whose trash entry is gone (`trash-missing`) opens with `stw change reopen ID --fresh`: a clean
+worktree at the recorded head, without ignored files. See
+[Closed Change worktrees: the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
+
 ## Preview a Change landing
 
 Use the full commit IDs of the reviewed work and the expected target, together

@@ -44,6 +44,27 @@ undo named by its ID (`stw redo ID`; the ID is printed by `stw undo` and listed 
 - The journal keeps an operation and its undo for as long as a kept undo or redo names them, so the 30 days and
   50 operations never remove what a redo needs.
 
+## Closed Change worktrees: the trash
+
+`stw change land` and `stw change abandon` close a Change by moving its worktree, with everything in it, to
+`<repo>/.worktrees/.trash/<id>-<date>` (`git worktree move`, so the Git registration follows the folder). `<date>` is
+the UTC time of the closing as `YYYYMMDDThhmmssZ`: it sorts as text, and a Change that is closed, reopened and closed
+again has one entry per closing. A name that is taken gets `-1`, `-2`, ... Nothing is copied and nothing is deleted;
+there is no size limit and no `--force`. The earlier copy of ignored files to `<git dir>/stw/changes/<id>.ignored/`
+(entries up to 64 MiB, `large-ignored`) is gone. Refusals before the move stay: the caller stands in the worktree
+(`caller-in-worktree`), a lock, an operation in progress, a branch, uncommitted or untracked work, a checked-out
+submodule, sparse checkout, `skip-worktree`/`assume-unchanged` entries, a running process, a head that moved. A failed
+or interrupted move puts the worktree back and leaves the Change open (`worktree-move-failed`, `interrupted`). A run
+that is killed after the move leaves an open Change without a worktree: `stw change abandon` or `land` closes it, and
+`reopen` finds the entry by name. `.worktrees/.trash` inside a submodule works the same way (the registration lives
+below `.git/modules/...`).
+
+`stw change reopen ID` moves the newest entry of the id back to the recorded path (refused with `worktree-exists`
+when the path is taken, `trash-foreign` when the entry is not the worktree stw moved). When the entry is gone, for
+example when it was deleted by hand, the answer is `trash-missing`; `stw change reopen ID --fresh` then makes a clean worktree at the
+recorded head (its ignored files are not restored). A Change that an older version closed has no trash entry: its
+`.ignored` copy is restored into a new worktree as before (JSON `from`: `trash`, `ignored-copy`, `fresh`).
+
 ## Backup branches
 
 Branches named `r9-*`, `r10-*`, `pre-restack*`, `archive/*` or `backup/*` are backups. `tidy plan` classifies them

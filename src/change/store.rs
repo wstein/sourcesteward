@@ -3,7 +3,8 @@
 //!
 //! - `refs/stw/changes/<id>/head` (commit), `meta` (blob: an append-only list of facts), `pred/<n>`;
 //! - `refs/stw/recovery/<id>/...` for a closed change;
-//! - `<common>/stw/changes/<id>.ignored/`: copies of the ignored files a close removed.
+//! - `<repo>/.worktrees/.trash/<id>-<UTC date>`: the worktree that a close moved there (see `trash.rs`);
+//!   older closings left `<common>/stw/changes/<id>.ignored/`, copies of the ignored files they removed.
 //! - `<common>/stw/changes/<id>.json`: worktree path and the head stw wrote last (local, not portable);
 //! - `<worktree git dir>/stw-change-marker`: `stw-change`, id, common dir, and for a slot its name.
 //!

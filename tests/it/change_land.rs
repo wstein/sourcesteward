@@ -355,9 +355,6 @@ fn what_closing_would_refuse_is_refused_before_the_move() {
     let (id, ws, _) = change_with(&fx, "one");
     put(&ws, "new", "x");
     refused(&fx, &ws, &[&id], "uncommitted-work");
-    fs::remove_file(ws.join("new")).unwrap();
-    put(&ws, "build/sub/.git/HEAD", "x");
-    refused(&fx, &ws, &[&id], "nested-repository");
 }
 
 #[test]
@@ -586,7 +583,7 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     put(&ws, ".env", "y");
     let path = fake_git_wrapping(
         bin.path(),
-        "worktree remove",
+        "worktree move",
         "",
         "kill -INT $PPID; sleep 0.2",
     );
@@ -756,7 +753,7 @@ fn land_works_from_inside_the_worktree_it_removes_only_when_the_caller_is_outsid
 }
 
 #[test]
-fn ten_changes_leave_no_branch_and_no_work_tree() {
+fn ten_changes_leave_no_branch_and_only_their_trash_entries() {
     let fx = repo();
     for n in 0..10 {
         let (id, _, _) = change_with(&fx, &format!("f{n}"));
@@ -766,10 +763,19 @@ fn ten_changes_leave_no_branch_and_no_work_tree() {
         git(&fx.path, &["branch", "--format=%(refname)"]),
         "refs/heads/main"
     );
-    assert_eq!(git(&fx.path, &["worktree", "list"]).lines().count(), 1);
+    // the closed worktrees are in the trash, and git knows them there
+    assert_eq!(git(&fx.path, &["worktree", "list"]).lines().count(), 11);
+    let names: Vec<_> = fs::read_dir(fx.path.join(".worktrees"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from(".trash")]);
     assert_eq!(
-        fs::read_dir(fx.path.join(".worktrees")).map_or(0, |d| d.count()),
-        0
+        fs::read_dir(fx.path.join(".worktrees/.trash"))
+            .unwrap()
+            .count(),
+        10
     );
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
     assert_eq!(status(&fx.path), "");
@@ -831,7 +837,7 @@ fn the_wait_for_another_move_is_bounded() {
 }
 
 #[test]
-fn a_head_ref_that_moves_during_the_removal_is_not_deleted() {
+fn a_head_ref_that_moves_during_the_move_is_not_deleted() {
     let fx = repo();
     let (id, _, head) = change_with(&fx, "one");
     let bin = tempfile::tempdir().unwrap();
@@ -839,7 +845,7 @@ fn a_head_ref_that_moves_during_the_removal_is_not_deleted() {
     let reference = format!("refs/stw/changes/{id}/head");
     let path = fake_git_wrapping(
         bin.path(),
-        "worktree remove",
+        "worktree move",
         "",
         &format!(
             "'{}' -C '{}' update-ref {reference} {base} >&2",

@@ -26,7 +26,6 @@ pub struct Options {
     pub expect_head: Option<String>,
     pub expect_target: Option<String>,
     pub reviewed: bool,
-    pub force: bool,
     pub expires_days: u64,
     pub dry_run: bool,
 }
@@ -574,11 +573,6 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             })
         })
         .transpose()?;
-    let (change, aside) = if options.dry_run || lease.is_some() {
-        (change, None)
-    } else {
-        close::set_leftover_aside(ctx, change)?
-    };
     let place = close::place(ctx, &change)?;
     if let Some((ws, admin)) = place.here() {
         if let Some(marker) = OPERATION_MARKERS.iter().find(|m| admin.join(m).exists()) {
@@ -707,7 +701,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
     }
     // what closing would refuse is refused before anything moves
-    let removal = close::preflight(ctx, &update.change, &place, options.force)?;
+    let removal = close::preflight(ctx, &update.change, &place)?;
     if !contained && !is_ancestor(&ctx.repo, old, head)? {
         plan = Some(plan_rebase(
             ctx,
@@ -823,7 +817,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             if let Some((ws, admin)) = place.here() {
                 ran = run_checks(ctx, cid, ws, admin, head, &options.checks)?;
             }
-            removal = Some(close::preflight(ctx, &change, &place, options.force)?);
+            removal = Some(close::preflight(ctx, &change, &place)?);
             let _repository = ctx.repo_lock()?;
             if crate::signals::stopped() {
                 return Err(Refusal::interrupted());
@@ -926,7 +920,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         })?;
         let removal = match removal.take() {
             Some(removal) if !update.changed => removal,
-            _ => close::preflight(ctx, &change, &place, options.force)?,
+            _ => close::preflight(ctx, &change, &place)?,
         };
         let closed = close::close(
             ctx,
@@ -1002,13 +996,6 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         report.text.push_str("no git hook ran\n");
     }
     report.text.push_str(&closed.text());
-    if let Some(aside) = &aside {
-        let _ = writeln!(
-            report.text,
-            "the rest of an interrupted close was moved to {}",
-            aside.display()
-        );
-    }
     if moved {
         let _ = writeln!(
             report.text,
