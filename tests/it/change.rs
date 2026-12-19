@@ -222,6 +222,9 @@ fn start_creates_a_detached_worktree_and_no_branch() {
         ws,
         fx.path.canonicalize().unwrap().join(".worktrees").join(&id)
     );
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["worktree_state"], "ok", "{shown}");
+    assert_eq!(shown["change"]["worktree"], ws.to_str().unwrap(), "{shown}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
     assert_eq!(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/heads"]), branches);
