@@ -24,7 +24,7 @@ fn change_with(fx: &Fx, file: &str) -> (String, PathBuf, String) {
     (id, ws, head)
 }
 
-/// `land` refuses with `code` and changes neither refs, workspace, data nor the main work tree.
+/// `land` refuses with `code` and changes neither refs, worktree, data nor the main work tree.
 fn refused(fx: &Fx, ws: &Path, args: &[&str], code: &str) -> Value {
     let before = (snapshot(fx, ws), status(&fx.path));
     let mut all = vec!["land"];
@@ -263,14 +263,14 @@ fn a_moved_head_is_never_work_that_landed() {
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
     refused(&fx, &ws, &[&id], "no-commits");
 
-    // unsaved work, then the workspace moved back to main: main must not be taken for the work
+    // unsaved work, then the worktree moved back to main: main must not be taken for the work
     for command in ["checkout", "reset"] {
         let (id, ws, lost) = change_with(&fx, command);
         match command {
             "checkout" => git(&ws, &["checkout", "-q", "--detach", "main"]),
             _ => git(&ws, &["reset", "-q", "--hard", "main"]),
         };
-        let doc = refused(&fx, &ws, &[&id], "workspace-not-at-work-head");
+        let doc = refused(&fx, &ws, &[&id], "worktree-not-at-work-head");
         assert!(doc["error"]["message"]
             .as_str()
             .unwrap()
@@ -324,7 +324,7 @@ fn what_is_in_the_way_is_never_written_over() {
     );
     fs::remove_file(fx.path.join("x.log")).unwrap();
 
-    // an ignored file of the workspace that the rebase would write over
+    // an ignored file of the worktree that the rebase would write over
     let (id, ws, _) = change_with(&fx, "two");
     json(&ws, &["save"], 0);
     put(&fx.path, "build/out", "from main");
@@ -581,7 +581,7 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     json(&fx.path, &["land", &id], 0);
     assert!(!live(&fx, &id));
 
-    // while closing: the workspace is put back
+    // while closing: the worktree is put back
     let (id, ws, head) = change_with(&fx, "two");
     put(&ws, ".env", "y");
     let path = fake_git_wrapping(
@@ -611,7 +611,7 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
 
 #[test]
 fn work_is_followed_through_moves_amends_and_rebases_of_the_worktree() {
-    // saved work, then the workspace moved: the work is still the saved head
+    // saved work, then the worktree moved: the work is still the saved head
     let fx = repo();
     let (id, ws, work) = change_with(&fx, "one");
     json(&ws, &["save"], 0);
@@ -619,7 +619,7 @@ fn work_is_followed_through_moves_amends_and_rebases_of_the_worktree() {
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     json(&ws, &["save"], 0);
     git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
-    let doc = refused(&fx, &ws, &[&id], "workspace-not-at-work-head");
+    let doc = refused(&fx, &ws, &[&id], "worktree-not-at-work-head");
     assert!(doc["error"]["message"]
         .as_str()
         .unwrap()
@@ -751,7 +751,7 @@ fn land_works_from_inside_the_worktree_it_removes_only_when_the_caller_is_outsid
     let fx = repo();
     let (id, ws, _) = change_with(&fx, "one");
     let doc = json(&ws, &["land", &id], 1);
-    assert_eq!(doc["error"]["code"], "caller-in-workspace", "{doc}");
+    assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
     assert!(ws.is_dir() && live(&fx, &id));
 }
 
@@ -1433,7 +1433,7 @@ fn prepare_reports_conflicts_before_writing_objects_or_moving_any_ref() {
 /// A change with the commits `old` (by subject), saved, and then written again beside them with the same
 /// subjects and another patch (what a rebase with a conflict resolution makes). `again` of the new
 /// commits are made, after `parents` commits that no old head has. The second save is a rewrite, so the
-/// first head stays a predecessor. Returns the id, the workspace, the old and the new saved head.
+/// first head stays a predecessor. Returns the id, the worktree, the old and the new saved head.
 fn rewritten_change(
     fx: &Fx,
     old: &[(&str, &str)],
@@ -1534,7 +1534,7 @@ fn an_unsaved_commit_below_a_worktree_back_at_the_head_is_not_closed_over() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");
     json(&ws, &["save"], 0);
-    // a commit that no record has, then the workspace is at the saved head again
+    // a commit that no record has, then the worktree is at the saved head again
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     let lost = commit(&ws, "lost", "l\n", "lost");
     git(&ws, &["checkout", "-q", "--detach", &head]);

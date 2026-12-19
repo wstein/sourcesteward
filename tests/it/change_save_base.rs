@@ -35,7 +35,7 @@ fn rebase_with_conflict(ws: &Path, onto: &str, resolved: &str) {
 }
 
 /// A change with one commit that edits `a`, saved; the main checkout then edits `a` too.
-/// Returns (id, workspace, new base on main).
+/// Returns (id, worktree, new base on main).
 fn conflicting() -> (crate::common::Fx, String, std::path::PathBuf, String) {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
@@ -175,7 +175,7 @@ fn save_base_refuses_the_commits_of_another_change() {
         0,
     );
     let child = doc["change"]["id"].as_str().unwrap().to_string();
-    let cws = Path::new(doc["change"]["workspace"].as_str().unwrap()).to_path_buf();
+    let cws = Path::new(doc["change"]["worktree"].as_str().unwrap()).to_path_buf();
     own(&cws, "c", "c\n", "child");
     let before = state(&fx);
     let doc = json(&fx.path, &["save", &child, "--base", &base], 1);
@@ -194,7 +194,7 @@ fn a_stacked_child_names_the_parent_head_after_a_rebase_with_conflicts() {
     json(&fx.path, &["save", &parent], 0);
     let doc = json(&fx.path, &["start", "--name", "child"], 0);
     let child = doc["change"]["id"].as_str().unwrap().to_string();
-    let cws = Path::new(doc["change"]["workspace"].as_str().unwrap()).to_path_buf();
+    let cws = Path::new(doc["change"]["worktree"].as_str().unwrap()).to_path_buf();
     own(&cws, "a", "child\n", "child edits a");
     json(&fx.path, &["save", &child], 0);
     rebase_with_conflict(&cws, &first, "child on parent\n");

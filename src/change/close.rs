@@ -1,7 +1,7 @@
 //! Closing a change (`abandon`, and the end of `land`) and the way back (`reopen`), as the accepted
 //! spike does it. Every refusal that can be known comes before the first change. The ignored files that
 //! closing removes are copied to `<common>/stw/changes/<id>.ignored/` first; no run deletes or shrinks
-//! a copy that it did not create, and a run that fails or is interrupted puts the workspace back or
+//! a copy that it did not create, and a run that fails or is interrupted puts the worktree back or
 //! leaves the copy and says where it is.
 use std::ffi::OsStr;
 use std::fs;
@@ -58,7 +58,7 @@ fn names(dir: &Path, op: WorktreeOp) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Where the workspace of a change is.
+/// Where the worktree of a change is.
 pub enum Place {
     Here {
         path: PathBuf,
@@ -86,7 +86,7 @@ impl Place {
     }
 }
 
-/// The workspace of an open change, or the refusal of a folder that must not be touched.
+/// The worktree of an open change, or the refusal of a folder that must not be touched.
 pub fn place(ctx: &Ctx, change: &Change) -> Result<Place> {
     let look = format!("stw change show {}", change.id);
     if change.slot().is_some() {
@@ -110,9 +110,9 @@ pub fn place(ctx: &Ctx, change: &Change) -> Result<Place> {
         }
         state => {
             return Err(Refusal::new(
-                "workspace-foreign",
+                "worktree-foreign",
                 format!(
-                    "the workspace of {} is not the one stw made ({}); not touching it",
+                    "the worktree of {} is not the one stw made ({}); not touching it",
                     change.id,
                     state.label()
                 ),
@@ -122,7 +122,7 @@ pub fn place(ctx: &Ctx, change: &Change) -> Result<Place> {
     })
 }
 
-/// A change as its workspace holds it: the recorded one plus what was never saved.
+/// A change as its worktree holds it: the recorded one plus what was never saved.
 pub fn unsaved(ctx: &Ctx, change: &Change, place: &Place) -> Result<edges::Update> {
     if change.moved_outside() {
         return Err(Refusal::new(
@@ -144,12 +144,12 @@ pub fn unsaved(ctx: &Ctx, change: &Change, place: &Place) -> Result<edges::Updat
     Ok(update)
 }
 
-/// What closing a workspace would remove.
+/// What closing a worktree would remove.
 #[derive(Default)]
 pub struct Removal {
     /// Ignored files and folders, as git names them.
     pub removed: Vec<String>,
-    /// The files that are copied, relative to the workspace.
+    /// The files that are copied, relative to the worktree.
     files: Vec<PathBuf>,
     /// Entries that get no copy.
     pub not_archived: Vec<String>,
@@ -160,7 +160,7 @@ pub struct Removal {
 pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Result<Removal> {
     let Some((ws, admin)) = place.here() else {
         return Ok(Removal {
-            process_check: "no workspace",
+            process_check: "no worktree",
             ..Removal::default()
         });
     };
@@ -172,14 +172,14 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Resu
         .is_ok_and(|d| d.starts_with(ws))
     {
         return Err(Refusal::new(
-            "caller-in-workspace",
+            "caller-in-worktree",
             format!("leave {} first; closing removes it", ws.display()),
             format!("stw change show {cid} -C {}", ctx.main.display()),
         ));
     }
     if admin.join("locked").exists() {
         return refuse(
-            "workspace-locked",
+            "worktree-locked",
             format!("{} is locked (`git worktree lock`)", ws.display()),
         );
     }
@@ -194,8 +194,8 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, force: bool) -> Resu
     }
     if let (_, Some(branch)) = ctx.head_of(admin)? {
         return refuse(
-            "workspace-on-branch",
-            format!("{} is on {branch}; workspaces stay detached", ws.display()),
+            "worktree-on-branch",
+            format!("{} is on {branch}; worktrees stay detached", ws.display()),
         );
     }
     // what `git status` does not show
@@ -514,7 +514,7 @@ impl Copy {
     }
 }
 
-/// Put the files of a copy into a workspace. Nothing that exists is overwritten and nothing is written
+/// Put the files of a copy into a worktree. Nothing that exists is overwritten and nothing is written
 /// through a link; what stays out is returned. A file that holds what the copy holds counts as restored.
 /// With `resume`, a file that a killed restore left half written is written again.
 pub fn extract(copy: &Path, ws: &Path, resume: bool) -> Result<(usize, Vec<String>)> {
@@ -575,7 +575,7 @@ fn add_worktree(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()>
     .and_then(|_| {
         let admin = ctx
             .admin_dir(path)
-            .ok_or_else(|| Refusal::failed("the new workspace has no git dir of its own"))?;
+            .ok_or_else(|| Refusal::failed("the new worktree has no git dir of its own"))?;
         ctx.write_marker(&admin, cid)
     });
     if made.is_err() {
@@ -611,7 +611,7 @@ impl Closed {
             "not_archived": self.not_archived,
             "archive": self.archive.as_deref().map(p2s),
             "process_check": self.process_check,
-            "workspace_removed": self.worktree_removed,
+            "worktree_removed": self.worktree_removed,
             "expires_at": self.expires_at,
             "recovery_ref": self.recovery_ref,
             "remote_branch": self.remote_branch,
@@ -636,7 +636,7 @@ impl Closed {
             ));
         }
         if self.process_check == "UNKNOWN" {
-            out.push_str("processes in the workspace: UNKNOWN (no /proc), not checked\n");
+            out.push_str("processes in the worktree: UNKNOWN (no /proc), not checked\n");
         }
         if let Some(remote) = &self.remote_branch {
             out.push_str(&format!(
@@ -691,7 +691,7 @@ pub fn close(
     let cid = change.id.clone();
     let expires_at = now() + ending.expires_days.saturating_mul(86_400);
     stopped()?;
-    // without a workspace, a copy of a killed run may still be there: it is named
+    // without a worktree, a copy of a killed run may still be there: it is named
     let mut copy = Some(archive_path(ctx, &cid)?)
         .filter(|path| place.here().is_none() && path.is_dir())
         .map(|path| Copy { path, owned: None });
@@ -701,14 +701,14 @@ pub fn close(
             Ok(copy) => copy,
             Err(e) => return Err(undo_closing(ctx, change, ws, None, e)),
         };
-        // a commit made while the copy was written must not go with the workspace
+        // a commit made while the copy was written must not go with the worktree
         let ready = stopped().and_then(|()| {
             if ctx.head_of(admin)?.0 == Some(change.head) {
                 Ok(())
             } else {
                 Err(Refusal::new(
                     "moved-since",
-                    format!("the workspace of {cid} moved while closing; nothing was removed"),
+                    format!("the worktree of {cid} moved while closing; nothing was removed"),
                     format!("stw change show {cid}"),
                 ))
             }
@@ -718,7 +718,7 @@ pub fn close(
         }
         let path = ws
             .to_str()
-            .ok_or_else(|| Refusal::failed("the workspace path is not UTF-8"))?
+            .ok_or_else(|| Refusal::failed("the worktree path is not UTF-8"))?
             .to_string();
         // said right before the removal, so that a run killed in it is recognised and finished
         change
@@ -779,7 +779,7 @@ pub fn close(
     })
 }
 
-/// Put the workspace back after a close that did not finish. The copy goes only when everything is
+/// Put the worktree back after a close that did not finish. The copy goes only when everything is
 /// back; else it stays and the message names it.
 fn undo_closing(
     ctx: &Ctx,
@@ -814,7 +814,7 @@ fn undo_closing(
         change.local.remove("closing");
         let _ = ctx.save_local(&cid, &change.local);
         why.message
-            .push_str("; the change stays open with its workspace");
+            .push_str("; the change stays open with its worktree");
     } else {
         why.message.push_str(&format!(
             "; {} could not be put back, run `stw change abandon {cid}` to finish",
@@ -830,10 +830,10 @@ fn undo_closing(
     why
 }
 
-/// A close that was killed while it removed the workspace leaves a workspace that is only partly there.
+/// A close that was killed while it removed the worktree leaves a worktree that is only partly there.
 /// It is moved aside, never deleted, so that the change can be closed. Only when the removal had started,
 /// `HEAD` is still the head that was being closed and tracked files (or `.git`) are really gone. What the
-/// workspace holds and the record does not is saved before its git dir goes. Returns the change as it is
+/// worktree holds and the record does not is saved before its git dir goes. Returns the change as it is
 /// now and where the folder went.
 pub fn set_leftover_aside(ctx: &Ctx, change: Change) -> Result<(Change, Option<PathBuf>)> {
     // written right before the removal, never before: a run killed earlier removed nothing
@@ -888,7 +888,7 @@ fn leftover(ctx: &Ctx, cid: &str) -> PathBuf {
     ctx.worktrees().join(format!("{cid}.leftover-{}", now()))
 }
 
-/// Is the folder that an unfinished `reopen` left a workspace that it can go on with? Its git dir names
+/// Is the folder that an unfinished `reopen` left a worktree that it can go on with? Its git dir names
 /// this change and is complete. Work committed there since stays where it is.
 fn resumable(ctx: &Ctx, change: &Change, path: &Path) -> Result<bool> {
     let Some(admin) = ctx
@@ -921,7 +921,7 @@ pub struct Reopened {
     pub copy: Option<PathBuf>,
 }
 
-/// Bring a closed change back into a workspace of its own. The caller holds the lock of the change.
+/// Bring a closed change back into a worktree of its own. The caller holds the lock of the change.
 pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
     let cid = &change.id;
     let look = format!("stw change show {cid}");
@@ -935,7 +935,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
     let default = ctx.worktrees().join(cid);
     let path = change
         .local
-        .get("workspace")
+        .get("worktree")
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .unwrap_or_else(|| default.clone());
@@ -943,9 +943,9 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
         || matches!(path.components().next_back(), Some(Component::ParentDir))
     {
         return Err(Refusal::new(
-            "workspace-outside",
+            "worktree-outside",
             format!(
-                "the recorded workspace {} is not below {}",
+                "the recorded worktree {} is not below {}",
                 path.display(),
                 ctx.worktrees().display()
             ),
@@ -964,7 +964,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
             });
         if !ours {
             return Err(Refusal::new(
-                "workspace-exists",
+                "worktree-exists",
                 format!("{} exists already", path.display()),
                 look,
             ));
@@ -1036,7 +1036,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool) -> Result<Reopened> {
         local.remove(key);
     }
     local.insert("saved_head".into(), json!(change.head.to_string()));
-    local.insert("workspace".into(), json!(p2s(&path)));
+    local.insert("worktree".into(), json!(p2s(&path)));
     ctx.save_local(cid, &local)?;
     if let Some(copy) = copy {
         if done.skipped.is_empty() {

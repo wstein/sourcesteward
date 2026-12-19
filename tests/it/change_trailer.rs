@@ -84,7 +84,7 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
     let (id, ws) = start(&fx.path);
     assert_eq!(
         json(&fx.path, &["commit", &id, "-m", "wrong place"], 1)["error"]["code"],
-        "change-workspace-required"
+        "change-worktree-required"
     );
     stage(&ws, "one");
     for message in [
@@ -175,7 +175,7 @@ fn rejects_a_head_that_moves_during_review() {
         ),
     );
     let report = json_with_path(&ws, &["check", "--base", &base], &path, 1);
-    assert_eq!(report["error"]["code"], "workspace-head-moved");
+    assert_eq!(report["error"]["code"], "worktree-head-moved");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
 }
 

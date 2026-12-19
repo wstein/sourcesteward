@@ -138,8 +138,8 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
         if let (_, Some(branch)) = ctx.head_of(admin)? {
             return Err(Refusal::new(
-                "workspace-on-branch",
-                format!("{} is on {branch}; workspaces stay detached", ws.display()),
+                "worktree-on-branch",
+                format!("{} is on {branch}; worktrees stay detached", ws.display()),
                 look,
             ));
         }

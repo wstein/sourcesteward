@@ -1,5 +1,5 @@
-//! The edge from the recorded head of a change to the head of its workspace, as the spike decides it:
-//! what kind of edit it was, whether the workspace made the commit, whether it replaces the old head,
+//! The edge from the recorded head of a change to the head of its worktree, as the spike decides it:
+//! what kind of edit it was, whether the worktree made the commit, whether it replaces the old head,
 //! and which commits that HEAD left behind are kept. The heuristic labels; it proves nothing.
 use std::collections::BTreeSet;
 use std::fs;
@@ -59,7 +59,7 @@ fn moving(subject: &str) -> bool {
             && subject.ends_with(": Fast-forward"))
 }
 
-/// `work`: this workspace created the commit; `foreign`: HEAD only moved there; `unknown`: no reflog.
+/// `work`: this worktree created the commit; `foreign`: HEAD only moved there; `unknown`: no reflog.
 fn origin(sha: ObjectId, log: &[Entry]) -> &'static str {
     if log.is_empty() {
         "unknown"
@@ -255,7 +255,7 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
     ObjectId::from_hex(value.as_str()?.as_bytes()).ok()
 }
 
-/// Commits created in the workspace that neither head contains and no later edit replaced.
+/// Commits created in the worktree that neither head contains and no later edit replaced.
 fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Result<Vec<ObjectId>> {
     let mut candidates: Vec<ObjectId> = Vec::new();
     let mut previous = None;
@@ -367,7 +367,7 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     Ok(tips)
 }
 
-/// The record of a change after its workspace was looked at, not yet written.
+/// The record of a change after its worktree was looked at, not yet written.
 pub struct Update {
     pub change: Change,
     /// The kind of the new edge; `None` when HEAD is the recorded head.

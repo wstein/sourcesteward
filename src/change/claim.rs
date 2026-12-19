@@ -260,7 +260,7 @@ fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
         implicit = current_id(ctx).map_err(|_| {
             Refusal::new(
                 "not-a-change",
-                "detached HEAD is not in a registered Change workspace",
+                "detached HEAD is not in a registered Change worktree",
                 HELP,
             )
         })?;
@@ -282,7 +282,7 @@ fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
                 if implicit_detached && path.canonicalize()? != ctx.top {
                     return Err(Refusal::new(
                         "not-a-change",
-                        "the current workspace does not belong to this Change",
+                        "the current worktree does not belong to this Change",
                         HELP,
                     ));
                 }
@@ -291,7 +291,7 @@ fn target(ctx: &Ctx, typed: Option<&str>) -> Result<Target> {
             Worktree::None if !implicit_detached => None,
             _ => {
                 return Err(incomplete(
-                    "the Change workspace registration is not verified",
+                    "the Change worktree registration is not verified",
                 ));
             }
         };

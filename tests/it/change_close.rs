@@ -23,7 +23,7 @@ pub(crate) fn put(dir: &Path, file: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-/// Everything a refused command must leave as it was: refs, the files of the workspace and the data
+/// Everything a refused command must leave as it was: refs, the files of the worktree and the data
 /// stw keeps.
 pub(crate) fn snapshot(fx: &Fx, ws: &Path) -> (String, Vec<String>) {
     let refs = git(&fx.path, &["for-each-ref"]);
@@ -67,7 +67,7 @@ fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
     let one = commit(&ws, "one", "1\n", "one");
     let doc = json(&fx.path, &["abandon", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["workspace_removed"], true);
+    assert_eq!(doc["worktree_removed"], true);
     assert!(!ws.exists() && !live(&fx, &id));
     assert!(git(&fx.path, &["worktree", "list"]).lines().count() == 1);
     assert_eq!(
@@ -128,7 +128,7 @@ fn abandon_refuses_before_it_changes_anything() {
     git(&ws, &["checkout", "-q", "one"]);
 
     put(&admin, "locked", "");
-    refused(&fx, &ws, &id, "workspace-locked");
+    refused(&fx, &ws, &id, "worktree-locked");
     fs::remove_file(admin.join("locked")).unwrap();
 
     for marker in ["MERGE_HEAD", "BISECT_LOG"] {
@@ -138,7 +138,7 @@ fn abandon_refuses_before_it_changes_anything() {
     }
 
     git(&ws, &["switch", "-qc", "mine"]);
-    refused(&fx, &ws, &id, "workspace-on-branch");
+    refused(&fx, &ws, &id, "worktree-on-branch");
     git(&ws, &["switch", "-q", "--detach"]);
     git(&fx.path, &["branch", "-qD", "mine"]);
 
@@ -178,7 +178,7 @@ fn abandon_refuses_before_it_changes_anything() {
     sleeper.wait().unwrap();
 
     let doc = json(&ws, &["abandon", &id], 1);
-    assert_eq!(doc["error"]["code"], "caller-in-workspace", "{doc}");
+    assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
 
     json(&fx.path, &["abandon", &id], 0);
     let doc = json(&fx.path, &["abandon", &id], 1);
@@ -217,9 +217,9 @@ fn abandon_refuses_a_foreign_marker_and_a_head_ref_moved_outside_stw() {
         .join("stw-change-marker");
     let own = fs::read_to_string(&marker).unwrap();
     fs::write(&marker, own.replace(&id, "K7M39QW2X4TB")).unwrap();
-    refused(&fx, &ws, &id, "workspace-foreign");
+    refused(&fx, &ws, &id, "worktree-foreign");
     fs::remove_file(&marker).unwrap();
-    refused(&fx, &ws, &id, "workspace-foreign");
+    refused(&fx, &ws, &id, "worktree-foreign");
     fs::write(&marker, own).unwrap();
     let other = git(&fx.path, &["rev-parse", "HEAD~1"]);
     git(
@@ -301,7 +301,7 @@ fn a_worktree_deleted_by_hand_still_closes_and_keeps_its_commits() {
     let one = commit(&ws, "one", "1\n", "one");
     fs::remove_dir_all(&ws).unwrap();
     let doc = json(&fx.path, &["abandon", &id], 0);
-    assert_eq!(doc["workspace_removed"], false, "{doc}");
+    assert_eq!(doc["worktree_removed"], false, "{doc}");
     assert_eq!(
         git(
             &fx.path,
@@ -465,7 +465,7 @@ fn reopen_refuses_an_open_change_and_an_occupied_path() {
     json(&fx.path, &["abandon", &id], 0);
     put(&ws, "mine", "x");
     let doc = json(&fx.path, &["reopen", &id], 1);
-    assert_eq!(doc["error"]["code"], "workspace-exists", "{doc}");
+    assert_eq!(doc["error"]["code"], "worktree-exists", "{doc}");
     assert_eq!(fs::read_to_string(ws.join("mine")).unwrap(), "x");
 }
 
@@ -525,7 +525,7 @@ fn a_rollback_writes_over_nothing_and_keeps_the_copy_when_it_cannot_finish() {
     json_with_path(&fx.path, &["abandon", &id], &path, 1);
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "new");
 
-    // the removal fails halfway and the workspace cannot be added again
+    // the removal fails halfway and the worktree cannot be added again
     let path = fake_git(
         bin.path(),
         &format!(

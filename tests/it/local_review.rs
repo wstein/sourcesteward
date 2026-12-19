@@ -2397,7 +2397,7 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
         0,
     );
     let id = doc["change"]["id"].as_str().unwrap();
-    let worktree = Path::new(doc["change"]["workspace"].as_str().unwrap());
+    let worktree = Path::new(doc["change"]["worktree"].as_str().unwrap());
     let head = commit(worktree, "child.txt", "child\n", "Child patch");
     change(worktree, &["save", id], 0);
     review(&fx.path, "terra-2", &["start", id], 0);
@@ -2440,7 +2440,7 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
         0,
     );
     let grandchild_id = grandchild["change"]["id"].as_str().unwrap();
-    let grandchild_ws = Path::new(grandchild["change"]["workspace"].as_str().unwrap());
+    let grandchild_ws = Path::new(grandchild["change"]["worktree"].as_str().unwrap());
     let grandchild_head = commit(
         grandchild_ws,
         "grandchild.txt",
@@ -2527,7 +2527,7 @@ fn review_phase_waits_for_a_parent_historical_patch_set() {
         0,
     );
     let id = doc["change"]["id"].as_str().unwrap();
-    let worktree = Path::new(doc["change"]["workspace"].as_str().unwrap());
+    let worktree = Path::new(doc["change"]["worktree"].as_str().unwrap());
     let head = commit(worktree, "child.txt", "child\n", "Child patch");
     change(worktree, &["save", id], 0);
     review(&fx.path, "terra-2", &["start", id], 0);

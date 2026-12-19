@@ -4,7 +4,7 @@
 //! - `refs/stw/changes/<id>/head` (commit), `meta` (blob: an append-only list of facts), `pred/<n>`;
 //! - `refs/stw/recovery/<id>/...` for a closed change;
 //! - `<common>/stw/changes/<id>.ignored/`: copies of the ignored files a close removed.
-//! - `<common>/stw/changes/<id>.json`: workspace path and the head stw wrote last (local, not portable);
+//! - `<common>/stw/changes/<id>.json`: worktree path and the head stw wrote last (local, not portable);
 //! - `<worktree git dir>/stw-change-marker`: `stw-change`, id, common dir, and for a slot its name.
 //!
 //! Refs and objects are written with gix; only the worktree itself is created by `git`.
@@ -373,7 +373,7 @@ impl Ctx {
         (admin.parent() == Some(&self.common.join("worktrees"))).then_some(admin)
     }
 
-    /// The admin dir registered for a workspace path, also after its folder is gone.
+    /// The admin dir registered for a worktree path, also after its folder is gone.
     pub fn registered_admin(&self, ws: &Path) -> Option<PathBuf> {
         let wanted = ws.join(".git");
         fs::read_dir(self.common.join("worktrees"))
@@ -417,7 +417,7 @@ impl Ctx {
     }
 
     pub fn worktree_of(&self, change: &Change) -> Option<PathBuf> {
-        if let Some(path) = change.local.get("workspace").and_then(Value::as_str) {
+        if let Some(path) = change.local.get("worktree").and_then(Value::as_str) {
             return Some(PathBuf::from(path));
         }
         let default = self.worktrees().join(&change.id);
@@ -514,7 +514,7 @@ impl Drop for Lock {
     }
 }
 
-/// What the workspace of a change looks like.
+/// What the worktree of a change looks like.
 pub enum Worktree {
     Ok {
         path: PathBuf,
@@ -532,7 +532,7 @@ impl Worktree {
     pub fn label(&self) -> &'static str {
         match self {
             Worktree::Ok { .. } => "ok",
-            Worktree::None => "no-workspace",
+            Worktree::None => "no-worktree",
             Worktree::Unmarked => "missing",
             Worktree::Foreign => "foreign",
         }

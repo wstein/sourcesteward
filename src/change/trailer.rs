@@ -24,8 +24,8 @@ fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
         }
     }
     Err(Refusal::new(
-        "change-workspace-required",
-        format!("run inside the recorded workspace of change {cid}"),
+        "change-worktree-required",
+        format!("run inside the recorded worktree of change {cid}"),
         format!("stw change show {cid}"),
     ))
 }
@@ -44,8 +44,8 @@ fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
     match ctx.head_of(admin)? {
         (Some(head), None) => Ok(head),
         _ => Err(Refusal::new(
-            "change-workspace-required",
-            "the Change workspace must have a detached commit at HEAD",
+            "change-worktree-required",
+            "the Change worktree must have a detached commit at HEAD",
             "git status",
         )),
     }
@@ -142,7 +142,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
         Some(&prepared),
     );
     let (after, branch) = ctx.head_of(&admin)?;
-    let writes = vec!["workspace-head", "index"];
+    let writes = vec!["worktree-head", "index"];
     if let Err(error) = result {
         let mut failure = Refusal::failed(error.to_string());
         if let Some(after) = after.filter(|after| *after != before) {
@@ -153,7 +153,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     }
     let head = after.filter(|_| branch.is_none()).ok_or_else(|| {
         let mut failure =
-            Refusal::failed("git commit finished but the workspace HEAD is no longer detached");
+            Refusal::failed("git commit finished but the worktree HEAD is no longer detached");
         failure.writes = writes.clone();
         failure
     })?;
@@ -169,7 +169,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     report.text = format!("{head}\n");
     report.next.push((
         format!("stw change save {cid}"),
-        "record the new workspace head".into(),
+        "record the new worktree head".into(),
     ));
     Ok(report)
 }
@@ -177,8 +177,8 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
 fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> {
     if detached_head(ctx, admin)? != expected {
         return Err(Refusal::new(
-            "workspace-head-moved",
-            "the workspace HEAD changed during the command",
+            "worktree-head-moved",
+            "the worktree HEAD changed during the command",
             "git status",
         ));
     }

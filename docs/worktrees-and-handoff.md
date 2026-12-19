@@ -78,7 +78,7 @@ Git objects remain available. Recovery after VM loss needs independent storage.
 ## Claim a local branch or Change
 
 Use a claim to record who is working on a branch or Change. Inside a Change's
-detached workspace, the default target is that Change. In a branch checkout
+detached worktree, the default target is that Change. In a branch checkout
 the default is the branch. A detached Change and its base branch have
 independent claims.
 
@@ -99,11 +99,11 @@ agent ID determines ownership.
 
 Claims live in local Git refs. An existing worktree owner marker stays
 readable for worktree protection. A claim can create a marker in a verified
-workspace. Release clears the claim ref. Use `--json` for script output.
+worktree. Release clears the claim ref. Use `--json` for script output.
 
 ## Author and check a Change
 
-Run these commands in the detached workspace created by `stw change start`.
+Run these commands in the detached worktree created by `stw change start`.
 Stage the files with Git, then commit with the Change trailer.
 
 ```sh
@@ -120,14 +120,14 @@ the exact HEAD for review after verifying each commit in the linear range
 `stw change commit --amend -m "updated message"` only replaces a commit that
 already carries the same Change trailer. Commit hooks and configured signing
 run as with a Git commit. If a hook removes or changes the trailer, the command
-reports the new commit ID and leaves it in the workspace for inspection.
+reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.
 
 `stw change save` records a new base by itself only after a rebase that keeps
 the patches of every commit. After a rebase with conflict resolution the
 patches differ, the save records a rewrite, and the base stays old. Name the
 base then: `stw change save --base REV`. REV must be a commit and an ancestor
-of the workspace head. Every commit above it (merges aside) must carry this
+of the worktree head. Every commit above it (merges aside) must carry this
 Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
 `base-not-ancestor`, `base-foreign-commit`) and writes nothing. The option
 does not change the head. For a stacked child, REV can be the head of the
@@ -144,7 +144,7 @@ stw change land "$change" --into refs/heads/landing \
 ```
 
 The preview lists `target_ref`, `moved_from`, `work_heads`, and the commits
-under consideration. It writes no refs, objects, or workspace files and runs no
+under consideration. It writes no refs, objects, or worktree files and runs no
 checks. If the work is already integrated, `would_move` is false and `proof` gives
 the ancestor, patch-ID, or changed-path evidence against the exact target. Apply
 will confirm the proof before closing the Change. A remote-tracking ref can
@@ -158,7 +158,7 @@ matches the expected target. A checked-out target can be previewed, and can
 close a Change on proof of integration. Its movement uses the ordinary
 worktree-aware landing path, which does not offer a target lease. A lease
 guards the ref update. Git commands run independently of SourceSteward can
-still race workspace checks or the later close.
+still race worktree checks or the later close.
 
 ## Local rebase proof: `stw prove` (new)
 
@@ -531,8 +531,8 @@ can produce a partial result. Exit 2 is reserved for CLI usage errors.
 
 ### Prepare a Change for landing review
 
-Run from the detached Change workspace with the exact saved head and target
-commit. Prepare can rebase and save the workspace while keeping the target ref
+Run from the detached Change worktree with the exact saved head and target
+commit. Prepare can rebase and save the worktree while keeping the target ref
 in place.
 
 ```sh
@@ -541,7 +541,7 @@ stw change prepare CHANGE_ID --into refs/heads/main \
 ```
 
 Review the returned `head` and `landing_range`. A conflicting rebase leaves the
-workspace and refs intact. A successful rebase preserves the previous saved
+worktree and refs intact. A successful rebase preserves the previous saved
 head in Change history. The result distinguishes unchanged, rebased,
 already-integrated and empty Changes. A result with no landing range does not
 identify a pending fast-forward.

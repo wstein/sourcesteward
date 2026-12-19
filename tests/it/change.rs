@@ -125,12 +125,12 @@ pub(crate) fn text(v: &Value) -> String {
         .to_string()
 }
 
-/// (id, workspace) of a new change.
+/// (id, worktree) of a new change.
 pub(crate) fn start(dir: &Path) -> (String, PathBuf) {
     let doc = json(dir, &["start", "--name", "work"], 0);
     (
         text(&doc["change"]["id"]),
-        PathBuf::from(text(&doc["change"]["workspace"])),
+        PathBuf::from(text(&doc["change"]["worktree"])),
     )
 }
 
@@ -200,7 +200,7 @@ fn start_creates_a_detached_worktree_and_no_branch() {
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let branches = git(&fx.path, &["for-each-ref", "refs/heads"]);
     let doc = json(&fx.path, &["start", "--name", "fix parser"], 0);
-    assert_eq!(doc["schema_version"], 2);
+    assert_eq!(doc["schema_version"], 3);
     assert_eq!(doc["command"], "change start");
     assert_eq!(doc["outcome"], "done");
     assert_eq!(
@@ -217,7 +217,7 @@ fn start_creates_a_detached_worktree_and_no_branch() {
     assert_eq!(doc["change"]["name"], "fix parser");
     assert_eq!(doc["change"]["status"], "open");
     assert_eq!(doc["change"]["base"], head.as_str());
-    let ws = PathBuf::from(text(&doc["change"]["workspace"]));
+    let ws = PathBuf::from(text(&doc["change"]["worktree"]));
     assert_eq!(
         ws,
         fx.path.canonicalize().unwrap().join(".worktrees").join(&id)
@@ -432,7 +432,7 @@ fn a_refused_save_writes_nothing() {
     refused(&["save", &id, "--expect-head", &one], "moved-since");
 
     git(&ws, &["switch", "-qc", "topic"]);
-    refused(&["save", &id], "workspace-on-branch");
+    refused(&["save", &id], "worktree-on-branch");
     git(&ws, &["switch", "-q", "--detach"]);
 
     let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
@@ -454,13 +454,13 @@ fn a_refused_save_writes_nothing() {
     let marker = admin.join("stw-change-marker");
     let kept = fs::read(&marker).unwrap();
     fs::write(&marker, "stw-change\nZZZZZZZZZZZZ\nelsewhere\n").unwrap();
-    refused(&["save", &id], "workspace-foreign");
+    refused(&["save", &id], "worktree-foreign");
     fs::remove_file(&marker).unwrap();
-    refused(&["save", &id], "workspace-missing");
+    refused(&["save", &id], "worktree-missing");
     fs::write(&marker, kept).unwrap();
 
     fs::rename(&ws, ws.with_extension("away")).unwrap();
-    refused(&["save", &id], "workspace-missing");
+    refused(&["save", &id], "worktree-missing");
 }
 
 #[test]
@@ -522,7 +522,7 @@ fn the_overview_and_list_read_and_name_findings() {
             codes,
             BTreeSet::from([
                 (first.clone(), "unsaved-commits".to_string()),
-                (second.clone(), "workspace-missing".to_string()),
+                (second.clone(), "worktree-missing".to_string()),
             ])
         );
         let next: Vec<_> = doc["next"]
@@ -536,7 +536,7 @@ fn the_overview_and_list_read_and_name_findings() {
             "{next:?}"
         );
     }
-    // the workspace of a change sees the same repository
+    // the worktree of a change sees the same repository
     assert_eq!(json(&ws, &[], 0)["changes"].as_array().unwrap().len(), 2);
     let out = stw(&fx.path, &[]);
     let shown = String::from_utf8(out.stdout).unwrap();
@@ -677,7 +677,7 @@ fn broken_records_and_orphaned_worktrees_are_findings_not_failures() {
     assert_eq!(
         codes,
         BTreeSet::from([
-            (id, "workspace-without-change".to_string()),
+            (id, "worktree-without-change".to_string()),
             (other.clone(), "unreadable-record".to_string()),
         ])
     );

@@ -2028,17 +2028,17 @@ Reads the open changes (no subcommand): a change is the unit of work instead of 
 Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
-  start    Changes the repository: a new change and its detached workspace in .worktrees/
-  save     Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
-  commit   Changes the workspace: commit staged files with the Change's Stw-Id trailer
-  check    Reads the workspace: verify Change trailers above an exact base and print the review head
+  start    Changes the repository: a new change and its detached worktree in .worktrees/
+  save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite)
+  commit   Changes the worktree: commit staged files with the Change's Stw-Id trailer
+  check    Reads the worktree: verify Change trailers above an exact base and print the review head
   list     Reads the open changes (the same as `stw change`)
   prepare  Rebase and save a Change for review without moving the target
   land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
   publish  Changes GitHub or another remote: push the saved head of a change with an independent CLEAR to a branch of it (no undo)
   label    Reads or modifies repository-local Change labels
-  abandon  Changes the repository: close a change without landing it and remove its workspace
-  reopen   Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
+  abandon  Changes the repository: close a change without landing it and remove its worktree
+  reopen   Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
   show     Reads one change with its history, by its id or by one of its commits
   help     Print this message or the help of the given subcommand(s)
 
@@ -2062,7 +2062,7 @@ Options:
           Print help (see a summary with '-h')
 
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
-Its workspace is a detached worktree in .worktrees/, so no branch is blocked and none is created.
+It works in a detached worktree in .worktrees/, so no branch is blocked and none is created.
 `land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
@@ -2092,7 +2092,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change start`
 
 ```text
-Changes the repository: a new change and its detached workspace in .worktrees/
+Changes the repository: a new change and its detached worktree in .worktrees/
 
 Usage: stw change start [OPTIONS]
 
@@ -2127,13 +2127,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change save`
 
 ```text
-Changes a change: record the head of its workspace (commit, amend, rebase, rewrite)
+Changes a change: record the head of its worktree (commit, amend, rebase, rewrite)
 
 Usage: stw change save [OPTIONS] [ID]
 
 Arguments:
   [ID]
-          Change id or a unique prefix of at least 4 characters [default: that of the current workspace]
+          Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
 
 Options:
       --expect-head <SHA>
@@ -2166,13 +2166,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change commit`
 
 ```text
-Changes the workspace: commit staged files with the Change's Stw-Id trailer
+Changes the worktree: commit staged files with the Change's Stw-Id trailer
 
 Usage: stw change commit [OPTIONS] --message <TEXT> [ID]
 
 Arguments:
   [ID]
-          Change id or unique prefix [default: that of the current workspace]
+          Change id or unique prefix [default: that of the current worktree]
 
 Options:
   -m, --message <TEXT>
@@ -2202,13 +2202,13 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change check`
 
 ```text
-Reads the workspace: verify Change trailers above an exact base and print the review head
+Reads the worktree: verify Change trailers above an exact base and print the review head
 
 Usage: stw change check [OPTIONS] --base <SHA> [ID]
 
 Arguments:
   [ID]
-          Change id or unique prefix [default: that of the current workspace]
+          Change id or unique prefix [default: that of the current worktree]
 
 Options:
       --base <SHA>
@@ -2319,7 +2319,7 @@ Options:
           Target branch or full ref [default: main, else master]; a remote-tracking branch is only proved
 
       --check <CMD>
-          Run this shell command in the workspace on the exact head before the move (repeatable)
+          Run this shell command in the worktree on the exact head before the move (repeatable)
 
       --expect-head <SHA>
           The reviewed head in full; refuses any other and never rebases; a head that the target has closes the change, older saved heads stay in refs/stw/recovery
@@ -2550,7 +2550,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change abandon`
 
 ```text
-Changes the repository: close a change without landing it and remove its workspace
+Changes the repository: close a change without landing it and remove its worktree
 
 Usage: stw change abandon [OPTIONS] <ID>
 
@@ -2591,7 +2591,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change reopen`
 
 ```text
-Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
+Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
 
 Usage: stw change reopen [OPTIONS] <ID>
 

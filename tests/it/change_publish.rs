@@ -22,7 +22,7 @@ fn named(fx: &Fx, name: &str) -> (String, PathBuf) {
     let doc = json(&fx.path, &["start", "--name", name], 0);
     (
         text(&doc["change"]["id"]),
-        PathBuf::from(text(&doc["change"]["workspace"])),
+        PathBuf::from(text(&doc["change"]["worktree"])),
     )
 }
 
@@ -191,7 +191,7 @@ fn publish_refuses_names_and_remotes_before_anything() {
     }
     git(&ws, &["switch", "-qc", "mine"]);
     let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
-    assert_eq!(doc["error"]["code"], "workspace-on-branch", "{doc}");
+    assert_eq!(doc["error"]["code"], "worktree-on-branch", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 
     // a key of the repository that would run a program
@@ -509,7 +509,7 @@ fn challenge_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicBool>) {
 }
 
 #[test]
-fn the_push_gives_the_credential_helper_the_worktree_name_but_no_token() {
+fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
     use std::os::unix::fs::PermissionsExt;
     let (fx, dir, _bare) = published_repo();
     let (id, ws) = named(&fx, "x");

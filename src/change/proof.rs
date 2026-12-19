@@ -23,7 +23,7 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
                 "unknown" => {
                     return Err(Refusal::new(
                         "origin-unknown",
-                        "the workspace has no HEAD reflog: its own commits cannot be told from a moved HEAD",
+                        "the worktree has no HEAD reflog: its own commits cannot be told from a moved HEAD",
                         format!("stw change show {}", change.id),
                     ))
                 }

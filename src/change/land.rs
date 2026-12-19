@@ -217,8 +217,8 @@ fn plan_rebase(
     }
     let Some((ws, _)) = place.here() else {
         return refuse(
-            "no-workspace",
-            format!("{cid} needs a rebase onto {name} and has no workspace"),
+            "no-worktree",
+            format!("{cid} needs a rebase onto {name} and has no worktree"),
         );
     };
     let replaced = range_commits(&ctx.repo, head, onto)?;
@@ -243,7 +243,7 @@ fn plan_rebase(
             ),
         );
     }
-    // what the move of the workspace would write over: git does not protect ignored files
+    // what the move of the worktree would write over: git does not protect ignored files
     let mem = Ctx {
         repo: replay.repo.clone(),
         common: ctx.common.clone(),
@@ -270,7 +270,7 @@ fn plan_rebase(
         return refuse(
             "ignored-in-the-way",
             format!(
-                "the rebase onto {name} would overwrite ignored files of the workspace: {}",
+                "the rebase onto {name} would overwrite ignored files of the worktree: {}",
                 blocked.join(", ")
             ),
         );
@@ -290,7 +290,7 @@ fn parents(path: &[u8]) -> impl Iterator<Item = &[u8]> {
         .map(|(i, _)| &path[..i])
 }
 
-/// Write the replayed commits, move the workspace to them and record the edge. Returns the change.
+/// Write the replayed commits, move the worktree to them and record the edge. Returns the change.
 fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> Result<Change> {
     let new = plan.replay.tip;
     let mut mem = plan.replay.repo;
@@ -310,7 +310,7 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
         .map_err(|e| {
             Refusal::new(
                 "rebase-failed",
-                format!("the workspace did not move to the rebased commits: {e}"),
+                format!("the worktree did not move to the rebased commits: {e}"),
                 format!("stw change show {}", change.id),
             )
         })?;
@@ -350,7 +350,7 @@ fn run_checks(
         {
             return refuse(
                 "check-changed-head",
-                format!("the check changed the head of the workspace: {command}; nothing moved"),
+                format!("the check changed the head of the worktree: {command}; nothing moved"),
             );
         }
         let left = git_runner::shared()
@@ -498,7 +498,7 @@ fn checked_out_lease(target: &Target) -> Refusal {
             "{} is checked out; an exact target lease can only move an unchecked-out branch",
             target.refname
         ),
-        "in the clean target workspace, run git switch --detach, retry the same leased landing, then switch back to the branch",
+        "in the clean target worktree, run git switch --detach, retry the same leased landing, then switch back to the branch",
     )
 }
 
@@ -593,8 +593,8 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
         if let (_, Some(branch)) = ctx.head_of(admin)? {
             return Err(Refusal::new(
-                "workspace-on-branch",
-                format!("{} is on {branch}; workspaces stay detached", ws.display()),
+                "worktree-on-branch",
+                format!("{} is on {branch}; worktrees stay detached", ws.display()),
                 look,
             ));
         }
@@ -685,7 +685,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             if ctx.head_of(admin)?.0 != Some(head) {
                 // also what a `land` that was killed between its rebase and the record leaves
                 return Err(Refusal::new(
-                    "workspace-not-at-work-head",
+                    "worktree-not-at-work-head",
                     format!(
                         "{} is not at the work head; check it out first: git -C {} checkout --detach {head}",
                         ws.display(),
@@ -696,8 +696,8 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             }
         } else if !options.checks.is_empty() {
             return Err(Refusal::new(
-                "no-workspace",
-                format!("{cid} has no workspace to run the checks in"),
+                "no-worktree",
+                format!("{cid} has no worktree to run the checks in"),
                 look,
             ));
         }
@@ -809,7 +809,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 };
                 let (ws, admin) = place
                     .here()
-                    .ok_or_else(|| Refusal::failed("no workspace"))?;
+                    .ok_or_else(|| Refusal::failed("no worktree"))?;
                 if crate::signals::stopped() {
                     return Err(Refusal::interrupted());
                 }
@@ -1056,15 +1056,15 @@ fn require_prepare_worktree(
             .any(|marker| admin.join(marker).exists())
     {
         return Err(Refusal::new(
-            "workspace-busy",
-            "the workspace is locked or has a Git operation in progress",
+            "worktree-busy",
+            "the worktree is locked or has a Git operation in progress",
             look,
         ));
     }
     if ctx.head_of(admin)? != (Some(head), None) {
         return Err(Refusal::new(
             "unsaved-head",
-            "the workspace must be detached at the saved head",
+            "the worktree must be detached at the saved head",
             look,
         ));
     }
@@ -1074,7 +1074,7 @@ fn require_prepare_worktree(
     if !status.stdout.is_empty() {
         return Err(Refusal::new(
             "uncommitted-work",
-            "the workspace has tracked or untracked changes",
+            "the worktree has tracked or untracked changes",
             look,
         ));
     }
@@ -1112,8 +1112,8 @@ pub fn prepare(
     let place = close::place(ctx, &change)?;
     let (ws, admin) = place.here().ok_or_else(|| {
         Refusal::new(
-            "no-workspace",
-            "prepare requires the Change workspace",
+            "no-worktree",
+            "prepare requires the Change worktree",
             &look,
         )
     })?;
@@ -1121,7 +1121,7 @@ pub fn prepare(
     if close::unsaved(ctx, &change, &place)?.changed {
         return Err(Refusal::new(
             "unsaved-head",
-            "save the workspace before preparing it",
+            "save the worktree before preparing it",
             &look,
         ));
     }
