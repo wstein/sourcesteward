@@ -261,3 +261,54 @@ fn a_fold_into_an_unsaved_commit_leaves_no_second_work_head() {
     let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
     assert_eq!(landed["outcome"], "planned", "{landed}");
 }
+
+fn current(ws: &Path) -> String {
+    fs::read_to_string(ws.join("f")).unwrap()
+}
+
+fn land_plans(fx: &Fx, id: &str) {
+    let landed = json(&fx.path, &["land", id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+}
+
+#[test]
+fn two_folds_and_one_save_leave_one_work_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    fold(&ws, &with_line(&text, 3, "l03 first"));
+    fold(&ws, &with_line(&current(&ws), 8, "l08 second"));
+    let saved = json(&ws, &["save"], 0);
+    assert_eq!(saved["outcome"], "done", "{saved}");
+    land_plans(&fx, &id);
+}
+
+#[test]
+fn a_fold_then_a_commit_then_one_save_leave_one_work_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    fold(&ws, &with_line(&text, 3, "l03 first"));
+    commit(&ws, "f", &with_line(&current(&ws), 9, "l09 by own3"), "own3");
+    json(&ws, &["save"], 0);
+    land_plans(&fx, &id);
+}
+
+#[test]
+fn a_fold_a_commit_and_a_second_fold_then_one_save_leave_one_work_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    fold(&ws, &with_line(&text, 3, "l03 first"));
+    commit(&ws, "f", &with_line(&current(&ws), 9, "l09 by own3"), "own3");
+    fold(&ws, &with_line(&current(&ws), 8, "l08 second"));
+    json(&ws, &["save"], 0);
+    land_plans(&fx, &id);
+}
+
+#[test]
+fn a_save_between_the_folds_and_a_commit_before_the_fold_stay_one_head() {
+    let (fx, id, ws, text) = two_commit_change();
+    fold(&ws, &with_line(&text, 3, "l03 first"));
+    json(&ws, &["save"], 0);
+    fold(&ws, &with_line(&current(&ws), 8, "l08 second"));
+    json(&ws, &["save"], 0);
+    commit(&ws, "f", &with_line(&current(&ws), 9, "l09 by own3"), "own3");
+    fold(&ws, &with_line(&current(&ws), 9, "l09 folded"));
+    json(&ws, &["save"], 0);
+    land_plans(&fx, &id);
+}

@@ -196,16 +196,29 @@ fn beneath_commits(log: &[Entry], head: ObjectId) -> ObjectId {
     at
 }
 
-/// `stw change absorb` made `new` out of a HEAD that is `old` or has it below: the fold replaces every commit it read,
-/// so the old head is not a second tip.
+/// `stw change absorb` made `new` from `old`, perhaps in several steps: the reflog is followed from `new` back through
+/// folds (`absorb`) and commits to `old` or to a commit above it. At least one fold must stand on the way; a fold
+/// replaces every commit it read, so the old head is not a second tip.
 fn absorb_evidence(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
-    let Some(entry) = log
-        .iter()
-        .find(|e| e.new == new && action(&e.subject) == "absorb")
-    else {
-        return Ok(false);
-    };
-    Ok(entry.old == old || is_ancestor(&ctx.repo, old, entry.old)?)
+    let mut at = new;
+    let mut folded = false;
+    let mut seen = BTreeSet::new();
+    // a HEAD value can recur (reset): each is visited once, which also ends a cycle
+    while seen.insert(at) {
+        let Some(entry) = log.iter().find(|e| e.new == at && !moving(&e.subject)) else {
+            return Ok(false);
+        };
+        let kind = action(&entry.subject);
+        if kind != "absorb" && !kind.starts_with("commit") {
+            return Ok(false);
+        }
+        folded |= kind == "absorb";
+        at = entry.old;
+        if folded && (at == old || is_ancestor(&ctx.repo, old, at)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `new` is the result of a rebase that started on the old head (or on work containing it).
