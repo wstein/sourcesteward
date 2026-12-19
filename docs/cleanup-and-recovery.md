@@ -18,6 +18,9 @@ lists them. Records older than 30 days go, but the newest 50 stay.
   When a ref moved and nothing of it was done, it is closed as failed; `stw undo --abort` closes it in any case.
 - Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
   `change land`, `change abandon`, `change absorb` (a detached HEAD, not a branch) and `commit` are not covered yet.
+  `stw change absorb --apply` moves the detached HEAD of a Change worktree. `stw undo` and `stw oplog undo` move local
+  branches only, so that fold writes no journal record; it writes a backup ref (`refs/stw/backup/<run>/1`) and an op log
+  line, and the way back is `git reset --soft OLD` in the worktree (the output names OLD; the staged hunks stay staged).
 
 ## `stw redo`
 
