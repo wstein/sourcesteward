@@ -191,7 +191,10 @@ impl Ctx {
                     return Err(unreadable("metadata is not a bounded blob".into()));
                 }
             }
-            let blob = self.repo.find_object(meta_oid)?;
+            let blob = self
+                .repo
+                .find_blob(meta_oid)
+                .map_err(|error| unreadable(error.to_string()))?;
             let meta: Value =
                 serde_json::from_slice(&blob.data).map_err(|e| unreadable(e.to_string()))?;
             if meta["schema"] != 1 || meta["id"] != cid || !meta["facts"].is_array() {
@@ -572,6 +575,14 @@ impl Change {
     pub fn published(&self) -> Option<Value> {
         let fact = self.last("published")?;
         Some(json!({"remote": fact["remote"], "branch": fact["branch"], "sha": fact["sha"]}))
+    }
+
+    pub(super) fn labels(&self) -> super::label::State {
+        super::label::derive(
+            self.meta["facts"]
+                .as_array()
+                .expect("validated Change facts"),
+        )
     }
 
     pub fn name(&self) -> &str {

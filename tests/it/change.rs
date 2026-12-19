@@ -760,3 +760,437 @@ fn expect_head_needs_the_full_commit_id() {
     assert_eq!(doc["error"]["code"], "short-sha", "{doc}");
     json(&fx.path, &["save", &id, "--expect-head", &base], 0);
 }
+
+fn label(dir: &Path, id: &str, action: &[&str], agent: &str, exit: i32) -> Value {
+    let mut args = vec!["label", id];
+    args.extend_from_slice(action);
+    args.extend_from_slice(&["--agent", agent]);
+    json(dir, &args, exit)
+}
+
+#[test]
+fn label_json_always_has_labels() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    assert_eq!(
+        json(&fx.path, &["show", &id], 0)["change"]["labels"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        json(&fx.path, &["list"], 0)["changes"][0]["labels"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn label_add_rm_list_roundtrip() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let raw = reference(&fx, &id, "meta");
+    let planned = label(&fx.path, &id, &["add", "spike", "--dry-run"], "human", 0);
+    assert_eq!(planned["outcome"], "planned");
+    assert_eq!(planned["writes"], serde_json::json!([]));
+    assert_eq!(reference(&fx, &id, "meta"), raw);
+    assert_eq!(
+        label(&fx.path, &id, &["add", "spike"], "human", 0)["writes"],
+        serde_json::json!(["local-ref"])
+    );
+    label(&fx.path, &id, &["add", "performance"], "human", 0);
+    assert_eq!(
+        label(&fx.path, &id, &[], "sol-1", 0)["labels"],
+        serde_json::json!(["performance", "spike"])
+    );
+    label(&fx.path, &id, &["rm", "spike"], "human", 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["labels"],
+        serde_json::json!(["performance"])
+    );
+    let label_history: Vec<_> = shown["change"]["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "label")
+        .map(|f| f["op"].as_str().unwrap())
+        .collect();
+    assert_eq!(label_history, ["add", "add", "rm"]);
+}
+
+#[test]
+fn label_rejects_bad_text() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let before = reference(&fx, &id, "meta");
+    let long = "a".repeat(25);
+    for value in [
+        "",
+        "UPPER",
+        &long,
+        " ",
+        "x y",
+        "a_b",
+        "a.b",
+        "a/b",
+        "a:b",
+        "😀",
+        "ä",
+        "x\u{202e}",
+        "x\u{200b}",
+        "x\n",
+        "x\u{7f}",
+        "x--y",
+        "x-",
+    ] {
+        assert_eq!(
+            label(&fx.path, &id, &["add", value], "human", 2)["error"]["code"],
+            "bad-label",
+            "{value:?}"
+        );
+        assert_eq!(reference(&fx, &id, "meta"), before);
+    }
+    for value in ["needs-rebase", "conflict", "waiting-owner", "waiting-codex"] {
+        assert_eq!(
+            label(&fx.path, &id, &["add", value], "human", 2)["error"]["code"],
+            "reserved-label"
+        );
+    }
+    label(&fx.path, &id, &["add", "x"], "human", 0);
+    label(&fx.path, &id, &["add", &"a".repeat(24)], "human", 0);
+}
+
+#[test]
+fn label_add_is_idempotent_and_ninth_is_refused() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    label(&fx.path, &id, &["add", "a"], "human", 0);
+    let one = reference(&fx, &id, "meta");
+    assert_eq!(
+        label(&fx.path, &id, &["add", "a"], "human", 0)["outcome"],
+        "unchanged"
+    );
+    assert_eq!(reference(&fx, &id, "meta"), one);
+    assert_eq!(
+        label(&fx.path, &id, &["rm", "absent"], "human", 0)["outcome"],
+        "unchanged"
+    );
+    assert_eq!(reference(&fx, &id, "meta"), one);
+    for value in ["b", "c", "d", "e", "f", "g", "h"] {
+        label(&fx.path, &id, &["add", value], "human", 0);
+    }
+    let full = reference(&fx, &id, "meta");
+    assert_eq!(
+        label(&fx.path, &id, &["add", "i"], "human", 1)["error"]["code"],
+        "too-many-labels"
+    );
+    assert_eq!(reference(&fx, &id, "meta"), full);
+    label(&fx.path, &id, &["rm", "h"], "human", 0);
+}
+
+#[test]
+fn label_churn_is_bounded() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    label(&fx.path, &id, &["add", "keep"], "human", 0);
+    let original = record(&fx, &id)["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["k"] == "label")
+        .unwrap()
+        .clone();
+    for _ in 0..100 {
+        label(&fx.path, &id, &["add", "x"], "human", 0);
+        label(&fx.path, &id, &["rm", "x"], "human", 0);
+    }
+    let stored = record(&fx, &id);
+    let label_facts: Vec<_> = stored["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "label")
+        .collect();
+    assert!(label_facts.len() <= 64);
+    assert!(label_facts.contains(&&original));
+    assert_eq!(
+        label(&fx.path, &id, &["list"], "human", 0)["labels"],
+        serde_json::json!(["keep"])
+    );
+}
+
+fn label_write_fixture_record(fx: &Fx, id: &str, value: &Value) -> String {
+    let path = fx.path.parent().unwrap().join("label-fixture.json");
+    fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+    let oid = git(&fx.path, &["hash-object", "-w", path.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &oid],
+    );
+    oid
+}
+
+#[test]
+fn label_state_is_derived_in_array_order() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let mut meta = record(&fx, &id);
+    meta["facts"].as_array_mut().unwrap().extend([
+        serde_json::json!({"k":"label","v":"a","op":"add","at":3,"by":"human"}),
+        serde_json::json!({"k":"label","v":"a","op":"rm","at":2,"by":"human"}),
+        serde_json::json!({"k":"label","v":"b","op":"add","at":1,"by":"human"}),
+        serde_json::json!({"k":"label","v":"bad\n","op":"add","at":0,"by":"human"}),
+        serde_json::json!({"k":"label","v":"b","op":"toggle","at":0,"by":"human"}),
+        serde_json::json!({"k":"label","v":"c","op":"add"}),
+    ]);
+    label_write_fixture_record(&fx, &id, &meta);
+    let listed = label(&fx.path, &id, &["list"], "sol-1", 0);
+    assert_eq!(listed["labels"], serde_json::json!(["b"]));
+    assert_eq!(
+        listed["warnings"],
+        serde_json::json!([{"code":"bad-label-fact","count":3}])
+    );
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["labels"], serde_json::json!(["b"]));
+    assert!(!shown["change"]["history"].to_string().contains("toggle"));
+}
+
+#[test]
+fn label_write_needs_owner_or_human() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let claimed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &id, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(claimed.status.success(), "{claimed:?}");
+    let before = reference(&fx, &id, "meta");
+    for agent in ["sol-1", "opus-rev-1", "other", "unknown"] {
+        assert_eq!(
+            label(&fx.path, &id, &["add", "spike"], agent, 1)["error"]["code"],
+            "not-allowed"
+        );
+        assert_eq!(reference(&fx, &id, "meta"), before);
+    }
+    label(&fx.path, &id, &["add", "spike"], "terra-1", 0);
+    label(&fx.path, &id, &["rm", "spike"], "human", 0);
+    assert_eq!(
+        label(&fx.path, &id, &["list"], "sol-1", 0)["labels"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn list_label_filter_and_closed_changes() {
+    let fx = fixture();
+    let (a, _) = start(&fx.path);
+    let (b, _) = start(&fx.path);
+    let (bad, _) = start(&fx.path);
+    label(&fx.path, &a, &["add", "spike"], "human", 0);
+    label(&fx.path, &a, &["add", "performance"], "human", 0);
+    label(&fx.path, &b, &["add", "spike"], "human", 0);
+    label_write_fixture_record(&fx, &bad, &serde_json::json!({"bad":true}));
+    let filtered = json(
+        &fx.path,
+        &["list", "--label", "spike", "--label", "performance"],
+        0,
+    );
+    assert_eq!(filtered["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["changes"][0]["id"], a);
+    assert!(filtered["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["id"] == bad && f["code"] == "unreadable-record"));
+    assert_eq!(
+        json(&fx.path, &["list", "--label", "missing"], 0)["changes"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        json(&fx.path, &["list", "--label", "UPPER"], 2)["error"]["code"],
+        "bad-label"
+    );
+    json(&fx.path, &["abandon", &a], 0);
+    assert_eq!(
+        label(&fx.path, &a, &["add", "new"], "human", 1)["error"]["code"],
+        "change-closed"
+    );
+    assert_eq!(
+        label(&fx.path, &a, &["list"], "sol-1", 0)["labels"],
+        serde_json::json!(["performance", "spike"])
+    );
+    assert_eq!(
+        json(&fx.path, &["list", "--all", "--label", "performance"], 0)["changes"][0]["id"],
+        a
+    );
+    json(&fx.path, &["reopen", &a], 0);
+    assert_eq!(
+        label(&fx.path, &a, &["list"], "human", 0)["labels"],
+        serde_json::json!(["performance", "spike"])
+    );
+}
+
+#[test]
+fn label_write_is_compare_and_swap() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let values = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let successes = std::thread::scope(|scope| {
+        let jobs: Vec<_> = values
+            .iter()
+            .map(|value| {
+                let dir = &fx.path;
+                let id = &id;
+                scope.spawn(move || {
+                    let output = stw(
+                        dir,
+                        &["label", id, "add", value, "--agent", "human", "--json"],
+                    );
+                    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+                    if output.status.success() {
+                        Some(*value)
+                    } else {
+                        assert!(
+                            matches!(
+                                doc["error"]["code"].as_str(),
+                                Some("change-busy" | "moved-since")
+                            ),
+                            "{doc}"
+                        );
+                        None
+                    }
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .filter_map(|job| job.join().unwrap())
+            .collect::<BTreeSet<_>>()
+    });
+    assert!(!successes.is_empty());
+    let actual = label(&fx.path, &id, &["list"], "human", 0);
+    assert_eq!(actual["labels"], serde_json::json!(successes));
+}
+
+#[test]
+fn label_unknown_and_unreadable_change() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    assert_eq!(
+        label(&fx.path, "ZZZZZZZZZZZZ", &["list"], "human", 1)["error"]["code"],
+        "not-found"
+    );
+    assert_eq!(
+        label(&fx.path, "x", &["list"], "human", 2)["error"]["code"],
+        "bad-id"
+    );
+    let bad = label_write_fixture_record(&fx, &id, &serde_json::json!({"schema":0, "id":id}));
+    for action in [&["list"][..], &["add", "spike"][..], &["rm", "spike"][..]] {
+        let doc = label(&fx.path, &id, action, "human", 1);
+        assert_eq!(doc["error"]["code"], "unreadable-record");
+        assert_eq!(doc["writes"], serde_json::json!([]));
+        assert_eq!(reference(&fx, &id, "meta"), bad);
+    }
+}
+
+fn label_review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .arg("review")
+        .args(args)
+        .args(["--as", agent, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn label_request_owner_and_review_are_unchanged() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    fs::write(ws.join("work"), "work\n").unwrap();
+    git(&ws, &["add", "work"]);
+    json(&ws, &["commit", "-m", "Work"], 0);
+    json(&ws, &["save", &id], 0);
+    label_review(&fx.path, "terra-1", &["start", &id], 0);
+    let before_status = label_review(&fx.path, "sol-1", &["status", &id], 0);
+    let before_check = label_review(&fx.path, "sol-1", &["check", &id], 1);
+    let before_land = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    let metadata = format!("refs/stw/changes/{id}/meta");
+    let other_refs = |repo: &Path| {
+        git(repo, &["for-each-ref", "--format=%(refname) %(objectname)"])
+            .lines()
+            .filter(|line| !line.starts_with(&metadata))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let before_refs = other_refs(&fx.path);
+    assert_eq!(
+        label(&fx.path, &id, &["add", "spike"], "sol-1", 1)["error"]["code"],
+        "not-allowed"
+    );
+    label(&fx.path, &id, &["add", "spike"], "terra-1", 0);
+    assert_eq!(
+        label_review(&fx.path, "sol-1", &["status", &id], 0),
+        before_status
+    );
+    assert_eq!(
+        label_review(&fx.path, "sol-1", &["check", &id], 1),
+        before_check
+    );
+    assert_eq!(json(&fx.path, &["land", &id, "--dry-run"], 0), before_land);
+    assert_eq!(other_refs(&fx.path), before_refs);
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(
+        label(&fx.path, &id, &["list"], "sol-1", 0)["labels"],
+        serde_json::json!(["spike"])
+    );
+}
+
+#[test]
+fn label_meta_lease_refuses_an_external_write() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let pause = fx.path.parent().unwrap().join("label-pause");
+    let reached = pause.with_extension("reached");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "change", "label", &id, "add", "spike", "--agent", "human", "--json",
+        ])
+        .env("STW_UNDO_PAUSE_AT", "before-label-ref")
+        .env("STW_UNDO_PAUSE_FILE", &pause)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..300 {
+        if reached.exists() {
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            panic!("label command exited before its exact CAS pause");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if !reached.exists() {
+        fs::write(&pause, "").unwrap();
+        let _ = child.wait();
+        panic!("label CAS pause not reached");
+    }
+    let mut outside = record(&fx, &id);
+    outside["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"k":"label", "v":"outside", "op":"add", "at":1, "by":"human"}));
+    let old = label_write_fixture_record(&fx, &id, &outside);
+    fs::write(&pause, "").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "moved-since");
+    assert_eq!(reference(&fx, &id, "meta"), old);
+    assert_eq!(
+        label(&fx.path, &id, &[], "human", 0)["labels"],
+        serde_json::json!(["outside"])
+    );
+}

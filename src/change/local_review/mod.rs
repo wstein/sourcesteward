@@ -60,3 +60,25 @@ impl From<super::Refusal> for Issue {
         }
     }
 }
+
+/// Label writes use the recorded claim, falling back to the latest review request.
+pub(super) fn label_owner(ctx: &super::Ctx, cid: &str) -> super::Result<Option<String>> {
+    let key = super::claim::claim_change_ref(cid)?;
+    if let Some((_, record)) = super::claim::read_claim(&ctx.repo, &key)? {
+        return Ok(Some(record.agent().to_owned()));
+    }
+    let read = || store::read(&ctx.repo, cid, store::tip(ctx, cid)?);
+    let history = read().map_err(|error| {
+        super::Refusal::new(
+            "unreadable-record",
+            error.message,
+            format!("stw review status {cid}"),
+        )
+    })?;
+    Ok(history
+        .iter()
+        .rev()
+        .find(|row| row["kind"] == "request")
+        .and_then(|row| row["author"].as_str())
+        .map(str::to_owned))
+}

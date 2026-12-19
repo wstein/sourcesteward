@@ -2027,6 +2027,7 @@ Commands:
   prepare  Rebase and save a Change for review without moving the target
   land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
   publish  Changes GitHub or another remote: push a change to a branch of it (no undo)
+  label    Reads or modifies repository-local Change labels
   abandon  Changes the repository: close a change without landing it and remove its workspace
   reopen   Changes the repository: bring a closed change back into a workspace (the way back of abandon and land)
   show     Reads one change with its history, by its id or by one of its commits
@@ -2062,6 +2063,7 @@ hook: a pre-push hook does not stop `publish`, and no merge or checkout hook run
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
+Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
@@ -2229,6 +2231,9 @@ Options:
       --all
           Also list closed changes
 
+      --label <LABEL>
+          Require this local label (repeatable, all values must match)
+
       --json
           Print one JSON object instead of text
 
@@ -2362,6 +2367,152 @@ Options:
 
       --dry-run
           Show what would happen; write and send nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change label`
+
+```text
+Reads or modifies repository-local Change labels
+
+Usage: stw change label [OPTIONS] <ID> [COMMAND]
+
+Commands:
+  add   Add a local label to an open Change
+  rm    Remove a local label from an open Change
+  list  List the current local labels
+  help  Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --agent <AGENT>
+          Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+
+      --dry-run
+          Preview a label change without writing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change label add`
+
+```text
+Add a local label to an open Change
+
+Usage: stw change label <ID> add [OPTIONS] <LABEL>
+
+Arguments:
+  <LABEL>
+
+
+Options:
+      --agent <AGENT>
+          Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+
+      --dry-run
+          Preview a label change without writing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change label rm`
+
+```text
+Remove a local label from an open Change
+
+Usage: stw change label <ID> rm [OPTIONS] <LABEL>
+
+Arguments:
+  <LABEL>
+
+
+Options:
+      --agent <AGENT>
+          Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+
+      --dry-run
+          Preview a label change without writing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change label list`
+
+```text
+List the current local labels
+
+Usage: stw change label <ID> list [OPTIONS]
+
+Options:
+      --agent <AGENT>
+          Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+
+      --dry-run
+          Preview a label change without writing
 
       --json
           Print one JSON object instead of text

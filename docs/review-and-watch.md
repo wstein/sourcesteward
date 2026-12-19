@@ -531,3 +531,13 @@ JSON journal retains all events. An `--until-event` kind must have a template
 in this mode. Explicit `--human` uses the human format even if the watch
 config has templates. The template flags conflict with `--human` and
 `--status`, which ignore configured templates.
+
+### Local Change labels
+
+Use `stw change label ID add performance`, `rm performance` or `list` to
+maintain up to eight repository-local labels. `stw change list --label spike
+--label performance` requires both labels. The human or recorded Change owner
+can change labels on open Changes; closed Changes remain readable. Labels are
+local metadata and do not affect review votes, phase, landing, commit trailers
+or publishing. `--dry-run` previews additions and removals, and repeated
+identical actions do not write another fact.

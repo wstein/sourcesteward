@@ -5,6 +5,7 @@ pub(crate) mod claim;
 mod close;
 mod edges;
 mod id;
+mod label;
 mod land;
 pub(crate) mod local_review;
 mod lookup;
@@ -42,6 +43,7 @@ hook: a pre-push hook does not stop `publish`, and no merge or checkout hook run
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
+Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Ignored files that closing removes are
@@ -132,6 +134,9 @@ enum ChangeCommand {
         /// Also list closed changes
         #[arg(long)]
         all: bool,
+        /// Require this local label (repeatable, all values must match)
+        #[arg(long = "label", value_name = "LABEL")]
+        labels: Vec<String>,
     },
     /// Rebase and save a Change for review without moving the target
     Prepare {
@@ -188,6 +193,19 @@ enum ChangeCommand {
         remote: Option<String>,
         /// Show what would happen; write and send nothing
         #[arg(long)]
+        dry_run: bool,
+    },
+    /// Reads or modifies repository-local Change labels
+    Label {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        #[command(subcommand)]
+        action: Option<label::Action>,
+        /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+        #[arg(long, alias = "as", global = true)]
+        agent: Option<String>,
+        /// Preview a label change without writing
+        #[arg(long, global = true)]
         dry_run: bool,
     },
     /// Changes the repository: close a change without landing it and remove its workspace
@@ -342,6 +360,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Commit { .. }) => "change commit",
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
+        Some(ChangeCommand::Label { .. }) => "change label",
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
@@ -418,13 +437,19 @@ fn execute(
 ) -> Result<Report> {
     let ctx = open_place(args.place, "stw change", repository)?;
     match args.command {
-        None => overview(&ctx, args.all),
-        Some(ChangeCommand::List { all }) => overview(&ctx, all || args.all),
+        None => overview(&ctx, args.all, &[]),
+        Some(ChangeCommand::List { all, labels }) => overview(&ctx, all || args.all, &labels),
         Some(_) if args.all => Err(Refusal::usage(
             "usage",
             "--all belongs to the list of changes",
             "stw change --all",
         )),
+        Some(ChangeCommand::Label {
+            id,
+            action,
+            agent,
+            dry_run,
+        }) => label::run(&ctx, &id, action, agent.as_deref(), dry_run),
         Some(ChangeCommand::Start {
             name,
             base,
@@ -516,8 +541,11 @@ fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         .map(|e| e["old"].clone())
         .collect();
     predecessors.extend(change.facts("kept").map(|f| f["v"].clone()));
+    let labels = change.labels();
     Ok(json!({
         "id": change.id,
+        "labels": labels.labels(),
+        "warnings": labels.warnings(),
         "name": change.name(),
         "status": change.status(),
         "base": change.base()?.to_string(),
@@ -539,7 +567,10 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
-fn overview(ctx: &Ctx, all: bool) -> Result<Report> {
+fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
+    for value in labels {
+        label::validate(value)?;
+    }
     let mut report = Report::new("shown");
     let mut changes = Vec::new();
     let mut findings: Vec<Value> = Vec::new();
@@ -606,8 +637,21 @@ fn overview(ctx: &Ctx, all: bool) -> Result<Report> {
                 ),
             }
         }
-        let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
-        changes.push((at.unwrap_or(0), doc));
+        if let Some(count) = doc["warnings"][0]["count"].as_u64() {
+            find(
+                "bad-label-fact",
+                cid,
+                format!("record of {cid}: {count} invalid label facts"),
+            );
+        }
+        if labels.iter().all(|value| {
+            doc["labels"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)))
+        }) {
+            let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
+            changes.push((at.unwrap_or(0), doc));
+        }
     }
     // a start that was interrupted leaves a marked workspace without a change
     if let Ok(admins) = fs::read_dir(ctx.common.join("worktrees")) {
@@ -720,13 +764,18 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     };
     let change = ctx.load(&cid)?;
     let mut doc = describe(ctx, &change)?;
+    let label_state = change.labels();
     let facts = |kinds: &[&str]| -> Vec<Value> {
         change.meta["facts"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|f| kinds.iter().any(|k| f["k"] == *k))
-            .cloned()
+            .enumerate()
+            .filter(|(index, f)| {
+                kinds.iter().any(|k| f["k"] == *k)
+                    && (f["k"] != "label" || label_state.accepted.contains(index))
+            })
+            .map(|(_, f)| f.clone())
             .collect()
     };
     doc["edges"] = Value::Array(facts(&["edge"]));
@@ -736,6 +785,7 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "published",
         "closed",
         "restored",
+        "label",
     ]));
 
     let mut report = Report::new("shown");
@@ -806,6 +856,17 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
             let _ = writeln!(text, "  {key:<15} {}", printable(value));
         }
+        if key == "status" {
+            let values = label_state.labels();
+            let _ = writeln!(text, "  {:<15} {}", "labels", values.join(" "));
+        }
+    }
+    if label_state.invalid > 0 {
+        let _ = writeln!(
+            text,
+            "  warning: {} invalid label facts",
+            label_state.invalid
+        );
     }
     let predecessors: Vec<&str> = doc["predecessors"]
         .as_array()
