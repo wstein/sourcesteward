@@ -1093,25 +1093,34 @@ fn exact_head_rechecks_the_worktree_after_landing_preflight() {
     assert!(live(&fx, &id) && ws.is_dir());
 }
 
-#[test]
-fn leased_preview_is_read_only_and_checked_out_movement_is_refused() {
-    let fx = repo();
-    let (id, ws, head) = change_with(&fx, "one");
-    let base = main_head(&fx);
-    let args = [
+/// The arguments of a leased landing onto the checked-out `main`.
+fn leased<'a>(id: &'a str, head: &'a str, base: &'a str) -> Vec<&'a str> {
+    vec![
         "land",
-        &id,
+        id,
         "--into",
         "refs/heads/main",
         "--expect-head",
-        &head,
+        head,
         "--expect-target",
-        &base,
-        "--check",
-        "touch must-not-exist",
-    ];
-    let before = (snapshot(&fx, &ws), git(&fx.path, &["count-objects"]));
-    let plan = json(&fx.path, &[args.as_slice(), &["--dry-run"]].concat(), 0);
+        base,
+    ]
+}
+
+#[test]
+fn leased_preview_of_a_checked_out_target_is_read_only() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    put(&fx.path, "a", "local edit\n");
+    let mut args = leased(&id, &head, &base);
+    args.extend(["--check", "touch must-not-exist", "--dry-run"]);
+    let before = (
+        snapshot(&fx, &ws),
+        git(&fx.path, &["count-objects"]),
+        status(&fx.path),
+    );
+    let plan = json(&fx.path, &args, 0);
     assert_eq!(plan["target_ref"], "refs/heads/main");
     assert_eq!(plan["head"], head);
     assert_eq!(plan["moved_from"], base);
@@ -1121,14 +1130,158 @@ fn leased_preview_is_read_only_and_checked_out_movement_is_refused() {
     assert_eq!(plan["would_check"], j!(["touch must-not-exist"]));
     assert_eq!(plan["would_move"], true);
     assert_eq!(plan["rebase_needed"], false);
-    assert_eq!(plan["lease_apply_supported"], false);
+    assert_eq!(plan["lease_apply_supported"], true);
     assert_eq!(plan["proof"], Value::Null);
-    refused(&fx, &ws, &args[1..], "target-checked-out");
+    let mut plain = args.clone();
+    plain.retain(|a| *a != "--json");
+    let out = stw(&fx.path, &plain);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "would fast-forward the checked-out branch in {}",
+            fx.path.display()
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("would be refused"), "{text}");
     assert_eq!(
-        (snapshot(&fx, &ws), git(&fx.path, &["count-objects"])),
+        (
+            snapshot(&fx, &ws),
+            git(&fx.path, &["count-objects"]),
+            status(&fx.path)
+        ),
         before
     );
     assert!(!ws.join("must-not-exist").exists());
+}
+
+#[test]
+fn leased_apply_fast_forwards_a_checked_out_target_beside_an_untouched_local_change() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    put(&fx.path, "a", "local edit\n");
+    let doc = json(&fx.path, &leased(&id, &head, &base), 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert_eq!(doc["moved_from"], base.as_str());
+    assert_eq!(doc["moved_to"], head.as_str());
+    assert_eq!(
+        doc["via"],
+        format!("merge --ff-only in {}", fx.path.display())
+    );
+    assert_eq!(main_head(&fx), head);
+    assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
+    assert_eq!(status(&fx.path), "M a");
+    assert_eq!(git(&fx.path, &["stash", "list"]), "");
+    assert!(!ws.exists() && !live(&fx, &id));
+    assert_eq!(lock_files(&fx.path), Vec::<String>::new());
+}
+
+#[test]
+fn leased_apply_refuses_a_fast_forward_over_a_local_change_and_changes_nothing() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "a", "mine\n", "mine");
+    json(&ws, &["save"], 0);
+    let base = main_head(&fx);
+    put(&fx.path, "a", "local\n");
+    let args = leased(&id, &head, &base);
+    let doc = refused(&fx, &ws, &args[1..], "target-worktree-dirty");
+    assert!(doc["error"]["message"].as_str().unwrap().contains(": a;"));
+    assert_eq!(fs::read_to_string(fx.path.join("a")).unwrap(), "local\n");
+    // an untracked file in the way counts, too, and so does the preview
+    fs::write(fx.path.join("a"), "a\n").unwrap();
+    let (id2, ws2) = start(&fx.path);
+    let head2 = commit(&ws2, "new", "mine\n", "new");
+    json(&ws2, &["save"], 0);
+    put(&fx.path, "new", "untracked\n");
+    let mut args = leased(&id2, &head2, &base);
+    args.push("--dry-run");
+    refused(&fx, &ws2, &args[1..], "target-worktree-dirty");
+    assert_eq!(main_head(&fx), base);
+}
+
+#[test]
+fn leased_apply_to_a_checked_out_target_that_moved_is_refused() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    commit(&fx.path, "unrelated", "new target\n", "target moved");
+    refused(&fx, &ws, &leased(&id, &head, &base)[1..], "target-outdated");
+    assert!(live(&fx, &id));
+}
+
+#[test]
+fn leased_apply_refuses_a_checked_out_target_in_the_middle_of_an_operation() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    let args = leased(&id, &head, &base);
+    put(&fx.path.join(".git"), "MERGE_HEAD", &base);
+    refused(&fx, &ws, &args[1..], "target-in-operation");
+    fs::remove_file(fx.path.join(".git/MERGE_HEAD")).unwrap();
+    // a rebase in a linked work tree that has the target
+    git(&fx.path, &["switch", "-q", "--detach"]);
+    let other = fx.path.join(".worktrees/other");
+    git(
+        &fx.path,
+        &["worktree", "add", "-q", other.to_str().unwrap(), "main"],
+    );
+    let admin = PathBuf::from(git(&other, &["rev-parse", "--absolute-git-dir"]));
+    put(&admin, "rebase-merge/head-name", "refs/heads/main\n");
+    refused(&fx, &ws, &args[1..], "target-in-operation");
+    fs::remove_dir_all(admin.join("rebase-merge")).unwrap();
+    put(&admin, "MERGE_HEAD", &base);
+    refused(&fx, &ws, &args[1..], "target-in-operation");
+    assert_eq!(main_head(&fx), base);
+}
+
+#[test]
+fn leased_apply_fast_forwards_in_the_linked_work_tree_that_has_the_target() {
+    let fx = repo();
+    let (id, _ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    git(&fx.path, &["switch", "-q", "--detach"]);
+    let other = fx.path.join(".worktrees/other");
+    git(
+        &fx.path,
+        &["worktree", "add", "-q", other.to_str().unwrap(), "main"],
+    );
+    let doc = json(&fx.path, &leased(&id, &head, &base), 0);
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert_eq!(
+        doc["via"],
+        format!("merge --ff-only in {}", other.display())
+    );
+    assert_eq!(main_head(&fx), head);
+    assert_eq!(fs::read_to_string(other.join("one")).unwrap(), "one\n");
+}
+
+#[test]
+fn a_second_leased_run_after_the_fast_forward_only_closes() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    let base = main_head(&fx);
+    json(&ws, &["save"], 0);
+    // what a run that died between the fast-forward and the close leaves
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    let doc = json(&fx.path, &leased(&id, &head, &base), 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["moved"], false, "{doc}");
+    assert_eq!(doc["proof"]["kind"], "ancestor");
+    assert_eq!(main_head(&fx), head);
+    assert!(!ws.exists() && !live(&fx, &id));
+    // a target that went past the lease without the work is still refused
+    let (id2, ws2, head2) = change_with(&fx, "two");
+    commit(&fx.path, "unrelated", "x\n", "moved");
+    refused(
+        &fx,
+        &ws2,
+        &leased(&id2, &head2, &head)[1..],
+        "target-outdated",
+    );
 }
 
 #[test]

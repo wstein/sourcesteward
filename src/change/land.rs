@@ -412,6 +412,61 @@ fn move_target(
     })
 }
 
+/// What git would refuse to write over in the work tree that has the target: the paths of the
+/// fast-forward `old..new` that are modified, staged or untracked there. Nothing is changed.
+fn require_clean_for(
+    ctx: &Ctx,
+    target: &Target,
+    dir: &Path,
+    old: ObjectId,
+    new: ObjectId,
+) -> Result<()> {
+    if !is_ancestor(&ctx.repo, old, new)? {
+        return Ok(());
+    }
+    let status = git_runner::shared()
+        .run(dir, Op::Worktree(WorktreeOp::StatusAll))
+        .map_err(|e| Refusal::failed(format!("git status in {}: {e}", dir.display())))?
+        .stdout;
+    let mut dirty: Vec<Vec<u8>> = Vec::new();
+    let mut entries = status.split(|b| *b == 0).filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
+        if entry.len() > 3 {
+            dirty.push(entry[3..].to_vec());
+            if matches!(entry[0], b'R' | b'C') || matches!(entry[1], b'R' | b'C') {
+                dirty.extend(entries.next().map(<[u8]>::to_vec));
+            }
+        }
+    }
+    let touched = changed_paths(ctx, old, new)?;
+    let inside = |outer: &[u8], inner: &[u8]| {
+        inner.len() > outer.len() && inner.starts_with(outer) && inner[outer.len()] == b'/'
+    };
+    let blocked: Vec<String> = dirty
+        .iter()
+        .filter(|d| {
+            touched
+                .iter()
+                .any(|t| t == *d || inside(t, d) || inside(d, t))
+        })
+        .take(20)
+        .map(|d| String::from_utf8_lossy(d).into_owned())
+        .collect();
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "target-worktree-dirty",
+        format!(
+            "the fast-forward of {} would overwrite local changes in {}: {}; nothing changed",
+            target.name,
+            dir.display(),
+            blocked.join(", ")
+        ),
+        "commit, stash or remove those changes there, then retry",
+    ))
+}
+
 /// The target may only have gone forward since it was read.
 fn require_forward(
     ctx: &Ctx,
@@ -551,7 +606,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     let look = format!("stw change show {cid}");
-    let lease = options
+    let mut lease = options
         .expect_target
         .as_ref()
         .map(|value| {
@@ -606,7 +661,17 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let target = target(ctx, options.into.as_deref())?;
     let current = ctx.reference(&target.refname)?;
     if let Some(expected) = lease {
-        target_lease(&target, expected, current)?;
+        // a run that was killed after the fast-forward and before the close finds the target past the
+        // lease with the work in it: it only closes, whatever the target holds now
+        let past = current.filter(|now| {
+            *now != expected
+                && is_ancestor(&ctx.repo, expected, *now).unwrap_or(false)
+                && prove_all(ctx, &tips, *now).is_ok_and(|proved| proved.is_ok())
+        });
+        match past {
+            Some(now) => lease = Some(now),
+            None => target_lease(&target, expected, current)?,
+        }
     }
     let mut old = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.refname)))?;
     let reviewed = options
@@ -696,8 +761,13 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             ));
         }
         checkout = target_checkout(ctx, &target)?;
-        if lease.is_some() && checkout.is_some() && !options.dry_run {
-            return Err(checked_out_lease(&target));
+        if let Some(dir) = &checkout {
+            if options.reviewed && !options.dry_run {
+                return Err(checked_out_lease(&target));
+            }
+            if lease.is_some() {
+                require_clean_for(ctx, &target, dir, old, head)?;
+            }
         }
     }
     // what closing would refuse is refused before anything moves
@@ -739,10 +809,18 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         if let Ok(proof) = &proved {
             let _ = writeln!(report.text, "proof: {proof}");
         }
-        if lease.is_some() && checkout.is_some() {
-            report
-                .text
-                .push_str("the target is checked out; leased apply would be refused\n");
+        if let Some(dir) = checkout.as_ref().filter(|_| !contained) {
+            if options.reviewed {
+                report
+                    .text
+                    .push_str("the target is checked out; reviewed apply would be refused\n");
+            } else {
+                let _ = writeln!(
+                    report.text,
+                    "would fast-forward the checked-out branch in {}",
+                    dir.display()
+                );
+            }
         }
         report.text.push_str("nothing was written\n");
         report.field("id", json!(cid));
@@ -758,7 +836,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         );
         report.field(
             "lease_apply_supported",
-            json!(checkout.is_none() && plan.is_none()),
+            json!((checkout.is_none() || !options.reviewed) && plan.is_none()),
         );
         report.field("checkout", json!(checkout.as_deref().map(p2s)));
         report.field("head", json!(head.to_string()));
@@ -829,8 +907,18 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             let current = ctx.reference(&target.refname)?;
             if let Some(expected) = lease {
                 target_lease(&target, expected, current)?;
-                if target_checkout(ctx, &target)?.is_some() {
-                    return Err(checked_out_lease(&target));
+                if let Some(dir) = target_checkout(ctx, &target)? {
+                    if options.reviewed {
+                        return Err(checked_out_lease(&target));
+                    }
+                    // the ref and the files of the one work tree that has the branch move together
+                    require_clean_for(ctx, &target, &dir, expected, head)?;
+                    if !move_target(ctx, &target, Some(&dir), expected, head)? {
+                        return target_lease(&target, expected, ctx.reference(&target.refname)?);
+                    }
+                    moved = true;
+                    moved_via = Some(format!("merge --ff-only in {}", dir.display()));
+                    return Ok(());
                 }
                 let mut updates = vec![(target.refname.clone(), Some(expected), Some(head))];
                 if options.reviewed {

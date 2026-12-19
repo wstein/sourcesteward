@@ -208,12 +208,23 @@ supply this proof.
 
 `--expect-target` requires `--expect-head` and a full `--into` ref name. Apply
 refuses a stale target or work head, including when a check moves the target.
-When a ref must move, `lease_apply_supported` requires an unchecked-out local
-target and a fast-forward. Apply updates that ref only if its old commit still
-matches the expected target. A checked-out target can be previewed, and can
-close a Change on proof of integration. Its movement uses the ordinary
-worktree-aware landing path, which does not offer a target lease. A lease
-guards the ref update. Git commands run independently of SourceSteward can
+When a ref must move, `lease_apply_supported` requires a local target and a
+fast-forward. An unchecked-out target is updated only if its old commit still
+matches the expected target. A target that is checked out in exactly one
+worktree (the owner's main checkout, or a linked one) is fast-forwarded there
+with `git merge --ff-only`, under the same lease: the ref, the index and the
+files move together, and the Change closes after it. Local changes in that
+worktree stay as they are, even ` M` entries, unless the fast-forward touches
+one of those paths: then the refusal is `target-worktree-dirty`, names the
+paths and changes nothing, in the preview too. A merge, rebase, cherry-pick,
+revert, bisect or sequencer state of the target is refused
+(`target-in-operation`); a branch checked out in two worktrees is
+`target-checked-out-twice`. The preview says `would fast-forward the
+checked-out branch in <worktree>`. A run that died between the fast-forward and
+the close is repeated with the same arguments: it finds the target past the
+lease with the work in it and only closes. A rebase is never part of a leased
+landing, and `--reviewed` still needs an unchecked-out target
+(`target-checked-out`). Git commands run independently of SourceSteward can
 still race worktree checks or the later close.
 
 ## Local rebase proof: `stw prove` (new)
