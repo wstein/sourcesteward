@@ -106,6 +106,12 @@ worktree. Release clears the claim ref. Use `--json` for script output.
 Run these commands in the detached worktree created by `stw change start`.
 Stage the files with Git, then commit with the Change trailer.
 
+The local record of a Change (`<git common dir>/stw/changes/<id>.json`) keeps the path of the worktree under the key
+`worktree`. A record written before the rename has the key `workspace`: it is read as `worktree` (a record is data,
+not a command) and every write of the record stores `worktree` only. A repository that is a submodule keeps its
+worktrees below its own work tree (`<work tree>/.worktrees/<id>`); stw takes that work tree from `core.worktree` in
+the config of the submodule's git dir, also when it runs inside a worktree of the Change.
+
 ```sh
 git add -- path/to/file
 stw change commit -m "fix: describe the change"

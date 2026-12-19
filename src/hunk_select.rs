@@ -1859,10 +1859,7 @@ pub fn print_apply(root: &Path, plan: &Value, message: &str, expected: Option<&s
         }
         Err(fail) => {
             emit(&refused("apply", &fail));
-            eprintln!(
-                "stw worktree commit-apply: {}: {}",
-                fail.code, fail.message
-            );
+            eprintln!("stw worktree commit-apply: {}: {}", fail.code, fail.message);
             fail.status
         }
     }

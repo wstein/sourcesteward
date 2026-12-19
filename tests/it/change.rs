@@ -628,6 +628,90 @@ fn a_submodule_repository_gets_its_worktree_inside_itself() {
     assert_eq!(json(&ws, &[], 0)["changes"][0]["id"], id.as_str());
 }
 
+/// A record written before the rename names the checkout `workspace`; it is data, read as before and written as `worktree`.
+fn legacy_record(common: &Path, id: &str) {
+    let path = common.join("stw/changes").join(format!("{id}.json"));
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let ws = doc.as_object_mut().unwrap().remove("worktree").unwrap();
+    doc["workspace"] = ws;
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+}
+
+fn submodule_with_change() -> (Fx, Fx, PathBuf, String, PathBuf, PathBuf) {
+    let inner = fixture();
+    let outer = fixture();
+    git(
+        &outer.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.path.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    let sub = outer.path.join("sub").canonicalize().unwrap();
+    let (id, ws) = start(&sub);
+    let common = PathBuf::from(git(&sub, &["rev-parse", "--git-common-dir"]).trim());
+    let common = if common.is_absolute() {
+        common
+    } else {
+        sub.join(common)
+    };
+    (inner, outer, sub, id, ws, common.canonicalize().unwrap())
+}
+
+#[test]
+fn a_record_from_before_the_rename_still_finds_its_worktree_in_a_submodule() {
+    for command in ["show", "save", "abandon"] {
+        let (_inner, _outer, _sub, id, ws, common) = submodule_with_change();
+        legacy_record(&common, &id);
+        // from inside the worktree: the fallback `.worktrees/<id>` must be found below the work tree of the submodule
+        let exit = if command == "abandon" { 1 } else { 0 };
+        let doc = json(&ws, &[command, &id], exit);
+        if command == "abandon" {
+            assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
+            assert!(ws.is_dir());
+        } else {
+            assert_eq!(doc["change"]["worktree_state"], "ok", "{command}: {doc}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_submodule() {
+    let (_inner, _outer, sub, id, ws, common) = submodule_with_change();
+    json(&sub, &["abandon", &id], 0);
+    assert!(!ws.exists());
+    legacy_record(&common, &id);
+    let doc = json(&sub, &["reopen", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert!(ws.is_dir());
+    commit(&ws, "y.txt", "y\n", "Work");
+    json(&ws, &["save", &id], 0);
+    legacy_record(&common, &id);
+    let doc = json(&sub, &["land", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert!(!ws.exists());
+}
+
+#[test]
+fn a_legacy_workspace_key_is_read_and_a_save_writes_worktree() {
+    let (_inner, _outer, sub, id, ws, common) = submodule_with_change();
+    legacy_record(&common, &id);
+    commit(&ws, "x.txt", "x\n", "More work");
+    let doc = json(&sub, &["save", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    let file: Value = serde_json::from_slice(
+        &fs::read(common.join("stw/changes").join(format!("{id}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(file["worktree"], ws.to_str().unwrap(), "{file}");
+    assert!(file.get("workspace").is_none(), "{file}");
+}
+
 #[test]
 fn help_says_what_reads_and_what_changes() {
     let fx = fixture();

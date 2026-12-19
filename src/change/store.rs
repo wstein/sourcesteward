@@ -26,6 +26,18 @@ pub const LIVE: &str = "refs/stw/changes/";
 pub const CLOSED: &str = "refs/stw/recovery/";
 const MARKER: &str = "stw-change-marker";
 
+/// The key that local records written before the rename carry for the checkout. It is data: read as `worktree`,
+/// and every write of the record puts `worktree` only.
+const LEGACY_WORKTREE_KEY: &str = "workspace";
+
+fn read_local(bytes: &[u8]) -> serde_json::Result<Map<String, Value>> {
+    let mut doc: Map<String, Value> = serde_json::from_slice(bytes)?;
+    if let Some(path) = doc.remove(LEGACY_WORKTREE_KEY) {
+        doc.entry("worktree").or_insert(path);
+    }
+    Ok(doc)
+}
+
 /// One repository: `repo` is opened at the current worktree, `main` is the main work tree.
 pub struct Ctx {
     pub repo: gix::Repository,
@@ -33,6 +45,24 @@ pub struct Ctx {
     pub top: PathBuf,
     pub main: PathBuf,
     pub(super) status_reads: bool,
+}
+
+/// The main work tree of the repository. The git dir of a submodule (`.git/modules/<path>`) names it in
+/// `core.worktree` of its own config; from a linked worktree `main_repo()` does not follow that, so it is read here.
+fn main_work_tree(repo: &gix::Repository, common: &Path) -> Option<PathBuf> {
+    let named =
+        gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
+            .ok()
+            .and_then(|cfg| cfg.string("core.worktree").map(|v| v.to_string()));
+    if let Some(named) = named {
+        let path = common.join(named);
+        if let Ok(path) = path.canonicalize() {
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    repo.main_repo().ok()?.workdir()?.canonicalize().ok()
 }
 
 impl Ctx {
@@ -51,12 +81,7 @@ impl Ctx {
             .canonicalize()?;
         let repo = crate::repo::open(&top)?;
         let common = repo.common_dir().canonicalize()?;
-        // of a submodule, too: its git dir names its work tree (`core.worktree`)
-        let main = repo
-            .main_repo()?
-            .workdir()
-            .ok_or_else(not_a_repository)?
-            .canonicalize()?;
+        let main = main_work_tree(&repo, &common).ok_or_else(not_a_repository)?;
         Ok(Ctx {
             repo,
             common,
@@ -222,7 +247,7 @@ impl Ctx {
 
     fn local(&self, cid: &str) -> Result<Map<String, Value>> {
         match fs::read(self.local_dir()?.join(format!("{cid}.json"))) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            Ok(bytes) => Ok(read_local(&bytes).unwrap_or_default()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
             Err(e) => Err(e.into()),
         }
@@ -235,7 +260,7 @@ impl Ctx {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
             Err(error) => return Err(error.into()),
         };
-        Ok(serde_json::from_slice(&bytes)?)
+        Ok(read_local(&bytes)?)
     }
 
     /// Replace the local record atomically.
