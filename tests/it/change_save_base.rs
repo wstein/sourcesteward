@@ -213,3 +213,38 @@ fn the_help_of_save_names_the_base_option() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("--base <REV>"), "{text}");
 }
+
+/// A change whose head merges a side branch of one commit; the side commit carries the change's
+/// `Stw-Id` or none. Returns (fixture, id, base).
+fn merged_side(own_side: bool) -> (crate::common::Fx, String, String) {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, "one", "1\n", "one");
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", &base]);
+    let message = if own_side {
+        format!("side\n\nStw-Id: {id}")
+    } else {
+        "side".to_string()
+    };
+    commit(&ws, "side", "s\n", &message);
+    let side = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", &head]);
+    git(&ws, &["merge", "-q", "--no-ff", "-m", "merge the side", &side]);
+    (fx, id, base)
+}
+
+#[test]
+fn save_base_skips_merges_and_checks_the_commits_of_their_side() {
+    let (fx, id, base) = merged_side(true);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["change"]["base"], base.as_str(), "{doc}");
+
+    let (fx, id, base) = merged_side(false);
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
+    assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
+    assert_eq!(state(&fx), before);
+}
