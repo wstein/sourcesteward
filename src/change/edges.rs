@@ -407,6 +407,16 @@ impl Update {
         self.changed = true;
     }
 
+    /// The owner named the base (`save --base`): a new base fact, unless it is the base already.
+    pub fn set_base(&mut self, base: ObjectId) -> Result<()> {
+        if self.change.base()? != base {
+            self.change
+                .add_fact("base", json!({"v": base.to_string(), "why": "explicit"}));
+            self.changed = true;
+        }
+        Ok(())
+    }
+
     /// The edge was found by a command that was not `save`.
     pub fn mark_detected(&mut self) {
         if self.kind.is_none() {

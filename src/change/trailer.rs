@@ -89,7 +89,7 @@ fn trailer_error(cid: &str, description: &str) -> Refusal {
     )
 }
 
-fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
+pub(super) fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
     let commit = ctx.repo.find_commit(oid)?;
     let raw = commit.message_raw()?;
     let line = canonical_line(cid);

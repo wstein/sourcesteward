@@ -106,6 +106,9 @@ enum ChangeCommand {
         /// Refuse unless the recorded head is this full commit id
         #[arg(long, value_name = "SHA")]
         expect_head: Option<String>,
+        /// Also record this commit as the base (after a rebase with conflicts); the commits from REV to the head must all be the change's own
+        #[arg(long, value_name = "REV")]
+        base: Option<String>,
         /// Show what would be recorded and write nothing
         #[arg(long)]
         dry_run: bool,
@@ -461,8 +464,15 @@ fn execute(
         Some(ChangeCommand::Save {
             id,
             expect_head,
+            base,
             dry_run,
-        }) => save(&ctx, id.as_deref(), expect_head.as_deref(), dry_run),
+        }) => save(
+            &ctx,
+            id.as_deref(),
+            expect_head.as_deref(),
+            base.as_deref(),
+            dry_run,
+        ),
         Some(ChangeCommand::Commit { id, message, amend }) => {
             trailer::commit(&ctx, id.as_deref(), &message, amend)
         }
@@ -1255,7 +1265,52 @@ fn current_id(ctx: &Ctx) -> Result<String> {
     }
 }
 
-fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> Result<Report> {
+/// The commit that `--base REV` names, checked against the head that is about to be saved: an ancestor
+/// of it, with only the change's own commits (merges aside) between the two.
+fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> Result<ObjectId> {
+    let look = format!("stw change show {cid}");
+    let base = ctx
+        .repo
+        .rev_parse_single(rev)
+        .ok()
+        .and_then(|id| id.object().ok()?.peel_to_commit().ok())
+        .map(|commit| commit.id)
+        .ok_or_else(|| {
+            Refusal::new(
+                "missing-rev",
+                format!("base revision {rev} names no commit"),
+                "stw change save --base REV",
+            )
+        })?;
+    if !crate::repo::is_ancestor(&ctx.repo, base, head)? {
+        return Err(Refusal::new(
+            "base-not-ancestor",
+            format!("{base} is not an ancestor of the workspace head {head}"),
+            look,
+        ));
+    }
+    for commit in crate::repo::range_commits(&ctx.repo, head, base)? {
+        if ctx.repo.find_commit(commit)?.parent_ids().count() > 1 {
+            continue;
+        }
+        if trailer::verify(ctx, cid, commit).is_err() {
+            return Err(Refusal::new(
+                "base-foreign-commit",
+                format!("commit {commit} between {base} and the head has no Stw-Id: {cid}"),
+                format!("stw change check {cid} --base {base}"),
+            ));
+        }
+    }
+    Ok(base)
+}
+
+fn save(
+    ctx: &Ctx,
+    typed: Option<&str>,
+    expect: Option<&str>,
+    base: Option<&str>,
+    dry_run: bool,
+) -> Result<Report> {
     let cid = match typed {
         Some(typed) => ctx.resolve(typed)?,
         None => current_id(ctx)?,
@@ -1327,7 +1382,14 @@ fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> 
         ));
     }
 
-    let update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+    let explicit = base
+        .map(|rev| explicit_base(ctx, &cid, rev, head))
+        .transpose()?;
+    let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+    if let Some(base) = explicit {
+        update.set_base(base)?;
+    }
+    let now_base = update.change.base()?;
     let mut report = Report::new(match (update.changed, dry_run) {
         (false, _) => "unchanged",
         (true, true) => "planned",
@@ -1336,24 +1398,41 @@ fn save(ctx: &Ctx, typed: Option<&str>, expect: Option<&str>, dry_run: bool) -> 
     report.field("previous_head", json!(change.head.to_string()));
     report.field("new_head", json!(head.to_string()));
     report.field("kind", json!(update.kind));
+    if base.is_some() {
+        report.field("base", json!(now_base.to_string()));
+    }
     let mut after = change.clone();
     if update.changed && !dry_run {
         after = write_update(ctx, &change, &update)?;
         report.writes = vec!["local-ref", "file"];
     }
-    let kind = update.kind.unwrap_or("no new head");
+    let moved = match update.kind {
+        Some(kind) => format!(
+            "{} -> {} ({kind})\n",
+            short(&change.head.to_string()),
+            short(&head.to_string())
+        ),
+        None => "head unchanged\n".to_string(),
+    };
+    let rebased = if now_base == change.base()? {
+        String::new()
+    } else {
+        format!(
+            "base {} -> {}\n",
+            short(&change.base()?.to_string()),
+            short(&now_base.to_string())
+        )
+    };
     let kept = update.preds.len();
     report.text = match report.outcome {
         "unchanged" => format!("{cid} is up to date at {}\n", short(&head.to_string())),
         outcome => format!(
-            "{} {cid}: {} -> {} ({kind})\n{}{}",
+            "{} {cid}: {moved}{rebased}{}{}",
             if outcome == "planned" {
                 "would save"
             } else {
                 "saved"
             },
-            short(&change.head.to_string()),
-            short(&head.to_string()),
             if kept > 0 {
                 format!("kept {kept} earlier head(s) as predecessors\n")
             } else {

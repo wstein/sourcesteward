@@ -1,0 +1,215 @@
+//! `stw change save --base REV`: the owner names the new base after a rebase that changed the patches.
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::json;
+
+use super::change::{commit, fixture, git, json, reference, start, state, stw};
+
+/// A commit of the change itself: staged, then committed with its `Stw-Id` trailer.
+fn own(ws: &Path, file: &str, content: &str, message: &str) -> String {
+    fs::write(ws.join(file), content).unwrap();
+    git(ws, &["add", "-A"]);
+    json(ws, &["commit", "-m", message], 0);
+    git(ws, &["rev-parse", "HEAD"])
+}
+
+/// Rebases onto `onto`, takes `resolved` for the file `a` where it conflicts, and finishes the rebase.
+fn rebase_with_conflict(ws: &Path, onto: &str, resolved: &str) {
+    let out = Command::new("git")
+        .current_dir(ws)
+        .args(["rebase", onto])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the rebase must conflict: {out:?}");
+    fs::write(ws.join("a"), resolved).unwrap();
+    git(ws, &["add", "a"]);
+    let out = Command::new("git")
+        .current_dir(ws)
+        .env("GIT_EDITOR", "true")
+        .args(["rebase", "--continue"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// A change with one commit that edits `a`, saved; the main checkout then edits `a` too.
+/// Returns (id, workspace, new base on main).
+fn conflicting() -> (crate::common::Fx, String, std::path::PathBuf, String) {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "a", "own\n", "own edit");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "a", "main\n", "main edits a");
+    (fx, id, ws, onto)
+}
+
+#[test]
+fn a_rebase_with_conflicts_keeps_the_old_base_without_the_option() {
+    let (fx, id, ws, onto) = conflicting();
+    let old = git(&fx.path, &["rev-parse", &format!("{onto}^")]);
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(doc["change"]["base"], old.as_str(), "{doc}");
+    assert!(doc.get("base").is_none(), "{doc}");
+}
+
+#[test]
+fn save_base_records_the_new_base_and_leaves_the_head_as_it_is() {
+    let (fx, id, ws, onto) = conflicting();
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["base"], onto.as_str(), "{doc}");
+    assert_eq!(doc["new_head"], head.as_str(), "{doc}");
+    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
+    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(reference(&fx, &id, "head"), head);
+    let text = stw(&fx.path, &["save", &id, "--base", &onto]);
+    assert!(text.status.success());
+    assert!(String::from_utf8(text.stdout)
+        .unwrap()
+        .contains("up to date"));
+}
+
+#[test]
+fn save_base_alone_corrects_a_head_that_is_already_saved() {
+    let (fx, id, ws, onto) = conflicting();
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    json(&fx.path, &["save", &id], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["kind"], json!(null), "{doc}");
+    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
+    let text = stw(&fx.path, &["save", &id, "--base", &onto]);
+    assert!(String::from_utf8(text.stdout)
+        .unwrap()
+        .contains("up to date"));
+}
+
+#[test]
+fn save_base_with_dry_run_writes_nothing() {
+    let (fx, id, ws, onto) = conflicting();
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &id, "--base", &onto, "--dry-run"], 0);
+    assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert_eq!(doc["base"], onto.as_str(), "{doc}");
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn the_current_base_is_accepted_and_reported_unchanged() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
+    assert_eq!(doc["outcome"], "unchanged", "{doc}");
+    assert_eq!(doc["base"], base.as_str(), "{doc}");
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn save_base_refuses_what_is_no_base_of_the_head() {
+    let (fx, id, ws, onto) = conflicting();
+    let fixture_base = git(&fx.path, &["rev-parse", &format!("{onto}^")]);
+    let blob = git(&fx.path, &["rev-parse", "HEAD:a"]);
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    let other = commit(&fx.path, "b", "b\n", "later on main");
+    let own_two = own(&ws, "two", "2\n", "two");
+    let refused = |rev: &str, code: &str| {
+        let before = state(&fx);
+        let doc = json(&fx.path, &["save", &id, "--base", rev], 1);
+        assert_eq!(doc["outcome"], "refused", "{doc}");
+        assert_eq!(doc["error"]["code"], code, "{doc}");
+        assert!(
+            !doc["error"]["next"].as_str().unwrap_or("x").is_empty(),
+            "{doc}"
+        );
+        assert_eq!(state(&fx), before, "{code}");
+    };
+    refused("no-such-rev", "missing-rev");
+    refused(&blob, "missing-rev");
+    refused(&other, "base-not-ancestor");
+    // `onto` is a commit of main between the old base and the own commits
+    refused(&fixture_base, "base-foreign-commit");
+    // a commit of the change itself is a valid base only if everything above it is the change's own
+    let first_own = git(&ws, &["rev-parse", "HEAD^"]);
+    assert_ne!(first_own, own_two);
+    let doc = json(&fx.path, &["save", &id, "--base", &first_own], 0);
+    assert_eq!(doc["change"]["base"], first_own.as_str(), "{doc}");
+}
+
+#[test]
+fn save_base_refuses_a_commit_without_the_trailer_between() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, "one", "1\n", "one");
+    commit(&ws, "plain", "p\n", "no trailer");
+    own(&ws, "two", "2\n", "two");
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
+    assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn save_base_refuses_the_commits_of_another_change() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (parent, pws) = start(&fx.path);
+    let parent_head = own(&pws, "p", "p\n", "parent");
+    json(&fx.path, &["save", &parent], 0);
+    let doc = json(
+        &fx.path,
+        &["start", "--name", "child", "--base", &parent_head],
+        0,
+    );
+    let child = doc["change"]["id"].as_str().unwrap().to_string();
+    let cws = Path::new(doc["change"]["workspace"].as_str().unwrap()).to_path_buf();
+    own(&cws, "c", "c\n", "child");
+    let before = state(&fx);
+    let doc = json(&fx.path, &["save", &child, "--base", &base], 1);
+    assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
+    assert_eq!(state(&fx), before);
+    // the head of the parent is a base of the child: only its own commit lies above it
+    let doc = json(&fx.path, &["save", &child, "--base", &parent_head], 0);
+    assert_eq!(doc["change"]["base"], parent_head.as_str(), "{doc}");
+}
+
+#[test]
+fn a_stacked_child_names_the_parent_head_after_a_rebase_with_conflicts() {
+    let fx = fixture();
+    let (parent, pws) = start(&fx.path);
+    let first = own(&pws, "a", "parent\n", "parent edits a");
+    json(&fx.path, &["save", &parent], 0);
+    let doc = json(&fx.path, &["start", "--name", "child"], 0);
+    let child = doc["change"]["id"].as_str().unwrap().to_string();
+    let cws = Path::new(doc["change"]["workspace"].as_str().unwrap()).to_path_buf();
+    own(&cws, "a", "child\n", "child edits a");
+    json(&fx.path, &["save", &child], 0);
+    rebase_with_conflict(&cws, &first, "child on parent\n");
+    let doc = json(&fx.path, &["save", &child, "--base", &first], 0);
+    assert_eq!(doc["change"]["base"], first.as_str(), "{doc}");
+    assert_eq!(
+        doc["change"]["head"],
+        git(&cws, &["rev-parse", "HEAD"]).as_str(),
+        "{doc}"
+    );
+}
+
+#[test]
+fn the_help_of_save_names_the_base_option() {
+    let out = stw(Path::new(env!("CARGO_MANIFEST_DIR")), &["save", "--help"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("--base <REV>"), "{text}");
+}
