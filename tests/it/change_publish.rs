@@ -418,3 +418,76 @@ fn publish_uses_only_explicit_ref_under_push_default_and_pushurl() {
         format!("refs/heads/explicit {head}")
     );
 }
+
+/// An http server on a local port that answers every request with `401`, so that git asks its credential helper.
+fn challenge_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"t\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    (port, stop)
+}
+
+#[test]
+fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, dir, _bare) = published_repo();
+    let (id, ws) = named(&fx, "x");
+    commit(&ws, "one", "1\n", "one");
+    let (port, stop) = challenge_server();
+    fx.set_origin_url(&format!("http://127.0.0.1:{port}/o/r.git"));
+    // a helper in the user's global config, like `whr-gh-token`: it reads the workspace name from its environment
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".config/git")).unwrap();
+    let seen = dir.path().join("seen");
+    let helper = dir.path().join("helper.sh");
+    std::fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\n{{ echo \"name=${{WHR_WORKSPACE_NAME:-}}\"; echo \"token=${{GH_TOKEN:-}}\"; }} >> '{}'\n\
+             printf 'username=u\\npassword=p\\n'\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        home.join(".config/git/config"),
+        format!("[credential]\n\thelper = !{}\n", helper.display()),
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("HOME", &home)
+        .env("WHR_WORKSPACE_NAME", "the-workspace")
+        .env("GH_TOKEN", "SECRET-VALUE")
+        .stdin(std::process::Stdio::null())
+        .args(["change", "publish", &id, "--branch", "explicit", "--json"])
+        .output()
+        .unwrap();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let seen = std::fs::read_to_string(&seen).expect("the helper was not called");
+    assert!(seen.contains("name=the-workspace\n"), "{seen}");
+    assert!(
+        seen.contains("token=\n"),
+        "token reached the helper: {seen}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("SECRET-VALUE"));
+}

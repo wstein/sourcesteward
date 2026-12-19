@@ -1330,6 +1330,9 @@ const KEEP: &[&str] = &[
     "no_proxy",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
+    // not a secret: the credential helper of the whr containers (`whr-gh-token`) picks the token file of this
+    // workspace with it; without it the helper finds no token and git stops at `terminal prompts disabled`
+    "WHR_WORKSPACE_NAME",
 ];
 
 /// Variables whose values may hold secrets: their values are redacted from every error and output.
