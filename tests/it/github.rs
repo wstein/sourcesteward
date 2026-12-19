@@ -197,6 +197,7 @@ fn json_field_names_are_the_documented_ones() {
             "oplog_hooks",
             "pull_requests",
             "open_issues",
+            "open_changes",
             "error"
         ])
     );

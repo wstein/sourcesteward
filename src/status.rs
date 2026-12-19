@@ -1604,6 +1604,9 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
         }
         return;
     };
+    if count == 0 && changes["landed_unpushed"].as_u64().unwrap_or(0) == 0 {
+        return;
+    }
     out.push_str(&format!("    Open Changes: {count}\n"));
     if let Some(phases) = changes["phases"]
         .as_object()

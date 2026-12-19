@@ -1252,15 +1252,23 @@ pub(super) fn status_row(
                 .filter_map(|entry| crate::github::parse_utc(text(entry, "created"))),
         )
         .max();
+    let phase = phase_with_dependency(&review, || {
+        let subjects =
+            subjects.ok_or_else(|| Issue::incomplete("base dependency could not be read"))?;
+        Ok(base_dependency(&review, subjects)?.is_some())
+    })
+    .unwrap_or("unknown");
+    let mut workflow = workflow(ctx, &review)?;
+    if phase == "unknown" && workflow["next_action"] == "ready" {
+        workflow["next_action"] = json!("unknown");
+        workflow["review_ready"] = json!(false);
+    }
     Ok(json!({
         "id": subject.change.id,
         "title": review.title(),
         "head": subject.change.head.to_string(),
-        "phase": phase_with_dependency(&review, || {
-            let subjects = subjects.ok_or_else(|| Issue::incomplete("base dependency could not be read"))?;
-            Ok(base_dependency(&review, subjects)?.is_some())
-        })?,
-        "workflow": workflow(ctx, &review)?,
+        "phase": phase,
+        "workflow": workflow,
         "votes_summary": view.as_ref().map(votes_summary).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]})),
         "blocking_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "blocking").count()),
         "nit_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "nit").count()),

@@ -237,7 +237,7 @@ pub(crate) fn open_changes(
     let mut closed_complete = false;
     if let Ok(ids) = ctx.ids(CLOSED) {
         let total = ids.len();
-        for id in ids.into_iter().take(MAX_ITEMS) {
+        for id in ids {
             if Instant::now() >= deadline {
                 break;
             }
@@ -253,8 +253,7 @@ pub(crate) fn open_changes(
         .chain(closed.iter())
         .collect::<Vec<_>>();
     let records =
-        (complete_subjects.is_some() && closed_complete && all_records.len() <= MAX_ITEMS)
-            .then_some(all_records.as_slice());
+        (complete_subjects.is_some() && closed_complete).then_some(all_records.as_slice());
     for subject in &subjects {
         if Instant::now() >= deadline {
             break;

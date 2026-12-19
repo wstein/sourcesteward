@@ -1,7 +1,7 @@
 //! Local review workflow and metadata proofs in disposable repositories.
 use std::{fs, path::Path, process::Command, thread};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::change::{commit, fixture, git, json as change, start};
 
@@ -2651,6 +2651,13 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"].clone()
     };
     assert_eq!(status()["count"], 0);
+    let text = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["status", "--root", fx.path.to_str().unwrap(), "--offline", "--long"])
+        .output().unwrap();
+    assert!(text.status.success());
+    assert!(!String::from_utf8_lossy(&text.stdout).contains("Open Changes: 0"));
+    assert!(!String::from_utf8_lossy(&text.stdout).contains("Landed, ahead of local upstream: 0"));
     let (active, workspace) = start(&fx.path);
     commit(
         &workspace,
@@ -2743,6 +2750,17 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
     let ready = status();
     assert_eq!(ready["items"][0]["phase"], "ready-to-land");
     assert_eq!(ready["items"][0]["votes_summary"]["code_review"], 2);
+    let invalid = fx.path.join("invalid-meta");
+    fs::write(&invalid, b"unreadable record").unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", invalid.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", "refs/stw/changes/G00000000001/meta", &blob]);
+    let incomplete = status();
+    let row = incomplete["items"].as_array().unwrap().iter().find(|row| row["id"] == active).unwrap();
+    assert_eq!(row["phase"], "unknown");
+    assert_eq!(row["title"], ready["items"][0]["title"]);
+    assert_eq!(row["votes_summary"]["code_review"], 2);
+    assert_eq!(row["nit_count"], 1);
+    assert_eq!(row["workflow"]["review_ready"], false);
 }
 
 #[test]
@@ -2842,6 +2860,84 @@ fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
     for row in projection["items"].as_array().unwrap() {
         assert!(row["net_diff"].is_null(), "{row}");
     }
+}
+
+#[test]
+fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_records() {
+    let fx = fixture();
+    let (id, workspace) = start(&fx.path);
+    let head = commit(
+        &workspace,
+        "owned-new",
+        "owned\n",
+        &format!("Own work\n\nStw-Id: {id}"),
+    );
+    change(&workspace, &["save", &id], 0);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let template: Value = serde_json::from_str(&git(
+        &fx.path,
+        &["cat-file", "blob", &format!("refs/stw/changes/{id}/meta")],
+    ))
+    .unwrap();
+    let metadata = fx.path.join("closed-fixture.json");
+    let install = |other: &str, tip: &str, stale: bool| {
+        let mut record = template.clone();
+        record["id"] = json!(other);
+        if stale {
+            for fact in record["facts"].as_array_mut().unwrap() {
+                if fact["k"] == "base" {
+                    fact["v"] = json!(head);
+                }
+            }
+        }
+        fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
+        let blob = git(&fx.path, &["hash-object", "-w", metadata.to_str().unwrap()]);
+        git(
+            &fx.path,
+            &[
+                "update-ref",
+                &format!("refs/stw/recovery/{other}/meta"),
+                &blob,
+            ],
+        );
+        git(
+            &fx.path,
+            &[
+                "update-ref",
+                &format!("refs/stw/recovery/{other}/head"),
+                tip,
+            ],
+        );
+    };
+    for number in 0..101 {
+        install(&format!("G{number:011}"), &base, true);
+    }
+    let status = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args([
+                "status",
+                "--root",
+                fx.path.to_str().unwrap(),
+                "--offline",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"]
+            ["items"][0]
+            .clone()
+    };
+    let row = status();
+    assert_eq!(row["commit_count"], 1, "{row}");
+    assert_eq!(
+        row["net_diff"],
+        json!({"additions":1,"deletions":0,"files":1})
+    );
+    install("G00000000102", &head, false);
+    let row = status();
+    assert!(row["commit_count"].is_null(), "{row}");
+    assert!(row["net_diff"].is_null(), "{row}");
 }
 
 #[test]

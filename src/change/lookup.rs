@@ -181,7 +181,12 @@ pub(super) fn lists_before(
     deadline: Option<std::time::Instant>,
 ) -> Result<bool> {
     let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
-    change.base()?;
+    let valid_base = if deadline.is_some() {
+        change.base().is_ok()
+    } else {
+        change.base()?;
+        true
+    };
     let bases: HashSet<ObjectId> = change
         .facts("base")
         .filter_map(|f| f["v"].as_str())
@@ -208,7 +213,15 @@ pub(super) fn lists_before(
     }
     for tip in tips {
         let mut current = tip;
-        for _ in 0..WALK_LIMIT {
+        // Status may prove an unrelated tip absent even when its recorded
+        // base is stale. Beyond the ownership limit we only prove absence;
+        // a possible competing claim beyond that limit remains unknown.
+        let limit = if deadline.is_some() {
+            10_000
+        } else {
+            WALK_LIMIT
+        };
+        for step in 0..limit {
             if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                 return Err(incomplete());
             }
@@ -216,6 +229,9 @@ pub(super) fn lists_before(
                 break;
             }
             if current == wanted {
+                if deadline.is_some() && (step >= WALK_LIMIT || !valid_base) {
+                    return Err(incomplete());
+                }
                 return Ok(true);
             }
             let Ok(commit) = ctx.repo.find_commit(current) else {
@@ -227,11 +243,13 @@ pub(super) fn lists_before(
             let parent = commit.parent_ids().next().map(|p| p.detach());
             match parent {
                 Some(parent) => current = parent,
-                None if deadline.is_some() => return Err(incomplete()),
-                None => break,
+                None => {
+                    current = ObjectId::null(current.kind());
+                    break;
+                }
             }
         }
-        if deadline.is_some() && !bases.contains(&current) {
+        if deadline.is_some() && !current.is_null() && !bases.contains(&current) {
             return Err(incomplete());
         }
     }
