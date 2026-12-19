@@ -94,6 +94,9 @@ pub(crate) enum Command {
         resolved: bool,
         #[arg(long, requires = "resolved")]
         by_head: Option<String>,
+        /// Change that records the resolving patch set (full ID or unique prefix)
+        #[arg(long, requires_all = ["resolved", "by_head"])]
+        by_change: Option<String>,
         #[arg(long, conflicts_with = "reopen", requires = "note")]
         skipped: bool,
         #[arg(long)]
@@ -423,6 +426,7 @@ impl Command {
                 id,
                 resolved,
                 by_head,
+                by_change,
                 skipped,
                 reopen,
                 note,
@@ -432,6 +436,11 @@ impl Command {
                     return Err(Issue::new(2, "usage", "select one resolution action"));
                 }
                 bounded_note(&note, skipped)?;
+                let target = match (&by_change, &by_head) {
+                    (Some(target), Some(head)) => Some(resolving_change(ctx, target, head)?),
+                    (None, _) => None,
+                    _ => return Err(Issue::new(2, "usage", "--by-change requires --by-head")),
+                };
                 let (subject, ps) = for_head(ctx, &head)?;
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
@@ -445,16 +454,17 @@ impl Command {
                     .ok_or_else(|| {
                         Issue::new(1, "unknown-comment", "no top-level finding with this ID")
                     })?;
-                if let Some(head) = &by_head {
-                    let head = exact(head)?;
-                    if subject.patch(head)?.number < ps.number {
-                        return Err(Issue::new(
-                            1,
-                            "not-a-version",
-                            "resolving head must be current or newer",
-                        ));
+                let by_change = if let Some((cid, resolving)) = target {
+                    if cid == subject.change.id {
+                        require_resolving_order(resolving, ps)?;
                     }
-                }
+                    Some(cid)
+                } else {
+                    if let Some(head) = &by_head {
+                        require_resolving_order(subject.patch(exact(head)?)?, ps)?;
+                    }
+                    None
+                };
                 let owner = review.overview(ps).owner;
                 let allowed = if reopen {
                     actor.id != text(finding, "author")
@@ -471,17 +481,21 @@ impl Command {
                 } else {
                     "open"
                 };
-                append(
-                    ctx,
-                    &actor,
-                    &subject,
-                    ps,
-                    base,
-                    json!({"kind":"resolve",
-                        "target":id, "state":state, "by_head":by_head, "note":policy::clean(&note,2000), "authorized":true,
-                    }),
-                    |_, _| Ok(()),
-                )
+                let mut fields = json!({"kind":"resolve",
+                    "target":id, "state":state, "by_head":by_head, "note":policy::clean(&note,2000), "authorized":true,
+                });
+                if let Some(target) = &by_change {
+                    fields["by_change"] = json!(target);
+                }
+                append(ctx, &actor, &subject, ps, base, fields, |_, _| {
+                    if let (Some(target), Some(head)) = (&by_change, &by_head) {
+                        let (cid, resolving) = resolving_change(ctx, target, head)?;
+                        if cid == subject.change.id {
+                            require_resolving_order(resolving, ps)?;
+                        }
+                    }
+                    Ok(())
+                })
             }
             Self::Status { change, all, .. } => {
                 let subjects = if all {
@@ -703,6 +717,43 @@ fn exact(raw: &str) -> Result<ObjectId> {
     oid(raw).ok_or_else(|| Issue::new(2, "usage", "use a full lower-case commit SHA"))
 }
 
+fn require_resolving_order(resolving: PatchSet, finding: PatchSet) -> Result<()> {
+    if resolving.number < finding.number {
+        return Err(Issue::new(
+            1,
+            "not-a-version",
+            "resolving head must be current or newer",
+        ));
+    }
+    Ok(())
+}
+
+fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, PatchSet)> {
+    let cid = ctx.resolve(target).map_err(|error| {
+        if error.code == "ambiguous-id" {
+            Issue::new(1, "ambiguous", error.message)
+        } else {
+            error.into()
+        }
+    })?;
+    let change = ctx.load(&cid)?;
+    if change.status() == "abandoned" {
+        return Err(Issue::new(
+            1,
+            "by-change-abandoned",
+            "resolving Change is abandoned",
+        ));
+    }
+    let head = exact(raw_head)?;
+    let target = Subject::load(ctx, change)?;
+    let resolving = target.patch(head)?;
+    ctx.repo
+        .find_commit(head)
+        .map_err(|_| Issue::new(3, "unreadable", "resolving commit object is not readable"))?;
+    versions::require_unique(ctx, &cid, head)?;
+    Ok((cid, resolving))
+}
+
 fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
     let head = exact(raw)?;
     let subject = versions::resolve(ctx, Some(raw)).map_err(|error| {
@@ -856,6 +907,17 @@ fn render_text(doc: &Value) -> String {
                         vote["value"].as_i64().unwrap_or_default(),
                         text(vote, "model")
                     ));
+                }
+                for resolution in version["resolutions"].as_array().into_iter().flatten() {
+                    if let Some(target) = resolution["by_change"].as_str() {
+                        let head = text(resolution, "by_head");
+                        lines.push(format!(
+                            "  {} resolved by {} {}",
+                            text(resolution, "finding"),
+                            target,
+                            &head[..10]
+                        ));
+                    }
                 }
                 for finding in version["open_findings"].as_array().into_iter().flatten() {
                     lines.push(format!(
@@ -1276,6 +1338,27 @@ pub(super) fn status_row(
     }))
 }
 
+fn resolutions(rows: &[&Value]) -> Vec<Value> {
+    let mut latest = BTreeMap::new();
+    for row in rows {
+        if row["kind"] == "resolve" && row["authorized"] == true {
+            latest.insert(text(row, "target"), *row);
+        }
+    }
+    latest
+        .into_values()
+        .filter(|row| row["state"] == "resolved")
+        .map(|row| {
+            let mut result =
+                json!({"finding":row["target"], "by_head":row["by_head"], "note":row["note"]});
+            if let Some(target) = row.get("by_change") {
+                result["by_change"] = target.clone();
+            }
+            result
+        })
+        .collect()
+}
+
 fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
         let view = review.overview(ps);
@@ -1307,7 +1390,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
             "base":review.effective_base(ps).map(|id|id.to_string()).unwrap_or_default(),
             "state":view.state, "verdict":view.assessment.verdict, "author":view.assessment.author,
             "owner":view.owner, "votes":votes, "reviewer":view.assessment.author, "reviewer_votes":votes_summary(&view)["votes"], "entries":entries,
-            "open_findings":view.findings.iter().take(20).collect::<Vec<_>>(),
+            "open_findings":view.findings.iter().take(20).collect::<Vec<_>>(), "resolutions":resolutions(&view.rows),
             "open_findings_truncated":view.findings.len()>20,"blocking_open":view.blocking(),"carry_over":carry_over,
         });
         if !view.assessment.model.is_empty() { row["author_model"] = json!(view.assessment.model); }

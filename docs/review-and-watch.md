@@ -44,6 +44,18 @@ including a recorded publication branch, are refused. Repository-local
 mirror or push refspec configuration is refused before saving or sending
 anything.
 
+A follow-up Change can resolve an earlier finding with
+`stw review resolve --head SOURCE_HEAD c1 --resolved --by-head TARGET_HEAD --by-change TARGET_ID`.
+The target may be a unique ID prefix or an exact ID, including a landed
+Change. The target head must be a readable recorded patch set of that Change
+with unique membership; abandoned Changes are refused. This evidence proves
+the local identity and existence of the follow-up, and the reviewer evaluates
+whether it fixes the finding. The owner or human still authorizes the
+resolution. A subsequent target rewrite does not invalidate recorded evidence;
+reopen the finding if needed. The review chain stores the full target ID and
+head locally, and `review status` exposes the effective resolution. An older
+reader rejects chains that contain the new `by_change` field as incomplete.
+
 Review refs stay local. The product Change metadata format is unchanged.
 The current reader accepts older format-1 actions without the optional `Stw-Independent` and
 `Stw-Deliver` trailers. Once a newer writer records these trailers, an older `stw 0.6.0` reader

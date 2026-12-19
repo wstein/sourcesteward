@@ -759,6 +759,9 @@ Options:
       --by-head <BY_HEAD>
 
 
+      --by-change <BY_CHANGE>
+          Change that records the resolving patch set (full ID or unique prefix)
+
       --skipped
 
 

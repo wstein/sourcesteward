@@ -3079,3 +3079,497 @@ fn repository_status_refuses_special_local_change_state_without_blocking() {
     assert_eq!(projection["items"][0]["phase"], "unknown");
     assert!(projection["items"][0]["net_diff"].is_null());
 }
+
+fn cross_change_finding(repo: &Path) -> (String, std::path::PathBuf, String) {
+    let (id, workspace, head) = saved(repo);
+    review(repo, "terra-1", &["start", &id], 0);
+    review(
+        repo,
+        "sol-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Fix in a separate Change",
+        ],
+        0,
+    );
+    (id, workspace, head)
+}
+
+fn cross_change_target(repo: &Path, file: &str) -> (String, std::path::PathBuf, String) {
+    let (id, workspace) = start(repo);
+    let head = commit(&workspace, file, "replacement evidence\n", file);
+    change(&workspace, &["save", &id], 0);
+    (id, workspace, head)
+}
+
+fn cross_resolution(
+    repo: &Path,
+    actor: &str,
+    from: &str,
+    target: &str,
+    head: &str,
+    exit: i32,
+) -> Value {
+    review(
+        repo,
+        actor,
+        &[
+            "resolve",
+            "--head",
+            from,
+            "c1",
+            "--resolved",
+            "--by-head",
+            head,
+            "--by-change",
+            target,
+            "--note",
+            "Follow-up evidence",
+        ],
+        exit,
+    )
+}
+
+#[test]
+fn resolve_by_change_stores_change_and_head_and_only_changes_review_metadata() {
+    let fx = fixture();
+    let (a, _, from) = cross_change_finding(&fx.path);
+    let (b, _, head) = cross_change_target(&fx.path, "follow-up.txt");
+    let reference = format!("refs/stw/review/{a}/meta");
+    let before = git(
+        &fx.path,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    let old = git(&fx.path, &["rev-parse", &reference]);
+    let denied = cross_resolution(&fx.path, "outsider", &from, &b, &head, 0);
+    assert_eq!(denied["warning"], "not-author");
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), old);
+    let entry = cross_resolution(&fx.path, "terra-1", &from, &b[..8], &head, 0);
+    assert_eq!(entry["by_change"], b);
+    assert_eq!(entry["by_head"], head);
+    let updated = git(&fx.path, &["rev-parse", &reference]);
+    assert_ne!(updated, old);
+    assert_eq!(
+        git(
+            &fx.path,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        before.replace(
+            &format!("{reference} {old}"),
+            &format!("{reference} {updated}")
+        )
+    );
+    let payload = git(&fx.path, &["show", &format!("{reference}:comments.json")]);
+    assert!(payload.len() <= 16_384);
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["by_change"], b);
+    assert_eq!(payload["by_head"], head);
+    for commit in [&from, &head] {
+        assert!(!git(&fx.path, &["show", "-s", "--format=%B", commit]).contains("Refs-Finding:"));
+    }
+    let status = review(&fx.path, "terra-1", &["status", &a], 0);
+    let ps = &status["subjects"][0]["versions"][0];
+    assert_eq!(ps["open_findings"], json!([]));
+    assert_eq!(
+        ps["resolutions"],
+        json!([{"finding":"c1","by_change":b,"by_head":head,"note":"Follow-up evidence"}])
+    );
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Reviewed the follow-up evidence.").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &from,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["check", &a], 0)["submittable"],
+        true
+    );
+    let text = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["review", "status", &a, "--as", "terra-1"])
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout).contains(&format!("resolved by {b} {}", &head[..10]))
+    );
+    review(
+        &fx.path,
+        "terra-1",
+        &["resolve", "--head", &from, "c1", "--reopen"],
+        0,
+    );
+    let reopened = review(&fx.path, "terra-1", &["status", &a], 0);
+    assert_eq!(
+        reopened["subjects"][0]["versions"][0]["resolutions"],
+        json!([])
+    );
+    assert_eq!(
+        reopened["subjects"][0]["versions"][0]["open_findings"][0]["id"],
+        "c1"
+    );
+}
+
+#[test]
+fn resolve_by_change_refuses_unknown_wrong_abandoned_and_ambiguous_evidence() {
+    let fx = fixture();
+    let (a, _, from) = cross_change_finding(&fx.path);
+    let (b, _, head) = cross_change_target(&fx.path, "follow-up.txt");
+    let (_, _, unrelated) = cross_change_target(&fx.path, "third.txt");
+    let unrecorded = git(&fx.path, &["rev-parse", "HEAD"]);
+    let reference = format!("refs/stw/review/{a}/meta");
+    let before = git(&fx.path, &["rev-parse", &reference]);
+    for (target, evidence, exit, code) in [
+        ("G00000000001", head.as_str(), 1, "not-a-change"),
+        ("not an id", head.as_str(), 2, "bad-id"),
+        (b.as_str(), "short", 2, "usage"),
+        (b.as_str(), unrelated.as_str(), 1, "not-a-version"),
+        (b.as_str(), unrecorded.as_str(), 1, "not-a-version"),
+    ] {
+        assert_eq!(
+            cross_resolution(&fx.path, "terra-1", &from, target, evidence, exit)["code"],
+            code
+        );
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    }
+    let outside = fixture();
+    let (foreign, _, foreign_head) = cross_change_target(&outside.path, "foreign.txt");
+    assert_eq!(
+        cross_resolution(&fx.path, "terra-1", &from, &foreign, &foreign_head, 1)["code"],
+        "not-a-change"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    // An independently recorded patch-set head from B is ambiguous even when
+    // the operator explicitly names B.
+    let (other, other_ws) = start(&fx.path);
+    git(&other_ws, &["checkout", "--detach", &head]);
+    change(&other_ws, &["save", &other], 0);
+    assert_eq!(
+        cross_resolution(&fx.path, "terra-1", &from, &b, &head, 1)["code"],
+        "ambiguous"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    change(&fx.path, &["abandon", &b], 0);
+    assert_eq!(
+        cross_resolution(&fx.path, "terra-1", &from, &b, &head, 1)["code"],
+        "by-change-abandoned"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    for args in [
+        vec![
+            "resolve",
+            "--head",
+            &from,
+            "c1",
+            "--resolved",
+            "--by-change",
+            &b,
+        ],
+        vec![
+            "resolve",
+            "--head",
+            &from,
+            "c1",
+            "--reopen",
+            "--by-change",
+            &b,
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .arg("review")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    }
+    let recorded_meta = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/recovery/{b}/meta")],
+    );
+    for fake in ["G00000000001", "G00000000002"] {
+        git(
+            &fx.path,
+            &[
+                "update-ref",
+                &format!("refs/stw/changes/{fake}/meta"),
+                &recorded_meta,
+            ],
+        );
+    }
+    assert_eq!(
+        cross_resolution(&fx.path, "terra-1", &from, "G000", &head, 1)["code"],
+        "ambiguous"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+}
+
+#[test]
+fn resolve_by_change_refuses_unreadable_saved_target() {
+    let fx = fixture();
+    let (a, _, from) = cross_change_finding(&fx.path);
+    let (b, _, head) = cross_change_target(&fx.path, "missing.txt");
+    let reference = format!("refs/stw/review/{a}/meta");
+    let before = git(&fx.path, &["rev-parse", &reference]);
+    let object = fx
+        .path
+        .join(".git/objects")
+        .join(&head[..2])
+        .join(&head[2..]);
+    fs::remove_file(object).unwrap();
+    let refusal = cross_resolution(&fx.path, "terra-1", &from, &b, &head, 3);
+    assert_eq!(refusal["code"], "unreadable");
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+}
+
+#[test]
+fn resolve_by_change_accepts_landed_and_historical_target_heads() {
+    let fx = fixture();
+    let (a, _, from) = cross_change_finding(&fx.path);
+    let (b, workspace, head) = cross_change_target(&fx.path, "follow-up.txt");
+    fs::write(workspace.join("follow-up.txt"), "rewritten evidence\n").unwrap();
+    git(&workspace, &["add", "follow-up.txt"]);
+    git(
+        &workspace,
+        &["commit", "--amend", "-qm", "Rewrite evidence"],
+    );
+    let latest = git(&workspace, &["rev-parse", "HEAD"]);
+    let ancestry = Command::new("git")
+        .current_dir(&fx.path)
+        .args(["merge-base", "--is-ancestor", &head, &latest])
+        .status()
+        .unwrap();
+    assert_eq!(ancestry.code(), Some(1));
+    change(&workspace, &["save", &b], 0);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["branch", "landing", &base]);
+    change(
+        &fx.path,
+        &[
+            "land",
+            &b,
+            "--into",
+            "refs/heads/landing",
+            "--expect-head",
+            &latest,
+        ],
+        0,
+    );
+    assert_eq!(
+        cross_resolution(&fx.path, "terra-1", &from, &b, &head, 0)["by_head"],
+        head
+    );
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &a], 0)["subjects"][0]["versions"][0]
+            ["resolutions"][0]["by_change"],
+        b
+    );
+}
+
+#[test]
+fn resolve_by_change_keeps_same_change_order_and_legacy_fields() {
+    let fx = fixture();
+    let (a, workspace, from) = cross_change_finding(&fx.path);
+    let later = commit(&workspace, "later.txt", "new\n", "Later");
+    change(&workspace, &["save", &a], 0);
+    // An explicitly named source Change uses the original version-order rule.
+    let entry = cross_resolution(&fx.path, "terra-1", &from, &a, &later, 0);
+    assert_eq!(entry["by_change"], a);
+    let legacy = review(
+        &fx.path,
+        "terra-1",
+        &[
+            "resolve",
+            "--head",
+            &from,
+            "c1",
+            "--resolved",
+            "--by-head",
+            &later,
+        ],
+        0,
+    );
+    assert!(legacy.get("by_change").is_none());
+    let status = review(&fx.path, "terra-1", &["status", &a], 0);
+    assert_eq!(
+        status["subjects"][0]["versions"][0]["resolutions"],
+        json!([{"finding":"c1","by_head":later,"note":""}])
+    );
+    review(&fx.path, "terra-1", &["start", &a], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment",
+            "--head",
+            &later,
+            "--file",
+            "later.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "New finding",
+        ],
+        0,
+    );
+    assert_eq!(
+        cross_resolution(&fx.path, "terra-1", &later, &a, &from, 1)["code"],
+        "not-a-version"
+    );
+}
+
+#[test]
+fn resolve_by_change_survives_source_restack_and_target_rewrite() {
+    let fx = fixture();
+    let (a, workspace, from) = cross_change_finding(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (b, follow_up, head) = cross_change_target(&fx.path, "follow-up.txt");
+    cross_resolution(&fx.path, "terra-1", &from, &b, &head, 0);
+    // Rewrite the follow-up; the previously saved head remains evidence.
+    fs::write(follow_up.join("follow-up.txt"), "new follow-up version\n").unwrap();
+    git(&follow_up, &["add", "follow-up.txt"]);
+    git(
+        &follow_up,
+        &["commit", "--amend", "-qm", "Rewrite follow-up"],
+    );
+    change(&follow_up, &["save", &b], 0);
+    let rationale = fx.path.join("rationale.txt");
+    fs::write(&rationale, "Reviewed the exact patch and the resolution.").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &from,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            rationale.to_str().unwrap(),
+        ],
+        0,
+    );
+    let onto = commit(&fx.path, "upstream.txt", "upstream\n", "Upstream");
+    git(&workspace, &["rebase", "--onto", &onto, &base]);
+    change(&workspace, &["save", &a], 0);
+    let to = git(&workspace, &["rev-parse", "HEAD"]);
+    review(
+        &fx.path,
+        "sol-1",
+        &["carry", "--from", &from, "--to", &to],
+        0,
+    );
+    let status = review(&fx.path, "terra-1", &["status", &a], 0);
+    assert_eq!(
+        status["subjects"][0]["versions"][0]["resolutions"][0]["by_head"],
+        head
+    );
+    assert_eq!(
+        status["subjects"][0]["versions"][1]["open_findings"],
+        json!([])
+    );
+    assert_eq!(
+        status["subjects"][0]["versions"][1]["verdict"],
+        "clear-carried"
+    );
+}
+
+#[test]
+fn store_rejects_by_change_on_non_resolved_or_noncanonical_inline_actions() {
+    use std::{io::Write, process::Stdio};
+    let fx = fixture();
+    let (a, _, from) = cross_change_finding(&fx.path);
+    let (b, _, head) = cross_change_target(&fx.path, "follow-up.txt");
+    cross_resolution(&fx.path, "terra-1", &from, &b, &head, 0);
+    let reference = format!("refs/stw/review/{a}/meta");
+    let original = git(&fx.path, &["rev-parse", &reference]);
+    let original_payload: Value = serde_json::from_str(&git(
+        &fx.path,
+        &["show", &format!("{reference}:comments.json")],
+    ))
+    .unwrap();
+    let parents = git(&fx.path, &["show", "-s", "--format=%P", &reference]);
+    let parents: Vec<_> = parents.split_whitespace().collect();
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &reference]);
+    for (field, invalid) in [
+        ("state", json!("skipped")),
+        ("state", json!("open")),
+        ("by_change", json!("g00000000001")),
+        ("by_change", Value::Null),
+        ("by_head", json!("invalid")),
+    ] {
+        let mut payload = original_payload.clone();
+        let action_message = if field == "state" {
+            message.replace(
+                "Stw-State: resolved",
+                &format!("Stw-State: {}", invalid.as_str().unwrap()),
+            )
+        } else {
+            payload[field] = invalid;
+            message.clone()
+        };
+        let file = fx.path.join("invalid-inline.json");
+        fs::write(&file, serde_json::to_vec(&payload).unwrap()).unwrap();
+        let blob = git(
+            &fx.path,
+            &["hash-object", "-w", "--", file.to_str().unwrap()],
+        );
+        let mut writer = Command::new("git")
+            .current_dir(&fx.path)
+            .arg("mktree")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            writer.stdin.take().unwrap(),
+            "100644 blob {blob}\tcomments.json"
+        )
+        .unwrap();
+        let tree = writer.wait_with_output().unwrap();
+        assert!(tree.status.success());
+        let tree = String::from_utf8(tree.stdout).unwrap();
+        let corrupted = git(
+            &fx.path,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                parents[0],
+                "-p",
+                parents[1],
+                "-p",
+                parents[2],
+                "-m",
+                &action_message,
+            ],
+        );
+        git(&fx.path, &["update-ref", &reference, &corrupted, &original]);
+        let result = review(&fx.path, "terra-1", &["status", &a], 3);
+        assert_eq!(result["state"], "unknown");
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), corrupted);
+        git(&fx.path, &["update-ref", &reference, &original, &corrupted]);
+    }
+}

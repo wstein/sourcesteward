@@ -43,6 +43,7 @@ const INLINE: &[&str] = &[
     "target",
     "authorized",
     "by_head",
+    "by_change",
     "note",
 ];
 const VOTES: &[&str] = &["Code-Review", "Verified"];
@@ -173,6 +174,15 @@ fn valid(entry: &Value, subject: &str) -> bool {
         && (text(entry, "kind") != "review" || !entry["independent"].is_boolean())
     {
         return false;
+    }
+    if let Some(target) = entry.get("by_change") {
+        if text(entry, "kind") != "resolve"
+            || text(entry, "state") != "resolved"
+            || !target.as_str().is_some_and(crate::change::id::is_canonical)
+            || oid(text(entry, "by_head")).is_none()
+        {
+            return false;
+        }
     }
     match text(entry, "kind") {
         "request" => {
