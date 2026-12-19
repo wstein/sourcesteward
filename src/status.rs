@@ -434,13 +434,25 @@ impl WorktreeInfo {
     }
 }
 
+/// A worktree that `stw change` moved into `.worktrees/.trash/` when it closed its Change: not a worktree in use.
+fn in_trash(dir: &std::path::Path) -> bool {
+    let mut up = dir.ancestors().skip(1);
+    up.next().and_then(|p| p.file_name()) == Some(std::ffi::OsStr::new(".trash"))
+        && up.next().and_then(|p| p.file_name()) == Some(std::ffi::OsStr::new(".worktrees"))
+}
+
 /// The linked worktrees of a repository, sorted by path: those whose directory exists (with the dirty check
 /// of their own), relative links, and the registrations whose checkout is gone (`missing`, and `prunable`
 /// unless locked).
 pub fn worktree_list(w: &crate::repo::worktrees::Worktrees) -> Vec<WorktreeInfo> {
     use crate::repo::worktrees::show;
     let mut v: Vec<WorktreeInfo> = Vec::new();
-    for l in w.linked.iter().chain(&w.relative) {
+    for l in w
+        .linked
+        .iter()
+        .chain(&w.relative)
+        .filter(|l| !in_trash(&l.dir))
+    {
         let missing = !l.dir.is_dir();
         let dirty = !missing
             && repo::open(&l.dir)
@@ -612,7 +624,13 @@ pub fn collect_local(
         let wts = crate::repo::worktrees::scan(&repo).ok();
         s.worktrees = wts
             .as_ref()
-            .map(|w| w.linked.len() + w.relative.iter().filter(|l| l.dir.is_dir()).count());
+            .map(|w| {
+                w.linked.iter().filter(|l| !in_trash(&l.dir)).count()
+                    + w.relative
+                        .iter()
+                        .filter(|l| l.dir.is_dir() && !in_trash(&l.dir))
+                        .count()
+            });
         if opts.worktrees {
             s.worktree_list = wts.as_ref().map(worktree_list);
         }

@@ -230,6 +230,31 @@ fn wt<'a>(v: &'a Value, suffix: &str) -> &'a Value {
 }
 
 #[test]
+fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_listed() {
+    let fx = with_worktrees();
+    let r = path_str(&fx.path);
+    let args = ["status", "--root", &r, "--offline", "--json", "--worktrees"];
+    let before = json_of(&stw(None, &args));
+    let c0 = fx.tip("main");
+    fx.branch("trashed", c0);
+    let trash = fx
+        .path
+        .join(".worktrees/.trash/W7RX2G077QV4-20261219T101500Z");
+    real_worktree_at(&fx, "trashed", "trashed", &trash);
+    assert!(git_worktrees(&fx).contains(".trash"));
+    let v = json_of(&stw(None, &args));
+    assert_eq!(
+        v["repos"][0]["worktree_list"], before["repos"][0]["worktree_list"],
+        "{v}"
+    );
+    assert_eq!(
+        v["repos"][0]["counts"]["worktrees"],
+        before["repos"][0]["counts"]["worktrees"]
+    );
+    assert!(!v.to_string().contains(".trash"), "{v}");
+}
+
+#[test]
 fn worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout() {
     let fx = with_worktrees();
     let r = path_str(&fx.path);
@@ -1334,4 +1359,13 @@ fn the_repositories_are_worked_on_at_most_16_at_a_time_and_in_order() {
     assert_eq!(done, (1..=40).collect::<Vec<_>>());
     assert!(peak.load(Ordering::SeqCst) <= 16, "{peak:?}");
     assert!(peak.load(Ordering::SeqCst) >= 2);
+}
+
+fn git_worktrees(fx: &Fx) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(&fx.path)
+        .args(["worktree", "list"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
