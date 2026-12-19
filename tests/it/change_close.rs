@@ -405,9 +405,21 @@ fn a_run_killed_after_the_move_is_finished_by_abandon_and_reopen_finds_the_trash
     run_with_path(&fx.path, &["abandon", &id], &path);
     assert!(!ws.exists() && live(&fx, &id));
     assert_eq!(trashed(&fx, &id).len(), 1);
+    // an older entry of the same id: the record names no folder, so the newest one is taken
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &format!(".worktrees/.trash/{id}-20200101T000000Z"),
+            "HEAD",
+        ],
+    );
     let doc = json(&fx.path, &["abandon", &id], 0);
     assert_eq!(doc["worktree_removed"], false, "{doc}");
-    assert_eq!(trashed(&fx, &id).len(), 1);
+    assert_eq!(trashed(&fx, &id).len(), 2);
     let doc = json(&fx.path, &["reopen", &id], 0);
     assert_eq!(doc["from"], "trash", "{doc}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
@@ -421,24 +433,47 @@ fn a_commit_made_after_the_checks_stops_the_close() {
     put(&ws, ".env", "y");
     let bin = tempfile::tempdir().unwrap();
     let git_bin = real_git();
-    // the last read of the checks is `status`; a commit lands before the move
+    // `status` is the last read of the checks; a commit lands right after it, before the move
     let path = fake_git_wrapping(
         bin.path(),
-        "worktree move",
+        "status --porcelain",
+        "",
         &format!(
-            "'{}' -C '{}' -c core.hooksPath=/dev/null commit -q --allow-empty -m late >&2",
+            "cd '{}'; '{}' -C '{}' -c core.hooksPath=/dev/null commit -q --allow-empty -m late >&2",
+            fx.path.display(),
             git_bin.display(),
             ws.display()
         ),
-        "",
     );
-    let doc = json_with_path(&fx.path, &["abandon", &id], &path, 0);
-    // the commit came after the head was compared: it is kept by the record and goes with the worktree
-    assert_eq!(doc["outcome"], "done", "{doc}");
-    let moved = trashed(&fx, &id).remove(0);
-    let late = git(&moved, &["rev-parse", "HEAD"]);
-    json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), late);
+    let doc = json_with_path(&fx.path, &["abandon", &id], &path, 1);
+    assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
+    assert!(ws.join(".env").is_file() && live(&fx, &id));
+    assert!(trashed(&fx, &id).is_empty());
+}
+
+#[test]
+fn a_dry_run_creates_nothing_and_reopen_takes_the_folder_the_record_names() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["abandon", &id, "--dry-run"], 0);
+    assert!(!fx.path.join(".worktrees/.trash").exists());
+    json(&fx.path, &["abandon", &id], 0);
+    // a newer name that is not the worktree of this Change
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &format!(".worktrees/.trash/{id}-29990101T000000Z"),
+            "HEAD",
+        ],
+    );
+    let doc = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(doc["from"], "trash", "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
 }
 
 #[test]

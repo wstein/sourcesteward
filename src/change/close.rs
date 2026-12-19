@@ -145,7 +145,6 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place) -> Result<Removal> {
     let Some((ws, admin)) = place.here() else {
         return Ok(Removal {
             process_check: "no worktree",
-            ..Removal::default()
         });
     };
     let cid = &change.id;
@@ -245,8 +244,6 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place) -> Result<Removal> {
 #[derive(Default)]
 struct Walk {
     files: Vec<PathBuf>,
-    /// Sockets, pipes and devices: they cannot be copied.
-    special: Vec<PathBuf>,
     nested: Vec<PathBuf>,
 }
 
@@ -266,8 +263,6 @@ impl Walk {
             }
         } else if meta.is_file() || meta.is_symlink() {
             self.files.push(rel.components().collect());
-        } else {
-            self.special.push(rel.components().collect());
         }
     }
 }
@@ -494,6 +489,7 @@ pub fn close(
             ));
         }
         let to = trash::fresh_path(ctx, &cid)?;
+        fs::create_dir_all(trash::dir(ctx))?;
         if let Err(why) = trash::relocate(ctx, ws, &to) {
             let mut message = format!("git worktree move: {why}");
             // git failed after the folder had moved: put it back
@@ -673,7 +669,15 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
     let in_trash = if resume || fresh {
         None
     } else {
-        trash::newest(ctx, cid)
+        // the folder that the record names, else the newest one of the id
+        change
+            .facts("closed")
+            .last()
+            .and_then(|f| f["trash"].as_str().map(str::to_string))
+            .filter(|name| !name.is_empty() && !name.contains('/') && !name.starts_with('.'))
+            .map(|name| trash::dir(ctx).join(name))
+            .filter(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+            .or_else(|| trash::newest(ctx, cid))
     };
     // closings of older versions copied the ignored files; a newer trash entry wins over the copy
     let copy = Some(archive_path(ctx, cid)?)
