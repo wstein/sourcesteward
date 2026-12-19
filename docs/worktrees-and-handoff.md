@@ -160,6 +160,8 @@ stw change save
   commits not saved yet. A remote-tracking branch or another local branch does not cut it, and there is no `--base`
   and no `--max-stack`: the border is the Change. A merge commit or a commit of another author ends the stack, as in
   `stw absorb`.
+- A commit that is reachable only through a merge (its second parent) is not in the stack: a hunk of such a commit is
+  `outside-change`, and a merge commit ends the stack.
 - A hunk whose removed lines come from a commit outside the stack (the base, the target, any older commit) is not
   folded: the plan names it `outside-change` and skips it. It stays staged.
 - Options as for `stw absorb`: the plan is the default (`--plan` is accepted), `--apply --plan-sum SUM` folds it,
@@ -171,7 +173,8 @@ stw change save
 - `stw change save` is a separate step and is named in the output. Until it runs, the record keeps the old head and
   `stw change show` lists the new one as `unsaved_head`. The save reads the fold (reflog entry `absorb: ...`) as a
   rewrite that replaces the old head: the edge `old head -> new head` has `supersedes`, the old head stays a predecessor,
-  and there is one work head, so `stw change land` sees no second tip. Commits made after the last save and folded into
+  and there is one work head, so `stw change land` sees no second tip. Several folds, and commits between them, before one
+  save are followed through the reflog the same way. Commits made after the last save and folded into
   are replaced as well. Without the save the record is not changed and has no second tip either.
 - Outside the detached worktree of a Change the command refuses with `not-a-change` and names `stw absorb`.
 
