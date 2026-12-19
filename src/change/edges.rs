@@ -20,6 +20,7 @@ const REFLOG_LIMIT: usize = 1000;
 const KEPT_LIMIT: usize = 20;
 
 pub struct Entry {
+    pub old: ObjectId,
     pub new: ObjectId,
     pub subject: String,
 }
@@ -32,8 +33,11 @@ pub fn reflog(admin: &Path) -> Vec<Entry> {
         .rev()
         .filter_map(|line| {
             let (head, subject) = line.split_once('\t').unwrap_or((line, ""));
-            let new = ObjectId::from_hex(head.split(' ').nth(1)?.as_bytes()).ok()?;
+            let mut ids = head.split(' ');
+            let old = ObjectId::from_hex(ids.next()?.as_bytes()).ok()?;
+            let new = ObjectId::from_hex(ids.next()?.as_bytes()).ok()?;
             Some(Entry {
+                old,
                 new,
                 subject: subject.to_string(),
             })
@@ -176,6 +180,20 @@ fn amend_evidence(log: &[Entry], new: ObjectId, old: ObjectId) -> bool {
         at += 1;
     }
     false
+}
+
+/// The head that the commits on top of `head` were made on: the reflog is followed down through `commit` entries, so a
+/// commit made after a rebase does not hide the rebase. A head that is no commit entry is its own answer.
+fn beneath_commits(log: &[Entry], head: ObjectId) -> ObjectId {
+    let mut at = head;
+    let mut seen = BTreeSet::new();
+    while seen.insert(at) {
+        match log.iter().find(|e| e.new == at && !moving(&e.subject)) {
+            Some(e) if action(&e.subject).starts_with("commit") => at = e.old,
+            _ => break,
+        }
+    }
+    at
 }
 
 /// `new` is the result of a rebase that started on the old head (or on work containing it).
@@ -456,7 +474,8 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         if !supersedes && origin == "work" {
             supersedes = (class.kind == "amend" && amend_evidence(log, head, old))
                 // a detached rebase logs no end: `rebase --quit` halfway looks like a finished one
-                || (rebase_evidence(ctx, log, head, old)? && all_taken_over(ctx, old, head)?);
+                || (rebase_evidence(ctx, log, beneath_commits(log, head), old)?
+                    && all_taken_over(ctx, old, head)?);
         }
         next.add_fact(
             "edge",

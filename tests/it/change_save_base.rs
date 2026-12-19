@@ -248,3 +248,51 @@ fn save_base_skips_merges_and_checks_the_commits_of_their_side() {
     assert_eq!(doc["error"]["code"], "base-foreign-commit", "{doc}");
     assert_eq!(state(&fx), before);
 }
+
+/// The edge of the newest head in the record.
+fn last_edge(fx: &crate::common::Fx, id: &str) -> serde_json::Value {
+    json(&fx.path, &["show", id], 0)["change"]["edges"]
+        .as_array()
+        .unwrap()
+        .last()
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn a_commit_after_a_rebase_with_conflicts_leaves_the_rebase_a_replacement() {
+    let (fx, id, ws, onto) = conflicting();
+    let old = git(&ws, &["rev-parse", "HEAD"]);
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    own(&ws, "later", "later\n", "a commit after the rebase");
+    json(&fx.path, &["save", &id, "--base", &onto], 0);
+    let edge = last_edge(&fx, &id);
+    assert_eq!(edge["old"], old.as_str(), "{edge}");
+    assert_eq!(edge["supersedes"], true, "{edge}");
+    let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+}
+
+#[test]
+fn several_commits_after_a_rebase_with_conflicts_are_followed_too() {
+    let (fx, id, ws, onto) = conflicting();
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    own(&ws, "later", "later\n", "one");
+    own(&ws, "later2", "later\n", "two");
+    json(&fx.path, &["save", &id, "--base", &onto], 0);
+    assert_eq!(last_edge(&fx, &id)["supersedes"], true);
+    let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+}
+
+#[test]
+fn a_commit_after_a_checkout_of_the_base_is_no_replacement() {
+    let (fx, id, ws, _onto) = conflicting();
+    let old = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
+    own(&ws, "other", "other\n", "another work");
+    json(&fx.path, &["save", &id], 0);
+    let edge = last_edge(&fx, &id);
+    assert_eq!(edge["old"], old.as_str(), "{edge}");
+    assert_eq!(edge["supersedes"], false, "{edge}");
+}
