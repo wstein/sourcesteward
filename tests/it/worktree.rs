@@ -586,11 +586,7 @@ fn add_apply_surfaces_tip_drift_and_keeps_pinned_base() {
     let base = fx.repo().head_id().unwrap().detach();
     let base_text = base.to_string();
     git(root, &["branch", "topic"]);
-    let report = run(
-        root,
-        &["add-plan", "topic", target.to_str().unwrap()],
-        0,
-    );
+    let report = run(root, &["add-plan", "topic", target.to_str().unwrap()], 0);
     let plan = report["plan"].clone();
     let later = fx.commit(Some(base), &[("mixed", Some("ahead\n"))], "ahead");
     git(root, &["branch", "-f", "topic", &later.to_string()]);
@@ -613,11 +609,7 @@ fn add_apply_reports_no_drift_when_the_revision_still_resolves_to_the_pin() {
     let root = &fx.path;
     let target = root.with_file_name("steady worktree");
     git(root, &["branch", "steady"]);
-    let report = run(
-        root,
-        &["add-plan", "steady", target.to_str().unwrap()],
-        0,
-    );
+    let report = run(root, &["add-plan", "steady", target.to_str().unwrap()], 0);
     let plan_path = root.with_file_name("steady-plan.json");
     fs::write(&plan_path, serde_json::to_vec(&report["plan"]).unwrap()).unwrap();
     let report = run(root, &["add-apply", plan_path.to_str().unwrap()], 0);
@@ -663,11 +655,7 @@ fn add_apply_text_output_names_both_tips_and_the_options() {
     let target = root.with_file_name("text worktree");
     let base = fx.repo().head_id().unwrap().detach();
     git(root, &["branch", "texty"]);
-    let report = run(
-        root,
-        &["add-plan", "texty", target.to_str().unwrap()],
-        0,
-    );
+    let report = run(root, &["add-plan", "texty", target.to_str().unwrap()], 0);
     let later = fx.commit(Some(base), &[("mixed", Some("ahead\n"))], "ahead");
     git(root, &["branch", "-f", "texty", &later.to_string()]);
     let plan_path = root.with_file_name("text-plan.json");
@@ -696,11 +684,7 @@ fn add_apply_accepts_legacy_plans_without_revision() {
     let fx = fixture();
     let root = &fx.path;
     let target = root.with_file_name("legacy worktree");
-    let report = run(
-        root,
-        &["add-plan", "HEAD", target.to_str().unwrap()],
-        0,
-    );
+    let report = run(root, &["add-plan", "HEAD", target.to_str().unwrap()], 0);
     let mut plan = report["plan"].clone();
     plan.as_object_mut().unwrap().remove("revision");
     let plan_path = root.with_file_name("legacy-plan.json");
@@ -716,11 +700,7 @@ fn add_apply_refuses_invalid_plans_and_occupied_destinations() {
     let fx = fixture();
     let root = &fx.path;
     let target = root.with_file_name("new worktree");
-    let report = run(
-        root,
-        &["add-plan", "HEAD", target.to_str().unwrap()],
-        0,
-    );
+    let report = run(root, &["add-plan", "HEAD", target.to_str().unwrap()], 0);
     let plan_path = root.with_file_name("plan.json");
     let apply = |plan: &Value, exit: i32| {
         fs::write(&plan_path, serde_json::to_vec(plan).unwrap()).unwrap();
