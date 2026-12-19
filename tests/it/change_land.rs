@@ -1490,6 +1490,61 @@ fn a_saved_predecessor_with_a_commit_that_was_dropped_stays_work() {
 }
 
 #[test]
+fn a_kept_commit_is_no_work_when_the_head_took_it_over() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let first = commit(&ws, "t", "1\n", "feat t");
+    json(&ws, &["save"], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let kept = commit(&ws, "t", "2\n", "feat t");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let head = commit(&ws, "t", "3\n", "feat t");
+    let doc = json(&ws, &["save"], 0);
+    assert!(
+        doc["change"]["predecessors"]
+            .as_array()
+            .unwrap()
+            .contains(&j!(kept)),
+        "{doc}"
+    );
+    assert!(
+        doc["change"]["predecessors"]
+            .as_array()
+            .unwrap()
+            .contains(&j!(first)),
+        "{doc}"
+    );
+    let doc = json(&fx.path, &["land", &id, "--expect-head", &head], 0);
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert_eq!(main_head(&fx), head);
+}
+
+#[test]
+fn a_kept_commit_that_the_head_did_not_take_over_stays_work() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "t", "1\n", "feat t");
+    json(&ws, &["save"], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let kept = commit(&ws, "other", "2\n", "feat other");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let head = commit(&ws, "t", "3\n", "feat t");
+    let doc = json(&ws, &["save"], 0);
+    assert!(
+        doc["change"]["predecessors"]
+            .as_array()
+            .unwrap()
+            .contains(&j!(kept)),
+        "{doc}"
+    );
+    let doc = refused(&fx, &ws, &[&id, "--expect-head", &head], "review-outdated");
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(&kept),
+        "{doc}"
+    );
+}
+
+#[test]
 fn an_unsaved_second_work_tip_is_not_a_saved_predecessor() {
     let fx = repo();
     let (id, ws, saved) = change_with(&fx, "one");
