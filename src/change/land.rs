@@ -11,7 +11,7 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 use super::close::{self, Place, OPERATION_MARKERS};
-use super::proof::{changed_paths, proof, work_heads};
+use super::proof::{changed_paths, proof, without_saved_predecessors, work_heads};
 use super::store::{Change, Ctx};
 use super::{edges, write_update, Refusal, Report, Result};
 use crate::git_runner::{self, Hex40, Op, WorkspaceOp};
@@ -519,6 +519,18 @@ fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) ->
     Ok(())
 }
 
+/// The work tips of a landing: with `--expect-head` the saved predecessors of the change are no work.
+fn reviewed_tips(
+    stored: &Change,
+    tips: Vec<ObjectId>,
+    reviewed: Option<ObjectId>,
+) -> Vec<ObjectId> {
+    match reviewed {
+        Some(head) => without_saved_predecessors(stored, tips, head),
+        None => tips,
+    }
+}
+
 pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
@@ -572,7 +584,12 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
     // in memory until the first step that writes
     let update = close::unsaved(ctx, &change, &place)?;
-    let tips = work_heads(ctx, &update.change)?;
+    let reviewed = options
+        .expect_head
+        .as_deref()
+        .map(super::full_id)
+        .transpose()?;
+    let tips = reviewed_tips(&change, work_heads(ctx, &update.change)?, reviewed);
     if tips.is_empty() {
         return Err(Refusal::new(
             "no-commits",
@@ -586,11 +603,6 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         target_lease(&target, expected, current)?;
     }
     let mut old = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.refname)))?;
-    let reviewed = options
-        .expect_head
-        .as_deref()
-        .map(super::full_id)
-        .transpose()?;
     require_reviewed(&tips, reviewed, cid)?;
 
     if options.reviewed {
@@ -798,7 +810,8 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             }
             if reviewed.is_some() {
                 let latest = close::unsaved(ctx, &change, &place)?;
-                require_reviewed(&work_heads(ctx, &latest.change)?, reviewed, cid)?;
+                let tips = reviewed_tips(&change, work_heads(ctx, &latest.change)?, reviewed);
+                require_reviewed(&tips, reviewed, cid)?;
             }
             let current = ctx.reference(&target.refname)?;
             if let Some(expected) = lease {
@@ -881,7 +894,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
         let current = current.ok_or_else(|| Refusal::failed(format!("{} is gone", target.name)))?;
         let update = close::unsaved(ctx, &change, &place)?;
-        let tips = work_heads(ctx, &update.change)?;
+        let tips = reviewed_tips(&change, work_heads(ctx, &update.change)?, reviewed);
         require_reviewed(&tips, reviewed, cid)?;
         let change = write_update(ctx, &change, &update)?;
         let proof = prove_all(ctx, &tips, current)?.map_err(|(tip, why)| {

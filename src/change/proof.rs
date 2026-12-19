@@ -54,6 +54,32 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
     Ok(tips)
 }
 
+/// The tips of a landing that names the reviewed head: when that head is the saved head of the change,
+/// an older tip that the record keeps as a saved predecessor (an edge that was left, a kept commit) is
+/// no second work. Any other tip stays one.
+pub fn without_saved_predecessors(
+    stored: &Change,
+    tips: Vec<ObjectId>,
+    reviewed: ObjectId,
+) -> Vec<ObjectId> {
+    if reviewed != stored.head || !tips.contains(&reviewed) {
+        return tips;
+    }
+    let oid = |v: &Value| {
+        v.as_str()
+            .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok())
+    };
+    let mut saved: BTreeSet<ObjectId> = stored
+        .facts("edge")
+        .filter(|e| e["kind"] != "commit")
+        .filter_map(|e| oid(&e["old"]))
+        .collect();
+    saved.extend(stored.facts("kept").filter_map(|f| oid(&f["v"])));
+    tips.into_iter()
+        .filter(|tip| *tip == reviewed || !saved.contains(tip))
+        .collect()
+}
+
 /// What a path holds: mode and object.
 pub type Entry = Option<(u16, ObjectId)>;
 
