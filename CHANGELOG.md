@@ -6,6 +6,13 @@
   empty or blank name is refused with the new code `name-required` (exit 2, next
   `stw change start --name "<what the change does>"`), also with `--dry-run`; no record, ref or worktree is written.
   Records that already have an empty name are read and shown as before.
+- **`stw change prepare` and `stw change save` carry a CLEAR over a pure rebase.** After the rewrite they run the proof of
+  `stw review carry` for the new head and write the `Carried-over:` action when the patch ID of the range and of every
+  commit are equal (same order, no merge), the directly preceding patch set has an open request and an effective CLEAR
+  of an independent reviewer who is neither the carrying agent nor the owner, and no `FINDINGS` or open blocker stands.
+  Otherwise nothing is written. JSON `carry` in both commands; no new option. `land --reviewed` still needs a direct CLEAR.
+  A base change that alters what the diff leaves alone does not stop the carry (rule of the patch ID);
+  see "Carry over a pure rebase by itself" in `docs/review-and-watch.md`.
 - **`stw change publish` works for a landed Change.** Landed and published are independent facts: the gate (independent
   CLEAR on the stored head), the lease, `--expect` and the push are as for an open Change, the fact `published` is written
   into the closed record and shown by `stw change show`, and the status stays `landed`. A landed Change has no worktree,

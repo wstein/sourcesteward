@@ -107,7 +107,7 @@ enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes a change: record the head of its worktree (commit, amend, rebase, rewrite)
+    /// Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
     Save {
         /// Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
         id: Option<String>,
@@ -167,7 +167,7 @@ enum ChangeCommand {
         #[arg(long = "label", value_name = "LABEL")]
         labels: Vec<String>,
     },
-    /// Rebase and save a Change for review without moving the target
+    /// Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
     Prepare {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
@@ -1382,6 +1382,25 @@ fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> Result<Obje
     Ok(base)
 }
 
+/// The text line for the carry of a review over a rewrite (`local_review::carry_after_rewrite`).
+fn carry_line(row: &Value) -> String {
+    let short_head = |key: &str| short(row[key].as_str().unwrap_or_default());
+    if row["carried"] == true {
+        format!(
+            "review: CLEAR of {} carried over the pure rebase to {} (reviewer {}, patch-id {})\n",
+            short_head("from"),
+            short_head("head"),
+            printable(row["reviewer"].as_str().unwrap_or_default()),
+            short(row["patch_id"].as_str().unwrap_or_default()),
+        )
+    } else {
+        format!(
+            "review: not carried ({})\n",
+            printable(row["reason"].as_str().unwrap_or_default())
+        )
+    }
+}
+
 fn save(
     ctx: &Ctx,
     typed: Option<&str>,
@@ -1477,9 +1496,13 @@ fn save(
         report.field("base", json!(now_base.to_string()));
     }
     let mut after = change.clone();
+    let mut carry = None;
     if update.changed && !dry_run {
         after = write_update(ctx, &change, &update)?;
         report.writes = vec!["local-ref", "file"];
+        if matches!(update.kind, Some("rebase" | "rewrite")) {
+            carry = local_review::carry_after_rewrite(ctx, &cid);
+        }
     }
     let moved = match update.kind {
         Some(kind) => format!(
@@ -1520,6 +1543,10 @@ fn save(
             },
         ),
     };
+    if let Some(row) = carry {
+        report.text.push_str(&carry_line(&row));
+        report.field("carry", row);
+    }
     report.next(look, "the change and its history");
     report.field("change", describe(ctx, &after)?);
     Ok(report)

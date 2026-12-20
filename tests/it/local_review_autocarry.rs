@@ -1,0 +1,375 @@
+//! A CLEAR is carried over a pure rebase by `stw change prepare` and `stw review start`, and by nothing else.
+use std::{fs, path::Path, process::Command};
+
+use serde_json::Value;
+
+use super::change::{commit, fixture, git, json as change, start};
+use crate::common::Fx;
+
+const TARGET: &str = "refs/heads/staging";
+
+fn run(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env("STW_AGENT", agent)
+        .env_remove("STW_MODEL")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
+}
+
+fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let mut all = vec!["review"];
+    all.extend(args);
+    run(repo, agent, &all, exit)
+}
+
+fn vote(fx: &Fx, agent: &str, head: &str, vote: &str) {
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the changed lines and test results.").unwrap();
+    review(
+        &fx.path,
+        agent,
+        &[
+            "post",
+            "--head",
+            head,
+            "--vote",
+            vote,
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+}
+
+const LINES: &str = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n";
+
+fn lines_fixture() -> Fx {
+    let fx = fixture();
+    commit(&fx.path, "lines.txt", LINES, "Add lines");
+    fx
+}
+
+/// A saved change with one commit that has an open request and a CLEAR of `sol-1`.
+fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let head = commit(
+        &ws,
+        "lines.txt",
+        &LINES.replace("l6\n", "l6\nmine\n"),
+        "Work one",
+    );
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(fx, "sol-1", &head, "Code-Review=+2");
+    (id, ws, head)
+}
+
+/// Move the target forward by one commit that touches `file` and return its id.
+fn advance(fx: &Fx, file: &str, content: &str) -> String {
+    let tip = commit(&fx.path, file, content, "Upstream");
+    git(&fx.path, &["branch", "-f", "staging", &tip]);
+    tip
+}
+
+fn prepare(fx: &Fx, agent: &str, id: &str, head: &str, target: &str) -> Value {
+    run(
+        &fx.path,
+        agent,
+        &[
+            "change",
+            "prepare",
+            id,
+            "--into",
+            TARGET,
+            "--expect-head",
+            head,
+            "--expect-target",
+            target,
+        ],
+        0,
+    )
+}
+
+fn version(fx: &Fx, id: &str, index: usize) -> Value {
+    review(&fx.path, "terra-1", &["status", id], 0)["subjects"][0]["versions"][index].clone()
+}
+
+fn assert_carried(fx: &Fx, id: &str, report: &Value, from: &str, index: usize) {
+    let to = report["head"].as_str().unwrap();
+    assert_eq!(report["carry"]["carried"], true, "{report}");
+    assert_eq!(report["carry"]["from"], from);
+    let ps = version(fx, id, index);
+    assert_eq!(ps["head"], to);
+    assert_eq!(ps["verdict"], "clear-carried");
+    assert_eq!(ps["author"], "sol-1");
+    let line = ps["entries"][0]["body"].as_str().unwrap();
+    assert!(
+        line.starts_with(&format!("Carried-over: from={from} to={to} patch-id=")),
+        "{line}"
+    );
+    assert!(line.ends_with(" pr=none"), "{line}");
+    let check = review(&fx.path, "terra-1", &["check", id], 0);
+    assert_eq!(check["judgment"], "clear-carried");
+    assert_eq!(check["submittable"], true);
+}
+
+fn assert_not_carried(fx: &Fx, id: &str, report: &Value, index: usize, verdict: &str) {
+    assert_eq!(report["carry"]["carried"], false, "{report}");
+    let ps = version(fx, id, index);
+    assert_eq!(ps["head"], report["head"]);
+    assert_eq!(ps["verdict"], verdict);
+    assert!(ps["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["kind"] != "carry"));
+    review(&fx.path, "terra-1", &["check", id], 1);
+}
+
+#[test]
+fn prepare_carries_a_clear_over_a_pure_rebase_and_again_over_the_next_one() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let first = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &first);
+    assert_eq!(report["disposition"], "rebased");
+    assert_carried(&fx, &id, &report, &old, 1);
+    assert_eq!(report["carry"]["patch_id"].as_str().unwrap().len(), 40);
+    let carried = report["head"].as_str().unwrap().to_owned();
+    // the carrier is the author; the reviewer of the original stays the reviewer
+    assert_eq!(version(&fx, &id, 1)["entries"][0]["author"], "terra-1");
+
+    let second = advance(&fx, "upstream2", "two\n");
+    let report = prepare(&fx, "terra-1", &id, &carried, &second);
+    assert_carried(&fx, &id, &report, &carried, 2);
+}
+
+#[test]
+fn a_carried_clear_passes_check_but_land_reviewed_still_wants_a_direct_one() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_carried(&fx, &id, &report, &old, 1);
+    let refused = change(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            TARGET,
+            "--expect-head",
+            &new,
+            "--expect-target",
+            &tip,
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
+}
+
+#[test]
+fn a_changed_patch_id_is_not_carried() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    // l4 is a context line of the change: the rebase is clean, the diff of the change is another one
+    let tip = advance(&fx, "lines.txt", &LINES.replace("l4\n", "L4\n"));
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["disposition"], "rebased", "{report}");
+    assert_eq!(report["carry"]["reason"], "patch-id-differs");
+    assert_not_carried(&fx, &id, &report, 1, "no-review");
+    assert!(report["review_start"].is_array());
+}
+
+#[test]
+fn a_clear_of_the_author_is_not_carried() {
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    let old = commit(&ws, "other.txt", "x\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "terra-1", &old, "Code-Review=+2");
+    assert_eq!(version(&fx, &id, 0)["verdict"], "unverified-author");
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
+    assert_not_carried(&fx, &id, &report, 1, "no-review");
+}
+
+#[test]
+fn the_reviewer_cannot_be_the_one_who_carries() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "sol-1", &id, &old, &tip);
+    assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
+    assert_not_carried(&fx, &id, &report, 1, "no-review");
+}
+
+#[test]
+fn findings_and_a_clear_of_an_older_head_are_not_carried() {
+    let fx = lines_fixture();
+    let (id, ws, first) = cleared(&fx);
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &first, "--vote", "Code-Review=-1"],
+        0,
+    );
+    assert_eq!(version(&fx, &id, 0)["verdict"], "findings");
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &first, &tip);
+    assert_eq!(report["carry"]["reason"], "source-not-clear");
+    assert_not_carried(&fx, &id, &report, 1, "no-review");
+
+    // a CLEAR of the head before the previous one: the message is amended, the diff stays the same
+    let fx = lines_fixture();
+    let (id, ws2, first) = cleared(&fx);
+    let _ = ws;
+    git(&ws2, &["commit", "-q", "--amend", "-m", "Work one, reworded"]);
+    change(&ws2, &["save", &id], 0);
+    let second = git(&ws2, &["rev-parse", "HEAD"]);
+    assert_ne!(first, second);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &second, &tip);
+    assert!(report.get("carry").is_none(), "{report}");
+    assert_eq!(version(&fx, &id, 2)["verdict"], "no-review");
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+}
+
+#[test]
+fn an_abandoned_request_is_not_carried() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    review(&fx.path, "terra-1", &["abandon", &id], 0);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["carry"]["reason"], "request-not-open");
+    assert_not_carried(&fx, &id, &report, 1, "no-review");
+}
+
+#[test]
+fn work_added_after_a_carry_is_not_carried_by_the_next_rebase() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared(&fx);
+    let first = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &first);
+    assert_carried(&fx, &id, &report, &old, 1);
+    let carried = report["head"].as_str().unwrap().to_owned();
+    commit(&ws, "more.txt", "more\n", "More work");
+    change(&ws, &["save", &id], 0);
+    let added = git(&ws, &["rev-parse", "HEAD"]);
+    let second = advance(&fx, "upstream2", "two\n");
+    let report = prepare(&fx, "terra-1", &id, &added, &second);
+    // the patch set before this rebase has no review action: nothing to carry from
+    assert!(report.get("carry").is_none(), "{report}");
+    assert_eq!(version(&fx, &id, 3)["verdict"], "no-review");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+    assert_eq!(version(&fx, &id, 1)["head"], carried);
+    assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
+}
+
+/// Two independent commits with a CLEAR on the second; `rewrite` rebuilds them on a newer base by hand, then
+/// `stw change save --base NEWER` records the rewrite as carrier `terra-1`.
+fn rewritten(rewrite: &dyn Fn(&Path, &str, &str, &str)) -> (Fx, String, Value) {
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one.txt", "1\n", &format!("Work one\n\nStw-Id: {id}"));
+    let two = commit(&ws, "two.txt", "2\n", &format!("Work two\n\nStw-Id: {id}"));
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", &two, "Code-Review=+2");
+    let tip = advance(&fx, "upstream", "one\n");
+    git(&ws, &["checkout", "-q", "--detach", &tip]);
+    rewrite(&ws, &one, &two, &id);
+    let saved = run(&ws, "terra-1", &["change", "save", &id, "--base", &tip], 0);
+    (fx, id, saved)
+}
+
+#[test]
+fn save_carries_after_a_git_rebase_that_it_recognizes() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let tip = advance(&fx, "upstream", "one\n");
+    git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
+    let saved = run(&ws, "terra-1", &["change", "save", &id], 0);
+    assert_eq!(saved["kind"], "rebase", "{saved}");
+    assert_eq!(saved["carry"]["carried"], true, "{saved}");
+    assert_eq!(saved["carry"]["from"], old);
+    assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
+    assert_eq!(version(&fx, &id, 1)["author"], "sol-1");
+    review(&fx.path, "terra-1", &["check", &id], 0);
+}
+
+#[test]
+fn save_without_an_agent_name_carries_nothing() {
+    let fx = lines_fixture();
+    let (id, ws, _) = cleared(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let tip = advance(&fx, "upstream", "one\n");
+    git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env_remove("STW_AGENT")
+        .stdin(std::process::Stdio::null())
+        .args(["change", "save", &id, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let saved: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(saved["carry"]["carried"], false, "{saved}");
+    assert_eq!(saved["carry"]["reason"], "unknown-agent");
+    assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
+}
+
+#[test]
+fn save_with_a_named_base_carries_equal_commits_in_the_same_order() {
+    let (fx, id, saved) = rewritten(&|ws, one, two, _id| {
+        git(ws, &["cherry-pick", one, two]);
+    });
+    assert_eq!(saved["carry"]["carried"], true, "{saved}");
+    assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
+    review(&fx.path, "terra-1", &["check", &id], 0);
+}
+
+#[test]
+fn reordered_or_squashed_commits_with_the_same_total_diff_are_not_carried() {
+    let (fx, id, saved) = rewritten(&|ws, one, two, _id| {
+        git(ws, &["cherry-pick", two, one]);
+    });
+    assert_eq!(saved["carry"]["carried"], false, "{saved}");
+    assert_eq!(saved["carry"]["reason"], "range-diff-not-equal");
+    assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+
+    let (fx, id, saved) = rewritten(&|ws, one, two, id| {
+        git(ws, &["cherry-pick", "--no-commit", one, two]);
+        git(ws, &["commit", "-qm", &format!("Work one and two\n\nStw-Id: {id}")]);
+    });
+    assert_eq!(saved["carry"]["carried"], false, "{saved}");
+    assert_eq!(saved["carry"]["reason"], "range-diff-not-equal");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+}
+
+#[test]
+fn a_rewrite_with_a_changed_diff_is_not_carried() {
+    let (fx, id, saved) = rewritten(&|ws, one, two, _id| {
+        git(ws, &["cherry-pick", one, two]);
+        fs::write(ws.join("two.txt"), "2\nextra\n").unwrap();
+        git(ws, &["add", "-A"]);
+        git(ws, &["commit", "-q", "--amend", "--no-edit"]);
+    });
+    assert_eq!(saved["carry"]["carried"], false, "{saved}");
+    assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+}

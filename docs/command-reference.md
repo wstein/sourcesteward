@@ -2029,12 +2029,12 @@ Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start    Changes the repository: a new change and its detached worktree in .worktrees/
-  save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite)
+  save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   commit   Changes the worktree: commit staged files with the Change's Stw-Id trailer
   absorb   Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
   check    Reads the worktree: verify Change trailers above an exact base and print the review head
   list     Reads the open changes (the same as `stw change`)
-  prepare  Rebase and save a Change for review without moving the target
+  prepare  Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
   land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
   publish  Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
   label    Reads or modifies repository-local Change labels
@@ -2135,7 +2135,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change save`
 
 ```text
-Changes a change: record the head of its worktree (commit, amend, rebase, rewrite)
+Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
 
 Usage: stw change save [OPTIONS] [ID]
 
@@ -2316,7 +2316,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change prepare`
 
 ```text
-Rebase and save a Change for review without moving the target
+Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
 
 Usage: stw change prepare [OPTIONS] --into <REF> --expect-head <SHA> --expect-target <SHA> <ID>
 

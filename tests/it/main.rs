@@ -52,6 +52,7 @@ mod lint_files;
 mod lint_pr;
 mod lint_pr_cmd;
 mod local_review;
+mod local_review_autocarry;
 mod nested;
 mod network;
 mod no_binaries;

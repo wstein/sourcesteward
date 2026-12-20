@@ -38,6 +38,35 @@ A reviewed landing of an unchecked-out target leases the target, review history,
 
 For a message-only amendment, use `stw review carry --msg-only --from OLD --to NEW` explicitly. Both saved versions must belong to the same Change and share the same exact recorded base. The proof compares up to 200 ordered linear commits, preserving every tree, mapped parent, author identity and date, committer identity, encoding, and other semantic headers. Git may regenerate the committer timestamp and signature bytes; signature header presence and type must match, and this check does not validate signatures. Both ranges must have exactly the canonical Change trailer, with no review protocol or `Refs-Finding` lines in the new messages. The canonical range patch ID must match. Existing carry review, blocker, and chain-depth checks still apply. The action records `proof: "msg-only"` in status JSON and `Stw-Carry-Proof` in the local review commit. Older review records remain readable; older readers cannot read the new proof trailer.
 
+### Carry over a pure rebase by itself
+
+`stw change prepare` (after its rebase) and `stw change save` (when the saved edge is a `rebase` or a `rewrite`,
+also with `--base REV`) try `stw review carry` for the new head, as the agent named by `STW_AGENT`. There is no
+option that skips or relaxes a condition. The CLEAR of the directly preceding patch set carries only when all of
+these hold; every other case writes nothing and the rewrite stays as it is:
+
+1. The patch ID of the whole range `base..head` is equal, and so are the patch IDs of the commits, in the same
+   order and number, with no merge commit (the proof of `stw review carry`: `carryover::check` plus the range patch IDs).
+   Both patch sets need a recorded base; a save that records none (a rewrite without `--base`) carries nothing.
+2. The preceding patch set has an open request, a CLEAR (direct, or carried within the chain limit) from an
+   independent reviewer as its effective verdict, and no open blocking finding. An older CLEAR, a `FINDINGS` or an
+   informational vote does not carry. The new head has no `FINDINGS`.
+3. The reviewer of that CLEAR is neither the agent that saves or prepares nor the owner of the Change.
+
+The carry action is the normal one: `Carried-over: from=OLD to=NEW patch-id=ID pr=none`, written by the carrying
+agent, while status keeps the reviewer and model of the original (`verdict` `clear-carried`). `stw review check`
+then approves the new head (`judgment` `clear-carried`). A second rebase is judged again against the head it
+follows, so a content change anywhere in between ends the chain. The JSON of `save` and `prepare` has `carry`:
+`{"carried":true,"from","head","patch_id","reviewer","carrier"}` or `{"carried":false,"reason":CODE}` (nothing when
+the preceding patch set has no review action).
+
+Limit. The patch ID covers the diff of the Change, not the files it leaves alone. A new base can change what the
+Change touches or depends on (a neighbouring function, a renamed API, a different default) while the diff text stays
+equal; the CLEAR then carries, as the rule `agent-workflow` section 4 says for an equal patch ID. The proof does not
+show that the result builds or behaves as before; the checks of the repository do. A moved line inside the context
+of a hunk changes the patch ID and ends the carry. `stw change land --reviewed` still requires a direct CLEAR;
+`stw change publish` and `stw review check` accept `clear-carried`.
+
 The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Change.
 Action and vote trailers appear in `git log --first-parent`. Inline findings have a
 `comments.json` entry. Additional parents retain the exact reviewed code head and base

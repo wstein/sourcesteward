@@ -708,6 +708,74 @@ fn carry_proven(
     )
 }
 
+/// The one carry that a command does on its own: the CLEAR of the patch set before the current one moves to the
+/// current head of the Change, after `stw change save` or `stw change prepare` rewrote it. Returns None when the
+/// previous patch set has no review action at all, so that unreviewed work reports nothing.
+///
+/// Every condition of `stw review carry` holds (`carry_proven`: equal patch ID of the whole range and of every
+/// commit, same order, no merge, recorded bases, no FINDINGS, no open blocker, depth below the limit) and, on top:
+/// only the directly preceding patch set carries, its request is open, and the CLEAR is not from the carrier or
+/// from the owner. The row is written by the carrier; the reviewer of the original stays the reviewer.
+pub(in crate::change) fn carry_after_rewrite(ctx: &Ctx, cid: &str) -> Option<Value> {
+    match auto_carry(ctx, cid) {
+        Ok(None) => None,
+        Ok(Some(done)) => Some(done),
+        Err(issue) => Some(json!({"carried":false, "reason":issue.code})),
+    }
+}
+
+fn auto_carry(ctx: &Ctx, cid: &str) -> Result<Option<Value>> {
+    let subject = versions::resolve(ctx, Some(&format!("change:{cid}")))?;
+    require_open(&subject)?;
+    let new = subject.current(None)?;
+    let Some(old) = new
+        .number
+        .checked_sub(2)
+        .and_then(|index| subject.versions.get(index))
+        .copied()
+    else {
+        return Ok(None);
+    };
+    let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
+    let review = Review::from_subject(ctx, &subject, &history)?;
+    if review.rows(old.head).is_empty() {
+        return Ok(None);
+    }
+    let actor = Actor::from_options(None, None)?;
+    if actor.id == "unknown" {
+        return Err(Issue::new(
+            1,
+            "unknown-agent",
+            "the carrying agent must be named with STW_AGENT",
+        ));
+    }
+    let reviewer = review.overview(old).assessment.author;
+    let independent = |review: &Review<'_>| {
+        let (source, destination) = (review.overview(old), review.overview(new));
+        if source.state != "open" {
+            return Err(Issue::new(
+                1,
+                "request-not-open",
+                "the review request of the source is not open",
+            ));
+        }
+        let reviewer = &source.assessment.author;
+        if *reviewer == actor.id || *reviewer == source.owner || *reviewer == destination.owner {
+            return Err(Issue::new(
+                1,
+                "reviewer-not-independent",
+                "the CLEAR is from the carrying agent or from the owner",
+            ));
+        }
+        Ok(())
+    };
+    let entry = carry_proven(ctx, &actor, &subject, (old, new), None, false, &independent)?;
+    Ok(Some(json!({
+        "carried":true, "from":entry["from"], "head":entry["head"], "patch_id":entry["patch_id"],
+        "reviewer":reviewer, "carrier":actor.id,
+    })))
+}
+
 fn necessary_base(value: Option<ObjectId>) -> Result<ObjectId> {
     value.ok_or_else(|| Issue::new(1, "unknown-base", "an exact review base is required"))
 }

@@ -1118,6 +1118,7 @@ pub fn prepare(
         .filter(|_| !tips.is_empty());
     let mut report = Report::new("done");
     let mut head = change.head;
+    let mut carry = None;
     let disposition = if tips.is_empty() {
         "no-work"
     } else if proof.is_some() {
@@ -1147,6 +1148,7 @@ pub fn prepare(
             }
             head = rebase(ctx, &change, ws, admin, plan)?.head;
             report.writes = vec!["local-ref", "worktree", "file"];
+            carry = super::local_review::carry_after_rewrite(ctx, cid);
             "rebased"
         } else {
             "unchanged"
@@ -1164,6 +1166,10 @@ pub fn prepare(
         "{cid}: {disposition}\nhead: {head}\ntarget: {} at {old}\n",
         target.refname
     );
+    if let Some(row) = &carry {
+        report.text.push_str(&super::carry_line(row));
+        report.field("carry", row.clone());
+    }
     if let Some(range) = &range {
         let _ = writeln!(report.text, "landing range for review: {range}");
         let target_ref = target.refname.replace('\'', "'\\''");
