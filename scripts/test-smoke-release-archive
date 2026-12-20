@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# test-smoke-release-archive - tests of smoke-release-archive with archives made from a built stw.
+# Usage: STW_BIN=target/debug/stw scripts/test-smoke-release-archive
+# Throw-away directories only (mktemp, removed on exit). STW_BIN must name a built stw; its version names the archives.
+for _v in $(compgen -e | grep '^GIT_' || true); do unset "$_v"; done # confinement: no GIT_* variable reaches git
+HERE=$(cd "$(dirname "$0")" && pwd)
+SMOKE=${SMOKE:-$HERE/smoke-release-archive}
+STW_BIN=${STW_BIN:-$HERE/../target/debug/stw}
+[ -x "$STW_BIN" ] || { echo "$0: STW_BIN is not a built stw: $STW_BIN" >&2; exit 2; }
+STW_BIN=$(cd "$(dirname "$STW_BIN")" && pwd -P)/$(basename "$STW_BIN")
+T=$(mktemp -d "${TMPDIR:-/tmp}/stw-smoke-test.XXXXXX") || exit 2
+T=$(cd "$T" && pwd -P)
+trap 'rm -rf "$T"' EXIT
+version=$("$STW_BIN" --version | awk '{ print $2 }')
+name=stw_v${version}_linux_x86_64.tar.gz
+PASS=0; FAILN=0
+chk() { local l=$1; shift; if "$@"; then PASS=$((PASS+1)); else FAILN=$((FAILN+1)); echo "FAIL: $l"; fi; }
+refuses() { local out; out=$("$@" 2>&1); [ $? -eq 1 ] && printf '%s' "$out" | grep -qF -- "$EXPECT"; }
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+pack() { # pack DIR ARCHIVE-NAME FILE...: archive of the files of DIR
+  local dir=$1 out=$2; shift 2
+  tar -czf "$T/out/$out" -C "$dir" "$@"
+}
+mkdir "$T/out" "$T/full"
+cp "$STW_BIN" "$T/full/stw"
+echo license > "$T/full/LICENSE"; echo bsd > "$T/full/LICENSE-git-absorb-BSD-3"
+pack "$T/full" "$name" stw LICENSE LICENSE-git-absorb-BSD-3
+(cd "$T/out" && sha "$name" > SHA256SUMS)
+
+chk "a good archive with its checksums passes" "$SMOKE" "$T/out/$name" "$T/out/SHA256SUMS"
+chk "a good archive without checksums passes" "$SMOKE" "$T/out/$name"
+out=$("$SMOKE" "$T/out/$name" "$T/out/SHA256SUMS" 2>&1)
+chk "the report names archive and version" grep -qF "$name ok (stw $version" <<<"$out"
+
+# checksum
+echo "0000000000000000000000000000000000000000000000000000000000000000  $name" > "$T/bad-sums"
+EXPECT="checksum mismatch"; chk "a wrong checksum is refused" refuses "$SMOKE" "$T/out/$name" "$T/bad-sums"
+echo "$(sha "$T/full/LICENSE" | awk '{print $1}')  other.tar.gz" > "$T/other-sums"
+EXPECT="is not listed"; chk "an archive missing from the checksum file is refused" refuses "$SMOKE" "$T/out/$name" "$T/other-sums"
+
+# name and version
+cp "$T/out/$name" "$T/out/stw_v9.9.9_linux_x86_64.tar.gz"
+EXPECT="the name says 9.9.9"; chk "a version that differs from the name is refused" refuses "$SMOKE" "$T/out/stw_v9.9.9_linux_x86_64.tar.gz"
+cp "$T/out/$name" "$T/out/stw-latest.tar.gz"
+EXPECT="unexpected archive name"; chk "a free name is refused" refuses "$SMOKE" "$T/out/stw-latest.tar.gz"
+
+# content
+mkdir "$T/nolic" && cp "$T/full/stw" "$T/full/LICENSE" "$T/nolic/"
+pack "$T/nolic" "x.tar.gz" stw LICENSE && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_darwin_arm64.tar.gz"
+EXPECT="unexpected archive content"; chk "an archive without the second license is refused" refuses "$SMOKE" "$T/out/stw_v${version}_darwin_arm64.tar.gz"
+mkdir "$T/extra" && cp "$T/full/"* "$T/extra/" && echo x > "$T/extra/README"
+pack "$T/extra" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 README && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_darwin_x86_64.tar.gz"
+EXPECT="unexpected archive content"; chk "an archive with an extra file is refused" refuses "$SMOKE" "$T/out/stw_v${version}_darwin_x86_64.tar.gz"
+
+# binary
+mkdir "$T/stub" && printf '#!/bin/sh\necho "stw %s"\n' "$version" > "$T/stub/stw"; chmod +x "$T/stub/stw"
+cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/stub/"
+pack "$T/stub" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_linux_arm64.tar.gz"
+EXPECT="does not list"; chk "a binary without the change commands is refused" refuses "$SMOKE" "$T/out/stw_v${version}_linux_arm64.tar.gz"
+
+[ -z "$(ls -d "${TMPDIR:-/tmp}"/stw-smoke.* 2>/dev/null)" ] || { FAILN=$((FAILN+1)); echo "FAIL: the smoke test left a temporary directory"; }
+echo "pass $PASS, fail $FAILN"
+[ "$FAILN" -eq 0 ]
