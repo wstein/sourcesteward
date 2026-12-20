@@ -1,0 +1,93 @@
+//! `stw data`: records under refs/stw/data in a throwaway repository.
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+use super::change::{fixture, git};
+
+/// `stw data ARGS --json` with `input` on standard input; the exit code and the document.
+pub(crate) fn data(dir: &Path, args: &[&str], input: &str) -> (i32, Value) {
+    assert!(dir.is_absolute(), "unconfined");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .arg("data")
+        .args(args)
+        .arg("--json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    (out.status.code().unwrap(), doc)
+}
+
+#[test]
+fn events_are_appended_read_and_listed() {
+    let fx = fixture();
+    let (code, doc) = data(
+        &fx.path,
+        &["append", "decisions", "D-1"],
+        r#"{"title":"first","n":1}"#,
+    );
+    assert_eq!((code, doc["event"].clone()), (0, json!(1)), "{doc}");
+    let (_, doc) = data(
+        &fx.path,
+        &["append", "decisions", "D-1"],
+        r#"{"state":"superseded"}"#,
+    );
+    assert_eq!(doc["event"], 2, "{doc}");
+    let (code, doc) = data(&fx.path, &["read", "decisions", "D-1"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(
+        doc["events"],
+        json!([{"n": 1, "title": "first"}, {"state": "superseded"}])
+    );
+    let (_, doc) = data(&fx.path, &["read", "decisions", "D-1", "--event", "2"], "");
+    assert_eq!(doc["events"], json!([{"state": "superseded"}]));
+    data(&fx.path, &["append", "backlog", "B-7"], "{}");
+    let (_, doc) = data(&fx.path, &["list"], "");
+    assert_eq!(
+        doc["records"],
+        json!([{"category": "backlog", "id": "B-7"}, {"category": "decisions", "id": "D-1"}])
+    );
+    let (_, doc) = data(&fx.path, &["list", "decisions"], "");
+    assert_eq!(
+        doc["records"],
+        json!([{"category": "decisions", "id": "D-1"}])
+    );
+    // the ref is the record, there is no branch and the work tree is untouched
+    assert!(!git(&fx.path, &["for-each-ref", "refs/stw/data/decisions/D-1"]).is_empty());
+    assert_eq!(git(&fx.path, &["branch", "--list"]).lines().count(), 1);
+    assert_eq!(git(&fx.path, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn bad_input_is_refused_and_writes_nothing() {
+    let fx = fixture();
+    for (args, input, code) in [
+        (vec!["append", "nope", "x"], "{}", "invalid-data-record"),
+        (
+            vec!["append", "changes", "a/b"],
+            "{}",
+            "invalid-data-record",
+        ),
+        (vec!["append", "changes", "x"], "[1]", "invalid-data-record"),
+        (vec!["append", "changes", "x"], "not json", "invalid-event"),
+        (vec!["read", "changes", "x"], "", "not-found"),
+    ] {
+        let (exit, doc) = data(&fx.path, &args, input);
+        assert_ne!(exit, 0, "{args:?}");
+        assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
+    }
+    assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/data"]), "");
+}

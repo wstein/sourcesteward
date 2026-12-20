@@ -9,6 +9,7 @@ pub(crate) mod change_legacy_id;
 pub(crate) mod change_lookup;
 pub(crate) mod change_publish;
 pub(crate) mod change_purge;
+pub(crate) mod data_store;
 pub(crate) mod change_repair;
 pub(crate) mod change_rewrite_tree;
 pub(crate) mod change_save_base;
