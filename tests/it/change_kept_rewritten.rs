@@ -1,0 +1,97 @@
+//! A commit that a rebase rewrote is no second work head, and a kept commit that another head took over is none either.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::change::{commit, fixture, git, json, start};
+use crate::common::Fx;
+
+const TEN: &str = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\n";
+
+fn with_line(text: &str, n: usize, new: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines[n - 1] = new;
+    lines.join("\n") + "\n"
+}
+
+fn own(ws: &Path, content: &str, message: &str) -> String {
+    fs::write(ws.join("f"), content).unwrap();
+    git(ws, &["add", "-A"]);
+    json(ws, &["commit", "-m", message], 0);
+    git(ws, &["rev-parse", "HEAD"])
+}
+
+/// `f` has ten lines on main; the change has one saved commit (line 3). Returns (fixture, id, worktree, base).
+fn saved_change() -> (Fx, String, PathBuf, String) {
+    let fx = fixture();
+    let base = commit(&fx.path, "f", TEN, "main: f");
+    let (id, ws) = start(&fx.path);
+    own(&ws, &with_line(TEN, 3, "l03 own"), "own1");
+    json(&ws, &["save"], 0);
+    (fx, id, ws, base)
+}
+
+fn predecessors(fx: &Fx, id: &str) -> String {
+    json(&fx.path, &["show", id], 0)["change"]["predecessors"].to_string()
+}
+
+fn land_plans(fx: &Fx, id: &str) {
+    let landed = json(&fx.path, &["land", id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+}
+
+fn rebase_i(ws: &Path, base: &str, editor: &str, autosquash: bool) {
+    let mut args = vec!["rebase", "-q", "-i"];
+    if autosquash {
+        args.push("--autosquash");
+    }
+    args.push(base);
+    let out = Command::new("git")
+        .current_dir(ws)
+        .env("GIT_SEQUENCE_EDITOR", editor)
+        .env("GIT_EDITOR", "true")
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// Two unsaved commits on top of the saved one; returns their ids.
+fn two_unsaved(ws: &Path) -> (String, String) {
+    let first = own(ws, &with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 own"), "own2");
+    let second = own(ws, &with_line(&fs::read_to_string(ws.join("f")).unwrap(), 8, "l08 own"), "own3");
+    (first, second)
+}
+
+#[test]
+fn a_fixup_that_autosquash_folded_is_no_second_work_head() {
+    let (fx, id, ws, base) = saved_change();
+    let (first, _second) = two_unsaved(&ws);
+    let text = with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 fixed");
+    fs::write(ws.join("f"), text).unwrap();
+    git(&ws, &["commit", "-q", "-a", &format!("--fixup={first}")]);
+    let fixup = git(&ws, &["rev-parse", "HEAD"]);
+    rebase_i(&ws, &base, "true", true);
+    json(&ws, &["save"], 0);
+    let kept = predecessors(&fx, &id);
+    assert!(!kept.contains(&fixup), "{kept}");
+    assert!(!kept.contains(&first), "{kept}");
+    land_plans(&fx, &id);
+}
+
+#[test]
+fn a_squash_a_reword_and_a_drop_leave_no_second_work_head() {
+    for (name, editor) in [
+        ("squash", "sed -i -e 3s/^pick/squash/"),
+        ("reword", "sed -i -e 2s/^pick/reword/"),
+        ("drop", "sed -i -e 3s/^pick/drop/"),
+    ] {
+        let (fx, id, ws, base) = saved_change();
+        let (first, second) = two_unsaved(&ws);
+        rebase_i(&ws, &base, editor, false);
+        json(&ws, &["save"], 0);
+        let kept = predecessors(&fx, &id);
+        assert!(!kept.contains(&first) && !kept.contains(&second), "{name}: {kept}");
+        land_plans(&fx, &id);
+    }
+}

@@ -22,6 +22,7 @@ mod carryover_cli;
 mod change;
 mod change_absorb;
 mod change_close;
+mod change_kept_rewritten;
 mod change_land;
 mod change_lookup;
 mod change_publish;

@@ -296,28 +296,44 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
 fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Result<Vec<ObjectId>> {
     let mut candidates: Vec<ObjectId> = Vec::new();
     let mut previous = None;
-    // commits made by one rebase run; only its last one is a result
-    let mut run: Option<Vec<ObjectId>> = None;
-    fn close(run: &mut Option<Vec<ObjectId>>, candidates: &mut Vec<ObjectId>, aborted: bool) {
-        if let Some(made) = run.take() {
+    // commits made by one rebase run, and the head it started from; only its last commit is a result, and a
+    // run that ended rewrote every commit up to that head (fixup, squash, reword, drop and the rest of the todo)
+    let mut run: Option<(Vec<ObjectId>, Option<ObjectId>)> = None;
+    fn close(
+        ctx: &Ctx,
+        run: &mut Option<(Vec<ObjectId>, Option<ObjectId>)>,
+        candidates: &mut Vec<ObjectId>,
+        aborted: bool,
+    ) -> Result<()> {
+        if let Some((made, from)) = run.take() {
             let dropped = if aborted {
                 made.len()
             } else {
                 made.len().saturating_sub(1)
             };
             candidates.retain(|c| !made[..dropped].contains(c));
+            if let Some(from) = from.filter(|_| !aborted) {
+                let mut left = Vec::new();
+                for c in candidates.drain(..) {
+                    if c != from && !is_ancestor(&ctx.repo, c, from)? {
+                        left.push(c);
+                    }
+                }
+                *candidates = left;
+            }
         }
+        Ok(())
     }
     for entry in log.iter().rev() {
         let kind = action(&entry.subject);
         let in_rebase = kind.contains("rebase");
         if in_rebase && kind.ends_with("(start)") {
-            close(&mut run, &mut candidates, false);
-            run = Some(Vec::new());
+            close(ctx, &mut run, &mut candidates, false)?;
+            run = Some((Vec::new(), previous));
         } else if in_rebase && kind.ends_with("(abort)") {
-            close(&mut run, &mut candidates, true);
+            close(ctx, &mut run, &mut candidates, true)?;
         } else if (in_rebase && kind.ends_with("(finish)")) || (!in_rebase && run.is_some()) {
-            close(&mut run, &mut candidates, false);
+            close(ctx, &mut run, &mut candidates, false)?;
         }
         if kind == "commit (amend)" {
             candidates.retain(|c| Some(*c) != previous);
@@ -334,13 +350,13 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
         }
         if !moving(&entry.subject) && !candidates.contains(&entry.new) {
             candidates.push(entry.new);
-            if let (Some(made), true) = (run.as_mut(), in_rebase) {
+            if let (Some((made, _)), true) = (run.as_mut(), in_rebase) {
                 made.push(entry.new);
             }
         }
         previous = Some(entry.new);
     }
-    close(&mut run, &mut candidates, false);
+    close(ctx, &mut run, &mut candidates, false)?;
 
     let mut known: BTreeSet<ObjectId> = change.facts("kept").filter_map(|f| oid(&f["v"])).collect();
     for edge in change.facts("edge") {
