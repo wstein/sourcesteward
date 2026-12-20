@@ -39,6 +39,8 @@ use ready_check_cmd::*;
 #[path = "cli/watch.rs"]
 mod watch_cmd;
 use watch_cmd::*;
+#[path = "cli/watch_changes.rs"]
+mod watch_changes;
 
 #[path = "cli/lint.rs"]
 mod lint_cmd;

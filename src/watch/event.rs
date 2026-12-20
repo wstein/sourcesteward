@@ -42,9 +42,55 @@ pub enum Kind {
     DiscussionChanged,
     WikiChanged,
     BranchHeadChanged,
+    // The kinds of `stw watch --changes` (local Changes); `Kind::CHANGES`.
+    Snapshot,
+    ChangeStarted,
+    NewPatchSet,
+    ReviewRequested,
+    VotePosted,
+    FindingOpened,
+    FindingResolved,
+    PhaseChanged,
+    Carried,
+    TopicChanged,
+    WorkItemChanged,
+    ClaimTaken,
+    ClaimReleased,
+    ClaimStale,
+    Landed,
+    Abandoned,
+    Reopened,
+    Unreadable,
 }
 
 impl Kind {
+    /// The kinds of `stw watch --changes`. They are not in `ALL`, which is the GitHub set of schema v1.
+    pub const CHANGES: [Kind; 18] = [
+        Kind::Snapshot,
+        Kind::ChangeStarted,
+        Kind::NewPatchSet,
+        Kind::ReviewRequested,
+        Kind::VotePosted,
+        Kind::FindingOpened,
+        Kind::FindingResolved,
+        Kind::PhaseChanged,
+        Kind::Carried,
+        Kind::TopicChanged,
+        Kind::WorkItemChanged,
+        Kind::ClaimTaken,
+        Kind::ClaimReleased,
+        Kind::ClaimStale,
+        Kind::Landed,
+        Kind::Abandoned,
+        Kind::Reopened,
+        Kind::Unreadable,
+    ];
+
+    /// Whether the kind belongs to `stw watch --changes`.
+    pub fn is_change(self) -> bool {
+        Kind::CHANGES.contains(&self)
+    }
+
     pub const ALL: [Kind; 22] = [
         Kind::NewPr,
         Kind::HeadChanged,
@@ -95,12 +141,33 @@ impl Kind {
             Kind::DiscussionChanged => "discussion-changed",
             Kind::WikiChanged => "wiki-changed",
             Kind::BranchHeadChanged => "branch-head-changed",
+            Kind::Snapshot => "snapshot",
+            Kind::ChangeStarted => "change-started",
+            Kind::NewPatchSet => "new-patch-set",
+            Kind::ReviewRequested => "review-requested",
+            Kind::VotePosted => "vote-posted",
+            Kind::FindingOpened => "finding-opened",
+            Kind::FindingResolved => "finding-resolved",
+            Kind::PhaseChanged => "phase-changed",
+            Kind::Carried => "carried",
+            Kind::TopicChanged => "topic-changed",
+            Kind::WorkItemChanged => "work-item-changed",
+            Kind::ClaimTaken => "claim-taken",
+            Kind::ClaimReleased => "claim-released",
+            Kind::ClaimStale => "claim-stale",
+            Kind::Landed => "landed",
+            Kind::Abandoned => "abandoned",
+            Kind::Reopened => "reopened",
+            Kind::Unreadable => "unreadable",
         }
     }
 
     /// The kind of a wire name; `None` for an unknown name.
     pub fn parse(name: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|k| k.as_str() == name)
+        Kind::ALL
+            .into_iter()
+            .chain(Kind::CHANGES)
+            .find(|k| k.as_str() == name)
     }
 }
 
@@ -352,6 +419,38 @@ pub enum Details {
     DiscussionChanged(ActivityChange),
     WikiChanged(ActivityChange),
     BranchHeadChanged(BranchHeadChanged),
+    Change(ChangeEvent),
+}
+
+/// The details of every kind of `stw watch --changes`: the Change, the patch-set head the event is about, who acted, the
+/// phase of `stw review status` and the details of the kind. Texts from the data are cleaned before they get here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChangeEvent {
+    #[serde(skip, default = "snapshot_kind")]
+    pub kind: Kind,
+    pub change: String,
+    pub head: String,
+    pub actor: String,
+    pub phase: String,
+    pub detail: serde_json::Value,
+}
+
+fn snapshot_kind() -> Kind {
+    Kind::Snapshot
+}
+
+impl Default for ChangeEvent {
+    fn default() -> ChangeEvent {
+        ChangeEvent {
+            kind: Kind::Snapshot,
+            change: String::new(),
+            head: String::new(),
+            actor: String::new(),
+            phase: String::new(),
+            detail: serde_json::json!({}),
+        }
+    }
 }
 
 impl Details {
@@ -379,6 +478,7 @@ impl Details {
             Details::DiscussionChanged(_) => Kind::DiscussionChanged,
             Details::WikiChanged(_) => Kind::WikiChanged,
             Details::BranchHeadChanged(_) => Kind::BranchHeadChanged,
+            Details::Change(details) => details.kind,
         }
     }
 
@@ -387,6 +487,11 @@ impl Details {
     pub fn decode(kind: Kind, json: &str) -> Result<Details, String> {
         fn d<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
             serde_json::from_str(json).map_err(|e| e.to_string())
+        }
+        if kind.is_change() {
+            let mut details: ChangeEvent = d(json)?;
+            details.kind = kind;
+            return Ok(Details::Change(details));
         }
         Ok(match kind {
             Kind::NewPr => Details::NewPr(d(json)?),
@@ -411,6 +516,7 @@ impl Details {
             Kind::DiscussionChanged => Details::DiscussionChanged(d(json)?),
             Kind::WikiChanged => Details::WikiChanged(d(json)?),
             Kind::BranchHeadChanged => Details::BranchHeadChanged(d(json)?),
+            _ => unreachable!("the kinds of the changes are decoded above"),
         })
     }
 }

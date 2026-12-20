@@ -1,0 +1,862 @@
+//! `stw watch --changes`: the events of the local Changes (spec 9c). The Changes, their review chains and their claims are
+//! read by `change::local_review::watch` (read-only); this file keeps one cursor per Change in the watch state, turns what
+//! is new since the cursor into events and runs the cycle. The events use the one event layer of `stw watch`: the journal,
+//! `state.json`, the lock, the heartbeat, the strict JSON line and `--human`. Nothing is written but that state directory.
+//!
+//! The cursor of a Change is advanced by `State::apply` from the event itself (`apply_change`), so the replay after a
+//! crash reaches the same cursor as the live cycle. What is no event (the fingerprint, the attention) is written directly.
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use super::command::{Pace, EXIT_TIMEOUT};
+use super::event::{event_id, format_utc, ChangeEvent, Details, Event, Kind};
+use super::state::State;
+use super::{Core, Output, WatchError};
+use crate::change::local_review::watch::{self as source, Entry, Observed, Request};
+
+/// `--interval` of `--changes` when the flag is omitted, and its lower bound.
+pub const DEFAULT_INTERVAL_SECS: u64 = 2;
+pub const MIN_INTERVAL_SECS: u64 = 1;
+/// Longest text of a field taken from the data, in characters.
+const MAX_TEXT: usize = 200;
+
+/// What the watcher accepted of one Change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChangeCursor {
+    /// The last review action reported (a commit of `refs/stw/review/<id>/meta`); empty before the first one.
+    pub review_tip: String,
+    /// Saved head, record, review tip and claim of the last full read; what did not move is not read again.
+    pub fingerprint: String,
+    pub head: String,
+    pub phase: String,
+    pub verdict: String,
+    pub topic: String,
+    pub work_item: String,
+    /// `open`, `landed` or `abandoned`.
+    pub status: String,
+    /// `AGENT@EPOCH` of the claim, empty without one.
+    pub claim: String,
+    pub claim_stale: bool,
+    /// The inbox kind of the `--for` agent, empty without one.
+    pub attention: String,
+    pub patch_sets: u64,
+}
+
+/// What `--changes` is asked to watch.
+pub struct Config {
+    /// A directory of the repository (the Changes are read there).
+    pub repo: PathBuf,
+    pub agent: Option<String>,
+    pub only: Vec<String>,
+    pub topic: Option<String>,
+    pub work_item: Option<String>,
+}
+
+/// One `--until-event` entry of `--changes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Until {
+    /// An event kind, optionally of one Change (id or prefix); `landed:ID` and `abandoned:ID` also match the state.
+    Kind(Kind, Option<String>),
+    /// `clear:ID`: the newest patch set has a CLEAR (the state counts, not only an event).
+    Clear(String),
+    /// `findings:ID`: the newest patch set has findings.
+    Findings(String),
+    /// `phase:ID=PHASE`.
+    Phase(String, String),
+}
+
+fn change_id(text: &str, entry: &str) -> Result<String, String> {
+    crate::change::meta::normalize_id(text)
+        .ok_or_else(|| format!("--until-event {entry:?}: {text:?} is no Change id or prefix"))
+}
+
+/// Reads one `--until-event` entry of `--changes`: `KIND`, `KIND:ID`, `clear:ID`, `findings:ID` or `phase:ID=PHASE`.
+pub fn parse_until(entry: &str) -> Result<Until, String> {
+    let (head, rest) = match entry.split_once(':') {
+        Some((head, rest)) => (head, Some(rest)),
+        None => (entry, None),
+    };
+    match (head, rest) {
+        ("clear", Some(id)) => Ok(Until::Clear(change_id(id, entry)?)),
+        ("findings", Some(id)) => Ok(Until::Findings(change_id(id, entry)?)),
+        ("phase", Some(rest)) => {
+            let (id, phase) = rest
+                .split_once('=')
+                .filter(|(_, p)| !p.is_empty())
+                .ok_or_else(|| format!("--until-event {entry:?}: use phase:ID=PHASE"))?;
+            Ok(Until::Phase(change_id(id, entry)?, phase.to_owned()))
+        }
+        (name, id) => {
+            let kind = Kind::parse(name)
+                .filter(|kind| kind.is_change())
+                .ok_or_else(|| {
+                    format!("--until-event {entry:?}: not an event kind of --changes, nor clear:ID, findings:ID or phase:ID=PHASE")
+                })?;
+            let id = id.map(|id| change_id(id, entry)).transpose()?;
+            Ok(Until::Kind(kind, id))
+        }
+    }
+}
+
+fn prefixed(change: &str, id: &str) -> bool {
+    change.starts_with(id)
+}
+
+impl Until {
+    /// Whether an event printed in this cycle, or the state the cycle left, ends the wait.
+    fn met(&self, events: &[Event], state: &State) -> bool {
+        let states = || state.changes.iter();
+        match self {
+            Until::Kind(kind, id) => {
+                let state_hit = match (kind, id) {
+                    (Kind::Landed, Some(id)) => {
+                        states().any(|(c, cur)| prefixed(c, id) && cur.status == "landed")
+                    }
+                    (Kind::Abandoned, Some(id)) => {
+                        states().any(|(c, cur)| prefixed(c, id) && cur.status == "abandoned")
+                    }
+                    _ => false,
+                };
+                state_hit
+                    || events.iter().any(|ev| {
+                        ev.kind() == *kind
+                            && id.as_ref().is_none_or(|id| match &ev.details {
+                                Details::Change(d) => prefixed(&d.change, id),
+                                _ => false,
+                            })
+                    })
+            }
+            Until::Clear(id) => states().any(|(c, cur)| {
+                prefixed(c, id)
+                    && cur.status == "open"
+                    && matches!(cur.verdict.as_str(), "clear" | "clear-carried")
+            }),
+            Until::Findings(id) => states().any(|(c, cur)| {
+                prefixed(c, id)
+                    && cur.status == "open"
+                    && (cur.verdict == "findings" || cur.phase == "changes-requested")
+            }),
+            Until::Phase(id, phase) => {
+                states().any(|(c, cur)| prefixed(c, id) && &cur.phase == phase)
+            }
+        }
+    }
+}
+
+/// How long and how often `--changes` runs.
+pub struct Limits {
+    pub baseline: bool,
+    pub once: bool,
+    pub interval_secs: u64,
+    pub max_idle_secs: u64,
+    pub until: Vec<Until>,
+    pub timeout_secs: u64,
+}
+
+/// A text from the data: control, ANSI, invisible and direction characters escaped, at most `MAX_TEXT` characters.
+fn clean(text: &str) -> String {
+    crate::tidy_similarity::mask_bytes(text.as_bytes(), MAX_TEXT)
+}
+
+fn str_of<'a>(entry: &'a Value, key: &str) -> &'a str {
+    source::field(entry, key)
+}
+
+struct Builder {
+    time: String,
+    now: i64,
+}
+
+impl Builder {
+    #[allow(clippy::too_many_arguments)]
+    fn event(
+        &self,
+        kind: Kind,
+        key: &str,
+        change: &str,
+        head: &str,
+        actor: &str,
+        phase: &str,
+        detail: Value,
+    ) -> Event {
+        Event::new(
+            event_id(None, None, kind, &format!("{change}:{key}")),
+            self.time.clone(),
+            None,
+            None,
+            Details::Change(ChangeEvent {
+                kind,
+                change: change.to_owned(),
+                head: head.to_owned(),
+                actor: clean(actor),
+                phase: phase.to_owned(),
+                detail,
+            }),
+        )
+    }
+}
+
+impl ChangeCursor {
+    fn of(observed: &Observed, attention: &str) -> ChangeCursor {
+        let heavy = observed.heavy.as_ref();
+        ChangeCursor {
+            review_tip: observed.review_tip.clone(),
+            fingerprint: observed.fingerprint.clone(),
+            head: observed.head.clone(),
+            phase: heavy.map(|h| h.phase.clone()).unwrap_or_default(),
+            verdict: heavy.map(|h| h.verdict.clone()).unwrap_or_default(),
+            topic: clean(&observed.topic),
+            work_item: clean(&observed.work_item),
+            status: observed.status.clone(),
+            claim: claim_id(observed),
+            claim_stale: observed.claim.as_ref().is_some_and(|c| c.stale),
+            attention: attention.to_owned(),
+            patch_sets: heavy.map_or(0, |h| h.patch_sets as u64),
+        }
+    }
+}
+
+fn claim_id(observed: &Observed) -> String {
+    observed
+        .claim
+        .as_ref()
+        .map(|claim| format!("{}@{}", claim.agent, claim.epoch))
+        .unwrap_or_default()
+}
+
+fn text_field(detail: &Value, key: &str) -> String {
+    detail[key].as_str().unwrap_or("").to_owned()
+}
+
+impl State {
+    /// The transition of a `--changes` event: the cursor of its Change. Setting, never adding up: a second application of
+    /// the same event (the live cycle, the commit, the replay) changes nothing.
+    pub(super) fn apply_change(&mut self, event: &ChangeEvent) {
+        let detail = &event.detail;
+        if event.kind == Kind::Snapshot {
+            for item in detail["changes"].as_array().into_iter().flatten() {
+                let (Some(id), Ok(cursor)) = (
+                    item["id"].as_str(),
+                    serde_json::from_value::<ChangeCursor>(item["cursor"].clone()),
+                ) else {
+                    continue;
+                };
+                self.changes.insert(id.to_owned(), cursor);
+            }
+            self.changes_baselined = true;
+            return;
+        }
+        if event.kind == Kind::Unreadable && event.change.is_empty() {
+            self.changes_overflow = detail["overflow"] == true;
+            return;
+        }
+        if event.change.is_empty() {
+            return;
+        }
+        let cursor = self.changes.entry(event.change.clone()).or_default();
+        let entry = text_field(detail, "entry");
+        if !entry.is_empty() {
+            cursor.review_tip = entry;
+        }
+        match event.kind {
+            Kind::ChangeStarted => {
+                cursor.head = event.head.clone();
+                cursor.phase = event.phase.clone();
+                cursor.verdict = text_field(detail, "verdict");
+                cursor.topic = text_field(detail, "topic");
+                cursor.work_item = text_field(detail, "work_item");
+                cursor.status = "open".into();
+                cursor.review_tip = String::new();
+            }
+            Kind::NewPatchSet => cursor.head = event.head.clone(),
+            Kind::PhaseChanged => {
+                cursor.phase = event.phase.clone();
+                cursor.verdict = text_field(detail, "verdict");
+            }
+            Kind::TopicChanged => cursor.topic = text_field(detail, "new"),
+            Kind::WorkItemChanged => cursor.work_item = text_field(detail, "new"),
+            Kind::Landed | Kind::Abandoned if detail["scope"] == "change" => {
+                cursor.status = text_field(detail, "status");
+            }
+            Kind::Reopened if detail["scope"] == "change" => cursor.status = "open".into(),
+            Kind::ClaimTaken => {
+                cursor.claim = text_field(detail, "claim");
+                cursor.claim_stale = false;
+            }
+            Kind::ClaimReleased => {
+                cursor.claim = String::new();
+                cursor.claim_stale = false;
+            }
+            Kind::ClaimStale => cursor.claim_stale = true,
+            _ => {}
+        }
+    }
+}
+
+/// The text of a `--changes` event for `--human`: the facts of its detail, each escaped.
+pub(super) fn summary(d: &ChangeEvent) -> String {
+    let mut parts = Vec::new();
+    if !d.actor.is_empty() {
+        parts.push(format!("by {}", d.actor));
+    }
+    if !d.phase.is_empty() {
+        parts.push(format!("phase={}", d.phase));
+    }
+    if let Some(fields) = d.detail.as_object() {
+        for (key, value) in fields {
+            if matches!(key.as_str(), "entry" | "changes" | "claim") {
+                continue;
+            }
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Null => continue,
+                other => other.to_string(),
+            };
+            parts.push(format!("{key}={}", clean(&text)));
+        }
+    }
+    parts.join(" ")
+}
+
+/// One cycle: observe, compare with the cursors, apply and return the events to print.
+fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, String> {
+    let known_open: BTreeSet<String> = core
+        .state
+        .changes
+        .iter()
+        .filter(|(_, cursor)| cursor.status == "open")
+        .map(|(id, _)| id.clone())
+        .collect();
+    let observation = {
+        let changes = &core.state.changes;
+        let known = |id: &str| {
+            changes.get(id).map(|cursor| source::Known {
+                review_tip: cursor.review_tip.clone(),
+                fingerprint: cursor.fingerprint.clone(),
+            })
+        };
+        let previous = |id: &str| {
+            changes
+                .get(id)
+                .map(|cursor| (cursor.topic.clone(), cursor.work_item.clone()))
+        };
+        source::observe(&Request {
+            dir: &config.repo,
+            agent: config.agent.as_deref(),
+            only: &config.only,
+            topic: config.topic.as_deref(),
+            work_item: config.work_item.as_deref(),
+            known_open: &known_open,
+            known: &known,
+            previous: &previous,
+            now,
+        })?
+    };
+    let build = Builder {
+        time: format_utc(now),
+        now,
+    };
+    let mut events = Vec::new();
+    if !core.state.changes_baselined {
+        let items: Vec<Value> = observation
+            .changes
+            .iter()
+            .map(|o| {
+                let attention = o
+                    .heavy
+                    .as_ref()
+                    .and_then(|h| h.attention.clone())
+                    .unwrap_or_default();
+                json!({"id": o.id, "name": clean(&o.name),
+                    "cursor": ChangeCursor::of(o, &attention)})
+            })
+            .collect();
+        let count = items.len();
+        let event = build.event(
+            Kind::Snapshot,
+            &format!("s{now}"),
+            "",
+            "",
+            "",
+            "",
+            json!({"count": count, "changes": items}),
+        );
+        core.state.apply(&event);
+        core.state.changes_overflow = observation.overflow;
+        return Ok(vec![event]);
+    }
+    if observation.overflow != core.state.changes_overflow {
+        if observation.overflow {
+            let event = build.event(
+                Kind::Unreadable,
+                &format!("overflow:{now}"),
+                "",
+                "",
+                "",
+                "",
+                json!({"reason": format!("more than {} Changes; the first ones are watched", source::MAX_CHANGES),
+                    "overflow": true}),
+            );
+            core.state.apply(&event);
+            events.push(event);
+        } else {
+            core.state.changes_overflow = false;
+        }
+    }
+    for observed in &observation.changes {
+        let old = core.state.changes.get(&observed.id).cloned();
+        let produced = change_events(&build, config, observed, old.as_ref());
+        for event in &produced.events {
+            core.state.apply(event);
+        }
+        let cursor = core.state.changes.entry(observed.id.clone()).or_default();
+        if observed.heavy.is_some() || old.is_none() {
+            cursor.fingerprint = observed.fingerprint.clone();
+            if let Some(heavy) = &observed.heavy {
+                cursor.attention = heavy.attention.clone().unwrap_or_default();
+                cursor.patch_sets = heavy.patch_sets as u64;
+                if heavy.entries.is_ok() {
+                    cursor.review_tip = observed.review_tip.clone();
+                }
+            }
+        }
+        events.extend(produced.shown);
+    }
+    Ok(events)
+}
+
+struct Produced {
+    /// Every event of the Change in this cycle: all of them move the cursor.
+    events: Vec<Event>,
+    /// The events to print: with `--for`, only those that put the Change before the agent.
+    shown: Vec<Event>,
+}
+
+fn change_events(
+    build: &Builder,
+    config: &Config,
+    observed: &Observed,
+    old: Option<&ChangeCursor>,
+) -> Produced {
+    let id = observed.id.as_str();
+    let head = observed.head.as_str();
+    let heavy = observed.heavy.as_ref();
+    let phase = heavy
+        .map(|h| h.phase.as_str())
+        .or(old.map(|c| c.phase.as_str()))
+        .unwrap_or("");
+    let verdict = heavy
+        .map(|h| h.verdict.clone())
+        .or(old.map(|c| c.verdict.clone()))
+        .unwrap_or_default();
+    let mut events: Vec<Event> = Vec::new();
+    let mut attention_events = 0;
+    let mut claim_stale_events = 0;
+    let secs = build.now;
+    let synthetic;
+    let old = match old {
+        Some(old) => old,
+        None => {
+            events.push(build.event(
+                Kind::ChangeStarted,
+                head,
+                id,
+                head,
+                "",
+                phase,
+                json!({"name": clean(&observed.name), "topic": clean(&observed.topic),
+                    "work_item": clean(&observed.work_item), "verdict": verdict}),
+            ));
+            // The Change is new: its review actions are all new, and what it is now is what it started as.
+            synthetic = ChangeCursor {
+                review_tip: String::new(),
+                claim: String::new(),
+                claim_stale: false,
+                ..ChangeCursor::of(observed, "")
+            };
+            &synthetic
+        }
+    };
+    if observed.status != "open" {
+        if old.status == "open" {
+            let kind = if observed.status == "landed" {
+                Kind::Landed
+            } else {
+                Kind::Abandoned
+            };
+            events.push(build.event(
+                kind,
+                &format!("{head}:{}", observed.status),
+                id,
+                head,
+                "",
+                &observed.status,
+                json!({"scope": "change", "status": observed.status}),
+            ));
+        }
+        return finish_events(
+            config,
+            observed,
+            Some(old),
+            events,
+            attention_events,
+            claim_stale_events,
+        );
+    }
+    if old.status != "open" {
+        events.push(build.event(
+            Kind::Reopened,
+            &format!("{head}:{secs}"),
+            id,
+            head,
+            "",
+            phase,
+            json!({"scope": "change", "status": "open", "was": old.status}),
+        ));
+    }
+    let name_topic = clean(&observed.topic);
+    if name_topic != old.topic {
+        events.push(build.event(
+            Kind::TopicChanged,
+            &format!("{secs}"),
+            id,
+            head,
+            "",
+            phase,
+            json!({"old": old.topic, "new": name_topic}),
+        ));
+    }
+    let work_item = clean(&observed.work_item);
+    if work_item != old.work_item {
+        events.push(build.event(
+            Kind::WorkItemChanged,
+            &format!("{secs}"),
+            id,
+            head,
+            "",
+            phase,
+            json!({"old": old.work_item, "new": work_item}),
+        ));
+    }
+    if head != old.head {
+        events.push(build.event(
+            Kind::NewPatchSet,
+            head,
+            id,
+            head,
+            "",
+            phase,
+            json!({"old": old.head, "new": head,
+                "patch_set": heavy.map_or(0, |h| h.patch_sets)}),
+        ));
+    }
+    if let Some(heavy) = heavy {
+        match &heavy.entries {
+            Ok(entries) => {
+                for entry in entries {
+                    events.push(entry_event(
+                        build,
+                        id,
+                        phase,
+                        &heavy.verdict,
+                        observed,
+                        entry,
+                    ));
+                }
+            }
+            Err(reason) => events.push(build.event(
+                Kind::Unreadable,
+                &format!("{}:{secs}", observed.review_tip),
+                id,
+                head,
+                "",
+                phase,
+                json!({"reason": clean(reason), "entry": observed.review_tip}),
+            )),
+        }
+        attention_events = events.len();
+        if heavy.phase != old.phase {
+            events.push(build.event(
+                Kind::PhaseChanged,
+                &format!("{secs}:{}", heavy.phase),
+                id,
+                head,
+                "",
+                &heavy.phase,
+                json!({"old": old.phase, "new": heavy.phase, "verdict": heavy.verdict}),
+            ));
+            attention_events = events.len();
+        }
+    }
+    let claim = claim_id(observed);
+    if claim != old.claim {
+        if !old.claim.is_empty() && observed.claim.is_none() {
+            events.push(build.event(
+                Kind::ClaimReleased,
+                &format!("{}:{secs}", old.claim),
+                id,
+                head,
+                claim_agent(&old.claim),
+                phase,
+                json!({"agent": claim_agent(&old.claim), "claim": ""}),
+            ));
+        }
+        if let Some(taken) = &observed.claim {
+            events.push(build.event(
+                Kind::ClaimTaken,
+                &claim,
+                id,
+                head,
+                &taken.agent,
+                phase,
+                json!({"agent": clean(&taken.agent), "epoch": taken.epoch, "claim": claim}),
+            ));
+        }
+    }
+    if let Some(taken) = observed
+        .claim
+        .as_ref()
+        .filter(|c| c.stale && !old.claim_stale)
+    {
+        claim_stale_events = 1;
+        events.push(build.event(
+            Kind::ClaimStale,
+            &claim,
+            id,
+            head,
+            &taken.agent,
+            phase,
+            json!({"agent": clean(&taken.agent), "epoch": taken.epoch}),
+        ));
+    }
+    finish_events(
+        config,
+        observed,
+        Some(old),
+        events,
+        attention_events,
+        claim_stale_events,
+    )
+}
+
+fn claim_agent(claim: &str) -> &str {
+    claim.rsplit_once('@').map_or(claim, |(agent, _)| agent)
+}
+
+/// The events to print. Without `--for` all of them. With `--for AGENT` those of a Change whose inbox kind for the agent
+/// is new since the cursor (the review events and the phase change), and `claim-stale` of the agent's own claim.
+fn finish_events(
+    config: &Config,
+    observed: &Observed,
+    old: Option<&ChangeCursor>,
+    events: Vec<Event>,
+    attention_events: usize,
+    stale_events: usize,
+) -> Produced {
+    let Some(agent) = config.agent.as_deref() else {
+        return Produced {
+            shown: events.clone(),
+            events,
+        };
+    };
+    let attention = observed
+        .heavy
+        .as_ref()
+        .and_then(|heavy| heavy.attention.clone());
+    let before = old.map_or("", |cursor| cursor.attention.as_str());
+    let mut shown = Vec::new();
+    for (index, mut event) in events.iter().cloned().enumerate() {
+        let own_stale = event.kind() == Kind::ClaimStale
+            && stale_events > 0
+            && observed
+                .claim
+                .as_ref()
+                .is_some_and(|claim| claim.agent == agent);
+        let attended =
+            index < attention_events && attention.as_deref().is_some_and(|kind| kind != before);
+        if !(own_stale || attended) {
+            continue;
+        }
+        if let (Details::Change(details), Some(kind)) = (&mut event.details, &attention) {
+            if attended {
+                if let Some(fields) = details.detail.as_object_mut() {
+                    fields.insert("attention".into(), json!(kind));
+                }
+            }
+        }
+        shown.push(event);
+    }
+    Produced { events, shown }
+}
+
+fn entry_event(
+    build: &Builder,
+    id: &str,
+    phase: &str,
+    verdict: &str,
+    observed: &Observed,
+    entry: &Entry,
+) -> Event {
+    let value = &entry.value;
+    let head = str_of(value, "head");
+    let ps = value["ps"].as_u64().unwrap_or(0);
+    let actor = str_of(value, "author");
+    let mut detail = Map::new();
+    detail.insert("entry".into(), json!(entry.commit));
+    detail.insert("patch_set".into(), json!(ps));
+    if let Some(model) = value["model"].as_str() {
+        detail.insert("model".into(), json!(clean(model)));
+    }
+    let kind = match str_of(value, "kind") {
+        "request" => {
+            detail.insert("wip".into(), json!(str_of(value, "state") == "wip"));
+            detail.insert(
+                "reviewers".into(),
+                json!(value["reviewers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(clean)
+                    .collect::<Vec<_>>()),
+            );
+            Kind::ReviewRequested
+        }
+        kind @ ("review" | "vote" | "carry") => {
+            detail.insert("action".into(), json!(kind));
+            detail.insert("votes".into(), value["votes"].clone());
+            if head == observed.head {
+                detail.insert("verdict".into(), json!(verdict));
+            }
+            if kind == "carry" {
+                detail.insert("from".into(), json!(clean(str_of(value, "from"))));
+                Kind::Carried
+            } else {
+                Kind::VotePosted
+            }
+        }
+        "comment" => {
+            for key in ["id", "parent", "severity"] {
+                detail.insert(key.into(), json!(clean(str_of(value, key))));
+            }
+            detail.insert("file".into(), json!(clean(str_of(value, "file"))));
+            detail.insert("line".into(), value["line"].clone());
+            detail.insert("text".into(), json!(clean(str_of(value, "text"))));
+            Kind::FindingOpened
+        }
+        "resolve" => {
+            detail.insert("target".into(), json!(clean(str_of(value, "target"))));
+            detail.insert("state".into(), json!(clean(str_of(value, "state"))));
+            detail.insert("by_head".into(), json!(clean(str_of(value, "by_head"))));
+            Kind::FindingResolved
+        }
+        _ => {
+            detail.insert("scope".into(), json!("review"));
+            if str_of(value, "state") == "abandoned" {
+                Kind::Abandoned
+            } else {
+                Kind::Reopened
+            }
+        }
+    };
+    build.event(
+        kind,
+        &entry.commit,
+        id,
+        head,
+        actor,
+        phase,
+        Value::Object(detail),
+    )
+}
+
+/// The run of `--changes`: `--once` is one cycle, `--stream` repeats until a signal or `--max-idle`, `--until-event` until
+/// an entry is met (exit 0) or `--timeout` passes (exit 4). The lock of the state directory is held for the whole run.
+pub fn run(
+    dir: &std::path::Path,
+    config: &Config,
+    limits: &Limits,
+    out: &mut dyn Output,
+    pace: &mut dyn Pace,
+) -> Result<u8, WatchError> {
+    let (mut core, _) = Core::open(dir, limits.baseline, out)?;
+    if core.baseline {
+        core.state.changes.clear();
+        core.state.changes_baselined = false;
+        core.state.changes_overflow = false;
+        core.baseline = false;
+    }
+    let started = pace.now_secs();
+    let mut last_event = started;
+    loop {
+        let now = pace.now_secs();
+        if limits.timeout_secs > 0 {
+            let elapsed = u64::try_from(now.saturating_sub(started)).unwrap_or(u64::MAX);
+            if elapsed >= limits.timeout_secs {
+                core.close();
+                return Ok(EXIT_TIMEOUT);
+            }
+        }
+        let events = match cycle(&mut core, config, now) {
+            Ok(events) => events,
+            Err(message) => {
+                core.close();
+                return Err(WatchError::Io(message));
+            }
+        };
+        let written = match core.commit(&events, out) {
+            Ok(written) => written,
+            Err(err) => {
+                core.close();
+                return Err(err);
+            }
+        };
+        if let Err(err) = core.heartbeat(now, if limits.once { "once" } else { "stream" }) {
+            core.close();
+            return Err(err);
+        }
+        if written.iter().any(|ev| ev.kind() != Kind::Snapshot) {
+            last_event = now;
+        }
+        if !limits.until.is_empty()
+            && limits
+                .until
+                .iter()
+                .any(|entry| entry.met(&written, &core.state))
+        {
+            core.close();
+            return Ok(0);
+        }
+        if limits.once {
+            core.close();
+            return Ok(0);
+        }
+        let mut wait = limits.interval_secs;
+        if limits.max_idle_secs > 0 {
+            let idle = u64::try_from(now.saturating_sub(last_event)).unwrap_or(u64::MAX);
+            let left = limits.max_idle_secs.saturating_sub(idle);
+            if left == 0 {
+                core.close();
+                return Ok(0);
+            }
+            wait = wait.min(left);
+        }
+        if limits.timeout_secs > 0 {
+            let elapsed = u64::try_from(now.saturating_sub(started)).unwrap_or(u64::MAX);
+            let left = limits.timeout_secs.saturating_sub(elapsed);
+            if left == 0 {
+                core.close();
+                return Ok(EXIT_TIMEOUT);
+            }
+            wait = wait.min(left);
+        }
+        if !pace.wait(wait) {
+            core.close();
+            return Ok(0);
+        }
+    }
+}

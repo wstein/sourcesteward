@@ -23,6 +23,7 @@ use state::State;
 use statedir::{ensure_state_dir, load_state, save_state, write_heartbeat};
 
 pub mod apply;
+pub mod changes;
 pub mod command;
 pub mod cycle;
 pub mod event;

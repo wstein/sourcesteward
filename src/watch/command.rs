@@ -775,6 +775,15 @@ pub fn state_dir_for_repos(repos: &[String]) -> std::path::PathBuf {
     statedir::default_state_dir(&id, xdg.as_deref(), home.as_deref())
 }
 
+/// The default state directory of `stw watch --changes`.
+pub fn state_dir_for_changes(git_dir: &str, selection: &str) -> std::path::PathBuf {
+    let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".into());
+    let id = statedir::workspace_id(&host, IdSource::Changes(git_dir, selection));
+    let xdg = std::env::var("XDG_STATE_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    statedir::default_state_dir(&id, xdg.as_deref(), home.as_deref())
+}
+
 pub fn watch_error_exit(err: WatchError) -> u8 {
     match err {
         WatchError::Locked(_) => EXIT_LOCKED,

@@ -45,8 +45,9 @@ pub(super) fn render(event: &Event) -> String {
         .filter(|_| event.time.ends_with('Z'))
         .unwrap_or(&event.time);
     let repo = event.repo.as_deref().map(esc).unwrap_or_else(|| "-".into());
-    let scope = match (event.repo.is_some(), event.pr) {
-        (true, Some(pr)) => format!("{repo}#{pr}"),
+    let scope = match (&event.details, event.repo.is_some(), event.pr) {
+        (Details::Change(d), _, _) if !d.change.is_empty() => esc(&d.change),
+        (_, true, Some(pr)) => format!("{repo}#{pr}"),
         _ => repo,
     };
     let summary = match &event.details {
@@ -156,6 +157,7 @@ pub(super) fn render(event: &Event) -> String {
             esc(&d.issue.title)
         ),
         Details::WatchStalled(d) => format!("no success since {}", esc(&d.since)),
+        Details::Change(d) => super::changes::summary(d),
     };
     format!("{} {scope} {} {summary}", esc(time), event.kind().as_str())
 }

@@ -95,6 +95,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
 pub enum IdSource<'a> {
     Workspace(&'a str),
     Repos(&'a [String]),
+    /// `stw watch --changes`: the common Git directory and the selection (`--for`, `--change`, `--topic`, `--wi`), because
+    /// the cursors belong to what one run reports.
+    Changes(&'a str, &'a str),
 }
 
 /// The first 16 hex digits of SHA-256 over `ID_PREFIX`, the host and either `workspace:ROOT` or `repos:` followed by the
@@ -110,6 +113,12 @@ pub fn workspace_id(host: &str, source: IdSource<'_>) -> String {
             let list: BTreeSet<String> = repos.iter().map(|r| r.to_lowercase()).collect();
             text.push_str("repos:");
             text.push_str(&list.into_iter().collect::<Vec<_>>().join("\n"));
+        }
+        IdSource::Changes(git_dir, selection) => {
+            text.push_str("changes:");
+            text.push_str(git_dir);
+            text.push('\n');
+            text.push_str(selection);
         }
     }
     sha256_hex(text.as_bytes())[..16].to_string()

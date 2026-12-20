@@ -3224,6 +3224,21 @@ Watch GitHub activity and print transitions (read-only)
 Usage: stw watch [OPTIONS]
 
 Options:
+      --changes
+          Watch the local Changes: new patch sets, reviews, votes, findings, phase, topic, work item, claims and landing. No network and no gh
+
+      --for <AGENT>
+          With --changes: only what needs the attention of this agent (the kinds of `stw review inbox`; `human` for decisions)
+
+      --change <ID>
+          With --changes: only this Change (id or prefix). Repeatable
+
+      --topic <NAME>
+          With --changes: only Changes of this topic (the filter of `stw change --topic`)
+
+      --wi <ID>
+          With --changes: only Changes of this work item (the filter of `stw change --wi`)
+
       --all
           Watch all event categories, including each repository’s default branch
 
@@ -3328,6 +3343,15 @@ Event kinds emitted by the watcher:
   --wiki: wiki-changed
 
 With .stw/watch.toml, start configured repositories with stw watch --stream --all.
+
+stw watch --changes watches the local Changes instead of GitHub (no network, no gh, read-only):
+  Changes: change-started, new-patch-set, topic-changed, work-item-changed, landed, abandoned, reopened, phase-changed
+  Reviews: review-requested, vote-posted, finding-opened, finding-resolved, carried
+  Claims: claim-taken, claim-released, claim-stale
+  Other: snapshot (the first run), unreadable (a review chain that cannot be followed)
+  --for AGENT shows what needs that agent; --change ID, --topic NAME and --wi ID select Changes.
+  --until-event takes these kinds, KIND:ID, clear:ID, findings:ID and phase:ID=PHASE (a state that already holds counts).
+  Interval: --interval DURATION from 1s [default: 2s].
 
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md
 

@@ -8,6 +8,7 @@ pub(crate) use commands::Command;
 mod repository_status;
 mod store;
 mod versions;
+pub(crate) mod watch;
 pub(crate) use repository_status::open_changes;
 mod worktrees;
 pub(crate) use worktrees::{has_dirty_change, report as worktrees_report};

@@ -74,6 +74,7 @@ impl State {
                 }
                 return;
             }
+            Details::Change(details) => return self.apply_change(details),
             Details::ReposChanged(_) => return self.apply_repos(ev),
             Details::WatchError(_) | Details::WatchRecovered(_) | Details::WatchStalled(_) => {
                 return self.apply_health(ev)

@@ -17,10 +17,34 @@ Event kinds emitted by the watcher:
 
 With .stw/watch.toml, start configured repositories with stw watch --stream --all.
 
+stw watch --changes watches the local Changes instead of GitHub (no network, no gh, read-only):
+  Changes: change-started, new-patch-set, topic-changed, work-item-changed, landed, abandoned, reopened, phase-changed
+  Reviews: review-requested, vote-posted, finding-opened, finding-resolved, carried
+  Claims: claim-taken, claim-released, claim-stale
+  Other: snapshot (the first run), unreadable (a review chain that cannot be followed)
+  --for AGENT shows what needs that agent; --change ID, --topic NAME and --wi ID select Changes.
+  --until-event takes these kinds, KIND:ID, clear:ID, findings:ID and phase:ID=PHASE (a state that already holds counts).
+  Interval: --interval DURATION from 1s [default: 2s].
+
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md";
 
 #[derive(Args)]
 pub(super) struct WatchArgs {
+    /// Watch the local Changes: new patch sets, reviews, votes, findings, phase, topic, work item, claims and landing. No network and no gh.
+    #[arg(long, conflicts_with_all = ["all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "workspace", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
+    pub(super) changes: bool,
+    /// With --changes: only what needs the attention of this agent (the kinds of `stw review inbox`; `human` for decisions).
+    #[arg(long = "for", value_name = "AGENT", requires = "changes")]
+    pub(super) for_agent: Option<String>,
+    /// With --changes: only this Change (id or prefix). Repeatable.
+    #[arg(long = "change", value_name = "ID", requires = "changes")]
+    pub(super) change: Vec<String>,
+    /// With --changes: only Changes of this topic (the filter of `stw change --topic`).
+    #[arg(long, value_name = "NAME", requires = "changes")]
+    pub(super) topic: Option<String>,
+    /// With --changes: only Changes of this work item (the filter of `stw change --wi`).
+    #[arg(long, value_name = "ID", requires = "changes")]
+    pub(super) wi: Option<String>,
     /// Watch all event categories, including each repository’s default branch.
     #[arg(long, conflicts_with_all = ["status", "prs", "workflows", "issues", "reviews", "discussions", "wiki"])]
     pub(super) all: bool,
@@ -189,6 +213,9 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
     use crate::watch::event::Kind;
     use crate::watch_reader::host::HostObserver;
     use crate::watch_reader::http::WatchHttp;
+    if a.changes {
+        return super::watch_changes::run(a);
+    }
     let until = !a.until_event.is_empty();
     let modes = [a.once, a.stream, until, a.status]
         .into_iter()
@@ -238,7 +265,7 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
         return Err(Error::usage("--timeout is only valid with --until-event"));
     }
     for kind in &a.until_event {
-        if Kind::parse(kind).is_none() {
+        if !Kind::parse(kind).is_some_and(|kind| !kind.is_change()) {
             return Err(Error::usage(format!(
                 "--until-event: {kind:?} is not an event kind"
             )));
