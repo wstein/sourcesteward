@@ -3,7 +3,7 @@ use super::*;
 use std::fmt::Write as _;
 
 /// Why a command did not do it, with the next command.
-pub(super) struct Refusal {
+pub(crate) struct Refusal {
     pub(super) code: &'static str,
     pub(super) message: String,
     pub(super) next: String,
@@ -71,7 +71,7 @@ impl From<crate::error::Error> for Refusal {
 }
 
 /// The result of a command that went through.
-pub(super) struct Report {
+pub(crate) struct Report {
     pub(super) outcome: &'static str,
     pub(super) writes: Vec<&'static str>,
     pub(super) next: Vec<(String, String)>,
