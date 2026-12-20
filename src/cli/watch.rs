@@ -133,7 +133,9 @@ pub(super) fn workspace_slugs() -> Result<Vec<String>> {
     Ok(slugs)
 }
 
-pub(super) fn load_watch_file(a: &WatchArgs) -> Result<Option<crate::watch::watch_toml::WatchFile>> {
+pub(super) fn load_watch_file(
+    a: &WatchArgs,
+) -> Result<Option<crate::watch::watch_toml::WatchFile>> {
     let path = if let Some(path) = &a.config {
         path.clone()
     } else if !a.repo.is_empty() || a.workspace {

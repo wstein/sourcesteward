@@ -80,7 +80,7 @@ use add_cmd::*;
 mod inspect_cmd;
 use inspect_cmd::*;
 
-pub use status_cmd::{parse_timeout, MIN_TIMEOUT, MAX_TIMEOUT};
+pub use status_cmd::{MAX_TIMEOUT, MIN_TIMEOUT, parse_timeout};
 
 const EXIT_CODES: &str = "\
 Exit codes:
