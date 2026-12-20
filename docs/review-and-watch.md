@@ -108,10 +108,14 @@ whether it fixes the finding. The owner or human authorizes the
 resolution. The author of the follow-up Change (determined like the owner of
 the own Change) may also resolve the finding with `--by-change`, at any
 severity, unless that agent posted the finding; otherwise the command reports
-`not-follow-up-author` and writes nothing. A blocking finding of a Change that is
-still open can be closed this way only by a follow-up whose head builds on the
-finding's patch set head (`not-a-successor` otherwise); after the Change landed
-or closed, every severity is accepted. Skip and reopen are unchanged. The
+`not-follow-up-author` and writes nothing. A blocking finding can be closed
+this way only if the referenced follow-up patch set passes the gate of `land`:
+a trusted CLEAR from an agent other than the follow-up author and no open
+blocking finding; otherwise the command reports `follow-up-not-cleared` and
+writes nothing. This holds for open and landed original Changes. If the
+original Change is still open, the follow-up head must also build on the
+finding's patch set head (`not-a-successor` otherwise). Nits and info findings
+need no CLEAR. Skip and reopen are unchanged. The
 resolution row keeps the closing agent (`by`) next to `by_change` and
 `by_head`, and `review status` shows it. A subsequent target rewrite does not
 invalidate recorded evidence; reopen the finding if needed. The review chain stores the full target ID and

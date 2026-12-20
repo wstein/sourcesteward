@@ -106,7 +106,7 @@ pub(crate) enum Command {
         #[arg(long, requires = "resolved")]
         by_head: Option<String>,
         /// Change that records the resolving patch set (full ID or unique prefix); a blocking
-        /// finding of an open Change needs a follow-up built on its head
+        /// finding needs a CLEAR on that patch set, and for an open Change a follow-up built on its head
         #[arg(long, requires_all = ["resolved", "by_head"])]
         by_change: Option<String>,
         #[arg(long, conflicts_with = "reopen", requires = "note")]
@@ -518,9 +518,16 @@ impl Command {
                     let (Some(cid), Some(head)) = (follow_up, &by_head) else {
                         return Ok(json!({"v":1, "warning":"not-author", "written":false}));
                     };
-                    if !follow_up_author(ctx, &actor.id, text(finding, "author"), cid, head)? {
+                    let Some(cleared) =
+                        follow_up_author(ctx, &actor.id, text(finding, "author"), cid, head)?
+                    else {
                         return Ok(
                             json!({"v":1, "warning":"not-follow-up-author", "written":false}),
+                        );
+                    };
+                    if finding["severity"] == "blocking" && !cleared {
+                        return Ok(
+                            json!({"v":1, "warning":"follow-up-not-cleared", "written":false}),
                         );
                     }
                     if finding["severity"] == "blocking"
@@ -916,21 +923,29 @@ fn require_resolving_order(resolving: PatchSet, finding: PatchSet) -> Result<()>
 /// The caller closes a finding of another Change: the author of the resolving
 /// patch set's Change (same lookup as the owner of the own Change), never the
 /// agent that posted the finding.
+///
+/// Returns `None` if the caller is not that author, else whether the resolving
+/// patch set passes the gate of `land` (trusted CLEAR of another agent than
+/// its owner, no open blocking finding).
 fn follow_up_author(
     ctx: &Ctx,
     actor: &str,
     reviewer: &str,
     cid: &str,
     raw_head: &str,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     if actor == reviewer {
-        return Ok(false);
+        return Ok(None);
     }
     let subject = Subject::load(ctx, ctx.load(cid)?)?;
     let resolving = subject.patch(exact(raw_head)?)?;
     let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
     let review = Review::from_subject(ctx, &subject, &history)?;
-    Ok(review.overview(resolving).owner == actor)
+    let view = review.overview(resolving);
+    if view.owner != actor {
+        return Ok(None);
+    }
+    Ok(Some(check_failures(&view, true).is_empty()))
 }
 
 fn builds_on(ctx: &Ctx, resolving: &str, finding: ObjectId) -> Result<bool> {

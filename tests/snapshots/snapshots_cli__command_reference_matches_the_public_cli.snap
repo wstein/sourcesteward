@@ -771,7 +771,7 @@ Options:
           Recorded patch set head that fixes the finding; with --by-change of another Change, the author of that Change may resolve (not the reviewer of the finding)
 
       --by-change <BY_CHANGE>
-          Change that records the resolving patch set (full ID or unique prefix); a blocking finding of an open Change needs a follow-up built on its head
+          Change that records the resolving patch set (full ID or unique prefix); a blocking finding needs a CLEAR on that patch set, and for an open Change a follow-up built on its head
 
       --skipped
 

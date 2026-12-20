@@ -4193,11 +4193,32 @@ mod follow_up_author {
         );
     }
 
+    fn clear(repo: &Path, id: &str, head: &str, reviewer: &str) {
+        review(repo, "coordinator", &["start", id], 0);
+        let reason = repo.join(format!("reason-{id}-{reviewer}.txt"));
+        fs::write(&reason, "Reviewed the follow-up.").unwrap();
+        review(
+            repo,
+            reviewer,
+            &[
+                "post",
+                "--head",
+                head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            0,
+        );
+    }
+
     #[test]
     fn follow_up_author_can_resolve_after_the_original_change_landed() {
         let fx = fixture();
         let (a, from) = finding(&fx.path, "blocking");
         let (b, head) = follow_up(&fx.path, "terra-2", None);
+        clear(&fx.path, &b, &head, "sol-2");
         let base = git(&fx.path, &["rev-parse", "HEAD"]);
         git(&fx.path, &["branch", "landing", &base]);
         change(
@@ -4211,10 +4232,72 @@ mod follow_up_author {
     }
 
     #[test]
+    fn blocking_finding_needs_a_trusted_clear_on_the_follow_up_patch_set() {
+        for landed in [false, true] {
+            let fx = fixture();
+            let (a, from) = finding(&fx.path, "blocking");
+            let (b, head) = follow_up(&fx.path, "terra-2", Some(&from));
+            if landed {
+                let base = git(&fx.path, &["rev-parse", "HEAD"]);
+                git(&fx.path, &["branch", "landing", &base]);
+                change(
+                    &fx.path,
+                    &["land", &a, "--into", "refs/heads/landing", "--expect-head", &from],
+                    0,
+                );
+            }
+            let reference = format!("refs/stw/review/{a}/meta");
+            let before = git(&fx.path, &["rev-parse", &reference]);
+            let denied = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 0);
+            assert_eq!(denied["warning"], "follow-up-not-cleared");
+            assert_eq!(denied["written"], false);
+            review(&fx.path, "coordinator", &["start", &b], 0);
+            let own = fx.path.join("own.txt");
+            fs::write(&own, "Own vote.").unwrap();
+            review(
+                &fx.path,
+                "terra-2",
+                &[
+                    "post",
+                    "--head",
+                    &head,
+                    "--vote",
+                    "Code-Review=+2",
+                    "--body-file",
+                    own.to_str().unwrap(),
+                ],
+                0,
+            );
+            let own = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 0);
+            assert_eq!(own["warning"], "follow-up-not-cleared");
+            assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+            let reason = fx.path.join("reason.txt");
+            fs::write(&reason, "Reviewed the follow-up.").unwrap();
+            review(
+                &fx.path,
+                "sol-2",
+                &[
+                    "post",
+                    "--head",
+                    &head,
+                    "--vote",
+                    "Code-Review=+2",
+                    "--body-file",
+                    reason.to_str().unwrap(),
+                ],
+                0,
+            );
+            let entry = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 0);
+            assert_eq!(entry["by_change"], b);
+        }
+    }
+
+    #[test]
     fn blocking_finding_of_an_open_change_needs_a_follow_up_built_on_it() {
         let fx = fixture();
         let (a, from) = finding(&fx.path, "blocking");
         let (unrelated, unrelated_head) = follow_up(&fx.path, "terra-2", None);
+        clear(&fx.path, &unrelated, &unrelated_head, "sol-2");
         let reference = format!("refs/stw/review/{a}/meta");
         let before = git(&fx.path, &["rev-parse", &reference]);
         assert_eq!(
@@ -4223,6 +4306,7 @@ mod follow_up_author {
         );
         assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
         let (built, built_head) = follow_up(&fx.path, "terra-3", Some(&from));
+        clear(&fx.path, &built, &built_head, "sol-2");
         let entry = cross_resolution(&fx.path, "terra-3", &from, &built, &built_head, 0);
         assert_eq!(entry["by_change"], built);
         assert_eq!(entry["author"], "terra-3");
