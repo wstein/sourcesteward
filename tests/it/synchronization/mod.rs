@@ -1,4 +1,5 @@
 pub(crate) mod sync;
+pub(crate) mod sync_data;
 pub(crate) mod sync_default;
 pub(crate) mod sync_flags;
 pub(crate) mod sync_journal;

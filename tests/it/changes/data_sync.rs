@@ -1,0 +1,156 @@
+//! `stw data push` and `stw data fetch` against a local bare remote (the integration test of the P0 spike
+//! questions: records go out and come in without a branch; GitHub itself is not asked).
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use super::change::{fixture, git};
+use super::data_store::data;
+use crate::common::Fx;
+
+/// A bare remote and two clones of it, each with an identity of its own (fixture data of a throwaway repo).
+fn pair() -> (tempfile::TempDir, PathBuf, Fx, PathBuf) {
+    let remote = tempfile::tempdir().unwrap();
+    let bare = remote.path().join("origin.git");
+    std::fs::create_dir(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare"]);
+    let one = fixture();
+    one.set_origin_url(bare.to_str().unwrap());
+    git(&one.path, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let two = remote.path().join("second");
+    git(
+        remote.path(),
+        &["clone", "-q", bare.to_str().unwrap(), two.to_str().unwrap()],
+    );
+    for dir in [&one.path, &two] {
+        git(dir, &["config", "user.name", "Fixture"]);
+        git(dir, &["config", "user.email", "fixture@example.test"]);
+    }
+    (remote, bare, one, two)
+}
+
+fn remote_refs(bare: &Path) -> String {
+    git(bare, &["for-each-ref", "--format=%(refname)", "refs/stw/"])
+}
+
+#[test]
+fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
+    let (_keep, bare, one, _two) = pair();
+    data(
+        &one.path,
+        &["append", "changes", "K7M39QW2X4TB0"],
+        r#"{"state":"landed"}"#,
+    );
+    data(&one.path, &["append", "decisions", "D-1"], "{}");
+    data(&one.path, &["append", "dayboard", "today"], "{}");
+    data(&one.path, &["append", "conflicts", "K7M39QW2X4TB0"], "{}");
+    assert_eq!(remote_refs(&bare), "", "an append never sends");
+    let (code, doc) = data(&one.path, &["push"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(
+        remote_refs(&bare),
+        "refs/stw/data/changes/K7M39QW2X4TB0\nrefs/stw/data/decisions/D-1"
+    );
+    assert_eq!(
+        doc["pushed"],
+        json!(["changes/K7M39QW2X4TB0", "decisions/D-1"]),
+        "{doc}"
+    );
+    assert_eq!(
+        git(&bare, &["branch", "--list"]).lines().count(),
+        1,
+        "no branch was made"
+    );
+    // nothing new: the second push has nothing to send
+    let (code, doc) = data(&one.path, &["push"], "");
+    assert_eq!((code, &doc["outcome"]), (0, &json!("done")), "{doc}");
+}
+
+#[test]
+fn a_fetch_brings_records_in_without_branches_or_staging_refs() {
+    let (_keep, _bare, one, two) = pair();
+    data(&one.path, &["append", "backlog", "B-1"], r#"{"n":1}"#);
+    data(&one.path, &["push"], "");
+    let before = git(&two, &["for-each-ref", "refs/heads", "refs/remotes"]);
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["updated"], json!(["backlog/B-1"]), "{doc}");
+    let (_, doc) = data(&two, &["read", "backlog", "B-1"], "");
+    assert_eq!(doc["events"], json!([{"n": 1}]));
+    assert_eq!(git(&two, &["for-each-ref", "refs/stw/data-incoming"]), "");
+    assert_eq!(
+        git(&two, &["for-each-ref", "refs/heads", "refs/remotes"]),
+        before
+    );
+    let (_, doc) = data(&two, &["fetch"], "");
+    assert_eq!(
+        doc["updated"],
+        json!([]),
+        "a second fetch changes nothing: {doc}"
+    );
+}
+
+#[test]
+fn a_record_that_runs_ahead_is_kept_and_a_record_that_runs_behind_follows() {
+    let (_keep, _bare, one, two) = pair();
+    data(&one.path, &["append", "logbook", "2026-12"], r#"{"n":1}"#);
+    data(&one.path, &["push"], "");
+    data(&two, &["fetch"], "");
+    // two is ahead by an unpushed event: a fetch keeps it
+    data(&two, &["append", "logbook", "2026-12"], r#"{"n":2}"#);
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_eq!((code, &doc["updated"]), (0, &json!([])), "{doc}");
+    let (_, doc) = data(&two, &["read", "logbook", "2026-12"], "");
+    assert_eq!(doc["events"], json!([{"n": 1}, {"n": 2}]));
+    // two sends it; one is behind and follows
+    let (code, _) = data(&two, &["push"], "");
+    assert_eq!(code, 0);
+    let (_, doc) = data(&one.path, &["fetch"], "");
+    assert_eq!(doc["updated"], json!(["logbook/2026-12"]), "{doc}");
+    let (_, doc) = data(&one.path, &["read", "logbook", "2026-12"], "");
+    assert_eq!(doc["events"], json!([{"n": 1}, {"n": 2}]));
+}
+
+#[test]
+fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
+    let (_keep, bare, one, two) = pair();
+    data(&one.path, &["append", "decisions", "D-9"], r#"{"n":0}"#);
+    data(&one.path, &["push"], "");
+    data(&two, &["fetch"], "");
+    data(
+        &one.path,
+        &["append", "decisions", "D-9"],
+        r#"{"who":"one"}"#,
+    );
+    data(&two, &["append", "decisions", "D-9"], r#"{"who":"two"}"#);
+    let (code, _) = data(&one.path, &["push"], "");
+    assert_eq!(code, 0);
+    let remote_before = git(&bare, &["rev-parse", "refs/stw/data/decisions/D-9"]);
+    let local_before = git(&two, &["rev-parse", "refs/stw/data/decisions/D-9"]);
+    let (code, doc) = data(&two, &["push"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(doc["error"]["code"], "divergent-record", "{doc}");
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/stw/data/decisions/D-9"]),
+        remote_before
+    );
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(doc["error"]["code"], "divergent-record", "{doc}");
+    assert_eq!(
+        git(&two, &["rev-parse", "refs/stw/data/decisions/D-9"]),
+        local_before
+    );
+    assert_eq!(git(&two, &["for-each-ref", "refs/stw/data-incoming"]), "");
+}
+
+#[test]
+fn an_unknown_remote_is_refused() {
+    let fx = fixture();
+    data(&fx.path, &["append", "changes", "X"], "{}");
+    for verb in ["push", "fetch"] {
+        let (code, doc) = data(&fx.path, &[verb], "");
+        assert_ne!(code, 0, "{verb}: {doc}");
+        assert!(doc["error"]["code"].is_string(), "{doc}");
+    }
+}
