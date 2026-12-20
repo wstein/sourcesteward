@@ -2411,7 +2411,7 @@ Options:
           The target commit in full; requires --expect-head and --into with a full ref name
 
       --reviewed
-          Require a direct current local CLEAR for the exact leased landing range
+          Require an independent CLEAR for the exact leased landing range: direct, or carried by stw over a pure rebase
 
       --expires-days <N>
           How long the closed change is kept

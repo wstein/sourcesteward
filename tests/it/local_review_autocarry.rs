@@ -149,29 +149,143 @@ fn prepare_carries_a_clear_over_a_pure_rebase_and_again_over_the_next_one() {
     assert_carried(&fx, &id, &report, &carried, 2);
 }
 
+fn land_reviewed(fx: &Fx, id: &str, head: &str, target: &str, exit: i32) -> Value {
+    change(
+        &fx.path,
+        &[
+            "land",
+            id,
+            "--reviewed",
+            "--into",
+            TARGET,
+            "--expect-head",
+            head,
+            "--expect-target",
+            target,
+        ],
+        exit,
+    )
+}
+
 #[test]
-fn a_carried_clear_passes_check_but_land_reviewed_still_wants_a_direct_one() {
+fn land_reviewed_accepts_a_clear_that_stw_carried_over_a_pure_rebase() {
     let fx = lines_fixture();
     let (id, _ws, old) = cleared(&fx);
     let tip = advance(&fx, "upstream", "one\n");
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
     let new = report["head"].as_str().unwrap().to_owned();
     assert_carried(&fx, &id, &report, &old, 1);
-    let refused = change(
+    land_reviewed(&fx, &id, &new, &tip, 0);
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), new);
+}
+
+#[test]
+fn land_reviewed_refuses_what_carried_nothing() {
+    // the carry failed (changed patch-id): there is no review of the new head
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let tip = advance(&fx, "lines.txt", &LINES.replace("l4\n", "L4\n"));
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_not_carried(&fx, &id, &report, 1, "no-review");
+    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
+
+    // no review at all
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "other.txt", "x\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    let tip = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["branch", "-f", "staging", &tip]);
+    let refused = land_reviewed(&fx, &id, &head, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+}
+
+#[test]
+fn a_carry_does_not_cover_a_head_that_came_after_it() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_carried(&fx, &id, &report, &old, 1);
+    commit(&ws, "more.txt", "more\n", "More work");
+    change(&ws, &["save", &id], 0);
+    let added = git(&ws, &["rev-parse", "HEAD"]);
+    let refused = land_reviewed(&fx, &id, &added, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
+}
+
+#[test]
+fn findings_after_a_carry_stop_land_reviewed() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_carried(&fx, &id, &report, &old, 1);
+    review(
         &fx.path,
-        &[
-            "land",
-            &id,
-            "--reviewed",
-            "--into",
-            TARGET,
-            "--expect-head",
-            &new,
-            "--expect-target",
-            &tip,
-        ],
-        1,
+        "sol-2",
+        &["post", "--head", &new, "--vote", "Code-Review=-1"],
+        0,
     );
+    assert_eq!(version(&fx, &id, 1)["verdict"], "findings");
+    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
+}
+
+#[test]
+fn a_chain_with_findings_in_between_does_not_reach_land_reviewed() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let first = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &first);
+    let middle = report["head"].as_str().unwrap().to_owned();
+    assert_carried(&fx, &id, &report, &old, 1);
+    // FINDINGS on the middle link of the chain, then the next rebase
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &middle, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let second = advance(&fx, "upstream2", "two\n");
+    let report = prepare(&fx, "terra-1", &id, &middle, &second);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_eq!(report["carry"]["carried"], false, "{report}");
+    let refused = land_reviewed(&fx, &id, &new, &second, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
+}
+
+#[test]
+fn a_carry_by_the_author_or_of_the_authors_own_clear_does_not_land() {
+    // the CLEAR is the author's own: nothing is carried
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    let old = commit(&ws, "other.txt", "x\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "terra-1", &old, "Code-Review=+2");
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
+    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+
+    // the reviewer carries their own CLEAR: nothing is carried
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "sol-1", &id, &old, &tip);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
+    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
     assert_eq!(refused["error"]["code"], "review-required");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 }

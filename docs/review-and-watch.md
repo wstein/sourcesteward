@@ -64,8 +64,11 @@ Limit. The patch ID covers the diff of the Change, not the files it leaves alone
 Change touches or depends on (a neighbouring function, a renamed API, a different default) while the diff text stays
 equal; the CLEAR then carries, as the rule `agent-workflow` section 4 says for an equal patch ID. The proof does not
 show that the result builds or behaves as before; the checks of the repository do. A moved line inside the context
-of a hunk changes the patch ID and ends the carry. `stw change land --reviewed` still requires a direct CLEAR;
-`stw change publish` and `stw review check` accept `clear-carried`.
+of a hunk changes the patch ID and ends the carry. `stw change land --reviewed`, `stw change publish` and
+`stw review check` accept `clear-carried`: the landing needs the verdict `clear` or `clear-carried` on the exact head,
+an open request and no blocking finding. `FINDINGS`, an open blocker, an owner vote, a carry without a valid chain
+and a carry that covers another head still refuse the landing (`review-required`). The reviewer judged the diff of
+the preceding patch set, not the semantics of the new base; the repository checks (`--check`) cover that.
 
 The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Change.
 Action and vote trailers appear in `git log --first-parent`. Inline findings have a

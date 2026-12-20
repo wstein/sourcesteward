@@ -1332,11 +1332,11 @@ pub(in crate::change) fn reviewed_landing(
                 "review must cover the exact current head and target",
             ));
         }
-        if overview.assessment.verdict != "clear" || !overview.ready() {
+        if !matches!(overview.assessment.verdict, "clear" | "clear-carried") || !overview.ready() {
             return Err(Issue::new(
                 1,
                 "review-required",
-                "a direct CLEAR in an open request with no blockers is required",
+                "an independent CLEAR (direct, or carried over a pure rebase) in an open request with no blockers is required",
             ));
         }
         let meta = subject

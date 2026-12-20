@@ -1493,7 +1493,7 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
     );
     assert_eq!(carry["model"], "Carry model");
     git(&fx.path, &["branch", "carry-review-target", &newer]);
-    let refused = change(
+    let planned = change(
         &fx.path,
         &[
             "land",
@@ -1507,9 +1507,9 @@ fn review_carry_uses_both_bases_and_preserves_reviewer_model() {
             &newer,
             "--dry-run",
         ],
-        1,
+        0,
     );
-    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(planned["outcome"], "planned");
     assert_eq!(
         git(&fx.path, &["rev-parse", "refs/heads/carry-review-target"]),
         newer

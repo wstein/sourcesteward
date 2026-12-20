@@ -207,7 +207,7 @@ enum ChangeCommand {
         /// The target commit in full; requires --expect-head and --into with a full ref name
         #[arg(long, value_name = "SHA", requires_all = ["expect_head", "into"])]
         expect_target: Option<String>,
-        /// Require a direct current local CLEAR for the exact leased landing range
+        /// Require an independent CLEAR for the exact leased landing range: direct, or carried by stw over a pure rebase
         #[arg(long, requires_all = ["expect_head", "expect_target"])]
         reviewed: bool,
         /// How long the closed change is kept
