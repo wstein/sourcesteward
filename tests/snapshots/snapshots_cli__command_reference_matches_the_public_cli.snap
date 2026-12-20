@@ -2225,7 +2225,7 @@ Options:
           Commit message (subject and optional body)
 
       --amend
-          Replace the current commit, which must already carry this Change's trailer
+          Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
 
       --json
           Print one JSON object instead of text

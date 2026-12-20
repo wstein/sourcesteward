@@ -128,8 +128,10 @@ Use the full commit ID directly before the work as `$base`. The check prints
 the exact HEAD for review after verifying each commit in the linear range
 (up to 200). After a rebase, check against the new base and review its new HEAD.
 
-`stw change commit --amend -m "updated message"` only replaces a commit that
-already carries the same Change trailer. Commit hooks and configured signing
+`stw change commit --amend -m "updated message"` replaces a commit that
+carries the same Change trailer or no `Stw-Id` line; in the second case the
+trailer is added to the new message. A commit with another Change's trailer or a
+malformed one is refused (`invalid-change-trailer`). Commit hooks and configured signing
 run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.

@@ -105,7 +105,12 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     crate::signals::arm_stop().map_err(Refusal::failed)?;
     let admin = worktree(ctx, &cid)?;
     let before = detached_head(ctx, &admin)?;
-    if amend {
+    if amend
+        && candidates(ctx.repo.find_commit(before)?.message_raw()?)
+            .next()
+            .is_some()
+    {
+        // A head without any Stw-Id line is repaired by the amend; a foreign or malformed one is refused.
         verify(ctx, &cid, before)?;
     }
 

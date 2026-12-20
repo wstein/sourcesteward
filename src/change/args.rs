@@ -72,7 +72,7 @@ pub(super) enum ChangeCommand {
         /// Commit message (subject and optional body)
         #[arg(short, long, value_name = "TEXT")]
         message: String,
-        /// Replace the current commit, which must already carry this Change's trailer
+        /// Replace the current commit; it must carry this Change's trailer or none (a missing one is added)
         #[arg(long)]
         amend: bool,
     },

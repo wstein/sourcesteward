@@ -101,10 +101,6 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
     let imported = commit(&ws, "import", "imported", "imported without trailer");
     assert_eq!(
-        json(&ws, &["commit", "--amend", "-m", "imported"], 1)["error"]["code"],
-        "invalid-change-trailer"
-    );
-    assert_eq!(
         json(&ws, &["check", "--base", &base], 1)["error"]["code"],
         "invalid-change-trailer"
     );
@@ -204,4 +200,57 @@ fn uses_git_signing_configuration() {
     json(&ws, &["commit", "-m", "one"], 0);
     let signed = git(&ws, &["cat-file", "commit", "HEAD"]);
     assert!(signed.contains("gpgsig -----BEGIN SSH SIGNATURE-----"));
+}
+
+#[test]
+fn amend_adds_a_missing_trailer_to_the_head_and_keeps_other_trailers() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "import", "imported", "imported without trailer");
+    assert_eq!(
+        json(&ws, &["check", "--base", &base], 1)["error"]["code"],
+        "invalid-change-trailer"
+    );
+    let message = "fixed\n\nGoal.\n\nCo-Authored-By: A <a@example.org>\nUser-visible: one sentence";
+    let amended = json(&ws, &["commit", "--amend", "-m", message], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    assert_eq!(amended["head"], head);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD^"]), base);
+    assert_eq!(
+        git(&ws, &["log", "-1", "--format=%B"]),
+        format!(
+            "fixed\n\nGoal.\n\nCo-Authored-By: A <a@example.org>\nUser-visible: one sentence\nStw-Id: {id}"
+        )
+    );
+    assert_eq!(json(&ws, &["check", "--base", &base], 0)["head"], head);
+
+    let again = json(&ws, &["commit", "--amend", "-m", "fixed again"], 0);
+    assert_eq!(again["head"], git(&ws, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        git(&ws, &["log", "-1", "--format=%B"]),
+        format!("fixed again\n\nStw-Id: {id}")
+    );
+    assert_eq!(
+        git(
+            &ws,
+            &["log", "-1", "--format=%(trailers:key=Stw-Id,valueonly)"]
+        ),
+        id
+    );
+}
+
+#[test]
+fn amend_refuses_a_head_with_a_foreign_trailer_and_leaves_it() {
+    let fx = fixture();
+    let (_id, ws) = start(&fx.path);
+    let foreign = commit(
+        &ws,
+        "import",
+        "imported",
+        "imported\n\nStw-Id: NOTTHISID000",
+    );
+    let refused = json(&ws, &["commit", "--amend", "-m", "replaced"], 1);
+    assert_eq!(refused["error"]["code"], "invalid-change-trailer");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
 }
