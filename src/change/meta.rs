@@ -11,7 +11,7 @@ const NUMBER_DIGITS: usize = 9;
 /// A record keeps at most this many facts of one kind; the oldest go first.
 const MAX_FACTS: usize = 16;
 
-/// A work item is `WI-<digits>` (the backlog of the workspace) or `<owner>/<repo>#<n>` (a GitHub issue).
+/// A work item is `WI-<digits>` (a backlog entry) or `<owner>/<repo>#<n>` (a GitHub issue).
 pub(super) fn validate_work_item(value: &str) -> Result<()> {
     let digits = |text: &str| {
         (1..=NUMBER_DIGITS).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())

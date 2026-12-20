@@ -39,7 +39,7 @@ pub(super) enum ChangeCommand {
         /// Where the change starts [default: HEAD]
         #[arg(long, value_name = "REV")]
         base: Option<String>,
-        /// Work item of the change: WI-<digits> (workspace backlog) or <owner>/<repo>#<n> (GitHub issue)
+        /// Work item of the change: WI-<digits> (backlog entry) or <owner>/<repo>#<n> (GitHub issue)
         #[arg(long, value_name = "ID")]
         wi: Option<String>,
         /// Topic that groups several changes: a short slug such as stack-1
