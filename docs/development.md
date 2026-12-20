@@ -16,7 +16,7 @@ Planned milestones: [roadmap](../ROADMAP.md). Boundaries of the tool: [what `stw
 
 Everyday git and GitHub workflows for agents and people, in one binary. Written in Rust on
 [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`, pinned to `=0.90.0`) and `clap`.
-stw starts the installed `git` in one place only, the runner (`src/git_runner.rs`; `tests/it/no_binaries.rs` allows a process
+stw starts the installed `git` in one place only, the runner (`src/git_runner.rs`; `tests/it/git_operations/no_binaries.rs` allows a process
 nowhere else): today for the fetch of `sync` with ssh and local-path remotes and for `sync restore` (`git reset --keep`,
 `git update-ref`), and for worktree checkpoint, retirement preview, worktree entry, and resume. The recovery refs and the journal of a `sync` run are written through gix, so a run needs no `git` for them
 (and the repository's own config cannot block them). `status`, `tidy` and `sync` start no
@@ -67,7 +67,7 @@ detection, no warning, no test).
 | other transports (`ext::`, `fd::`) | nobody | none | `fetch: unsupported-remote` |
 
 gix would start `ssh` or `git-upload-pack` itself for the first row; stw never hands such a URL to gix
-(`tests/it/remote_kinds.rs` puts fake `ssh`, `git-upload-pack` and `git` first on `PATH` and checks that only the runner
+(`tests/it/git_operations/remote_kinds.rs` puts fake `ssh`, `git-upload-pack` and `git` first on `PATH` and checks that only the runner
 starts `git`). `via`, and `git_error` (`not-found`, `version`, `unknown-option`, `timeout`, `output-limit`, `exit`,
 `spawn`, `repository`, `refused-config`) appear in the repository entry of `sync` and in `agent_rules` only when a fetch ran. Credentials in a remote URL
 and GitHub tokens are never printed. `status` without `--fetch`, `tidy plan` and `sync --plan --offline` never fetch; `sync --plan` fetches like a run. `git://` was not exercised
@@ -109,8 +109,8 @@ version text that cannot be read, is refused (fail closed, `git_error: version`,
 
 | Command | Minimum Git | Deciding feature | Evidence (RelNotes) |
 | --- | --- | --- | --- |
-| `status`, `tidy`, `restack plan`, `lint pr`, `lint pr-text`, `review lines` | none (no Git call) | gix only | `tests/it/no_binaries.rs` |
-| `lint review` with `--base` and `--head` | 2.30 | `git diff` and `git patch-id --stable`, the fail-closed value; without those two flags no Git call | `tests/it/lint_files.rs` |
+| `status`, `tidy`, `restack plan`, `lint pr`, `lint pr-text`, `review lines` | none (no Git call) | gix only | `tests/it/git_operations/no_binaries.rs` |
+| `lint review` with `--base` and `--head` | 2.30 | `git diff` and `git patch-id --stable`, the fail-closed value; without those two flags no Git call | `tests/it/reviews/lint_files.rs` |
 | `status --fetch`, `sync` (default), `sync --prune`, `--no-prune` | 2.30 | `fetch --prune --no-prune-tags` (2.17); 2.30 is the fail-closed value, formally 2.17 | 2.17.0 |
 | `sync --submodules`, `sync restore`, `add` | 2.36 | `-c core.fsmonitor=false` is a boolean only since 2.36 (before, the value names a hook command); these ops read the index | 2.36.0 (config/core) |
 | `worktree` | 2.46 | `GIT_NO_LAZY_FETCH` prevents local checkpoint and resume from fetching missing objects | 2.46.0 |
@@ -128,7 +128,7 @@ Test-only requirements (not needed at run time):
 
 | Where | Requirement | Feature |
 | --- | --- | --- |
-| `tests/it/replay.rs` (oracle) | 2.40 | `git merge-tree --write-tree --merge-base` (2.38 for `--write-tree`) |
+| `tests/it/git_operations/replay.rs` (oracle) | 2.40 | `git merge-tree --write-tree --merge-base` (2.38 for `--write-tree`) |
 | `tests/it/carryover*.rs`, `prove` tests | 2.41 | real `range-diff` with `GIT_ATTR_SOURCE` |
 | test repositories | 2.28 | `git init -b` |
 | `tests/oracle/*.sh` | 2.23 | `git switch` |
@@ -150,9 +150,9 @@ bash tests/oracle/tidy_oracle.sh OUTDIR   # oracle of tidy plan against real rep
 bash tests/oracle/watch_scenarios.sh GO_SRC OUTDIR   # exports the watch scenarios from the Go sources (see Watch scenarios)
 ```
 
-Integration tests live in one binary: new tests go to `tests/it/<name>.rs` with a `mod <name>;` line in `tests/it/main.rs` (one link instead of one per file; `slug_cases`, `review_states`, `snapshots_cli` and `snapshots_symlink` stay separate binaries).
+Integration tests live in one binary: new tests go to `tests/it/<theme>/<name>.rs` with a module declaration in `tests/it/<theme>/mod.rs` (one link instead of one per file; `slug_cases`, `review_states`, `snapshots_cli` and `snapshots_symlink` stay separate binaries).
 `tests/oracle/*.sh` use the `git` binary **only as a reference** in tests (patch ID, fast-forward results).
-Test helpers (dev-dependencies only, not in the binary): `proptest` (`tests/it/patchid_props.rs`, small case count),
+Test helpers (dev-dependencies only, not in the binary): `proptest` (`tests/it/reviews/patchid_props.rs`, small case count),
 `insta` (`tests/snapshots_cli.rs`; snapshots in `tests/snapshots/`, review with `cargo insta review` or
 `INSTA_UPDATE=always cargo test --test snapshots_cli`), `datatest-stable` (`tests/slug_cases.rs`: one `.url` and
 `.slug` file pair per case in `tests/slug_cases/`).
@@ -176,7 +176,7 @@ index (written into the lock, which is renamed over the index last). There is no
 and index:
 
 - A refused check, a held `index.lock` (another git process or a stale lock file) or a failed ref update leaves
-  index, working tree and `HEAD` untouched (`tests/it/sync.rs`). The foreign lock file is not removed.
+  index, working tree and `HEAD` untouched (`tests/it/synchronization/sync.rs`). The foreign lock file is not removed.
 - If writing files fails, the ref is put back to the old commit (reflog entry `stw: undo fast-forward ...`). Files
   the checkout already wrote stay; the index was not touched. `git status` shows those files as changes.
 - If writing or committing the index fails, the ref is put back; all files are already new, the index is the old
@@ -224,8 +224,8 @@ and index:
 - Squash evidence, layer 1 (`src/tidy_squash.rs`, wired into `tidy plan` as `squash` per branch (README "Squash evidence in `tidy plan`"); specification `scratch/stw-tidy-squash/spec.md`, package 5a):
   the merged pull request (merge commit on the base with one parent, the head in the branch, commits after it) and the subject on the base (`(#N)`, title equality, list in the body, `Pull-request`
   trailer); no diff, no request, no class, no decision. Mutations `SQ11` to `SQ56` (5a part).
-- `tidy plan --explain`: `src/tidy_explain.rs` (the text) and the flag in `src/cli.rs`; tests `tests/it/tidy_explain.rs`; mutations `TX1` to `TX38`.
-- The oracle of `tidy plan`: `src/tidy_oracle.rs` (pure comparisons), `tests/it/tidy_oracle.rs`, the ignored tests `tests/it/oracle_tidy.rs`, the driver `tests/oracle/tidy_oracle.sh`; mutations `OR1` to `OR35`.
+- `tidy plan --explain`: `src/tidy_explain.rs` (the text) and the flag in `src/cli.rs`; tests `tests/it/tidying/tidy_explain.rs`; mutations `TX1` to `TX38`.
+- The oracle of `tidy plan`: `src/tidy_oracle.rs` (pure comparisons), `tests/it/tidying/tidy_oracle.rs`, the ignored tests `tests/it/tidying/oracle_tidy.rs`, the driver `tests/oracle/tidy_oracle.sh`; mutations `OR1` to `OR35`.
 - Fast-forward with checkout: `src/sync/fast_forward.rs` (checks first, writes after; index tree cache removed by hand, gix issue 2421).
 - Untracked collapsing for nested repositories: `src/status.rs`.
 - Worktree registration HEAD (gix `Proxy` has none): `src/repo/worktrees.rs`.
@@ -242,7 +242,7 @@ a deletion plus an addition (`git diff-tree --no-renames`), a file diff without 
 hashed full blob ids; that was not git's value, and `stw lint review` rejected a `Carried-over:` line that `stw prove` had printed for a commit
 with a rename (debt ledger 2026-11-17, "prove/carry-over gix patch-id rename mismatch"). Measured then: 14 of 14 commits with a rename in
 three real histories and 16 of 21 cases of the fixture oracle differed from git; now 14 of 14 and 21 of 21 are equal, and the 66 pinned fixtures of
-`tests/it/patchid_git.rs` (48 rename and tie cases, 18 units cases) (units, binary files, type changes, gitlinks included) are equal. Sources: git `builtin/patch-id.c` (`get_one_patchid`), `diffcore-rename.c`, `diffcore-delta.c`, `diff.c`;
+`tests/it/reviews/patchid_git.rs` (48 rename and tie cases, 18 units cases) (units, binary files, type changes, gitlinks included) are equal. Sources: git `builtin/patch-id.c` (`get_one_patchid`), `diffcore-rename.c`, `diffcore-delta.c`, `diff.c`;
 the behavior is checked against the installed git, not copied from the source text.
 
 - Renames (`src/patch_rename.rs`): exact renames first (same blob id, the same base name preferred), then the base-name pass (a base name

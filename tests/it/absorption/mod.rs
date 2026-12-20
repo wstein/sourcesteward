@@ -1,0 +1,12 @@
+pub(crate) mod absorb_apply;
+pub(crate) mod absorb_fx;
+pub(crate) mod absorb_guards;
+pub(crate) mod absorb_oracle;
+pub(crate) mod absorb_output;
+pub(crate) mod absorb_readonly;
+pub(crate) mod absorb_stack;
+pub(crate) mod absorb_sum;
+pub(crate) mod absorb_targets;
+pub(crate) mod absorb_units;
+pub(crate) mod add;
+pub(crate) mod hunk_select;

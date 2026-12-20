@@ -1,6 +1,6 @@
 #!/bin/bash
 # Regenerates tests/vectors/*.id with the git binary (oracle only): builds the same contents as
-# tests/it/patchid.rs::matches_git_patch_id_stable_on_known_vectors in a scratch repository.
+# tests/it/reviews/patchid.rs::matches_git_patch_id_stable_on_known_vectors in a scratch repository.
 set -eu
 for _v in $(compgen -e | grep '^GIT_' || true); do unset "$_v"; done # confinement: no GIT_* variable reaches git
 OUT=$(cd "$(dirname "$0")/../vectors" && pwd)

@@ -307,7 +307,7 @@ m A4 "the ref is not rolled back when a file write fails" src/sync/fast_forward.
     if let Err(e) = Ok::<(), FfError>(()) {' \
   sync a_failed_file_write_puts_the_ref_back
 
-# tidy apply / restore / backup rule. OPEN (no mutation kills them; see tests/it/tidy_apply.rs): the .git-file
+# tidy apply / restore / backup rule. OPEN (no mutation kills them; see tests/it/tidying/tidy_apply.rs): the .git-file
 # registration check (W9), the registration path check, fsync of the manifest.
 m B1 'a backup of exactly N days is kept' src/tidy.rs \
   'if age >= limit {' 'if age > limit {' \
@@ -414,7 +414,7 @@ m WC9 'an early run-wide failure counts as success' src/watch/command.rs \
 m WC10 'the stream sleep ignores the remaining timeout' src/watch/command.rs \
   'wait = wait.min(left);' 'let _ = left;' \
   watch_command until_event_sleeps_only_until_the_timeout
-m WC11 'the signal handler hides a process import' tests/it/no_binaries.rs \
+m WC11 'the signal handler hides a process import' tests/it/git_operations/no_binaries.rs \
   'let signal_handler = code.contains' 'if code.contains("extern") { return Some("early".into()); }
     let signal_handler = code.contains' \
   no_binaries the_signal_handler_does_not_hide_a_process_import
@@ -992,7 +992,7 @@ m LC13 'lint pr: the commit page bound is not reported' src/lint_pr_cmd.rs \
         }' '        if page == COMMITS_MAX_PAGE {}' \
   lint_pr_cmd truncation_at_the_page_bounds
 
-# sync --prune, --no-prune, --submodules (tests/it/sync_flags.rs, tests/it/git_runner_sync_ops.rs)
+# sync --prune, --no-prune, --submodules (tests/it/synchronization/sync_flags.rs, tests/it/git_operations/git_runner_sync_ops.rs)
 m SP1 "--prune is not passed to git fetch" src/git_runner.rs \
   'a.extend(v(&["--prune", "--no-prune-tags"]));' 'a.extend(v(&["--no-prune-tags"]));' \
   sync_flags prune_deletes_a_gone_remote_tracking_ref_and_nothing_else
@@ -1290,7 +1290,7 @@ m SF37 'the parallel helper ignores its limit' src/repo/mod.rs \
   'for _ in 0..limit.max(1).min(items.len()) {' 'for _ in 0..items.len() {' \
   status_flags the_repositories_are_worked_on_at_most_16_at_a_time_and_in_order
 
-# stw status --review (src/status_review.rs, tests/it/status_review.rs)
+# stw status --review (src/status_review.rs, tests/it/observability/status_review.rs)
 m SR1 'every comment author is trusted' src/status_review.rs \
   '.filter(|c| matches!(c.association.as_str(), "OWNER" | "MEMBER" | "COLLABORATOR"))' \
   '.filter(|_| true)' \
@@ -1456,7 +1456,7 @@ m SR45 'a long error body is dropped instead of cut' src/github.rs \
     }' \
   status_review after_a_rate_limit_no_further_comment_read_starts_and_the_rest_is_unknown
 
-# sync acts by default; --plan/--dry-run preview; --apply is a hidden alias (tests/it/sync_default.rs)
+# sync acts by default; --plan/--dry-run preview; --apply is a hidden alias (tests/it/synchronization/sync_default.rs)
 m SD1 "sync does not act without a flag" src/cli.rs \
   'let execute = !(a.plan || a.dry_run);' 'let execute = a.apply;' \
   sync_default without_a_flag_sync_acts_and_the_refs_move
@@ -1582,7 +1582,7 @@ m NO14 "the repository name is not escaped in the notices" src/status.rs \
         let one =' \
   status_notices notices_of_several_repositories_keep_the_list_order_and_escape_the_name
 
-# sync journal, sync restore and tidy history (tests/it/sync_journal.rs, sync_restore.rs, tidy_history.rs)
+# sync journal, sync restore and tidy history (tests/it/synchronization/sync_journal.rs, sync_restore.rs, tidy_history.rs)
 m JR1 'an existing recovery ref is not refused' src/sync/journal.rs \
   '        return Err("the ref exists already".into());' '        return Ok(());' \
   sync_journal a_run_id_is_never_used_twice
@@ -2918,13 +2918,13 @@ m LR5 'the plan promises a merge that the merge options of the branch refuse' sr
 m LR6 'the plan refuses a rebase because of the merge options' src/sync/mod.rs \
   '    if !o.apply && action == "merge" {' '    if !o.apply && (action == "merge" || action == "rebase") {' \
   sync_pull a_plan_does_not_promise_a_merge_that_the_merge_options_of_the_branch_refuse
-m LR7 'the import check does not see an alias of the crate' tests/it/hostile_repo.rs \
+m LR7 'the import check does not see an alias of the crate' tests/it/git_operations/hostile_repo.rs \
   '        if rest.starts_with("gix as ") || rest == "gix" {' '        if false {' \
   hostile_repo the_import_check_sees_short_names_and_aliases_of_the_opening_functions
-m LR8 'the import check flags a module path such as open::Options' tests/it/hostile_repo.rs \
+m LR8 'the import check flags a module path such as open::Options' tests/it/git_operations/hostile_repo.rs \
   '        let rest = rest.replace("open::", "").replace("discover::", "");' '        let rest = rest.replace("discover::", "");' \
   hostile_repo the_import_check_sees_short_names_and_aliases_of_the_opening_functions
-m LR9 'the import check does not see an imported discover' tests/it/hostile_repo.rs \
+m LR9 'the import check does not see an imported discover' tests/it/git_operations/hostile_repo.rs \
   '                    "discover" | "open" | "open_opts" | "ThreadSafeRepository"' '                    "open" | "open_opts" | "ThreadSafeRepository"' \
   hostile_repo the_import_check_sees_short_names_and_aliases_of_the_opening_functions
 m LR10 'a source file imports open_opts under a short name' src/status.rs \
@@ -3587,7 +3587,7 @@ m HH11 'status hint: the missing hooks are not listed by name' src/status.rs \
   'h.missing.join(", ")' 'h.missing.len().to_string()' \
   status_hook_hint one_hook_ours_names_only_the_missing_one
 
-# stw status: the CI of the default branch, ci-main (src/status_ci.rs, tests/it/status_ci_main.rs, status_ci_main_text.rs)
+# stw status: the CI of the default branch, ci-main (src/status_ci.rs, tests/it/observability/status_ci_main.rs, status_ci_main_text.rs)
 m CM1 'a list query already in the path gets a second ?' src/github/reads.rs \
   $'let sep = if path.contains(\'?\') { \'&\' } else { \'?\' };' $'let sep = \'?\';' \
   github_reads workflow_runs_of_a_commit_are_read_across_pages_with_the_commit_in_every_request
@@ -4630,14 +4630,14 @@ m OR30 'the driver does not guard the raw data directory' tests/oracle/tidy_orac
 m OR31 'an empty raw data directory counts as not given' tests/oracle/tidy_oracle.sh \
   '"${ORACLE_RAWDIR+set}"' '"${ORACLE_RAWDIR:+set}"' \
   tidy_oracle the_driver_guards_the_raw_data_directory_and_resolves_symlinks
-m OR32 'git is not told to compare text' tests/it/oracle_tidy.rs \
+m OR32 'git is not told to compare text' tests/it/tidying/oracle_tidy.rs \
   '        "--no-textconv",
         "--text",' '        "--no-textconv",' \
   oracle_tidy the_comparison_reads_text_in_files_marked_binary_and_counts_unreadable_per_commit
-m OR33 'an unreadable commit counts once per setting' tests/it/oracle_tidy.rs \
+m OR33 'an unreadable commit counts once per setting' tests/it/tidying/oracle_tidy.rs \
   'Err(_) => unreadable = true,' 'Err(_) => run.unreadable += 1,' \
   oracle_tidy the_comparison_reads_text_in_files_marked_binary_and_counts_unreadable_per_commit
-m OR34 'the paths gix takes for binary are not left out on the side of git' tests/it/oracle_tidy.rs \
+m OR34 'the paths gix takes for binary are not left out on the side of git' tests/it/tidying/oracle_tidy.rs \
   '    entries.retain(|e| !binary.contains(&e.path));
 ' '' \
   oracle_tidy a_file_with_a_nul_byte_is_left_out_on_both_sides
@@ -5940,7 +5940,12 @@ for i in "${!IDS[@]}"; do
     # unit test inside src/: the test name is its module path
     out=$(cd "$WORK" && cargo test --lib -- --exact "$tst" 2>&1)
   else
-    [ -f "$WORK/tests/$tgt.rs" ] || { tst="$tgt::$tst"; tgt=it; }
+    if [ ! -f "$WORK/tests/$tgt.rs" ]; then
+      leaf=$(find "$WORK/tests/it" -mindepth 2 -maxdepth 2 -name "$tgt.rs")
+      if [ ! -f "$leaf" ]; then echo "$id BAD TEST TARGET: $tgt"; bad=$((bad+1)); continue; fi
+      theme=$(basename "$(dirname "$leaf")")
+      tst="$theme::$tgt::$tst"; tgt=it
+    fi
     out=$(cd "$WORK" && cargo test --test "$tgt" -- --exact "$tst" 2>&1)
   fi
   if grep -q "could not compile" <<<"$out"; then

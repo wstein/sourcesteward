@@ -183,7 +183,7 @@ branch landed by a mapping or the pull request (not for an ancestor).
 A squash merge writes the whole branch as one commit on the base (new ID, one parent, the author time of the merge, mostly `(#N)` in the subject). The squash stage is layer 1 of the
 squash metrics (package 5a; specification `scratch/stw-tidy-squash/spec.md`, summary in `spikes/stw/tidy-similarity/README.md`): it reads what is cheap and exact, the merged pull
 request of the branch and the subjects on the base. It proves nothing about the content (layer 2, package 5b, will) and decides nothing: **it never changes a decision or a proof**, and a
-squash is never `delete`. Code: `src/tidy_squash.rs` (pure functions) and the stage in `src/tidy.rs`; tests `tests/it/tidy_squash.rs` and `tests/it/tidy_squash_plan.rs`; mutations `SQ11` to `SQ56`
+squash is never `delete`. Code: `src/tidy_squash.rs` (pure functions) and the stage in `src/tidy.rs`; tests `tests/it/tidying/tidy_squash.rs` and `tests/it/tidying/tidy_squash_plan.rs`; mutations `SQ11` to `SQ56`
 (a gap in the numbers: the others belong to packages 5b and 5c).
 
 For which branches: those whose proof is `pull-request-merged-branch-moved`, `upstream-gone`, `unmerged` or `similar-patches` (also where a worktree makes them `in-worktree`). Not for a deletion proof,
@@ -296,7 +296,7 @@ of the owner), `ORACLE_RAWDIR` (same guards as the output directory), `ORACLE_LO
 (the same commits against every `diff.algorithm`, with and without the indent heuristic), the rebase oracle (every merged pull request as a branch: strong `landed_via` rebase onto the commits GitHub wrote, or `equal-patches`;
 a pull request into another branch is named `stacked`) and the cost of `stw tidy plan` (seconds, peak memory). The same tests run alone with `STW_ORACLE_HUNK_REPO`, `STW_ORACLE_REBASE_REPOS` and `STW_ORACLE_OUT` set:
 `cargo test --test it oracle_tidy -- --ignored --nocapture` (they skip with a message without the variable; a finding is a result, `STW_ORACLE_STRICT=1` makes it a failure). The comparisons are pure functions in
-`src/tidy_oracle.rs` with ordinary tests in `tests/it/tidy_oracle.rs`; mutations `OR1` to `OR35`. No new deviation from the Go behavior.
+`src/tidy_oracle.rs` with ordinary tests in `tests/it/tidying/tidy_oracle.rs`; mutations `OR1` to `OR35`. No new deviation from the Go behavior.
 
 ## tidy apply and tidy restore
 

@@ -130,7 +130,7 @@ page or had a malformed entry is `Observed` with `incomplete: Some(reason)`; `Re
 read list, so partial or unreadable evidence cannot make a pull request Ready. 401, 403 (no permission, for example Checks)
 and 429/exhausted rate limit are `Read::Denied`, 404 is `NotFound`, other failures `Failed`; none is a crash. GitHub text is
 untrusted: cut, then escaped reversibly (`\\`, `\n`, `\r`, `\t`, `\u{hex}` for control, zero-width and direction
-characters). Slug and SHA are validated before they enter a path. Tests: `tests/it/github_reads.rs` with the fixtures in
+characters). Slug and SHA are validated before they enter a path. Tests: `tests/it/hosting/github_reads.rs` with the fixtures in
 `tests/fixtures/github/` (see its README for which are recorded and which are hand-written).
 
 ## Review state from comments (internal API, M3)
@@ -168,7 +168,7 @@ characters). Slug and SHA are validated before they enter a path. Tests: `tests/
   chain comment with `edited` counts normally and the flag is in the result. `ReviewState::to_json()` is the stable JSON
   (version 1); `stw status --review` prints it as `review_state`.
 - Tests: the dotagents corpus `tests/review_corpus/review-line-examples.md` (copy of `docs/review-line-examples.md`, dotagents
-  c7c343c), `tests/it/review_lines.rs`, data-driven cases `tests/review_states/*.json` (`tests/review_states.rs`), `tests/it/review_read.rs`.
+  c7c343c), `tests/it/reviews/review_lines.rs`, data-driven cases `tests/review_states/*.json` (`tests/review_states.rs`), `tests/it/reviews/review_read.rs`.
 
 ## Review state in `stw status --review`
 
@@ -208,7 +208,7 @@ The range-diff step pins what could hide a change (empty attribute source, no `d
 typed unsupported, a repository config with `diff.external`, `diff.<driver>.textconv|command` or an active `info/attributes`.
 `git range-diff` is told `--no-notes`. It also says no where Go says yes when only the author of a commit changed, and for an
 identical patch twice in a range (range-diff pairs it across). JSON schema 2 (`pr`: number or `"none"`; `via` per step; `read_errors`). Deviations from the Go command and the mapping of its 46
-tests: header of `tests/it/carryover.rs`; plan: `docs/migration-plan.md`, "Next slice".
+tests: header of `tests/it/reviews/carryover.rs`; plan: `docs/migration-plan.md`, "Next slice".
 
 ## Ready check: `stw ready-check`
 
@@ -233,7 +233,7 @@ Exit 0: no error finding (warnings do not fail). Exit 3: an error finding, or a 
 (`truncated.commits` / `truncated.comments`; `summary.passed` is false). Exit 1: a failed read or no token (no output). Exit 2: usage.
 `--json` is the document of schema 1 of the Go command (`schema_version`, `command: "lint pr"`, `time`, `host`, `repo`,
 `pull_request`, `head`, `options`, `rules`, `findings`, `summary`, `truncated`; keys are never omitted). Deviations from the Go
-command and the mapping of its 15 + 17 + 3 tests: headers of `tests/it/lint_pr.rs` and `tests/it/lint_pr_cmd.rs`; plan:
+command and the mapping of its 15 + 17 + 3 tests: headers of `tests/it/reviews/lint_pr.rs` and `tests/it/reviews/lint_pr_cmd.rs`; plan:
 `docs/migration-plan.md`, "Slice 3".
 
 ## Text files: `stw lint review`, `stw lint pr-text` (new)
@@ -261,7 +261,7 @@ line, `Blocker: <text>` for a Draft (the default) or, with `--ready`, exactly `B
 of another repository is not checked (planned as its own step).
 
 Fixtures: real comments and PR texts of three pull requests, stored unchanged in `tests/fixtures/lint/` (its README names the
-sources); tests: `tests/it/lint_files.rs` (23 cases); mutations `LF1` to `LF39`. Source of the limits and the line forms:
+sources); tests: `tests/it/reviews/lint_files.rs` (23 cases); mutations `LF1` to `LF39`. Source of the limits and the line forms:
 `claude/CLAUDE.md` (review comment, 15 lines, session links) and `claude/skills/agent-workflow/SKILL.md`, section 9 (PR text, 25
 lines, the Blocker line, the review line); the attribution line is the one of the tool (`dotagents-adapter.md`). The rules are
 not compared with the current dotagents text rule by rule: UNKNOWN, as for `lint pr`.
@@ -372,7 +372,7 @@ bash tests/oracle/watch_scenarios.sh GO_SRC OUTDIR   # GO_SRC: the Go source tre
 
 The driver copies the Go tree into a private work directory, lays the exporter (`tests/oracle/watch_scenarios/`, Go test
 files) into the copy, runs `go test` there and writes the scenarios and `index.json`; two exports are byte-identical. The corpus
-in the tree is written with `WATCH_SCENARIOS_WRITE_FIXTURES=1` and the path `tests/fixtures/watch`. `tests/it/watch_scenarios.rs`
+in the tree is written with `WATCH_SCENARIOS_WRITE_FIXTURES=1` and the path `tests/fixtures/watch`. `tests/it/observability/watch_scenarios.rs`
 checks only the structure (required fields, unique names, step order, FORMAT.md names every field); the semantics are played in
 the packages of the port. Mutations `WS1` to `WS39`.
 
@@ -391,7 +391,7 @@ cancellation of the HTTP client, the layout of the conditional-request store, an
 First package of the port of `stw watch` to Rust (owner decisions D-20261119-02 to -05): the core, `src/watch/` (`mod.rs`,
 `event.rs`, `state.rs`, `apply.rs`, `journal.rs`, `lock.rs`, `statedir.rs`). Pure logic and files: no network (the reader is W2), no
 cycle (diff, debounce, checks classes, backoff, restack choice: W3), no command, signals or config (W4). Times are parameters, there is no
-clock. Tests: `tests/it/watch_core.rs` (own tests and the replay of the corpus of "Watch scenarios"); mutations `WK1` to `WK59`.
+clock. Tests: `tests/it/observability/watch_core.rs` (own tests and the replay of the corpus of "Watch scenarios"); mutations `WK1` to `WK59`.
 New direct dependencies, both pinned exactly: `serde` `=1.0.229` (derive; the formats are written with it) and `serde_json` `=1.0.154`
 (was `1`; feature `raw_value` added, no new crate). SHA-256 is own code (`statedir::sha256`, FIPS 180-4 and NIST vectors, padding
 boundaries checked against GNU `sha256sum`): the gix feature would add `sha2` and change gix's object-format support. No `libc`, no process.
@@ -462,10 +462,10 @@ Deviations from the Go behavior (named one by one; D numbers are those of the po
 12. `journal.jsonl` is opened as it is: a symbolic link is followed (as Go); the state directory itself is checked (mode, work tree), its files are not.
 13. A red check keeps `shape` empty. Go classifies the failing set; this cycle does not.
 14. `restack-needed` is class 1 only: the child base equals the merged head ref. The contains class (same base, the child commits include the old parent) is absent, and a class-1 child is not checked against the commit list.
-15. The 194 `watch-cycles` scenarios are not replayed by this cycle. The checks, mergeability, timeout, and class-1 restack above are covered by hand-written tests in `tests/it/watch_command.rs`.
+15. The 194 `watch-cycles` scenarios are not replayed by this cycle. The checks, mergeability, timeout, and class-1 restack above are covered by hand-written tests in `tests/it/observability/watch_command.rs`.
 16. `checks-pending-timeout` is fixed at 45 minutes inside the command. There is no flag. Zero would disable it; the command never passes zero.
 
-What the corpus drives in W1 (`tests/it/watch_core.rs`): vectors `event_id`, `id_counter`, `event_json` (22 cases), `workspace_id` (which inputs share an
+What the corpus drives in W1 (`tests/it/observability/watch_core.rs`): vectors `event_id`, `id_counter`, `event_json` (22 cases), `workspace_id` (which inputs share an
 id; the Go id values are format-dependent), `default_state_dir`, `status_freshness_seconds`, `merged_due_head_fork`: 8 of the 33 vectors
 (the others belong to the cycle, the reader, the command or are Go-only). `watch-cycles`: all 194 scenarios (a) as an `apply` sequence with the
 silent baseline of the first read and the state-changing file operations of the steps, compared with `expected_state_view`, (b) through the session
@@ -525,7 +525,7 @@ The store of validators (`schema_version` 1, a new Rust layout; the Go `Conditio
 strict (unknown fields, other versions, bad ETags, SHAs, keys, sizes) and bounded (80 / 167 pages, 25 items per page, 20 000
 validators, 5 000 tips); a refused store means one unconditional round. `prune` drops what is no longer open.
 
-Tests: `tests/it/watch_reader.rs`. Replayed from the corpus: all 25 `http-reader` scenarios against a raw HTTP server on
+Tests: `tests/it/observability/watch_reader.rs`. Replayed from the corpus: all 25 `http-reader` scenarios against a raw HTTP server on
 127.0.0.1 (port 0; every request is checked for GET, bearer token and `If-None-Match`), all 14 `observer-session` scenarios
 against a fake reader (the Go test fake; the `conditional` flag is, as in the export, the last validator sent under that
 call name), and 14 `vectors` files with 198 cases (remotes and hosts, URL rules, branch segments, allowlist, Link, rate limit,

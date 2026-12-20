@@ -4,7 +4,7 @@ Every `*.json` file in this directory except `index.json` is one scenario. They 
 `stw watch` (`wstein/sourcesteward-go`, archived, commit `66010318`; `internal/watch`, `internal/watchcmd`, `internal/hosting/watch*`) by
 `tests/oracle/watch_scenarios.sh`; the expectations are what the Go code produced for the inputs, never typed by hand.
 The files are deterministic (two exports are byte-identical): object keys sorted, two-space indent, one trailing newline.
-`tests/it/watch_scenarios.rs` checks the structure of every file and that this document names every field it checks; the
+`tests/it/observability/watch_scenarios.rs` checks the structure of every file and that this document names every field it checks; the
 semantics are played by the ports of the core (W1, W3), the observer (W2) and the command (W4).
 
 The scenarios are independent of the Go file formats (owner decision F3: the Rust port writes its own state directory

@@ -7,7 +7,7 @@
 //! contains, up to a merge commit, a commit by another author or the limit; a staged hunk belongs to the newest stack
 //! commit whose changes do not commute with it. The stack and target rules follow `src/stack.rs` and `src/lib.rs` of
 //! git-absorb through the accepted Python spike `spikes/stw/absorb/stw-absorb-plan`, which this module is compared with
-//! (`tests/it/absorb_oracle.rs`); deviations are listed in README.md, section `stw absorb plan`.
+//! (`tests/it/absorption/absorb_oracle.rs`); deviations are listed in README.md, section `stw absorb plan`.
 //!
 //! Git boundary: everything is read through gix (refs, commits, trees, the index, blobs, the hunks of a zero-context
 //! Myers diff). The only `git` call is `blame` (`Op::BlameLines`, `via: git`) for the lines a hunk removes: gix has no

@@ -3,7 +3,7 @@
 //! with a rename is the one `git patch-id --stable` computes on `git diff` output. Sources: git's
 //! `diffcore-rename.c` (exact renames, then the similarity matrix) and `diffcore-delta.c` (the similarity
 //! estimate); both are re-implemented here from their documented behavior and checked against git with
-//! `tests/oracle/patch_id_rename_oracle.sh` and `tests/it/patchid_git.rs`.
+//! `tests/oracle/patch_id_rename_oracle.sh` and `tests/it/reviews/patchid_git.rs`.
 //!
 //! The user's configuration is not read: the result must not depend on it, a patch ID that is printed in a
 //! review line has to be the same on every machine. Git itself changes its output with `diff.renames=false`

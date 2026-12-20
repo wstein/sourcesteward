@@ -422,8 +422,8 @@ changed, a staged insertion at line 2000 with no candidate, `--base` the root: a
 set of commits of the remote-tracking branches is the other cost, in a repository of 1462 commits it does not show.
 
 **Tests and counter-proofs.** `tests/it/absorb_*.rs` (115 tests: units, the 91 cases of the spike as CLI tests on throwaway
-repositories, the read-only proofs), `tests/it/sha256.rs` (4), `tests/it/git_runner_blame.rs` (5); each test commit was red against the stub
-before the implementation followed. The oracle `tests/it/absorb_oracle.rs` compares the plan with the output of the spike on 27
+repositories, the read-only proofs), `tests/it/reviews/sha256.rs` (4), `tests/it/git_operations/git_runner_blame.rs` (5); each test commit was red against the stub
+before the implementation followed. The oracle `tests/it/absorption/absorb_oracle.rs` compares the plan with the output of the spike on 27
 named scenarios and 60 pseudo-random repositories, in the default mode, with `--ambiguous-newest` and with `--max-stack 3`
 (237 documents equal, key order and `plan_sum` included; skipped, with a message, when `python3` or the spike is missing);
 a second comparison on 14 commits of a clone of this workspace (28 staged changes, the Rust plan against the spike): 28 equal.
@@ -450,7 +450,7 @@ Two parts:
 * **Port** (single branch): the prediction of the hidden Go `restack plan --branch --old-parent --new-parent`, here
   `stw restack plan BRANCH --old-parent REV --onto BASIS`: the commits of `REV..BRANCH` are replayed in memory onto `BASIS` (the M1
   engine, `src/replay.rs`, gix `merge_trees`); predicted conflicts with the paths and kinds, commits that become empty, a merge or root commit refused,
-  an old parent that is no ancestor refused, unrelated histories refused. Go cases: `go_*` in `tests/it/restack_plan.rs`.
+  an old parent that is no ancestor refused, unrelated histories refused. Go cases: `go_*` in `tests/it/git_operations/restack_plan.rs`.
 * **New** (no Go counterpart; owner go, live acceptance open): the whole stack. `A B C` are local branches, bottom to top, each sits on
   the one before (`not-stacked` otherwise); level n is replayed onto the new tip of level n-1. **Without a branch the chain is derived
   from the local branches** (owner decision "explicit plus auto-detection"): it starts at the checked-out branch and goes down; the
@@ -490,7 +490,7 @@ printed), 2 usage (also: no `--onto` and no default branch, a branch that does n
 escaped (`escape_untrusted`) in text and JSON.
 
 **Limits of the replay, and the difference to a real `git rebase`.** The plan is a prediction by an in-memory approximation (M1,
-header of `src/replay.rs`), tested against `git rebase` as the oracle in disposable repositories (`tests/it/restack_plan.rs`: the plan says
+header of `src/replay.rs`), tested against `git rebase` as the oracle in disposable repositories (`tests/it/git_operations/restack_plan.rs`: the plan says
 clean exactly when `git rebase` succeeds, and a predicted conflict names the files git leaves unmerged). It is not a run of `git rebase`:
 * Directory renames: gix has none; the engine reports a conflict where git renames a directory silently or conflicts (conservative:
   it may say conflict where git succeeds, never clean where git conflicts, in the cases tested).
