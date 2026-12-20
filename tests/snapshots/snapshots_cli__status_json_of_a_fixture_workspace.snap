@@ -53,6 +53,19 @@ expression: pretty
         "landed_unpushed": 0,
         "landed_unpushed_complete": true
       },
+      "worktrees": [
+        {
+          "path": "[ROOT]",
+          "kind": "main-checkout",
+          "change_id": null,
+          "head": "58e57596bca3425c04b4eaee6270901178b76d0f",
+          "branch": "main",
+          "dirty_count": null,
+          "unsaved": null,
+          "age_days": 0,
+          "shown": false
+        }
+      ],
       "hotspots": [],
       "stash": 0,
       "operation": null,
