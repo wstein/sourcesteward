@@ -1,0 +1,232 @@
+//! Command arguments for the Change entry point.
+use super::*;
+
+#[derive(Args)]
+pub(crate) struct ChangeArgs {
+    #[command(subcommand)]
+    pub(super) command: Option<ChangeCommand>,
+    /// Also list closed changes
+    #[arg(long)]
+    pub(super) all: bool,
+    #[command(flatten)]
+    pub(super) place: Place,
+}
+
+/// Which repository, and the output form.
+#[derive(Args)]
+pub(super) struct Place {
+    /// Print one JSON object instead of text
+    #[arg(long, global = true)]
+    pub(super) json: bool,
+    /// Run as if stw had been started in PATH
+    #[arg(short = 'C', value_name = "PATH", global = true)]
+    pub(super) directory: Option<PathBuf>,
+    /// Repository of the workspace (name as printed by stw) [default: that of the current directory]
+    #[arg(long, value_name = "NAME", global = true)]
+    pub(super) repo: Option<String>,
+    /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+    #[arg(long, value_name = "PATH", global = true)]
+    pub(super) root: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+pub(super) enum ChangeCommand {
+    /// Changes the repository: a new change and its detached worktree in .worktrees/
+    Start {
+        /// What the change is for (required, not blank)
+        #[arg(long, value_name = "TEXT")]
+        name: Option<String>,
+        /// Where the change starts [default: HEAD]
+        #[arg(long, value_name = "REV")]
+        base: Option<String>,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
+    Save {
+        /// Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
+        id: Option<String>,
+        /// Refuse unless the recorded head is this full commit id
+        #[arg(long, value_name = "SHA")]
+        expect_head: Option<String>,
+        /// Also record this commit as the base (after a rebase with conflicts); the commits from REV to the head must all be the change's own
+        #[arg(long, value_name = "REV")]
+        base: Option<String>,
+        /// Show what would be recorded and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes a change: judge the stored edges again and mark those that replaced their old head
+    Repair {
+        /// Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
+        id: Option<String>,
+        /// Show what would be recorded and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes the worktree: commit staged files with the Change's Stw-Id trailer
+    Commit {
+        /// Change id or unique prefix [default: that of the current worktree]
+        id: Option<String>,
+        /// Commit message (subject and optional body)
+        #[arg(short, long, value_name = "TEXT")]
+        message: String,
+        /// Replace the current commit, which must already carry this Change's trailer
+        #[arg(long)]
+        amend: bool,
+    },
+    /// Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+    Absorb {
+        /// The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
+        #[arg(long)]
+        plan: bool,
+        /// Fold the staged changes of the plan. Requires `--plan-sum`. Writes a backup ref first.
+        #[arg(long)]
+        apply: bool,
+        /// SHA-256 `plan_sum` of the plan this fold must match
+        #[arg(long, value_name = "SUM", requires = "apply")]
+        plan_sum: Option<String>,
+        /// A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
+        #[arg(long)]
+        ambiguous_newest: bool,
+        /// Print the human list (the default)
+        #[arg(long, conflicts_with = "json")]
+        human: bool,
+    },
+    /// Reads the worktree: verify Change trailers above an exact base and print the review head
+    Check {
+        /// Change id or unique prefix [default: that of the current worktree]
+        id: Option<String>,
+        /// Full commit id of the excluded base
+        #[arg(long, value_name = "SHA")]
+        base: String,
+    },
+    /// Reads the open changes (the same as `stw change`)
+    List {
+        /// Also list closed changes
+        #[arg(long)]
+        all: bool,
+        /// Require this local label (repeatable, all values must match)
+        #[arg(long = "label", value_name = "LABEL")]
+        labels: Vec<String>,
+    },
+    /// Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
+    Prepare {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Full target branch ref
+        #[arg(long, value_name = "REF")]
+        into: String,
+        /// Exact saved Change head
+        #[arg(long, value_name = "SHA")]
+        expect_head: String,
+        /// Exact current target commit
+        #[arg(long, value_name = "SHA")]
+        expect_target: String,
+    },
+    /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
+    Land {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Target branch or full ref [default: main, else master]; a remote-tracking branch is only proved
+        #[arg(long, value_name = "BRANCH")]
+        into: Option<String>,
+        /// Run this shell command in the worktree on the exact head before the move (repeatable)
+        #[arg(long, value_name = "CMD")]
+        check: Vec<String>,
+        /// The reviewed head in full; refuses any other and never rebases; a head that the target has closes the change, older saved heads stay in refs/stw/recovery
+        #[arg(long, value_name = "SHA")]
+        expect_head: Option<String>,
+        /// The target commit in full; requires --expect-head and --into with a full ref name
+        #[arg(long, value_name = "SHA", requires_all = ["expect_head", "into"])]
+        expect_target: Option<String>,
+        /// Require an independent CLEAR for the exact leased landing range: direct, or carried by stw over a pure rebase
+        #[arg(long, requires_all = ["expect_head", "expect_target"])]
+        reviewed: bool,
+        /// How long the closed change is kept
+        #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
+        expires_days: u64,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
+    Publish {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Explicit branch name on the remote (required; refs/stw stays local)
+        #[arg(long, value_name = "NAME")]
+        branch: Option<String>,
+        /// Remote [default: the one published last, else origin]
+        #[arg(long, value_name = "NAME")]
+        remote: Option<String>,
+        /// Update the branch only while it is at this commit (40 lower-case hex digits; sets the lease)
+        #[arg(long, value_name = "SHA")]
+        expect: Option<String>,
+        /// Show what would happen; write and send nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Reads or modifies repository-local Change labels
+    Label {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        #[command(subcommand)]
+        action: Option<label::Action>,
+        /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+        #[arg(long, alias = "as", global = true)]
+        agent: Option<String>,
+        /// Preview a label change without writing
+        #[arg(long, global = true)]
+        dry_run: bool,
+    },
+    /// Changes the repository: close a change without landing it and remove its worktree
+    Abandon {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// How long the closed change is kept
+        #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
+        expires_days: u64,
+        /// Why the change is given up (optional; at most 240 characters, no control character; blank means none)
+        #[arg(long, value_name = "TEXT")]
+        reason: Option<String>,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
+    Reopen {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Make a clean worktree at the recorded head instead of the one in the trash (its ignored files are not restored)
+        #[arg(long)]
+        fresh: bool,
+        /// Show what would happen and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
+    Purge {
+        /// Delete entries closed at least this long ago, as days (30d); replaces the defaults of 30 days for an abandoned and 3 days for a landed Change (30 when the kind is unknown)
+        #[arg(long, value_name = "Nd")]
+        older_than: Option<String>,
+        /// Then delete the oldest entries until the trash is at most this large (2GiB, 500MiB); kept entries count, a hard link once per link, a sparse file at its apparent size
+        #[arg(long, value_name = "SIZE", default_value = trash::DEFAULT_MAX_SIZE)]
+        max_size: String,
+        /// Delete what the plan names; needs --plan-sum
+        #[arg(long)]
+        apply: bool,
+        /// The plan_sum of the plan to apply
+        #[arg(long, value_name = "SUM")]
+        plan_sum: Option<String>,
+    },
+    /// Reads one change with its history, by its id or by one of its commits
+    Show {
+        /// Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at
+        /// least 4 hex digits)
+        #[arg(value_name = "ID_OR_HASH")]
+        id: String,
+    },
+}
+
