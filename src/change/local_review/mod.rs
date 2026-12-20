@@ -84,6 +84,5 @@ pub(super) fn label_owner(ctx: &super::Ctx, cid: &str) -> super::Result<Option<S
         .iter()
         .rev()
         .find(|row| row["kind"] == "request")
-        .and_then(|row| row["author"].as_str())
-        .map(str::to_owned))
+        .map(|row| policy::request_owner_of(row).to_owned()))
 }

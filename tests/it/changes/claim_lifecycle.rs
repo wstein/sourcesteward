@@ -149,7 +149,12 @@ fn review_start_hands_the_claim_to_the_reviewer_and_post_by_that_reviewer_releas
     );
     assert_eq!(own["entry"]["independent"], true, "{own}");
     assert_eq!(own["claim_released"]["agent"], "rev-1");
-    assert!(record(&fx.path, &id).is_none());
+    // the claim goes back to the owner of the work
+    let back = record(&fx.path, &id).unwrap();
+    assert_eq!(
+        (back["agent"].as_str(), back["role"].as_str()),
+        (Some("author-1"), Some("author"))
+    );
 }
 
 #[test]
@@ -320,4 +325,79 @@ fn status_rows_name_the_claim_or_null() {
     };
     assert_eq!(by(&id)["claim"]["agent"], "author-1");
     assert_eq!(by(&free)["claim"], Value::Null);
+}
+
+#[test]
+fn the_owner_survives_a_released_claim_so_the_author_cannot_clear_their_own_change() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path, "auth-a");
+    // the coordinator starts the request for the author's Change
+    stw_as(
+        &fx.path,
+        Some("coord"),
+        &["review", "start", &id, "--reviewer", "rev-r"],
+        0,
+    );
+    let negative = stw_as(
+        &fx.path,
+        Some("rev-r"),
+        &[
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=-1",
+        ],
+        0,
+    );
+    assert_eq!(negative["entry"]["independent"], true, "{negative}");
+    // the post gives the claim back to the author; with no claim at all the owner stays the author
+    assert_eq!(record(&fx.path, &id).unwrap()["agent"], "auth-a");
+    stw_as(&fx.path, Some("auth-a"), &["claim", &id, "--release"], 0);
+    assert!(record(&fx.path, &id).is_none());
+    let own = stw_as(
+        &fx.path,
+        Some("auth-a"),
+        &[
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+1",
+        ],
+        0,
+    );
+    assert_eq!(own["entry"]["independent"], false, "{own}");
+    let status = stw_as(&fx.path, Some("auth-a"), &["review", "status", &id], 0);
+    assert_eq!(
+        status["subjects"][0]["versions"][0]["owner"], "auth-a",
+        "{status}"
+    );
+}
+
+#[test]
+fn a_reviewer_or_lander_claim_by_hand_needs_an_owner_of_the_work() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path, "author-1");
+    let refused = stw_as(
+        &fx.path,
+        Some("rev-1"),
+        &["claim", &id, "--steal", "--role", "reviewer"],
+        0,
+    );
+    // author-1 holds it, so the owner stands and the claim is written with it
+    assert_eq!(refused["claim"]["role"], "reviewer", "{refused}");
+    assert_eq!(record(&fx.path, &id).unwrap()["work_owner"], "author-1");
+    stw_as(&fx.path, Some("rev-1"), &["claim", &id, "--release"], 0);
+    let (free, _) = started(&fx.path, None);
+    let refused = stw_as(
+        &fx.path,
+        Some("rev-1"),
+        &["claim", &free, "--role", "reviewer"],
+        2,
+    );
+    assert_eq!(refused["error"]["code"], "no-owner", "{refused}");
+    assert!(record(&fx.path, &free).is_none());
 }

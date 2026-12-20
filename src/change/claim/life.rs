@@ -211,6 +211,39 @@ pub(crate) fn handover(ctx: &Ctx, cid: &str, reviewer: &str, head: ObjectId) -> 
     take(ctx, cid, &Who::named(reviewer, Role::Reviewer), head)
 }
 
+/// The agent that owns the work of a Change according to its claim, if there is one.
+pub(crate) fn work_owner_of(ctx: &Ctx, cid: &str) -> Option<String> {
+    let key = claim_change_ref(cid).ok()?;
+    let (_, claim) = read_claim(&ctx.repo, &key).ok()??;
+    claim.work_owner().map(str::to_owned)
+}
+
+/// `review post` by the reviewer who holds the claim: the claim goes back to the owner of the work as
+/// `author`, or is released when no owner is recorded. Returns the claim of the reviewer.
+pub(crate) fn finish_review(
+    ctx: &Ctx,
+    cid: &str,
+    reviewer: &str,
+    head: ObjectId,
+) -> Option<serde_json::Value> {
+    let key = claim_change_ref(cid).ok()?;
+    let (_, claim) = read_claim(&ctx.repo, &key).ok()??;
+    if claim.owner.agent != reviewer || claim.role != Some(Role::Reviewer) {
+        return None;
+    }
+    let back = claim.work_owner.clone();
+    let released = claim.view();
+    match back {
+        Some(owner) => {
+            take(ctx, cid, &Who::named(&owner, Role::Author), head).ok()?;
+        }
+        None => {
+            release_if(ctx, cid, reviewer, Role::Reviewer).ok()?;
+        }
+    }
+    Some(released)
+}
+
 /// `stw claim --prune`: release the claims of Changes that are landed or abandoned. A claim of an open
 /// Change, of a branch, or of a Change without a record is kept.
 pub(super) fn prune(ctx: &Ctx, dry_run: bool) -> Result<Report> {

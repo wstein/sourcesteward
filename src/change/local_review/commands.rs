@@ -291,13 +291,15 @@ impl Command {
                         ));
                     }
                 }
+                // the owner of the work goes into the request: it must not depend on a claim that goes
+                let work_owner = crate::change::claim::work_owner_of(ctx, id);
                 let entry = append(
                     ctx,
                     &actor,
                     &subject,
                     ps,
                     base,
-                    json!({"kind":"request",
+                    json!({"kind":"request", "owner":work_owner,
                         "state":state, "reviewers":reviewers, "deliver":deliver, "note":"", "patch_id":patch_id,
                         "title":policy::title(subject.change.name()),
                     }),
@@ -430,17 +432,11 @@ impl Command {
                     },
                 )?;
                 // the reviewer who has posted is done: the claim that shows the reviewer at work goes
+                // and the claim goes back to the owner of the work (as author)
                 let claim_released = if prior {
                     None
                 } else {
-                    crate::change::claim::release_if(
-                        ctx,
-                        &subject.change.id,
-                        &actor.id,
-                        crate::change::claim::Role::Reviewer,
-                    )
-                    .ok()
-                    .flatten()
+                    crate::change::claim::finish_review(ctx, &subject.change.id, &actor.id, ps.head)
                 };
                 Ok(json!({"v":1, "entry":entry, "line":line, "claim_released":claim_released}))
             }

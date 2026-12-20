@@ -219,6 +219,14 @@ fn open_findings(rows: &[&Value], ps: usize) -> Vec<Value> {
         .collect()
 }
 
+/// The owner a request recorded (the owner of the work when it started, kept even if the claim is
+/// gone), else the agent that started it.
+pub(super) fn request_owner_of(row: &Value) -> &str {
+    Some(text(row, "owner"))
+        .filter(|owner| !owner.is_empty())
+        .unwrap_or_else(|| text(row, "author"))
+}
+
 pub(super) struct Review<'a> {
     pub subject: &'a Subject,
     pub history: &'a [Value],
@@ -272,7 +280,7 @@ impl<'a> Review<'a> {
                             && row["inherited_from"].is_null()
                             && active.contains(text(row, "head"))
                     })
-                    .map(|row| text(row, "author").to_owned())
+                    .map(|row| request_owner_of(row).to_owned())
             })
             .unwrap_or_default();
         let mut state = String::new();

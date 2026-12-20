@@ -24,7 +24,9 @@ const STALE_AFTER: i64 = 7 * 24 * 60 * 60;
 const HELP: &str = "stw claim --help";
 
 mod life;
-pub(crate) use life::{claim_json, forget, handover, release_if, restore, take, Who};
+pub(crate) use life::{
+    claim_json, finish_review, forget, handover, release_if, restore, take, work_owner_of, Who,
+};
 
 #[derive(Args)]
 pub(crate) struct ClaimArgs {
@@ -649,6 +651,17 @@ fn execute(
     } else {
         Role::Author
     });
+    // a reviewer or lander holds the Change for a step: it needs an owner of the work to give it back to
+    let work_owner = held
+        .as_ref()
+        .and_then(|(_, claim)| claim.work_owner().map(str::to_owned));
+    if matches!(role, Role::Reviewer | Role::Lander) && work_owner.is_none() {
+        return Err(Refusal::usage(
+            "no-owner",
+            "a reviewer or lander claim needs a claim that names the owner of the work",
+            HELP,
+        ));
+    }
     let who = Who {
         agent: agent.clone(),
         model,
@@ -662,6 +675,9 @@ fn execute(
         &who,
         held.map(|(_, claim)| claim.owner),
     );
+    if matches!(role, Role::Reviewer | Role::Lander) {
+        claim.work_owner = work_owner;
+    }
     claim.session = input_field(&std::env::var("STW_SESSION").unwrap_or_default())?;
     claim.task = input_field(args.task.as_deref().unwrap_or_default())?;
     claim.reference = input_field(args.reference.as_deref().unwrap_or_default())?;
