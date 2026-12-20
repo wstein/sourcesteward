@@ -67,6 +67,9 @@ pub struct SyncRec {
     pub tracking_refs: Option<usize>,
     /// `--submodules`: what happened to this pinned submodule.
     pub submodule: Option<SubRec>,
+    /// The public data records that a run fetched from `origin` (D-20261219-11), or why it did not; None when
+    /// there was nothing to say (no run, nothing new).
+    pub data: Option<String>,
     /// The journal entry of the branch change of a run (recovery ref and record); None when this repository was not
     /// changed, and always in a dry run.
     pub journal: Option<journal::Note>,
@@ -342,6 +345,10 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
                 });
             }
         }
+        // the public data records follow the branches: a run fetches them, never pushes them (`stw data push`)
+        if o.apply && rec.fetch == "ok" {
+            rec.data = crate::change::fetch_data_note(&r.path);
+        }
         facts = status::head_facts(&repo)?;
         gate_dirty = status::changes_opts(&repo, false, true)?.dirty_paths;
         dirty = dirty_with_submodules(&repo, gate_dirty);
@@ -454,6 +461,9 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
             }
         );
     }
+    if let Some(note) = &rec.data {
+        reason += &format!("; {note}");
+    }
     rec.branch = facts.branch.clone();
     rec.upstream = facts.upstream.short.clone();
     rec.ahead = facts.ahead;
@@ -500,6 +510,10 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
             }
             if let Some(d) = &s.detail {
                 v["detail"] = json!(d);
+            }
+            // additive: only when a run fetched data records or could not
+            if let Some(d) = &s.data {
+                v["data"] = json!(d);
             }
             if let Some(m) = &s.submodule {
                 v["submodule"] = m.to_json();

@@ -309,6 +309,21 @@ impl RemoteName {
     }
 }
 
+/// A record ref of the public data store, `refs/stw/data/<category>/<id>` (`Op::DataPush`): a name that
+/// `change::is_public_ref` accepts, so it cannot start with `-` or reach another namespace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataRef(String);
+
+impl DataRef {
+    pub fn parse(name: &str) -> Option<DataRef> {
+        crate::change::is_public_ref(name).then(|| DataRef(name.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A path for `Op::BlameLines`: valid UTF-8 (the argument vector is text), no NUL, no line break, not empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlamePath(String);
@@ -458,6 +473,19 @@ pub enum Op {
         branch: BranchRef,
         new: Hex40,
         expected: Option<Hex40>,
+    },
+    /// `git fetch --atomic <remote> +refs/stw/data/<category>/*:refs/stw/data-incoming/<category>/*` for the public
+    /// categories (`stw data fetch`, `stw sync`): objects and the staging refs only, no tags, no FETCH_HEAD, no
+    /// configured refmap. The caller moves the records from the staging refs and deletes them.
+    DataFetch {
+        remote: RemoteName,
+    },
+    /// `git push --atomic <remote> <new>:<ref>...` for public records (`stw data push`): fast-forward only, never
+    /// forced and without a lease, so the remote refuses a record that is not a descendant of its own. No tags,
+    /// no submodules, no signing.
+    DataPush {
+        remote: RemoteName,
+        refs: Vec<(DataRef, Hex40)>,
     },
     /// `git blame --porcelain -L first,last <rev> -- <path>`: which commits last changed the lines `first` to `last` of
     /// `path` at `rev` (`stw absorb`, the evidence for a removed hunk). Read-only, no network: `GIT_NO_LAZY_FETCH=1`
@@ -863,7 +891,10 @@ impl Op {
             | Op::FetchOriginNoPruneTags
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
+            | Op::DataPush { .. }
             | Op::PublishBranch { .. } => Version(2, 30, 0),
+            // `fetch --atomic`
+            Op::DataFetch { .. } => Version(2, 31, 0),
             // `GIT_NO_LAZY_FETCH` is honored since 2.46; an older git would fetch missing objects of a partial clone
             Op::BlameLines { .. } | Op::Worktree(_) => Version(2, 46, 0),
         }
@@ -969,6 +1000,43 @@ impl Op {
                     "origin",
                 ]);
                 a.push(format!("+refs/pull/{pr}/head:{PULL_HEAD_NAMESPACE}pr-{pr}"));
+                a
+            }
+            Op::DataFetch { remote } => {
+                let mut a = v(&[
+                    "fetch",
+                    "--quiet",
+                    "--atomic",
+                    "--no-tags",
+                    "--no-recurse-submodules",
+                    "--upload-pack=git-upload-pack",
+                    "--no-write-fetch-head",
+                    "--refmap=",
+                    "--",
+                ]);
+                a.push(remote.as_str().to_string());
+                for category in crate::change::PUBLIC_CATEGORIES {
+                    a.push(format!(
+                        "+refs/stw/data/{category}/*:refs/stw/data-incoming/{category}/*"
+                    ));
+                }
+                a
+            }
+            Op::DataPush { remote, refs } => {
+                let mut a = v(&[
+                    "push",
+                    "--porcelain",
+                    "--atomic",
+                    "--no-follow-tags",
+                    "--no-recurse-submodules",
+                    "--no-signed",
+                    "--receive-pack=git-receive-pack",
+                    "--",
+                ]);
+                a.push(remote.as_str().to_string());
+                for (name, new) in refs {
+                    a.push(format!("{}:{}", new.as_str(), name.as_str()));
+                }
                 a
             }
             Op::UpdateBranchCas {
@@ -1133,7 +1201,9 @@ impl Op {
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
-            | Op::FetchPullHead { .. } => &[],
+            | Op::FetchPullHead { .. }
+            | Op::DataFetch { .. }
+            | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
             Op::Worktree(_) => WORKTREE_LEADING,
@@ -1222,7 +1292,9 @@ impl Op {
             Op::FetchOrigin | Op::FetchOriginPrune { .. } | Op::FetchOriginNoPruneTags => {
                 "file:ssh:git:http:https"
             }
-            Op::PublishBranch { .. } => "file:ssh:git:http:https",
+            Op::PublishBranch { .. } | Op::DataFetch { .. } | Op::DataPush { .. } => {
+                "file:ssh:git:http:https"
+            }
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
             Op::FetchPullHead { .. } => "file:ssh",
             _ => "none",
@@ -1720,6 +1792,7 @@ impl Runner {
                 | Op::FetchOriginPrune { .. }
                 | Op::FetchOriginNoPruneTags
                 | Op::FetchPullHead { .. }
+                | Op::DataFetch { .. }
         ) {
             set("GIT_ATTR_NOSYSTEM", "1".into());
         }
@@ -1832,6 +1905,8 @@ impl Runner {
                 | WorktreeOp::MoveHead { .. },
             )
             | Op::LandFastForward { .. }
+            | Op::DataFetch { .. }
+            | Op::DataPush { .. }
             | Op::PublishBranch { .. } => Limits {
                 timeout: Duration::from_secs(900),
                 ..self.limits
@@ -1851,7 +1926,7 @@ impl Runner {
         let (status, stdout, stderr) = self.exec_in(cmd, &limits, input, group)?;
         let mut text = String::from_utf8_lossy(&stderr).into_owned();
         // `push --porcelain` says why a ref was rejected on stdout
-        if matches!(op, Op::PublishBranch { .. }) && !status.success() {
+        if matches!(op, Op::PublishBranch { .. } | Op::DataPush { .. }) && !status.success() {
             text = format!("{}{text}", String::from_utf8_lossy(&stdout));
         }
         let stderr = shorten(&redact(&text, &self.secrets), 600);
@@ -2050,7 +2125,7 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
     // a merge or rebase starts the merge driver a `merge.<name>.driver` names
     let merges = matches!(op, Op::SyncMerge { .. } | Op::SyncRebase { .. });
     // a push goes to any remote, not only to `origin`
-    if matches!(op, Op::PublishBranch { .. }) {
+    if matches!(op, Op::PublishBranch { .. } | Op::DataPush { .. }) {
         return check_config_for_publish(repo);
     }
     refuse_config(repo, &|section, sub, key| {

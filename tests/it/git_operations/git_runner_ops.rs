@@ -289,6 +289,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (Op::FetchOriginPrune { prune: true }, Version(2, 30, 0)),
         (Op::FetchOriginNoPruneTags, Version(2, 30, 0)),
         (Op::FetchPullHead { pr: 1 }, Version(2, 30, 0)),
+        (data_fetch(), Version(2, 31, 0)),
+        (data_push(), Version(2, 30, 0)),
         (
             Op::UpdateBranchCas {
                 run: stw::git_runner::RunId::parse("20260101T000000Z-0123abcd").unwrap(),
@@ -373,6 +375,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::FetchOriginPrune { .. }
         | Op::FetchOriginNoPruneTags
         | Op::FetchPullHead { .. }
+        | Op::DataFetch { .. }
+        | Op::DataPush { .. }
         | Op::UpdateBranchCas { .. }
         | Op::RangeDiff { .. }
         | Op::DiffRange { .. }
@@ -714,6 +718,80 @@ fn pull_head_fetch_allows_only_the_file_and_ssh_transports_even_through_a_user_r
             "git must refuse the https transport: {stderr}"
         ),
         other => panic!("{other:?}"),
+    }
+}
+
+fn data_fetch() -> Op {
+    Op::DataFetch {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+    }
+}
+
+fn data_push() -> Op {
+    let record = stw::git_runner::DataRef::parse("refs/stw/data/changes/K7M39QW2X4TB0").unwrap();
+    Op::DataPush {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        refs: vec![(record, h('a'))],
+    }
+}
+
+#[test]
+fn data_fetch_argv_stages_the_public_categories_only() {
+    let a = argv(data_fetch());
+    for flag in [
+        "--atomic",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--refmap=",
+    ] {
+        assert!(a.contains(&flag.to_string()), "{flag}: {a:?}");
+    }
+    let specs: Vec<&String> = a.iter().filter(|x| x.starts_with('+')).collect();
+    assert_eq!(specs.len(), 5, "{a:?}");
+    for category in ["changes", "backlog", "decisions", "debt-ledger", "logbook"] {
+        let spec = format!("+refs/stw/data/{category}/*:refs/stw/data-incoming/{category}/*");
+        assert!(specs.contains(&&spec), "{spec}");
+    }
+    for local in ["dayboard", "conflicts", "conflict-pins"] {
+        assert!(!a.iter().any(|x| x.contains(local)), "{local}: {a:?}");
+    }
+    assert_eq!(a[a.iter().position(|x| x == "--").unwrap() + 1], "origin");
+}
+
+#[test]
+fn data_push_argv_names_exact_refs_and_never_forces() {
+    let a = argv(data_push());
+    assert!(a.contains(&"--atomic".to_string()), "{a:?}");
+    assert!(
+        !a.iter()
+            .any(|x| x.contains("force") || x.starts_with('+') || x == "-f"),
+        "{a:?}"
+    );
+    let tail = [
+        "--".to_string(),
+        "origin".to_string(),
+        format!("{}:refs/stw/data/changes/K7M39QW2X4TB0", "a".repeat(40)),
+    ];
+    assert_eq!(a[a.len() - 3..], tail);
+}
+
+#[test]
+fn only_public_record_refs_can_be_pushed() {
+    let parse = stw::git_runner::DataRef::parse;
+    assert!(parse("refs/stw/data/decisions/D-1").is_some());
+    for bad in [
+        "refs/heads/main",
+        "refs/stw/data/dayboard/today",
+        "refs/stw/data/conflicts/K7M39QW2X4TB0",
+        "refs/stw/data/changes/",
+        "refs/stw/data/changes/-x",
+        "refs/stw/data/changes/a/b",
+        "refs/stw/data/changes/a..b",
+        "refs/stw/data/nope/x",
+        "refs/stw/data/changes",
+        "+refs/stw/data/changes/x",
+    ] {
+        assert!(parse(bad).is_none(), "{bad}");
     }
 }
 

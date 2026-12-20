@@ -42,6 +42,18 @@ enum DataCommand {
     },
     /// Reads the records, all or of one category
     List { category: Option<String> },
+    /// Changes the remote: send the public records, fast-forward only (never automatic)
+    Push {
+        /// The remote to send to
+        #[arg(long, value_name = "NAME", default_value = "origin")]
+        remote: String,
+    },
+    /// Changes the repository: bring the public records of a remote in, fast-forward only
+    Fetch {
+        /// The remote to fetch from
+        #[arg(long, value_name = "NAME", default_value = "origin")]
+        remote: String,
+    },
 }
 
 pub(crate) fn run(
@@ -52,6 +64,8 @@ pub(crate) fn run(
         DataCommand::Append { .. } => "data append",
         DataCommand::Read { .. } => "data read",
         DataCommand::List { .. } => "data list",
+        DataCommand::Push { .. } => "data push",
+        DataCommand::Fetch { .. } => "data fetch",
     };
     let json = args.place.json;
     render_report(command, json, execute(args, repository))
@@ -127,6 +141,33 @@ fn execute(
             report.field("category", json!(category));
             report.field("id", json!(id));
             report.field("events", json!(events));
+            Ok(report)
+        }
+        DataCommand::Push { remote } => {
+            let pushed = data::push(&ctx, &remote)?;
+            let mut report = Report::new("done");
+            report.field("remote", json!(remote));
+            report.text = if pushed.is_empty() {
+                format!("Nothing to send to {remote}.\n")
+            } else {
+                format!("Sent to {remote}: {}\n", pushed.join(", "))
+            };
+            report.field("pushed", json!(pushed));
+            Ok(report)
+        }
+        DataCommand::Fetch { remote } => {
+            let fetched = data::fetch(&ctx, &remote)?;
+            let mut report = Report::new("done");
+            if !fetched.updated.is_empty() {
+                report.writes = vec!["local-refs"];
+            }
+            report.field("remote", json!(remote));
+            report.text = if fetched.updated.is_empty() {
+                format!("Nothing new from {remote}.\n")
+            } else {
+                format!("From {remote}: {}\n", fetched.updated.join(", "))
+            };
+            report.field("updated", json!(fetched.updated));
             Ok(report)
         }
         DataCommand::List { category } => {

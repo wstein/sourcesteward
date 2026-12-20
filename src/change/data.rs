@@ -15,13 +15,14 @@ use gix::ObjectId;
 use serde_json::Value;
 
 use super::{store::RefUpdate, Ctx, Refusal, Result};
+use crate::git_runner::{self, DataRef, GitError, Hex40, Op, RemoteName};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) const PREFIX: &str = "refs/stw/data/";
 /// Categories that `stw data push` sends and `stw sync` fetches.
-pub(super) const PUBLIC: [&str; 5] = ["changes", "backlog", "decisions", "debt-ledger", "logbook"];
+pub(crate) const PUBLIC: [&str; 5] = ["changes", "backlog", "decisions", "debt-ledger", "logbook"];
 /// Categories that stay in this repository: the dayboard (day state), conflict records and their object pins.
 pub(super) const LOCAL: [&str; 3] = ["dayboard", "conflicts", "conflict-pins"];
 const ID_LIMIT: usize = 120;
@@ -229,4 +230,173 @@ pub(super) fn list(ctx: &Ctx, category: Option<&str>) -> Result<Vec<(String, Str
         }
     }
     Ok(out.into_iter().collect())
+}
+
+const INCOMING: &str = "refs/stw/data-incoming/";
+
+/// True for `refs/stw/data/<public category>/<id>` with a plain id: the refs that `push` may name.
+pub(crate) fn is_public_ref(name: &str) -> bool {
+    name.strip_prefix(PREFIX)
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(category, id)| is_public(category) && record_ref(category, id).is_ok())
+}
+
+fn remote_name(remote: &str) -> Result<RemoteName> {
+    RemoteName::parse(remote).ok_or_else(|| {
+        Refusal::usage(
+            "bad-remote",
+            format!("{remote:?} is no remote name"),
+            "stw data --help",
+        )
+    })
+}
+
+/// Send the public records of this repository to `remote`, fast-forward only. A record that the remote holds
+/// at a place that is not an ancestor of the local one is refused and nothing is sent (`divergent-record`).
+/// Returns the records that were sent (a record that is already there is not named).
+pub(super) fn push(ctx: &Ctx, remote: &str) -> Result<Vec<String>> {
+    let remote = remote_name(remote)?;
+    let mut refs = Vec::new();
+    for (category, id) in list(ctx, None)?.into_iter().filter(|(c, _)| is_public(c)) {
+        let name = record_ref(&category, &id)?;
+        let tip = ctx
+            .reference(&name)?
+            .ok_or_else(|| Refusal::failed(format!("{name} vanished")))?;
+        let sent = DataRef::parse(&name).zip(Hex40::parse(&tip.to_string()));
+        refs.push(sent.ok_or_else(|| invalid(format!("cannot send {name}")))?);
+    }
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    match git_runner::shared().run(&ctx.top, Op::DataPush { remote, refs }) {
+        Ok(out) => {
+            // `--porcelain`: "<flag>\t<from>:<to>\t<summary>"; a new ref is `*`, a fast-forward is a blank
+            let mut sent: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| line.starts_with(['*', ' ']))
+                .filter_map(|line| line.split('\t').nth(1)?.split_once(':'))
+                .filter_map(|(_, to)| to.strip_prefix(PREFIX).map(str::to_string))
+                .collect();
+            sent.sort();
+            Ok(sent)
+        }
+        Err(GitError::Exit { stderr, .. }) if stderr.contains("rejected") => Err(Refusal::new(
+            "divergent-record",
+            format!("the remote holds a record that is not an ancestor of yours; nothing was sent: {stderr}"),
+            "stw data fetch",
+        )),
+        Err(error) => Err(Refusal::failed(format!("push of the data store: {error}"))),
+    }
+}
+
+/// What a fetch did to the local records.
+#[derive(Debug, Default)]
+pub(crate) struct Fetched {
+    /// Records that were created or moved forward.
+    pub updated: Vec<String>,
+}
+
+/// Is `ancestor` the commit `tip` or one of its ancestors?
+fn descends(repo: &gix::Repository, tip: ObjectId, ancestor: ObjectId) -> Result<bool> {
+    let walk = repo
+        .rev_walk([tip])
+        .all()
+        .map_err(|e| Refusal::failed(e.to_string()))?;
+    for info in walk {
+        if info.map_err(|e| Refusal::failed(e.to_string()))?.id == ancestor {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Bring the public records of `remote` in: fast-forward only. A record that is equal or ahead locally stays
+/// as it is. A record that both sides moved on differently is refused for all (`divergent-record`) and nothing
+/// moves. The records go through the private refs `refs/stw/data-incoming/`, which are gone afterwards.
+pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
+    let remote = remote_name(remote)?;
+    git_runner::shared()
+        .run(&ctx.top, Op::DataFetch { remote })
+        .map_err(|error| Refusal::failed(format!("fetch of the data store: {error}")))?;
+    let staged = ctx.refs_below(INCOMING)?;
+    let applied = apply_incoming(ctx, &staged);
+    let cleanup: Vec<RefUpdate> = staged
+        .iter()
+        .map(|(name, oid)| (name.clone(), Some(*oid), None))
+        .collect();
+    let cleaned = if cleanup.is_empty() {
+        Ok(())
+    } else {
+        ctx.update_refs_for(&cleanup, "data")
+    };
+    let fetched = applied?;
+    cleaned?;
+    Ok(fetched)
+}
+
+fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
+    let mut edits: Vec<RefUpdate> = Vec::new();
+    let mut fetched = Fetched::default();
+    let mut divergent = Vec::new();
+    for (name, incoming) in staged {
+        let Some(rest) = name.strip_prefix(INCOMING) else {
+            continue;
+        };
+        let local = format!("{PREFIX}{rest}");
+        if !is_public_ref(&local) {
+            continue;
+        }
+        // the remote's record must be well formed before it is taken
+        entries(&ctx.repo, Some(*incoming))?;
+        match ctx.reference(&local)? {
+            None => edits.push((local, None, Some(*incoming))),
+            Some(old) if old == *incoming => continue,
+            Some(old) if descends(&ctx.repo, *incoming, old)? => {
+                edits.push((local, Some(old), Some(*incoming)))
+            }
+            // ahead of the remote: an event that was not sent yet stays
+            Some(old) if descends(&ctx.repo, old, *incoming)? => continue,
+            Some(_) => {
+                divergent.push(rest.to_string());
+                continue;
+            }
+        }
+        fetched.updated.push(rest.to_string());
+    }
+    if !divergent.is_empty() {
+        return Err(Refusal::new(
+            "divergent-record",
+            format!(
+                "{} moved on both sides; nothing was moved: {}",
+                divergent.len(),
+                divergent.join(", ")
+            ),
+            "stw data read",
+        ));
+    }
+    if !edits.is_empty() {
+        ctx.update_refs_for(&edits, "data")?;
+    }
+    fetched.updated.sort();
+    Ok(fetched)
+}
+
+/// What `stw sync` says about the data records of `origin`: the records it brought in, or the reason it could
+/// not; None when nothing changed. Never an error: the branches of the run do not depend on it.
+pub(crate) fn fetch_note(dir: &std::path::Path) -> Option<String> {
+    let ctx = Ctx::open(dir).ok()?;
+    match fetch(&ctx, "origin") {
+        Ok(fetched) if fetched.updated.is_empty() => None,
+        Ok(fetched) => Some(format!(
+            "data records from origin: {}",
+            fetched.updated.join(", ")
+        )),
+        // a record that both sides moved on is named; any other failure (no access, no such refs) is silent, as the
+        // fetch of the branches has said it already
+        Err(refusal) if refusal.code == "divergent-record" => Some(format!(
+            "data records of origin not fetched ({}): {}",
+            refusal.code, refusal.message
+        )),
+        Err(_) => None,
+    }
 }
