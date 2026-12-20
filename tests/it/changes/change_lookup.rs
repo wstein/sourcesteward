@@ -28,7 +28,7 @@ fn two_commits(fx: &Fx) -> (String, String, String) {
 
 /// A second live record with the same head and facts under another id.
 fn twin(fx: &Fx, id: &str) -> String {
-    let twin = format!("{}{}", &id[..11], if id.ends_with('7') { "8" } else { "7" });
+    let twin = format!("{}{}", &id[..12], if id.ends_with('7') { "8" } else { "7" });
     let mut meta = record(fx, id);
     meta["id"] = json!(twin);
     let file = fx.path.join(".git/twin.json");

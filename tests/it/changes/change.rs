@@ -495,7 +495,7 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
     assert_eq!(doc["error"]["code"], "not-found");
     assert_eq!(doc["error"]["next"], "stw change --all");
     // a second change with the same first four characters
-    let twin = format!("{}{}", &id[..11], if id.ends_with('7') { "8" } else { "7" });
+    let twin = format!("{}{}", &id[..12], if id.ends_with('7') { "8" } else { "7" });
     for leaf in ["head", "meta"] {
         let value = reference(&fx, &id, leaf);
         git(
