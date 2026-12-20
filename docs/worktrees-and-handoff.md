@@ -137,6 +137,36 @@ branches are kept. Nothing prunes while reading.
 Change, else `{agent, model, role, since, git_name?}` (`model` is `null`
 without a label; `git_name` only for the agent `human`).
 
+## Glossary
+
+- **Change**: the unit of work: an id, a base, a current head and a status in `refs/stw/changes/`, with a detached worktree. Its commits carry the trailer `Stw-Id: ID`, and no other stw trailer.
+- **Patch-set**: one reviewed head of a Change. A new head after `stw change save` is the next patch-set (`PS 1`, `PS 2`, ...); a pure rebase can carry the CLEAR of the one before.
+- **Work item**: the planned work a Change belongs to: `WI-<digits>` (a backlog entry of the workspace) or `<owner>/<repo>#<n>` (a GitHub issue). A Change has none or one.
+- **Topic**: a short slug (`stack-1`, `claim-port`) that groups several Changes, such as a stack or a larger undertaking. A Change has none or one.
+- **Claim**: a local record of who works on a branch or Change now and in which role; see [Claim a local branch or Change](#claim-a-local-branch-or-change).
+
+## Work item and topic of a Change
+
+Both are optional facts in the record of the Change (`refs/stw/changes/<id>/meta`), never a commit trailer.
+
+```
+stw change start --name "What it does" --wi WI-142 --topic stack-1
+stw change set ID --wi acme/tool#26          # replaces the work item
+stw change set ID --topic ""                 # an empty value removes it
+stw change list --topic stack-1              # filter; --wi ID filters by work item
+```
+
+`--wi` takes exactly `WI-<digits>` (1 to 9 digits) or `<owner>/<repo>#<n>` (a GitHub owner, a repository name, a number
+without leading zero). Anything else is refused with `bad-work-item` (exit 2). `--topic` takes 1 to 40 lowercase ASCII
+letters, digits and single inner hyphens; anything else is refused with `bad-topic` (exit 2). A refused `start` creates
+no Change. `set` works on open Changes (`change-closed` otherwise), takes `--dry-run`, and reports `unchanged` when the
+value is already set. The record keeps the last 16 values of each kind.
+
+The fields `work_item` and `topic` (`null` when not set) appear in `stw change list --json` and `show --json`
+(`changes[]`, `change`), in `stw status --json` (`open_changes.items[]`) and in `stw review status --json`
+(`subjects[]`). Text output adds them in short form: `[WI-142 · topic stack-1]` in `list` and `review status`,
+` · WI-142 · topic stack-1` in `status`, and the lines `work_item` and `topic` in `show`.
+
 ## Author and check a Change
 
 Create the Change with `stw change start --name "<what the change does>"`. The name is required: an empty or blank
