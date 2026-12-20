@@ -1,5 +1,6 @@
 //! Shared Change results and command output rendering.
 use super::*;
+use std::fmt::Write as _;
 
 /// Why a command did not do it, with the next command.
 pub(super) struct Refusal {

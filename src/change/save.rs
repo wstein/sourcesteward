@@ -1,6 +1,7 @@
 //! Saving a Change and proving its current work-head base.
 use super::*;
 
+/// The id in the marker of the current worktree.
 pub(super) fn current_id(ctx: &Ctx) -> Result<String> {
     let lines = ctx
         .admin_dir(&ctx.top)

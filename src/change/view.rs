@@ -368,6 +368,3 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     report.field("change", doc);
     Ok(report)
 }
-
-/// The commit id of `--expect-head`: in full, so that no abbreviation or name stands for a head
-/// that nobody looked at.

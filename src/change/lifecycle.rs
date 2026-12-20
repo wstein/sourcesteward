@@ -1,5 +1,6 @@
 //! Starting, abandoning and reopening Changes.
 use super::*;
+use std::fmt::Write as _;
 
 pub(super) fn abandon(
     ctx: &Ctx,
@@ -321,5 +322,3 @@ pub(super) fn record_start(
     }
     Ok(change)
 }
-
-/// The id in the marker of the current worktree.
