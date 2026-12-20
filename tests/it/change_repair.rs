@@ -295,3 +295,28 @@ fn save_does_not_warn_after_a_rebase_with_conflicts_and_a_commit() {
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
     assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
 }
+
+/// Rule of the warning: it comes only when the previous head and the new head are both work heads. A head
+/// that only moved HEAD (checkout, no commit made here) is no work head, so the previous head stays the
+/// only one and `land` has nothing to refuse.
+#[test]
+fn save_does_not_warn_when_head_only_moved() {
+    let (fx, id, ws, _onto) = conflicting();
+    git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
+}
+
+/// The second-head warning stands in the same `warnings` array as the stale-base warning of `save`
+/// (tests/it/change_base_warning.rs), as one entry with a `code`. Both together are not reachable: the stale
+/// base needs a clear chain of own commits, a second tip has none. When both come, the stale base is first.
+#[test]
+fn the_second_head_warning_is_one_entry_of_the_warnings_array() {
+    let (fx, id, ws, onto) = conflicting();
+    git(&ws, &["checkout", "-q", "--detach", &onto]);
+    own(&ws, "other", "other\n", "another work");
+    let doc = json(&fx.path, &["save", &id], 0);
+    let warnings = doc["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{doc}");
+    assert_eq!(warnings[0]["code"], "previous-head-not-replaced", "{doc}");
+}
