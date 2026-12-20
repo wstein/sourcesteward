@@ -23,6 +23,9 @@ const MAX_CLAIMS: usize = 1000;
 const STALE_AFTER: i64 = 7 * 24 * 60 * 60;
 const HELP: &str = "stw claim --help";
 
+mod life;
+pub(crate) use life::{claim_json, forget, handover, release_if, restore, take, Who};
+
 #[derive(Args)]
 pub(crate) struct ClaimArgs {
     /// Local branch, full Change ID, or change:ID [default: the current branch or Change]
@@ -42,6 +45,15 @@ pub(crate) struct ClaimArgs {
     /// Take over a claim and record its previous owner
     #[arg(long, requires = "target")]
     steal: bool,
+    /// Release the claims of landed and abandoned Changes and name each one; open Changes are kept
+    #[arg(long, conflicts_with_all = ["target", "list", "check", "force", "release", "steal", "task", "reference", "role"])]
+    prune: bool,
+    /// With --prune: show what would be released and write nothing
+    #[arg(long, requires = "prune")]
+    dry_run: bool,
+    /// Work the claim records [default: human for the agent human, else author]
+    #[arg(long, value_enum)]
+    role: Option<Role>,
     /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
     #[arg(long = "as", value_name = "AGENT")]
     agent: Option<String>,
@@ -56,6 +68,41 @@ pub(crate) struct ClaimArgs {
     reference: Option<String>,
     #[command(flatten)]
     place: Place,
+}
+
+/// What the claim holder does with the Change. A record from before the field has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Role {
+    Author,
+    Reviewer,
+    Lander,
+    Human,
+}
+
+impl Role {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Author => "author",
+            Self::Reviewer => "reviewer",
+            Self::Lander => "lander",
+            Self::Human => "human",
+        }
+    }
+}
+
+/// A role this version does not know reads as absent: the record stays readable.
+fn lenient_role<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Role>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value.as_str() {
+        "author" => Some(Role::Author),
+        "reviewer" => Some(Role::Reviewer),
+        "lander" => Some(Role::Lander),
+        "human" => Some(Role::Human),
+        _ => None,
+    }))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -73,6 +120,19 @@ pub(crate) struct Claim {
     owner: Owner,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_role"
+    )]
+    role: Option<Role>,
+    /// The agent that owns the work while a reviewer or a lander holds the claim (the owner of the
+    /// claim that was handed over). The review policy keeps this agent as the owner of the Change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_owner: Option<String>,
+    /// `git config user.name`, read when the agent is `human`, so a display can name the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    git_name: Option<String>,
     session: String,
     task: String,
     #[serde(rename = "ref")]
@@ -174,6 +234,32 @@ impl Claim {
     pub(crate) fn agent(&self) -> &str {
         &self.owner.agent
     }
+
+    /// The recorded role. A record without one is `human` when the agent is `human` (that ID is only
+    /// set by the terminal rule or by hand) and `unknown` otherwise: a claim cannot tell an author
+    /// from a reviewer after the fact, and a guess would show the wrong person at work.
+    pub(crate) fn role_name(&self) -> &'static str {
+        match self.role {
+            Some(role) => role.name(),
+            None if self.owner.agent == "human" => "human",
+            None => "unknown",
+        }
+    }
+
+    /// Whether the holder owns the work. A reviewer or a lander holds the Change only for a step,
+    /// so the review policy keeps the author as the owner while such a claim stands.
+    pub(crate) fn owns_work(&self) -> bool {
+        !matches!(self.role, Some(Role::Reviewer | Role::Lander))
+    }
+
+    /// The agent that owns the work: the holder, or for a reviewer or lander the one it was taken from.
+    pub(crate) fn work_owner(&self) -> Option<&str> {
+        if self.owns_work() {
+            Some(&self.owner.agent)
+        } else {
+            self.work_owner.as_deref()
+        }
+    }
 }
 
 pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(ObjectId, Claim)>> {
@@ -219,6 +305,10 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
     claim.task = clean(&claim.task);
     claim.reference = clean(&claim.reference);
     claim.session = clean(&claim.session);
+    claim.git_name = claim
+        .git_name
+        .map(|name| clean(&name))
+        .filter(|name| !name.is_empty());
     claim.owner.created = clean(&claim.owner.created);
     if let Some(previous) = &mut claim.previous {
         previous.created = clean(&previous.created);
@@ -452,13 +542,16 @@ fn list(ctx: &Ctx) -> Result<Report> {
         let stale = now.saturating_sub(claim.epoch) > STALE_AFTER;
         let _ = writeln!(
             report.text,
-            "{}  {}  {}{}",
+            "{}  {}  {}  {}{}",
             claim.subject,
             claim.owner.agent,
+            claim.role_name(),
             claim.owner.created,
             if stale { "  stale?" } else { "" }
         );
+        let role = claim.role_name();
         let mut value = serde_json::to_value(claim)?;
+        value["role"] = json!(role);
         value["stale"] = json!(stale);
         claims.push(value);
     }
@@ -488,6 +581,9 @@ fn execute(
     let ctx = open_place(args.place, "stw claim", repository)?;
     if args.list {
         return list(&ctx);
+    }
+    if args.prune {
+        return life::prune(&ctx, args.dry_run);
     }
     let target = target(&ctx, args.target.as_deref())?;
     let held = read_claim(&ctx.repo, &target.key).map_err(|err| incomplete(err.to_string()))?;
@@ -548,26 +644,27 @@ fn execute(
             return Err(foreign(&legacy));
         }
     }
-    let time = gix::date::Time::now_utc();
-    let created = time
-        .format(gix::date::time::format::ISO8601_STRICT)?
-        .replace("+00:00", "Z");
-    let claim = Claim {
-        v: 1,
-        subject: target.subject.clone(),
-        branch: target.branch.clone(),
-        owner: Owner {
-            agent: agent.clone(),
-            created,
-        },
+    let role = args.role.unwrap_or(if agent == "human" {
+        Role::Human
+    } else {
+        Role::Author
+    });
+    let who = Who {
+        agent: agent.clone(),
         model,
-        session: input_field(&std::env::var("STW_SESSION").unwrap_or_default())?,
-        task: input_field(args.task.as_deref().unwrap_or_default())?,
-        reference: input_field(args.reference.as_deref().unwrap_or_default())?,
-        epoch: time.seconds,
-        head_at_claim: target.head.to_string(),
-        previous: held.map(|(_, claim)| claim.owner),
+        role,
     };
+    let mut claim = life::compose(
+        &ctx,
+        &target.subject,
+        &target.branch,
+        target.head,
+        &who,
+        held.map(|(_, claim)| claim.owner),
+    );
+    claim.session = input_field(&std::env::var("STW_SESSION").unwrap_or_default())?;
+    claim.task = input_field(args.task.as_deref().unwrap_or_default())?;
+    claim.reference = input_field(args.reference.as_deref().unwrap_or_default())?;
     let oid = ctx.write_record(&serde_json::to_value(&claim)?)?;
     if let Err(mut refusal) =
         ctx.update_refs_for(&[(target.key.clone(), expected, Some(oid))], "claim")
