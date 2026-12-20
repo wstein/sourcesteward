@@ -1,4 +1,4 @@
-//! Go corpus check for M3: every case of `legacy/sourcesteward/internal/reviewstate/{parse,state}_test.go` is one
+//! Go corpus check for M3: every case of `internal/reviewstate/{parse,state}_test.go` in `wstein/sourcesteward-go` (archived, commit `66010318`) is one
 //! Rust case here (same scenario, named after the Go case) or a named deviation. Plan: docs/migration-plan.md,
 //! "Cutover and archive of legacy/sourcesteward", slice 1, step 1.
 //!

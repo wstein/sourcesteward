@@ -323,7 +323,7 @@ journal always retains full SHAs in JSON Lines, including in human mode.
 3 for a held watcher lock, 4 for an event timeout, and 5 for a stale heartbeat.
 
 The scenarios are generated from the Go tests of
-`legacy/sourcesteward` and are independent of the Go file formats: each gives the inputs (observations per cycle, answers of a
+`wstein/sourcesteward-go` (archived, commit `66010318`) and are independent of the Go file formats: each gives the inputs (observations per cycle, answers of a
 fake forge, flags of the command) and the expected semantic outputs (events with kind, repository, PR, details, order and
 step, a semantic view of the accepted state, exit codes). Event ids and journal sequence numbers are only additional
 information, marked as format-dependent. Format and semantics: [`tests/fixtures/watch/FORMAT.md`](../tests/fixtures/watch/FORMAT.md).

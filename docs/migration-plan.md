@@ -12,7 +12,7 @@ These are workspace issues; legacy issues remain historical references and are n
 
 ## Direction and evidence boundary
 
-Build the Git/GitHub workflow subset in Rust. Treat `legacy/sourcesteward` as the source of ports and as a test
+Build the Git/GitHub workflow subset in Rust. Treat the Go repo `wstein/sourcesteward-go` (archived 2026-12-20, last commit `66010318`; formerly the gitlink `legacy/sourcesteward`) as the source of ports and as a test
 reference, not a parity target: every Go command gets a decision (see "Cutover and archive of legacy/sourcesteward"). Keep the existing Rust status/tidy/sync usable while adding workflow reads
 and recovery before new history mutations. jj is not supported (owner decision 2026-11-11, decision 8); jj inspires the operation model.
 
@@ -42,7 +42,7 @@ independently rerun for this plan. No dependency on jj is proposed (decision 8).
 Rust status: **present** means code exists; **partial** means a narrower contract; **absent** means no public
 command in `src/cli.rs`. Decisions are recommendations unless recorded in Chartroom or marked as owner decision in this plan.
 
-| Capability | Go evidence under `legacy/sourcesteward/` | Rust evidence under `projects/sourcesteward/` | Decision |
+| Capability | Go evidence under `wstein/sourcesteward-go` (formerly `legacy/sourcesteward/`) | Rust evidence under `projects/sourcesteward/` | Decision |
 | --- | --- | --- | --- |
 | CLI help/version | `internal/cli/root.go:182` command registration | `src/cli.rs` clap `Command`, `--version` | Keep `stw --version`. Drop the Go `version` subcommand and its JSON output ([#33](https://github.com/wstein/whr-anchorage/issues/33)). |
 | Git/jj identity and ref inventory | `internal/inspection/{git,jj,inventory}.go` | `src/status.rs`, `src/repo/` (Git only) | Drop Go `inspect` and `inventory`. Checkout-free inspection remains in [#28](https://github.com/wstein/whr-anchorage/issues/28). Worktree facts belong in `stw status --worktrees --json` ([#33](https://github.com/wstein/whr-anchorage/issues/33)). |
@@ -190,7 +190,7 @@ then product"). This section is the working plan; it does not replace the milest
 
 ### Port inventory
 
-Source: `legacy/sourcesteward/internal/cli/root.go:182` (registration) and `stw --help` of a binary built from the gitlink
+Source: `internal/cli/root.go:182` in `wstein/sourcesteward-go` (archived, commit `66010318`; formerly `legacy/sourcesteward/`) (registration) and `stw --help` of a binary built from the gitlink
 `b9ec1f2` (hidden commands read from the sources, marked h). 33 leaf commands; `help` is a custom help command (`root.go:183`) and is not counted.
 The Rust column records the corresponding command or workflow where present. Go test counts come from source.
 
@@ -217,7 +217,7 @@ The Rust column records the corresponding command or workflow where present. Go 
 | `pulls` | no separate queue. GitHub reads, `stw status --review` and `stw ready-check` exist | M9 | **drop** the standalone command. Use GitHub for failed job names and sorting ([#15](https://github.com/wstein/sourcesteward/issues/15)). | `internal/pulls` (85), `pullscmd` (65), `prviews` (17), `cli/pulls_test.go` |
 | `restack plan` (h) | present: `stw restack plan [BRANCH...] [--onto BASIS] [--old-parent REV] [--json]` | M1/M2 | **port (done) plus whole-stack preview (new)** (owner go, 2026-11-11; no spike for the port part; the whole-stack part and the auto-detection are new behavior without a Go counterpart; owner accepted the plan live on 2026-11-11). Read-only: no ref, file or object on disk, no network, no `git` process (gix only; the in-memory engine of M1). Port: the single-branch prediction `BRANCH --old-parent REV --onto BASIS` (replay, predicted conflicts with paths and kinds, empty commits, merge or root commit refused, old parent no ancestor refused, unrelated histories refused). New: the chain `A B C` replayed level by level, a level above a conflict is `inherited-conflict` (not computed; the spike continued with conflict-marker commits), the chain derived from the local branch topology when no branch is named (starting at the checked-out branch; two candidates, a fork, two names at one commit, a detached head, no common history: refused with the explicit spelling as suggestion), `--onto` default `origin/HEAD` else usage. Fail closed: a level that would be clean is `unknown` with the reason when the replay differs from git (`merge.renames`, `diff.renames`, `merge.renameLimit`, `diff.renameLimit` (pinned 7000, the merge default of git, measured), `diff.algorithm` not at the pinned value, a `merge` attribute in a tree, in the range or in `info/attributes` of the common dir, a commit that changes a submodule); the local default branch is never a level. Limits against a real `git rebase` (directory renames approximated, rename detection pinned, binary files, submodules, merge drivers, rerere unknown, skip by patch-id, dirty work tree not looked at): README "Stack preview". Deviations from Go, one by one (README "Deviations from the Go `restack plan`"): visible, other form and flags (short branch names, `--onto` any revision, old parent optional); not ported: range pairing (needs git range-diff), cherry classification, own-diff equality, identities and the outcome table, overlap, affected refs/worktrees/hooks, lease-push and resync texts, `--expect-head`, `--remote`, `PATH`, attribute and repository hazard refusals (replaced by `unknown`), refusal of a dirty target, operation in progress and bare repository, jj/GitButler refusal, exit status 3 and the byte bound; the gix engine instead of `git merge-tree` (paths of four conflict kinds differ, `src/replay.rs`); exit 0 only for `plan: clean`; own output and JSON (`restack-plan`, schema 2). The oracle is real `git rebase` in disposable repositories (`tests/it/restack_plan.rs`). Go cases that map: `go_*` in that file (clean replay against a real rebase, predicted conflict stops the replay and names the paths, conflict kinds, empty commits, old parent must be an ancestor, unrelated histories, merge commit refused, options validated, nothing written); the others of the 54 + 24 Go tests belong to the evidence that is not ported. | `internal/restack` (54), `conflicts` (24), `cli/testdata/restack-plan-*.json` |
 | `land` | Git and `gh` for PR workflows | M11 (historical) | **drop**, owner decision [#37](https://github.com/wstein/whr-anchorage/issues/37). | `internal/land` (42), `landcmd` (25) |
-| `watch` | `stw watch --once`, `--stream` (`--interval`, `--max-idle`, `--until-event`) and `--status` | M13 | **port**. W5 accepted on 2026-11-26. See [watch acceptance](#watch-acceptance). | `internal/watch` (89), `watchcmd` (50) |
+| `watch` | `stw watch --once`, `--stream` (`--interval`, `--max-idle`, `--until-event`) and `--status` | M13 | **port (done)**. W5 accepted on 2026-11-26. See [watch acceptance](#watch-acceptance). | `internal/watch` (89), `watchcmd` (50) |
 | `issues` | counts in `stw status`, full lists pending | - | **drop** the standalone command. Add full lists to default `stw status` and `stw status --json` ([#35](https://github.com/wstein/whr-anchorage/issues/35)). | `internal/issues` (39), `issuescmd` (28) |
 | `workspace plan` | `worktree add-plan` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | `internal/workspace` (965, `testdata/`), `internal/acceptance` |
 | `workspace apply` | `worktree add-apply` | - | **drop** the Go wizard interface ([#36](https://github.com/wstein/whr-anchorage/issues/36)). | same |
@@ -303,9 +303,9 @@ owner decision to drop it. A port passes the tests derived from Go, documents it
 deviations, and receives independent CLEAR on the exact head. Before archiving,
 the owner resolves each deferred command as a port or a drop. The criteria
 cover all 34 inventory items, every flag row, and the two extra binaries. Then:
-1. Owner: archive the Go repository `wstein/sourcesteward-go` (GitHub setting).
-2. Owner: remove the gitlink `legacy/sourcesteward` or freeze it at the last Go commit.
-3. Agent: update the references in workspace, AGENTS, Chartroom and skills (`grep -rn "legacy/sourcesteward"`); changes to
+1. Owner: archive the Go repository `wstein/sourcesteward-go` (GitHub setting). Done 2026-12-20 (Go repo archived; last Go commit `66010318`).
+2. Owner: remove the gitlink `legacy/sourcesteward` or freeze it at the last Go commit. Owner task, 2026-12-20: the owner removes the gitlink and the `.gitmodules` entry; not verified here.
+3. Agent: update the references (workspace, AGENTS, Chartroom and this repository: 2026-12-20, in two Changes) in workspace, AGENTS, Chartroom and skills (`grep -rn "legacy/sourcesteward"`); changes to
    skills go by pull request in `wstein/dotagents`, on owner request.
 4. Go v0.2.1 was the last Go release. The [Homebrew formula](https://github.com/wstein/homebrew-tap/blob/main/Formula/stw.rb) now installs Rust v0.5.0. Track the remaining cutover evidence in [#12](https://github.com/wstein/sourcesteward/issues/12).
 

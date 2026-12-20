@@ -1,7 +1,7 @@
 #!/bin/bash
 # Exports the scenarios of `stw watch` (port corpus, tests/fixtures/watch/FORMAT.md) from the Go sources.
 # Usage: watch_scenarios.sh GO_SRC OUTDIR
-#   GO_SRC   absolute path of the Go source tree (the module github.com/wstein/sourcesteward, for example legacy/sourcesteward);
+#   GO_SRC   absolute path of the Go source tree (the module github.com/wstein/sourcesteward, for example a checkout of wstein/sourcesteward-go, archived, commit 66010318);
 #            it is only READ: the script copies it (without .git) into a private work directory, lays the exporter of
 #            tests/oracle/watch_scenarios/ into the copy (internal/ packages are importable only inside the module),
 #            and runs `go test` there. The Go tests and sources of the copy are not changed, only files are added.

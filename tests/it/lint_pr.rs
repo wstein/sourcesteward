@@ -1,4 +1,4 @@
-//! Go corpus check for M8, rules: every case of `legacy/sourcesteward/internal/lintpr/lintpr_test.go` is one Rust
+//! Go corpus check for M8, rules: every case of `internal/lintpr/lintpr_test.go` in `wstein/sourcesteward-go` (archived, commit `66010318`) is one Rust
 //! case here (same scenario, same name in snake case, except one rename:
 //! `TestParseReviewLine` is `parse_review_line_fields`). The command part (`lintprcmd`, `cli/lint_test.go`) is in
 //! `lint_pr_cmd.rs`. Plan: docs/migration-plan.md, M8.

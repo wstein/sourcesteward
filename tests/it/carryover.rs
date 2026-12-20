@@ -1,4 +1,4 @@
-//! Carry-over check (`stw::carryover`, M4) against the Go tests of `legacy/sourcesteward/internal/carryover`.
+//! Carry-over check (`stw::carryover`, M4) against the Go tests of `internal/carryover` in `wstein/sourcesteward-go` (archived, commit `66010318`).
 //! Plan: docs/migration-plan.md, "Cutover and archive of legacy/sourcesteward", slice 1, step 3.
 //!
 //! Mapping of the 46 Go tests (45 cases and `TestMain`). R = a case here, G = `tests/it/git_runner_ops.rs`,

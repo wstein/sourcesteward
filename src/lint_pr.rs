@@ -1,6 +1,6 @@
 //! `stw lint pr`, rules (M8): checks the commits, the text and the comments of one pull request against the
 //! machine-checkable working rules of the agent-rules core. Pure: it reads nothing and writes nothing. Port of
-//! `internal/lintpr` of the Go implementation (`legacy/sourcesteward`); the rules are the data table [`RULES`].
+//! `internal/lintpr` of the Go implementation (`wstein/sourcesteward-go`, archived, commit `66010318`); the rules are the data table [`RULES`].
 //!
 //! The Go code uses regular expressions; this crate has no regex dependency, so each expression is written out
 //! by hand and named next to its rule. Case-insensitive matching folds with [`fold`] (lower case plus the two

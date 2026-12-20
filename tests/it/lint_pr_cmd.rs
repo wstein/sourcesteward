@@ -1,4 +1,4 @@
-//! Go corpus check for M8, command: every case of `legacy/sourcesteward/internal/lintprcmd/command_test.go` and of
+//! Go corpus check for M8, command: every case of `internal/lintprcmd/command_test.go` in `wstein/sourcesteward-go` (archived, commit `66010318`) and of
 //! `internal/cli/lint_test.go` is one Rust case here (same scenario, same name in snake case, except two
 //! renames below) or a named deviation. Renames: `TestViolationsExitOneAndAreLocated` is
 //! `violations_exit_three_and_are_located`; `TestLintPREndToEndOverTheGuardedReader` is
