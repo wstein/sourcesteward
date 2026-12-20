@@ -25,6 +25,20 @@ impl FixtureCommand for std::process::Command {
     }
 }
 
+/// Variables of the calling shell that change what `stw` does (claim identity). Tests that need one set it
+/// on their own command.
+const AMBIENT_ENV: [&str; 2] = ["STW_AGENT", "STW_MODEL"];
+
+/// Remove the ambient identity variables from this process once, so every child inherits a clean environment.
+pub fn hermetic_env() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for name in AMBIENT_ENV {
+            std::env::remove_var(name);
+        }
+    });
+}
+
 pub struct Fx {
     pub path: PathBuf,
     _tmp: tempfile::TempDir,
@@ -34,6 +48,7 @@ pub struct Fx {
 impl Fx {
     /// Fresh repository with a GitHub-looking origin and `origin/*` tracking refspec.
     pub fn new() -> Fx {
+        hermetic_env();
         let base = std::env::var_os("CLAUDE_JOB_DIR")
             .map(|d| PathBuf::from(d).join("tmp"))
             .filter(|p| p.is_dir())
@@ -383,6 +398,7 @@ impl Fx {
 
 /// A scratch directory next to the fixtures (under `$CLAUDE_JOB_DIR/tmp` when set).
 pub fn scratch() -> tempfile::TempDir {
+    hermetic_env();
     let base = std::env::var_os("CLAUDE_JOB_DIR")
         .map(|d| PathBuf::from(d).join("tmp"))
         .filter(|p| p.is_dir())
@@ -625,6 +641,7 @@ impl Fx {
 
 /// Stdout of a successful `stw` run, independent of the developer's token and workspace.
 pub fn stw_stdout(args: &[&str]) -> String {
+    hermetic_env();
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .env_remove("GH_TOKEN")
         .env_remove("GITHUB_TOKEN")
