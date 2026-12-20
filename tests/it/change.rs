@@ -245,12 +245,20 @@ fn start_takes_a_base_and_a_dry_run_writes_nothing() {
     let first = git(&fx.path, &["rev-parse", "HEAD"]);
     commit(&fx.path, "b", "b\n", "second");
     let before = state(&fx);
-    let plan = json(&fx.path, &["start", "--name", "work", "--base", "HEAD~1", "--dry-run"], 0);
+    let plan = json(
+        &fx.path,
+        &["start", "--name", "work", "--base", "HEAD~1", "--dry-run"],
+        0,
+    );
     assert_eq!(plan["outcome"], "planned");
     assert_eq!(plan["writes"], serde_json::json!([]));
     assert_eq!(plan["base"], first.as_str());
     assert_eq!(state(&fx), before);
-    let doc = json(&fx.path, &["start", "--name", "work", "--base", "HEAD~1"], 0);
+    let doc = json(
+        &fx.path,
+        &["start", "--name", "work", "--base", "HEAD~1"],
+        0,
+    );
     assert_eq!(doc["change"]["base"], first.as_str());
 }
 
@@ -259,7 +267,11 @@ fn a_refused_start_writes_nothing() {
     let fx = fixture();
     let before = state(&fx);
     for (args, exit, code) in [
-        (vec!["start", "--name", "work", "--base", "nope"], 1, "missing-rev"),
+        (
+            vec!["start", "--name", "work", "--base", "nope"],
+            1,
+            "missing-rev",
+        ),
         (vec!["start", "--name", "two\nlines"], 2, "bad-name"),
         (
             vec!["start", "--name", "work", "--dry-run", "--base", "nope"],
@@ -283,7 +295,17 @@ fn a_refused_start_writes_nothing() {
 fn start_refuses_a_missing_or_blank_name_and_writes_nothing() {
     let fx = fixture();
     let before = state(&fx);
-    for name in [None, Some(""), Some("   "), Some("\t"), Some("\n"), Some(" \t\n ")] {
+    for name in [
+        None,
+        Some(""),
+        Some("   "),
+        Some("\t"),
+        Some("\n"),
+        Some("\u{200B}"),
+        Some("\u{202E} \u{FEFF}"),
+        Some("\u{200E}"),
+        Some(" \t\n "),
+    ] {
         for dry in [false, true] {
             let mut args = vec!["start"];
             if let Some(name) = name {
@@ -306,6 +328,14 @@ fn start_refuses_a_missing_or_blank_name_and_writes_nothing() {
     assert_eq!(doc["error"]["code"], "bad-name", "{doc}");
     assert_eq!(state(&fx), before);
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
+    // every `next` of a refused start names --name, so the suggestion is a valid call
+    for args in [
+        vec!["start", "--name", "work", "--base", "nope"],
+        vec!["start"],
+    ] {
+        let doc = json(&fx.path, &args, if args.len() == 1 { 2 } else { 1 });
+        assert!(text(&doc["error"]["next"]).contains("--name"), "{doc}");
+    }
     let doc = json(&fx.path, &["start", "--name", "  fix it  "], 0);
     assert_eq!(doc["change"]["name"], "fix it", "{doc}");
 }
@@ -559,7 +589,11 @@ fn the_overview_and_list_read_and_name_findings() {
     let empty = json(&fx.path, &[], 0);
     assert_eq!(empty["outcome"], "shown");
     assert_eq!(empty["changes"], serde_json::json!([]));
-    assert_eq!(empty["next"][0]["command"], "stw change start");
+    // a suggested command must be one that stw accepts: it names the required --name
+    assert_eq!(
+        empty["next"][0]["command"],
+        "stw change start --name \"<what the change does>\""
+    );
 
     let (first, ws) = start(&fx.path);
     let (second, gone) = start(&fx.path);
@@ -894,7 +928,9 @@ fn only_one_worktree_add_runs_at_a_time() {
     );
     std::thread::scope(|scope| {
         let runs: Vec<_> = (0..4)
-            .map(|_| scope.spawn(|| json_with_path(&fx.path, &["start", "--name", "work"], &path, 0)))
+            .map(|_| {
+                scope.spawn(|| json_with_path(&fx.path, &["start", "--name", "work"], &path, 0))
+            })
             .collect();
         for run in runs {
             run.join().unwrap();

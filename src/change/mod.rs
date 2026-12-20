@@ -506,7 +506,13 @@ fn execute(
             max_size,
             apply,
             plan_sum,
-        }) => trash::purge(&ctx, older_than.as_deref(), &max_size, apply, plan_sum.as_deref()),
+        }) => trash::purge(
+            &ctx,
+            older_than.as_deref(),
+            &max_size,
+            apply,
+            plan_sum.as_deref(),
+        ),
         Some(ChangeCommand::Publish {
             id,
             branch,
@@ -647,10 +653,7 @@ fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
                         find(
                             "worktree-on-branch",
                             cid,
-                            format!(
-                                "{} is on {branch}; worktrees stay detached",
-                                path.display()
-                            ),
+                            format!("{} is on {branch}; worktrees stay detached", path.display()),
                         );
                     }
                     if doc["unsaved_head"].is_string() {
@@ -772,7 +775,10 @@ fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
     if let Some(first) = changes.first().and_then(|c| c["id"].as_str()) {
         report.next(format!("stw change show {first}"), "details of one change");
     }
-    report.next("stw change start", "a new change and its worktree");
+    report.next(
+        "stw change start --name \"<what the change does>\"",
+        "a new change and its worktree",
+    );
     report.field("changes", Value::Array(changes));
     report.field("findings", Value::Array(findings));
     Ok(report)
@@ -1099,7 +1105,12 @@ worktree   {}
 
 fn clean_name(name: Option<&str>) -> Result<String> {
     let name = name.unwrap_or("").trim();
-    if name.is_empty() {
+    // blanks and invisible format characters (zero-width, direction marks, BOM) say nothing
+    let invisible = |c: char| {
+        c.is_whitespace()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
+    };
+    if name.chars().all(invisible) {
         return Err(Refusal::usage(
             "name-required",
             "a change needs a name that says what it does",
@@ -1138,7 +1149,7 @@ fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Res
             Refusal::new(
                 "missing-rev",
                 format!("base revision {rev} names no commit"),
-                "stw change start --base REV",
+                "stw change start --name \"<what the change does>\" --base REV",
             )
         })?;
     if dry_run {
@@ -1393,10 +1404,7 @@ fn save(
     if let Some(branch) = branch {
         return Err(Refusal::new(
             "worktree-on-branch",
-            format!(
-                "{} is on {branch}; worktrees stay detached",
-                path.display()
-            ),
+            format!("{} is on {branch}; worktrees stay detached", path.display()),
             look,
         ));
     }
