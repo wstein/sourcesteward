@@ -6,7 +6,7 @@
 
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
 to name the owner, `stw review start CHANGE --reviewer AGENT` to request review, and
-`stw review post --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
+`stw review post [CHANGE] --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.
 Each independent reviewer's latest vote on the current patch set is effective. Any independent
@@ -32,7 +32,7 @@ its first commit. A waiting-for-base item goes to the owner of the blocking base
 earlier independent reviewers receive re-review attention for a new patch set. A vote on the current patch set that is no valid CLEAR and blocks nothing (a +1, or a CLEAR of the author or owner) gives the phase `awaiting-clear` and the `next_action` `need-independent-clear`; a ready phase with a land blocker is `blocked` (see "Open Changes in repository status").
 Local landing and formal GitHub review are separate owner operations.
 
-`review post` requires the current saved Change head. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
+`review post` requires the current saved Change head. The optional `CHANGE` argument takes the same spellings as `review check` and `review start`; with it, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
 
 A reviewed landing of an unchecked-out target leases the target, review history, saved Change head and metadata in one ref transaction. A concurrent change to any of them refuses the landing. A checked-out target still requires a recoverable index/worktree transition before leased apply can be supported.
 
