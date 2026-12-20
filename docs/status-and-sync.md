@@ -431,6 +431,47 @@ count covers the retained local records and local tracking snapshot; it makes
 no claim about the current server state and performs no additional network
 requests.
 
+### Changed files and worktrees in repository status
+
+Each open Change item has `dirty_files`: `{state, count, items, truncated}`
+from `git status --porcelain -z --untracked-files=all` in the worktree of the
+Change. `count` is the full number of paths; `items` lists up to 50 of them as
+`{path, status}` with `status` one of `modified`, `added`, `deleted`,
+`renamed`, `untracked`; paths are escaped like hotspot paths. `state` is `ok`;
+`partial` when the status time ran out before git was asked; `unknown` when
+git failed. In both of those `count` is null, never 0. A Change without a
+usable worktree has `dirty_files: null`. The text row ends with
+`· n changed files`.
+
+A Change with `dirty_files.count > 0` adds the attention reason `dirty` to its
+repository and `dirty_action: "commit-or-discard"` to the item. The existing
+`workflow.next_action` is not changed: `save` (unsaved commits) is a different
+step from uncommitted files, and the review actions describe the saved head.
+Changed files in worktrees without a Change do not add a reason.
+
+`repos[].worktrees` lists every worktree of the repository (null when it could
+not be read), sorted by path, each `{path, kind, change_id, head, branch,
+dirty_count, unsaved, age_days, shown}`:
+
+| `kind` | Meaning | `shown` |
+|---|---|---|
+| `main-checkout` | the main working tree | never |
+| `change` | the worktree of an open Change (`change_id`; `unsaved` is true with unsaved commits) | never; it is part of the Change rows |
+| `integration` | no Change, on a branch whose tip contains the base of an open Change | when `dirty_count` is not 0 or `age_days >= 7` |
+| `unknown` | no Change, any other branch or detached | same as `integration` |
+| `trash` | below `.worktrees/.trash/` (a closed Change) | always |
+| `closed-change` | the folder is named for a closed Change | always |
+| `missing` | registered, but the folder is gone | always |
+
+`dirty_count` is read for `change` (from the item), `integration` and
+`unknown`; else null (an unreadable count counts as shown). `age_days` is the
+whole days since the newer modification time of the worktree's `logs/HEAD` and
+`HEAD` in its administrative directory (written by commit, checkout and
+rebase, not by reading); the folder when both are absent. Text prints a
+`Worktrees` section per repository only when an entry has `shown`.
+Worktrees come from the worktree registrations (the data of
+`git worktree list --porcelain`), not from a second git call.
+
 ### Differences from the Go `stw status` flags
 
 - `--long`: the Go default is a compact overview (one line per repository), `--long` the expanded one. The Rust default text is
