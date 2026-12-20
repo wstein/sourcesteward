@@ -19,6 +19,12 @@ cargo test --locked
 cargo run --locked --quiet --bin stw -- dev command-reference > docs/command-reference.md
 ```
 
+## Release notes
+
+Do not edit `CHANGELOG.md`. Its existing `Unreleased` block is frozen input for the next release draft.
+Describe each user-visible change in a commit trailer, `User-visible: <one sentence>`; use `Changelog: skip` for changes without user-visible effects.
+The workspace tool `scratch/tools/changelog-draft <repo> --since <tag>` drafts release text from landed commits. The owner reviews and publishes that text.
+
 ## Propose new behavior
 
 Behavior without a Go counterpart starts as a spike: a script or a test

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+> Frozen release-draft input: keep the existing entries, but do not add or edit this block. Future release notes are drafted from commit trailers.
+
 - **`stw change start` refuses an empty name.** `--name` is required and must contain more than blanks: a missing,
   empty or blank name is refused with the new code `name-required` (exit 2, next
   `stw change start --name "<what the change does>"`), also with `--dry-run`; no record, ref or worktree is written.
