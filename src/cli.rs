@@ -16,6 +16,9 @@ use crate::{
     restack_apply, restack_plan, status, status_all, status_review, status_stats, sync, tidy,
     tidy_apply, tidy_history, tidy_similarity,
 };
+#[path = "cli/change.rs"]
+mod change_cmd;
+use change_cmd::*;
 
 const EXIT_CODES: &str = "\
 Exit codes:
@@ -2499,12 +2502,8 @@ fn run(command: Command) -> Result<u8> {
         Command::Redo(args) => Ok(crate::undo::run_redo(args, |root, name| {
             Ok(selected_repo(root, Some(name))?.path)
         })),
-        Command::Change(args) => Ok(crate::change::run(args, |root, name| {
-            Ok(selected_repo(root, Some(name))?.path)
-        })),
-        Command::Claim(args) => Ok(crate::change::run_claim(args, |root, name| {
-            Ok(selected_repo(root, Some(name))?.path)
-        })),
+        Command::Change(args) => run_change(args),
+        Command::Claim(args) => run_claim(args),
         Command::Inspect { source } => {
             let report = match source {
                 InspectSource::Github { repo, pr } => crate::inspect::published(&repo, pr),
