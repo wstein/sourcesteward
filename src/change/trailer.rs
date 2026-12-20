@@ -105,6 +105,9 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     crate::signals::arm_stop().map_err(Refusal::failed)?;
     let admin = worktree(ctx, &cid)?;
     let before = detached_head(ctx, &admin)?;
+    if amend {
+        require_amendable(ctx, &cid, before)?;
+    }
     if amend
         && candidates(ctx.repo.find_commit(before)?.message_raw()?)
             .next()
@@ -177,6 +180,36 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
         "record the new worktree head".into(),
     ));
     Ok(report)
+}
+
+/// `--amend` replaces a commit of this Change: above its base, never the base itself or a commit
+/// that does not descend from it.
+fn require_amendable(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<()> {
+    let base = ctx.load(cid)?.base()?;
+    let outside = || {
+        Refusal::new(
+            "amend-outside-change",
+            format!("commit {head} is not a commit of change {cid} above its base {base}; amend only your own commits"),
+            "stw change commit --help",
+        )
+    };
+    let mut cursor = head;
+    for _ in 0..=REVIEW_LIMIT {
+        if cursor == base {
+            return if cursor == head {
+                Err(outside())
+            } else {
+                Ok(())
+            };
+        }
+        let commit = ctx.repo.find_commit(cursor)?;
+        let parent = commit.parent_ids().next().map(gix::Id::detach);
+        match parent {
+            Some(parent) => cursor = parent,
+            None => break,
+        }
+    }
+    Err(outside())
 }
 
 fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> {

@@ -254,3 +254,20 @@ fn amend_refuses_a_head_with_a_foreign_trailer_and_leaves_it() {
     assert_eq!(refused["error"]["code"], "invalid-change-trailer");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
 }
+
+#[test]
+fn amend_refuses_a_head_that_is_the_base_or_not_above_it() {
+    let fx = fixture();
+    let (_id, ws) = start(&fx.path);
+    let base = git(&ws, &["rev-parse", "HEAD"]);
+    let refused = json(&ws, &["commit", "--amend", "-m", "rewrites the base"], 1);
+    assert_eq!(refused["error"]["code"], "amend-outside-change");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
+
+    let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
+    let other = git(&ws, &["commit-tree", &tree, "-m", "unrelated root"]);
+    git(&ws, &["checkout", "--quiet", "--detach", &other]);
+    let refused = json(&ws, &["commit", "--amend", "-m", "not mine"], 1);
+    assert_eq!(refused["error"]["code"], "amend-outside-change");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), other);
+}
