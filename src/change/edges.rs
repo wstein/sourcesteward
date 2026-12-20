@@ -182,63 +182,57 @@ fn amend_evidence(log: &[Entry], new: ObjectId, old: ObjectId) -> bool {
     false
 }
 
-/// The head that the commits on top of `head` were made on: the reflog is followed down through `commit` entries, so a
-/// commit made after a rebase does not hide the rebase. A head that is no commit entry is its own answer.
-fn beneath_commits(log: &[Entry], head: ObjectId) -> ObjectId {
-    let mut at = head;
-    let mut seen = BTreeSet::new();
-    while seen.insert(at) {
-        match log.iter().find(|e| e.new == at && !moving(&e.subject)) {
-            Some(e) if action(&e.subject).starts_with("commit") => at = e.old,
-            _ => break,
+/// The head before the rebase that ended at `new`, if the reflog shows one: the entry before its `(start)`. A rebase that
+/// was aborted, or whose start is not in the log, shows none.
+fn rebase_start(log: &[Entry], new: ObjectId) -> Option<ObjectId> {
+    let at = log
+        .iter()
+        .position(|e| e.new == new && !moving(&e.subject) && action(&e.subject).contains("rebase"))?;
+    for j in at + 1..log.len() {
+        let kind = action(&log[j].subject);
+        if kind.ends_with("(abort)") {
+            return None;
+        }
+        if kind.contains("rebase") && kind.ends_with("(start)") {
+            return log.get(j + 1).map(|before| before.new);
         }
     }
-    at
+    None
 }
 
-/// `stw change absorb` made `new` from `old`, perhaps in several steps: the reflog is followed from `new` back through
-/// folds (`absorb`) and commits to `old` or to a commit above it. At least one fold must stand on the way; a fold
-/// replaces every commit it read, so the old head is not a second tip.
-fn absorb_evidence(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
+/// Did the work in this worktree make `new` out of `old`, so that `new` replaces `old` and is no second tip? The HEAD
+/// reflog is followed from `new` back, through commits (`commit`), folds (`absorb`, `stw change absorb`) and rebases, in
+/// any order and number, until it reaches `old` or a commit above it. At least one fold or rebase must stand on the way
+/// (commits alone are a plain `commit` edge). Once a rebase was crossed every commit of `old` must be taken over by `new`
+/// (same patch, same author and message, or the same paths). Any other entry (checkout, reset, merge, unknown) ends it.
+/// Each head value is visited once, which ends a cycle.
+fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
     let mut at = new;
-    let mut folded = false;
+    let mut changed = false;
+    let mut rebased = false;
     let mut seen = BTreeSet::new();
-    // a HEAD value can recur (reset): each is visited once, which also ends a cycle
     while seen.insert(at) {
+        if changed && (at == old || is_ancestor(&ctx.repo, old, at)?) {
+            return Ok(!rebased || all_taken_over(ctx, old, new)?);
+        }
         let Some(entry) = log.iter().find(|e| e.new == at && !moving(&e.subject)) else {
             return Ok(false);
         };
         let kind = action(&entry.subject);
-        if kind != "absorb" && !kind.starts_with("commit") {
-            return Ok(false);
-        }
-        folded |= kind == "absorb";
-        at = entry.old;
-        if folded && (at == old || is_ancestor(&ctx.repo, old, at)?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// `new` is the result of a rebase that started on the old head (or on work containing it).
-fn rebase_evidence(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
-    let Some(at) = log
-        .iter()
-        .position(|e| e.new == new && !moving(&e.subject) && action(&e.subject).contains("rebase"))
-    else {
-        return Ok(false);
-    };
-    for j in at + 1..log.len() {
-        let kind = action(&log[j].subject);
-        if kind.ends_with("(abort)") {
-            return Ok(false);
-        }
-        if kind.contains("rebase") && kind.ends_with("(start)") {
-            return match log.get(j + 1) {
-                Some(before) => Ok(before.new == old || is_ancestor(&ctx.repo, old, before.new)?),
-                None => Ok(false),
+        if kind == "absorb" {
+            changed = true;
+            at = entry.old;
+        } else if kind.starts_with("commit") {
+            at = entry.old;
+        } else if kind.contains("rebase") {
+            let Some(before) = rebase_start(log, at) else {
+                return Ok(false);
             };
+            changed = true;
+            rebased = true;
+            at = before;
+        } else {
+            return Ok(false);
         }
     }
     Ok(false)
@@ -509,9 +503,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         if !supersedes && origin == "work" {
             supersedes = (class.kind == "amend" && amend_evidence(log, head, old))
                 // a detached rebase logs no end: `rebase --quit` halfway looks like a finished one
-                || (rebase_evidence(ctx, log, beneath_commits(log, head), old)?
-                    && all_taken_over(ctx, old, head)?)
-                || (matches!(class.kind, "amend" | "rewrite") && absorb_evidence(ctx, log, head, old)?);
+                || replaced_by_work(ctx, log, head, old)?;
         }
         next.add_fact(
             "edge",

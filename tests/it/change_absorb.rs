@@ -312,3 +312,106 @@ fn a_save_between_the_folds_and_a_commit_before_the_fold_stay_one_head() {
     json(&ws, &["save"], 0);
     land_plans(&fx, &id);
 }
+
+// --- rebase and fold in either order -------------------------------------------------------------------------------
+
+/// A commit of the change with its `Stw-Id` (`save --base` needs it).
+fn own(ws: &Path, file: &str, content: &str, message: &str) {
+    fs::write(ws.join(file), content).unwrap();
+    git(ws, &["add", "-A"]);
+    json(ws, &["commit", "-m", message], 0);
+}
+
+/// Like `two_commit_change`, with the trailers; main edits line 3 afterwards when `conflict` is set, else a new file.
+/// Returns (fixture, id, worktree, the new tip of main, text at HEAD).
+fn rebasable(conflict: bool) -> (Fx, String, PathBuf, String, String) {
+    let fx = fixture();
+    commit(&fx.path, "f", TEN, "main: f");
+    let (id, ws) = start(&fx.path);
+    let text = with_line(TEN, 3, "l03 by own1");
+    own(&ws, "f", &text, "own1");
+    let text = with_line(&text, 8, "l08 by own2");
+    own(&ws, "f", &text, "own2");
+    json(&ws, &["save"], 0);
+    let onto = if conflict {
+        commit(&fx.path, "f", &with_line(TEN, 3, "l03 by main"), "main: line 3")
+    } else {
+        commit(&fx.path, "g", "g\n", "main: g")
+    };
+    (fx, id, ws, onto, text)
+}
+
+/// `git rebase onto`; a conflict in `f` is resolved with `resolved`.
+fn rebase(ws: &Path, onto: &str, resolved: Option<&str>) {
+    let run = |args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(ws)
+            .env("GIT_EDITOR", "true")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["rebase", onto]);
+    if let Some(resolved) = resolved {
+        assert!(!out.status.success(), "the rebase must conflict: {out:?}");
+        fs::write(ws.join("f"), resolved).unwrap();
+        git(ws, &["add", "f"]);
+        let out = run(&["rebase", "--continue"]);
+        assert!(out.status.success(), "{out:?}");
+    } else {
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+fn saved_and_landable(fx: &Fx, ws: &Path, id: &str, onto: &str) {
+    json(ws, &["save", "--base", onto], 0);
+    let shown = json(&fx.path, &["show", id], 0);
+    assert!(shown["change"]["unsaved_head"].is_null(), "{shown}");
+    land_plans(fx, id);
+}
+
+#[test]
+fn a_rebase_then_a_fold_then_save_base_leave_one_work_head() {
+    let (fx, id, ws, onto, text) = rebasable(false);
+    rebase(&ws, &onto, None);
+    fold(&ws, &with_line(&text, 3, "l03 folded"));
+    saved_and_landable(&fx, &ws, &id, &onto);
+}
+
+#[test]
+fn a_rebase_with_conflicts_then_a_fold_then_save_base_leave_one_work_head() {
+    let (fx, id, ws, onto, text) = rebasable(true);
+    rebase(&ws, &onto, Some(&with_line(TEN, 3, "l03 merged")));
+    let merged = with_line(&text, 3, "l03 merged");
+    fold(&ws, &with_line(&merged, 3, "l03 folded"));
+    saved_and_landable(&fx, &ws, &id, &onto);
+}
+
+#[test]
+fn a_rebase_a_commit_and_a_fold_then_one_save_leave_one_work_head() {
+    let (fx, id, ws, onto, text) = rebasable(false);
+    rebase(&ws, &onto, None);
+    own(&ws, "f", &with_line(&text, 9, "l09 by own3"), "own3");
+    fold(&ws, &with_line(&current(&ws), 9, "l09 folded"));
+    saved_and_landable(&fx, &ws, &id, &onto);
+}
+
+#[test]
+fn a_fold_then_a_rebase_then_one_save_leave_one_work_head() {
+    let (fx, id, ws, onto, text) = rebasable(false);
+    fold(&ws, &with_line(&text, 3, "l03 folded"));
+    rebase(&ws, &onto, None);
+    saved_and_landable(&fx, &ws, &id, &onto);
+}
+
+#[test]
+fn work_on_another_line_of_history_stays_a_second_work_head() {
+    let (fx, id, ws, _onto, text) = rebasable(false);
+    fold(&ws, &with_line(&text, 3, "l03 folded"));
+    json(&ws, &["save"], 0);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~2"]);
+    own(&ws, "other", "other\n", "unrelated work");
+    json(&ws, &["save"], 0);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
+}
