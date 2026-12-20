@@ -25,7 +25,7 @@ const HELP: &str = "stw claim --help";
 
 mod life;
 pub(crate) use life::{
-    claim_json, finish_review, forget, handover, release_if, restore, take, work_owner_of, Who,
+    claim_json, finish_review, forget, handover, restore, take, work_owner_of, Who,
 };
 
 #[derive(Args)]
