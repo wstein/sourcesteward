@@ -713,3 +713,111 @@ fn a_named_entry_that_is_gone_is_trash_missing_and_never_another_one() {
     assert_eq!(doc["from"], "fresh", "{doc}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), newer);
 }
+
+/// The `closed` facts of a record, newest last.
+fn closed_facts(fx: &Fx, id: &str) -> Vec<Value> {
+    let blob = git(
+        &fx.path,
+        &["cat-file", "blob", &format!("refs/stw/recovery/{id}/meta")],
+    );
+    let record: Value = serde_json::from_str(&blob).unwrap();
+    record["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "closed")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn abandon_records_the_reason_and_show_and_list_print_it() {
+    let fx = repo();
+    let (id, _ws) = start(&fx.path);
+    let doc = json(&fx.path, &["abandon", &id, "--reason", "  superseded by #12  "], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(closed_facts(&fx, &id)[0]["reason"], "superseded by #12");
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["reason"], "superseded by #12", "{shown}");
+    let history = shown["change"]["history"].as_array().unwrap();
+    assert!(history
+        .iter()
+        .any(|f| f["k"] == "closed" && f["reason"] == "superseded by #12"));
+    let out = stw(&fx.path, &["show", &id]);
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.contains("reason") && out.contains("superseded by #12"), "{out}");
+    let listed = json(&fx.path, &["--all"], 0);
+    assert_eq!(listed["changes"][0]["reason"], "superseded by #12", "{listed}");
+}
+
+#[test]
+fn abandon_without_a_reason_or_with_a_blank_one_records_none() {
+    let fx = repo();
+    for reason in [None, Some(""), Some("   "), Some("\u{200B} \u{FEFF}")] {
+        let (id, _ws) = start(&fx.path);
+        let mut args = vec!["abandon", id.as_str()];
+        if let Some(reason) = reason {
+            args.extend(["--reason", reason]);
+        }
+        json(&fx.path, &args, 0);
+        assert!(closed_facts(&fx, &id)[0].get("reason").is_none(), "{reason:?}");
+        let shown = json(&fx.path, &["show", &id], 0);
+        assert_eq!(shown["change"]["reason"], Value::Null, "{reason:?}");
+        let out = stw(&fx.path, &["show", &id]);
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("reason"), "{reason:?}");
+    }
+}
+
+#[test]
+fn abandon_refuses_a_reason_that_is_too_long_or_has_a_control_character() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let long = "x".repeat(241);
+    let before = snapshot(&fx, &ws);
+    for reason in [long.as_str(), "two\nlines", "tab\there", "bell\u{7}"] {
+        let doc = json(&fx.path, &["abandon", &id, "--reason", reason], 2);
+        assert_eq!(doc["error"]["code"], "bad-reason", "{reason:?}: {doc}");
+        assert_eq!(snapshot(&fx, &ws), before, "{reason:?}");
+    }
+    assert!(ws.exists() && live(&fx, &id));
+    // the limit itself is allowed, counted in characters
+    let edge = "\u{e4}".repeat(240);
+    json(&fx.path, &["abandon", &id, "--reason", &edge], 0);
+    assert_eq!(closed_facts(&fx, &id)[0]["reason"], j!(edge));
+}
+
+#[test]
+fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
+    let fx = repo();
+    let (id, _ws) = start(&fx.path);
+    let doc = json(&fx.path, &["abandon", &id, "--reason", "dead end", "--dry-run"], 0);
+    assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert!(live(&fx, &id));
+    json(&fx.path, &["abandon", &id, "--reason", "dead end"], 0);
+    assert_eq!(closed_facts(&fx, &id)[0]["reason"], "dead end");
+    json(&fx.path, &["reopen", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["status"], "open", "{shown}");
+    assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
+    let history = shown["change"]["history"].as_array().unwrap();
+    assert!(history
+        .iter()
+        .any(|f| f["k"] == "closed" && f["reason"] == "dead end"));
+    // closing again without a reason shows none, not the old one
+    json(&fx.path, &["abandon", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
+}
+
+#[test]
+fn a_record_closed_before_reasons_existed_stays_readable() {
+    let fx = repo();
+    let (id, _ws) = start(&fx.path);
+    json(&fx.path, &["abandon", &id], 0);
+    // the closed fact of every older version has no `reason` key
+    assert!(closed_facts(&fx, &id)[0].get("reason").is_none());
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["status"], "abandoned", "{shown}");
+    assert_eq!(shown["change"]["reason"], Value::Null);
+    assert_eq!(json(&fx.path, &["--all"], 0)["findings"], j!([]));
+}

@@ -388,6 +388,8 @@ pub struct Ending<'a> {
     /// `landed` or `abandoned`.
     pub status: &'a str,
     pub proof: Option<Value>,
+    /// Why the change was given up (`abandon --reason`); `land` has none.
+    pub reason: Option<String>,
     pub expires_days: u64,
 }
 
@@ -518,6 +520,9 @@ pub fn close(
         });
         if let Some(proof) = &ending.proof {
             closed["proof"] = proof.clone();
+        }
+        if let Some(reason) = &ending.reason {
+            closed["reason"] = json!(reason);
         }
         record.add_fact("closed", closed);
         let meta = ctx.write_record(&record.meta)?;

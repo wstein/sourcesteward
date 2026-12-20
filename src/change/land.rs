@@ -1018,6 +1018,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             close::Ending {
                 status: "landed",
                 proof: Some(proof.clone()),
+                reason: None,
                 expires_days: options.expires_days,
             },
         )?;

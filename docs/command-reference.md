@@ -2071,7 +2071,7 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local. Opening the pull request is left to you. Neither runs a git
-hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
+hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it; `--reason TEXT` records why (`show` prints it). `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
@@ -2643,6 +2643,9 @@ Options:
           How long the closed change is kept
 
           [default: 14]
+
+      --reason <TEXT>
+          Why the change is given up (optional; at most 240 characters, no control character; blank means none)
 
       --dry-run
           Show what would happen and write nothing

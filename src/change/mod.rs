@@ -33,6 +33,7 @@ use store::{Change, Ctx, Worktree, CLOSED, LIVE};
 pub(crate) use claim::{run as run_claim, ClaimArgs};
 
 const NAME_LIMIT: usize = 120;
+const REASON_LIMIT: usize = 240;
 
 pub(crate) const HELP: &str = "\
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
@@ -42,7 +43,7 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local. Opening the pull request is left to you. Neither runs a git
-hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it. `show` takes a commit hash as well as an id:
+hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it; `--reason TEXT` records why (`show` prints it). `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
@@ -253,6 +254,9 @@ enum ChangeCommand {
         /// How long the closed change is kept
         #[arg(long, value_name = "N", default_value_t = close::DEFAULT_EXPIRY_DAYS)]
         expires_days: u64,
+        /// Why the change is given up (optional; at most 240 characters, no control character; blank means none)
+        #[arg(long, value_name = "TEXT")]
+        reason: Option<String>,
         /// Show what would happen and write nothing
         #[arg(long)]
         dry_run: bool,
@@ -538,8 +542,9 @@ fn execute(
         Some(ChangeCommand::Abandon {
             id,
             expires_days,
+            reason,
             dry_run,
-        }) => abandon(&ctx, &id, expires_days, dry_run),
+        }) => abandon(&ctx, &id, expires_days, reason.as_deref(), dry_run),
         Some(ChangeCommand::Reopen { id, fresh, dry_run }) => reopen(&ctx, &id, dry_run, fresh),
         Some(ChangeCommand::Purge {
             older_than,
@@ -638,6 +643,10 @@ fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "slot": change.slot(),
         "unsaved_head": unsaved.map(|u| u.to_string()),
         "published": change.published(),
+        "reason": change
+            .closed
+            .then(|| change.facts("closed").last().and_then(|f| f["reason"].as_str()))
+            .flatten(),
     }))
 }
 
@@ -923,6 +932,7 @@ fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "worktree_state",
         "unsaved_head",
         "slot",
+        "reason",
     ] {
         if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
             let _ = writeln!(text, "  {key:<15} {}", printable(value));
@@ -1026,7 +1036,14 @@ fn require_open(change: &Change) -> Result<()> {
     Ok(())
 }
 
-fn abandon(ctx: &Ctx, typed: &str, days: u64, dry_run: bool) -> Result<Report> {
+fn abandon(
+    ctx: &Ctx,
+    typed: &str,
+    days: u64,
+    reason: Option<&str>,
+    dry_run: bool,
+) -> Result<Report> {
+    let reason = clean_reason(reason)?;
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
@@ -1069,6 +1086,7 @@ fn abandon(ctx: &Ctx, typed: &str, days: u64, dry_run: bool) -> Result<Report> {
         close::Ending {
             status: "abandoned",
             proof: None,
+            reason: reason.clone(),
             expires_days: days,
         },
     )?;
@@ -1083,6 +1101,7 @@ fn abandon(ctx: &Ctx, typed: &str, days: u64, dry_run: bool) -> Result<Report> {
     let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
     report.next(way_back, "bring the change and its worktree back");
     report.field("id", json!(cid));
+    report.field("reason", json!(reason));
     report.field("kept_commits", json!(kept));
     for (key, value) in closed.to_json().as_object().into_iter().flatten() {
         report.field(key, value.clone());
@@ -1145,12 +1164,7 @@ worktree   {}
 
 fn clean_name(name: Option<&str>) -> Result<String> {
     let name = name.unwrap_or("").trim();
-    // blanks and invisible format characters (zero-width, direction marks, BOM) say nothing
-    let invisible = |c: char| {
-        c.is_whitespace()
-            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
-    };
-    if name.chars().all(invisible) {
+    if name.chars().all(is_invisible) {
         return Err(Refusal::usage(
             "name-required",
             "a change needs a name that says what it does",
@@ -1165,6 +1179,28 @@ fn clean_name(name: Option<&str>) -> Result<String> {
         ));
     }
     Ok(name.to_string())
+}
+
+/// The reason of `abandon`: none when blank, else trimmed, at most `REASON_LIMIT` characters, no control character.
+fn clean_reason(reason: Option<&str>) -> Result<Option<String>> {
+    let reason = reason.unwrap_or("").trim();
+    if reason.chars().all(is_invisible) {
+        return Ok(None);
+    }
+    if reason.chars().count() > REASON_LIMIT || reason.chars().any(char::is_control) {
+        return Err(Refusal::usage(
+            "bad-reason",
+            format!("a reason has at most {REASON_LIMIT} characters and no control character"),
+            "stw change abandon ID --reason TEXT",
+        ));
+    }
+    Ok(Some(reason.to_string()))
+}
+
+/// Blanks and invisible format characters (zero-width, direction marks, BOM) say nothing.
+fn is_invisible(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
 }
 
 /// Remove a worktree that this run created: its folder below `.worktrees/` and its own admin entry.
