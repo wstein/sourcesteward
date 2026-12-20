@@ -5,10 +5,6 @@ use std::process::Command;
 
 use serde_json::Value;
 
-fn scratch() -> PathBuf {
-    PathBuf::from("/tmp/cursor-restack-repos")
-}
-
 struct Repo {
     dir: tempfile::TempDir,
     repo: PathBuf,
@@ -17,9 +13,7 @@ struct Repo {
 
 impl Repo {
     fn new() -> Repo {
-        let parent = scratch();
-        fs::create_dir_all(&parent).unwrap();
-        let dir = tempfile::tempdir_in(&parent).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
@@ -819,9 +813,7 @@ struct Flat {
 
 impl Flat {
     fn new() -> Flat {
-        let parent = scratch();
-        fs::create_dir_all(&parent).unwrap();
-        let dir = tempfile::tempdir_in(&parent).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
@@ -1061,9 +1053,7 @@ fn a_user_config_identity_is_enough_and_an_author_override_is_refused() {
 
 #[test]
 fn an_upstream_branch_prepares_and_a_range_diff_failure_writes_nothing() {
-    let parent = scratch();
-    fs::create_dir_all(&parent).unwrap();
-    let dir = tempfile::tempdir_in(&parent).unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -1157,4 +1147,119 @@ fn apply_after_undo_is_refused_and_the_receipt_stays() {
     assert_eq!(code, 1, "{out}{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
     assert_eq!(repo.git(&["rev-parse", &applied]), receipt);
+}
+
+fn backup_refs(repo: &Repo) -> String {
+    repo.git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/stw/backup"])
+}
+
+#[test]
+fn apply_after_undo_is_refused_before_a_backup_is_taken() {
+    let repo = Repo::new();
+    assert_eq!(prepare(&repo).0, 0);
+    assert_eq!(apply(&repo).0, 0);
+    assert_eq!(undo(&repo).0, 0);
+    let refs = backup_refs(&repo);
+    let (code, out, err) = apply(&repo);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("already applied"), "{err}");
+    assert!(!err.contains("outcome unknown"), "{err}");
+    assert_eq!(backup_refs(&repo), refs, "a refused apply takes no backup");
+    assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
+}
+
+#[test]
+fn an_unknown_outcome_is_reported_as_unknown_in_json() {
+    let fix = Flat::new();
+    stw::restack_apply::prepare(&fix.path(), "topic", "main", &fix.plan()).unwrap();
+    let err = stw::restack_apply::apply_hooked(&fix.path(), &fix.plan(), &mut || {}, &mut || {
+        Err("interrupted after commit".into())
+    })
+    .unwrap_err();
+    let json = err.to_json("restack apply");
+    assert_eq!(json["outcome"], "unknown", "{json}");
+    assert_eq!(json["error"]["code"], "outcome-unknown", "{json}");
+    let refused = stw::restack_apply::apply(&fix.path(), &fix.plan()).unwrap_err();
+    assert_eq!(refused.to_json("restack apply")["outcome"], "refused");
+}
+
+#[test]
+fn an_existing_out_file_is_refused_before_any_ref_or_record_is_written() {
+    let repo = Repo::new();
+    fs::write(repo.plan_file(), "keep\n").unwrap();
+    let (code, out, err) = prepare(&repo);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("plan file failed"), "{err}");
+    assert_eq!(fs::read_to_string(repo.plan_file()).unwrap(), "keep\n");
+    assert_eq!(
+        repo.git(&["for-each-ref", "refs/stw/restack-prepared"]),
+        "",
+        "no orphan prepared ref"
+    );
+}
+
+#[test]
+fn a_changed_backup_refuses_undo_and_leaves_the_branch() {
+    let repo = Repo::new();
+    assert_eq!(prepare(&repo).0, 0);
+    assert_eq!(apply(&repo).0, 0);
+    let new = repo.git(&["rev-parse", "topic"]);
+    let other = repo.git(&["rev-parse", "main"]);
+    repo.git(&["update-ref", "refs/stw/backup/1/1", &other]);
+    let (code, _, err) = undo(&repo);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("retained backup missing or changed"), "{err}");
+    assert_eq!(repo.git(&["rev-parse", "topic"]), new);
+}
+
+#[test]
+fn undo_keeps_the_new_tip_in_its_own_backup() {
+    let repo = Repo::new();
+    assert_eq!(prepare(&repo).0, 0);
+    assert_eq!(apply(&repo).0, 0);
+    let new = repo.git(&["rev-parse", "topic"]);
+    let (code, out, err) = undo(&repo);
+    assert_eq!(code, 0, "{out}{err}");
+    let refs = backup_refs(&repo);
+    assert!(
+        refs.lines()
+            .any(|line| line.contains("/2/1 ") && line.ends_with(&format!(" {new}"))),
+        "the backup /1 of the undo run must hold the new tip: {refs}"
+    );
+}
+
+#[test]
+fn author_and_committer_environment_does_not_reach_the_replayed_commit() {
+    let repo = Repo::new();
+    let file = repo.plan_file();
+    let env = [
+        ("GIT_AUTHOR_NAME", "Env Author"),
+        ("GIT_AUTHOR_EMAIL", "env-author@example.invalid"),
+        ("GIT_COMMITTER_NAME", "Env Committer"),
+        ("GIT_COMMITTER_EMAIL", "env-committer@example.invalid"),
+    ];
+    let (code, out, err) = stw_env(
+        repo.path(),
+        &[
+            "restack",
+            "prepare",
+            "topic",
+            "--onto",
+            "main",
+            "--out",
+            &file.to_string_lossy(),
+        ],
+        &env,
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, err) = stw_env(
+        repo.path(),
+        &["restack", "apply", &file.to_string_lossy(), "--yes"],
+        &env,
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(
+        repo.git(&["log", "-1", "--format=%an <%ae> | %cn <%ce>", "topic"]),
+        "Spike Tester <spike@example.invalid> | Spike Tester <spike@example.invalid>"
+    );
 }
