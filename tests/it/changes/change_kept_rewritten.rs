@@ -108,6 +108,10 @@ fn a_squash_and_a_reword_leave_no_second_work_head() {
     }
 }
 
+/// A sequence editor that puts a `break` after the pick of `own2` (awk and mv behave alike on GNU and BSD systems).
+const BREAK_AFTER_OWN2: &str =
+    r#"sh -c 'awk "{print} /own2/{print \"break\"}" "$1" >"$1.stw-tmp" && mv "$1.stw-tmp" "$1"' sh"#;
+
 /// The commits that the rebase did not replay are not rewritten work: a `drop` and a rebase that was quit at a
 /// `break` look the same in the log of a detached HEAD, so both keep the commit and the Change is not landable
 /// until the owner decides.
@@ -115,7 +119,7 @@ fn a_squash_and_a_reword_leave_no_second_work_head() {
 fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
     for (name, editor, quit) in [
         ("drop", "sed -i -e 3s/^pick/drop/", false),
-        ("break and quit", "sed -i.bak -e '3i\\' -e break", true),
+        ("break and quit", BREAK_AFTER_OWN2, true),
     ] {
         let (fx, id, ws, base) = saved_change();
         let (_first, second) = two_unsaved(&ws);
@@ -126,10 +130,14 @@ fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
             .args(["rebase", "-q", "-i", &base])
             .output()
             .unwrap();
+        assert!(out.status.success(), "{name}: rebase: {out:?}");
         if quit {
+            let todo = git(&ws, &["rev-parse", "--git-path", "rebase-merge/git-rebase-todo"]);
+            assert!(
+                fs::read_to_string(ws.join(todo)).is_ok_and(|todo| todo.contains("own3")),
+                "{name}: the rebase did not stop before own3: {out:?}"
+            );
             git(&ws, &["rebase", "--quit"]);
-        } else {
-            assert!(out.status.success(), "{out:?}");
         }
         json(&ws, &["save"], 0);
         let kept = predecessors(&fx, &id);
