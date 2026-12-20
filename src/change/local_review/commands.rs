@@ -659,53 +659,45 @@ fn carry_proven(
         policy::compare(ctx, old, old_base, new, new_base)?
     };
     let votes = json!({"Code-Review":2});
-    let body =
-        crate::carryover::line(&from, &to, &patch_id, crate::review::PrRef::None);
-    let mut fields = json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
+    let body = crate::carryover::line(&from, &to, &patch_id, crate::review::PrRef::None);
+    let mut fields =
+        json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
     if msg_only {
         fields["proof"] = json!("msg-only");
     }
-    append(
-        ctx,
-        actor,
-        subject,
-        new,
-        new_base,
-        fields,
-        |_, history| {
-            let review = Review::from_subject(ctx, subject, history)?;
-            extra(&review)?;
-            if review.overview(new).assessment.verdict == "findings" {
-                return Err(Issue::new(
-                    1,
-                    "destination-findings",
-                    "destination has FINDINGS",
-                ));
-            }
-            if msg_only
-                && (review.effective_base(old) != Some(old_base)
-                    || review.effective_base(new) != Some(new_base))
-            {
-                return Err(Issue::new(
-                    1,
-                    "msg-only-unproved",
-                    "recorded review bases changed",
-                ));
-            }
-            let source = review.overview(old);
-            if !matches!(source.assessment.verdict, "clear" | "clear-carried")
-                || source.blocking()
-                || source.assessment.depth >= crate::review::MAX_LINKS
-            {
-                return Err(Issue::new(
-                    1,
-                    "source-not-clear",
-                    "source no longer has trusted CLEAR",
-                ));
-            }
-            Ok(())
-        },
-    )
+    append(ctx, actor, subject, new, new_base, fields, |_, history| {
+        let review = Review::from_subject(ctx, subject, history)?;
+        extra(&review)?;
+        if review.overview(new).assessment.verdict == "findings" {
+            return Err(Issue::new(
+                1,
+                "destination-findings",
+                "destination has FINDINGS",
+            ));
+        }
+        if msg_only
+            && (review.effective_base(old) != Some(old_base)
+                || review.effective_base(new) != Some(new_base))
+        {
+            return Err(Issue::new(
+                1,
+                "msg-only-unproved",
+                "recorded review bases changed",
+            ));
+        }
+        let source = review.overview(old);
+        if !matches!(source.assessment.verdict, "clear" | "clear-carried")
+            || source.blocking()
+            || source.assessment.depth >= crate::review::MAX_LINKS
+        {
+            return Err(Issue::new(
+                1,
+                "source-not-clear",
+                "source no longer has trusted CLEAR",
+            ));
+        }
+        Ok(())
+    })
 }
 
 /// The one carry that a command does on its own: the CLEAR of the patch set before the current one moves to the
