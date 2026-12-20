@@ -487,3 +487,124 @@ fn a_rewrite_with_a_changed_diff_is_not_carried() {
     assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
     review(&fx.path, "terra-1", &["check", &id], 1);
 }
+
+/// ps1 has a CLEAR of `sol-1`, ps2 (a pure rebase) carries it and gets FINDINGS of `sol-2`, ps3 is the next pure
+/// rebase and carries nothing. Returns (id, ps1 head, ps3 head, target tip).
+fn findings_in_the_middle(fx: &Fx) -> (String, String, String, String) {
+    let (id, _ws, first) = cleared(fx);
+    let tip = advance(fx, "upstream", "one\n");
+    let report = prepare(fx, "terra-1", &id, &first, &tip);
+    let middle = report["head"].as_str().unwrap().to_owned();
+    assert_carried(fx, &id, &report, &first, 1);
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &middle, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let tip = advance(fx, "upstream2", "two\n");
+    let report = prepare(fx, "terra-1", &id, &middle, &tip);
+    assert_eq!(report["carry"]["carried"], false, "{report}");
+    let last = report["head"].as_str().unwrap().to_owned();
+    (id, first, last, tip)
+}
+
+#[test]
+fn a_manual_carry_over_a_patch_set_with_findings_is_refused() {
+    let fx = lines_fixture();
+    let (id, first, last, tip) = findings_in_the_middle(&fx);
+    let refused = review(
+        &fx.path,
+        "terra-1",
+        &["carry", "--from", &first, "--to", &last],
+        1,
+    );
+    assert_eq!(refused["code"], "carry-not-adjacent", "{refused}");
+    assert_eq!(version(&fx, &id, 2)["verdict"], "no-review");
+    let refused = land_reviewed(&fx, &id, &last, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
+}
+
+#[test]
+fn a_manual_carry_has_the_conditions_of_the_automatic_one() {
+    // the CLEAR of sol-1 may not be carried by sol-1, and the author's own CLEAR not at all
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "sol-1", &id, &old, &tip);
+    let new = report["head"].as_str().unwrap().to_owned();
+    assert_eq!(report["carry"]["reason"], "reviewer-not-independent");
+    let refused = review(
+        &fx.path,
+        "sol-1",
+        &["carry", "--from", &old, "--to", &new],
+        1,
+    );
+    assert_eq!(refused["code"], "reviewer-not-independent", "{refused}");
+    let refused = land_reviewed(&fx, &id, &new, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+}
+
+/// A carry row that skips the patch set with FINDINGS, as an older stw could write it: the row of ps2's carry
+/// with head and patch set of ps3 (its first row, sequence 1) and `from` of ps1.
+fn forge_skipping_carry(fx: &Fx, id: &str, first: &str, last: &str, base: &str) {
+    let meta = format!("refs/stw/review/{id}/meta");
+    let tip = git(&fx.path, &["rev-parse", &meta]);
+    let tree = git(&fx.path, &["rev-parse", &format!("{tip}^{{tree}}")]);
+    let carry = git(
+        &fx.path,
+        &["log", "--format=%H", "--grep=^Review action: carry", "-1", &meta],
+    );
+    let message = git(&fx.path, &["show", "-s", "--format=%B", &carry]);
+    let patch = message
+        .lines()
+        .find_map(|line| line.strip_prefix("Stw-Patch-Id: "))
+        .unwrap()
+        .to_owned();
+    let body = format!("Carried-over: from={first} to={last} patch-id={patch} pr=none");
+    let message = message
+        .lines()
+        .map(|line| {
+            if line.starts_with("Stw-Sequence: ") {
+                "Stw-Sequence: 1".to_owned()
+            } else if line.starts_with("Stw-Patch-Set: ") {
+                "Stw-Patch-Set: 3".to_owned()
+            } else if line.starts_with("Stw-Head: ") {
+                format!("Stw-Head: {last}")
+            } else if line.starts_with("Stw-Base: ") {
+                format!("Stw-Base: {base}")
+            } else if line.starts_with("Stw-From: ") {
+                format!("Stw-From: {first}")
+            } else if line.starts_with("Stw-Body: ") {
+                format!("Stw-Body: {}", serde_json::to_string(&body).unwrap())
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let forged = git(
+        &fx.path,
+        &[
+            "commit-tree", &tree, "-p", &tip, "-p", last, "-p", base, "-m", &message,
+        ],
+    );
+    git(&fx.path, &["update-ref", &meta, &forged, &tip]);
+}
+
+#[test]
+fn land_reviewed_follows_the_whole_chain_of_a_carried_clear() {
+    let fx = lines_fixture();
+    let (id, first, last, tip) = findings_in_the_middle(&fx);
+    forge_skipping_carry(&fx, &id, &first, &last, &tip);
+    // the record says clear-carried for ps3 and check passes: the chain is what refuses
+    assert_eq!(version(&fx, &id, 2)["verdict"], "clear-carried");
+    let refused = land_reviewed(&fx, &id, &last, &tip, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert!(
+        refused["error"]["message"].as_str().unwrap().contains("FINDINGS"),
+        "{refused}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
+}

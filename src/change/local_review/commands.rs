@@ -557,7 +557,7 @@ impl Command {
                     (old, new),
                     base.as_deref(),
                     msg_only,
-                    &|_| Ok(()),
+                    &carry_conditions(&actor, old, new),
                 )
             }
             Self::Abandon { change, note, .. } => {
@@ -700,6 +700,42 @@ fn carry_proven(
     })
 }
 
+/// The conditions of every carry, automatic or by `stw review carry`: one function, no second check path. The source
+/// is the directly preceding patch set (a patch set in between could hold FINDINGS that the carry would pass over),
+/// its request is open, and its CLEAR is neither from the carrier nor from the owner.
+fn carry_conditions(
+    actor: &Actor,
+    old: PatchSet,
+    new: PatchSet,
+) -> impl Fn(&Review<'_>) -> Result<()> + '_ {
+    move |review| {
+        if old.number + 1 != new.number {
+            return Err(Issue::new(
+                1,
+                "carry-not-adjacent",
+                "only the directly preceding patch set carries",
+            ));
+        }
+        let (source, destination) = (review.overview(old), review.overview(new));
+        if source.state != "open" {
+            return Err(Issue::new(
+                1,
+                "request-not-open",
+                "the review request of the source is not open",
+            ));
+        }
+        let reviewer = &source.assessment.author;
+        if *reviewer == actor.id || *reviewer == source.owner || *reviewer == destination.owner {
+            return Err(Issue::new(
+                1,
+                "reviewer-not-independent",
+                "the CLEAR is from the carrying agent or from the owner",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The one carry that a command does on its own: the CLEAR of the patch set before the current one moves to the
 /// current head of the Change, after `stw change save` or `stw change prepare` rewrote it. Returns None when the
 /// previous patch set has no review action at all, so that unreviewed work reports nothing.
@@ -742,26 +778,15 @@ fn auto_carry(ctx: &Ctx, cid: &str) -> Result<Option<Value>> {
         ));
     }
     let reviewer = review.overview(old).assessment.author;
-    let independent = |review: &Review<'_>| {
-        let (source, destination) = (review.overview(old), review.overview(new));
-        if source.state != "open" {
-            return Err(Issue::new(
-                1,
-                "request-not-open",
-                "the review request of the source is not open",
-            ));
-        }
-        let reviewer = &source.assessment.author;
-        if *reviewer == actor.id || *reviewer == source.owner || *reviewer == destination.owner {
-            return Err(Issue::new(
-                1,
-                "reviewer-not-independent",
-                "the CLEAR is from the carrying agent or from the owner",
-            ));
-        }
-        Ok(())
-    };
-    let entry = carry_proven(ctx, &actor, &subject, (old, new), None, false, &independent)?;
+    let entry = carry_proven(
+        ctx,
+        &actor,
+        &subject,
+        (old, new),
+        None,
+        false,
+        &carry_conditions(&actor, old, new),
+    )?;
     Ok(Some(json!({
         "carried":true, "from":entry["from"], "head":entry["head"], "patch_id":entry["patch_id"],
         "reviewer":reviewer, "carrier":actor.id,
@@ -1310,6 +1335,54 @@ pub(in crate::change) fn published_gate(
     }
 }
 
+/// A carried CLEAR lands only when the whole chain from its direct CLEAR to `ps` is clean: every patch set the
+/// chain passes over (also one that an older manual carry skipped) has no FINDINGS and no open blocker, and so has
+/// every link. A chain that cannot be followed to a direct CLEAR is refused.
+fn carried_chain_clean(review: &Review<'_>, subject: &Subject, ps: PatchSet) -> Result<()> {
+    let broken = |message: &str| Issue::new(1, "review-required", message.to_owned());
+    let mut current = ps;
+    for _ in 0..=crate::review::MAX_LINKS {
+        let view = review.overview(current);
+        if view.blocking() || view.assessment.verdict == "findings" {
+            return Err(broken("the carried CLEAR passes over FINDINGS or an open blocker"));
+        }
+        if view.assessment.verdict == "clear" {
+            return Ok(());
+        }
+        let from = review
+            .rows(current.head)
+            .into_iter()
+            .rev()
+            .find(|row| row["kind"] == "carry")
+            .map(|row| text(row, "from").to_owned())
+            .ok_or_else(|| broken("the carried CLEAR has no valid chain"))?;
+        let Some(old) = subject
+            .versions
+            .iter()
+            .copied()
+            .find(|version| version.head.to_string() == from)
+            .filter(|old| old.number < current.number)
+        else {
+            return Err(broken("the carried CLEAR has no valid chain"));
+        };
+        for between in subject
+            .versions
+            .iter()
+            .copied()
+            .filter(|v| old.number < v.number && v.number < current.number)
+        {
+            let view = review.overview(between);
+            if view.blocking() || view.assessment.verdict == "findings" {
+                return Err(broken(
+                    "the carried CLEAR passes over a patch set with FINDINGS or an open blocker",
+                ));
+            }
+        }
+        current = old;
+    }
+    Err(broken("the carried CLEAR has no valid chain"))
+}
+
 pub(in crate::change) fn reviewed_landing(
     ctx: &Ctx,
     cid: &str,
@@ -1338,6 +1411,9 @@ pub(in crate::change) fn reviewed_landing(
                 "review-required",
                 "an independent CLEAR (direct, or carried over a pure rebase) in an open request with no blockers is required",
             ));
+        }
+        if overview.assessment.verdict == "clear-carried" {
+            carried_chain_clean(&review, &subject, ps)?;
         }
         let meta = subject
             .change

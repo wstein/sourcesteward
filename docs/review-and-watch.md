@@ -53,6 +53,10 @@ these hold; every other case writes nothing and the rewrite stays as it is:
    informational vote does not carry. The new head has no `FINDINGS`.
 3. The reviewer of that CLEAR is neither the agent that saves or prepares nor the owner of the Change.
 
+`stw review carry` by hand enforces the same conditions 2 and 3 and carries only from the directly preceding patch set
+(`carry-not-adjacent` otherwise): one function checks both ways, so a patch set with FINDINGS in between cannot be
+skipped. `--msg-only` is subject to the same rule.
+
 The carry action is the normal one: `Carried-over: from=OLD to=NEW patch-id=ID pr=none`, written by the carrying
 agent, while status keeps the reviewer and model of the original (`verdict` `clear-carried`). `stw review check`
 then approves the new head (`judgment` `clear-carried`). A second rebase is judged again against the head it
@@ -66,8 +70,10 @@ equal; the CLEAR then carries, as the rule `agent-workflow` section 4 says for a
 show that the result builds or behaves as before; the checks of the repository do. A moved line inside the context
 of a hunk changes the patch ID and ends the carry. `stw change land --reviewed`, `stw change publish` and
 `stw review check` accept `clear-carried`: the landing needs the verdict `clear` or `clear-carried` on the exact head,
-an open request and no blocking finding. `FINDINGS`, an open blocker, an owner vote, a carry without a valid chain
-and a carry that covers another head still refuse the landing (`review-required`). The reviewer judged the diff of
+an open request and no blocking finding. For a carried CLEAR the landing follows the chain from the direct CLEAR to
+the head: a link or a patch set in between with `FINDINGS` or an open blocker, or a chain that does not lead to a direct
+CLEAR (for example a record that an older stw wrote), refuses the landing (`review-required`). `FINDINGS`, an open
+blocker, an owner vote and a carry that covers another head refuse it as well. The reviewer judged the diff of
 the preceding patch set, not the semantics of the new base; the repository checks (`--check`) cover that.
 
 The accepted local format is one `refs/stw/review/<id>/meta` commit chain per Change.

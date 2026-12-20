@@ -3878,7 +3878,7 @@ fn resolve_by_change_survives_source_restack_and_target_rewrite() {
     let to = git(&worktree, &["rev-parse", "HEAD"]);
     review(
         &fx.path,
-        "sol-1",
+        "sol-2",
         &["carry", "--from", &from, "--to", &to],
         0,
     );
