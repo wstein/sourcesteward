@@ -2559,3 +2559,166 @@ fn a_crlf_hunk_commits_the_worktree_bytes() {
         b"one\r\nTWO\r\n"
     );
 }
+
+fn commit_listed(repo: &Repo, doc: &Value, kind: &str, path: &str, message: &str) {
+    let hunk = listed_hunks(doc)
+        .into_iter()
+        .find(|hunk| hunk["kind"] == kind && hunk["path"] == path)
+        .unwrap_or_else(|| panic!("{kind} {path} missing in {doc}"));
+    let (code, plan, raw) = stw(
+        repo.path(),
+        &[
+            "worktree",
+            "commit-plan",
+            "--source",
+            "worktree",
+            "--hunk",
+            hunk["id"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{raw}");
+    let (code, _, raw) = apply_saved(repo, &plan, message);
+    assert_eq!(code, 0, "{raw}");
+}
+
+fn chmod_exec(repo: &Repo, name: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(repo.path().join(name), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn compact_and_arrow_named_pure_renames_keep_both_paths() {
+    let repo = Repo::new();
+    fs::create_dir_all(repo.path().join("d")).unwrap();
+    fs::create_dir_all(repo.path().join("src/a")).unwrap();
+    repo.write("d/a.txt", b"one\n");
+    repo.write("src/a/x.rs", b"two\n");
+    repo.write("p => q.txt", b"three\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    git(repo.path(), &["mv", "d/a.txt", "d/b.txt"]);
+    git(repo.path(), &["mv", "src/a", "src/b"]);
+    git(repo.path(), &["mv", "p => q.txt", "r => s.txt"]);
+    let doc = list(&repo);
+    let renames: Vec<(String, String)> = listed_hunks(&doc)
+        .iter()
+        .filter(|hunk| hunk["kind"] == "renamed")
+        .map(|hunk| {
+            (
+                hunk["old_path"].as_str().unwrap().to_string(),
+                hunk["path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let mut want = vec![
+        ("d/a.txt".to_string(), "d/b.txt".to_string()),
+        ("src/a/x.rs".to_string(), "src/b/x.rs".to_string()),
+        ("p => q.txt".to_string(), "r => s.txt".to_string()),
+    ];
+    want.sort();
+    let mut got = renames.clone();
+    got.sort();
+    assert_eq!(got, want, "{doc}");
+    for (n, (_, new)) in renames.iter().enumerate() {
+        commit_listed(&repo, &doc, "renamed", new, &format!("rename {n}"));
+        let doc = list(&repo);
+        if n + 1 < renames.len() {
+            assert!(
+                listed_hunks(&doc)
+                    .iter()
+                    .any(|hunk| hunk["kind"] == "renamed"),
+                "{doc}"
+            );
+        }
+    }
+    assert_eq!(git(repo.path(), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_rename_with_a_mode_change_is_one_entry_and_leaves_a_clean_tree() {
+    let repo = Repo::new();
+    repo.write("run.sh", b"#!/bin/sh\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    git(repo.path(), &["mv", "run.sh", "go.sh"]);
+    chmod_exec(&repo, "go.sh");
+    let doc = list(&repo);
+    let entry = listed_hunks(&doc)
+        .into_iter()
+        .find(|hunk| hunk["kind"] == "renamed")
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(entry["old_path"], "run.sh", "{doc}");
+    assert_eq!(entry["new_mode"], "100755", "{doc}");
+    commit_listed(&repo, &doc, "renamed", "go.sh", "rename and chmod");
+    assert_eq!(git(repo.path(), &["status", "--porcelain"]), "");
+    assert!(git(repo.path(), &["ls-tree", "HEAD", "--", "go.sh"]).starts_with("100755"));
+}
+
+#[test]
+fn a_mode_change_of_a_path_with_a_double_quote_commits() {
+    let repo = Repo::new();
+    repo.write("we\"ird.txt", b"w\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    chmod_exec(&repo, "we\"ird.txt");
+    let doc = list(&repo);
+    commit_listed(&repo, &doc, "mode", "we\"ird.txt", "chmod");
+    assert_eq!(git(repo.path(), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_path_that_looks_like_ls_files_flags_is_not_intent_to_add() {
+    let repo = Repo::new();
+    let name = "x flags: 20000000";
+    repo.write(name, b"a\nb\nc\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    repo.write(name, b"a\nB\nc\n");
+    git(repo.path(), &["add", "--", name]);
+    repo.write(name, b"a\nB\nc\nd\n");
+    let doc = list(&repo);
+    let hunk = listed_hunks(&doc)
+        .into_iter()
+        .find(|hunk| hunk["path"] == name)
+        .unwrap_or_else(|| panic!("{doc}"));
+    let (code, plan, raw) = stw(
+        repo.path(),
+        &[
+            "worktree",
+            "commit-plan",
+            "--source",
+            "worktree",
+            "--hunk",
+            hunk["id"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{raw}");
+    assert_ne!(plan["error"]["code"], "intent-to-add", "{raw}");
+}
+
+#[test]
+fn a_refusal_is_reported_once_per_path_and_reason() {
+    let repo = Repo::new();
+    repo.write("has\ttab", b"t\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    chmod_exec(&repo, "has\ttab");
+    let doc = list(&repo);
+    let tab: Vec<_> = refused_reasons(&doc)
+        .into_iter()
+        .filter(|(_, reason)| reason == "tab-in-path")
+        .collect();
+    assert_eq!(tab.len(), 1, "{doc}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_untracked_binary_with_a_non_utf8_byte_is_named_binary() {
+    let repo = Repo::new();
+    repo.write("blob.bin", b"\xff\x00\xfe");
+    let doc = list(&repo);
+    assert!(
+        refused_reasons(&doc).contains(&("blob.bin".to_string(), "binary".to_string())),
+        "{doc}"
+    );
+}

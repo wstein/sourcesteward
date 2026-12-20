@@ -810,6 +810,10 @@ fn summary_path(raw: &str) -> Result<String, (&'static str, String)> {
     classify_path(unquote_token(bytes))
 }
 
+fn diff_metas(_diff: &[u8]) -> Vec<Value> {
+    Vec::new()
+}
+
 fn summary_meta(root: &Path) -> Result<(Vec<Value>, Vec<Value>), Fail> {
     let out = text(&git(root, WorktreeOp::DiffSummary)?);
     let mut found = Vec::new();
@@ -1879,7 +1883,7 @@ pub fn plan_body(doc: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_diff_hunks;
+    use super::{diff_metas, display_path, parse_diff_hunks, path_fault};
 
     #[test]
     fn a_quoted_header_names_its_file_and_a_broken_header_drops_the_previous_path() {
@@ -2006,5 +2010,88 @@ mod tests {
                 ("x b/y.txt", "x b/y.txt"),
             ]
         );
+    }
+
+    #[test]
+    fn path_fault_and_display_path_name_what_the_runner_cannot_create() {
+        assert_eq!(path_fault(b"a\xffb"), Some("non-utf8-path"));
+        assert_eq!(path_fault(b"a\tb"), Some("tab-in-path"));
+        assert_eq!(path_fault("caf\u{e9}".as_bytes()), None);
+        assert_eq!(display_path(b"a\xffb"), "\"a\\377b\"");
+        assert_ne!(display_path(b"a\xffb"), display_path(b"a\xfeb"));
+        assert_eq!(display_path(b"a\tb"), "\"a\\tb\"");
+        assert_eq!(display_path(b"plain"), "plain");
+    }
+
+    #[test]
+    fn non_utf8_headers_give_one_named_refusal_each_with_distinct_paths() {
+        let diff = concat!(
+            "diff --git \"a/a\\377b\" \"b/a\\377b\"\n",
+            "old mode 100644\n",
+            "new mode 100755\n",
+            "diff --git \"a/a\\376b\" \"b/a\\376b\"\n",
+            "old mode 100644\n",
+            "new mode 100755\n",
+        );
+        let hunks = parse_diff_hunks(diff.as_bytes());
+        let found: Vec<(&str, Option<&str>)> = hunks
+            .iter()
+            .map(|hunk| (hunk.path.as_str(), hunk.fault))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("\"a\\377b\"", Some("non-utf8-path")),
+                ("\"a\\376b\"", Some("non-utf8-path")),
+            ]
+        );
+        assert!(
+            diff_metas(diff.as_bytes()).is_empty(),
+            "a refused path is not listed a second time"
+        );
+    }
+
+    #[test]
+    fn metas_take_renames_and_modes_from_the_diff_header() {
+        let diff = concat!(
+            "diff --git a/d/a.txt b/d/b.txt\n",
+            "similarity index 100%\n",
+            "rename from d/a.txt\n",
+            "rename to d/b.txt\n",
+            "diff --git a/p => q.txt b/r => s.txt\n",
+            "similarity index 100%\n",
+            "rename from p => q.txt\n",
+            "rename to r => s.txt\n",
+            "diff --git a/rr.sh b/rr2.sh\n",
+            "old mode 100644\n",
+            "new mode 100755\n",
+            "similarity index 100%\n",
+            "rename from rr.sh\n",
+            "rename to rr2.sh\n",
+            "diff --git \"a/we\\\"ird.txt\" \"b/we\\\"ird.txt\"\n",
+            "old mode 100644\n",
+            "new mode 100755\n",
+        );
+        let metas = diff_metas(diff.as_bytes());
+        let found: Vec<(&str, &str, &str)> = metas
+            .iter()
+            .map(|meta| {
+                (
+                    meta["kind"].as_str().unwrap(),
+                    meta["old_path"].as_str().unwrap_or(""),
+                    meta["path"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("renamed", "d/a.txt", "d/b.txt"),
+                ("renamed", "p => q.txt", "r => s.txt"),
+                ("renamed", "rr.sh", "rr2.sh"),
+                ("mode", "", "we\"ird.txt"),
+            ]
+        );
+        assert_eq!(metas[2]["new_mode"], "100755");
     }
 }
