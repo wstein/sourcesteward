@@ -1,0 +1,199 @@
+//! The work item and the topic of a Change (D-20261220-52..54): two optional facts of the record, never a trailer.
+//! A fact `{"k":"wi"|"topic","v":VALUE}`; the last one counts and an empty value removes. One work item per Change.
+use serde_json::{json, Value};
+
+use super::{open_change, require_open, Change, Ctx, Refusal, Report, Result, LIVE};
+
+const WI_KIND: &str = "wi";
+const TOPIC_KIND: &str = "topic";
+const TOPIC_LIMIT: usize = 40;
+const NUMBER_DIGITS: usize = 9;
+/// A record keeps at most this many facts of one kind; the oldest go first.
+const MAX_FACTS: usize = 16;
+
+/// A work item is `WI-<digits>` (the backlog of the workspace) or `<owner>/<repo>#<n>` (a GitHub issue).
+pub(super) fn validate_work_item(value: &str) -> Result<()> {
+    let digits = |text: &str| {
+        (1..=NUMBER_DIGITS).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+    };
+    let issue = || {
+        let (path, number) = value.split_once('#')?;
+        let (owner, repo) = path.split_once('/')?;
+        let owner_ok = (1..=39).contains(&owner.len())
+            && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !owner.starts_with('-')
+            && !owner.ends_with('-');
+        let repo_ok = (1..=100).contains(&repo.len())
+            && repo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            && repo != "."
+            && repo != "..";
+        let number_ok = digits(number) && !number.starts_with('0');
+        (owner_ok && repo_ok && number_ok).then_some(())
+    };
+    if value.strip_prefix("WI-").is_some_and(digits) || issue().is_some() {
+        return Ok(());
+    }
+    Err(Refusal::usage(
+        "bad-work-item",
+        format!(
+            "a work item is WI-<digits> or <owner>/<repo>#<number>, not {:?}",
+            value.chars().take(60).collect::<String>()
+        ),
+        "stw change set --help",
+    ))
+}
+
+/// A topic is a short slug: 1-40 lowercase ASCII letters, digits and single inner hyphens.
+pub(super) fn validate_topic(value: &str) -> Result<()> {
+    if !(1..=TOPIC_LIMIT).contains(&value.len())
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || value.starts_with('-')
+        || value.ends_with('-')
+        || value.contains("--")
+    {
+        return Err(Refusal::usage(
+            "bad-topic",
+            format!(
+                "a topic has 1-{TOPIC_LIMIT} lowercase ASCII letters, digits or single inner hyphens, not {:?}",
+                value.chars().take(60).collect::<String>()
+            ),
+            "stw change set --help",
+        ));
+    }
+    Ok(())
+}
+
+/// Check a value that may also be empty (remove).
+fn checked(value: Option<&str>, validate: fn(&str) -> Result<()>) -> Result<()> {
+    match value {
+        Some(value) if !value.is_empty() => validate(value),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn validate(wi: Option<&str>, topic: Option<&str>) -> Result<()> {
+    checked(wi, validate_work_item)?;
+    checked(topic, validate_topic)
+}
+
+impl Change {
+    fn current(&self, kind: &str) -> Option<&str> {
+        self.value(kind).filter(|value| !value.is_empty())
+    }
+
+    pub fn work_item(&self) -> Option<&str> {
+        self.current(WI_KIND)
+    }
+
+    pub fn topic(&self) -> Option<&str> {
+        self.current(TOPIC_KIND)
+    }
+}
+
+/// `["WI-7", "topic stack"]` for a text line: what the Change has.
+pub(crate) fn parts(work_item: &Value, topic: &Value) -> Vec<String> {
+    [
+        work_item.as_str().map(str::to_owned),
+        topic.as_str().map(|topic| format!("topic {topic}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// ` [WI-7 · topic stack]` for a list line, empty when the Change has neither.
+pub(crate) fn tag(work_item: &Value, topic: &Value) -> String {
+    let parts = parts(work_item, topic);
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", parts.join(" · "))
+    }
+}
+
+/// Whether a Change passes the filters of `list` (all given values must match).
+pub(super) fn matches(doc: &Value, wi: Option<&str>, topic: Option<&str>) -> bool {
+    wi.is_none_or(|wi| doc["work_item"] == wi) && topic.is_none_or(|topic| doc["topic"] == topic)
+}
+
+/// Record a value: no fact when nothing changes. Returns whether a fact was appended.
+pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>) -> bool {
+    let mut changed = false;
+    for (kind, value, current) in [
+        (WI_KIND, wi, change.work_item().map(str::to_owned)),
+        (TOPIC_KIND, topic, change.topic().map(str::to_owned)),
+    ] {
+        let Some(value) = value else { continue };
+        if current.as_deref().unwrap_or("") == value {
+            continue;
+        }
+        if let Some(facts) = change.meta["facts"].as_array_mut() {
+            let same = facts.iter().filter(|fact| fact["k"] == kind).count();
+            let mut drop = (same + 1).saturating_sub(MAX_FACTS);
+            facts.retain(|fact| {
+                let old = fact["k"] == kind && drop > 0;
+                if old {
+                    drop -= 1;
+                }
+                !old
+            });
+        }
+        change.add_fact(kind, json!({"v": value}));
+        changed = true;
+    }
+    changed
+}
+
+pub(super) fn run(
+    ctx: &Ctx,
+    typed: &str,
+    wi: Option<&str>,
+    topic: Option<&str>,
+    dry_run: bool,
+) -> Result<Report> {
+    if wi.is_none() && topic.is_none() {
+        return Err(Refusal::usage(
+            "usage",
+            "name --wi ID, --topic NAME or both (an empty value removes)",
+            "stw change set --help",
+        ));
+    }
+    validate(wi, topic)?;
+    let (cid, _lock) = open_change(ctx, typed)?;
+    let change = ctx.load(&cid)?;
+    require_open(&change)?;
+    let mut updated = change.clone();
+    let changed = record(&mut updated, wi, topic);
+    let outcome = if !changed {
+        "unchanged"
+    } else if dry_run {
+        "planned"
+    } else {
+        "done"
+    };
+    let mut report = Report::new(outcome);
+    if changed && !dry_run {
+        let meta = ctx.write_record(&updated.meta)?;
+        crate::journal::pause_point("before-meta-ref");
+        ctx.update_refs(&[(format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta))])?;
+        updated.meta_oid = Some(meta);
+        report.writes = vec!["local-ref"];
+    }
+    let doc = super::describe(ctx, &updated)?;
+    report.text = format!(
+        "{} {cid}{}\n",
+        match outcome {
+            "planned" => "would set",
+            "unchanged" => "nothing to change on",
+            _ => "set",
+        },
+        tag(&doc["work_item"], &doc["topic"])
+    );
+    report.field("id", json!(cid));
+    report.field("change", doc);
+    Ok(report)
+}

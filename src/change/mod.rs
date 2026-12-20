@@ -13,6 +13,7 @@ mod land;
 mod lifecycle;
 pub(crate) mod local_review;
 mod lookup;
+pub(crate) mod meta;
 mod proof;
 mod publish;
 mod repair;
@@ -66,6 +67,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Label { .. }) => "change label",
+        Some(ChangeCommand::Set { .. }) => "change set",
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
@@ -103,8 +105,19 @@ fn execute(
 ) -> Result<Report> {
     let ctx = open_place(args.place, "stw change", repository)?;
     match args.command {
-        None => overview(&ctx, args.all, &[]),
-        Some(ChangeCommand::List { all, labels }) => overview(&ctx, all || args.all, &labels),
+        None => overview(&ctx, args.all, &[], None, None),
+        Some(ChangeCommand::List {
+            all,
+            labels,
+            wi,
+            topic,
+        }) => overview(
+            &ctx,
+            all || args.all,
+            &labels,
+            wi.as_deref(),
+            topic.as_deref(),
+        ),
         Some(_) if args.all => Err(Refusal::usage(
             "usage",
             "--all belongs to the list of changes",
@@ -116,11 +129,26 @@ fn execute(
             agent,
             dry_run,
         }) => label::run(&ctx, &id, action, agent.as_deref(), dry_run),
+        Some(ChangeCommand::Set {
+            id,
+            wi,
+            topic,
+            dry_run,
+        }) => meta::run(&ctx, &id, wi.as_deref(), topic.as_deref(), dry_run),
         Some(ChangeCommand::Start {
             name,
             base,
+            wi,
+            topic,
             dry_run,
-        }) => start(&ctx, name.as_deref(), base.as_deref(), dry_run),
+        }) => start(
+            &ctx,
+            name.as_deref(),
+            base.as_deref(),
+            wi.as_deref(),
+            topic.as_deref(),
+            dry_run,
+        ),
         Some(ChangeCommand::Save {
             id,
             expect_head,

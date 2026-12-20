@@ -183,8 +183,16 @@ pub(super) fn discard_worktree(ctx: &Ctx, path: &std::path::Path) {
     }
 }
 
-pub(super) fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: bool) -> Result<Report> {
+pub(super) fn start(
+    ctx: &Ctx,
+    name: Option<&str>,
+    rev: Option<&str>,
+    wi: Option<&str>,
+    topic: Option<&str>,
+    dry_run: bool,
+) -> Result<Report> {
     let name = clean_name(name)?;
+    meta::validate(wi, topic)?;
     let rev = rev.unwrap_or("HEAD");
     let base = ctx
         .repo
@@ -252,7 +260,7 @@ pub(super) fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: b
             ..Refusal::failed(format!("git worktree add: {e}"))
         });
     }
-    let recorded = record_start(ctx, &cid, &name, base, rev, &path);
+    let recorded = record_start(ctx, &cid, &name, base, rev, &path, (wi, topic));
     let change = match recorded {
         Ok(change) => change,
         Err(e) => {
@@ -291,6 +299,7 @@ pub(super) fn record_start(
     base: ObjectId,
     rev: &str,
     path: &std::path::Path,
+    (wi, topic): (Option<&str>, Option<&str>),
 ) -> Result<Change> {
     let admin = ctx.admin_dir(path).ok_or_else(|| {
         Refusal::failed(format!(
@@ -313,6 +322,7 @@ pub(super) fn record_start(
         "base",
         json!({"v": base.to_string(), "why": "start", "rev": rev}),
     );
+    meta::record(&mut change, wi, topic);
     change.local.insert("worktree".into(), json!(p2s(path)));
     change
         .local

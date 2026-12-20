@@ -2037,6 +2037,7 @@ Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start    Changes the repository: a new change and its detached worktree in .worktrees/
+  set      Changes a change: set or remove its work item and its topic (an empty value removes)
   save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair   Changes a change: judge the stored edges again and mark those that replaced their old head
   commit   Changes the worktree: commit staged files with the Change's Stw-Id trailer
@@ -2084,6 +2085,8 @@ it names the change that lists the commit (an earlier commit, too, so an old has
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
+`start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>` or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
+`list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
 `absorb` (in the worktree of a change) folds the staged hunks into the commits of that change only: the stack is its base up to the
 worktree HEAD, a hunk of an older commit is skipped as `outside-change`, there is no --base and no --max-stack; a plan by default,
 `--apply --plan-sum SUM` folds it. It moves the detached HEAD and leaves the record alone: run `save` afterwards.
@@ -2120,8 +2123,53 @@ Options:
       --base <REV>
           Where the change starts [default: HEAD]
 
+      --wi <ID>
+          Work item of the change: WI-<digits> (workspace backlog) or <owner>/<repo>#<n> (GitHub issue)
+
+      --topic <NAME>
+          Topic that groups several changes: a short slug such as stack-1
+
       --dry-run
           Show what would happen and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change set`
+
+```text
+Changes a change: set or remove its work item and its topic (an empty value removes)
+
+Usage: stw change set [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Change id or a unique prefix of at least 4 characters
+
+Options:
+      --wi <ID>
+          Work item: WI-<digits> or <owner>/<repo>#<n>; one per change
+
+      --topic <NAME>
+          Topic: a short slug such as stack-1
+
+      --dry-run
+          Show what would be recorded and write nothing
 
       --json
           Print one JSON object instead of text
@@ -2336,6 +2384,12 @@ Options:
 
       --label <LABEL>
           Require this local label (repeatable, all values must match)
+
+      --wi <ID>
+          Only changes with this work item
+
+      --topic <NAME>
+          Only changes with this topic
 
       --json
           Print one JSON object instead of text

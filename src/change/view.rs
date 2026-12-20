@@ -22,6 +22,8 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "id": change.id,
         "labels": labels.labels(),
         "warnings": labels.warnings(),
+        "work_item": change.work_item(),
+        "topic": change.topic(),
         "name": change.name(),
         "status": change.status(),
         "base": change.base()?.to_string(),
@@ -48,7 +50,14 @@ pub(super) fn printable(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
+pub(super) fn overview(
+    ctx: &Ctx,
+    all: bool,
+    labels: &[String],
+    wi: Option<&str>,
+    topic: Option<&str>,
+) -> Result<Report> {
+    meta::validate(wi, topic)?;
     for value in labels {
         label::validate(value)?;
     }
@@ -122,11 +131,13 @@ pub(super) fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report
                 format!("record of {cid}: {count} invalid label facts"),
             );
         }
-        if labels.iter().all(|value| {
+        if meta::matches(&doc, wi, topic)
+            && labels.iter().all(|value| {
             doc["labels"]
                 .as_array()
                 .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)))
-        }) {
+        })
+        {
             let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
             changes.push((at.unwrap_or(0), doc));
         }
@@ -188,6 +199,7 @@ pub(super) fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report
                 let remote = c["published"]["remote"].as_str().unwrap_or("");
                 let _ = write!(name, " -> {}/{}", printable(remote), printable(branch));
             }
+            name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
             let _ = writeln!(
                 text,
                 "{:<12}  {:<9}  {:<7}  {:<7}  {name}",
@@ -257,6 +269,8 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "closed",
         "restored",
         "label",
+        "wi",
+        "topic",
     ]));
 
     let mut report = Report::new("shown");
@@ -315,6 +329,8 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     let _ = writeln!(text, "change {} (a change id, not a commit)", change.id);
     for key in [
         "name",
+        "work_item",
+        "topic",
         "status",
         "base",
         "head",

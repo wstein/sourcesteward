@@ -12,6 +12,8 @@ it names the change that lists the commit (an earlier commit, too, so an old has
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
+`start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>` or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
+`list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
 `absorb` (in the worktree of a change) folds the staged hunks into the commits of that change only: the stack is its base up to the
 worktree HEAD, a hunk of an older commit is skipped as `outside-change`, there is no --base and no --max-stack; a plan by default,
 `--apply --plan-sum SUM` folds it. It moves the detached HEAD and leaves the record alone: run `save` afterwards.

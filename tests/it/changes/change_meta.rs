@@ -1,0 +1,272 @@
+//! The work item and the topic of a Change: set at start or later, shown by list, show, status and review status.
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{json, Value};
+
+use super::change::{commit, fixture, git, json as change, start, stw as change_cmd};
+
+const ISSUE: &str = "wstein/whr-anchorage#26";
+
+fn started(repo: &Path, extra: &[&str]) -> Value {
+    let mut args = vec!["start", "--name", "work"];
+    args.extend_from_slice(extra);
+    change(repo, &args, 0)
+}
+
+fn shown(repo: &Path, id: &str) -> Value {
+    change(repo, &["show", id], 0)["change"].clone()
+}
+
+fn set(repo: &Path, id: &str, args: &[&str], exit: i32) -> Value {
+    let mut all = vec!["set", id];
+    all.extend_from_slice(args);
+    change(repo, &all, exit)
+}
+
+#[test]
+fn a_change_without_metadata_shows_null_fields() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let doc = shown(&fx.path, &id);
+    assert_eq!(doc["work_item"], Value::Null, "{doc}");
+    assert_eq!(doc["topic"], Value::Null, "{doc}");
+    assert!(doc.as_object().unwrap().contains_key("work_item"), "{doc}");
+    assert!(doc.as_object().unwrap().contains_key("topic"), "{doc}");
+    let listed = change(&fx.path, &["list"], 0);
+    assert_eq!(listed["changes"][0]["work_item"], Value::Null);
+    assert_eq!(listed["changes"][0]["topic"], Value::Null);
+}
+
+#[test]
+fn start_records_both_and_list_and_show_report_them() {
+    let fx = fixture();
+    let started = started(&fx.path, &["--wi", "WI-142", "--topic", "stack-1"]);
+    assert_eq!(started["change"]["work_item"], "WI-142", "{started}");
+    assert_eq!(started["change"]["topic"], "stack-1");
+    let id = started["change"]["id"].as_str().unwrap();
+    let doc = shown(&fx.path, id);
+    assert_eq!((&doc["work_item"], &doc["topic"]), (&json!("WI-142"), &json!("stack-1")));
+    let listed = change(&fx.path, &["list"], 0);
+    assert_eq!(listed["changes"][0]["work_item"], "WI-142");
+    assert_eq!(listed["changes"][0]["topic"], "stack-1");
+    let text = String::from_utf8(change_cmd(&fx.path, &["list"]).stdout).unwrap();
+    assert!(text.contains("WI-142") && text.contains("stack-1"), "{text}");
+    let text = String::from_utf8(change_cmd(&fx.path, &["show", id]).stdout).unwrap();
+    assert!(text.contains("work_item") && text.contains("WI-142"), "{text}");
+    assert!(text.contains("topic") && text.contains("stack-1"), "{text}");
+}
+
+#[test]
+fn the_metadata_is_a_record_fact_and_never_a_commit_trailer() {
+    let fx = fixture();
+    let started = started(&fx.path, &["--wi", ISSUE, "--topic", "t"]);
+    let id = started["change"]["id"].as_str().unwrap();
+    let ws = Path::new(started["change"]["worktree"].as_str().unwrap());
+    commit(ws, "f", "f\n", &format!("Add f\n\nStw-Id: {id}"));
+    let message = git(ws, &["log", "-1", "--format=%B"]);
+    assert!(!message.contains(ISSUE) && !message.contains("Topic"), "{message}");
+    let doc = change(&fx.path, &["show", id], 0);
+    let kinds: Vec<&str> = doc["change"]["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|fact| fact["k"].as_str())
+        .collect();
+    assert!(kinds.contains(&"wi") && kinds.contains(&"topic"), "{kinds:?}");
+}
+
+#[test]
+fn both_forms_of_a_work_item_are_accepted() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    for value in ["WI-1", "WI-0042", ISSUE, "a/b#1", "A-1x/r_e-po.git#987654"] {
+        let doc = set(&fx.path, &id, &[&format!("--wi={value}")], 0);
+        assert_eq!(doc["change"]["work_item"], value, "{value}: {doc}");
+    }
+}
+
+#[test]
+fn any_other_work_item_is_refused_with_bad_work_item_and_writes_nothing() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let before = shown(&fx.path, &id);
+    for value in [
+        "wi-1", "WI-", "WI-1a", "WI 1", "#26", "26", "a/b", "a/b#", "a/b#0", "a/b#01", "a/b#x",
+        "a b/c#1", "-a/b#1", "a-/b#1", "a/b/c#1", "a/.#1", "a/..#1", "WI-1\n", "WI-1234567890123",
+        "https://github.com/a/b/issues/1", "a/b#1 ", "ä/b#1", "WI-1,WI-2", "",
+    ] {
+        if value.is_empty() {
+            continue;
+        }
+        let doc = set(&fx.path, &id, &[&format!("--wi={value}")], 2);
+        assert_eq!(doc["error"]["code"], "bad-work-item", "{value:?}: {doc}");
+    }
+    assert_eq!(shown(&fx.path, &id), before);
+}
+
+#[test]
+fn a_refused_start_value_creates_no_change_and_no_worktree() {
+    let fx = fixture();
+    for args in [["--wi", "nope"], ["--topic", "Bad Topic"]] {
+        let mut all = vec!["start", "--name", "work"];
+        all.extend_from_slice(&args);
+        let doc = change(&fx.path, &all, 2);
+        assert!(
+            ["bad-work-item", "bad-topic"].contains(&doc["error"]["code"].as_str().unwrap()),
+            "{doc}"
+        );
+    }
+    assert_eq!(change(&fx.path, &["list"], 0)["changes"], json!([]));
+    assert!(!fx.path.join(".worktrees").exists());
+}
+
+#[test]
+fn a_topic_is_a_short_lowercase_slug() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    for value in ["a", "stack-1", "0", &"a".repeat(40)] {
+        let doc = set(&fx.path, &id, &[&format!("--topic={value}")], 0);
+        assert_eq!(doc["change"]["topic"], value, "{value}");
+    }
+    let too_long = "a".repeat(41);
+    for value in [
+        "Upper", "a b", "a--b", "-a", "a-", "a_b", "a/b", "ä", "a\n", too_long.as_str(),
+    ] {
+        let doc = set(&fx.path, &id, &[&format!("--topic={value}")], 2);
+        assert_eq!(doc["error"]["code"], "bad-topic", "{value:?}: {doc}");
+    }
+}
+
+#[test]
+fn set_replaces_and_an_empty_value_removes() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    set(&fx.path, &id, &["--wi", "WI-1", "--topic", "one"], 0);
+    let doc = set(&fx.path, &id, &["--topic", "two"], 0);
+    assert_eq!(doc["change"]["work_item"], "WI-1", "a field that is not named stays: {doc}");
+    assert_eq!(doc["change"]["topic"], "two");
+    let doc = set(&fx.path, &id, &["--topic", ""], 0);
+    assert_eq!(doc["change"]["topic"], Value::Null, "{doc}");
+    assert_eq!(doc["change"]["work_item"], "WI-1");
+    let doc = set(&fx.path, &id, &["--wi", ""], 0);
+    assert_eq!(doc["change"]["work_item"], Value::Null, "{doc}");
+    assert_eq!(shown(&fx.path, &id)["work_item"], Value::Null);
+    assert_eq!(shown(&fx.path, &id)["topic"], Value::Null);
+}
+
+#[test]
+fn set_needs_a_field_dry_run_writes_nothing_and_a_closed_change_is_refused() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    assert_eq!(set(&fx.path, &id, &[], 2)["error"]["code"], "usage");
+    let planned = set(&fx.path, &id, &["--wi", "WI-9", "--dry-run"], 0);
+    assert_eq!(planned["outcome"], "planned", "{planned}");
+    assert_eq!(planned["change"]["work_item"], "WI-9");
+    assert_eq!(shown(&fx.path, &id)["work_item"], Value::Null);
+    let done = set(&fx.path, &id, &["--wi", "WI-9"], 0);
+    assert_eq!(done["outcome"], "done");
+    assert_eq!(done["writes"], json!(["local-ref"]));
+    let same = set(&fx.path, &id, &["--wi", "WI-9"], 0);
+    assert_eq!(same["outcome"], "unchanged", "{same}");
+    change(&fx.path, &["abandon", &id], 0);
+    let refused = set(&fx.path, &id, &["--topic", "x"], 1);
+    assert!(refused["error"]["code"].is_string(), "{refused}");
+}
+
+#[test]
+fn list_filters_by_work_item_topic_and_label() {
+    let fx = fixture();
+    let a = started(&fx.path, &["--wi", "WI-1", "--topic", "alpha"]);
+    let b = started(&fx.path, &["--wi", "WI-2", "--topic", "alpha"]);
+    let c = started(&fx.path, &["--wi", ISSUE]);
+    let ids = |args: &[&str]| -> Vec<String> {
+        let mut all = vec!["list"];
+        all.extend_from_slice(args);
+        let mut ids: Vec<String> = change(&fx.path, &all, 0)["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let id = |doc: &Value| doc["change"]["id"].as_str().unwrap().to_owned();
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    assert_eq!(ids(&[]).len(), 3);
+    assert_eq!(ids(&["--topic", "alpha"]), sorted(vec![id(&a), id(&b)]));
+    assert_eq!(ids(&["--wi", "WI-2"]), vec![id(&b)]);
+    assert_eq!(ids(&["--wi", ISSUE]), vec![id(&c)]);
+    assert_eq!(ids(&["--wi", "WI-1", "--topic", "alpha"]), vec![id(&a)]);
+    assert_eq!(ids(&["--wi", "WI-1", "--topic", "beta"]), Vec::<String>::new());
+    assert_eq!(
+        change(&fx.path, &["list", "--wi", "bad"], 2)["error"]["code"],
+        "bad-work-item"
+    );
+    assert_eq!(
+        change(&fx.path, &["list", "--topic", "Bad"], 2)["error"]["code"],
+        "bad-topic"
+    );
+}
+
+fn status_row(repo: &Path, id: &str) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env("STW_AGENT", "owner")
+        .env_remove("STW_MODEL")
+        .args(["status", "--root", repo.to_str().unwrap(), "--offline", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    doc["repos"][0]["open_changes"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn status_and_review_status_carry_the_fields() {
+    let fx = fixture();
+    let started = started(&fx.path, &["--wi", "WI-7", "--topic", "big-plan"]);
+    let id = started["change"]["id"].as_str().unwrap().to_owned();
+    let ws = Path::new(started["change"]["worktree"].as_str().unwrap());
+    commit(ws, "f", "f\n", &format!("Add f\n\nStw-Id: {id}"));
+    change(ws, &["save", &id], 0);
+    let row = status_row(&fx.path, &id);
+    assert_eq!(row["work_item"], "WI-7", "{row}");
+    assert_eq!(row["topic"], "big-plan");
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_remove("STW_MODEL")
+        .args(["review", "start", &id, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_remove("STW_MODEL")
+        .args(["review", "status", &id, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let subject = &doc["subjects"][0];
+    assert_eq!(subject["work_item"], "WI-7", "{doc}");
+    assert_eq!(subject["topic"], "big-plan");
+    let text = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("WI-7") && text.contains("big-plan"), "{text}");
+    change(&fx.path, &["set", &id, "--wi", "", "--topic", ""], 0);
+    let row = status_row(&fx.path, &id);
+    assert_eq!((&row["work_item"], &row["topic"]), (&Value::Null, &Value::Null));
+}
