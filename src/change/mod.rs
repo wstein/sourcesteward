@@ -15,6 +15,7 @@ mod lookup;
 mod proof;
 mod publish;
 mod repair;
+mod report;
 mod save;
 mod store;
 mod trailer;
@@ -41,119 +42,10 @@ use args::{ChangeCommand, Place};
 pub(crate) use claim::{run as run_claim, ClaimArgs};
 
 use save::*;
+use report::*;
 
 const NAME_LIMIT: usize = 120;
 const REASON_LIMIT: usize = 240;
-
-/// Why a command did not do it, with the next command.
-struct Refusal {
-    code: &'static str,
-    message: String,
-    next: String,
-    exit: u8,
-    failed: bool,
-    /// What was written before the refusal.
-    writes: Vec<&'static str>,
-}
-
-type Result<T> = std::result::Result<T, Refusal>;
-
-impl Refusal {
-    fn new(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
-        Refusal {
-            code,
-            message: message.into(),
-            next: next.into(),
-            exit: exit::FAILED,
-            failed: false,
-            writes: Vec::new(),
-        }
-    }
-
-    fn usage(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
-        Refusal {
-            exit: exit::USAGE,
-            ..Refusal::new(code, message, next)
-        }
-    }
-
-    fn interrupted() -> Refusal {
-        Refusal {
-            exit: exit::INTERRUPTED,
-            ..Refusal::new(
-                "interrupted",
-                "interrupted; no commit is lost",
-                "stw change",
-            )
-        }
-    }
-
-    fn failed(message: impl Into<String>) -> Refusal {
-        Refusal {
-            failed: true,
-            ..Refusal::new("failed", message, "stw change")
-        }
-    }
-}
-
-impl<E: std::error::Error + Send + Sync + 'static> From<E> for Refusal {
-    fn from(e: E) -> Refusal {
-        Refusal::failed(e.to_string())
-    }
-}
-
-impl From<crate::error::Error> for Refusal {
-    fn from(e: crate::error::Error) -> Refusal {
-        let mut out = Refusal::failed(e.to_string());
-        if e.kind() == crate::error::Kind::Usage {
-            out.code = "usage";
-            out.exit = exit::USAGE;
-        }
-        out
-    }
-}
-
-/// The result of a command that went through.
-struct Report {
-    outcome: &'static str,
-    writes: Vec<&'static str>,
-    next: Vec<(String, String)>,
-    /// The fields of this command.
-    fields: Map<String, Value>,
-    text: String,
-}
-
-impl Report {
-    fn new(outcome: &'static str) -> Report {
-        Report {
-            outcome,
-            writes: Vec::new(),
-            next: Vec::new(),
-            fields: Map::new(),
-            text: String::new(),
-        }
-    }
-
-    fn field(&mut self, key: &str, value: Value) {
-        self.fields.insert(key.to_string(), value);
-    }
-
-    fn next(&mut self, command: impl Into<String>, why: impl Into<String>) {
-        self.next.push((command.into(), why.into()));
-    }
-}
-
-fn document(command: &str, outcome: &str, writes: &[&str], next: &[(String, String)]) -> Value {
-    json!({
-        "schema_version": 3,
-        "command": command,
-        "outcome": outcome,
-        "writes": writes,
-        "operation": null,
-        "undo": null,
-        "next": next.iter().map(|(c, w)| json!({"command": c, "why": w})).collect::<Vec<_>>(),
-    })
-}
 
 pub(crate) fn run(
     args: ChangeArgs,
@@ -179,46 +71,6 @@ pub(crate) fn run(
     };
     let json = args.place.json;
     render_report(command, json, execute(args, repository))
-}
-
-fn render_report(command: &str, json: bool, result: Result<Report>) -> u8 {
-    match result {
-        Ok(report) => {
-            if json {
-                let mut doc = document(command, report.outcome, &report.writes, &report.next);
-                for (key, value) in report.fields {
-                    doc[key] = value;
-                }
-                print_json(&doc);
-            } else {
-                let mut text = report.text;
-                if !report.next.is_empty() {
-                    text.push_str("\nnext\n");
-                    for (command, why) in &report.next {
-                        let _ = writeln!(text, "  {command:<34} {why}");
-                    }
-                }
-                print!("{text}");
-            }
-            exit::OK
-        }
-        Err(refusal) => {
-            if json {
-                let outcome = if refusal.failed { "failed" } else { "refused" };
-                let next = [(refusal.next.clone(), "see the error".to_string())];
-                let mut doc = document(command, outcome, &refusal.writes, &next);
-                doc["error"] =
-                    json!({"code": refusal.code, "message": refusal.message, "next": refusal.next});
-                print_json(&doc);
-            } else {
-                eprintln!(
-                    "error: {}: {}\nnext:  {}",
-                    refusal.code, refusal.message, refusal.next
-                );
-            }
-            refusal.exit
-        }
-    }
 }
 
 fn open_place(
