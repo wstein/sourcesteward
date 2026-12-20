@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# smoke-release-archive - smoke test of one release archive of stw (stw_vX.Y.Z_<platform>.tar.gz).
+# Usage: smoke-release-archive ARCHIVE [SHA256SUMS]
+# Checks the checksum (when SHA256SUMS is given), the content of the archive, the version against the file name, the
+# help, and one run of the change workflow (start, list, claim, abandon) in a throw-away repository.
+# The binary of the archive must run on this machine. Everything happens below mktemp directories, removed on exit.
+set -u
+for _v in $(compgen -e | grep '^GIT_' || true); do unset "$_v"; done # confinement: no GIT_* variable reaches git
+
+die() { echo "smoke-release-archive: $*" >&2; exit 1; }
+[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: smoke-release-archive ARCHIVE [SHA256SUMS]"
+archive=$1; sums=${2:-}
+[ -f "$archive" ] || die "no such archive: $archive"
+name=$(basename "$archive")
+[[ $name =~ ^stw_v([0-9]+\.[0-9]+\.[0-9]+)_(linux|darwin)_(x86_64|arm64)\.tar\.gz$ ]] || die "unexpected archive name: $name"
+version=${BASH_REMATCH[1]}
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+if [ -n "$sums" ]; then
+  [ -f "$sums" ] || die "no such checksum file: $sums"
+  want=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1 }' "$sums")
+  [ -n "$want" ] || die "$name is not listed in $sums"
+  have=$(sha256 "$archive" | awk '{ print $1 }')
+  [ "$want" = "$have" ] || die "checksum mismatch for $name"
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/stw-smoke.XXXXXX") || die "no temporary directory"
+work=$(cd "$work" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+
+members=$(tar -tzf "$archive" | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' ')
+[ "$members" = "LICENSE LICENSE-git-absorb-BSD-3 stw " ] || die "unexpected archive content: $members"
+mkdir "$work/bin" && tar -xzf "$archive" -C "$work/bin" || die "cannot extract $name"
+stw="$work/bin/stw"
+[ -x "$stw" ] || die "stw is not executable"
+
+shown=$("$stw" --version) || die "stw --version failed"
+[ "$shown" = "stw $version" ] || die "version is '$shown', the name says $version"
+help=$("$stw" --help) || die "stw --help failed"
+for command in status change review claim undo redo worktree; do
+  printf '%s\n' "$help" | grep -qE "^  $command  " || die "stw --help does not list '$command'"
+done
+
+# one pass of the change workflow in a throw-away repository
+export HOME="$work/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+export GIT_CEILING_DIRECTORIES=$(dirname "$work")
+mkdir "$HOME" "$work/repo"
+repo="$work/repo"
+git init -q "$repo" || die "git init failed"
+echo smoke > "$repo/file.txt"
+git -C "$repo" add file.txt
+git -C "$repo" -c user.name=Smoke -c user.email=smoke@example.invalid commit -q -m "chore: smoke base" || die "cannot commit"
+export STW_AGENT=smoke STW_MODEL=smoke
+start=$("$stw" change start -C "$repo" --name "smoke: the archive works" --json) || die "change start failed: $start"
+id=$(printf '%s' "$start" | grep -oE '"id":"[0-9A-Z]{12}"' | head -n 1 | cut -d'"' -f4)
+[ -n "$id" ] || die "change start printed no id: $start"
+[ -d "$repo/.worktrees/$id" ] || die "no worktree for $id"
+"$stw" change list -C "$repo" --json | grep -q "$id" || die "change list does not show $id"
+"$stw" claim -C "$repo" --list | grep -q "$id" || die "claim --list does not show $id"
+"$stw" change abandon -C "$repo" "$id" >/dev/null || die "change abandon failed"
+echo "smoke-release-archive: $name ok (stw $version, change $id)"
