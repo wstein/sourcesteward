@@ -223,7 +223,7 @@ fn start_creates_a_detached_worktree_and_no_branch() {
     );
     assert!(doc["operation"].is_null() && doc["undo"].is_null());
     let id = text(&doc["change"]["id"]);
-    assert_eq!(id.len(), 12, "{id}");
+    assert_eq!(id.len(), 13, "{id}");
     assert!("GHJKMNPQRSTVWXYZ".contains(&id[..1]), "{id}");
     assert!(id
         .chars()
@@ -487,7 +487,7 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
     let typed = id.to_lowercase().replace('1', "l").replace('0', "o");
     let doc = json(&fx.path, &["show", &typed[..6]], 0);
     assert_eq!(doc["change"]["id"], id.as_str());
-    for bad in ["K7M", "chg-K7M3", "K7MU", "K7M39QW2X4TBX"] {
+    for bad in ["K7M", "chg-K7M3", "K7MU", "K7M39QW2X4TB0X"] {
         let doc = json(&fx.path, &["show", bad], 2);
         assert_eq!(doc["error"]["code"], "bad-id", "{bad}");
     }
