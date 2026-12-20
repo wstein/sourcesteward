@@ -1,0 +1,125 @@
+//! `stw review post [ID]`: the optional Change ID checks that the head belongs to that Change.
+use std::{path::Path, process::Command};
+
+use serde_json::Value;
+
+use super::change::{commit, fixture, git, json as change, start};
+
+fn review(repo: &Path, args: &[&str], exit: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_MODEL")
+        .arg("review")
+        .args(args)
+        .args(["--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
+}
+
+fn as_agent<'a>(agent: &'a str, args: &[&'a str]) -> Vec<&'a str> {
+    let mut all = args.to_vec();
+    all.extend(["--as", agent]);
+    all
+}
+
+/// A saved Change with a review request, and a second Change that records the same head.
+fn shared_head(repo: &Path) -> (String, String, String, std::path::PathBuf) {
+    let (a, worktree) = start(repo);
+    let head = commit(&worktree, "notes.txt", "first\n", "Work one");
+    change(&worktree, &["save", &a], 0);
+    review(repo, &as_agent("terra", &["start", &a]), 0);
+    let (b, other) = start(repo);
+    git(&other, &["checkout", "--detach", &head]);
+    change(&other, &["save", &b], 0);
+    (a, b, head, worktree)
+}
+
+const VOTE: [&str; 2] = ["--vote", "Code-Review=+1"];
+
+fn post(repo: &Path, id: Option<&str>, head: &str, extra: &[&str], exit: i32) -> Value {
+    let mut args = vec!["post"];
+    args.extend(id);
+    args.extend(["--head", head]);
+    args.extend(VOTE);
+    args.extend(extra);
+    review(repo, &as_agent("sol", &args), exit)
+}
+
+#[test]
+fn a_head_that_is_not_in_the_named_change_is_refused_with_exit_2() {
+    let fx = fixture();
+    let (a, _, head, _) = shared_head(&fx.path);
+    let (c, worktree) = start(&fx.path);
+    commit(&worktree, "other.txt", "x\n", "Other");
+    change(&worktree, &["save", &c], 0);
+    let meta = format!("refs/stw/review/{a}/meta");
+    let before = git(&fx.path, &["rev-parse", &meta]);
+    let refused = post(&fx.path, Some(&c), &head, &[], 2);
+    assert_eq!(refused["code"], "head-not-in-change");
+    let text = refused["message"].as_str().unwrap();
+    assert!(text.contains(&c) && text.contains(&head), "{text}");
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
+}
+
+#[test]
+fn the_id_decides_a_head_that_two_changes_record() {
+    let fx = fixture();
+    let (a, b, head, _) = shared_head(&fx.path);
+    let meta = format!("refs/stw/review/{a}/meta");
+    let before = git(&fx.path, &["rev-parse", &meta]);
+    let refused = post(&fx.path, None, &head, &[], 1);
+    assert_eq!(refused["code"], "ambiguous-change");
+    let text = refused["message"].as_str().unwrap();
+    assert!(text.contains(&a) && text.contains(&b), "{text}");
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
+    let posted = post(&fx.path, Some(&a), &head, &[], 0);
+    assert_eq!(posted["entry"]["subject"], format!("change:{a}"));
+    assert_ne!(git(&fx.path, &["rev-parse", &meta]), before);
+}
+
+#[test]
+fn an_abandoned_change_on_the_same_head_still_needs_the_id() {
+    let fx = fixture();
+    let (a, b, head, _) = shared_head(&fx.path);
+    change(&fx.path, &["abandon", &b], 0);
+    let refused = post(&fx.path, None, &head, &[], 1);
+    assert_eq!(refused["code"], "ambiguous-change");
+    let text = refused["message"].as_str().unwrap();
+    assert!(text.contains(&a) && text.contains(&b), "{text}");
+    let posted = post(&fx.path, Some(&a), &head, &[], 0);
+    assert_eq!(posted["entry"]["subject"], format!("change:{a}"));
+}
+
+#[test]
+fn id_spellings_match_review_check_and_historical_needs_the_flag() {
+    let fx = fixture();
+    let (id, worktree) = start(&fx.path);
+    let old = commit(&worktree, "notes.txt", "first\n", "Work one");
+    change(&worktree, &["save", &id], 0);
+    review(&fx.path, &as_agent("terra", &["start", &id]), 0);
+    let new = commit(&worktree, "new", "new\n", "New work");
+    change(&worktree, &["save", &id], 0);
+    let lower = id.to_lowercase();
+    let prefixed = format!("change:{id}");
+    for spelling in [&id, &lower, &prefixed] {
+        post(&fx.path, Some(spelling), &new, &[], 0);
+    }
+    assert_eq!(
+        post(&fx.path, Some(&id), &old, &[], 1)["code"],
+        "review-head-moved"
+    );
+    post(&fx.path, Some(&id), &old, &["--historical"], 0);
+    let (other, other_ws) = start(&fx.path);
+    commit(&other_ws, "o.txt", "o\n", "O");
+    change(&other_ws, &["save", &other], 0);
+    assert_eq!(
+        post(&fx.path, Some(&other), &old, &["--historical"], 2)["code"],
+        "head-not-in-change"
+    );
+    assert_eq!(
+        post(&fx.path, Some("zzzzzzzz"), &new, &[], 1)["code"],
+        "not-a-change"
+    );
+}

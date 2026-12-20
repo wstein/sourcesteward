@@ -650,7 +650,11 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```text
 Record review votes for an exact local patch-set head
 
-Usage: stw review post [OPTIONS] --head <HEAD> --vote <LABEL=VALUE>
+Usage: stw review post [OPTIONS] --head <HEAD> --vote <LABEL=VALUE> [CHANGE]
+
+Arguments:
+  [CHANGE]
+          Change ID: the head must be a patch set of this Change (also decides a head shared by several Changes)
 
 Options:
   -C <PATH>
@@ -668,13 +672,13 @@ Options:
           Print JSON version 1
 
       --head <HEAD>
-
+          Full lower-case SHA of the patch-set head that the vote is for
 
       --vote <LABEL=VALUE>
-
+          Vote as LABEL=VALUE, for example Code-Review=+2 (repeatable)
 
       --body-file <FILE|->
-
+          File with the rationale ("-" reads standard input); CLEAR needs one
 
       --historical
           Explicitly post to a previously requested historical patch set

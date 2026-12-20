@@ -60,10 +60,15 @@ pub(crate) enum Command {
     Post {
         #[command(flatten)]
         options: Options,
+        /// Change ID: the head must be a patch set of this Change (also decides a head shared by several Changes)
+        change: Option<String>,
+        /// Full lower-case SHA of the patch-set head that the vote is for
         #[arg(long)]
         head: String,
+        /// Vote as LABEL=VALUE, for example Code-Review=+2 (repeatable)
         #[arg(long = "vote", required = true, value_name = "LABEL=VALUE")]
         votes: Vec<String>,
+        /// File with the rationale ("-" reads standard input); CLEAR needs one
         #[arg(long, value_name = "FILE|-")]
         body_file: Option<PathBuf>,
         /// Explicitly post to a previously requested historical patch set
@@ -303,13 +308,17 @@ impl Command {
                 }))
             }
             Self::Post {
+                change,
                 head,
                 votes,
                 body_file,
                 historical,
                 ..
             } => {
-                let (subject, ps) = for_head(ctx, &head)?;
+                let (subject, ps) = match change.as_deref() {
+                    Some(id) => for_change_head(ctx, id, &head)?,
+                    None => for_head(ctx, &head)?,
+                };
                 let prior = subject.change.head != ps.head || subject.change.closed;
                 if prior && !historical {
                     return Err(Issue::new(
@@ -375,7 +384,7 @@ impl Command {
                 if prior {
                     fields["historical"] = json!(true);
                 }
-                let entry = append(ctx, &actor, &subject, ps, base, fields, |_, history| {
+                let entry = append_with(ctx, &actor, &subject, ps, base, fields, change.is_none(), |_, history| {
                     if code == Some(2)
                         && Review::from_subject(ctx, &subject, history)?
                             .overview(ps)
@@ -911,6 +920,20 @@ fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
     Ok((subject, ps))
 }
 
+/// The head as a patch set of the Change that the ID names. The ID, not the head, picks the Change.
+fn for_change_head(ctx: &Ctx, id: &str, raw: &str) -> Result<(Subject, PatchSet)> {
+    let head = exact(raw)?;
+    let subject = versions::resolve(ctx, Some(id))?;
+    let ps = subject.patch(head).map_err(|_| {
+        Issue::new(
+            2,
+            "head-not-in-change",
+            format!("head {head} is not a patch set of Change {}", subject.change.id),
+        )
+    })?;
+    Ok((subject, ps))
+}
+
 fn require_open(subject: &Subject) -> Result<()> {
     if subject.change.closed {
         return Err(Issue::new(
@@ -928,11 +951,28 @@ fn append(
     subject: &Subject,
     ps: PatchSet,
     base: ObjectId,
+    fields: Value,
+    verify: impl Fn(&[&Value], &[Value]) -> Result<()>,
+) -> Result<Value> {
+    append_with(ctx, actor, subject, ps, base, fields, true, verify)
+}
+
+/// `unique` false: the caller named the Change, so a head that other Changes also record is not ambiguous.
+#[allow(clippy::too_many_arguments)]
+fn append_with(
+    ctx: &Ctx,
+    actor: &Actor,
+    subject: &Subject,
+    ps: PatchSet,
+    base: ObjectId,
     mut fields: Value,
+    unique: bool,
     verify: impl Fn(&[&Value], &[Value]) -> Result<()>,
 ) -> Result<Value> {
     let id = &subject.change.id;
-    versions::require_unique(ctx, id, ps.head)?;
+    if unique {
+        versions::require_unique(ctx, id, ps.head)?;
+    }
     for (field, value) in [
         ("v", json!(1)),
         ("subject", json!(format!("change:{id}"))),
