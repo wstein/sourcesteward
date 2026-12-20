@@ -19,19 +19,30 @@ pub fn encode(bits: u64) -> String {
 
 /// True for a full id in its canonical form (ref names, records).
 pub fn is_canonical(text: &str) -> bool {
-    text.len() == LENGTH
-        && text.bytes().all(|c| ALPHABET.contains(&c))
-        && LEAD.contains(&text.as_bytes()[0])
+    shaped(text, LENGTH)
 }
 
-/// Stub of the old-id reader (D-20261220-12); the next commit fills it.
-pub fn read(_text: &str) -> Option<String> {
-    None
+fn shaped(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|c| ALPHABET.contains(&c)) && leads(text)
 }
 
-/// Stub: the 12-character name under which an old record of this id is stored.
-pub fn legacy_name(_cid: &str) -> Option<&str> {
-    None
+/// An id as stored text names it (ref names, records, trailers): a 13-character id as it is, an old
+/// 12-character id as the id plus `0` at the end (D-20261220-12). Nothing else.
+pub fn read(text: &str) -> Option<String> {
+    if shaped(text, LENGTH) {
+        Some(text.to_string())
+    } else if shaped(text, LENGTH - 1) {
+        Some(format!("{text}0"))
+    } else {
+        None
+    }
+}
+
+/// The 12-character name under which an older version stored a change of this id: the id without its
+/// last character, when that is `0`.
+pub fn legacy_name(cid: &str) -> Option<&str> {
+    let old = cid.strip_suffix('0')?;
+    (is_canonical(cid) && shaped(old, LENGTH - 1)).then_some(old)
 }
 
 /// True when the first character can start an id (`G` to `Z` without `I`, `L`, `O`): such a text is

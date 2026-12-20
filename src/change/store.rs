@@ -144,8 +144,9 @@ impl Ctx {
             let cid = name
                 .strip_prefix(namespace)
                 .and_then(|rest| rest.strip_suffix("/meta"));
-            if let Some(cid) = cid.filter(|c| id::is_canonical(c)) {
-                out.insert(cid.to_string());
+            // an old record under its 12-character name is the id plus `0` (D-20261220-12)
+            if let Some(cid) = cid.and_then(id::read) {
+                out.insert(cid);
             }
         }
         Ok(out)
@@ -197,8 +198,13 @@ impl Ctx {
     }
 
     fn load_record(&self, cid: &str, bounded: bool) -> Result<Change> {
-        for (namespace, closed) in [(LIVE, false), (CLOSED, true)] {
-            let Some(meta_oid) = self.reference(&format!("{namespace}{cid}/meta"))? else {
+        // the id's own name first; an old record is stored under its 12-character name (D-20261220-12)
+        let names = std::iter::once(cid).chain(id::legacy_name(cid));
+        for (stored, (namespace, closed)) in names
+            .flat_map(|name| [(name, (LIVE, false)), (name, (CLOSED, true))])
+            .collect::<Vec<_>>()
+        {
+            let Some(meta_oid) = self.reference(&format!("{namespace}{stored}/meta"))? else {
                 continue;
             };
             let unreadable = |why: String| {
@@ -209,7 +215,7 @@ impl Ctx {
                 )
             };
             let head = self
-                .reference(&format!("{namespace}{cid}/head"))?
+                .reference(&format!("{namespace}{stored}/head"))?
                 .ok_or_else(|| unreadable("it has no head ref".into()))?;
             if bounded {
                 let header = self.repo.find_header(meta_oid)?;
@@ -223,19 +229,20 @@ impl Ctx {
                 .map_err(|error| unreadable(error.to_string()))?;
             let meta: Value =
                 serde_json::from_slice(&blob.data).map_err(|e| unreadable(e.to_string()))?;
-            if meta["schema"] != 1 || meta["id"] != cid || !meta["facts"].is_array() {
+            if meta["schema"] != 1 || meta["id"] != stored || !meta["facts"].is_array() {
                 return Err(unreadable("unknown schema or another id".into()));
             }
             return Ok(Change {
                 id: cid.to_string(),
+                stored: stored.to_string(),
                 meta,
                 meta_oid: Some(meta_oid),
                 head,
                 closed,
                 local: if bounded {
-                    self.local_for_status(cid)?
+                    self.local_for_status(stored)?
                 } else {
-                    self.local(cid)?
+                    self.local(stored)?
                 },
             });
         }
@@ -568,6 +575,9 @@ impl Worktree {
 #[derive(Clone)]
 pub struct Change {
     pub id: String,
+    /// The id that names its refs and local files: `id`, or the 12-character name of a record that an older
+    /// version wrote (D-20261220-12). Such a record is read, never written.
+    pub stored: String,
     pub meta: Value,
     /// `None` for a record that was not written yet.
     pub meta_oid: Option<ObjectId>,
@@ -577,6 +587,21 @@ pub struct Change {
 }
 
 impl Change {
+    /// A record under its old 12-character name stays as it is: a write would split it over two names.
+    pub fn require_current_name(&self) -> Result<()> {
+        if self.stored == self.id {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            "legacy-id",
+            format!(
+                "change {} is stored under its old 12-character id {}; stw reads it and writes nothing to it",
+                self.id, self.stored
+            ),
+            "scratch/tools/stw-id13-migrate --help",
+        ))
+    }
+
     pub fn facts<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Value> {
         self.meta["facts"]
             .as_array()

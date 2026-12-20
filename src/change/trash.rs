@@ -62,7 +62,7 @@ pub fn fresh_path(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
 /// `<ID>-<YYYYMMDDTHHMMSSZ>[-N]` as (id, stamp, N).
 fn parse(name: &str) -> Option<(&str, &str, u64)> {
     let (cid, rest) = name.split_once('-')?;
-    if !id::is_canonical(cid) || rest.len() < STAMP || !rest.is_char_boundary(STAMP) {
+    if id::read(cid).is_none() || rest.len() < STAMP || !rest.is_char_boundary(STAMP) {
         return None;
     }
     let (stamp, tail) = rest.split_at(STAMP);
@@ -528,6 +528,8 @@ mod tests {
         assert!(parse("W7RX2G077QV40-20251219T094500Z-2").is_some());
         assert!(parse("W7RX2G077QV40-20251219T094500Z-0").is_none());
         assert!(parse("W7RX2G077QV40-2025").is_none());
+        // the name of a worktree that an older version moved here
+        assert!(parse("W7RX2G077QV4-20251219T094500Z").is_some());
         assert!(parse("junk-20251219T094500Z").is_none());
     }
 

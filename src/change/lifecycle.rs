@@ -309,6 +309,7 @@ pub(super) fn record_start(
     })?;
     ctx.write_marker(&admin, cid)?;
     let mut change = Change {
+        stored: cid.to_string(),
         id: cid.to_string(),
         meta: json!({"schema": 1, "id": cid, "facts": []}),
         meta_oid: None,

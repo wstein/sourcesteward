@@ -104,8 +104,8 @@ pub(super) fn trailer_ids(message: &[u8]) -> Vec<String> {
         let Ok(value) = std::str::from_utf8(value) else {
             continue;
         };
-        if id::is_canonical(value) && !out.iter().any(|seen| seen == value) {
-            out.push(value.to_string());
+        if let Some(value) = id::read(value).filter(|v| !out.contains(v)) {
+            out.push(value);
         }
     }
     out
@@ -194,7 +194,7 @@ pub(super) fn lists_before(
         .collect();
     let namespace = if change.closed { CLOSED } else { LIVE };
     let mut tips = vec![change.head];
-    for (_, tip) in ctx.refs_below(&format!("{namespace}{}/pred/", change.id))? {
+    for (_, tip) in ctx.refs_below(&format!("{namespace}{}/pred/", change.stored))? {
         tips.push(tip);
     }
     for fact in change.facts("edge").filter(|e| e["kind"] != "commit") {

@@ -5,7 +5,7 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Worktree,
+    close, current_id, id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -55,6 +55,14 @@ fn canonical_line(cid: &str) -> Vec<u8> {
     [TRAILER, cid.as_bytes()].concat()
 }
 
+/// The lines that count as the trailer of `cid`: its own, and for an id that ends in `0` the 12-character
+/// line that older commits carry (D-20261220-12; the history is not rewritten). New lines are always the long form.
+fn accepted_lines(cid: &str) -> Vec<Vec<u8>> {
+    std::iter::once(canonical_line(cid))
+        .chain(id::legacy_name(cid).map(canonical_line))
+        .collect()
+}
+
 fn candidates(message: &[u8]) -> impl Iterator<Item = &[u8]> {
     message.split(|b| *b == b'\n').filter(|line| {
         line.trim_ascii_start()
@@ -73,12 +81,15 @@ fn parse(ctx: &Ctx, message: &[u8]) -> Result<Vec<u8>> {
         .stdout)
 }
 
-fn unit_trailer(message: &[u8], line: &[u8]) -> bool {
-    candidates(message).eq([line])
+fn unit_trailer(message: &[u8], lines: &[Vec<u8>]) -> bool {
+    let mut found = candidates(message);
+    found
+        .next()
+        .is_some_and(|one| found.next().is_none() && lines.iter().any(|line| line == one))
 }
 
 pub(super) fn has_single_canonical_line(message: &[u8], cid: &str) -> bool {
-    unit_trailer(message, &canonical_line(cid))
+    unit_trailer(message, &accepted_lines(cid))
 }
 
 fn trailer_error(cid: &str, description: &str) -> Refusal {
@@ -92,8 +103,8 @@ fn trailer_error(cid: &str, description: &str) -> Refusal {
 pub(super) fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
     let commit = ctx.repo.find_commit(oid)?;
     let raw = commit.message_raw()?;
-    let line = canonical_line(cid);
-    if !unit_trailer(raw, &line) || !unit_trailer(&parse(ctx, raw)?, &line) {
+    let lines = accepted_lines(cid);
+    if !unit_trailer(raw, &lines) || !unit_trailer(&parse(ctx, raw)?, &lines) {
         return Err(trailer_error(cid, &format!("commit {oid}")));
     }
     Ok(())
@@ -127,6 +138,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     }
     let raw = message.as_bytes();
     let line = canonical_line(&cid);
+    let lines = accepted_lines(&cid);
     let parsed = parse(ctx, raw)?;
     let mut prepared = raw.to_vec();
     if candidates(raw).next().is_none() {
@@ -135,10 +147,10 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
             prepared.push(b'\n');
         }
         prepared.extend_from_slice(&line);
-        if !unit_trailer(&parse(ctx, &prepared)?, &line) {
+        if !unit_trailer(&parse(ctx, &prepared)?, &lines) {
             return Err(trailer_error(&cid, "commit message"));
         }
-    } else if !unit_trailer(raw, &line) || !unit_trailer(&parsed, &line) {
+    } else if !unit_trailer(raw, &lines) || !unit_trailer(&parsed, &lines) {
         return Err(trailer_error(&cid, "commit message"));
     }
     prepared.push(b'\n');

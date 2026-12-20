@@ -48,6 +48,7 @@ pub(super) fn open_change(ctx: &Ctx, typed: &str) -> Result<(String, store::Lock
 }
 
 pub(super) fn require_open(change: &Change) -> Result<()> {
+    change.require_current_name()?;
     if change.closed {
         return Err(Refusal::new(
             "change-closed",
