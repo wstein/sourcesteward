@@ -358,8 +358,8 @@ impl Command {
                 let code = votes.get("Code-Review").and_then(Value::as_i64);
                 let patch_id = policy::patch_id(ctx, base, ps.head)?;
                 let overview = review.overview(ps);
-                let trusted = !overview.owner.is_empty()
-                    && actor.id != overview.owner
+                let trusted = !overview.owners.is_empty()
+                    && !overview.is_owner(&actor.id)
                     && actor.id != "unknown";
                 let verdict = match code {
                     Some(2) if trusted => "CLEAR",
@@ -526,11 +526,11 @@ impl Command {
                     }
                     None
                 };
-                let owner = review.overview(ps).owner;
+                let owned = review.overview(ps).is_owner(&actor.id);
                 let allowed = if reopen {
                     actor.id != text(finding, "author")
                 } else {
-                    actor.id == "human" || actor.id == owner
+                    actor.id == "human" || owned
                 };
                 if !allowed {
                     let follow_up = by_change
@@ -637,7 +637,7 @@ impl Command {
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
                 let overview = review.overview(ps);
-                if actor.id != "human" && actor.id != overview.owner {
+                if actor.id != "human" && !overview.is_owner(&actor.id) {
                     return Err(Issue::new(
                         1,
                         "not-author",
@@ -795,7 +795,7 @@ fn carry_conditions(
             ));
         }
         let reviewer = &source.assessment.author;
-        if *reviewer == actor.id || *reviewer == source.owner || *reviewer == destination.owner {
+        if *reviewer == actor.id || source.is_owner(reviewer) || destination.is_owner(reviewer) {
             return Err(Issue::new(
                 1,
                 "reviewer-not-independent",
@@ -963,7 +963,7 @@ fn follow_up_author(
     let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
     let review = Review::from_subject(ctx, &subject, &history)?;
     let view = review.overview(resolving);
-    if view.owner != actor {
+    if !view.is_owner(actor) {
         return Ok(None);
     }
     Ok(Some(check_failures(&view, true).is_empty()))
@@ -1876,7 +1876,7 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
         if view.assessment.verdict == "unknown" {
             return Err(Issue::incomplete("review history is incomplete"));
         }
-        let owner = actor.id == view.owner;
+        let owner = view.is_owner(&actor.id);
         let kind = match view.state.as_str() {
             _ if !view.has_request && owner => "request-review",
             _ if !view.has_request => continue,
@@ -1892,12 +1892,11 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
                         refs.get(&parent.change.id).copied(),
                     )?;
                     let parent_review = Review::from_subject(ctx, parent, &history)?;
-                    let parent_owner = parent
+                    let parent_owned = parent
                         .versions
                         .last()
-                        .map(|&ps| parent_review.overview(ps).owner)
-                        .unwrap_or_default();
-                    if actor.id != parent_owner {
+                        .is_some_and(|&ps| parent_review.overview(ps).is_owner(&actor.id));
+                    if !parent_owned {
                         continue;
                     }
                     "waiting-for-base"

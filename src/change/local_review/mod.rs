@@ -63,26 +63,32 @@ impl From<super::Refusal> for Issue {
     }
 }
 
-/// Label writes use the recorded claim, falling back to the latest review request.
-pub(super) fn label_owner(ctx: &super::Ctx, cid: &str) -> super::Result<Option<String>> {
+/// Label writes are allowed to every owner: the owner named by the claim and the owner of the latest
+/// review request.
+pub(super) fn label_owners(ctx: &super::Ctx, cid: &str) -> super::Result<Vec<String>> {
     let key = super::claim::claim_change_ref(cid)?;
+    let mut owners = Vec::new();
     // a reviewer or lander holds the Change for a step: the owner stays the author
     if let Some((_, record)) = super::claim::read_claim(&ctx.repo, &key)? {
-        if let Some(owner) = record.work_owner() {
-            return Ok(Some(owner.to_owned()));
-        }
+        owners.extend(record.work_owner().map(str::to_owned));
     }
     let read = || store::read(&ctx.repo, cid, store::tip(ctx, cid)?);
-    let history = read().map_err(|error| {
-        super::Refusal::new(
-            "unreadable-record",
-            error.message,
-            format!("stw review status {cid}"),
-        )
-    })?;
-    Ok(history
-        .iter()
-        .rev()
-        .find(|row| row["kind"] == "request")
-        .map(|row| policy::request_owner_of(row).to_owned()))
+    match read() {
+        Ok(history) => owners.extend(
+            history
+                .iter()
+                .rev()
+                .find(|row| row["kind"] == "request")
+                .map(|row| policy::request_owner_of(row).to_owned()),
+        ),
+        Err(_) if !owners.is_empty() => {}
+        Err(error) => {
+            return Err(super::Refusal::new(
+                "unreadable-record",
+                error.message,
+                format!("stw review status {cid}"),
+            ))
+        }
+    }
+    Ok(owners)
 }

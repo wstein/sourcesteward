@@ -51,7 +51,11 @@ pub(super) struct PatchReview<'a> {
     pub assessment: Assessment,
     pub findings: Vec<Value>,
     pub state: String,
+    /// The owner to show: the owner of the request, else the holder of the claim.
     pub owner: String,
+    /// Everyone who owns the work: the owner of the request and the owner named by the claim. A vote
+    /// of one of them is never independent.
+    pub owners: BTreeSet<String>,
     pub reviewers: Vec<String>,
     pub previous_reviewers: BTreeSet<String>,
     pub has_request: bool,
@@ -84,7 +88,7 @@ pub(super) fn title(value: &str) -> String {
 
 fn score(
     rows: &[&Value],
-    owner: &str,
+    owners: &BTreeSet<String>,
     legacy_owner: &str,
     previous: &BTreeMap<String, Assessment>,
 ) -> Assessment {
@@ -137,7 +141,7 @@ fn score(
         // such field; use their request owner and the current claim conservatively.
         let independent = row["independent"]
             .as_bool()
-            .unwrap_or(author != owner && author != request_owner)
+            .unwrap_or(!owners.contains(author) && author != request_owner)
             && author != "unknown";
         // A positive approval requires its exact CLEAR protocol. A stored
         // independent negative is a veto even in a legacy action without a line.
@@ -268,20 +272,16 @@ impl<'a> Review<'a> {
                 && row["inherited_from"].is_null()
                 && active.contains(text(row, "head"))
         });
-        let owner = self
-            .claimant
-            .clone()
-            .or_else(|| {
-                self.history
-                    .iter()
-                    .rev()
-                    .find(|row| {
-                        row["kind"] == "request"
-                            && row["inherited_from"].is_null()
-                            && active.contains(text(row, "head"))
-                    })
-                    .map(|row| request_owner_of(row).to_owned())
-            })
+        let request_owner = latest_request
+            .map(|row| request_owner_of(row).to_owned())
+            .filter(|owner| !owner.is_empty());
+        let owners: BTreeSet<String> = request_owner
+            .iter()
+            .chain(self.claimant.iter())
+            .cloned()
+            .collect();
+        let owner = request_owner
+            .or_else(|| self.claimant.clone())
             .unwrap_or_default();
         let mut state = String::new();
         let mut state_ps = 0;
@@ -303,7 +303,7 @@ impl<'a> Review<'a> {
                 }
             }
             findings.extend(open_findings(&rows, version.number));
-            let assessment = score(&rows, &owner, legacy_owner, &prior);
+            let assessment = score(&rows, &owners, legacy_owner, &prior);
             if let Some(request) = rows
                 .iter()
                 .rev()
@@ -346,6 +346,7 @@ impl<'a> Review<'a> {
             findings,
             state,
             owner,
+            owners,
             reviewers,
             previous_reviewers,
             has_request: latest_request.is_some(),
@@ -393,6 +394,10 @@ impl<'a> Review<'a> {
 }
 
 impl PatchReview<'_> {
+    pub fn is_owner(&self, agent: &str) -> bool {
+        self.owners.contains(agent)
+    }
+
     pub fn blocking(&self) -> bool {
         self.findings
             .iter()
