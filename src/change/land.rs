@@ -602,7 +602,32 @@ fn tips_of_a_closing(
     }
 }
 
+/// Land with a claim that shows the landing: the lander holds the Change while it runs. A landing that
+/// ends puts the claim back; one that fails leaves it as it was. Every claim of the Change is
+/// released once it is landed.
 pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
+    if options.dry_run {
+        return land_checked(ctx, cid, options);
+    }
+    let taken = ctx.load(cid).ok().and_then(|change| {
+        let who = super::claim::Who::caller(super::claim::Role::Lander)?;
+        super::claim::take(ctx, cid, &who, change.head).ok()
+    });
+    match land_checked(ctx, cid, options) {
+        Ok(mut report) => {
+            super::claim::forget(ctx, cid, &mut report);
+            Ok(report)
+        }
+        Err(refusal) => {
+            if let Some(taken) = &taken {
+                super::claim::restore(ctx, taken);
+            }
+            Err(refusal)
+        }
+    }
+}
+
+fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     let look = format!("stw change show {cid}");

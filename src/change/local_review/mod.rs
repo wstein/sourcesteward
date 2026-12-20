@@ -66,8 +66,11 @@ impl From<super::Refusal> for Issue {
 /// Label writes use the recorded claim, falling back to the latest review request.
 pub(super) fn label_owner(ctx: &super::Ctx, cid: &str) -> super::Result<Option<String>> {
     let key = super::claim::claim_change_ref(cid)?;
+    // a reviewer or lander holds the Change for a step: the owner stays the author
     if let Some((_, record)) = super::claim::read_claim(&ctx.repo, &key)? {
-        return Ok(Some(record.agent().to_owned()));
+        if let Some(owner) = record.work_owner() {
+            return Ok(Some(owner.to_owned()));
+        }
     }
     let read = || store::read(&ctx.repo, cid, store::tip(ctx, cid)?);
     let history = read().map_err(|error| {

@@ -192,8 +192,8 @@ fn predictions(files: BTreeMap<Vec<u8>, u128>) -> Vec<Value> {
         .collect()
 }
 
-fn unknown_row(id: &str) -> Value {
-    json!({"id":id,"phase":"unknown","title":null,"votes_summary":null,"blocking_count":null,"nit_count":null,"commit_count":null,"net_diff":null,"stats_reason":"unreadable","activity_epoch":null,"workflow":null})
+fn unknown_row(ctx: &Ctx, id: &str) -> Value {
+    json!({"id":id,"claim":crate::change::claim::claim_json(ctx, id),"phase":"unknown","title":null,"votes_summary":null,"blocking_count":null,"nit_count":null,"commit_count":null,"net_diff":null,"stats_reason":"unreadable","activity_epoch":null,"workflow":null})
 }
 
 fn action_rank(row: &Value) -> u8 {
@@ -340,7 +340,7 @@ pub(crate) fn open_changes(
             break;
         }
         let mut row = commands::status_row(&ctx, subject, complete_subjects)
-            .unwrap_or_else(|_| unknown_row(&subject.change.id));
+            .unwrap_or_else(|_| unknown_row(&ctx, &subject.change.id));
         let owned = owned_count(&ctx, &subject.change, records, deadline);
         row["commit_count"] = json!(owned.as_ref().ok());
         row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subject.change, deadline);
@@ -376,7 +376,7 @@ pub(crate) fn open_changes(
     }
     if !unavailable.is_empty() {
         *phases.entry("unknown".to_owned()).or_default() += unavailable.len();
-        items.extend(unavailable.iter().map(|id| unknown_row(id)));
+        items.extend(unavailable.iter().map(|id| unknown_row(&ctx, id)));
     }
     items.sort_by(|a, b| {
         action_rank(a)

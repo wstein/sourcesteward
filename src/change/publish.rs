@@ -349,6 +349,8 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         short(&tip.to_string())
     );
     report.field("gh", json!(gh));
+    // the work is pushed: nobody works on it here any more
+    super::claim::forget(ctx, cid, &mut report);
     report.next(look, "the change and its history");
     if !change.closed {
         report.next(

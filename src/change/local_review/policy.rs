@@ -231,7 +231,7 @@ impl<'a> Review<'a> {
             .map_err(|error| Issue::incomplete(error.to_string()))?;
         let claimant = crate::change::claim::read_claim(&ctx.repo, &key)
             .map_err(|error| Issue::incomplete(error.to_string()))?
-            .map(|(_, record)| record.agent().to_owned());
+            .and_then(|(_, record)| record.work_owner().map(str::to_owned));
         Ok(Self {
             subject,
             history,

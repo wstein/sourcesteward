@@ -303,12 +303,24 @@ impl Command {
                     }),
                     |_, _| Ok(()),
                 )?;
-                Ok(json!({
+                // a request for a named reviewer hands the Change to that reviewer, who is at work now
+                let claim = match reviewers.first().filter(|_| !wip) {
+                    Some(reviewer) => crate::change::claim::handover(ctx, id, reviewer, head)
+                        .ok()
+                        .map(|taken| json!({"claim":taken.claim, "handed_over_from":taken.replaced})),
+                    None => None,
+                };
+                let mut doc = json!({
                     "v":1, "request":entry, "patch_id":patch_id,
                     "summary": format!("review request: head={head} base={base} patch-id={patch_id} subject=change:{id} ps={}", ps.number),
                     "commands":{"worktree":format!("git worktree add --detach <path> {head}"),
                         "post":format!("stw review post --head {head} --vote Code-Review=+2 --body-file RATIONALE")},
-                }))
+                });
+                if let Some(claim) = claim {
+                    doc["claim"] = claim["claim"].clone();
+                    doc["handed_over_from"] = claim["handed_over_from"].clone();
+                }
+                Ok(doc)
             }
             Self::Post {
                 change,
@@ -417,7 +429,20 @@ impl Command {
                         }
                     },
                 )?;
-                Ok(json!({"v":1, "entry":entry, "line":line}))
+                // the reviewer who has posted is done: the claim that shows the reviewer at work goes
+                let claim_released = if prior {
+                    None
+                } else {
+                    crate::change::claim::release_if(
+                        ctx,
+                        &subject.change.id,
+                        &actor.id,
+                        crate::change::claim::Role::Reviewer,
+                    )
+                    .ok()
+                    .flatten()
+                };
+                Ok(json!({"v":1, "entry":entry, "line":line, "claim_released":claim_released}))
             }
             Self::Comment {
                 head,
@@ -1759,6 +1784,7 @@ pub(super) fn status_row(
         "blocking_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "blocking").count()),
         "nit_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "nit").count()),
         "activity_epoch": last_activity,
+        "claim": crate::change::claim::claim_json(ctx, &subject.change.id),
     });
     if let Some(code) = land_blocker {
         row["land_blocker"] = json!(code);
@@ -1825,6 +1851,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         Ok(row)
     }).collect();
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
+        "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
         "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
     if review
         .history

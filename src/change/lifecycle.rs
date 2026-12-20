@@ -66,6 +66,7 @@ pub(super) fn abandon(
     );
     let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
     report.next(way_back, "bring the change and its worktree back");
+    claim::forget(ctx, &cid, &mut report);
     report.field("id", json!(cid));
     report.field("reason", json!(reason));
     report.field("kept_commits", json!(kept));
@@ -116,6 +117,10 @@ worktree   {}
             "the change and its history",
         );
         report.next(format!("stw change abandon {cid}"), "close it again");
+        // the one who brings it back works on it
+        if let Some(who) = claim::Who::caller(claim::Role::Author) {
+            let _ = claim::take(ctx, &cid, &who, change.head);
+        }
     }
     report.field("id", json!(cid));
     report.field("status", json!(done.status));
@@ -270,6 +275,10 @@ pub(super) fn start(ctx: &Ctx, name: Option<&str>, rev: Option<&str>, dry_run: b
         format!("stw change save {cid}"),
         "after committing in the worktree",
     );
+    // the starter works on it: a caller that cannot be named takes no claim
+    if let Some(who) = claim::Who::caller(claim::Role::Author) {
+        let _ = claim::take(ctx, &cid, &who, base);
+    }
     report.field("change", describe(ctx, &change)?);
     Ok(report)
 }
