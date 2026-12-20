@@ -421,6 +421,80 @@ fn rename_with_content_change_refuses() {
     );
 }
 
+/// The old range renames `a.txt` to `e.txt`; the new base has changed `a.txt`. The rebased commit carries the
+/// content of the new base under the new name, as `git rebase` does.
+#[test]
+fn a_rename_is_compared_as_a_rename_when_the_new_base_changed_the_moved_file() {
+    need_git!();
+    let s = stack();
+    let renamed = s.fx.commit(
+        Some(s.m1),
+        &[("a.txt", None), ("e.txt", Some(A_FILE))],
+        "move a.txt",
+    );
+    let edited = A_FILE.replacen("one", "ONE", 1);
+    let upstream = s.fx.commit(Some(s.m1), &[("a.txt", Some(&edited))], "upstream");
+    let rebased = s.fx.commit(
+        Some(upstream),
+        &[("a.txt", None), ("e.txt", Some(&edited))],
+        "move a.txt",
+    );
+    let res = run(&s.fx, &req(12, s.m1, renamed, upstream, rebased));
+    want_reasons(&res, &[]);
+    assert_eq!(res.patch_id.state, State::Equal);
+    assert_eq!(res.range_diff.state, State::Equal);
+}
+
+#[test]
+fn a_rename_with_an_edit_whose_context_the_new_base_changed_is_not_carried() {
+    need_git!();
+    let s = stack();
+    let old_text = A_FILE.replacen("four", "FOUR", 1);
+    let renamed = s.fx.commit(
+        Some(s.m1),
+        &[("a.txt", None), ("e.txt", Some(&old_text))],
+        "move a.txt",
+    );
+    // `three` is a context line of the edit
+    let upstream_text = A_FILE.replacen("three", "THREE", 1);
+    let upstream = s.fx.commit(
+        Some(s.m1),
+        &[("a.txt", Some(&upstream_text))],
+        "upstream",
+    );
+    let rebased = s.fx.commit(
+        Some(upstream),
+        &[
+            ("a.txt", None),
+            ("e.txt", Some(&upstream_text.replacen("four", "FOUR", 1))),
+        ],
+        "move a.txt",
+    );
+    let res = run(&s.fx, &req(12, s.m1, renamed, upstream, rebased));
+    assert!(!res.carry_over, "{res:#?}");
+    assert!(reasons(&res).contains(&"patch-id-differs"), "{res:#?}");
+}
+
+#[test]
+fn a_rename_to_another_name_is_not_carried() {
+    need_git!();
+    let s = stack();
+    let renamed = s.fx.commit(
+        Some(s.m1),
+        &[("a.txt", None), ("e.txt", Some(A_FILE))],
+        "move a.txt",
+    );
+    let other = s.fx.commit(
+        Some(s.m1),
+        &[("a.txt", None), ("f.txt", Some(A_FILE))],
+        "move a.txt",
+    );
+    let res = run(&s.fx, &req(12, s.m1, renamed, s.m1, other));
+    assert!(!res.carry_over, "{res:#?}");
+    assert_eq!(res.patch_id.state, State::Differs, "{res:#?}");
+    assert_eq!(res.range_diff.state, State::Differs, "{res:#?}");
+}
+
 #[test]
 fn rewritten_parent_is_carried_over_with_the_four_argument_form() {
     need_git!();

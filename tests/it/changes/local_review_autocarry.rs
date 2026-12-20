@@ -608,3 +608,19 @@ fn land_reviewed_follows_the_whole_chain_of_a_carried_clear() {
     );
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
 }
+
+#[test]
+fn prepare_carries_a_clear_over_a_rebase_when_the_target_changed_a_moved_file() {
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    git(&ws, &["mv", "lines.txt", "moved.txt"]);
+    git(&ws, &["commit", "-qm", "Move lines"]);
+    let old = git(&ws, &["rev-parse", "HEAD"]);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", &old, "Code-Review=+2");
+    let tip = advance(&fx, "lines.txt", &LINES.replace("l1\n", "L1\n"));
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["disposition"], "rebased", "{report}");
+    assert_carried(&fx, &id, &report, &old, 1);
+}
