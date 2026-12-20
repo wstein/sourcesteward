@@ -22,6 +22,13 @@ branch. A failure after that backup says that the counter, the backup refs and r
 transaction outcome is unknown. Undo checks the apply receipt, writes its own backup (and keeps the old tip in
 that run) before it moves the branch.
 
+Apply refuses a plan whose `refs/stw/restack-applied/<id>` receipt exists (code `already-applied`, for example after
+an undo) before it takes a backup. A plan is single use. A JSON failure after the backup reports `"outcome":"unknown"`;
+every other failure reports `"outcome":"refused"`.
+
+Deviation from the spike: a replayed commit whose change is already in the onto tip is reported as `empty`, where the
+spike said `skipped`.
+
 Not in this command: conflicts left for later, merges, a stack of more than one branch, push, review carry-over,
 and Change-Id.
 

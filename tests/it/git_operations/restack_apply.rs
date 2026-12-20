@@ -1150,7 +1150,11 @@ fn apply_after_undo_is_refused_and_the_receipt_stays() {
 }
 
 fn backup_refs(repo: &Repo) -> String {
-    repo.git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/stw/backup"])
+    repo.git(&[
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/stw/backup",
+    ])
 }
 
 #[test]

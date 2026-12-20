@@ -58,7 +58,7 @@ impl Fail {
         json!({
             "schema_version": SCHEMA_VERSION,
             "command": command,
-            "outcome": "refused",
+            "outcome": if self.code == "outcome-unknown" { "unknown" } else { "refused" },
             "error": {"code": self.code, "message": self.message},
         })
     }
@@ -686,36 +686,35 @@ pub fn prepare(root: &Path, branch: &str, onto: &str, file: &Path) -> Result<Rep
         "pairs",
         Value::Array(pairs.iter().cloned().map(Value::String).collect()),
     );
-    let record = write_record(&repo, &Value::Object(data), &[old, onto_oid, new])?;
-    let id = new_id()?;
+    // Create the plan file first: an existing --out refuses before any record or ref exists.
+    let mut exclusive = OpenOptions::new();
+    exclusive.write(true).create_new(true);
+    let mut plan_file = exclusive
+        .open(file)
+        .map_err(|e| fail("plan-file", format!("plan file failed: {e}")))?;
+    let drop_plan_file = |e: Fail| {
+        let _ = fs::remove_file(file);
+        e
+    };
+    let record =
+        write_record(&repo, &Value::Object(data), &[old, onto_oid, new]).map_err(drop_plan_file)?;
+    let id = new_id().map_err(drop_plan_file)?;
     let prepared = format!("refs/stw/restack-prepared/{id}");
     commit_edits(
         &repo,
         vec![create_edit(
-            full_name(&prepared)?,
+            full_name(&prepared).map_err(drop_plan_file)?,
             record,
             "stw restack prepare",
         )],
     )
-    .map_err(|e| fail("prepared-ref", e))?;
+    .map_err(|e| drop_plan_file(fail("prepared-ref", e)))?;
     log_update(&repo, &prepared, None, Some(record));
-    let mut exclusive = OpenOptions::new();
-    exclusive.write(true).create_new(true);
-    match exclusive.open(file) {
-        Ok(mut f) => {
-            if let Err(e) = writeln!(f, "{id}") {
-                return Err(fail(
-                    "plan-file",
-                    format!("plan file failed; retained prepared ref {prepared}: {e}"),
-                ));
-            }
-        }
-        Err(e) => {
-            return Err(fail(
-                "plan-file",
-                format!("plan file failed; retained prepared ref {prepared}: {e}"),
-            ));
-        }
+    if let Err(e) = writeln!(plan_file, "{id}") {
+        return Err(fail(
+            "plan-file",
+            format!("plan file failed; retained prepared ref {prepared}: {e}"),
+        ));
     }
     let mut text = format!(
         "plan {id}\nbranch {branch}\nonto {onto} {onto_oid}\nold {old}\nnew {new}\nprepared {prepared}\n"
@@ -814,6 +813,19 @@ pub fn apply_hooked(
                 "stale onto: {} moved since the plan and was left at {onto_now}",
                 plan.onto
             ),
+        ));
+    }
+    // After an undo the branch is back at the old tip and the receipt stays. Refuse here, before a
+    // backup run is taken; the transaction would refuse the same plan only after it.
+    let applied_now = format!("refs/stw/restack-applied/{id}");
+    if repo
+        .try_find_reference(applied_now.as_str())
+        .map_err(|e| fail("ref", e.to_string()))?
+        .is_some()
+    {
+        return Err(fail(
+            "already-applied",
+            format!("plan {id} was already applied (and undone); prepare a new plan"),
         ));
     }
     objects_present(&repo, &[plan.old, plan.onto_oid, plan.new])?;

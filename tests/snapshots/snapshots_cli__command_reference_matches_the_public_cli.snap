@@ -1235,11 +1235,11 @@ refused. Nothing is pushed. Apply runs no hooks, and neither does this command: 
 does not call git commit, git rebase or git update-ref. The replay does not use diff, rebase, hooks, gpg,
 rerere or whitespace settings. The objects are kept by refs/stw/restack-prepared/<id>. A range-diff failure
 writes no plan file.
-Demonstration with the values of one run: docs/restack-apply.md. Apply runs no hooks.
+Demonstration with the values of one run: docs/restack-apply.md.
 
 Exit codes:
   0  the plan file was written
-  1  refused (the reason is printed; a plan file that could not be created leaves the prepared ref)
+  1  refused (the reason is printed; an existing PLAN is refused before anything is written; a failed write of PLAN leaves the prepared ref)
   2  usage error
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
