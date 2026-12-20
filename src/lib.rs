@@ -9,6 +9,7 @@ mod change;
 mod check_runner;
 pub mod cli;
 pub(crate) mod conflict_report;
+pub mod conflicts;
 pub mod dev;
 pub mod error;
 pub mod git_runner;
