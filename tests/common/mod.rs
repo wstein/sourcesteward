@@ -16,6 +16,10 @@ impl FixtureCommand for std::process::Command {
         self.env_clear();
         // journal writes skip the fsync in the fixtures (a full fsync is slow on macOS runners)
         self.env("STW_TEST_JOURNAL_NO_FSYNC", "1");
+        hermetic_env();
+        if let Some(ceiling) = std::env::var_os("GIT_CEILING_DIRECTORIES") {
+            self.env("GIT_CEILING_DIRECTORIES", ceiling);
+        }
         if let Some(profile) =
             std::env::var_os("LLVM_PROFILE_FILE").filter(|p| Path::new(p).is_absolute())
         {
@@ -29,14 +33,60 @@ impl FixtureCommand for std::process::Command {
 /// on their own command.
 const AMBIENT_ENV: [&str; 2] = ["STW_AGENT", "STW_MODEL"];
 
-/// Remove the ambient identity variables from this process once, so every child inherits a clean environment.
+/// The `GIT_CEILING_DIRECTORIES` value that keeps a repository search from leaving the test temp areas upwards: each
+/// base (the directory the tests create their temp dirs in), as given and canonical (a symlinked `TMPDIR`), then the
+/// entries `existing` already holds. A temp dir without its own `.git` then never finds a repository around `base`.
+pub fn ceiling_value(
+    bases: &[PathBuf],
+    existing: Option<std::ffi::OsString>,
+) -> std::ffi::OsString {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for base in bases.iter().filter(|b| b.is_absolute()) {
+        for entry in [Some(base.clone()), std::fs::canonicalize(base).ok()]
+            .into_iter()
+            .flatten()
+        {
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+    }
+    if let Some(existing) = existing {
+        for entry in std::env::split_paths(&existing) {
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+    }
+    std::env::join_paths(entries).expect("no ':' in a temp path")
+}
+
+/// The bases of the temp dirs of the fixtures: `$CLAUDE_JOB_DIR/tmp` and the system temp dir.
+fn temp_bases() -> Vec<PathBuf> {
+    let mut bases = vec![std::env::temp_dir()];
+    if let Some(job) = std::env::var_os("CLAUDE_JOB_DIR") {
+        bases.push(PathBuf::from(job).join("tmp"));
+    }
+    bases
+}
+
+/// Make this process, and so every child, hermetic once: no ambient claim identity, and a repository search that
+/// starts in a temp dir stops at the temp base instead of finding a repository around it.
 pub fn hermetic_env() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         for name in AMBIENT_ENV {
             std::env::remove_var(name);
         }
+        let ceiling = ceiling_value(&temp_bases(), std::env::var_os("GIT_CEILING_DIRECTORIES"));
+        std::env::set_var("GIT_CEILING_DIRECTORIES", ceiling);
     });
+}
+
+/// A temp dir in the system temp dir, under the ceiling of `hermetic_env`.
+pub fn tempdir() -> tempfile::TempDir {
+    hermetic_env();
+    tempfile::tempdir().unwrap()
 }
 
 pub struct Fx {
