@@ -52,7 +52,9 @@ fn owned_count(
             if Instant::now() >= deadline {
                 return Err("time-budget");
             }
-            if lookup::lists_before(ctx, record, current, Some(deadline)).map_err(|_| "unreadable")? {
+            if lookup::lists_before(ctx, record, current, Some(deadline))
+                .map_err(|_| "unreadable")?
+            {
                 if owner.is_some() {
                     return Err("foreign-commit");
                 }

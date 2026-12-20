@@ -21,7 +21,13 @@ fn stw(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
 
 fn status(fx: &Fx) -> Value {
     let root = fx.path.to_str().unwrap();
-    stw(&fx.path, "owner", &["status", "--root", root, "--offline"], 0)["repos"][0].clone()
+    stw(
+        &fx.path,
+        "owner",
+        &["status", "--root", root, "--offline"],
+        0,
+    )["repos"][0]
+        .clone()
 }
 
 fn status_text(fx: &Fx) -> String {
@@ -35,7 +41,14 @@ fn status_text(fx: &Fx) -> String {
 
 /// The attention reasons that come from open Changes; the fixture repository has others of its own.
 fn change_reasons(fx: &Fx) -> Vec<String> {
-    const OURS: [&str; 6] = ["unsaved", "changes-requested", "awaiting-clear", "ready-to-land", "blocked", "change-unknown"];
+    const OURS: [&str; 6] = [
+        "unsaved",
+        "changes-requested",
+        "awaiting-clear",
+        "ready-to-land",
+        "blocked",
+        "change-unknown",
+    ];
     status(fx)["reasons"]
         .as_array()
         .unwrap()
@@ -56,7 +69,12 @@ fn row(fx: &Fx, id: &str) -> Value {
 }
 
 fn owned(ws: &Path, id: &str, file: &str) -> String {
-    commit(ws, file, &format!("{file}\n"), &format!("Add {file}\n\nStw-Id: {id}"))
+    commit(
+        ws,
+        file,
+        &format!("{file}\n"),
+        &format!("Add {file}\n\nStw-Id: {id}"),
+    )
 }
 
 fn clear(fx: &Fx, id: &str, head: &str) {
@@ -67,7 +85,13 @@ fn clear(fx: &Fx, id: &str, head: &str) {
         &fx.path,
         "sol-1",
         &[
-            "review", "post", "--head", head, "--vote", "Code-Review=+2", "--body-file",
+            "review",
+            "post",
+            "--head",
+            head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
             reason.to_str().unwrap(),
         ],
         0,
@@ -119,7 +143,10 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
     assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
     let text = status_text(&fx);
     assert!(text.contains("land blocked: several-work-heads"), "{text}");
-    assert!(text.contains("counts unknown: several-work-heads"), "{text}");
+    assert!(
+        text.contains("counts unknown: several-work-heads"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -160,7 +187,13 @@ fn open_change_states_are_attention_reasons_but_waiting_for_review_is_not() {
         &fx.path,
         "sol-1",
         &[
-            "review", "post", "--head", &head, "--vote", "Code-Review=-1", "--body-file",
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=-1",
+            "--body-file",
             reason.to_str().unwrap(),
         ],
         0,
@@ -171,7 +204,13 @@ fn open_change_states_are_attention_reasons_but_waiting_for_review_is_not() {
         &fx.path,
         "sol-1",
         &[
-            "review", "post", "--head", &head, "--vote", "Code-Review=+2", "--body-file",
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
             reason.to_str().unwrap(),
         ],
         0,
@@ -187,7 +226,13 @@ fn post(fx: &Fx, agent: &str, head: &str, vote: &str) {
         &fx.path,
         agent,
         &[
-            "review", "post", "--head", head, "--vote", vote, "--body-file",
+            "review",
+            "post",
+            "--head",
+            head,
+            "--vote",
+            vote,
+            "--body-file",
             reason.to_str().unwrap(),
         ],
         0,
@@ -212,7 +257,10 @@ fn a_vote_that_is_no_clear_makes_the_phase_awaiting_clear() {
     post(&fx, "sol-1", &head, "Code-Review=+1");
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "awaiting-clear", "{item}");
-    assert_eq!(item["workflow"]["next_action"], "need-independent-clear", "{item}");
+    assert_eq!(
+        item["workflow"]["next_action"], "need-independent-clear",
+        "{item}"
+    );
     assert_eq!(change_reasons(&fx), ["awaiting-clear"]);
     // a CLEAR of the independent reviewer
     post(&fx, "sol-1", &head, "Code-Review=+2");

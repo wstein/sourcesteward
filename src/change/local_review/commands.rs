@@ -1522,7 +1522,10 @@ fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static st
 }
 
 /// A phase that would deliver is `blocked` while `land` would refuse.
-fn blocked(phase: &'static str, blocker: Option<&'static str>) -> (&'static str, Option<&'static str>) {
+fn blocked(
+    phase: &'static str,
+    blocker: Option<&'static str>,
+) -> (&'static str, Option<&'static str>) {
     match (phase, blocker) {
         ("ready-to-land" | "ready-to-publish", Some(code)) => ("blocked", Some(code)),
         _ => (phase, None),
