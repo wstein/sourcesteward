@@ -285,3 +285,22 @@ fn a_clear_of_the_author_is_awaiting_clear_and_findings_stay_changes_requested()
     post(&fx, "sol-1", &head, "Code-Review=-1");
     assert_eq!(row(&fx, &id)["phase"], "changes-requested");
 }
+
+#[test]
+fn an_open_change_item_names_its_base_and_worktree_but_no_target() {
+    let fx = fixture();
+    let (id, ws, _) = cleared(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let item = row(&fx, &id);
+    assert_eq!(item["base"], base.as_str(), "{item}");
+    assert_eq!(
+        fs::canonicalize(item["worktree"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(&ws).unwrap(),
+        "{item}"
+    );
+    // the record does not keep the target of `land --into`: nothing is guessed
+    assert!(
+        item.get("into").is_none() && item.get("target").is_none(),
+        "{item}"
+    );
+}

@@ -371,7 +371,9 @@ It contains `state` (`ok`, `partial`, `unknown`), `count`, `phases`,
 `truncated`, `items`, `landed_unpushed` and `landed_unpushed_complete`.
 Each item contains `id`, `title`, exact saved `head`, `phase`, `workflow`,
 `votes_summary`, `activity_epoch`, `blocking_count`, `nit_count`,
-`commit_count`, and `net_diff` (`additions`, `deletions`, `files`). The
+`commit_count`, `net_diff` (`additions`, `deletions`, `files`), `base` (the recorded base commit) and
+`worktree` (the path of the Change's worktree, null without one). The target of `land --into` is not part of the
+record, so the item has no target field. The
 review projection is shared with the local review command. A null count
 or statistic is unknown. A truncated list has phase counts for the
 returned rows only, while `count` is the total number of recorded open

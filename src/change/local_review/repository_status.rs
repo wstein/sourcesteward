@@ -354,6 +354,10 @@ pub(crate) fn open_changes(
             }
             None => Value::Null,
         };
+        row["base"] = json!(subject.change.base().ok().map(|base| base.to_string()));
+        row["worktree"] = json!(ctx
+            .worktree_of(&subject.change)
+            .map(|path| path.display().to_string()));
         if let Err(reason) = owned {
             row["stats_reason"] = json!(reason);
         } else if row["net_diff"].is_null() {
