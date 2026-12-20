@@ -657,14 +657,14 @@ mod tests {
     fn legacy_carry_cannot_replace_the_same_reviewers_current_negative_vote() {
         let clear = json!({"kind":"review", "author":"sol-1", "head":"old", "patch_id":"patch",
             "line":"Review: CLEAR head=old patch-id=patch pr=none", "votes":{"Code-Review":2}});
-        let source = score(&[&clear], "terra", "terra", &BTreeMap::new());
+        let source = score(&[&clear], &BTreeSet::from(["terra".to_owned()]), "terra", &BTreeMap::new());
         assert_eq!(source.verdict, "clear");
         let previous = BTreeMap::from([("old".to_owned(), source)]);
         let negative = json!({"kind":"review", "author":"sol-1", "head":"new", "patch_id":"patch",
             "line":"Review: FINDINGS head=new patch-id=patch pr=none", "votes":{"Code-Review":-1}});
         let carry =
             json!({"kind":"carry", "author":"sol-2", "from":"old", "votes":{"Code-Review":2}});
-        let result = score(&[&negative, &carry], "terra", "terra", &previous);
+        let result = score(&[&negative, &carry], &BTreeSet::from(["terra".to_owned()]), "terra", &previous);
         assert_eq!(result.verdict, "findings");
         assert_eq!(result.selected_vote().unwrap().1.value, -1);
     }
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn legacy_independent_negative_without_a_protocol_line_still_vetoes() {
         let negative = json!({"kind":"review", "author":"sol-1", "votes":{"Code-Review":-1}});
-        let result = score(&[&negative], "terra", "terra", &BTreeMap::new());
+        let result = score(&[&negative], &BTreeSet::from(["terra".to_owned()]), "terra", &BTreeMap::new());
         assert_eq!(result.verdict, "findings");
     }
 
@@ -681,7 +681,7 @@ mod tests {
         let request = json!({"kind":"request", "author":"terra-1"});
         let negative = json!({"kind":"review", "author":"terra-1", "head":"head", "patch_id":"patch",
             "line":"Review: FINDINGS head=head patch-id=patch pr=none", "votes":{"Code-Review":-2}});
-        let result = score(&[&request, &negative], "terra-2", "", &BTreeMap::new());
+        let result = score(&[&request, &negative], &BTreeSet::from(["terra-2".to_owned()]), "", &BTreeMap::new());
         assert_eq!(result.verdict, "no-review");
         assert!(result.selected_vote().is_none());
         assert_eq!(result.informational["terra-1"].value, -2);
