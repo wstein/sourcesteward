@@ -2692,8 +2692,8 @@ fn a_path_that_looks_like_ls_files_flags_is_not_intent_to_add() {
             hunk["id"].as_str().unwrap(),
         ],
     );
-    assert_eq!(code, 0, "{raw}");
-    assert_ne!(plan["error"]["code"], "intent-to-add", "{raw}");
+    assert_eq!(code, 1, "{raw}");
+    assert_eq!(plan["error"]["code"], "unrelated-staged", "{raw}");
 }
 
 #[test]

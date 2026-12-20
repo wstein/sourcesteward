@@ -310,8 +310,12 @@ fn intent_to_add(root: &Path, path: &str) -> Result<bool, Fail> {
             path: path_arg(path)?,
         },
     )?);
-    for line in out.lines() {
-        let Some(flags) = line.split("flags:").nth(1) else {
+    // The path line is not indented and may contain `flags:`; the stat line is indented.
+    for line in out
+        .lines()
+        .filter(|line| line.starts_with(char::is_whitespace))
+    {
+        let Some((_, flags)) = line.split_once("flags:") else {
             continue;
         };
         let flags = u32::from_str_radix(flags.trim(), 16).unwrap_or(0);
@@ -798,53 +802,71 @@ fn split_count(part: &str) -> Option<(u32, u32)> {
     }
 }
 
-fn summary_path(raw: &str) -> Result<String, (&'static str, String)> {
-    let token = raw.trim();
-    let bytes = if token.as_bytes().first() == Some(&b'"') {
-        split_diff_token(token.as_bytes())
-            .map(|(token, _)| token)
-            .unwrap_or(token.as_bytes())
-    } else {
-        token.as_bytes()
-    };
-    classify_path(unquote_token(bytes))
-}
-
-fn diff_metas(_diff: &[u8]) -> Vec<Value> {
-    Vec::new()
-}
-
-fn summary_meta(root: &Path) -> Result<(Vec<Value>, Vec<Value>), Fail> {
-    let out = text(&git(root, WorktreeOp::DiffSummary)?);
-    let mut found = Vec::new();
-    let mut refused = Vec::new();
-    for line in out.lines() {
-        if let Some(rest) = line.trim_start().strip_prefix("mode change ") {
-            let mut parts = rest.splitn(3, ' ');
-            let old_mode = parts.next().unwrap_or("");
-            let arrow = parts.next().unwrap_or("");
-            let tail = parts.next().unwrap_or("");
-            if arrow != "=>" {
-                continue;
+/// Pure renames and mode changes have no `@@` hunk, so they are read from the header of the
+/// same `-U0` diff that lists the hunks. The header names the paths exactly (`rename from`,
+/// `rename to`), so a compact summary form (`d/{a => b}`) or a name with ` => ` is not parsed.
+/// A path that is refused is already named by `parse_diff_hunks`; it is not listed twice.
+fn diff_metas(diff: &[u8]) -> Vec<Value> {
+    let mut metas = Vec::new();
+    let mut lines = diff.split_inclusive(|b| *b == b'\n').peekable();
+    while let Some(line) = lines.next() {
+        let header = trim_nl(line);
+        if !header.starts_with(b"diff --git ") {
+            continue;
+        }
+        let mut preamble: Vec<&[u8]> = Vec::new();
+        while let Some(next) = lines.peek() {
+            if next.starts_with(b"@@") || trim_nl(next).starts_with(b"diff --git ") {
+                break;
             }
-            let Some((new_mode, path_raw)) = tail.split_once(' ') else {
-                continue;
-            };
-            let path = match summary_path(path_raw) {
-                Ok(path) => path,
-                Err((reason, shown)) => {
-                    refused.push(json!({
-                        "path": shown,
-                        "reason": reason,
-                        "message": path_message(reason),
-                    }));
-                    continue;
-                }
-            };
-            let body = format!("mode change {old_mode} => {new_mode} {path}\n");
-            found.push(json!({
-                "id": hunk_id(&path, 0, 0, 0, 0, body.as_bytes()),
-                "path": path,
+            preamble.push(next);
+            lines.next();
+        }
+        let PathChoice::Paths(old_path, new_path) = decide_paths(header, &preamble) else {
+            continue;
+        };
+        let mut old_mode = None;
+        let mut new_mode = None;
+        let mut pct = None;
+        let mut renamed = false;
+        for pre in &preamble {
+            let pre = trim_nl(pre);
+            if let Some(rest) = pre.strip_prefix(b"old mode ") {
+                old_mode = Some(text(rest));
+            } else if let Some(rest) = pre.strip_prefix(b"new mode ") {
+                new_mode = Some(text(rest));
+            } else if let Some(rest) = pre.strip_prefix(b"similarity index ") {
+                pct = text(rest).trim_end_matches('%').parse::<u32>().ok();
+            } else if pre.starts_with(b"rename from ") || pre.starts_with(b"rename to ") {
+                renamed = true;
+            }
+        }
+        if renamed {
+            let pct = pct.unwrap_or(100);
+            let mut body = format!("rename {old_path} => {new_path} ({pct}%)\n");
+            let mut entry = json!({
+                "path": new_path,
+                "old_path": old_path,
+                "old_start": 0,
+                "old_count": 0,
+                "new_start": 0,
+                "new_count": 0,
+                "kind": "renamed",
+                "similarity": pct,
+            });
+            if let (Some(old_mode), Some(new_mode)) = (old_mode, new_mode) {
+                body.push_str(&format!("mode change {old_mode} => {new_mode}\n"));
+                entry["old_mode"] = json!(old_mode);
+                entry["new_mode"] = json!(new_mode);
+            }
+            entry["id"] = json!(hunk_id(&new_path, 0, 0, 0, 0, body.as_bytes()));
+            entry["text"] = json!(body);
+            metas.push(entry);
+        } else if let (Some(old_mode), Some(new_mode)) = (old_mode, new_mode) {
+            let body = format!("mode change {old_mode} => {new_mode} {new_path}\n");
+            metas.push(json!({
+                "id": hunk_id(&new_path, 0, 0, 0, 0, body.as_bytes()),
+                "path": new_path,
                 "old_start": 0,
                 "old_count": 0,
                 "new_start": 0,
@@ -854,78 +876,9 @@ fn summary_meta(root: &Path) -> Result<(Vec<Value>, Vec<Value>), Fail> {
                 "old_mode": old_mode,
                 "new_mode": new_mode,
             }));
-            continue;
-        }
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("rename ") {
-            if let Some((paths, pct)) = rest.rsplit_once(" (") {
-                let Some(pct) = pct.strip_suffix("%)") else {
-                    continue;
-                };
-                let (old_path, new_path) = if let Some((prefix, brace)) = paths.split_once(" {") {
-                    let Some(brace) = brace.strip_suffix('}') else {
-                        continue;
-                    };
-                    let Some((old_name, new_name)) = brace.split_once(" => ") else {
-                        continue;
-                    };
-                    (
-                        format!("{prefix}{old_name}").replace("//", "/"),
-                        format!("{prefix}{new_name}").replace("//", "/"),
-                    )
-                } else if let Some((old_path, new_path)) = split_arrow(paths) {
-                    (old_path.to_string(), new_path.to_string())
-                } else {
-                    continue;
-                };
-                let (old_path, new_path) = match (summary_path(&old_path), summary_path(&new_path))
-                {
-                    (Ok(old_path), Ok(new_path)) => (old_path, new_path),
-                    (Err((reason, shown)), _) | (_, Err((reason, shown))) => {
-                        refused.push(json!({
-                            "path": shown,
-                            "reason": reason,
-                            "message": path_message(reason),
-                        }));
-                        continue;
-                    }
-                };
-                let body = format!("rename {old_path} => {new_path} ({pct}%)\n");
-                found.push(json!({
-                    "id": hunk_id(&new_path, 0, 0, 0, 0, body.as_bytes()),
-                    "path": new_path,
-                    "old_path": old_path,
-                    "old_start": 0,
-                    "old_count": 0,
-                    "new_start": 0,
-                    "new_count": 0,
-                    "text": body,
-                    "kind": "renamed",
-                    "similarity": pct.parse::<u32>().unwrap_or(100),
-                }));
-            }
         }
     }
-    Ok((found, refused))
-}
-
-/// Split `old => new` outside quotes, so a quoted path may contain spaces.
-fn split_arrow(paths: &str) -> Option<(&str, &str)> {
-    let bytes = paths.as_bytes();
-    let mut i = 0;
-    let mut quoted = false;
-    while i + 4 <= bytes.len() {
-        if bytes[i] == b'"' && (i == 0 || bytes[i - 1] != b'\\') {
-            quoted = !quoted;
-            i += 1;
-            continue;
-        }
-        if !quoted && bytes[i..i + 4] == *b" => " {
-            return Some((&paths[..i], &paths[i + 4..]));
-        }
-        i += 1;
-    }
-    None
+    metas
 }
 
 fn untracked_hunk(root: &Path, path: &str) -> Result<Option<Value>, Fail> {
@@ -945,20 +898,20 @@ fn untracked_hunk(root: &Path, path: &str) -> Result<Option<Value>, Fail> {
         return Ok(None);
     }
     let data = fs::read(&full).map_err(|e| Fail::new("worktree", e.to_string(), 1))?;
-    if std::str::from_utf8(&data).is_err() {
-        return Ok(Some(json!({
-            "refused": true,
-            "path": path,
-            "reason": "non-utf8-text",
-            "message": path_message("non-utf8-text"),
-        })));
-    }
     if data.iter().take(8000).any(|b| *b == 0) {
         return Ok(Some(json!({
             "refused": true,
             "path": path,
             "reason": "binary",
             "message": "untracked binary file refused",
+        })));
+    }
+    if std::str::from_utf8(&data).is_err() {
+        return Ok(Some(json!({
+            "refused": true,
+            "path": path,
+            "reason": "non-utf8-text",
+            "message": path_message("non-utf8-text"),
         })));
     }
     let lines = split_keep(&data);
@@ -1111,9 +1064,7 @@ pub fn list_hunks(root: &Path, only: &[String]) -> Result<Value, Fail> {
         }
         hunks.push(entry);
     }
-    let (metas, summary_refused) = summary_meta(root)?;
-    refused.extend(summary_refused);
-    for meta in metas {
+    for meta in diff_metas(&diff) {
         let skip = meta["kind"] == "renamed"
             && hunks
                 .iter()
@@ -1327,6 +1278,28 @@ pub fn renumber_selected_for_apply(selected: &[Value]) -> Vec<Value> {
     out
 }
 
+/// Git quotes a header path that holds `"`, `\\` or a control character.
+fn git_quote(path: &str) -> String {
+    if !path
+        .chars()
+        .any(|c| c == '"' || c == '\\' || c.is_control())
+    {
+        return path.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if c.is_control() => out.push_str(&format!("\\{:03o}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn build_patch(hunk: &Value) -> Vec<u8> {
     let path = hunk["path"].as_str().unwrap_or("");
     let kind = hunk["kind"].as_str().unwrap_or("modified");
@@ -1334,7 +1307,11 @@ fn build_patch(hunk: &Value) -> Vec<u8> {
     if kind == "mode" {
         let old_mode = hunk["old_mode"].as_str().unwrap_or("");
         let new_mode = hunk["new_mode"].as_str().unwrap_or("");
-        return format!("diff --git a/{path} b/{path}\nold mode {old_mode}\nnew mode {new_mode}\n")
+        let (a, b) = (
+            git_quote(&format!("a/{path}")),
+            git_quote(&format!("b/{path}")),
+        );
+        return format!("diff --git {a} {b}\nold mode {old_mode}\nnew mode {new_mode}\n")
             .into_bytes();
     }
     if kind == "untracked" || kind == "added" {
@@ -1361,8 +1338,12 @@ fn build_patch(hunk: &Value) -> Vec<u8> {
     if kind == "renamed" {
         let old_path = hunk["old_path"].as_str().unwrap_or(path);
         let pct = hunk["similarity"].as_u64().unwrap_or(100);
+        let modes = match (hunk["old_mode"].as_str(), hunk["new_mode"].as_str()) {
+            (Some(old), Some(new)) => format!("old mode {old}\nnew mode {new}\n"),
+            _ => String::new(),
+        };
         let mut header = format!(
-            "diff --git a/{old_path} b/{path}\nsimilarity index {pct}%\nrename from {old_path}\nrename to {path}\n"
+            "diff --git a/{old_path} b/{path}\n{modes}similarity index {pct}%\nrename from {old_path}\nrename to {path}\n"
         )
         .into_bytes();
         if hunk["old_count"].as_u64() == Some(0)
@@ -1435,7 +1416,17 @@ fn plan_index_actions(root: &Path, plan: &Value, new_commit: &str) -> Result<Vec
                 }
             }
             "staged-full" => {
-                actions.push(json!({"path": path, "action": "leave", "reason": "staged-full"}))
+                // The index holds the new blob but maybe the old mode (`git mv`, then `chmod`).
+                let index_mode = hunk["index_entry"]
+                    .as_str()
+                    .and_then(|entry| entry.split_whitespace().next());
+                match entry {
+                    Some((mode, oid)) if index_mode.is_some_and(|m| m != mode) => {
+                        actions.push(json!({"path": path, "action": "set-to-new-head", "reason": "staged-full-mode", "mode": mode, "oid": oid}));
+                    }
+                    _ => actions
+                        .push(json!({"path": path, "action": "leave", "reason": "staged-full"})),
+                }
             }
             _ => {
                 return Err(Fail::new(
