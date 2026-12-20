@@ -1,0 +1,249 @@
+//! What `stw status` reports about worktrees: the changed files of each open Change and the worktrees of a
+//! repository with the rule that decides which of them are shown.
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde_json::{json, Value};
+
+use crate::change::store::{Ctx, Worktree, CLOSED, LIVE};
+use crate::git_runner::{self, Op, WorktreeOp};
+
+/// Paths listed per Change; `count` always holds the full number.
+const MAX_DIRTY_ITEMS: usize = 50;
+/// A worktree without a Change and without changed files is shown from this age on.
+pub(crate) const STALE_DAYS: u64 = 7;
+/// The status of a repository may spend this long on worktrees (the shared deadline of status still applies).
+const BUDGET: Duration = Duration::from_secs(3);
+
+fn dirty_unknown(state: &str) -> Value {
+    json!({"state":state,"count":null,"items":[],"truncated":false})
+}
+
+/// The paths with changes in `dir`, from `git status --porcelain -z --untracked-files=all` (the same call the
+/// close checks use). `state` is `ok`, `partial` (the time ran out before git was asked) or `unknown` (git failed).
+pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
+    if Instant::now() >= deadline {
+        return dirty_unknown("partial");
+    }
+    let Ok(out) = git_runner::shared().run(dir, Op::Worktree(WorktreeOp::StatusAll)) else {
+        return dirty_unknown("unknown");
+    };
+    let mut entries = out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty());
+    let mut items = Vec::new();
+    let mut count = 0usize;
+    while let Some(entry) = entries.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let (x, y) = (entry[0], entry[1]);
+        let renamed = matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C');
+        if renamed {
+            entries.next(); // the old name follows as its own record
+        }
+        let status = if x == b'?' {
+            "untracked"
+        } else if renamed {
+            "renamed"
+        } else if x == b'A' {
+            "added"
+        } else if x == b'D' || y == b'D' {
+            "deleted"
+        } else {
+            "modified"
+        };
+        count += 1;
+        if items.len() < MAX_DIRTY_ITEMS {
+            items.push(json!({"path": super::repository_status::display_path(&entry[3..]), "status": status}));
+        }
+    }
+    json!({"state":"ok","count":count,"items":items,"truncated":count > items.len()})
+}
+
+/// `dirty_files` of the worktree of an open Change; null when it has no usable worktree.
+pub(super) fn dirty_files_of(
+    ctx: &Ctx,
+    change: &crate::change::store::Change,
+    deadline: Instant,
+) -> Value {
+    match ctx.worktree_state(change) {
+        Worktree::Ok { path, .. } => dirty_files(&path, deadline),
+        _ => Value::Null,
+    }
+}
+
+/// The attention reason `dirty`: some open Change has changed files in its worktree.
+pub(crate) fn has_dirty_change(open_changes: &Value) -> bool {
+    open_changes["items"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|row| row["dirty_files"]["count"].as_u64().is_some_and(|n| n > 0))
+    })
+}
+
+/// Rows of an open Change with changed files: the next step.
+pub(super) fn dirty_action(dirty: &Value) -> Value {
+    if dirty["count"].as_u64().is_some_and(|n| n > 0) {
+        json!("commit-or-discard")
+    } else {
+        Value::Null
+    }
+}
+
+/// Whole days since the worktree was last used, from the newer of the modification times of its
+/// `logs/HEAD` (appended on every commit, checkout and rebase there) and `HEAD`; the folder itself when the
+/// administrative directory has neither. Reading never changes these files, unlike the index.
+fn age_days(git_dir: &Path, dir: &Path) -> Option<u64> {
+    let newest = ["logs/HEAD", "HEAD"]
+        .iter()
+        .filter_map(|f| std::fs::metadata(git_dir.join(f)).ok()?.modified().ok())
+        .max()
+        .or_else(|| std::fs::metadata(dir).ok()?.modified().ok())?;
+    let secs = SystemTime::now()
+        .duration_since(newest)
+        .unwrap_or_default()
+        .as_secs();
+    Some(secs / 86_400)
+}
+
+fn in_trash(dir: &Path) -> bool {
+    crate::status::in_trash(dir)
+}
+
+struct Row {
+    dir: PathBuf,
+    git_dir: PathBuf,
+    branch: Option<String>,
+    missing: bool,
+    main: bool,
+}
+
+/// The worktrees of the repository at `path`: path, kind, head, branch, changed files, unsaved commits (of a
+/// Change), age and whether the owner's rule shows it. Null when the repository cannot be read.
+pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<Instant>) -> Value {
+    let deadline =
+        (Instant::now() + BUDGET).min(shared_deadline.unwrap_or_else(|| Instant::now() + BUDGET));
+    let Ok(ctx) = Ctx::open_for_status(path) else {
+        return Value::Null;
+    };
+    let Ok(found) = crate::repo::worktrees::scan(&ctx.repo) else {
+        return Value::Null;
+    };
+    let mut rows: Vec<Row> = Vec::new();
+    if let Some(dir) = &found.main_dir {
+        rows.push(Row {
+            dir: dir.clone(),
+            git_dir: ctx.repo.common_dir().to_path_buf(),
+            branch: None,
+            missing: false,
+            main: true,
+        });
+    }
+    for l in found.linked.iter().chain(&found.relative) {
+        rows.push(Row {
+            dir: l.dir.clone(),
+            git_dir: l.git_dir.clone(),
+            branch: l.branch.clone(),
+            missing: !l.dir.is_dir(),
+            main: false,
+        });
+    }
+    for st in &found.stale {
+        rows.push(Row {
+            dir: st.path.clone(),
+            git_dir: st.git_dir.clone(),
+            branch: st.branch.clone(),
+            missing: true,
+            main: false,
+        });
+    }
+    let show = crate::repo::worktrees::show;
+    let live: Vec<String> = ctx
+        .ids(LIVE)
+        .map(|s| s.into_iter().collect())
+        .unwrap_or_default();
+    let closed = ctx.ids(CLOSED).unwrap_or_default();
+    let mut owner_of: BTreeMap<String, String> = BTreeMap::new();
+    let mut bases = Vec::new();
+    for id in &live {
+        if let Ok(change) = ctx.load_for_status(id) {
+            if let Some(dir) = ctx.worktree_of(&change) {
+                owner_of.insert(show(&dir), id.clone());
+            }
+            if let Ok(base) = change.base() {
+                bases.push(base);
+            }
+        }
+    }
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for row in rows {
+        let shown_path = show(&row.dir);
+        let (head, branch) = match ctx.head_of(&row.git_dir) {
+            Ok((head, branch)) => (
+                head,
+                branch.and_then(|b| b.strip_prefix("refs/heads/").map(str::to_string)),
+            ),
+            Err(_) => (None, row.branch.clone()),
+        };
+        let branch = branch.or(row.branch.clone());
+        let age = age_days(&row.git_dir, &row.dir);
+        let dir_name = row.dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let mut change_id: Option<String> = None;
+        let kind = if row.main {
+            "main-checkout"
+        } else if in_trash(&row.dir) {
+            "trash"
+        } else if row.missing {
+            "missing"
+        } else if let Some(id) = owner_of.get(&shown_path) {
+            change_id = Some(id.clone());
+            "change"
+        } else if closed.contains(dir_name) {
+            change_id = Some(dir_name.to_string());
+            "closed-change"
+        } else if branch.as_deref().is_some_and(|b| {
+            ctx.reference(&format!("refs/heads/{b}"))
+                .ok()
+                .flatten()
+                .is_some_and(|tip| {
+                    bases.iter().any(|base| {
+                        crate::repo::is_ancestor(&ctx.repo, *base, tip).unwrap_or(false)
+                    })
+                })
+        }) {
+            "integration"
+        } else {
+            "unknown"
+        };
+        let item = change_id
+            .as_deref()
+            .filter(|_| kind == "change")
+            .and_then(|id| {
+                open_changes["items"]
+                    .as_array()?
+                    .iter()
+                    .find(|r| r["id"] == id)
+            });
+        let dirty_count: Option<u64> = match kind {
+            "change" => item.and_then(|r| r["dirty_files"]["count"].as_u64()),
+            "integration" | "unknown" => dirty_files(&row.dir, deadline)["count"].as_u64(),
+            _ => None,
+        };
+        let unsaved = item.map(|r| r["workflow"]["unsaved_head"].is_string());
+        let shown = match kind {
+            "trash" | "closed-change" | "missing" => true,
+            "integration" | "unknown" => {
+                dirty_count.is_none_or(|n| n > 0) || age.is_some_and(|d| d >= STALE_DAYS)
+            }
+            _ => false,
+        };
+        out.push((
+            shown_path.clone(),
+            json!({"path": shown_path, "kind": kind, "change_id": change_id,
+                   "head": head.map(|h| h.to_string()), "branch": branch,
+                   "dirty_count": dirty_count, "unsaved": unsaved,
+                   "age_days": age, "shown": shown}),
+        ));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Array(out.into_iter().map(|(_, v)| v).collect())
+}

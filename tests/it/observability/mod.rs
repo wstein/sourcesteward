@@ -6,6 +6,7 @@ pub(crate) mod status_flags;
 pub(crate) mod status_hook_hint;
 pub(crate) mod status_notices;
 pub(crate) mod status_review;
+pub(crate) mod status_worktrees;
 pub(crate) mod watch_command;
 pub(crate) mod watch_core;
 pub(crate) mod watch_reader;

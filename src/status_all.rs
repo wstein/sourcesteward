@@ -540,6 +540,7 @@ pub fn render(
         {
             status::render_open_changes(&mut out, &s.open_changes);
         }
+        status::render_worktrees(&mut out, &s.worktrees_report);
         status::render_hotspots(&mut out, &s.hotspots, &mut predictions_left);
     }
     let t = status::totals(list);

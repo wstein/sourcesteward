@@ -435,7 +435,7 @@ impl WorktreeInfo {
 }
 
 /// A worktree that `stw change` moved into `.worktrees/.trash/` when it closed its Change: not a worktree in use.
-fn in_trash(dir: &std::path::Path) -> bool {
+pub(crate) fn in_trash(dir: &std::path::Path) -> bool {
     let mut up = dir.ancestors().skip(1);
     up.next().and_then(|p| p.file_name()) == Some(std::ffi::OsStr::new(".trash"))
         && up.next().and_then(|p| p.file_name()) == Some(std::ffi::OsStr::new(".worktrees"))
@@ -494,6 +494,8 @@ pub struct RepoStatus {
     pub facts: HeadFacts,
     pub changes: Changes,
     pub open_changes: Value,
+    /// Every worktree of the repository with its kind and whether it is shown (null when not read).
+    pub worktrees_report: Value,
     pub hotspots: Vec<Value>,
     pub stash: usize,
     pub op: Option<&'static str>,
@@ -565,6 +567,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         facts: HeadFacts::default(),
         changes: Changes::default(),
         open_changes: Value::Null,
+        worktrees_report: Value::Null,
         hotspots: Vec::new(),
         stash: 0,
         op: None,
@@ -619,6 +622,8 @@ pub fn collect_local(
             s.facts.upstream.tip,
             opts.change_deadline,
         );
+        s.worktrees_report =
+            crate::change::local_review::worktrees_report(&r.path, &s.open_changes, opts.change_deadline);
         s.changes = changes(&repo, true)?;
         s.stash = stash_count(&repo);
         s.branches_local = repo::local_branches(&repo).ok().map(|b| b.len());
@@ -948,6 +953,9 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     if s.changes.conflicts > 0 {
         v.push("conflicts".into());
     }
+    if crate::change::local_review::has_dirty_change(&s.open_changes) {
+        v.push("dirty".into());
+    }
     if s.changes.staged > 0 {
         v.push("staged".into());
     }
@@ -1132,6 +1140,7 @@ pub fn to_json(
                 "changes": {"staged": s.changes.staged, "unstaged": s.changes.unstaged,
                             "untracked": s.changes.untracked, "conflicts": s.changes.conflicts},
                 "open_changes": s.open_changes,
+                "worktrees": s.worktrees_report,
                 "hotspots": s.hotspots,
                 "stash": s.stash,
                 "operation": jopt(s.op),
@@ -1319,6 +1328,17 @@ pub fn explain(s: &RepoStatus, reason: &str) -> String {
             "{} with merge conflicts: resolve them and stage the result",
             paths(c.conflicts)
         ),
+        "dirty" => {
+            let n = s.open_changes["items"].as_array().map_or(0, |rows| {
+                rows.iter()
+                    .filter(|r| r["dirty_files"]["count"].as_u64().is_some_and(|n| n > 0))
+                    .count()
+            });
+            format!(
+                "{n} open Change{} with changed files in the worktree: commit them or discard them",
+                if n == 1 { "" } else { "s" }
+            )
+        }
         "staged" => format!(
             "{} staged but not committed: commit them or unstage them",
             paths(c.staged)
@@ -1511,6 +1531,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             }
         }
         render_open_changes(&mut out, &s.open_changes);
+        render_worktrees(&mut out, &s.worktrees_report);
         render_hotspots(&mut out, &s.hotspots, &mut predictions_left);
         if let Some(op) = s.op {
             out += &format!("    operation in progress: {op}\n");
@@ -1664,6 +1685,40 @@ pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Value], remaining: &
     }
 }
 
+/// The section `Worktrees` of a repository: only the entries with `shown`, one line each. Worktrees of a
+/// Change are not listed here; they are part of the list of Changes.
+pub(crate) fn render_worktrees(out: &mut String, worktrees: &Value) {
+    let shown: Vec<&Value> = worktrees
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["shown"] == true)
+        .collect();
+    if shown.is_empty() {
+        return;
+    }
+    out.push_str("    Worktrees\n");
+    for w in shown {
+        let head = w["head"].as_str().map_or("-", short);
+        out.push_str(&format!(
+            "      {:<13} {}  {}  {}",
+            w["kind"].as_str().unwrap_or("unknown"),
+            esc(w["path"].as_str().unwrap_or("?")),
+            head,
+            w["branch"].as_str().map_or("detached".to_string(), esc)
+        ));
+        match w["dirty_count"].as_u64() {
+            Some(1) => out.push_str(" · 1 changed file"),
+            Some(n) if n > 1 => out.push_str(&format!(" · {n} changed files")),
+            _ => {}
+        }
+        if let Some(d) = w["age_days"].as_u64() {
+            out.push_str(&format!(" · {d} day{} old", if d == 1 { "" } else { "s" }));
+        }
+        out.push('\n');
+    }
+}
+
 pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
     let Some(count) = changes["count"].as_u64() else {
         if changes["state"] == "unknown" {
@@ -1748,6 +1803,14 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
             }
             if let Some(reason) = row["stats_reason"].as_str() {
                 out.push_str(&format!(" · counts unknown: {reason}"));
+            }
+            match row["dirty_files"]["count"].as_u64() {
+                Some(1) => out.push_str(" · 1 changed file"),
+                Some(n) if n > 1 => out.push_str(&format!(" · {n} changed files")),
+                None if matches!(row["dirty_files"]["state"].as_str(), Some("partial" | "unknown")) => {
+                    out.push_str(" · changed files: unknown")
+                }
+                _ => {}
             }
             out.push('\n');
         }

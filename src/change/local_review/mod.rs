@@ -9,6 +9,8 @@ mod repository_status;
 mod store;
 mod versions;
 pub(crate) use repository_status::open_changes;
+mod worktrees;
+pub(crate) use worktrees::{has_dirty_change, report as worktrees_report};
 
 use serde_json::{json, Value};
 

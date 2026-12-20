@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use gix::ObjectId;
 use serde_json::{json, Value};
 
-use super::{commands, versions::Subject};
+use super::{commands, versions::Subject, worktrees};
 use crate::change::{
     lookup, proof,
     store::{Change, Ctx, CLOSED, LIVE},
@@ -141,6 +141,10 @@ fn net_diff(ctx: &Ctx, change: &Change, count: usize) -> Option<NetDiff> {
 }
 
 /// Escape paths only after counting raw bytes so display-equivalent paths cannot merge.
+pub(super) fn display_path(path: &[u8]) -> String {
+    display_hotspot_path(path)
+}
+
 fn display_hotspot_path(path: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(path) {
         return crate::github::reads::escape_untrusted(text, usize::MAX).0;
@@ -339,6 +343,8 @@ pub(crate) fn open_changes(
             .unwrap_or_else(|_| unknown_row(&subject.change.id));
         let owned = owned_count(&ctx, &subject.change, records, deadline);
         row["commit_count"] = json!(owned.as_ref().ok());
+        row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subject.change, deadline);
+        row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
         row["net_diff"] = match owned
             .ok()
             .filter(|_| Instant::now() < deadline)
