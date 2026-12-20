@@ -1,0 +1,830 @@
+//! `stw watch --changes`: the local events of the Changes (spec 9c). Every test runs the real binary against a throwaway
+//! repository and a state directory outside of it. No GitHub, no network: a `gh` stub that records its calls proves it.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::changes::change::{commit, fixture, git, json as change, start, state};
+use crate::common::Fx;
+
+fn stw(repo: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+    command
+        .current_dir(repo)
+        .env_remove("STW_AGENT")
+        .env_remove("STW_MODEL")
+        .stdin(Stdio::null());
+    command
+}
+
+fn state_dir(name: &str, fx: &Fx) -> PathBuf {
+    fx.path
+        .parent()
+        .unwrap()
+        .join(format!("watch-state-{name}"))
+}
+
+/// `stw watch --changes --once` with the given extra arguments: (exit code, the event lines, stderr).
+fn once(repo: &Path, dir: &Path, extra: &[&str]) -> (i32, Vec<Value>, String) {
+    let output = stw(repo)
+        .args(["watch", "--changes", "--once", "--state-dir"])
+        .arg(dir)
+        .args(extra)
+        .output()
+        .unwrap();
+    parse(output)
+}
+
+fn parse(output: Output) -> (i32, Vec<Value>, String) {
+    let lines = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .collect();
+    (
+        output.status.code().unwrap(),
+        lines,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn kinds(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["kind"].as_str().unwrap()).collect()
+}
+
+fn of_kind<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events.iter().filter(|e| e["kind"] == kind).collect()
+}
+
+fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let output = stw(repo)
+        .arg("review")
+        .args(args)
+        .args(["--as", agent, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {output:?}"))
+}
+
+fn claim(repo: &Path, agent: &str, id: &str, extra: &[&str]) {
+    let output = stw(repo)
+        .args(["claim", id, "--as", agent, "--json"])
+        .args(extra)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// A repository with one saved Change owned by `author-1`: (fixture, id, worktree, head).
+fn saved() -> (Fx, String, PathBuf, String) {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "notes.txt", "first\nsecond\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    claim(&fx.path, "author-1", &id, &[]);
+    (fx, id, ws, head)
+}
+
+/// A +2 with the reason the review needs for a CLEAR.
+fn clear(repo: &Path, agent: &str, head: &str) {
+    let body = repo.parent().unwrap().join("clear-reason.txt");
+    fs::write(&body, "checked the range\n").unwrap();
+    review(
+        repo,
+        agent,
+        &[
+            "post",
+            "--head",
+            head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            body.to_str().unwrap(),
+        ],
+        0,
+    );
+}
+
+fn phase_of(repo: &Path, id: &str) -> String {
+    review(repo, "author-1", &["status", id], 0)["subjects"][0]["phase"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn request(repo: &Path, id: &str, reviewers: &[&str]) {
+    let mut args = vec!["start", id];
+    for reviewer in reviewers {
+        args.extend(["--reviewer", reviewer]);
+    }
+    review(repo, "author-1", &args, 0);
+}
+
+// (2) The first run prints the snapshot and nothing else.
+#[test]
+fn the_first_run_prints_one_snapshot_and_no_flood() {
+    let (fx, id, _, _) = saved();
+    request(&fx.path, &id, &["rev-1"]);
+    let dir = state_dir("first", &fx);
+    let (code, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(code, 0);
+    assert_eq!(kinds(&events), ["snapshot"], "{events:?}");
+    let listed = &events[0]["details"]["detail"]["changes"];
+    assert_eq!(listed[0]["id"], id.as_str());
+    assert_eq!(events[0]["details"]["detail"]["count"], 1);
+    // The second run has nothing new: the snapshot moved the cursor past the existing chain.
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(events, Vec::<Value>::new());
+}
+
+// (1) A new review action is one event, and the next cycle does not print it again.
+#[test]
+fn a_new_review_entry_is_one_event_and_not_repeated() {
+    let (fx, id, _, head) = saved();
+    let dir = state_dir("one", &fx);
+    once(&fx.path, &dir, &[]);
+    request(&fx.path, &id, &["rev-1"]);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    let requested = of_kind(&events, "review-requested");
+    assert_eq!(requested.len(), 1, "{events:?}");
+    let details = &requested[0]["details"];
+    assert_eq!(details["change"], id.as_str());
+    assert_eq!(details["head"], head.as_str());
+    assert_eq!(details["actor"], "author-1");
+    assert_eq!(details["detail"]["reviewers"], json!(["rev-1"]));
+    let (_, again, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(again, Vec::<Value>::new(), "the cursor must move on");
+    // A vote and a finding are one event each.
+    review(
+        &fx.path,
+        "rev-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "2",
+            "--severity",
+            "blocking",
+            "--text",
+            "off by one",
+        ],
+        0,
+    );
+    review(
+        &fx.path,
+        "rev-1",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(of_kind(&events, "finding-opened").len(), 1, "{events:?}");
+    assert_eq!(of_kind(&events, "vote-posted").len(), 1, "{events:?}");
+    let finding = of_kind(&events, "finding-opened")[0];
+    assert_eq!(finding["details"]["detail"]["text"], "off by one");
+    assert_eq!(finding["details"]["detail"]["severity"], "blocking");
+    assert_eq!(
+        of_kind(&events, "vote-posted")[0]["details"]["detail"]["votes"]["Code-Review"],
+        -1
+    );
+}
+
+// (9) The phase of a phase-changed event is the phase of `stw review status`.
+#[test]
+fn the_phase_comes_from_the_review_status_projection() {
+    let (fx, id, _, head) = saved();
+    let dir = state_dir("phase", &fx);
+    once(&fx.path, &dir, &[]);
+    let mut seen = Vec::new();
+    for step in 0..3 {
+        match step {
+            0 => request(&fx.path, &id, &["rev-1"]),
+            1 => {
+                review(
+                    &fx.path,
+                    "rev-1",
+                    &["post", "--head", &head, "--vote", "Code-Review=-1"],
+                    0,
+                );
+            }
+            _ => clear(&fx.path, "rev-1", &head),
+        }
+        let (_, events, _) = once(&fx.path, &dir, &[]);
+        let changed = of_kind(&events, "phase-changed");
+        assert_eq!(changed.len(), 1, "step {step}: {events:?}");
+        let projected = phase_of(&fx.path, &id);
+        assert_eq!(
+            changed[0]["details"]["phase"],
+            projected.as_str(),
+            "step {step}"
+        );
+        assert_eq!(changed[0]["details"]["detail"]["new"], projected.as_str());
+        seen.push(projected);
+    }
+    assert_eq!(
+        seen,
+        ["awaiting-review", "changes-requested", "ready-to-land"]
+    );
+    // The old phase is the one of the step before.
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert!(events.is_empty());
+}
+
+// (3) --for: an agent sees what needs it, others do not, and the owner's own vote makes no ready-to-land.
+#[test]
+fn for_shows_the_attention_of_one_agent() {
+    let (fx, id, _, head) = saved();
+    let dirs: Vec<(&str, PathBuf)> = ["author-1", "rev-1", "rev-2"]
+        .into_iter()
+        .map(|agent| (agent, state_dir(agent, &fx)))
+        .collect();
+    let run = |agent: &str| {
+        let dir = &dirs.iter().find(|(name, _)| *name == agent).unwrap().1;
+        once(&fx.path, dir, &["--for", agent])
+    };
+    for (agent, _) in &dirs {
+        assert_eq!(kinds(&run(agent).1), ["snapshot"]);
+    }
+    request(&fx.path, &id, &["rev-1"]);
+    let shown = run("rev-1").1;
+    assert!(!shown.is_empty(), "rev-1 is asked for a review");
+    assert!(
+        shown
+            .iter()
+            .all(|e| e["details"]["detail"]["attention"] == "review-requested"),
+        "{shown:?}"
+    );
+    assert_eq!(run("rev-2").1, Vec::<Value>::new(), "rev-2 is not asked");
+    assert_eq!(run("author-1").1, Vec::<Value>::new(), "the owner waits");
+    // The owner votes +2 on the own work: that is no judgement, so nothing is ready to land.
+    clear(&fx.path, "author-1", &head);
+    assert_eq!(run("author-1").1, Vec::<Value>::new());
+    assert_eq!(run("rev-2").1, Vec::<Value>::new());
+    // An independent +2: the owner may land, the reviewer is done.
+    clear(&fx.path, "rev-1", &head);
+    let owner = run("author-1").1;
+    assert!(!owner.is_empty(), "{owner:?}");
+    assert!(
+        owner
+            .iter()
+            .all(|e| e["details"]["detail"]["attention"] == "ready-to-land"),
+        "{owner:?}"
+    );
+    assert_eq!(run("rev-1").1, Vec::<Value>::new());
+    assert_eq!(run("rev-2").1, Vec::<Value>::new());
+}
+
+fn watch_until(repo: &Path, dir: &Path, entry: &str, timeout: &str) -> (i32, Vec<Value>, String) {
+    let output = stw(repo)
+        .args([
+            "watch",
+            "--changes",
+            "--until-event",
+            entry,
+            "--interval",
+            "1s",
+            "--timeout",
+            timeout,
+            "--state-dir",
+        ])
+        .arg(dir)
+        .output()
+        .unwrap();
+    parse(output)
+}
+
+// (4) --until-event clear:ID meets a state that already holds, and one that comes later; the timeout is exit 4.
+#[test]
+fn until_clear_meets_the_present_state_a_later_event_and_times_out() {
+    let (fx, id, _, head) = saved();
+    request(&fx.path, &id, &["rev-1"]);
+    let (code, _, _) = watch_until(
+        &fx.path,
+        &state_dir("timeout", &fx),
+        &format!("clear:{id}"),
+        "2s",
+    );
+    assert_eq!(code, 4, "no CLEAR yet: the timeout");
+    // A later event: the watcher runs while the vote is posted.
+    let dir = state_dir("later", &fx);
+    let mut child = stw(&fx.path)
+        .args([
+            "watch",
+            "--changes",
+            "--until-event",
+            &format!("clear:{id}"),
+            "--interval",
+            "1s",
+            "--timeout",
+            "60s",
+            "--state-dir",
+        ])
+        .arg(&dir)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    clear(&fx.path, "rev-1", &head);
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the watcher did not end"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(0));
+    // The present state: a new watcher with a new state directory ends in its first cycle.
+    let now = Instant::now();
+    let (code, events, _) = watch_until(
+        &fx.path,
+        &state_dir("present", &fx),
+        &format!("clear:{id}"),
+        "60s",
+    );
+    assert_eq!(code, 0);
+    assert_eq!(kinds(&events), ["snapshot"]);
+    assert!(now.elapsed() < Duration::from_secs(20));
+    // landed:ID and phase:ID=NAME are states too.
+    let (code, _, _) = watch_until(
+        &fx.path,
+        &state_dir("phase", &fx),
+        &format!("phase:{id}=ready-to-land"),
+        "60s",
+    );
+    assert_eq!(code, 0);
+    let (code, _, _) = watch_until(
+        &fx.path,
+        &state_dir("notyet", &fx),
+        &format!("landed:{id}"),
+        "2s",
+    );
+    assert_eq!(code, 4);
+}
+
+// (5) A cursor that is no longer on the chain is told, never silence.
+#[test]
+fn a_cursor_missing_from_the_chain_is_unreadable_not_silent() {
+    let (fx, id, _, _) = saved();
+    request(&fx.path, &id, &["rev-1"]);
+    let dir = state_dir("prune", &fx);
+    once(&fx.path, &dir, &[]);
+    // Replace the chain by another one (a repair or a prune): the cursor commit is gone from it.
+    let meta = format!("refs/stw/review/{id}/meta");
+    git(&fx.path, &["update-ref", "-d", &meta]);
+    std::thread::sleep(Duration::from_millis(1100));
+    request(&fx.path, &id, &["rev-2"]);
+    let (code, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(code, 0);
+    let unreadable = of_kind(&events, "unreadable");
+    assert_eq!(unreadable.len(), 1, "{events:?}");
+    assert_eq!(
+        unreadable[0]["details"]["detail"]["reason"],
+        "cursor-not-in-chain"
+    );
+    assert_eq!(unreadable[0]["details"]["change"], id.as_str());
+    // A new start: the cursor is the new tip, the next run is quiet.
+    assert_eq!(once(&fx.path, &dir, &[]).1, Vec::<Value>::new());
+}
+
+// (6) Hostile texts are escaped, cut and JSON encoded.
+#[test]
+fn hostile_texts_are_escaped_cut_and_encoded() {
+    let (fx, id, _, head) = saved();
+    let dir = state_dir("hostile", &fx);
+    once(&fx.path, &dir, &[]);
+    request(&fx.path, &id, &[]);
+    let hostile = format!(
+        "\u{1b}[31mred\u{1b}]0;title\u{7}\u{202e}evil\u{2066}{}",
+        "x".repeat(400)
+    );
+    review(
+        &fx.path,
+        "rev-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "nit",
+            "--text",
+            &hostile,
+        ],
+        0,
+    );
+    let output = stw(&fx.path)
+        .args(["watch", "--changes", "--once", "--state-dir"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let raw = String::from_utf8(output.stdout.clone()).unwrap();
+    for bad in ['\u{1b}', '\u{7}', '\u{202e}', '\u{2066}'] {
+        assert!(!raw.contains(bad), "{bad:?} in {raw}");
+    }
+    let (_, events, _) = parse(output);
+    let text = of_kind(&events, "finding-opened")[0]["details"]["detail"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        text.starts_with('\u{fffd}') || text.starts_with("\\u{1b}"),
+        "{text}"
+    );
+    assert!(text.contains("red") && text.contains("evil"), "{text}");
+    assert!(text.ends_with('\u{2026}'), "cut with an ellipsis: {text}");
+    assert!(text.chars().count() <= 201, "{}", text.chars().count());
+    // --human escapes as well.
+    review(
+        &fx.path,
+        "rev-1",
+        &[
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "nit",
+            "--text",
+            &hostile,
+        ],
+        0,
+    );
+    let human = stw(&fx.path)
+        .args(["watch", "--changes", "--once", "--human", "--state-dir"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("finding-opened"), "{human}");
+    assert!(
+        !human.contains('\u{1b}') && !human.contains('\u{202e}'),
+        "{human}"
+    );
+}
+
+// (7) No gh and no network: a gh stub that records its calls is never called, and no token is needed.
+#[test]
+fn it_runs_without_gh_and_without_network() {
+    let (fx, id, _, _) = saved();
+    request(&fx.path, &id, &[]);
+    let bin = fx.path.parent().unwrap().join("stub-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let marker = bin.join("called");
+    for tool in ["gh", "curl", "ssh"] {
+        let file = bin.join(tool);
+        fs::write(
+            &file,
+            format!("#!/bin/sh\necho {tool} >> '{}'\nexit 9\n", marker.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |args: &[&str]| {
+        stw(&fx.path)
+            .env("PATH", &path)
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env("HOME", fx.path.parent().unwrap())
+            .env("STW_GITHUB_API_URL", "http://127.0.0.1:9")
+            .args(["watch", "--changes", "--state-dir"])
+            .arg(state_dir("offline", &fx))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run(&["--once"]).status.code(), Some(0));
+    review(
+        &fx.path,
+        "rev-1",
+        &[
+            "post",
+            "--head",
+            &git(
+                &fx.path,
+                &["rev-parse", &format!("refs/stw/changes/{id}/head")],
+            ),
+            "--vote",
+            "Code-Review=+1",
+        ],
+        0,
+    );
+    assert_eq!(run(&["--once"]).status.code(), Some(0));
+    assert!(
+        !marker.exists(),
+        "{}",
+        fs::read_to_string(&marker).unwrap_or_default()
+    );
+}
+
+// (8) It changes nothing: refs, review data, claims and worktrees are the same after a run.
+#[test]
+fn it_changes_nothing_in_the_repository() {
+    let (fx, id, _, _) = saved();
+    request(&fx.path, &id, &["rev-1"]);
+    let dir = state_dir("readonly", &fx);
+    let before = state(&fx);
+    for _ in 0..3 {
+        once(&fx.path, &dir, &[]);
+    }
+    assert_eq!(state(&fx), before);
+    assert!(
+        dir.join("journal.jsonl").exists(),
+        "only the own state directory is written"
+    );
+}
+
+// A: the events of a topic and of a work item, with the old and the new value.
+#[test]
+fn topic_and_work_item_changes_are_events_with_old_and_new_value() {
+    let (fx, id, ws, _) = saved();
+    let dir = state_dir("meta", &fx);
+    once(&ws, &dir, &[]);
+    change(
+        &fx.path,
+        &["set", &id, "--topic", "stack-1", "--wi", "WI-7"],
+        0,
+    );
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    let topic = of_kind(&events, "topic-changed");
+    let item = of_kind(&events, "work-item-changed");
+    assert_eq!((topic.len(), item.len()), (1, 1), "{events:?}");
+    assert_eq!(
+        topic[0]["details"]["detail"],
+        json!({"old": "", "new": "stack-1"})
+    );
+    assert_eq!(
+        item[0]["details"]["detail"],
+        json!({"old": "", "new": "WI-7"})
+    );
+    assert_eq!(topic[0]["details"]["change"], id.as_str());
+    change(&fx.path, &["set", &id, "--topic", "stack-2", "--wi="], 0);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(
+        of_kind(&events, "topic-changed")[0]["details"]["detail"],
+        json!({"old": "stack-1", "new": "stack-2"})
+    );
+    assert_eq!(
+        of_kind(&events, "work-item-changed")[0]["details"]["detail"],
+        json!({"old": "WI-7", "new": ""})
+    );
+    assert_eq!(once(&fx.path, &dir, &[]).1, Vec::<Value>::new());
+    // A Change that starts with a topic reports it in change-started and not as a change.
+    let started = change(
+        &fx.path,
+        &["start", "--name", "second", "--topic", "t2", "--wi", "WI-9"],
+        0,
+    );
+    let second = started["change"]["id"].as_str().unwrap().to_owned();
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(kinds(&events), ["change-started"], "{events:?}");
+    assert_eq!(events[0]["details"]["change"], second.as_str());
+    assert_eq!(events[0]["details"]["detail"]["topic"], "t2");
+    assert_eq!(events[0]["details"]["detail"]["work_item"], "WI-9");
+}
+
+// C: --topic, --wi and --change select Changes like the filters of `stw change list`; the same validation.
+#[test]
+fn the_filters_select_changes_and_validate_like_the_list() {
+    let fx = fixture();
+    let a = change(
+        &fx.path,
+        &["start", "--name", "a", "--topic", "alpha", "--wi", "WI-1"],
+        0,
+    )["change"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b = change(
+        &fx.path,
+        &["start", "--name", "b", "--topic", "beta", "--wi", "WI-2"],
+        0,
+    )["change"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let all = state_dir("all", &fx);
+    let by_topic = state_dir("topic", &fx);
+    let by_wi = state_dir("wi", &fx);
+    let by_id = state_dir("id", &fx);
+    let snapshot = |dir: &Path, extra: &[&str]| -> Vec<String> {
+        let (_, events, _) = once(&fx.path, dir, extra);
+        events[0]["details"]["detail"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        snapshot(&all, &[]),
+        [a.clone(), b.clone()]
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        snapshot(&by_topic, &["--topic", "alpha"]),
+        std::slice::from_ref(&a)
+    );
+    assert_eq!(
+        snapshot(&by_wi, &["--wi", "WI-2"]),
+        std::slice::from_ref(&b)
+    );
+    assert_eq!(
+        snapshot(&by_id, &["--change", &b[..6]]),
+        std::slice::from_ref(&b)
+    );
+    // Events of other Changes stay out; the selected one is reported.
+    for id in [&a, &b] {
+        let ws = fx.path.join(".worktrees").join(id);
+        commit(&ws, "x.txt", "x\n", "Work");
+        change(&ws, &["save", id], 0);
+    }
+    let (_, events, _) = once(&fx.path, &by_topic, &["--topic", "alpha"]);
+    assert_eq!(kinds(&events), ["new-patch-set"]);
+    assert_eq!(events[0]["details"]["change"], a.as_str());
+    let (_, events, _) = once(&fx.path, &by_wi, &["--wi", "WI-2"]);
+    assert_eq!(events[0]["details"]["change"], b.as_str());
+    // A Change that leaves the filter is told once more.
+    change(&fx.path, &["set", &a, "--topic", "beta"], 0);
+    let (_, events, _) = once(&fx.path, &by_topic, &["--topic", "alpha"]);
+    assert_eq!(kinds(&events), ["topic-changed"], "{events:?}");
+    assert_eq!(
+        once(&fx.path, &by_topic, &["--topic", "alpha"]).1,
+        Vec::<Value>::new()
+    );
+    // The validation is the one of the list.
+    for (args, code) in [
+        (["--topic", "Bad Topic"], "bad-topic"),
+        (["--wi", "nope"], "bad-work-item"),
+    ] {
+        let listed = change(&fx.path, &["list", args[0], args[1]], 2);
+        assert_eq!(listed["error"]["code"], code);
+        let output = stw(&fx.path)
+            .args(["watch", "--changes", "--once", "--state-dir"])
+            .arg(state_dir("bad", &fx))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            message.contains(if code == "bad-topic" {
+                "topic"
+            } else {
+                "work item"
+            }),
+            "{message}"
+        );
+    }
+}
+
+// The remaining kinds: a new Change, a new patch set, claims, landing and its way back.
+#[test]
+fn changes_patch_sets_claims_and_closing_are_events() {
+    let fx = fixture();
+    let dir = state_dir("kinds", &fx);
+    assert_eq!(kinds(&once(&fx.path, &dir, &[]).1), ["snapshot"]);
+    let (id, ws) = start(&fx.path);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(kinds(&events), ["change-started"], "{events:?}");
+    commit(&ws, "n.txt", "1\n", "One");
+    change(&ws, &["save", &id], 0);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(of_kind(&events, "new-patch-set").len(), 1, "{events:?}");
+    claim(&fx.path, "agent-1", &id, &[]);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(kinds(&events), ["claim-taken"], "{events:?}");
+    assert_eq!(events[0]["details"]["actor"], "agent-1");
+    claim(&fx.path, "agent-1", &id, &["--release"]);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(kinds(&events), ["claim-released"], "{events:?}");
+    change(&fx.path, &["abandon", &id], 0);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(kinds(&events), ["abandoned"], "{events:?}");
+    assert_eq!(events[0]["details"]["detail"]["scope"], "change");
+    change(&fx.path, &["reopen", &id], 0);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(of_kind(&events, "reopened").len(), 1, "{events:?}");
+    assert_eq!(once(&fx.path, &dir, &[]).1, Vec::<Value>::new());
+}
+
+// A claim older than seven days is told once, and with --for only to its own agent.
+#[test]
+fn a_stale_claim_is_told_once() {
+    let (fx, id, _, _) = saved();
+    let own = state_dir("stale-own", &fx);
+    let other = state_dir("stale-other", &fx);
+    let all = state_dir("stale-all", &fx);
+    once(&fx.path, &own, &["--for", "author-1"]);
+    once(&fx.path, &other, &["--for", "rev-2"]);
+    once(&fx.path, &all, &[]);
+    let name = format!("refs/stw/claim/changes/{id}");
+    let mut record: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &name])).unwrap();
+    record["epoch"] = json!(1_000_000_000);
+    let path = fx.path.parent().unwrap().join("claim.json");
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", path.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &name, &blob]);
+    let (_, events, _) = once(&fx.path, &all, &[]);
+    assert!(of_kind(&events, "claim-stale").len() == 1, "{events:?}");
+    assert_eq!(
+        events.iter().filter(|e| e["kind"] == "claim-taken").count(),
+        1
+    );
+    assert_eq!(
+        kinds(&once(&fx.path, &own, &["--for", "author-1"]).1),
+        ["claim-stale"]
+    );
+    assert_eq!(
+        once(&fx.path, &other, &["--for", "rev-2"]).1,
+        Vec::<Value>::new()
+    );
+    assert_eq!(once(&fx.path, &all, &[]).1, Vec::<Value>::new());
+}
+
+// The flags: --changes does not combine with the GitHub categories, --for and the filters need it.
+#[test]
+fn the_flags_of_the_local_mode_are_checked() {
+    let fx = fixture();
+    let run = |args: &[&str]| {
+        stw(&fx.path)
+            .arg("watch")
+            .args(args)
+            .arg("--state-dir")
+            .arg(state_dir("flags", &fx))
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["--changes", "--all", "--once"][..],
+        &["--changes", "--prs", "--once"],
+        &["--changes", "--repo", "a/b", "--once"],
+        &["--for", "agent-1", "--once"],
+        &["--topic", "x", "--once"],
+        &["--changes"],
+        &["--changes", "--once", "--stream"],
+        &["--changes", "--once", "--for", "bad agent"],
+        &["--changes", "--once", "--change", "!!"],
+        &["--changes", "--until-event", "no-such-kind"],
+        &["--changes", "--until-event", "phase:ABCD"],
+        &["--changes", "--until-event", "new-pr"],
+        &["--changes", "--stream", "--interval", "0s"],
+        &["--prs", "--until-event", "vote-posted"],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+    }
+    assert_eq!(
+        run(&["--changes", "--once", "--interval", "1s"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+// (6) A name from the record that the review layer does not clean: bidi characters and length.
+#[test]
+fn a_hostile_change_name_is_escaped_in_json_and_in_text() {
+    let fx = fixture();
+    let dir = state_dir("name", &fx);
+    once(&fx.path, &dir, &[]);
+    let name = format!("a\u{202e}b\u{2066}c\u{200b}{}", "n".repeat(110));
+    change(&fx.path, &["start", "--name", &name], 0);
+    let output = stw(&fx.path)
+        .args(["watch", "--changes", "--once", "--state-dir"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let raw = String::from_utf8(output.stdout.clone()).unwrap();
+    for bad in ['\u{202e}', '\u{2066}', '\u{200b}'] {
+        assert!(!raw.contains(bad), "{bad:?} in {raw}");
+    }
+    let (_, events, _) = parse(output);
+    let shown = events[0]["details"]["detail"]["name"].as_str().unwrap();
+    assert!(
+        shown.starts_with("a\\u{202e}b\\u{2066}c\\u{200b}n"),
+        "{shown}"
+    );
+    assert!(shown.chars().count() <= 201, "{}", shown.chars().count());
+}

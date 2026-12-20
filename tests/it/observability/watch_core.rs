@@ -2581,6 +2581,7 @@ fn key_of(ev: &Event) -> String {
         | Details::DiscussionChanged(d)
         | Details::WikiChanged(d) => format!("a{}", d.epoch),
         Details::BranchHeadChanged(d) => format!("b{}", d.epoch),
+        Details::Change(_) => unreachable!("the corpus has no events of --changes"),
     }
 }
 
