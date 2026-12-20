@@ -115,7 +115,7 @@ fn a_squash_and_a_reword_leave_no_second_work_head() {
 fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
     for (name, editor, quit) in [
         ("drop", "sed -i -e 3s/^pick/drop/", false),
-        ("break and quit", "sed -i -e 3ibreak", true),
+        ("break and quit", "sed -i.bak -e '3i\\' -e break", true),
     ] {
         let (fx, id, ws, base) = saved_change();
         let (_first, second) = two_unsaved(&ws);
