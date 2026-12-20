@@ -13,6 +13,11 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // a clone (submodule) has no identity of its own, and a host may have no global git config
+        .env("GIT_AUTHOR_NAME", "T")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "T")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
         .args(["-c", "maintenance.auto=false"])
         .args(args)
         .output()
