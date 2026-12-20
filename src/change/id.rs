@@ -70,12 +70,21 @@ mod tests {
     #[test]
     fn the_first_character_is_never_a_hex_digit() {
         for lead in 0..16u64 {
-            let id = encode(lead << 55);
+            let id = encode(lead << 60);
             assert!(is_canonical(&id), "{id}");
             assert!(!id.as_bytes()[0].is_ascii_hexdigit(), "{id}");
         }
-        assert_eq!(encode(0), "G00000000000");
-        assert_eq!(encode((1 << 59) - 1), "ZZZZZZZZZZZZ");
+        assert_eq!(encode(0), "G000000000000");
+        assert_eq!(encode(u64::MAX), "ZZZZZZZZZZZZZ");
+    }
+
+    #[test]
+    fn an_id_has_thirteen_characters() {
+        assert_eq!(LENGTH, 13);
+        assert_eq!(encode(0x0123_4567_89AB_CDEF).len(), 13);
+        assert!(is_canonical("K7M39QW2X4TB0"));
+        assert!(!is_canonical("K7M39QW2X4TB"));
+        assert_eq!(normalize("k7m39qw2x4tb0").as_deref(), Some("K7M39QW2X4TB0"));
     }
 
     #[test]
@@ -92,7 +101,7 @@ mod tests {
     fn typed_text_is_normalised() {
         assert_eq!(normalize(" k7m3 ").as_deref(), Some("K7M3"));
         assert_eq!(normalize("kilo").as_deref(), Some("K110"));
-        for bad in ["K7M", "K7MU", "chg-K7M3", "K7M39QW2X4TBX", "K7M3é"] {
+        for bad in ["K7M", "K7MU", "chg-K7M3", "K7M39QW2X4TB0X", "K7M3é"] {
             assert_eq!(normalize(bad), None, "{bad}");
         }
     }
