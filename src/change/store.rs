@@ -157,7 +157,7 @@ impl Ctx {
             Refusal::usage(
                 "bad-id",
                 format!(
-                    "{typed:?} is no change id: it looks like K7M39QW2X4TB, a prefix needs {} characters",
+                    "{typed:?} is no change id: it looks like K7M39QW2X4TB0, a prefix needs {} characters",
                     id::PREFIX_MIN
                 ),
                 "stw change --all",

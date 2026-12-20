@@ -241,7 +241,7 @@ fn abandon_refuses_a_foreign_marker_and_a_head_ref_moved_outside_stw() {
         .join(&id)
         .join("stw-change-marker");
     let own = fs::read_to_string(&marker).unwrap();
-    fs::write(&marker, own.replace(&id, "K7M39QW2X4TB")).unwrap();
+    fs::write(&marker, own.replace(&id, "K7M39QW2X4TB0")).unwrap();
     refused(&fx, &ws, &id, "worktree-foreign");
     fs::remove_file(&marker).unwrap();
     refused(&fx, &ws, &id, "worktree-foreign");

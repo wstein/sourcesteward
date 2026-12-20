@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::change::{commit, fixture, git, json, record, reference, start, state, stw, text};
 use crate::common::Fx;
 
-const TRAILER_ID: &str = "K7M39QW2X4TB";
+const TRAILER_ID: &str = "K7M39QW2X4TB0";
 
 /// A commit with `message` on the current branch of `dir`, without a change.
 fn plain_commit(dir: &Path, message: &str) -> String {
@@ -335,7 +335,7 @@ fn a_broken_record_is_named_and_does_not_stop_the_lookup() {
     std::fs::write(&garbage, "not json").unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", garbage.to_str().unwrap()]);
     let head = reference(&fx, &id, "head");
-    let broken = "P2WQ8F1C0D9E";
+    let broken = "P2WQ8F1C0D9E0";
     for (leaf, value) in [("head", &head), ("meta", &blob)] {
         git(
             &fx.path,

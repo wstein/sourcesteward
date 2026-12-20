@@ -156,7 +156,7 @@ fn nothing_but_a_folder_directly_in_the_trash_is_deleted() {
     fs::create_dir_all(&trash).unwrap();
     let (_, old_dir) = closed_at(&fx, OLD);
     // a link under a valid name, a folder with another name, a plain file
-    let link = trash.join(format!("W7RX2G077QV4-{OLD}"));
+    let link = trash.join(format!("W7RX2G077QV40-{OLD}"));
     std::os::unix::fs::symlink(outside.path(), &link).unwrap();
     put(&trash, "junk/file", "j");
     put(&trash, "stray.txt", "s");
@@ -183,21 +183,21 @@ fn nothing_but_a_folder_directly_in_the_trash_is_deleted() {
         ],
     );
     // a repository of its own under a valid name
-    let own = trash.join(format!("K7M39QW2X4TB-{OLD}"));
+    let own = trash.join(format!("K7M39QW2X4TB0-{OLD}"));
     fs::create_dir_all(&own).unwrap();
     git(&own, &["init", "-q", "."]);
 
     let doc = json(&fx.path, &["purge", "--older-than", "1d"], 0);
     let why = |name: &str| text(&entry(&doc, name)["reason"]);
     assert_eq!(
-        why(&format!("W7RX2G077QV4-{OLD}")),
+        why(&format!("W7RX2G077QV40-{OLD}")),
         "not-a-directory",
         "{doc}"
     );
     assert_eq!(why("junk"), "unknown-name");
     assert_eq!(why("stray.txt"), "not-a-directory");
     assert_eq!(why(&open), "change-open");
-    assert_eq!(why(&format!("K7M39QW2X4TB-{OLD}")), "registered-elsewhere");
+    assert_eq!(why(&format!("K7M39QW2X4TB0-{OLD}")), "registered-elsewhere");
     assert_eq!(doc["delete_count"], 1, "{doc}");
     let sum = text(&doc["plan_sum"]);
     json(
@@ -282,7 +282,7 @@ fn an_abandoned_change_stays_30_days_a_landed_one_3_and_older_than_replaces_both
     // no record: the longer value applies
     let unknown = |days: i64| {
         let dir = fx.path.join(format!(
-            ".worktrees/.trash/K7M39QW2X4TB-{}",
+            ".worktrees/.trash/K7M39QW2X4TB0-{}",
             stamp_ago(days, 0)
         ));
         put(&dir, "f", "x");
@@ -318,7 +318,7 @@ fn an_abandoned_change_stays_30_days_a_landed_one_3_and_older_than_replaces_both
 fn a_trash_that_is_a_link_is_refused_by_the_plan_and_by_apply_and_nothing_outside_is_deleted() {
     let fx = repo();
     let outside = crate::common::tempdir();
-    let victim = outside.path().join(format!("W7RX2G077QV4-{OLD}"));
+    let victim = outside.path().join(format!("W7RX2G077QV40-{OLD}"));
     put(&victim, "precious", "keep");
     fs::create_dir_all(fx.path.join(".worktrees")).unwrap();
     std::os::unix::fs::symlink(outside.path(), fx.path.join(".worktrees/.trash")).unwrap();

@@ -69,7 +69,7 @@ impl Fixture {
         };
         Record {
             schema: 1,
-            change: "G00000000000".into(),
+            change: "G000000000000".into(),
             commit: self.source,
             source: self.source,
             parent: self.base,
@@ -162,7 +162,7 @@ fn stale_head_and_stale_record_refuse_entire_transaction() {
     let record = fx.record();
     let name = format!("{RECORDS}{}", record.change);
     let pins = format!("{PINS}{}", record.change);
-    let head = "refs/stw/changes/G00000000000/head".to_owned();
+    let head = "refs/stw/changes/G000000000000/head".to_owned();
     ok(fx.ctx.update_refs(&[(head.clone(), None, Some(fx.base))]));
     let mut stale = ok(stage(&fx.ctx, &[record.clone()]));
     stale.push((head.clone(), Some(fx.base), Some(fx.source)));

@@ -272,7 +272,7 @@ previous head and `stw change repair ID`; JSON: `warnings[]` with `code` `previo
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
 (`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored
-files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../.trash/W7RX2G077QV4-20261219T101500Z`)
+files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../.trash/W7RX2G077QV40-20261219T101500Z`)
 with `git worktree move`; nothing is copied. The worktree stays registered with Git at its new path. `stw change
 reopen ID` moves the newest entry of that id back to `.worktrees/<id>`, so build output and local files are there
 again. A closed Change whose trash entry is gone (`trash-missing`) opens with `stw change reopen ID --fresh`: a clean

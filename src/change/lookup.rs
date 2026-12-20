@@ -41,7 +41,7 @@ pub(super) fn classify(typed: &str) -> Result<Query> {
     Err(Refusal::usage(
         "bad-id",
         format!(
-            "{typed:?} is neither a change id nor a commit hash: an id looks like K7M39QW2X4TB (a prefix needs {min} characters), \
+            "{typed:?} is neither a change id nor a commit hash: an id looks like K7M39QW2X4TB0 (a prefix needs {min} characters), \
              a hash has at least {min} hex digits",
             min = id::PREFIX_MIN
         ),
@@ -361,7 +361,7 @@ pub(super) fn locate(ctx: &Ctx, hex: &str) -> Result<Found> {
 mod tests {
     use super::*;
 
-    const ID: &str = "K7M39QW2X4TB";
+    const ID: &str = "K7M39QW2X4TB0";
 
     #[test]
     fn only_canonical_lines_of_the_last_paragraph_count() {
@@ -371,9 +371,9 @@ mod tests {
         assert_eq!(ok(&format!("s\r\n\r\nStw-Id: {ID} \t\r\n")), [ID]);
         assert_eq!(
             ok(&format!(
-                "s\n\nA: b\nStw-Id: {ID}\nStw-Id: {ID}\nStw-Id: P2WQ8F1C0D9E"
+                "s\n\nA: b\nStw-Id: {ID}\nStw-Id: {ID}\nStw-Id: P2WQ8F1C0D9E0"
             )),
-            [ID, "P2WQ8F1C0D9E"]
+            [ID, "P2WQ8F1C0D9E0"]
         );
         for bad in [
             format!("Stw-Id: {ID}"),

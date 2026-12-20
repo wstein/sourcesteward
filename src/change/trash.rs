@@ -520,14 +520,14 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        let name = format!("W7RX2G077QV4-{}", stamp(1_766_137_500));
-        assert_eq!(name, "W7RX2G077QV4-20251219T094500Z");
+        let name = format!("W7RX2G077QV40-{}", stamp(1_766_137_500));
+        assert_eq!(name, "W7RX2G077QV40-20251219T094500Z");
         let (cid, st, n) = parse(&name).unwrap();
-        assert_eq!((cid, n), ("W7RX2G077QV4", 0));
+        assert_eq!((cid, n), ("W7RX2G077QV40", 0));
         assert_eq!(epoch(st), Some(1_766_137_500));
-        assert!(parse("W7RX2G077QV4-20251219T094500Z-2").is_some());
-        assert!(parse("W7RX2G077QV4-20251219T094500Z-0").is_none());
-        assert!(parse("W7RX2G077QV4-2025").is_none());
+        assert!(parse("W7RX2G077QV40-20251219T094500Z-2").is_some());
+        assert!(parse("W7RX2G077QV40-20251219T094500Z-0").is_none());
+        assert!(parse("W7RX2G077QV40-2025").is_none());
         assert!(parse("junk-20251219T094500Z").is_none());
     }
 

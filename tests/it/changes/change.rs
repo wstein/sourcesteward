@@ -491,7 +491,7 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
         let doc = json(&fx.path, &["show", bad], 2);
         assert_eq!(doc["error"]["code"], "bad-id", "{bad}");
     }
-    let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ"], 1);
+    let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ0"], 1);
     assert_eq!(doc["error"]["code"], "not-found");
     assert_eq!(doc["error"]["next"], "stw change --all");
     // a second change with the same first four characters
@@ -659,7 +659,7 @@ fn the_overview_and_list_read_and_name_findings() {
 fn records_of_the_spike_are_read() {
     let fx = fixture();
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
-    let (open, closed) = ("K7M39QW2X4TB", "P2WQ8F1C0D9E");
+    let (open, closed) = ("K7M39QW2X4TB0", "P2WQ8F1C0D9E0");
     for (namespace, id, status) in [
         ("changes", open, "published"),
         ("recovery", closed, "abandoned"),
@@ -1278,7 +1278,7 @@ fn label_unknown_and_unreadable_change() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     assert_eq!(
-        label(&fx.path, "ZZZZZZZZZZZZ", &["list"], "human", 1)["error"]["code"],
+        label(&fx.path, "ZZZZZZZZZZZZ0", &["list"], "human", 1)["error"]["code"],
         "not-found"
     );
     assert_eq!(

@@ -1,16 +1,16 @@
-//! The id of a change (D-20261214-01): twelve upper-case Crockford base32 characters, the first one of
-//! `G` to `Z`, so that neither an id nor a prefix of it is a hex SHA.
+//! The id of a change (D-20261214-01): thirteen upper-case Crockford base32 characters (64 bits,
+//! D-20261220-12), the first one of `G` to `Z`, so that neither an id nor a prefix of it is a hex SHA.
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LEAD: &[u8; 16] = b"GHJKMNPQRSTVWXYZ";
-pub const LENGTH: usize = 12;
+pub const LENGTH: usize = 13;
 /// The shortest prefix that names a change.
 pub const PREFIX_MIN: usize = 4;
 
-/// The canonical form of 59 random bits: the only form that is ever written.
+/// The canonical form of 64 random bits: the only form that is ever written.
 pub fn encode(bits: u64) -> String {
     let mut out = String::with_capacity(LENGTH);
-    out.push(LEAD[(bits >> 55) as usize & 15] as char);
+    out.push(LEAD[(bits >> 60) as usize & 15] as char);
     for i in (0..LENGTH - 1).rev() {
         out.push(ALPHABET[(bits >> (5 * i)) as usize & 31] as char);
     }

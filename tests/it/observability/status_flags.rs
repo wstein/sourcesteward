@@ -239,7 +239,7 @@ fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_list
     fx.branch("trashed", c0);
     let trash = fx
         .path
-        .join(".worktrees/.trash/W7RX2G077QV4-20261219T101500Z");
+        .join(".worktrees/.trash/W7RX2G077QV40-20261219T101500Z");
     real_worktree_at(&fx, "trashed", "trashed", &trash);
     assert!(git_worktrees(&fx).contains(".trash"));
     let v = json_of(&stw(None, &args));
