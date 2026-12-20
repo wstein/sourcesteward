@@ -7,6 +7,7 @@ pub(crate) mod claim;
 mod close;
 mod edges;
 mod id;
+mod help;
 mod label;
 mod land;
 pub(crate) mod local_review;
@@ -32,6 +33,8 @@ use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::{p2s, print_json, short};
 use store::{Change, Ctx, Worktree, CLOSED, LIVE};
 
+pub(crate) use help::HELP;
+
 pub(crate) use args::ChangeArgs;
 use args::{ChangeCommand, Place};
 
@@ -41,38 +44,6 @@ use save::*;
 
 const NAME_LIMIT: usize = 120;
 const REASON_LIMIT: usize = 240;
-
-pub(crate) const HELP: &str = "\
-A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
-It works in a detached worktree in .worktrees/, so no branch is blocked and none is created.
-`land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
-moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
-changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
-one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
-refs/stw/ stays local. Opening the pull request is left to you. Neither runs a git
-hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it; `--reason TEXT` records why (`show` prints it). `show` takes a commit hash as well as an id:
-it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
-trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
-Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
-Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
-`absorb` (in the worktree of a change) folds the staged hunks into the commits of that change only: the stack is its base up to the
-worktree HEAD, a hunk of an older commit is skipped as `outside-change`, there is no --base and no --max-stack; a plan by default,
-`--apply --plan-sum SUM` folds it. It moves the detached HEAD and leaves the record alone: run `save` afterwards.
-`reopen` is the way back of
-`abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
-refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
-files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
-and `reopen` moves it back. `purge` shows which trash entries are older than 30 days (abandoned) or 3 days
-(landed; --older-than Nd replaces both) or beyond 2 GiB in all (--max-size, oldest first);
-`purge --apply --plan-sum SUM` deletes them.
-
-Exit codes:
-  0  done, also when there was nothing to do; a --dry-run that would go through
-  1  refused or failed; the output names a code and the next command
-  2  wrong call or no repository; nothing was done
-  130  interrupted
-
---json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
 
 /// Why a command did not do it, with the next command.
 struct Refusal {
