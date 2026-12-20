@@ -98,6 +98,9 @@ pub(crate) fn read_review_body_file(
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut body = Vec::new();
     let mut buffer = [0; 4096];
+    // macOS polls a pipe whose writer is gone as readable, while read still returns 0: the second empty read
+    // after a readable poll is the end, not a writer that has yet to attach.
+    let mut empty_after_ready = false;
     while body.len() < limit {
         if Instant::now() >= deadline {
             return Err(std::io::Error::new(
@@ -108,11 +111,12 @@ pub(crate) fn read_review_body_file(
         let length = buffer.len().min(limit - body.len());
         match file.read(&mut buffer[..length]) {
             Ok(0) if pipe && body.is_empty() => {
-                if wait_review_body(&file, deadline)? & libc::POLLIN == 0 {
+                if empty_after_ready || wait_review_body(&file, deadline)? & libc::POLLIN == 0 {
                     return Err(std::io::Error::other(
                         "review body pipe has no readable input",
                     ));
                 }
+                empty_after_ready = true;
             }
             Ok(0) => break,
             Ok(count) => body.extend_from_slice(&buffer[..count]),
