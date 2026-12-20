@@ -623,3 +623,88 @@ can change labels on open Changes; closed Changes remain readable. Labels are
 local metadata and do not affect review votes, phase, landing, commit trailers
 or publishing. `--dry-run` previews additions and removals, and repeated
 identical actions do not write another fact.
+
+## Local Change events: `stw watch --changes`
+
+`stw watch --changes` reports what happens to the local Changes of the
+current repository: new patch sets, review actions, the phase, the topic and
+the work item, claims and the end of a Change. It runs without network, token
+and `gh`, and it is read-only: it writes no ref, review or claim, only its own
+state directory (outside the work tree, as for the GitHub modes). `--all` does
+not include it; the GitHub category flags, `--repo`, `--workspace` and
+`--config` conflict with it.
+
+It uses the event layer of `stw watch`: the JSON line (`schema_version`,
+`seq`, `id`, `time`, `repo`, `pr`, `kind`, `details`), `journal.jsonl`,
+`state.json`, the lock, the heartbeat, `--once`, `--stream`, `--until-event`,
+`--timeout`, `--max-idle`, `--human`, `--baseline` and the templates. `repo`
+and `pr` are `null`; the `details` of every kind are
+`{"change", "head", "actor", "phase", "detail"}`.
+
+```sh
+stw watch --changes --stream --for author-1
+stw watch --changes --until-event clear:K7M39QW2X4TB --timeout 30m
+stw watch --changes --once --topic stack-1 --human
+```
+
+| Kind | When | `detail` |
+| --- | --- | --- |
+| `snapshot` | first run of a state directory (and `--baseline`) | `count`, `changes` (id, name, cursor) |
+| `change-started` | a Change appears after the snapshot | `name`, `topic`, `work_item`, `verdict` |
+| `new-patch-set` | the saved head moved | `old`, `new`, `patch_set` |
+| `review-requested` | a request action (`wip` marks a draft) | `reviewers`, `wip`, `entry` |
+| `vote-posted` | a `review` or `vote` action | `votes`, `verdict` (newest patch set), `entry` |
+| `carried` | a `carry` action | `votes`, `from`, `entry` |
+| `finding-opened` | a comment | `id`, `parent`, `severity`, `file`, `line`, `text` |
+| `finding-resolved` | a resolve action | `target`, `state`, `by_head` |
+| `phase-changed` | the phase of `stw review status` changed | `old`, `new`, `verdict` |
+| `topic-changed`, `work-item-changed` | `stw change set` | `old`, `new` (`""` is none) |
+| `claim-taken`, `claim-released`, `claim-stale` | the claim of the Change | `agent`, `epoch` |
+| `landed`, `abandoned`, `reopened` | the Change closed or came back (`scope: "change"`), or the review was abandoned or reopened (`scope: "review"`) | `status` |
+| `unreadable` | a review chain cannot be followed, or more than 500 Changes exist | `reason`, `entry` |
+
+**Cursor.** One cursor per Change, kept in `state.json`: the last review action
+reported, the saved head, the phase, the topic, the work item, the claim and the
+status. New review actions are the commits of `refs/stw/review/<id>/meta` after
+the cursor, in chain order. A Change whose refs, record and claim did not move
+is not read again. The first run prints one `snapshot` and no history. If the
+cursor commit is no longer on the chain (prune, repair) the watcher prints
+`unreadable` with the reason `cursor-not-in-chain` and starts again at the
+current tip. A chain that cannot be decoded is `unreadable` too, and the phase
+is `unknown`. Closed Changes are followed only from the moment the watcher knew
+them open; a Change that started and ended between two polls is not reported.
+The phase is the `phase` of `stw review status`, taken from the same code, not
+computed again. Work that is only in the worktree (`unsaved`) changes no ref
+and is seen when the next ref moves.
+
+**`--for AGENT`.** Only what needs that agent: the events of a Change whose
+inbox kind for the agent (`stw review inbox --as AGENT`: `review-requested`,
+`re-review`, `fix-findings`, `finish-wip`, `request-review`, `ready-to-land`,
+`ready-to-publish`, `waiting-for-base`) is new since the last run; each such
+event has `detail.attention` with the kind. `claim-stale` of the agent's own
+claim is shown too. `human` sees the decisions (`ready-to-land`,
+`ready-to-publish`). A vote of the owner is no judgement and makes nothing
+ready. The state directory depends on `--for`, so two agents do not share a
+cursor.
+
+**Selecting Changes.** `--change ID` (an id or prefix, repeatable), `--topic
+NAME` and `--wi ID` select Changes; the values are validated like the filters
+of `stw change`. A Change that leaves the selection by a topic or work item
+change is reported once with `topic-changed` or `work-item-changed`. The
+selection is part of the default state directory.
+
+**`--until-event`.** Takes the kinds above, `KIND:ID` for one Change (an id
+prefix), `clear:ID` (the newest patch set has a CLEAR), `findings:ID`,
+`phase:ID=PHASE`, and `landed:ID` or `abandoned:ID`. The states count when they
+already hold at the first cycle, so no event is lost between the start of the
+command and the watcher. Exit 0 on a match, 4 on `--timeout` (default 590s).
+`--interval` is 2s by default and at least 1s; it is not tied to the GitHub
+interval.
+
+Text from the data (Change names, finding texts, files, agent and model names)
+is escaped like the GitHub texts (control, ANSI, invisible and direction
+characters), at most 200 characters per field, and the JSON line encodes it
+completely.
+
+Not part of it: branch claims, a journal outside the state directory, a file
+system watcher, `--replay`, topic states and notifications outside the terminal.
