@@ -105,12 +105,19 @@ fn a_clean_change_reports_zero_dirty_files() {
 fn dirty_files_of_a_change_name_each_path_and_status() {
     let fx = fixture();
     let (id, ws) = saved_change(&fx.path);
+    // the old name of a rename follows as its own record and must not count as a path (4 bytes or more)
+    commit(
+        &ws,
+        "longoldname.txt",
+        "x\n",
+        &format!("Long\n\nStw-Id: {id}"),
+    );
     fs::write(ws.join("a"), "changed\n").unwrap();
     fs::write(ws.join("fresh.txt"), "n\n").unwrap();
     fs::write(ws.join("added.txt"), "n\n").unwrap();
     git(&ws, &["add", "added.txt"]);
     fs::remove_file(ws.join("gone.txt")).unwrap();
-    git(&ws, &["mv", "a", "moved"]);
+    git(&ws, &["mv", "longoldname.txt", "moved"]);
     let repo = repo_json(&fx.path);
     let dirty = &item(&repo, &id)["dirty_files"];
     let got: Vec<(String, String)> = dirty["items"]
@@ -124,8 +131,9 @@ fn dirty_files_of_a_change_name_each_path_and_status() {
             )
         })
         .collect();
-    assert_eq!(dirty["count"], 4, "{dirty}");
+    assert_eq!(dirty["count"], 5, "{dirty}");
     for want in [
+        ("a", "modified"),
         ("added.txt", "added"),
         ("fresh.txt", "untracked"),
         ("gone.txt", "deleted"),
@@ -357,4 +365,32 @@ fn without_an_open_change_a_worktree_on_a_branch_is_kind_unknown() {
     let dir = add_wt(&fx.path, "plain", "plain");
     let repo = repo_json(&fx.path);
     assert_eq!(entry(&repo, &dir)["kind"], "unknown");
+}
+
+#[test]
+fn a_worktree_without_access_is_listed_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "locked-out", "lockedout");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read_dir(&dir).is_ok();
+    let repo = repo_json(&fx.path);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        return; // permissions do not apply (root): nothing to prove
+    }
+    let want = dir.canonicalize().unwrap();
+    let n = repo["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            Path::new(e["path"].as_str().unwrap())
+                .canonicalize()
+                .ok()
+                .as_deref()
+                == Some(want.as_path())
+        })
+        .count();
+    assert_eq!(n, 1, "{}", repo["worktrees"]);
 }
