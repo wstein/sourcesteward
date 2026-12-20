@@ -104,9 +104,17 @@ The target may be a unique ID prefix or an exact ID, including a landed
 Change. The target head must be a readable recorded patch set of that Change
 with unique membership; abandoned Changes are refused. This evidence proves
 the local identity and existence of the follow-up, and the reviewer evaluates
-whether it fixes the finding. The owner or human still authorizes the
-resolution. A subsequent target rewrite does not invalidate recorded evidence;
-reopen the finding if needed. The review chain stores the full target ID and
+whether it fixes the finding. The owner or human authorizes the
+resolution. The author of the follow-up Change (determined like the owner of
+the own Change) may also resolve the finding with `--by-change`, at any
+severity, unless that agent posted the finding; otherwise the command reports
+`not-follow-up-author` and writes nothing. A blocking finding of a Change that is
+still open can be closed this way only by a follow-up whose head builds on the
+finding's patch set head (`not-a-successor` otherwise); after the Change landed
+or closed, every severity is accepted. Skip and reopen are unchanged. The
+resolution row keeps the closing agent (`by`) next to `by_change` and
+`by_head`, and `review status` shows it. A subsequent target rewrite does not
+invalidate recorded evidence; reopen the finding if needed. The review chain stores the full target ID and
 head locally, and `review status` exposes the effective resolution. An older
 reader rejects chains that contain the new `by_change` field as incomplete.
 

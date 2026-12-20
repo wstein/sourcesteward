@@ -101,9 +101,12 @@ pub(crate) enum Command {
         id: String,
         #[arg(long, conflicts_with_all = ["skipped", "reopen"], requires = "by_head")]
         resolved: bool,
+        /// Recorded patch set head that fixes the finding; with --by-change of another
+        /// Change, the author of that Change may resolve (not the reviewer of the finding)
         #[arg(long, requires = "resolved")]
         by_head: Option<String>,
-        /// Change that records the resolving patch set (full ID or unique prefix)
+        /// Change that records the resolving patch set (full ID or unique prefix); a blocking
+        /// finding of an open Change needs a follow-up built on its head
         #[arg(long, requires_all = ["resolved", "by_head"])]
         by_change: Option<String>,
         #[arg(long, conflicts_with = "reopen", requires = "note")]
@@ -509,7 +512,27 @@ impl Command {
                     actor.id == "human" || actor.id == owner
                 };
                 if !allowed {
-                    return Ok(json!({"v":1, "warning":"not-author", "written":false}));
+                    let follow_up = by_change
+                        .as_deref()
+                        .filter(|cid| resolved && *cid != subject.change.id);
+                    let (Some(cid), Some(head)) = (follow_up, &by_head) else {
+                        return Ok(json!({"v":1, "warning":"not-author", "written":false}));
+                    };
+                    if !follow_up_author(ctx, &actor.id, text(finding, "author"), cid, head)? {
+                        return Ok(
+                            json!({"v":1, "warning":"not-follow-up-author", "written":false}),
+                        );
+                    }
+                    if finding["severity"] == "blocking"
+                        && !subject.change.closed
+                        && !builds_on(ctx, head, ps.head)?
+                    {
+                        return Err(Issue::new(
+                            1,
+                            "not-a-successor",
+                            "a blocking finding of an open Change needs a follow-up that builds on its head",
+                        ));
+                    }
                 }
                 let state = if resolved {
                     "resolved"
@@ -888,6 +911,35 @@ fn require_resolving_order(resolving: PatchSet, finding: PatchSet) -> Result<()>
         ));
     }
     Ok(())
+}
+
+/// The caller closes a finding of another Change: the author of the resolving
+/// patch set's Change (same lookup as the owner of the own Change), never the
+/// agent that posted the finding.
+fn follow_up_author(
+    ctx: &Ctx,
+    actor: &str,
+    reviewer: &str,
+    cid: &str,
+    raw_head: &str,
+) -> Result<bool> {
+    if actor == reviewer {
+        return Ok(false);
+    }
+    let subject = Subject::load(ctx, ctx.load(cid)?)?;
+    let resolving = subject.patch(exact(raw_head)?)?;
+    let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
+    let review = Review::from_subject(ctx, &subject, &history)?;
+    Ok(review.overview(resolving).owner == actor)
+}
+
+fn builds_on(ctx: &Ctx, resolving: &str, finding: ObjectId) -> Result<bool> {
+    let resolving = exact(resolving)?;
+    Ok(resolving == finding
+        || ctx
+            .repo
+            .merge_base(finding, resolving)
+            .is_ok_and(|base| base.is_some_and(|base| base.detach() == finding)))
 }
 
 fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, PatchSet)> {
@@ -1711,7 +1763,7 @@ fn resolutions(rows: &[&Value]) -> Vec<Value> {
         .filter(|row| row["state"] == "resolved")
         .map(|row| {
             let mut result =
-                json!({"finding":row["target"], "by_head":row["by_head"], "note":row["note"]});
+                json!({"finding":row["target"], "by":row["author"], "by_head":row["by_head"], "note":row["note"]});
             if let Some(target) = row.get("by_change") {
                 result["by_change"] = target.clone();
             }
