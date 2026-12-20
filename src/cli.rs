@@ -28,6 +28,10 @@ use status_cmd::*;
 mod review_cmd;
 use review_cmd::*;
 
+#[path = "cli/common.rs"]
+mod common_cmd;
+use common_cmd::*;
+
 pub use status_cmd::{parse_timeout, MIN_TIMEOUT, MAX_TIMEOUT};
 
 const EXIT_CODES: &str = "\
@@ -681,77 +685,6 @@ struct ProveArgs {
     /// ALT NEU
     #[arg(value_name = "REV", num_args = 0..)]
     revs: Vec<String>,
-}
-
-/// The one repository a command works in: `--repo NAME` of the workspace, else the repository of the current
-/// directory, which must be one of the workspace (`list_repos`: the root and its accepted submodules; a path that
-/// `rejected_paths` names never is). A repository outside the workspace is never used. Without a repository
-/// around the current directory the workspace must have exactly one repository.
-fn selected_repo(root: Option<&Path>, name: Option<&str>) -> Result<RepoRef> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
-    let top = repo::top_level(&cwd);
-    let root = root
-        .map(Path::to_path_buf)
-        .or_else(|| repo::default_root(&cwd))
-        .or_else(|| top.clone())
-        .ok_or_else(|| {
-            Error::usage(
-                "no workspace root: pass --root PATH, run inside a repository, or set STW_ROOT",
-            )
-        })?;
-    if !root.is_dir() {
-        return Err(Error::usage(format!(
-            "workspace root is not a directory: {}",
-            escape_name(&root.to_string_lossy())
-        )));
-    }
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let repos = repo::list_repos_checked(&root)?;
-    let known = || {
-        repos
-            .iter()
-            .map(|r| escape_name(&r.name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    if let Some(n) = name {
-        if let Some(r) = repos.iter().find(|r| r.name == n) {
-            return Ok(r.clone());
-        }
-        let rejected = repo::rejected_paths(&root)
-            .into_iter()
-            .find(|(p, _)| p.trim_end_matches('/') == n)
-            .map(|(p, why)| format!(" ({})", rejected_message(&p, &why)))
-            .unwrap_or_default();
-        return Err(Error::usage(format!(
-            "unknown repository {}{rejected}; the workspace has: {}",
-            escape_name(n),
-            known()
-        )));
-    }
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    match top {
-        Some(top) => {
-            let top = real(&top);
-            repos
-                .iter()
-                .find(|r| real(&r.path) == top)
-                .cloned()
-                .ok_or_else(|| {
-                    Error::usage(format!(
-                        "the repository of the current directory is not part of the workspace {}: pass --repo NAME (the workspace has: {}) or --root PATH",
-                        escape_name(&root.to_string_lossy()),
-                        known()
-                    ))
-                })
-        }
-        None if repos.len() == 1 => Ok(repos[0].clone()),
-        None => Err(Error::usage(format!(
-            "not inside a repository: pass --repo NAME (the workspace has: {})",
-            known()
-        ))),
-    }
 }
 
 fn run_prove(a: ProveArgs) -> Result<u8> {
@@ -1482,23 +1415,6 @@ fn command_reference() -> String {
     output
 }
 
-/// Options every command shares.
-#[derive(Args, Clone)]
-struct Common {
-    /// Print one JSON object instead of text
-    #[arg(long)]
-    json: bool,
-    /// Do not talk to GitHub (no pull request data, no fetch)
-    #[arg(long)]
-    offline: bool,
-    /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
-    #[arg(long, value_name = "PATH")]
-    root: Option<PathBuf>,
-    /// Only this repository of the workspace (name as printed by stw); repeatable
-    #[arg(long = "repo", value_name = "NAME")]
-    repos: Vec<String>,
-}
-
 #[derive(Args)]
 struct TidyArgs {
     #[command(flatten)]
@@ -1678,94 +1594,6 @@ struct AddArgs {
     root: Option<PathBuf>,
 }
 
-struct Workspace {
-    root: String,
-    repos: Vec<RepoRef>,
-    /// `.gitmodules` paths that are not accepted (never in `repos`); empty when repositories were named.
-    rejected: Vec<(String, String)>,
-    github: GithubState,
-}
-
-/// Notices for the paths of `.gitmodules` that are not accepted: text lines and the JSON field
-/// `rejected_paths` (`[{path (escaped), reason}]`).
-fn rejected_message(p: &str, why: &str) -> String {
-    format!("submodule path not accepted: {}: {why}", escape_name(p))
-}
-
-fn rejected_notices(rejected: &[(String, String)]) -> Vec<String> {
-    rejected
-        .iter()
-        .map(|(p, why)| rejected_message(p, why))
-        .collect()
-}
-
-fn rejected_status_notices(rejected: &[(String, String)]) -> Vec<status::Notice> {
-    rejected
-        .iter()
-        .map(|(p, why)| status::Notice {
-            code: "rejected-path",
-            source: "submodules",
-            repos: Vec::new(),
-            message: rejected_message(p, why),
-            count: 1,
-        })
-        .collect()
-}
-
-fn rejected_json(rejected: &[(String, String)]) -> Value {
-    Value::Array(
-        rejected
-            .iter()
-            .map(|(p, why)| json!({"path": escape_name(p), "reason": why}))
-            .collect(),
-    )
-}
-
-fn workspace(c: &Common, rules_path: Option<&Path>) -> Result<Workspace> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let root = c
-        .root
-        .clone()
-        .or_else(|| repo::default_root(&cwd))
-        .ok_or_else(|| {
-            Error::usage(
-                "no workspace root: pass --root PATH, run inside the workspace, or set STW_ROOT",
-            )
-        })?;
-    if !root.is_dir() {
-        return Err(Error::usage(format!(
-            "workspace root is not a directory: {}",
-            root.display()
-        )));
-    }
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let mut repos = repo::list_repos_checked(&root)?;
-    // the rules checkout is handled only by the agent-rules logic, never by the generic loop
-    let rules = sync::rules::checkout_path(&root, rules_path);
-    repos.retain(|r| std::fs::canonicalize(&r.path).unwrap_or(r.path.clone()) != rules);
-    if !c.repos.is_empty() {
-        let known: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
-        if let Some(bad) = c.repos.iter().find(|n| !known.contains(n)) {
-            return Err(Error::usage(format!(
-                "unknown repository {bad:?}; the workspace has: {}",
-                known.join(", ")
-            )));
-        }
-        repos.retain(|r| c.repos.contains(&r.name));
-    }
-    let rejected = if c.repos.is_empty() {
-        repo::rejected_paths(&root)
-    } else {
-        Vec::new()
-    };
-    Ok(Workspace {
-        root: root.to_string_lossy().into_owned(),
-        repos,
-        rejected,
-        github: GithubState::discover(c.offline),
-    })
-}
-
 /// Parse the arguments, run, and return the process exit code.
 pub fn main() -> ExitCode {
     let cli = match cli_command()
@@ -1901,14 +1729,6 @@ fn run_sync_restore(
     })
 }
 
-fn manifest_dir(given: Option<PathBuf>) -> Result<PathBuf> {
-    given
-        .or_else(tidy_apply::default_manifest_dir)
-        .ok_or_else(|| {
-            Error::usage("no manifest directory: pass --manifest-dir DIR (HOME is not set)")
-        })
-}
-
 fn run_apply(a: ApplyArgs) -> Result<u8> {
     let ws = workspace(&a.common, None)?;
     let dir = manifest_dir(a.manifest_dir.clone())?;
@@ -1971,16 +1791,6 @@ fn run_apply(a: ApplyArgs) -> Result<u8> {
     } else {
         exit::OK
     })
-}
-
-fn print_notices(rejected: &[(String, String)]) {
-    for n in rejected_notices(rejected) {
-        println!("({n})");
-    }
-}
-
-fn escape_name(p: &str) -> String {
-    crate::github::reads::escape_untrusted(p, 200).0
 }
 
 /// The `stw` command as a user types it, for the version error of the git runner (`stw needs Git 2.41 or newer for
