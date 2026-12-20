@@ -170,6 +170,32 @@ fn repair_never_turns_a_replacement_into_none() {
 }
 
 #[test]
+fn repair_heals_exactly_the_edge_that_the_reflog_walk_affirms() {
+    let (fx, id, ws) = rebased_and_saved();
+    // a second edge that no reflog entry explains: a commit on the base, not on the rewritten head
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~2"]);
+    own(&ws, "other", "other\n", "another work");
+    json(&fx.path, &["save", &id], 0);
+    as_the_old_save_left_it(&fx, &id);
+    let flags = edge_flags(&fx, &id);
+    assert!(flags.iter().all(|f| f == false), "{flags:?}");
+    let doc = json(&fx.path, &["repair", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["edges"].as_array().unwrap().len(), 2, "{doc}");
+    assert_eq!(
+        doc["edges"][1]["evidence"], "folds and rebases in the reflog",
+        "{doc}"
+    );
+    let after = edge_flags(&fx, &id);
+    assert_eq!(after.iter().filter(|f| *f == true).count(), 2, "{after:?}");
+    assert_eq!(
+        after.last(),
+        Some(&Value::Bool(false)),
+        "the second tip stays: {after:?}"
+    );
+}
+
+#[test]
 fn repair_twice_changes_nothing_the_second_time() {
     let (fx, id, _ws) = rebased_and_saved();
     as_the_old_save_left_it(&fx, &id);
