@@ -274,3 +274,24 @@ pub(super) fn check(ctx: &Ctx, typed: Option<&str>, base: &str) -> Result<Report
     report.text = format!("{head}\n");
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_of_an_old_change_keeps_its_12_character_trailer() {
+        let old = b"s\n\nStw-Id: K7M39QW2X4TB\n";
+        let new = b"s\n\nStw-Id: K7M39QW2X4TB0\n";
+        assert!(has_single_canonical_line(old, "K7M39QW2X4TB0"));
+        assert!(has_single_canonical_line(new, "K7M39QW2X4TB0"));
+        // the old form belongs to the id that ends in `0` only, and two lines are never one trailer
+        assert!(!has_single_canonical_line(old, "K7M39QW2X4TB1"));
+        assert!(!has_single_canonical_line(
+            b"s\n\nStw-Id: K7M39QW2X4TB\nStw-Id: K7M39QW2X4TB0\n",
+            "K7M39QW2X4TB0"
+        ));
+        // new lines are written in the long form only
+        assert_eq!(canonical_line("K7M39QW2X4TB0"), b"Stw-Id: K7M39QW2X4TB0");
+    }
+}

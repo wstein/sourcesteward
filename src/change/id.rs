@@ -24,6 +24,16 @@ pub fn is_canonical(text: &str) -> bool {
         && LEAD.contains(&text.as_bytes()[0])
 }
 
+/// Stub of the old-id reader (D-20261220-12); the next commit fills it.
+pub fn read(_text: &str) -> Option<String> {
+    None
+}
+
+/// Stub: the 12-character name under which an old record of this id is stored.
+pub fn legacy_name(_cid: &str) -> Option<&str> {
+    None
+}
+
 /// True when the first character can start an id (`G` to `Z` without `I`, `L`, `O`): such a text is
 /// no hex digit string, so an id and a commit hash never overlap.
 pub fn leads(text: &str) -> bool {
@@ -92,6 +102,26 @@ mod tests {
         assert!(is_canonical("K7M39QW2X4TB0"));
         assert!(!is_canonical("K7M39QW2X4TB"));
         assert_eq!(normalize("k7m39qw2x4tb0").as_deref(), Some("K7M39QW2X4TB0"));
+    }
+
+    #[test]
+    fn an_old_twelve_character_id_reads_as_the_id_plus_a_zero() {
+        assert_eq!(read("K7M39QW2X4TB").as_deref(), Some("K7M39QW2X4TB0"));
+        assert_eq!(read("K7M39QW2X4TB0").as_deref(), Some("K7M39QW2X4TB0"));
+        for bad in [
+            "",
+            "K7M39QW2X4T",
+            "K7M39QW2X4TB00",
+            "k7m39qw2x4tb",
+            "A7M39QW2X4TB",
+            "K7M39QW2X4TU",
+            "K7M3",
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+        assert_eq!(legacy_name("K7M39QW2X4TB0"), Some("K7M39QW2X4TB"));
+        assert_eq!(legacy_name("K7M39QW2X4TB1"), None);
+        assert_eq!(legacy_name("K7M39QW2X4TB"), None);
     }
 
     #[test]

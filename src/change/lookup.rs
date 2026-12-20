@@ -364,6 +364,16 @@ mod tests {
     const ID: &str = "K7M39QW2X4TB0";
 
     #[test]
+    fn an_old_trailer_names_the_id_plus_a_zero() {
+        let ids = |m: &str| trailer_ids(m.as_bytes());
+        assert_eq!(ids("s\n\nStw-Id: K7M39QW2X4TB"), [ID]);
+        assert_eq!(
+            ids(&format!("s\n\nStw-Id: K7M39QW2X4TB\nStw-Id: {ID}")),
+            [ID]
+        );
+    }
+
+    #[test]
     fn only_canonical_lines_of_the_last_paragraph_count() {
         let ok = |m: &str| trailer_ids(m.as_bytes());
         assert_eq!(ok(&format!("s\n\nb\n\nStw-Id: {ID}")), [ID]);

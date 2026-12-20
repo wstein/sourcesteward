@@ -5,6 +5,7 @@ pub(crate) mod change_close;
 pub(crate) mod change_kept_rewritten;
 pub(crate) mod change_meta;
 pub(crate) mod change_land;
+pub(crate) mod change_legacy_id;
 pub(crate) mod change_lookup;
 pub(crate) mod change_publish;
 pub(crate) mod change_purge;
