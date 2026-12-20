@@ -76,6 +76,10 @@ use sync_cmd::*;
 mod add_cmd;
 use add_cmd::*;
 
+#[path = "cli/inspect.rs"]
+mod inspect_cmd;
+use inspect_cmd::*;
+
 pub use status_cmd::{parse_timeout, MIN_TIMEOUT, MAX_TIMEOUT};
 
 const EXIT_CODES: &str = "\
@@ -181,22 +185,6 @@ enum Command {
     Dev {
         #[command(subcommand)]
         command: DevCommand,
-    },
-}
-
-#[derive(Subcommand)]
-enum InspectSource {
-    /// Compare a GitHub pull request using its pinned base and head
-    Github {
-        repo: String,
-        #[arg(value_parser = clap::value_parser!(u64).range(1..))]
-        pr: u64,
-    },
-    /// Compare local commits using their merge base
-    Git {
-        repo: PathBuf,
-        base: String,
-        head: String,
     },
 }
 
