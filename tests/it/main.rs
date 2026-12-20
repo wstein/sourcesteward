@@ -8,6 +8,7 @@ mod common;
 mod absorption;
 mod changes;
 mod git_operations;
+mod harness;
 mod history;
 mod hosting;
 mod observability;
