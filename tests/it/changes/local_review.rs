@@ -819,7 +819,12 @@ fn publish_keeps_review_and_claim_refs_local() {
                 "refs/stw/claim"
             ]
         ),
+        // publish releases the claim and leaves the review record as it was
         local_refs
+            .lines()
+            .filter(|line| line.starts_with("refs/stw/review"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 

@@ -5,7 +5,9 @@
 ## Review a local Change
 
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
-to name the owner, `stw review start CHANGE --reviewer AGENT` to request review, and
+to name the owner (`stw review start` hands the claim to the first named reviewer, and the claim goes
+back to the owner when that reviewer posts; see [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change)),
+`stw review start CHANGE --reviewer AGENT` to request review, and
 `stw review post [CHANGE] --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.

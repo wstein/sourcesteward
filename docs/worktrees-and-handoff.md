@@ -101,6 +101,40 @@ Claims live in local Git refs. An existing worktree owner marker stays
 readable for worktree protection. A claim can create a marker in a verified
 worktree. Release clears the claim ref. Use `--json` for script output.
 
+A claim records a role: `author`, `reviewer`, `lander` or `human` (`--role`;
+default `human` for the agent `human`, else `author`). A claim of the agent
+`human` also records `git config user.name` (read only), so a display can
+name the person. A record from before the role existed has none; it shows as
+`human` for the agent `human` and as `unknown` otherwise, because nothing in
+the record tells an author from a reviewer.
+
+The Change commands keep the claim of a Change current. No command refuses
+because of a claim beyond the check above.
+
+| Step | Claim |
+| --- | --- |
+| `change start` | the caller takes it as `author` (a caller without `STW_AGENT` and without a terminal is `unknown` and takes none) |
+| `review start --reviewer X` | the claim goes to the first reviewer as `reviewer`, the author's claim is recorded as `previous` (not with `--wip` or without a reviewer) |
+| `review post` by that reviewer | released (a post by another agent leaves it) |
+| `change land` | the lander holds it while landing; released at the end, restored if the landing fails |
+| `change publish`, `change abandon` | released |
+| `change reopen` | the caller takes it as `author` |
+
+A reviewer works in own copies, not in the Change worktree; the claim shows
+who is on the Change. While a reviewer or lander holds the claim, the review
+owner stays the author. The report of a command that releases or hands over a
+claim names it (`claim_released`, `handed_over_from`).
+
+`stw claim --prune` releases the claims of landed and abandoned Changes and
+names each one. `--dry-run` writes nothing. Claims of open Changes and of
+branches are kept. Nothing prunes while reading.
+
+`stw change list --json`, `stw change show --json`, and the rows of
+`stw review status --all --json` and `stw status --json`
+(`repos[].open_changes.items[]`) carry `claim`: `null` when nobody holds the
+Change, else `{agent, model, role, since, git_name?}` (`model` is `null`
+without a label; `git_name` only for the agent `human`).
+
 ## Author and check a Change
 
 Create the Change with `stw change start --name "<what the change does>"`. The name is required: an empty or blank

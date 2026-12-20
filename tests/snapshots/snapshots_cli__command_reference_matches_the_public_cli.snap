@@ -2809,6 +2809,17 @@ Options:
       --steal
           Take over a claim and record its previous owner
 
+      --prune
+          Release the claims of landed and abandoned Changes and name each one; open Changes are kept
+
+      --dry-run
+          With --prune: show what would be released and write nothing
+
+      --role <ROLE>
+          Work the claim records [default: human for the agent human, else author]
+
+          [possible values: author, reviewer, lander, human]
+
       --as <AGENT>
           Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
 
