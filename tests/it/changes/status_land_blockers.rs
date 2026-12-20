@@ -132,3 +132,59 @@ fn a_commit_without_the_trailer_gives_the_foreign_commit_reason() {
     assert_eq!(item["stats_reason"], "foreign-commit", "{item}");
 }
 
+fn post(fx: &Fx, agent: &str, head: &str, vote: &str) {
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the changed lines and test results.").unwrap();
+    stw(
+        &fx.path,
+        agent,
+        &[
+            "review", "post", "--head", head, "--vote", vote, "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+}
+
+fn requested(fx: &Fx) -> (String, std::path::PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let head = owned(&ws, &id, "one");
+    change(&ws, &["save", &id], 0);
+    stw(&fx.path, "terra-1", &["review", "start", &id], 0);
+    (id, ws, head)
+}
+
+#[test]
+fn a_vote_that_is_no_clear_makes_the_phase_awaiting_clear() {
+    let fx = fixture();
+    // no vote yet
+    let (id, ws, head) = requested(&fx);
+    assert_eq!(row(&fx, &id)["phase"], "awaiting-review");
+    // +1 of an independent reviewer
+    post(&fx, "sol-1", &head, "Code-Review=+1");
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "awaiting-clear", "{item}");
+    assert_eq!(item["workflow"]["next_action"], "need-independent-clear", "{item}");
+    // a CLEAR of the independent reviewer
+    post(&fx, "sol-1", &head, "Code-Review=+2");
+    assert_eq!(row(&fx, &id)["phase"], "ready-to-land");
+    // a new patch set without a vote after an earlier review
+    let second = owned(&ws, &id, "two");
+    change(&ws, &["save", &id], 0);
+    assert_eq!(row(&fx, &id)["head"], second.as_str());
+    assert_eq!(row(&fx, &id)["phase"], "awaiting-re-review");
+    // the +1 belongs to the old patch set: the vote of the current one decides
+    post(&fx, "sol-1", &second, "Code-Review=+1");
+    assert_eq!(row(&fx, &id)["phase"], "awaiting-clear");
+}
+
+#[test]
+fn a_clear_of_the_author_is_awaiting_clear_and_findings_stay_changes_requested() {
+    let fx = fixture();
+    let (id, _ws, head) = requested(&fx);
+    post(&fx, "terra-1", &head, "Code-Review=+2");
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "awaiting-clear", "{item}");
+    post(&fx, "sol-1", &head, "Code-Review=-1");
+    assert_eq!(row(&fx, &id)["phase"], "changes-requested");
+}

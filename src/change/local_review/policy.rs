@@ -390,6 +390,14 @@ impl PatchReview<'_> {
             .iter()
             .any(|row| row["severity"] == "blocking")
     }
+    /// A vote of the current patch set exists, but none of them blocks or makes a valid CLEAR:
+    /// a +1, or a CLEAR of the author or owner.
+    pub fn awaiting_clear(&self) -> bool {
+        !self.ready()
+            && !self.blocking()
+            && matches!(self.assessment.verdict, "no-review" | "unverified-author")
+            && (!self.assessment.votes.is_empty() || !self.assessment.informational.is_empty())
+    }
     pub fn ready(&self) -> bool {
         self.state == "open"
             && matches!(self.assessment.verdict, "clear" | "clear-carried")

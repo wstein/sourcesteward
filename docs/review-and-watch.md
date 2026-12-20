@@ -29,7 +29,7 @@ by local review and omitted from the public vote projection; `ignored_labels` id
 histories. `check` only reports eligibility. Unrequested Changes have phase `not-requested`;
 the owner's inbox requests review once a saved patch set exists. An empty Change still requires
 its first commit. A waiting-for-base item goes to the owner of the blocking base Change, and
-earlier independent reviewers receive re-review attention for a new patch set.
+earlier independent reviewers receive re-review attention for a new patch set. A vote on the current patch set that is no valid CLEAR and blocks nothing (a +1, or a CLEAR of the author or owner) gives the phase `awaiting-clear` and the `next_action` `need-independent-clear`; a ready phase with a land blocker is `blocked` (see "Open Changes in repository status").
 Local landing and formal GitHub review are separate owner operations.
 
 `review post` requires the current saved Change head. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.

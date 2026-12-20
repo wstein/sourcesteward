@@ -199,9 +199,10 @@ fn action_rank(row: &Value) -> u8 {
             Some("ready-to-land" | "ready-to-publish") => 2,
             Some("blocked") => 2,
             Some("draft" | "not-requested") => 3,
-            Some("awaiting-re-review" | "awaiting-review") => 4,
-            Some("waiting-for-base") => 5,
-            _ => 6,
+            Some("awaiting-clear") => 4,
+            Some("awaiting-re-review" | "awaiting-review") => 5,
+            Some("waiting-for-base") => 6,
+            _ => 7,
         },
     }
 }

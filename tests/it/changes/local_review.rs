@@ -2863,7 +2863,7 @@ fn carried_clear_cannot_replace_a_reviewers_direct_advisory_vote() {
             expected
         );
         assert_eq!(status["subjects"][0]["votes_summary"]["carried"], false);
-        assert_eq!(status["subjects"][0]["phase"], "awaiting-re-review");
+        assert_eq!(status["subjects"][0]["phase"], "awaiting-clear");
         assert_eq!(
             review(&fx.path, "terra", &["check", &id], 1)["code"],
             "no-review"
@@ -3090,7 +3090,7 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         .find(|row| row["id"] == active)
         .unwrap();
     assert!(self_row["votes_summary"]["code_review"].is_null());
-    assert_eq!(self_row["phase"], "awaiting-review");
+    assert_eq!(self_row["phase"], "awaiting-clear");
     review(
         &fx.path,
         "reviewer",

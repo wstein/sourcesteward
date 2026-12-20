@@ -1455,6 +1455,7 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
             ("open", "findings") => "fix-findings",
             ("open", _) if view.blocking() => "fix-findings",
             ("open", _) if view.ready() => "ready",
+            ("open", _) if view.awaiting_clear() => "need-independent-clear",
             ("open", _) => "review",
             _ => "request-review",
         }
@@ -1567,6 +1568,9 @@ fn phase_with_dependency(
         } else {
             "ready-to-land"
         });
+    }
+    if view.awaiting_clear() {
+        return Ok("awaiting-clear");
     }
     Ok(if !view.previous_reviewers.is_empty() {
         "awaiting-re-review"

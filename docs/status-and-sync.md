@@ -377,7 +377,10 @@ or statistic is unknown. A truncated list has phase counts for the
 returned rows only, while `count` is the total number of recorded open
 IDs if the namespace could be read.
 
-The phase of an item follows the review and what `land` would refuse. `ready-to-land` (and `ready-to-publish`) only holds when the saved head is
+The phase of an item follows the review and what `land` would refuse. `awaiting-review`: no vote and no earlier
+reviewer. `awaiting-re-review`: a new patch set, an earlier reviewer, no vote on it yet. `awaiting-clear`: a vote on the
+current patch set exists (a +1, or a CLEAR of the author or owner) but none blocks and none is a valid CLEAR; the
+`next_action` is `need-independent-clear`. `ready-to-land` (and `ready-to-publish`) only holds when the saved head is
 the one work head and no work is unsaved. Otherwise the phase is `blocked` and the item has `land_blocker` with the code
 that `land` refuses with: `several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`, or `unsaved`
 (the worktree is ahead of the saved head). The text row ends with `land blocked: CODE`. A null `commit_count` or
