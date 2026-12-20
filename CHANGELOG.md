@@ -61,6 +61,44 @@
   the way (`file-in-the-way`). `--abort` completes an interrupted undo or redo whose refs stand at their values.
 - The test-only switch `STW_JOURNAL_NO_FSYNC` is now `STW_TEST_JOURNAL_NO_FSYNC`.
 
+## Draft of 0.7.0
+
+> Drafted from the `User-visible:` trailers of the commits since v0.6.0. The entries of `Unreleased` above also belong
+> to 0.7.0. The owner merges both blocks and sets the version when the release is made.
+
+### New
+
+- **Claims name a role.** `stw claim` records a role and the Git name of a human, and `stw claim --prune` releases the
+  claims of landed and abandoned Changes. `stw` shows who works on a Change (agent, model, role) in the Change and
+  status JSON, and `review start`, `land`, `publish` and `abandon` release the claim.
+- **Review.** `stw review post` accepts an optional Change ID and refuses a head that does not belong to it with
+  `head-not-in-change`. The author of a follow-up Change can close a review finding with
+  `stw review resolve --by-change`.
+- **Landing.** `stw change land --reviewed` accepts a CLEAR that `stw` carried over a pure rebase, and
+  `stw change land --expect-target` fast-forwards a checked-out target itself and refuses with
+  `target-worktree-dirty` when local changes are touched.
+- **Status.** `stw status` shows the changed files of each open Change, lists forgotten or dirty worktrees per
+  repository, shows `awaiting-clear` for a Change that has a vote but still needs an independent CLEAR, reports a
+  Change that `land` would refuse as `blocked` with the land code, and says why its commit and line counts are unknown.
+  A repository with unsaved, blocked, ready or change-requested Changes counts as needing attention. Predicted
+  conflict hotspots of overlapping saved open Changes are reported, and `stw status --json` lists base and worktree for
+  each open Change.
+- **`stw change repair [ID]`** sets `supersedes` from false to true on edges that today's rules prove to be a
+  replacement, so `land` no longer sees a second work head.
+- **`stw change abandon --reason TEXT`**, and `stw change show` prints the reason.
+- **`stw change commit --amend`** adds a missing `Stw-Id` trailer to the head commit instead of refusing it.
+- **Command reference.** The Markdown of the command reference is generated directly with `--write PATH`.
+
+### Fixed
+
+- `stw change save` no longer keeps the fixup commit of a `rebase --autosquash` as a second work head, and keeps the
+  work of a rebase that was quit or dropped as before.
+- `stw change land` accepts a Change whose record keeps a commit that the head already contains in substance.
+- `stw review carry` refuses a patch set that is not directly preceding, and `stw change land --reviewed` refuses a
+  carried CLEAR whose chain passes over `FINDINGS`.
+- A CLEAR is carried over a rebase when the commit moves a file that the new base changed.
+- `stw change save` no longer suggests a base when the commit titles of the Change are not unique.
+
 ## 0.6.0
 
 ### New since 0.5.0
