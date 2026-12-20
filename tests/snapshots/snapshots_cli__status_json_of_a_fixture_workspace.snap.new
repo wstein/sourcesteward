@@ -1,0 +1,180 @@
+---
+source: tests/snapshots_cli.rs
+assertion_line: 34
+expression: pretty
+---
+{
+  "schema_version": 2,
+  "command": "status",
+  "root": "[ROOT]",
+  "options": {
+    "fetch": false,
+    "worktrees": false,
+    "icons": null,
+    "review": false,
+    "paths": []
+  },
+  "engine": "[ENGINE]",
+  "github": false,
+  "github_auth": null,
+  "github_note": "GitHub not read: --offline",
+  "notices": [
+    {
+      "code": "offline",
+      "source": "github",
+      "repos": [],
+      "message": "GitHub not read: --offline",
+      "count": 1
+    }
+  ],
+  "repos": [
+    {
+      "name": "repo",
+      "path": "[ROOT]",
+      "state": "ok",
+      "branch": "main",
+      "detached": false,
+      "head": "58e57596bca3",
+      "upstream": "origin/main",
+      "upstream_gone": false,
+      "ahead": 0,
+      "behind": 0,
+      "changes": {
+        "staged": 0,
+        "unstaged": 0,
+        "untracked": 0,
+        "conflicts": 0
+      },
+      "open_changes": {
+        "state": "ok",
+        "count": 0,
+        "phases": {},
+        "truncated": false,
+        "items": [],
+        "landed_unpushed": 0,
+        "landed_unpushed_complete": true
+      },
+      "worktrees": [
+        {
+          "path": "[ROOT]",
+          "kind": "main-checkout",
+          "change_id": null,
+          "head": "58e57596bca3425c04b4eaee6270901178b76d0f",
+          "branch": "main",
+          "dirty_count": null,
+          "unsaved": null,
+          "age_days": 0,
+          "shown": false
+        }
+      ],
+      "hotspots": [],
+      "stash": 0,
+      "operation": null,
+      "gitlink": {
+        "recorded": null,
+        "state": null
+      },
+      "slug": "test/fixture",
+      "attention": false,
+      "reasons": [],
+      "counts": {
+        "pull_requests": {
+          "state": "not-read",
+          "open": null,
+          "bot": null,
+          "truncated": false
+        },
+        "issues": {
+          "state": "not-read",
+          "open": null,
+          "bug": null,
+          "truncated": false
+        },
+        "branches": {
+          "local": 1,
+          "remote": 1
+        },
+        "worktrees": 0,
+        "stash": 0
+      },
+      "fetch": {
+        "state": "not-run",
+        "via": null,
+        "error": null
+      },
+      "oplog_hooks": {
+        "state": "missing",
+        "reason": null,
+        "missing": [
+          "post-rewrite",
+          "reference-transaction"
+        ]
+      },
+      "fetch_error": null,
+      "worktree_list": null,
+      "ci_main": {
+        "read": false,
+        "error": null,
+        "branch": null,
+        "head": null,
+        "class": null,
+        "source": null
+      },
+      "pull_requests": {
+        "read": false,
+        "error": null,
+        "open": [],
+        "review": null
+      },
+      "open_issues": null,
+      "error": null
+    }
+  ],
+  "summary": {
+    "total": 1,
+    "attention": 0
+  },
+  "totals": {
+    "pull_requests": {
+      "state": "not-read",
+      "open": null,
+      "bot": null,
+      "truncated": false
+    },
+    "issues": {
+      "state": "not-read",
+      "open": null,
+      "bug": null,
+      "truncated": false
+    },
+    "branches": {
+      "local": 1,
+      "remote": 1
+    },
+    "worktrees": 0,
+    "stash": 0
+  },
+  "agent_rules": {
+    "path": null,
+    "state": "not-found",
+    "branch": null,
+    "default_ref": null,
+    "ahead": null,
+    "behind": null,
+    "dirty_files": 0,
+    "fetch": "not-run",
+    "last_fetch_seconds_ago": null,
+    "requested": false,
+    "head": null,
+    "detached": false,
+    "submodule": false,
+    "foreign_authors": [],
+    "action": "none",
+    "reason": "",
+    "commits": [],
+    "files": [],
+    "flagged_files": [],
+    "updated": false
+  },
+  "rejected_paths": []
+}

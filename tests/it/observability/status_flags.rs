@@ -251,7 +251,11 @@ fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_list
         v["repos"][0]["counts"]["worktrees"],
         before["repos"][0]["counts"]["worktrees"]
     );
-    assert!(!v.to_string().contains(".trash"), "{v}");
+    // the list of `--worktrees` and the counts hide it; `repos[].worktrees` shows it as kind `trash`
+    assert!(
+        !v["repos"][0]["worktree_list"].to_string().contains(".trash"),
+        "{v}"
+    );
     // only `.worktrees/.trash` is the trash: a `.trash` folder anywhere else is a worktree in use
     fx.branch("elsewhere", c0);
     real_worktree_at(
