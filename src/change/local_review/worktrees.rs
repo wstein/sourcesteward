@@ -148,6 +148,10 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
         });
     }
     for st in &found.stale {
+        // a checkout that git cannot read (no access) is registered as linked and as stale: list it once
+        if rows.iter().any(|r| r.dir == st.path) {
+            continue;
+        }
         rows.push(Row {
             dir: st.path.clone(),
             git_dir: st.git_dir.clone(),
@@ -246,4 +250,17 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Value::Array(out.into_iter().map(|(_, v)| v).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_read_after_the_deadline_is_partial_never_zero() {
+        let dirty = dirty_files(Path::new("/nonexistent-stw-test"), Instant::now());
+        assert_eq!(dirty["state"], "partial");
+        assert!(dirty["count"].is_null());
+        assert_eq!(dirty["items"], json!([]));
+    }
 }
