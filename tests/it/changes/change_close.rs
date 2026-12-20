@@ -357,7 +357,7 @@ fn a_failed_move_leaves_the_change_open_and_nothing_in_the_trash() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, ".env", "y");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git(
         bin.path(),
         r#"case "$*" in *"worktree move"*) echo no >&2; exit 1;; esac"#,
@@ -376,7 +376,7 @@ fn an_interrupt_after_the_move_puts_the_worktree_back() {
         let (id, ws) = start(&fx.path);
         let one = commit(&ws, "one", "1\n", "one");
         put(&ws, ".env", "y");
-        let bin = tempfile::tempdir().unwrap();
+        let bin = crate::common::tempdir();
         let path = fake_git_wrapping(
             bin.path(),
             "worktree move",
@@ -400,7 +400,7 @@ fn a_run_killed_after_the_move_is_finished_by_abandon_and_reopen_finds_the_trash
     let (id, ws) = start(&fx.path);
     let one = commit(&ws, "one", "1\n", "one");
     put(&ws, ".env", "y");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(bin.path(), "worktree move", "", "kill -KILL $PPID");
     run_with_path(&fx.path, &["abandon", &id], &path);
     assert!(!ws.exists() && live(&fx, &id));
@@ -431,7 +431,7 @@ fn a_commit_made_after_the_checks_stops_the_close() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     put(&ws, ".env", "y");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let git_bin = real_git();
     // `status` is the last read of the checks; a commit lands right after it, before the move
     let path = fake_git_wrapping(
@@ -616,7 +616,7 @@ fn reopen_refuses_an_open_change_and_an_occupied_path() {
 #[test]
 fn reopen_writes_nothing_through_a_link_and_keeps_the_copy() {
     let fx = repo();
-    let outside = tempfile::tempdir().unwrap();
+    let outside = crate::common::tempdir();
     let (id, ws) = start(&fx.path);
     // the base of the change has a link where the copy has a folder
     std::os::unix::fs::symlink(outside.path(), ws.join("out")).unwrap();
@@ -642,7 +642,7 @@ fn a_failed_or_interrupted_reopen_leaves_the_change_closed_and_the_worktree_in_t
     let (id, ws) = start(&fx.path);
     put(&ws, ".env", "y");
     let moved = trashed_after_abandon(&fx, &id);
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     for (after, exit) in [("code=1", 1), ("kill -INT $PPID; sleep 0.2", 130)] {
         let path = fake_git_wrapping(bin.path(), "worktree move", "", after);
         json_with_path(&fx.path, &["reopen", &id], &path, exit);
@@ -662,7 +662,7 @@ fn a_reopen_killed_after_the_move_goes_on() {
     let one = commit(&ws, "one", "1\n", "one");
     put(&ws, ".env", "y");
     trashed_after_abandon(&fx, &id);
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(bin.path(), "worktree move", "", "kill -KILL $PPID");
     run_with_path(&fx.path, &["reopen", &id], &path);
     assert!(ws.is_dir() && !live(&fx, &id));
@@ -734,7 +734,11 @@ fn closed_facts(fx: &Fx, id: &str) -> Vec<Value> {
 fn abandon_records_the_reason_and_show_and_list_print_it() {
     let fx = repo();
     let (id, _ws) = start(&fx.path);
-    let doc = json(&fx.path, &["abandon", &id, "--reason", "  superseded by #12  "], 0);
+    let doc = json(
+        &fx.path,
+        &["abandon", &id, "--reason", "  superseded by #12  "],
+        0,
+    );
     assert_eq!(doc["outcome"], "done", "{doc}");
     assert_eq!(closed_facts(&fx, &id)[0]["reason"], "superseded by #12");
     let shown = json(&fx.path, &["show", &id], 0);
@@ -745,9 +749,15 @@ fn abandon_records_the_reason_and_show_and_list_print_it() {
         .any(|f| f["k"] == "closed" && f["reason"] == "superseded by #12"));
     let out = stw(&fx.path, &["show", &id]);
     let out = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.contains("reason") && out.contains("superseded by #12"), "{out}");
+    assert!(
+        out.contains("reason") && out.contains("superseded by #12"),
+        "{out}"
+    );
     let listed = json(&fx.path, &["--all"], 0);
-    assert_eq!(listed["changes"][0]["reason"], "superseded by #12", "{listed}");
+    assert_eq!(
+        listed["changes"][0]["reason"], "superseded by #12",
+        "{listed}"
+    );
 }
 
 #[test]
@@ -760,11 +770,17 @@ fn abandon_without_a_reason_or_with_a_blank_one_records_none() {
             args.extend(["--reason", reason]);
         }
         json(&fx.path, &args, 0);
-        assert!(closed_facts(&fx, &id)[0].get("reason").is_none(), "{reason:?}");
+        assert!(
+            closed_facts(&fx, &id)[0].get("reason").is_none(),
+            "{reason:?}"
+        );
         let shown = json(&fx.path, &["show", &id], 0);
         assert_eq!(shown["change"]["reason"], Value::Null, "{reason:?}");
         let out = stw(&fx.path, &["show", &id]);
-        assert!(!String::from_utf8_lossy(&out.stdout).contains("reason"), "{reason:?}");
+        assert!(
+            !String::from_utf8_lossy(&out.stdout).contains("reason"),
+            "{reason:?}"
+        );
     }
 }
 
@@ -790,7 +806,11 @@ fn abandon_refuses_a_reason_that_is_too_long_or_has_a_control_character() {
 fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
     let fx = repo();
     let (id, _ws) = start(&fx.path);
-    let doc = json(&fx.path, &["abandon", &id, "--reason", "dead end", "--dry-run"], 0);
+    let doc = json(
+        &fx.path,
+        &["abandon", &id, "--reason", "dead end", "--dry-run"],
+        0,
+    );
     assert_eq!(doc["outcome"], "planned", "{doc}");
     assert!(live(&fx, &id));
     json(&fx.path, &["abandon", &id, "--reason", "dead end"], 0);

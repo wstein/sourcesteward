@@ -46,7 +46,7 @@ fn yes_prints_the_line_last_and_exits_zero_from_a_subdirectory() {
         return;
     }
     let (fx, ids) = rebase_fixture();
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let sub = fx.path.join("sub");
     std::fs::create_dir(&sub).unwrap();
     let mut args: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -86,7 +86,7 @@ fn no_exits_one_with_the_result_and_without_a_line() {
         return;
     }
     let (fx, ids) = rebase_fixture();
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     // old and new head swapped in meaning: the new head is the old one on another base with a changed patch
     let other = fx.commit(
         Some(ids[2].parse().unwrap()),
@@ -107,7 +107,7 @@ fn no_exits_one_with_the_result_and_without_a_line() {
 
 #[test]
 fn a_directory_that_is_no_repository_is_a_read_failure_with_exit_one() {
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let id = "a".repeat(40);
     let out = stw(home.path(), home.path(), &[&id, &id, &id, &id, "--pr", "1"]);
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -117,7 +117,7 @@ fn a_directory_that_is_no_repository_is_a_read_failure_with_exit_one() {
 
 #[test]
 fn usage_errors_exit_two_before_any_git() {
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let id = "a".repeat(40);
     for args in [
         vec![],
@@ -191,7 +191,7 @@ fn a_binary_file_with_other_contents_in_an_intermediate_commit_is_no() {
         &[("img.bin", Some("\0Z")), ("b.txt", Some("b2\n"))],
         "c2",
     );
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let ids = [m1, c2, m2, n2].map(|i| i.to_string());
     let mut args: Vec<&str> = ids.iter().map(String::as_str).collect();
     args.extend(["--pr", "none", "--json"]);
@@ -211,8 +211,8 @@ fn a_binary_file_with_other_contents_in_an_intermediate_commit_is_no() {
 fn an_old_git_is_refused_with_the_command_name() {
     // the command layer names `review carry-over` in the version error (fake git 2.40.1 first and only on PATH)
     let (fx, ids) = rebase_fixture();
-    let home = tempfile::tempdir().unwrap();
-    let bin = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
+    let bin = crate::common::tempdir();
     let git = bin.path().join("git");
     std::fs::write(&git, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
     std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();

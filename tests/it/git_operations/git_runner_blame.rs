@@ -12,6 +12,7 @@ fn osv(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
 }
 
 fn tmp() -> tempfile::TempDir {
+    crate::common::hermetic_env();
     tempfile::Builder::new()
         .prefix("stw-runner-blame-")
         .tempdir()

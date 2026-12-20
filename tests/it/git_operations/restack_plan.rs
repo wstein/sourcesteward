@@ -30,7 +30,7 @@ fn skip() -> bool {
 
 fn stw(cwd: &Path, args: &[&str]) -> Output {
     assert!(cwd.is_absolute(), "unconfined");
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .fixture_env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())

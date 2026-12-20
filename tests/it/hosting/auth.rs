@@ -44,7 +44,7 @@ fn go_keyring_encodings_are_decoded() {
 
 #[test]
 fn order_is_gh_token_then_github_token_then_hosts_yml() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::tempdir();
     let hosts = dir.path().join("hosts.yml");
     std::fs::write(&hosts, HOSTS).unwrap();
     let svc = "stw-test-no-such-service";

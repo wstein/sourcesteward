@@ -58,6 +58,7 @@ fn git_in(home: &Path, dir: &Path, args: &[&str]) -> std::process::Output {
 
 impl R {
     fn new() -> R {
+        crate::common::hermetic_env();
         let tmp = tempfile::Builder::new()
             .prefix("stw-hooks-")
             .tempdir_in(tmp_base())

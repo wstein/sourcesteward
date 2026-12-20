@@ -55,6 +55,7 @@ fn under(path: &Path, root: &Path) -> bool {
 
 impl Fx {
     pub fn new() -> Fx {
+        crate::common::hermetic_env();
         let tmp = tempfile::Builder::new()
             .prefix("stw-absorb-")
             .tempdir()

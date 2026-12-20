@@ -1393,6 +1393,7 @@ pub(crate) fn tmp() -> tempfile::TempDir {
                 )
         });
         if valid {
+            crate::common::hermetic_env();
             if let Ok(scratch) = tempfile::Builder::new()
                 .prefix("stw-watch-core-")
                 .tempdir_in(base)

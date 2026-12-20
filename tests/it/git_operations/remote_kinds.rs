@@ -17,7 +17,7 @@ fn setup() -> (Fx, std::path::PathBuf, tempfile::TempDir) {
     fx.track("main");
     fx.set_head("main");
     fx.checkout_head();
-    let shim = tempfile::tempdir().unwrap();
+    let shim = crate::common::tempdir();
     let log = shim.path().join("calls.log");
     for prog in ["ssh", "git-upload-pack", "git", "gh"] {
         let p = shim.path().join(prog);
@@ -65,7 +65,7 @@ fn all(o: &std::process::Output) -> String {
 #[test]
 fn ssh_and_local_remotes_go_through_the_git_runner_only() {
     let (fx, log, shim) = setup();
-    let bare = tempfile::tempdir().unwrap();
+    let bare = crate::common::tempdir();
     gix::init_bare(bare.path()).unwrap();
     let local = bare.path().display().to_string();
     let urls = [
@@ -169,7 +169,7 @@ fn network_remotes_of_gix_fail_typed_without_any_program() {
 #[test]
 fn without_git_the_git_steps_are_unsupported_and_core_reads_still_work() {
     let (fx, _log, _shim) = setup();
-    let empty = tempfile::tempdir().unwrap();
+    let empty = crate::common::tempdir();
     // delegated step: typed `unsupported`, exit 1, via git
     for url in ["ssh://git@127.0.0.1:1/x/y.git", "/some/local/path"] {
         fx.set_origin_url(url);

@@ -150,7 +150,7 @@ fn the_size_limit_takes_the_oldest_entries_first_and_stops_when_it_fits() {
 #[test]
 fn nothing_but_a_folder_directly_in_the_trash_is_deleted() {
     let fx = repo();
-    let outside = tempfile::tempdir().unwrap();
+    let outside = crate::common::tempdir();
     put(outside.path(), "precious", "keep");
     let trash = fx.path.join(".worktrees/.trash");
     fs::create_dir_all(&trash).unwrap();
@@ -162,7 +162,7 @@ fn nothing_but_a_folder_directly_in_the_trash_is_deleted() {
     put(&trash, "stray.txt", "s");
     // the worktree of an open change (a run killed after the move)
     let (open, ws) = start(&fx.path);
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(bin.path(), "worktree move", "", "kill -KILL $PPID");
     run_with_path(&fx.path, &["abandon", &open], &path);
     assert!(!ws.exists() && live(&fx, &open));
@@ -317,7 +317,7 @@ fn an_abandoned_change_stays_30_days_a_landed_one_3_and_older_than_replaces_both
 #[test]
 fn a_trash_that_is_a_link_is_refused_by_the_plan_and_by_apply_and_nothing_outside_is_deleted() {
     let fx = repo();
-    let outside = tempfile::tempdir().unwrap();
+    let outside = crate::common::tempdir();
     let victim = outside.path().join(format!("W7RX2G077QV4-{OLD}"));
     put(&victim, "precious", "keep");
     fs::create_dir_all(fx.path.join(".worktrees")).unwrap();
@@ -380,7 +380,7 @@ fn a_trash_that_turns_into_a_link_during_apply_stops_the_deletions() {
         t = wt.join(".trash").display(),
         r = wt.join("trash-real").display()
     );
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(bin.path(), "worktree remove", "", &swap);
     let doc = json_with_path(
         &fx.path,

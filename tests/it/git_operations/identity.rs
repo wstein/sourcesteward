@@ -22,7 +22,7 @@ fn behind() -> Fx {
 
 /// Run `stw sync --apply --offline --json` with no identity anywhere except `env`.
 fn apply(fx: &Fx, env: &[(&str, &str)]) -> Value {
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let o = Command::new(env!("CARGO_BIN_EXE_stw"))
         .fixture_env_clear()
         // the journal of the run creates a recovery ref through the installed git

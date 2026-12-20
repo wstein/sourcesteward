@@ -19,7 +19,7 @@ struct Run {
 
 fn run_in(dir: &std::path::Path, path_env: &str, args: &[&str]) -> Run {
     assert!(dir.is_absolute(), "unconfined");
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let o = Command::new(env!("CARGO_BIN_EXE_stw"))
         .fixture_env_clear()
         .env("PATH", path_env)
@@ -51,7 +51,7 @@ fn json(fx: &Fx, args: &[&str]) -> Value {
 
 fn git(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
     assert!(dir.is_absolute(), "unconfined");
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let o = Command::new("/usr/bin/git")
         .fixture_env_clear()
         .env("PATH", "/usr/bin:/bin")

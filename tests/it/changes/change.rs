@@ -300,7 +300,7 @@ fn a_refused_start_writes_nothing() {
         assert_eq!(doc["writes"], serde_json::json!([]));
     }
     assert_eq!(state(&fx), before);
-    let outside = tempfile::tempdir().unwrap();
+    let outside = crate::common::tempdir();
     let doc = json(outside.path(), &["start", "--name", "work"], 2);
     assert_eq!(doc["error"]["code"], "not-a-repository");
 }
@@ -890,7 +890,7 @@ fn broken_records_and_orphaned_worktrees_are_findings_not_failures() {
 fn tidy_apply_leaves_the_worktree_of_a_change() {
     let fx = fixture();
     let (_, ws) = start(&fx.path);
-    let manifests = tempfile::tempdir().unwrap();
+    let manifests = crate::common::tempdir();
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .args(["tidy", "apply", "--offline", "--root"])
@@ -907,7 +907,7 @@ fn tidy_apply_leaves_the_worktree_of_a_change() {
 #[test]
 fn a_refused_start_leaves_nothing_and_no_start_leaves_a_lock_file() {
     let fx = fixture();
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git(
         bin.path(),
         r#"case "$*" in *"worktree add"*) echo no >&2; exit 1;; esac"#,
@@ -927,7 +927,7 @@ fn a_refused_start_leaves_nothing_and_no_start_leaves_a_lock_file() {
 #[test]
 fn only_one_worktree_add_runs_at_a_time() {
     let fx = fixture();
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let seen = bin.path().join("seen");
     let busy = bin.path().join("busy");
     let path = fake_git_wrapping(

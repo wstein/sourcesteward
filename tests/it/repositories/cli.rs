@@ -153,7 +153,7 @@ fn unknown_repository_lists_the_known_names() {
 
 #[test]
 fn missing_workspace_says_how_to_fix_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::tempdir();
     let o = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir.path())
         .env_remove("STW_ROOT")

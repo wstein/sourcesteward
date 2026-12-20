@@ -11,7 +11,7 @@ use crate::common::Fx;
 /// A fixture with a bare repository as `origin`.
 fn published_repo() -> (Fx, tempfile::TempDir, PathBuf) {
     let fx = repo();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::tempdir();
     let bare = dir.path().join("remote.git");
     git(&fx.path, &["init", "-q", "--bare", bare.to_str().unwrap()]);
     fx.set_origin_url(bare.to_str().unwrap());
@@ -744,7 +744,12 @@ fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
         &fx,
         "author-1",
         &[
-            "post", "--head", &one, "--vote", "Code-Review=+2", "--body-file",
+            "post",
+            "--head",
+            &one,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
             why.to_str().unwrap(),
         ],
         0,

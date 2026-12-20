@@ -63,7 +63,7 @@ fn fixture(incoming_delete: bool) -> (Fx, Vec<Vec<String>>, String) {
 #[test]
 fn reopens_the_actual_replay_stages_and_reports_stale_inputs() {
     let (fx, contents, middle) = fixture(false);
-    let store = tempfile::tempdir().unwrap();
+    let store = crate::common::tempdir();
     let before = tree_snapshot(&fx.path);
     let created = run(
         &fx,
@@ -131,7 +131,7 @@ fn reopens_the_actual_replay_stages_and_reports_stale_inputs() {
 #[test]
 fn reports_a_missing_stage_when_the_incoming_side_deleted_the_path() {
     let (fx, _, _) = fixture(true);
-    let store = tempfile::tempdir().unwrap();
+    let store = crate::common::tempdir();
     let created = run(
         &fx,
         store.path(),

@@ -936,7 +936,7 @@ fn git_init(dir: &Path) {
 
 #[test]
 fn the_driver_refuses_missing_empty_relative_and_wrong_source_arguments() {
-    let t = tempfile::tempdir().unwrap();
+    let t = crate::common::tempdir();
     let m = stub_module(t.path());
     let out = t.path().join("out");
     let (m_s, out_s) = (m.to_str().unwrap(), out.to_str().unwrap());
@@ -981,7 +981,7 @@ fn the_driver_refuses_missing_empty_relative_and_wrong_source_arguments() {
 
 #[test]
 fn the_driver_refuses_a_directory_inside_a_git_tree_that_does_not_ignore_it() {
-    let t = tempfile::tempdir().unwrap();
+    let t = crate::common::tempdir();
     let m = stub_module(t.path());
     let repo = t.path().join("repo");
     git_init(&repo);
@@ -997,7 +997,7 @@ fn the_driver_refuses_a_directory_inside_a_git_tree_that_does_not_ignore_it() {
     assert!(!repo.join("fixtures").exists());
     // an ignored directory passes the guard; the run then fails at the Go step (GO=/usr/bin/false) and writes nothing
     fs::write(repo.join(".gitignore"), "out/\n").unwrap();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::common::tempdir();
     let (code, err) = run_driver(
         &[m.to_str().unwrap(), repo.join("out").to_str().unwrap()],
         &[
@@ -1021,9 +1021,9 @@ fn the_driver_refuses_a_directory_inside_a_git_tree_that_does_not_ignore_it() {
 
 #[test]
 fn the_driver_replaces_only_the_json_of_an_earlier_export_and_refuses_other_directories() {
-    let t = tempfile::tempdir().unwrap();
+    let t = crate::common::tempdir();
     let m = stub_module(t.path());
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::common::tempdir();
     let env = [
         ("TMPDIR", tmp.path().to_str().unwrap()),
         ("GO", "/usr/bin/false"),
@@ -1054,7 +1054,7 @@ fn the_driver_replaces_only_the_json_of_an_earlier_export_and_refuses_other_dire
 
 #[test]
 fn the_driver_refuses_an_empty_relative_or_tracked_tmpdir() {
-    let t = tempfile::tempdir().unwrap();
+    let t = crate::common::tempdir();
     let m = stub_module(t.path());
     let out = t.path().join("out");
     let (code, err) = run_driver(
@@ -1085,7 +1085,7 @@ fn the_driver_refuses_an_empty_relative_or_tracked_tmpdir() {
 
 #[test]
 fn the_driver_only_writes_the_tracked_fixtures_directory_with_the_explicit_variable() {
-    let t = tempfile::tempdir().unwrap();
+    let t = crate::common::tempdir();
     let m = stub_module(t.path());
     // without the variable the tracked directory of this crate is refused when a Git tree surrounds it; the variable alone is not enough for another path
     let other = t.path().join("repo2");

@@ -90,6 +90,7 @@ fn osv(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
 }
 
 fn home() -> tempfile::TempDir {
+    crate::common::hermetic_env();
     tempfile::Builder::new()
         .prefix("stw-carryover-home-")
         .tempdir()
@@ -433,7 +434,8 @@ fn a_rename_is_compared_as_a_rename_when_the_new_base_changed_the_moved_file() {
         "move a.txt",
     );
     let edited = A_FILE.replacen("one", "ONE", 1);
-    let upstream = s.fx.commit(Some(s.m1), &[("a.txt", Some(&edited))], "upstream");
+    let upstream =
+        s.fx.commit(Some(s.m1), &[("a.txt", Some(&edited))], "upstream");
     let rebased = s.fx.commit(
         Some(upstream),
         &[("a.txt", None), ("e.txt", Some(&edited))],
@@ -457,11 +459,8 @@ fn a_rename_with_an_edit_whose_context_the_new_base_changed_is_not_carried() {
     );
     // `three` is a context line of the edit
     let upstream_text = A_FILE.replacen("three", "THREE", 1);
-    let upstream = s.fx.commit(
-        Some(s.m1),
-        &[("a.txt", Some(&upstream_text))],
-        "upstream",
-    );
+    let upstream =
+        s.fx.commit(Some(s.m1), &[("a.txt", Some(&upstream_text))], "upstream");
     let rebased = s.fx.commit(
         Some(upstream),
         &[

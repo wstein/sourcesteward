@@ -13,8 +13,8 @@ struct Repo {
 
 impl Repo {
     fn new() -> Repo {
-        let dir = tempfile::tempdir().unwrap();
-        let plans = tempfile::tempdir().unwrap();
+        let dir = crate::common::tempdir();
+        let plans = crate::common::tempdir();
         git(dir.path(), &["init", "-b", "main"]);
         // commit-tree reads the repository identity. The runner drops GIT_AUTHOR_*,
         // and the Ubuntu CI image has no global user.name.
@@ -1720,7 +1720,7 @@ fn a_home_diff_config_does_not_merge_or_reprefix_hunks() {
     git(repo.path(), &["commit", "-m", "seed"]);
     let edited = body.replace("L01\n", "A01\n").replace("L20\n", "A20\n");
     repo.write("f.txt", edited.as_bytes());
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     fs::create_dir_all(home.path().join("xdg")).unwrap();
     fs::write(
         home.path().join(".gitconfig"),
@@ -1848,7 +1848,7 @@ fn apply_whitespace_config_keeps_the_committed_bytes() {
 fn a_symlink_is_not_committed_as_the_target_file() {
     let repo = Repo::new();
     seed(&repo);
-    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_dir = crate::common::tempdir();
     let outside = outside_dir.path().join("secret");
     fs::write(&outside, b"SECRET-BYTES\n").unwrap();
     std::os::unix::fs::symlink(&outside, repo.path().join("leak")).unwrap();

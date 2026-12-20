@@ -437,7 +437,7 @@ fn a_repository_without_a_github_origin_is_left_out_of_the_totals() {
 
 #[test]
 fn without_any_github_origin_the_totals_say_no_remote_not_not_read() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::common::tempdir();
     let root = tmp.path().join("plain");
     gix::init(&root).unwrap();
     let api = api();

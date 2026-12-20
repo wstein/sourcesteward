@@ -482,7 +482,7 @@ fn an_online_plan_does_not_ask_github_whether_the_remote_moved() {
     let fx = root();
     fx.set_origin_url("ssh://git@github.com/x/y.git");
     // a fake git first on PATH: the fetch fails at once, nothing reaches a network
-    let shim = tempfile::tempdir().unwrap();
+    let shim = crate::common::tempdir();
     let git = shim.path().join("git");
     std::fs::write(
         &git,

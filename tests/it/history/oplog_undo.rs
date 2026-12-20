@@ -19,7 +19,7 @@ struct Run {
 
 fn run(fx: &Fx, args: &[&str]) -> Run {
     assert!(fx.path.is_absolute(), "unconfined");
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let o = Command::new(env!("CARGO_BIN_EXE_stw"))
         .fixture_env_clear()
         .env("GIT_CONFIG_NOSYSTEM", "1")

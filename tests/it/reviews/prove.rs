@@ -54,7 +54,7 @@ impl Run {
 }
 
 fn run(fx: &Fx, args: &[&str]) -> Run {
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let o = stw(&fx.path, home.path(), args);
     Run {
         code: o.status.code().unwrap_or(-1),
@@ -150,7 +150,7 @@ fn a_pure_rebase_is_proved_and_ends_with_the_line() {
         "does not parse: {last}"
     );
     // the same line as the carry-over command gives for the same four ids
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     let c = Command::new(env!("CARGO_BIN_EXE_stw"))
         .fixture_env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -581,7 +581,7 @@ fn the_repository_comes_from_the_workspace_only() {
     }
     let p = pair();
     let (alt, neu, base) = (s(p.old[1]), s(p.new[1]), s(p.m2));
-    let home = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
     // no repository around the current directory: the workspace of one repository is used
     let args = [
         alt.as_str(),
@@ -937,8 +937,8 @@ fn an_old_git_is_refused_with_the_command_name() {
     // the command layer names `prove` in the version error (fake git 2.40.1 first and only on PATH)
     let p = pair();
     let (alt, neu, base) = (s(p.old[1]), s(p.new[1]), s(p.m2));
-    let home = tempfile::tempdir().unwrap();
-    let bin = tempfile::tempdir().unwrap();
+    let home = crate::common::tempdir();
+    let bin = crate::common::tempdir();
     let git = bin.path().join("git");
     std::fs::write(&git, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
     std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();

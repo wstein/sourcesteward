@@ -95,7 +95,7 @@ fn land_moves_a_branch_that_is_checked_out_nowhere_and_takes_master_without_main
 #[test]
 fn land_updates_the_files_of_a_linked_work_tree_that_has_the_target() {
     let fx = repo();
-    let other = tempfile::tempdir().unwrap();
+    let other = crate::common::tempdir();
     let dir = other.path().join("w");
     git(
         &fx.path,
@@ -375,7 +375,7 @@ fn expect_head_names_the_reviewed_head() {
 #[test]
 fn checks_run_on_the_rebased_head_and_a_failure_moves_nothing() {
     let fx = repo();
-    let seen = tempfile::tempdir().unwrap();
+    let seen = crate::common::tempdir();
     let file = seen.path().join("seen");
     let (id, ws, _) = change_with(&fx, "one");
     let moved = commit(&fx.path, "other", "o\n", "other");
@@ -430,7 +430,7 @@ fn move_main(fx: &Fx, marks: &Path, times: usize) -> String {
 #[test]
 fn a_target_that_moves_while_landing_is_read_again_and_at_most_three_times() {
     let fx = repo();
-    let marks = tempfile::tempdir().unwrap();
+    let marks = crate::common::tempdir();
     let (id, _, _) = change_with(&fx, "one");
     let doc = json(
         &fx.path,
@@ -440,7 +440,7 @@ fn a_target_that_moves_while_landing_is_read_again_and_at_most_three_times() {
     assert_eq!(doc["rebased"].as_array().unwrap().len(), 1, "{doc}");
     assert_eq!(git(&fx.path, &["log", "-2", "--format=%s"]), "one\nmoved0");
 
-    let marks = tempfile::tempdir().unwrap();
+    let marks = crate::common::tempdir();
     let (id, _, _) = change_with(&fx, "two");
     let doc = json(
         &fx.path,
@@ -486,7 +486,7 @@ fn parallel_landings_move_the_checked_out_main_one_after_the_other() {
     let ids: Vec<String> = (0..4)
         .map(|n| change_with(&fx, &format!("f{n}")).0)
         .collect();
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let seen = bin.path().join("seen");
     let busy = bin.path().join("busy");
     let path = fake_git_wrapping(
@@ -525,7 +525,7 @@ fn parallel_landings_move_the_checked_out_main_one_after_the_other() {
 fn a_commit_that_appears_after_the_move_keeps_the_change_open() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(
         bin.path(),
         "--ff-only",
@@ -565,7 +565,7 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     assert!(live(&fx, &id) && ws.is_dir());
 
     // during the move: git is not stopped halfway, and the message names the command that finishes
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(bin.path(), "--ff-only", "", "kill -TERM $PPID; sleep 0.2");
     let doc = json_with_path(&fx.path, &["land", &id], &path, 130);
     assert_eq!(main_head(&fx), head);
@@ -840,7 +840,7 @@ fn the_wait_for_another_move_is_bounded() {
 fn a_head_ref_that_moves_during_the_move_is_not_deleted() {
     let fx = repo();
     let (id, _, head) = change_with(&fx, "one");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let base = main_head(&fx);
     let reference = format!("refs/stw/changes/{id}/head");
     let path = fake_git_wrapping(
@@ -990,7 +990,7 @@ fn a_land_killed_between_its_rebase_and_the_record_names_the_way_out() {
     let (id, ws, head) = change_with(&fx, "one");
     json(&ws, &["save"], 0);
     commit(&fx.path, "other", "o\n", "other");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(bin.path(), "reset --keep", "", "kill -KILL $PPID");
     let out = run_with_path(&fx.path, &["land", &id], &path);
     assert_eq!(out.status.code(), None, "{out:?}");
@@ -1050,7 +1050,7 @@ fn a_commit_that_was_taken_over_counts_for_one_only() {
 fn exact_head_does_not_close_a_late_patch_equivalent_amend() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(
         bin.path(),
         "--ff-only",
@@ -1074,7 +1074,7 @@ fn exact_head_rechecks_the_worktree_after_landing_preflight() {
     let fx = repo();
     let base = main_head(&fx);
     let (id, ws, head) = change_with(&fx, "one");
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     let path = fake_git_wrapping(
         bin.path(),
         "status --porcelain",

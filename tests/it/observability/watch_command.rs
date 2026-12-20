@@ -338,7 +338,7 @@ fn watch_reports_draft_and_ready_transitions_even_without_a_push() {
 #[test]
 fn issue_changes_require_complete_snapshots_and_replay() {
     use stw::issue_list::{Issue, Listed};
-    use stw::watch::cycle::{Seen, advance_seen};
+    use stw::watch::cycle::{advance_seen, Seen};
     use stw::watch::event::{Event, IssueChange};
     use stw::watch_reader::obs::RepoObservation;
 
@@ -373,14 +373,12 @@ fn issue_changes_require_complete_snapshots_and_replay() {
         )
     };
     let mut state = State::new();
-    assert!(
-        poll(
-            &mut state,
-            "complete",
-            vec![issue(7, "original"), issue(8, "closing")]
-        )
-        .is_empty()
-    );
+    assert!(poll(
+        &mut state,
+        "complete",
+        vec![issue(7, "original"), issue(8, "closing")]
+    )
+    .is_empty());
     let mut replay = state.clone();
     assert_eq!(
         poll(&mut state, "incomplete", vec![])[0].kind(),
@@ -411,14 +409,12 @@ fn issue_changes_require_complete_snapshots_and_replay() {
             (8, IssueChange::Closed)
         ]
     );
-    assert!(
-        poll(
-            &mut replay,
-            "complete",
-            vec![issue(7, "edited"), issue(9, "new")]
-        )
-        .is_empty()
-    );
+    assert!(poll(
+        &mut replay,
+        "complete",
+        vec![issue(7, "edited"), issue(9, "new")]
+    )
+    .is_empty());
     let mut edited = issue(7, "edited");
     edited.comment_count = Some(1);
     let events = poll(&mut replay, "complete", vec![edited, issue(9, "new")]);
@@ -429,7 +425,7 @@ fn issue_changes_require_complete_snapshots_and_replay() {
 
 #[test]
 fn repository_workflow_completions_skip_pr_checks_and_remember_attempts() {
-    use stw::watch::cycle::{Seen, advance_seen};
+    use stw::watch::cycle::{advance_seen, Seen};
     use stw::watch::event::WorkflowCompleted;
     use stw::watch_reader::obs::{PrObs, RepoObservation};
 
@@ -471,18 +467,16 @@ fn repository_workflow_completions_skip_pr_checks_and_remember_attempts() {
     ];
     let events = poll(&mut state, runs.clone());
     assert_eq!(events.len(), 2);
-    assert!(
-        events
-            .iter()
-            .all(|event| event.kind() == Kind::WorkflowCompleted)
-    );
+    assert!(events
+        .iter()
+        .all(|event| event.kind() == Kind::WorkflowCompleted));
     assert_eq!(events[0].id, "o/r#-:workflow-completed:1:2");
     assert!(poll(&mut state, runs).is_empty());
 }
 
 #[test]
 fn optional_activity_has_a_silent_baseline_and_source_errors_do_not_close_prs() {
-    use stw::watch::cycle::{Seen, advance_seen};
+    use stw::watch::cycle::{advance_seen, Seen};
     use stw::watch::event::{Activity, ActivityKind, Event};
     use stw::watch_reader::obs::{ActivityScope, PrObs, RepoObservation};
 
@@ -556,7 +550,7 @@ fn optional_activity_has_a_silent_baseline_and_source_errors_do_not_close_prs() 
 
 #[test]
 fn branch_events_replay_and_incomplete_reads_keep_the_previous_heads() {
-    use stw::watch::cycle::{Seen, advance_seen};
+    use stw::watch::cycle::{advance_seen, Seen};
     use stw::watch::event::Event;
     use stw::watch_reader::obs::RepoObservation;
     let poll = |state: &mut State, branches| {
@@ -677,11 +671,9 @@ fn baseline_replaces_the_open_list_without_events() {
 
     let mut status = Vec::new();
     stw::watch::command::run_status(&path, 1_700_000_180, &mut status).unwrap();
-    assert!(
-        String::from_utf8(status)
-            .unwrap()
-            .contains("\"repo\":\"o/r\"")
-    );
+    assert!(String::from_utf8(status)
+        .unwrap()
+        .contains("\"repo\":\"o/r\""));
 }
 
 #[test]
@@ -780,7 +772,7 @@ fn a_stream_stops_on_interrupt_and_on_max_idle() {
 
 #[test]
 fn human_stream_keeps_the_full_sha_in_the_json_journal() {
-    use stw::watch::command::{Lines, StreamLimits, run_stream_output};
+    use stw::watch::command::{run_stream_output, Lines, StreamLimits};
     let (_dir, path) = state_path();
     let mut source = Listed::head(&"a".repeat(40));
     source.next_head = Some("b".repeat(40));
@@ -825,7 +817,7 @@ fn human_stream_keeps_the_full_sha_in_the_json_journal() {
 
 #[test]
 fn verbose_stream_reports_polls_without_changing_event_output() {
-    use stw::watch::command::{Lines, StreamLimits, run_stream_output};
+    use stw::watch::command::{run_stream_output, Lines, StreamLimits};
 
     let mut expected = None;
     for level in 0..=2 {
@@ -1549,7 +1541,7 @@ fn a_pending_class_times_out_once_per_period() {
 
 #[test]
 fn github_repo_url_and_slug_select_the_same_watch_state() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::tempdir();
     let status = |repo: &str| {
         std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
             .env("XDG_STATE_HOME", dir.path())
@@ -1584,7 +1576,7 @@ fn watch_selects_the_origin_of_a_standalone_checkout() {
     let fixture = crate::common::Fx::new();
     let subdir = fixture.path.join("nested");
     std::fs::create_dir(&subdir).unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::tempdir();
     let status = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
             .current_dir(&subdir)
@@ -1611,7 +1603,7 @@ fn watch_selects_the_origin_of_a_standalone_checkout() {
 
 #[test]
 fn polling_requires_an_explicit_source_selection_before_github_access() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::tempdir();
     let state = dir.path().join("state");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .args(["watch", "--stream", "--repo", "o/r", "--state-dir"])
@@ -1640,7 +1632,7 @@ fn polling_requires_an_explicit_source_selection_before_github_access() {
 
 #[test]
 fn status_with_an_absolute_state_dir_does_not_need_a_repository() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::common::tempdir();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .args([
             "watch",
@@ -1717,7 +1709,7 @@ fn until_event_sleeps_only_until_the_timeout() {
 
 #[test]
 fn template_stream_renders_only_configured_events_and_keeps_full_json_journal() {
-    use stw::watch::command::{Lines, StreamLimits, run_stream_output};
+    use stw::watch::command::{run_stream_output, Lines, StreamLimits};
     use stw::watch::templates::Templates;
     let (_dir, path) = state_path();
     let mut source = Listed::head(&"a".repeat(40));

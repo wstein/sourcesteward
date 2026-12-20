@@ -408,7 +408,7 @@ fn driver(arg: &str) -> (Option<i32>, String) {
 }
 
 fn driver_env(arg: &str, env: &[(&str, &str)]) -> (Option<i32>, String) {
-    let bin = tempfile::tempdir().unwrap();
+    let bin = crate::common::tempdir();
     for p in ["git", "dirname"] {
         std::os::unix::fs::symlink(in_path(p), bin.path().join(p)).unwrap();
     }
@@ -456,7 +456,7 @@ fn the_driver_script_parses_and_refuses_bad_output_directories() {
 #[test]
 fn the_driver_guards_the_raw_data_directory_and_resolves_symlinks() {
     let fx = crate::common::Fx::new();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::common::tempdir();
     let out = tmp.path().join("out");
     let out = out.to_str().unwrap();
     let raw_in_tree = fx.path.join("raw");
@@ -504,7 +504,7 @@ fn the_driver_accepts_a_link_to_a_directory_the_git_tree_ignores() {
     let fx = crate::common::Fx::new();
     std::fs::write(fx.path.join(".gitignore"), "ign/\n").unwrap();
     std::fs::create_dir(fx.path.join("ign")).unwrap();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::common::tempdir();
     let link = tmp.path().join("link");
     std::os::unix::fs::symlink(fx.path.join("ign"), &link).unwrap();
     let (code, err) = driver(link.join("out").to_str().unwrap());

@@ -23,7 +23,7 @@ fn hostile() -> (Fx, tempfile::TempDir) {
     fx.track("main");
     fx.set_head("main");
     fx.checkout_head();
-    let markers = tempfile::tempdir().unwrap();
+    let markers = crate::common::tempdir();
     let m = |n: &str| markers.path().join(n).display().to_string();
     let cfg = format!(
         "[filter \"x\"]\n\tclean = \"touch {c}; cat\"\n\tsmudge = \"touch {s}; cat\"\n\tprocess = \"touch {p}\"\n\trequired = false\n\
@@ -300,7 +300,7 @@ fn ff_fixture(changed: &str, driver: bool) -> (Fx, tempfile::TempDir, gix::Objec
     fx.origin_head("main");
     fx.track("main");
     fx.checkout_head();
-    let markers = tempfile::tempdir().unwrap();
+    let markers = crate::common::tempdir();
     if driver {
         use std::io::Write;
         std::fs::OpenOptions::new()
