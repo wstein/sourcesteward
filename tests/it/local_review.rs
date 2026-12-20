@@ -3974,3 +3974,120 @@ fn store_rejects_by_change_on_non_resolved_or_noncanonical_inline_actions() {
         git(&fx.path, &["update-ref", &reference, &original, &corrupted]);
     }
 }
+
+fn hotspot_change(repo: &Path, paths: &[&str]) -> (String, std::path::PathBuf) {
+    let (id, worktree) = start(repo);
+    for path in paths {
+        let path = worktree.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("{id}\n")).unwrap();
+    }
+    git(&worktree, &["add", "-A"]);
+    git(
+        &worktree,
+        &["commit", "-qm", &format!("Work\n\nStw-Id: {id}")],
+    );
+    change(&worktree, &["save", &id], 0);
+    (id, worktree)
+}
+
+fn hotspot_status(repo: &Path, json_output: bool) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+    command
+        .current_dir(repo)
+        .args(["status", "--root", repo.to_str().unwrap(), "--offline"]);
+    if json_output {
+        command.arg("--json");
+    }
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn predicted(repo: &Path) -> Value {
+    serde_json::from_str::<Value>(&hotspot_status(repo, true)).unwrap()["repos"][0]["hotspots"]
+        .clone()
+}
+
+#[test]
+fn hotspot_prediction_counts_distinct_open_changes_and_qualifying_directories() {
+    let fx = fixture();
+    hotspot_change(&fx.path, &["src/alpha.rs", "src/beta.rs", "isolated/one"]);
+    hotspot_change(&fx.path, &["src/alpha.rs", "src/beta.rs", "isolated/two"]);
+    assert_eq!(
+        predicted(&fx.path),
+        json!([
+            {"path":"src/alpha.rs","count":2,"kind":"predicted"},
+            {"path":"src/beta.rs","count":2,"kind":"predicted"},
+            {"path":"src/","count":2,"kind":"predicted"},
+        ])
+    );
+    hotspot_change(&fx.path, &["src/alpha.rs"]);
+    assert_eq!(
+        predicted(&fx.path),
+        json!([
+            {"path":"src/alpha.rs","count":3,"kind":"predicted"},
+            {"path":"src/","count":3,"kind":"predicted"},
+            {"path":"src/beta.rs","count":2,"kind":"predicted"},
+        ])
+    );
+    let text = hotspot_status(&fx.path, false);
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.contains("Prediction:"))
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn hotspot_prediction_ignores_unique_closed_unsaved_and_cancelled_paths() {
+    let fx = fixture();
+    let (id, worktree) = hotspot_change(&fx.path, &["one", "cancelled"]);
+    fs::remove_file(worktree.join("cancelled")).unwrap();
+    git(&worktree, &["add", "-A"]);
+    git(
+        &worktree,
+        &["commit", "-qm", &format!("Cancel\n\nStw-Id: {id}")],
+    );
+    change(&worktree, &["save", &id], 0);
+    fs::write(worktree.join("unsaved"), "not saved").unwrap();
+    hotspot_change(&fx.path, &["two", "cancelled", "unsaved"]);
+    let (closed, _) = hotspot_change(&fx.path, &["one", "two"]);
+    change(&fx.path, &["abandon", &closed], 0);
+    assert_eq!(predicted(&fx.path), json!([]));
+    assert!(!hotspot_status(&fx.path, false).contains("Prediction:"));
+}
+
+#[test]
+fn hotspot_prediction_excludes_inherited_paths_and_caps_the_status_view() {
+    let fx = fixture();
+    let (_, parent) = hotspot_change(&fx.path, &["shared", "src/a", "src/b", "src/c"]);
+    hotspot_change(&parent, &["child-only"]);
+    hotspot_change(&fx.path, &["shared", "src/a", "src/b", "src/c"]);
+    let rows = predicted(&fx.path);
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert!(rows.as_array().unwrap().iter().all(|row| row["count"] == 2));
+    // The full PATH status call has the same three-line limit across repositories.
+    let second = fixture();
+    hotspot_change(&second.path, &["other-1", "other-2"]);
+    hotspot_change(&second.path, &["other-1", "other-2"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "status",
+            "--offline",
+            fx.path.to_str().unwrap(),
+            second.path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| line.contains("Prediction:"))
+            .count(),
+        3
+    );
+}

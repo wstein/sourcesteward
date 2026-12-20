@@ -44,6 +44,16 @@ expression: pretty
         "untracked": 0,
         "conflicts": 0
       },
+      "open_changes": {
+        "state": "ok",
+        "count": 0,
+        "phases": {},
+        "truncated": false,
+        "items": [],
+        "landed_unpushed": 0,
+        "landed_unpushed_complete": true
+      },
+      "hotspots": [],
       "stash": 0,
       "operation": null,
       "gitlink": {

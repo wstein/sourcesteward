@@ -494,6 +494,7 @@ pub struct RepoStatus {
     pub facts: HeadFacts,
     pub changes: Changes,
     pub open_changes: Value,
+    pub hotspots: Vec<Value>,
     pub stash: usize,
     pub op: Option<&'static str>,
     pub pin: Option<String>,
@@ -564,6 +565,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         facts: HeadFacts::default(),
         changes: Changes::default(),
         open_changes: Value::Null,
+        hotspots: Vec::new(),
         stash: 0,
         op: None,
         pin: None,
@@ -611,7 +613,7 @@ pub fn collect_local(
     let mut run = || -> Result<()> {
         let repo = repo::open(&r.path)?;
         s.facts = head_facts(&repo)?;
-        s.open_changes = crate::change::local_review::open_changes(
+        (s.open_changes, s.hotspots) = crate::change::local_review::open_changes(
             &r.path,
             s.facts.head,
             s.facts.upstream.tip,
@@ -1098,6 +1100,7 @@ pub fn to_json(
                 "changes": {"staged": s.changes.staged, "unstaged": s.changes.unstaged,
                             "untracked": s.changes.untracked, "conflicts": s.changes.conflicts},
                 "open_changes": s.open_changes,
+                "hotspots": s.hotspots,
                 "stash": s.stash,
                 "operation": jopt(s.op),
                 "gitlink": {"recorded": jopt(s.pin.as_deref()), "state": jopt(s.pinstate)},
@@ -1408,6 +1411,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
     };
     out.push('\n');
     out += &format!("Repositories ({})\n", list.len());
+    let mut predictions_left = MAX_PREDICTIONS;
     for s in list {
         let rs = reasons(s);
         let attn = !rs.is_empty();
@@ -1475,6 +1479,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             }
         }
         render_open_changes(&mut out, &s.open_changes);
+        render_hotspots(&mut out, &s.hotspots, &mut predictions_left);
         if let Some(op) = s.op {
             out += &format!("    operation in progress: {op}\n");
         }
@@ -1613,6 +1618,18 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
     }
     out += view.diagnostics;
     out
+}
+
+pub(crate) const MAX_PREDICTIONS: usize = 3;
+
+pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Value], remaining: &mut usize) {
+    for hotspot in hotspots.iter().take(*remaining) {
+        let (Some(path), Some(count)) = (hotspot["path"].as_str(), hotspot["count"].as_u64()) else {
+            continue;
+        };
+        out.push_str(&format!("    Prediction: {path} · {count} open Changes\n"));
+        *remaining -= 1;
+    }
 }
 
 pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {

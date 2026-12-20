@@ -389,6 +389,17 @@ in the final tree. Git 2.46 or newer is required for the bounded local
 numstat call; no lazy object fetch, external diff or text conversion is
 permitted.
 
+`repos[].hotspots` contains up to three predicted overlaps, ranked by the
+number of distinct open Changes and then by path (files before directories
+at equal counts). Predictions use the same verified net saved ranges. Both
+paths of a rename participate, and a containing directory is eligible only
+when at least two of its immediate files qualify. Directory counts are the
+union of the Changes touching those files. Each item has `path` (directories
+end in `/`), `count`, and `kind: "predicted"`. Unavailable ranges contribute
+nothing; a partial open-Change projection can therefore omit overlaps. Text
+shows at most three prediction lines across the repositories of the status
+call. These predictions do not claim that a conflict has occurred.
+
 The local projection reads at most 100 Change rows per repository and 200
 commits per verified range. Change metadata blobs beyond 1 MiB and local
 state files beyond 64 KiB, symlinks or special files are unreadable. New projection work starts within an eight-second

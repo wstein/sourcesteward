@@ -198,6 +198,7 @@ fn json_field_names_are_the_documented_ones() {
             "pull_requests",
             "open_issues",
             "open_changes",
+            "hotspots",
             "error"
         ])
     );

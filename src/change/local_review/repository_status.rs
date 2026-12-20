@@ -1,5 +1,5 @@
 //! Bounded repository-level projection of the current local Change records.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use crate::change::{
 use crate::git_runner::{self, Hex40, Op};
 
 const MAX_ITEMS: usize = 100;
+const _: () = assert!(MAX_ITEMS <= u128::BITS as usize);
 const MAX_RANGE: usize = 200;
 const BUDGET: Duration = Duration::from_secs(3);
 
@@ -76,22 +77,38 @@ fn owned_count(
 
 /// NUL-delimited numstat. A rename has an empty path followed by its two
 /// names; binary paths count as files but have no line counts.
-fn numstat(data: &[u8]) -> Option<Value> {
+struct NetDiff {
+    stats: Value,
+    paths: BTreeSet<Vec<u8>>,
+}
+
+fn numstat(data: &[u8]) -> Option<NetDiff> {
     if !data.is_empty() && data.last() != Some(&0) {
         return None;
     }
     if data.is_empty() {
-        return Some(json!({"additions":0,"deletions":0,"files":0}));
+        return Some(NetDiff {
+            stats: json!({"additions":0,"deletions":0,"files":0}),
+            paths: BTreeSet::new(),
+        });
     }
     let mut records = data.strip_suffix(&[0])?.split(|byte| *byte == 0);
     let (mut additions, mut deletions, mut files) = (0u64, 0u64, 0u64);
+    let mut paths = BTreeSet::new();
     while let Some(record) = records.next() {
         let mut fields = record.splitn(3, |byte| *byte == b'\t');
         let added = fields.next()?;
         let removed = fields.next()?;
         let path = fields.next()?;
-        if path.is_empty() && (records.next()?.is_empty() || records.next()?.is_empty()) {
-            return None;
+        if path.is_empty() {
+            for name in [records.next()?, records.next()?] {
+                if name.is_empty() {
+                    return None;
+                }
+                paths.insert(name.to_vec());
+            }
+        } else {
+            paths.insert(path.to_vec());
         }
         if added != b"-" || removed != b"-" {
             additions = additions.checked_add(std::str::from_utf8(added).ok()?.parse().ok()?)?;
@@ -99,10 +116,13 @@ fn numstat(data: &[u8]) -> Option<Value> {
         }
         files += 1;
     }
-    Some(json!({"additions": additions, "deletions": deletions, "files": files}))
+    Some(NetDiff {
+        stats: json!({"additions": additions, "deletions": deletions, "files": files}),
+        paths,
+    })
 }
 
-fn net_diff(ctx: &Ctx, change: &Change, count: usize) -> Option<Value> {
+fn net_diff(ctx: &Ctx, change: &Change, count: usize) -> Option<NetDiff> {
     if count == 0 {
         return numstat(b"");
     }
@@ -112,6 +132,54 @@ fn net_diff(ctx: &Ctx, change: &Change, count: usize) -> Option<Value> {
         .run(&ctx.top, Op::DiffNumstat { base, head })
         .ok()?;
     numstat(&output.stdout)
+}
+
+/// Escape paths only after counting raw bytes so display-equivalent paths cannot merge.
+fn display_hotspot_path(path: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(path) {
+        return crate::github::reads::escape_untrusted(text, usize::MAX).0;
+    }
+    let mut escaped = String::new();
+    for &byte in path {
+        match byte {
+            b'\\' => escaped.push_str("\\\\"),
+            b' '..=b'~' => escaped.push(char::from(byte)),
+            _ => escaped.push_str(&format!("\\x{byte:02x}")),
+        }
+    }
+    escaped
+}
+
+/// Up to MAX_ITEMS verified ranges contribute one bit each. Directory counts
+/// are unions of the touching Changes, never sums of the child file counts.
+fn predictions(files: BTreeMap<Vec<u8>, u128>) -> Vec<Value> {
+    let mut candidates = Vec::new();
+    let mut directories = BTreeMap::<Vec<u8>, (usize, u128)>::new();
+    for (path, changes) in files {
+        let count = changes.count_ones();
+        if count < 2 {
+            continue;
+        }
+        if let Some(separator) = path.iter().rposition(|byte| *byte == b'/') {
+            let (files, members) = directories.entry(path[..=separator].to_vec()).or_default();
+            *files += 1;
+            *members |= changes;
+        }
+        candidates.push((count, false, path));
+    }
+    for (path, (files, changes)) in directories {
+        if files >= 2 {
+            candidates.push((changes.count_ones(), true, path));
+        }
+    }
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    candidates.into_iter().take(crate::status::MAX_PREDICTIONS)
+        .map(|(count, _, path)| json!({"path":display_hotspot_path(&path), "count":count, "kind":"predicted"}))
+        .collect()
 }
 
 fn unknown_row(id: &str) -> Value {
@@ -197,17 +265,17 @@ pub(crate) fn open_changes(
     head: Option<ObjectId>,
     upstream: Option<ObjectId>,
     shared_deadline: Option<Instant>,
-) -> Value {
+) -> (Value, Vec<Value>) {
     let deadline =
         (Instant::now() + BUDGET).min(shared_deadline.unwrap_or_else(|| Instant::now() + BUDGET));
     if Instant::now() >= deadline {
-        return unknown_projection(true);
+        return (unknown_projection(true), Vec::new());
     }
     let Ok(ctx) = Ctx::open_for_status(path) else {
-        return unknown_projection(false);
+        return (unknown_projection(false), Vec::new());
     };
     let Ok(ids) = ctx.ids(LIVE) else {
-        return unknown_projection(false);
+        return (unknown_projection(false), Vec::new());
     };
     let count = ids.len();
     let mut items = Vec::new();
@@ -254,7 +322,8 @@ pub(crate) fn open_changes(
         .collect::<Vec<_>>();
     let records =
         (complete_subjects.is_some() && closed_complete).then_some(all_records.as_slice());
-    for subject in &subjects {
+    let mut touched = BTreeMap::<Vec<u8>, u128>::new();
+    for (index, subject) in subjects.iter().enumerate() {
         if Instant::now() >= deadline {
             break;
         }
@@ -262,10 +331,20 @@ pub(crate) fn open_changes(
             .unwrap_or_else(|_| unknown_row(&subject.change.id));
         let owned = owned_count(&ctx, &subject.change, records, deadline);
         row["commit_count"] = json!(owned);
-        row["net_diff"] = owned
+        row["net_diff"] = match owned
             .filter(|_| Instant::now() < deadline)
             .and_then(|count| net_diff(&ctx, &subject.change, count))
-            .unwrap_or(Value::Null);
+        {
+            Some(diff) => {
+                if subject.change.status() == "open" {
+                    for path in diff.paths {
+                        *touched.entry(path).or_default() |= 1u128 << index;
+                    }
+                }
+                diff.stats
+            }
+            None => Value::Null,
+        };
         *phases
             .entry(row["phase"].as_str().unwrap_or("unknown").to_owned())
             .or_default() += 1;
@@ -291,5 +370,8 @@ pub(crate) fn open_changes(
         || items.iter().any(|row| row["net_diff"].is_null());
     let (landed, complete) =
         landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
-    json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":complete})
+    (
+        json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":complete}),
+        predictions(touched),
+    )
 }

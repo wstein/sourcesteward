@@ -491,6 +491,7 @@ pub fn render(
     out += &format!("Repositories ({})\n", list.len());
     let mut attention = 0;
     let (mut ahead, mut behind) = (0, 0);
+    let mut predictions_left = status::MAX_PREDICTIONS;
     for s in list {
         let mark = if status::reasons(s).is_empty() {
             ' '
@@ -539,6 +540,7 @@ pub fn render(
         {
             status::render_open_changes(&mut out, &s.open_changes);
         }
+        status::render_hotspots(&mut out, &s.hotspots, &mut predictions_left);
     }
     let t = status::totals(list);
     out += &format!(
