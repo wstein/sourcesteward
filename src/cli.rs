@@ -72,6 +72,10 @@ use tidy_cmd::*;
 mod sync_cmd;
 use sync_cmd::*;
 
+#[path = "cli/add.rs"]
+mod add_cmd;
+use add_cmd::*;
+
 pub use status_cmd::{parse_timeout, MIN_TIMEOUT, MAX_TIMEOUT};
 
 const EXIT_CODES: &str = "\
@@ -196,23 +200,6 @@ enum InspectSource {
     },
 }
 
-#[derive(Args)]
-struct AddArgs {
-    /// OWNER/REPO of an existing repository, or REPO (the owner of the workspace's GitHub origin is used)
-    spec: String,
-    /// Where the project goes, relative to the workspace [default: projects/REPO]
-    path: Option<String>,
-    /// Print one JSON object instead of text
-    #[arg(long)]
-    json: bool,
-    /// Run every check and change nothing
-    #[arg(long)]
-    dry_run: bool,
-    /// Workspace root, the top level of its git repository [default: repository or superproject of the current directory, else $STW_ROOT]
-    #[arg(long, value_name = "PATH")]
-    root: Option<PathBuf>,
-}
-
 /// Parse the arguments, run, and return the process exit code.
 pub fn main() -> ExitCode {
     let cli = match cli_command()
@@ -240,52 +227,6 @@ pub fn main() -> ExitCode {
             })
         }
     }
-}
-
-fn run_add(a: AddArgs) -> Result<u8> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let root = a
-        .root
-        .clone()
-        .or_else(|| repo::add_root(&cwd))
-        .ok_or_else(|| {
-            Error::usage(
-                "no workspace root: pass --root PATH, run inside the workspace, or set STW_ROOT",
-            )
-        })?;
-    let root = add::absolute_root(&root)?;
-    let origin_owner = repo::open_isolated(&root)
-        .ok()
-        .and_then(|r| repo::slug(&r))
-        .and_then(|slug| slug.split('/').next().map(str::to_string));
-    let req = add::parse_request(&a.spec, a.path.as_deref(), origin_owner.as_deref())?;
-    let github = GithubState::discover(false);
-    let cloner = add::GixCloner {
-        credentials: github.client().map(|c| c.basic_auth()),
-    };
-    let report = add::add(&root, &req, &cloner, git_runner::shared(), a.dry_run)?;
-    if a.json {
-        print_json(&report.to_json(&output::p2s(&root)));
-    } else if report.dry_run {
-        println!(
-            "would add {}/{} as {} in {} (dry run, nothing changed)",
-            report.owner,
-            report.repo,
-            report.path,
-            output::p2s(&root)
-        );
-    } else {
-        println!(
-            "added {}/{} as {} in {}: commit {} records {}",
-            report.owner,
-            report.repo,
-            report.path,
-            output::p2s(&root),
-            output::short(report.commit.as_deref().unwrap_or("")),
-            output::short(report.gitlink.as_deref().unwrap_or(""))
-        );
-    }
-    Ok(exit::OK)
 }
 
 /// The `stw` command as a user types it, for the version error of the git runner (`stw needs Git 2.41 or newer for
