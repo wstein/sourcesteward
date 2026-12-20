@@ -1183,10 +1183,11 @@ fn render_text(doc: &Value) -> String {
         let mut lines = Vec::new();
         for subject in subjects {
             lines.push(format!(
-                "{} {} ({})",
+                "{} {} ({}){}",
                 text(subject, "subject"),
                 text(subject, "title"),
-                text(subject, "phase")
+                text(subject, "phase"),
+                crate::change::meta::tag(&subject["work_item"], &subject["topic"])
             ));
             for version in subject["versions"].as_array().into_iter().flatten() {
                 lines.push(format!(
@@ -1780,6 +1781,8 @@ pub(super) fn status_row(
         "blocking_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "blocking").count()),
         "nit_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "nit").count()),
         "activity_epoch": last_activity,
+        "work_item": subject.change.work_item(),
+        "topic": subject.change.topic(),
         "claim": crate::change::claim::claim_json(ctx, &subject.change.id),
     });
     if let Some(code) = land_blocker {
@@ -1847,6 +1850,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         Ok(row)
     }).collect();
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
+        "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
         "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
     if review
