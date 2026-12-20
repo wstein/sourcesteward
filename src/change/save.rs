@@ -1,0 +1,311 @@
+//! Saving a Change and proving its current work-head base.
+use super::*;
+
+pub(super) fn current_id(ctx: &Ctx) -> Result<String> {
+    let lines = ctx
+        .admin_dir(&ctx.top)
+        .map(|admin| Ctx::marker(&admin))
+        .unwrap_or_default();
+    match lines.as_slice() {
+        [kind, cid, ..] if kind == "stw-change" && id::is_canonical(cid) => Ok(cid.clone()),
+        _ => Err(Refusal::usage(
+            "usage",
+            "give a change id or run inside the worktree of a change",
+            "stw change",
+        )),
+    }
+}
+
+/// Does the commit carry exactly this change's `Stw-Id`? Only a wrong trailer says no; other errors pass.
+pub(super) fn carries_id(ctx: &Ctx, cid: &str, commit: ObjectId) -> Result<bool> {
+    match trailer::verify(ctx, cid, commit) {
+        Ok(()) => Ok(true),
+        Err(refusal) if refusal.code == "invalid-change-trailer" => Ok(false),
+        Err(other) => Err(other),
+    }
+}
+
+/// The commit that `--base REV` names, checked against the head that is about to be saved: an ancestor
+/// of it, with only the change's own commits (merges aside) between the two.
+pub(super) fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> Result<ObjectId> {
+    let look = format!("stw change show {cid}");
+    let base = ctx
+        .repo
+        .rev_parse_single(rev)
+        .ok()
+        .and_then(|id| id.object().ok()?.peel_to_commit().ok())
+        .map(|commit| commit.id)
+        .ok_or_else(|| {
+            Refusal::new(
+                "missing-rev",
+                format!("base revision {rev} names no commit"),
+                "stw change save --base REV",
+            )
+        })?;
+    if !crate::repo::is_ancestor(&ctx.repo, base, head)? {
+        return Err(Refusal::new(
+            "base-not-ancestor",
+            format!("{base} is not an ancestor of the worktree head {head}"),
+            look,
+        ));
+    }
+    // the record stops listing a change's commits at any base it ever had: its own commit is no base
+    if base == head || carries_id(ctx, cid, base)? {
+        return Err(Refusal::new(
+            "base-own-commit",
+            format!("{base} is the head or a commit of change {cid}; name the commit below the first one"),
+            look,
+        ));
+    }
+    for commit in crate::repo::range_commits(&ctx.repo, head, base)? {
+        if ctx.repo.find_commit(commit)?.parent_ids().count() > 1 {
+            continue;
+        }
+        if !carries_id(ctx, cid, commit)? {
+            return Err(Refusal::new(
+                "base-foreign-commit",
+                format!("commit {commit} between {base} and the head has no Stw-Id: {cid}"),
+                format!("stw change check {cid} --base {base}"),
+            ));
+        }
+    }
+    Ok(base)
+}
+
+/// The text line for the carry of a review over a rewrite (`local_review::carry_after_rewrite`).
+pub(super) fn carry_line(row: &Value) -> String {
+    let short_head = |key: &str| short(row[key].as_str().unwrap_or_default());
+    if row["carried"] == true {
+        format!(
+            "review: CLEAR of {} carried over the pure rebase to {} (reviewer {}, patch-id {})\n",
+            short_head("from"),
+            short_head("head"),
+            printable(row["reviewer"].as_str().unwrap_or_default()),
+            short(row["patch_id"].as_str().unwrap_or_default()),
+        )
+    } else {
+        format!(
+            "review: not carried ({})\n",
+            printable(row["reason"].as_str().unwrap_or_default())
+        )
+    }
+}
+
+pub(super) fn save(
+    ctx: &Ctx,
+    typed: Option<&str>,
+    expect: Option<&str>,
+    base: Option<&str>,
+    dry_run: bool,
+) -> Result<Report> {
+    let cid = match typed {
+        Some(typed) => ctx.resolve(typed)?,
+        None => current_id(ctx)?,
+    };
+    let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
+    let change = ctx.load(&cid)?;
+    let look = format!("stw change show {cid}");
+    if change.closed {
+        return Err(Refusal::new(
+            "change-closed",
+            format!("change {cid} is {}", change.status()),
+            look,
+        ));
+    }
+    let (path, admin) = match ctx.worktree_state(&change) {
+        Worktree::Ok { path, admin } => (path, admin),
+        state => {
+            let code = match state {
+                Worktree::Foreign => "worktree-foreign",
+                _ => "worktree-missing",
+            };
+            return Err(Refusal::new(
+                code,
+                format!("worktree of {cid}: {}", state.label()),
+                look,
+            ));
+        }
+    };
+    for marker in close::OPERATION_MARKERS {
+        if admin.join(marker).exists() {
+            return Err(Refusal::new(
+                "operation-in-progress",
+                format!(
+                    "{marker} is present in {}; finish or abort it",
+                    path.display()
+                ),
+                look,
+            ));
+        }
+    }
+    let (head, branch) = ctx.head_of(&admin)?;
+    if let Some(branch) = branch {
+        return Err(Refusal::new(
+            "worktree-on-branch",
+            format!("{} is on {branch}; worktrees stay detached", path.display()),
+            look,
+        ));
+    }
+    let head = head.ok_or_else(|| Refusal::failed("the worktree has no HEAD commit"))?;
+    if let Some(expect) = expect {
+        if full_id(expect)? != change.head {
+            return Err(Refusal::new(
+                "moved-since",
+                format!("the head of {cid} is {}, not {expect}", change.head),
+                look,
+            ));
+        }
+    } else if change.moved_outside() {
+        return Err(Refusal::new(
+            "moved-since",
+            format!(
+                "the head ref of {cid} moved outside stw; check it, then save with --expect-head {}",
+                change.head
+            ),
+            look,
+        ));
+    }
+
+    let explicit = base
+        .map(|rev| explicit_base(ctx, &cid, rev, head))
+        .transpose()?;
+    let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+    if let Some(base) = explicit {
+        update.set_base(base)?;
+    }
+    let now_base = update.change.base()?;
+    let mut report = Report::new(match (update.changed, dry_run) {
+        (false, _) => "unchanged",
+        (true, true) => "planned",
+        (true, false) => "done",
+    });
+    report.field("previous_head", json!(change.head.to_string()));
+    report.field("new_head", json!(head.to_string()));
+    report.field("kind", json!(update.kind));
+    if base.is_some() {
+        report.field("base", json!(now_base.to_string()));
+    }
+    let mut warnings: Vec<(Value, String)> = Vec::new();
+    if explicit.is_none() {
+        warnings.extend(stale_base_warning(ctx, &change, &update, &cid, head));
+    }
+    warnings.extend(second_head_warning(ctx, &change, &update, &cid));
+    report.field(
+        "warnings",
+        json!(warnings
+            .iter()
+            .map(|(doc, _)| doc.clone())
+            .collect::<Vec<_>>()),
+    );
+    let mut after = change.clone();
+    let mut carry = None;
+    if update.changed && !dry_run {
+        after = write_update(ctx, &change, &update)?;
+        report.writes = vec!["local-ref", "file"];
+        if matches!(update.kind, Some("rebase" | "rewrite")) {
+            carry = local_review::carry_after_rewrite(ctx, &cid);
+        }
+    }
+    let moved = match update.kind {
+        Some(kind) => format!(
+            "{} -> {} ({kind})\n",
+            short(&change.head.to_string()),
+            short(&head.to_string())
+        ),
+        None => "head unchanged\n".to_string(),
+    };
+    let rebased = if now_base == change.base()? {
+        String::new()
+    } else {
+        format!(
+            "base {} -> {}\n",
+            short(&change.base()?.to_string()),
+            short(&now_base.to_string())
+        )
+    };
+    let kept = update.preds.len();
+    report.text = match report.outcome {
+        "unchanged" => format!("{cid} is up to date at {}\n", short(&head.to_string())),
+        outcome => format!(
+            "{} {cid}: {moved}{rebased}{}{}",
+            if outcome == "planned" {
+                "would save"
+            } else {
+                "saved"
+            },
+            if kept > 0 {
+                format!("kept {kept} earlier head(s) as predecessors\n")
+            } else {
+                String::new()
+            },
+            if outcome == "planned" {
+                "nothing was written\n"
+            } else {
+                "undo: none (earlier heads are kept as predecessors)\n"
+            },
+        ),
+    };
+    if let Some(row) = carry {
+        report.text.push_str(&carry_line(&row));
+        report.field("carry", row);
+    }
+    for (_, text) in &warnings {
+        report.text.push_str(&format!("warning: {text}\n"));
+    }
+    report.next(look, "the change and its history");
+    report.field("change", describe(ctx, &after)?);
+    Ok(report)
+}
+
+/// A save that records a rewrite or an amend after a rebase leaves the recorded base where it was.
+/// When the chain of own commits is clear, the base that fits is named; the save is not refused.
+pub(super) fn stale_base_warning(
+    ctx: &Ctx,
+    before: &Change,
+    update: &edges::Update,
+    cid: &str,
+    head: ObjectId,
+) -> Option<(Value, String)> {
+    if !matches!(update.kind, Some("rewrite" | "amend")) {
+        return None;
+    }
+    let base = before.base().ok()?;
+    let suggested = edges::stale_base(ctx, base, before.head, head).ok()??;
+    // a base that is a commit of this change is no base
+    if carries_id(ctx, cid, suggested).ok()? {
+        return None;
+    }
+    let text = format!(
+        "the recorded base {} is older than the parent {} of your first commit; name it with: \
+         stw change save {cid} --base {suggested}",
+        short(&base.to_string()),
+        short(&suggested.to_string())
+    );
+    let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
+        "suggested_base": suggested.to_string(), "message": text});
+    Some((doc, text))
+}
+
+/// The save leaves the previous head as a second work head: `land` will refuse it. The same
+/// `work_heads` that `land` and `repair` use decides; the save itself is not refused.
+pub(super) fn second_head_warning(
+    ctx: &Ctx,
+    before: &Change,
+    update: &edges::Update,
+    cid: &str,
+) -> Option<(Value, String)> {
+    update.kind?;
+    let old = before.head;
+    let tips = proof::work_heads(ctx, &update.change).ok()?;
+    if !(tips.contains(&old) && tips.contains(&update.change.head)) {
+        return None;
+    }
+    let old = short(&old.to_string()).to_string();
+    let text = format!(
+        "this save does not replace the previous head {old}; land will refuse (several work heads). \
+         If this was a rewrite of the same work, run `stw change repair {cid}` or start a fresh change"
+    );
+    let doc = json!({"code": "previous-head-not-replaced", "previous_head": before.head.to_string(),
+        "message": text});
+    Some((doc, text))
+}
