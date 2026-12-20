@@ -195,6 +195,11 @@ the other way, adds no head and no commit, and an old head that is a real second
 each edge with its evidence and the work heads before and after; a second run reports `no edge changes`. A closed
 Change is refused (`change-closed`, next: `stw change reopen`).
 
+When a `stw change save` gives a head that does not replace the previous one and the previous head thereby becomes a
+second work head (the case in which `land` later refuses), the save still goes through and prints a warning with the
+previous head and `stw change repair ID`; JSON: `warnings[]` with `code` `previous-head-not-replaced`,
+`previous_head` and `message`. The warning uses the same work-head rule as `land` and `repair`.
+
 ## Close and reopen a Change
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse

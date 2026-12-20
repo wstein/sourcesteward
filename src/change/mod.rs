@@ -1506,14 +1506,14 @@ fn save(
     if base.is_some() {
         report.field("base", json!(now_base.to_string()));
     }
-    let warning = if explicit.is_none() {
-        stale_base_warning(ctx, &change, &update, &cid, head)
-    } else {
-        None
-    };
+    let mut warnings: Vec<(Value, String)> = Vec::new();
+    if explicit.is_none() {
+        warnings.extend(stale_base_warning(ctx, &change, &update, &cid, head));
+    }
+    warnings.extend(second_head_warning(ctx, &change, &update, &cid));
     report.field(
         "warnings",
-        json!(warning
+        json!(warnings
             .iter()
             .map(|(doc, _)| doc.clone())
             .collect::<Vec<_>>()),
@@ -1570,7 +1570,7 @@ fn save(
         report.text.push_str(&carry_line(&row));
         report.field("carry", row);
     }
-    if let Some((_, text)) = &warning {
+    for (_, text) in &warnings {
         report.text.push_str(&format!("warning: {text}\n"));
     }
     report.next(look, "the change and its history");
@@ -1604,5 +1604,29 @@ fn stale_base_warning(
     );
     let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
         "suggested_base": suggested.to_string(), "message": text});
+    Some((doc, text))
+}
+
+/// The save leaves the previous head as a second work head: `land` will refuse it. The same
+/// `work_heads` that `land` and `repair` use decides; the save itself is not refused.
+fn second_head_warning(
+    ctx: &Ctx,
+    before: &Change,
+    update: &edges::Update,
+    cid: &str,
+) -> Option<(Value, String)> {
+    update.kind?;
+    let old = before.head;
+    let tips = proof::work_heads(ctx, &update.change).ok()?;
+    if !(tips.contains(&old) && tips.contains(&update.change.head)) {
+        return None;
+    }
+    let old = short(&old.to_string()).to_string();
+    let text = format!(
+        "this save does not replace the previous head {old}; land will refuse (several work heads). \
+         If this was a rewrite of the same work, run `stw change repair {cid}` or start a fresh change"
+    );
+    let doc = json!({"code": "previous-head-not-replaced", "previous_head": before.head.to_string(),
+        "message": text});
     Some((doc, text))
 }

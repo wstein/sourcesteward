@@ -136,11 +136,9 @@ fn repair_of_a_healthy_record_says_no_edge_changes_and_writes_nothing() {
     assert_eq!(doc["edges"].as_array().unwrap().len(), 0);
     let out = stw(&fx.path, &["repair", &id]);
     assert!(out.status.success());
-    assert!(
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .contains("no edge changes")
-    );
+    assert!(String::from_utf8(out.stdout)
+        .unwrap()
+        .contains("no edge changes"));
     assert_eq!(state(&fx), before);
 }
 
@@ -217,4 +215,57 @@ fn repair_of_a_change_that_another_command_holds_is_busy() {
     assert_eq!(state(&fx), before);
     lock.unlock().unwrap();
     assert_eq!(json(&fx.path, &["repair", &id], 0)["outcome"], "done");
+}
+
+#[test]
+fn save_warns_when_the_previous_head_stays_a_second_work_head() {
+    let (fx, id, _ws) = second_tip();
+    let doc = json(&fx.path, &["save", &id], 0);
+    let old = doc["previous_head"].as_str().unwrap().to_string();
+    let warning = &doc["warnings"][0];
+    assert_eq!(warning["code"], "previous-head-not-replaced", "{doc}");
+    assert_eq!(warning["previous_head"], old.as_str(), "{doc}");
+    assert!(warning["message"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("stw change repair {id}")));
+    assert_eq!(doc["outcome"], "done", "the save itself is not refused");
+}
+
+#[test]
+fn save_warns_in_the_text_and_on_a_dry_run() {
+    let (fx, id, _ws) = second_tip();
+    let out = stw(&fx.path, &["save", &id, "--dry-run"]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("warning: this save does not replace the previous head"),
+        "{text}"
+    );
+    assert!(
+        text.contains("land will refuse (several work heads)"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("stw change repair {id}")), "{text}");
+}
+
+#[test]
+fn save_does_not_warn_in_the_normal_case() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "x", "x\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
+    own(&ws, "y", "y\n", "two");
+    let out = stw(&fx.path, &["save", &id]);
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("warning:"));
+}
+
+#[test]
+fn save_does_not_warn_after_a_rebase_with_conflicts_and_a_commit() {
+    let (fx, id, ws, onto) = conflicting();
+    rebase_with_conflict(&ws, &onto, "merged\n");
+    own(&ws, "later", "later\n", "a commit after the rebase");
+    let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
+    assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
 }
