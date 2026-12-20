@@ -1179,7 +1179,9 @@ impl Op {
             ],
             // a patch comparison pins what hides or reshapes a change: `diff.ignoreSubmodules=all` hides a
             // gitlink, a size limit turns a file into "Binary files differ", context and algorithm reshape the
-            // inner `git log -p` patches
+            // inner `git log -p` patches. `diff.renames=true` is pinned, as for `DiffRange` and the patch ID: a
+            // commit that moves a file is compared as a rename, so that a rebase over a change of the moved file
+            // stays equal (the user's `diff.renames`, `copies` and `diff.renameLimit` must not decide it)
             Op::RangeDiff { .. } => &[
                 "-c",
                 "diff.ignoreSubmodules=none",
@@ -1188,7 +1190,9 @@ impl Op {
                 "-c",
                 "core.bigFileThreshold=512m",
                 "-c",
-                "diff.renames=false",
+                "diff.renames=true",
+                "-c",
+                "diff.renameLimit=1000",
                 "-c",
                 "diff.context=3",
                 "-c",
