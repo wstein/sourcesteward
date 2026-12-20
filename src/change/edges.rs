@@ -252,7 +252,7 @@ fn written(ctx: &Ctx, commit: ObjectId) -> Result<(String, Vec<u8>)> {
 /// patch or with the same author and message, or the paths it changed are now what `old` had there
 /// (`fixup`, `squash`). A new commit stands for one old commit only. A commit that was dropped, or not
 /// reached, is none of these.
-fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
+pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
     let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
         return Ok(false);
     };

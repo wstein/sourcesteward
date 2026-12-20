@@ -17,6 +17,7 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
             .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok())
     };
     let mut live: Vec<ObjectId> = Vec::new();
+    let mut kept: BTreeSet<ObjectId> = BTreeSet::new();
     for fact in change.meta["facts"].as_array().into_iter().flatten() {
         if fact["k"] == "edge" {
             match fact["origin"].as_str().unwrap_or("work") {
@@ -37,6 +38,7 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
             }
         } else if fact["k"] == "kept" {
             live.extend(oid(&fact["v"]));
+            kept.extend(oid(&fact["v"]));
         }
     }
     let mut seen = BTreeSet::new();
@@ -51,7 +53,21 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
             tips.push(*c);
         }
     }
-    Ok(tips)
+    // A commit that was only kept (a rewrite of it was not seen) is no work of its own when a tip that is not kept takes over
+    // every commit of it: the same patch, the same author and message, or the same content of every path.
+    let mut work = Vec::new();
+    for tip in &tips {
+        let mut taken = false;
+        if kept.contains(tip) {
+            for other in tips.iter().filter(|other| !kept.contains(*other)) {
+                taken |= super::edges::all_taken_over(ctx, *tip, *other)?;
+            }
+        }
+        if !taken {
+            work.push(*tip);
+        }
+    }
+    Ok(work)
 }
 
 /// What a path holds: mode and object.

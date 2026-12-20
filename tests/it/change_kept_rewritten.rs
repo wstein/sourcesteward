@@ -3,6 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::Value;
+
 use super::change::{commit, fixture, git, json, start};
 use crate::common::Fx;
 
@@ -94,4 +96,39 @@ fn a_squash_a_reword_and_a_drop_leave_no_second_work_head() {
         assert!(!kept.contains(&first) && !kept.contains(&second), "{name}: {kept}");
         land_plans(&fx, &id);
     }
+}
+
+/// A commit that the worktree made, then reset away. With `same` its change goes into the saved commit by an amend
+/// (the file is then what the kept commit has, the patch of the amended commit is another one); else the head gets
+/// another commit. The reset leaves the first commit as a kept one.
+fn kept_after_reset(same: bool) -> (Fx, String, String) {
+    let (fx, id, ws, _base) = saved_change();
+    let text = with_line(&fs::read_to_string(ws.join("f")).unwrap(), 8, "l08 own");
+    let kept = own(&ws, &text, "own2");
+    git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    if same {
+        fs::write(ws.join("f"), &text).unwrap();
+        git(&ws, &["add", "-A"]);
+        json(&ws, &["commit", "--amend", "-m", "own1"], 0);
+    } else {
+        let other = with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 other");
+        own(&ws, &other, "other");
+    }
+    json(&ws, &["save"], 0);
+    (fx, id, kept)
+}
+
+#[test]
+fn a_kept_commit_that_the_head_took_over_is_no_second_work_head() {
+    let (fx, id, kept) = kept_after_reset(true);
+    assert!(predecessors(&fx, &id).contains(&kept), "the commit is still kept");
+    land_plans(&fx, &id);
+}
+
+#[test]
+fn a_kept_commit_with_other_content_stays_a_second_work_head() {
+    let (fx, id, kept) = kept_after_reset(false);
+    assert!(predecessors(&fx, &id).contains(&kept));
+    let refused: Value = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
