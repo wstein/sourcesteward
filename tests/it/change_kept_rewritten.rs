@@ -60,8 +60,16 @@ fn rebase_i(ws: &Path, base: &str, editor: &str, autosquash: bool) {
 
 /// Two unsaved commits on top of the saved one; returns their ids.
 fn two_unsaved(ws: &Path) -> (String, String) {
-    let first = own(ws, &with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 own"), "own2");
-    let second = own(ws, &with_line(&fs::read_to_string(ws.join("f")).unwrap(), 8, "l08 own"), "own3");
+    let first = own(
+        ws,
+        &with_line(&fs::read_to_string(ws.join("f")).unwrap(), 5, "l05 own"),
+        "own2",
+    );
+    let second = own(
+        ws,
+        &with_line(&fs::read_to_string(ws.join("f")).unwrap(), 8, "l08 own"),
+        "own3",
+    );
     (first, second)
 }
 
@@ -82,19 +90,53 @@ fn a_fixup_that_autosquash_folded_is_no_second_work_head() {
 }
 
 #[test]
-fn a_squash_a_reword_and_a_drop_leave_no_second_work_head() {
+fn a_squash_and_a_reword_leave_no_second_work_head() {
     for (name, editor) in [
         ("squash", "sed -i -e 3s/^pick/squash/"),
         ("reword", "sed -i -e 2s/^pick/reword/"),
-        ("drop", "sed -i -e 3s/^pick/drop/"),
     ] {
         let (fx, id, ws, base) = saved_change();
         let (first, second) = two_unsaved(&ws);
         rebase_i(&ws, &base, editor, false);
         json(&ws, &["save"], 0);
         let kept = predecessors(&fx, &id);
-        assert!(!kept.contains(&first) && !kept.contains(&second), "{name}: {kept}");
+        assert!(
+            !kept.contains(&first) && !kept.contains(&second),
+            "{name}: {kept}"
+        );
         land_plans(&fx, &id);
+    }
+}
+
+/// The commits that the rebase did not replay are not rewritten work: a `drop` and a rebase that was quit at a
+/// `break` look the same in the log of a detached HEAD, so both keep the commit and the Change is not landable
+/// until the owner decides.
+#[test]
+fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
+    for (name, editor, quit) in [
+        ("drop", "sed -i -e 3s/^pick/drop/", false),
+        ("break and quit", "sed -i -e 3ibreak", true),
+    ] {
+        let (fx, id, ws, base) = saved_change();
+        let (_first, second) = two_unsaved(&ws);
+        let out = Command::new("git")
+            .current_dir(&ws)
+            .env("GIT_SEQUENCE_EDITOR", editor)
+            .env("GIT_EDITOR", "true")
+            .args(["rebase", "-q", "-i", &base])
+            .output()
+            .unwrap();
+        if quit {
+            git(&ws, &["rebase", "--quit"]);
+        } else {
+            assert!(out.status.success(), "{out:?}");
+        }
+        json(&ws, &["save"], 0);
+        let kept = predecessors(&fx, &id);
+        assert!(kept.contains(&second), "{name}: {kept}");
+        // refused: the second commit is work that no head has, so the Change does not land as it is
+        let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+        assert_eq!(refused["outcome"], "refused", "{name}: {refused}");
     }
 }
 
@@ -121,7 +163,10 @@ fn kept_after_reset(same: bool) -> (Fx, String, String) {
 #[test]
 fn a_kept_commit_that_the_head_took_over_is_no_second_work_head() {
     let (fx, id, kept) = kept_after_reset(true);
-    assert!(predecessors(&fx, &id).contains(&kept), "the commit is still kept");
+    assert!(
+        predecessors(&fx, &id).contains(&kept),
+        "the commit is still kept"
+    );
     land_plans(&fx, &id);
 }
 

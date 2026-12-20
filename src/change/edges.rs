@@ -296,14 +296,17 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
 fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Result<Vec<ObjectId>> {
     let mut candidates: Vec<ObjectId> = Vec::new();
     let mut previous = None;
-    // commits made by one rebase run, and the head it started from; only its last commit is a result, and a
-    // run that ended rewrote every commit up to that head (fixup, squash, reword, drop and the rest of the todo)
+    // commits made by one rebase run, and the head it started from; only its last commit is a result. A detached rebase
+    // logs no end, so a run that was quit halfway looks like a finished one: the commits up to the head the run started from
+    // are dropped as candidates only when the head the run ended at has taken over their content (fixup, squash, reword).
+    // A commit that the run did not replay (a quit, or a `drop`) stays a candidate.
     let mut run: Option<(Vec<ObjectId>, Option<ObjectId>)> = None;
     fn close(
         ctx: &Ctx,
         run: &mut Option<(Vec<ObjectId>, Option<ObjectId>)>,
         candidates: &mut Vec<ObjectId>,
         aborted: bool,
+        end: Option<ObjectId>,
     ) -> Result<()> {
         if let Some((made, from)) = run.take() {
             let dropped = if aborted {
@@ -312,14 +315,18 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
                 made.len().saturating_sub(1)
             };
             candidates.retain(|c| !made[..dropped].contains(c));
-            if let Some(from) = from.filter(|_| !aborted) {
-                let mut left = Vec::new();
-                for c in candidates.drain(..) {
-                    if c != from && !is_ancestor(&ctx.repo, c, from)? {
-                        left.push(c);
+            if let (Some(from), Some(end), false) = (from, end, aborted) {
+                // `from` is the top of everything the run could have replayed: when the end of the run has taken
+                // over all of it, every commit below it was rewritten too
+                if all_taken_over(ctx, from, end)? {
+                    let mut left = Vec::new();
+                    for c in candidates.drain(..) {
+                        if c != from && !is_ancestor(&ctx.repo, c, from)? {
+                            left.push(c);
+                        }
                     }
+                    *candidates = left;
                 }
-                *candidates = left;
             }
         }
         Ok(())
@@ -328,12 +335,12 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
         let kind = action(&entry.subject);
         let in_rebase = kind.contains("rebase");
         if in_rebase && kind.ends_with("(start)") {
-            close(ctx, &mut run, &mut candidates, false)?;
+            close(ctx, &mut run, &mut candidates, false, previous)?;
             run = Some((Vec::new(), previous));
         } else if in_rebase && kind.ends_with("(abort)") {
-            close(ctx, &mut run, &mut candidates, true)?;
+            close(ctx, &mut run, &mut candidates, true, previous)?;
         } else if (in_rebase && kind.ends_with("(finish)")) || (!in_rebase && run.is_some()) {
-            close(ctx, &mut run, &mut candidates, false)?;
+            close(ctx, &mut run, &mut candidates, false, previous)?;
         }
         if kind == "commit (amend)" {
             candidates.retain(|c| Some(*c) != previous);
@@ -356,7 +363,7 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
         }
         previous = Some(entry.new);
     }
-    close(ctx, &mut run, &mut candidates, false)?;
+    close(ctx, &mut run, &mut candidates, false, previous)?;
 
     let mut known: BTreeSet<ObjectId> = change.facts("kept").filter_map(|f| oid(&f["v"])).collect();
     for edge in change.facts("edge") {
