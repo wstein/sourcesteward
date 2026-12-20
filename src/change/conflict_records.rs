@@ -11,7 +11,8 @@ use gix::{
     ObjectId,
 };
 
-use super::{id, store::RefUpdate, Ctx, Refusal, Result};
+use super::data::commit;
+use super::{data, id, store::RefUpdate, Ctx, Refusal, Result};
 use crate::conflicts::record::{decode_path, Record, State};
 
 const RECORDS: &str = "refs/stw/data/conflicts/";
@@ -21,53 +22,9 @@ fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::new("invalid-conflict-record", message, "stw change")
 }
 
-/// Canonical P0 event bytes: recursively sorted keys, two-space indentation,
-/// and a final line feed, even when serde_json's preserve_order feature is on.
+/// Canonical P0 event bytes: see `data::canonical`.
 fn canonical(record: &Record) -> Result<Vec<u8>> {
-    let mut value = serde_json::to_value(record)?;
-    value.sort_all_objects();
-    let mut out = serde_json::to_vec_pretty(&value)?;
-    out.push(b'\n');
-    Ok(out)
-}
-
-fn commit(
-    repo: &gix::Repository,
-    tree: ObjectId,
-    parents: Vec<ObjectId>,
-    message: &str,
-) -> Result<ObjectId> {
-    let config = repo.config_snapshot();
-    for key in [
-        "author.name",
-        "author.email",
-        "committer.name",
-        "committer.email",
-    ] {
-        if config.string(key).is_some() {
-            return Err(invalid(
-                "Git author or committer settings override the configured user identity",
-            ));
-        }
-    }
-    let (name, email) = crate::replay::configured_user(repo)
-        .ok_or_else(|| invalid("Git needs configured user.name and user.email"))?;
-    let signature = gix::actor::Signature {
-        name,
-        email,
-        time: gix::date::Time::now_local_or_utc(),
-    };
-    Ok(repo
-        .write_object(&gix::objs::Commit {
-            tree,
-            parents: parents.into(),
-            author: signature.clone(),
-            committer: signature,
-            encoding: None,
-            message: message.into(),
-            extra_headers: Vec::new(),
-        })?
-        .detach())
+    data::canonical(&serde_json::to_value(record)?)
 }
 
 fn validate(record: &Record) -> Result<()> {
@@ -146,33 +103,16 @@ fn existing_entries(
     previous: Option<ObjectId>,
     change: &str,
 ) -> Result<Vec<Entry>> {
-    let Some(previous) = previous else {
-        return Ok(Vec::new());
-    };
-    let tree = repo.find_commit(previous)?.tree()?;
-    let mut entries = Vec::new();
-    for (index, entry) in tree.iter().enumerate() {
-        let entry = entry?;
-        let expected = format!("{:06}.json", index + 1);
-        if index >= 999999
-            || entry.filename() != expected.as_bytes()
-            || entry.mode().kind() != EntryKind::Blob
-        {
-            return Err(invalid("noncontiguous conflict event tree"));
-        }
+    let entries = data::entries(repo, previous)?;
+    for entry in &entries {
         // Validate that an old event still points at readable JSON. Do not
         // replace it, reinterpret an old schema, or silently repair its shape.
-        let blob = repo.find_blob(entry.id().detach())?;
+        let blob = repo.find_blob(entry.oid)?;
         let value: Record = serde_json::from_slice(&blob.data)?;
         if value.schema != 1 || value.change != change || canonical(&value)? != blob.data {
             return Err(invalid("invalid or noncanonical prior conflict event"));
         }
         validate(&value)?;
-        entries.push(Entry {
-            mode: EntryKind::Blob.into(),
-            filename: expected.into(),
-            oid: entry.id().detach(),
-        });
     }
     Ok(entries)
 }

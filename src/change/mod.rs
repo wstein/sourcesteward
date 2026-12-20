@@ -7,6 +7,7 @@ pub(crate) mod claim;
 mod close;
 mod conflict_records;
 mod data;
+mod data_cmd;
 mod edges;
 mod id;
 mod help;
@@ -45,6 +46,7 @@ pub(crate) use args::ChangeArgs;
 use args::{ChangeCommand, Place};
 
 pub(crate) use claim::{run as run_claim, ClaimArgs};
+pub(crate) use data_cmd::{run as run_data, DataArgs};
 
 use save::*;
 use shared::*;

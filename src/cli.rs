@@ -164,6 +164,8 @@ enum Command {
     Change(crate::change::ChangeArgs),
     /// Claim a local branch or Change, or check who holds its claim
     Claim(crate::change::ClaimArgs),
+    /// Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
+    Data(crate::change::DataArgs),
     /// Save and resume a local task checkpoint
     Worktree {
         #[command(subcommand)]
@@ -229,6 +231,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Worktree { .. } => "worktree",
         Command::Change(_) => "change",
         Command::Claim(_) => "claim",
+        Command::Data(_) => "data",
         Command::Sync(SyncArgs {
             sub: Some(SyncCommand::Restore(_)),
             ..
@@ -363,6 +366,7 @@ fn run(command: Command) -> Result<u8> {
         })),
         Command::Change(args) => run_change(args),
         Command::Claim(args) => run_claim(args),
+        Command::Data(args) => run_data(args),
         Command::Inspect { source } => {
             let report = match source {
                 InspectSource::Github { repo, pr } => crate::inspect::published(&repo, pr),
