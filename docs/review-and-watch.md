@@ -1,6 +1,6 @@
 # Pull request review and watch
 
-[SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [GitHub access](status-and-sync.md#github-access)
+[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [GitHub access](status-and-sync.md#github-access)
 
 ## Review a local Change
 

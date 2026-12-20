@@ -1,3 +1,7 @@
+---
+source: tests/snapshots_cli.rs
+expression: reference
+---
 # SourceSteward command reference
 
 Generated from the Rust CLI by `stw dev command-reference`.

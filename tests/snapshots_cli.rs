@@ -50,8 +50,29 @@ fn status_text_of_a_fixture_workspace() {
 #[test]
 fn command_reference_matches_the_public_cli() {
     let reference = stw_stdout(&["dev", "command-reference"]);
-    assert!(
-        reference == include_str!("../docs/command-reference.md"),
-        "regenerate docs/command-reference.md with stw dev command-reference"
+    insta::assert_snapshot!(reference);
+}
+
+#[test]
+fn command_reference_write_matches_stdout_and_reports_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("reference.md");
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .args(["dev", "command-reference", "--write"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&output).unwrap(),
+        stw_stdout(&["dev", "command-reference"])
     );
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .args(["dev", "command-reference", "--write"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!result.stderr.is_empty());
 }

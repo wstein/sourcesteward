@@ -5,9 +5,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::error::{exit, Error, Kind, Result};
+use crate::error::{Error, Kind, Result, exit};
 use crate::github::GithubState;
 use crate::output::{self, print_json};
 use crate::repo::{self, RepoRef};
@@ -600,7 +600,7 @@ fn run_lint_review(a: LintReviewArgs) -> Result<u8> {
         _ => {
             return Err(Error::usage(
                 "--base and --head go together, and --checkout needs them",
-            ))
+            ));
         }
     };
     let text = lint_files::read_text(&a.file)?;
@@ -1480,7 +1480,11 @@ fn run_oplog_undo(a: OplogUndoArgs) -> Result<u8> {
 #[derive(Subcommand)]
 enum DevCommand {
     /// Generate Markdown for the public command tree
-    CommandReference,
+    CommandReference {
+        /// Write the generated Markdown to this path instead of stdout
+        #[arg(long, value_name = "PATH")]
+        write: Option<PathBuf>,
+    },
     PatchId {
         repo: PathBuf,
         revs: Vec<String>,
@@ -2701,9 +2705,14 @@ fn run(command: Command) -> Result<u8> {
             command: LintCommand::PrText(a),
         } => run_lint_pr_text(a),
         Command::Dev {
-            command: DevCommand::CommandReference,
+            command: DevCommand::CommandReference { write },
         } => {
-            print!("{}", command_reference());
+            let reference = command_reference();
+            if let Some(path) = write {
+                std::fs::write(path, reference)?;
+            } else {
+                print!("{reference}");
+            }
             Ok(exit::OK)
         }
         Command::Dev {
@@ -2788,7 +2797,7 @@ fn watch_repo_arg(value: &str) -> Result<String> {
 }
 
 fn run_watch(a: WatchArgs) -> Result<u8> {
-    use crate::watch::command::{self, watch_error_exit, StreamLimits};
+    use crate::watch::command::{self, StreamLimits, watch_error_exit};
     use crate::watch::event::Kind;
     use crate::watch_reader::host::HostObserver;
     use crate::watch_reader::http::WatchHttp;

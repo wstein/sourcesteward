@@ -1,12 +1,13 @@
 # Development and compatibility
 
-[SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [Output for agents](status-and-sync.md#output-for-agents)
+[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Output for agents](status-and-sync.md#output-for-agents)
 
-See the [command reference](command-reference.md) for public commands
-and flags. After changing the CLI, regenerate it from the repository root.
+See the [command reference](https://wstein.github.io/sourcesteward/reference/) for public commands
+and flags. Generate a local copy from the repository root; the site build generates its own copy.
 
 ```sh
-cargo run --locked --quiet --bin stw -- dev command-reference > docs/command-reference.md
+cargo run --locked --quiet --bin stw -- dev command-reference
+cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-command-reference.md
 ```
 
 Implementation scope, feature decisions, dependencies, and acceptance gates: [Rust migration plan](migration-plan.md).
@@ -311,8 +312,16 @@ the LLVM report from the instrumented Rust tests.
 With Hugo installed, preview the same documentation locally.
 
 ```sh
-python3 scripts/build-pages.py /tmp/stw-preview/sourcesteward
+cargo build --locked --bin stw
+python3 scripts/build-pages.py /tmp/stw-preview/sourcesteward --stw "$PWD/target/debug/stw"
 python3 -m http.server --bind 127.0.0.1 --directory /tmp/stw-preview
 ```
 
 Open <http://127.0.0.1:8000/sourcesteward/>.
+
+The command reference is generated from the current CLI during the documentation site build; do not check it in. Its CLI snapshot lives under `tests/snapshots/`. After CLI changes, review the snapshot with `cargo insta review`. Build the site with a matching binary:
+
+```sh
+cargo build --locked --bin stw
+python3 scripts/build-pages.py /tmp/stw-site --stw "$PWD/target/debug/stw"
+```

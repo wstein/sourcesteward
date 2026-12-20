@@ -1,6 +1,6 @@
 # Worktrees and handoff
 
-[SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [Carry-over check](review-and-watch.md#carry-over-check-stw-review-carry-over-m4)
+[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Carry-over check](review-and-watch.md#carry-over-check-stw-review-carry-over-m4)
 
 ## Worktree checkpoints
 

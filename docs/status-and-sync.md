@@ -1,6 +1,6 @@
 # Status and sync
 
-[SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
+[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Review state in `stw status --review`](review-and-watch.md#review-state-in-stw-status---review) · [Local rebase proof](worktrees-and-handoff.md#local-rebase-proof-stw-prove-new)
 
 Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. It refuses (exit 1,
 nothing changed) when a tracked local change overlaps a file the update touches, when untracked files are in the way,

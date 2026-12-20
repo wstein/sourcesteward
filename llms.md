@@ -4,7 +4,7 @@ Use the installed command's `stw --version` and `stw <command> --help` to
 check the available interface. The documentation on main can be newer than
 the installed binary.
 
-- [Generated command reference](docs/command-reference.md) describes the commands and their flags.
+- [Generated command reference](https://wstein.github.io/sourcesteward/reference/) describes the commands and their flags.
 - [Review and Watch guide](docs/review-and-watch.md) describes the Watch event stream, journal, review evidence and exit status.
 - [README](README.md) explains repository selection and workspace use.
 

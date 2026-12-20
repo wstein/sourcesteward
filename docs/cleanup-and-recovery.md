@@ -1,6 +1,6 @@
 # Branch cleanup and recovery
 
-[SourceSteward 101](../README.md) · [Command reference](command-reference.md) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
+[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
 
 ## `stw undo`
 

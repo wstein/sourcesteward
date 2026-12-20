@@ -11,12 +11,13 @@ questions, and feature requests. Report vulnerabilities through the
   for example `fix(watch): preserve the branch snapshot on read failure`.
 - Run the relevant tests. For changes that write refs, the index, or the
   worktree, use a disposable repository and cover successful and refused writes.
-- When CLI help changes, regenerate the command reference.
+- When CLI help changes, review the generated command-reference test snapshot.
 
 ```sh
 cargo fmt --check
 cargo test --locked
-cargo run --locked --quiet --bin stw -- dev command-reference > docs/command-reference.md
+cargo run --locked --quiet --bin stw -- dev command-reference
+cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-command-reference.md
 ```
 
 ## Release notes
@@ -39,3 +40,10 @@ Push your topic branch and open a pull request against `main`. Describe the
 change, list the checks you ran, and explain any effects on Git state. Give
 the reason for any skipped checks. Address review feedback on the topic branch.
 The repository owner merges pull requests and publishes releases.
+
+The command reference is generated from the current CLI during the documentation site build; do not check it in. Its CLI snapshot lives under `tests/snapshots/`. After CLI changes, review the snapshot with `cargo insta review`. Build the site with a matching binary:
+
+```sh
+cargo build --locked --bin stw
+python3 scripts/build-pages.py /tmp/stw-site --stw "$PWD/target/debug/stw"
+```

@@ -16,15 +16,18 @@ PAGES = {
     "docs/development.md": "/docs/development/",
     "docs/migration-plan.md": "/docs/migration-plan/",
     "docs/oplog-format.md": "/docs/oplog-format/",
-    "docs/command-reference.md": "/reference/",
     "llms.md": "/agents/",
     "brand/README.md": "/brand/",
 }
 
 
-def stage_markdown(site):
-    for source, route in PAGES.items():
-        first_line, _, body = (ROOT / source).read_text(encoding="utf-8").partition("\n")
+def stage_markdown(site, stw):
+    reference = site / "command-reference.md"
+    subprocess.run([str(stw), "dev", "command-reference", "--write", str(reference)], check=True)
+    sources = {**{source: (ROOT / source, route) for source, route in PAGES.items()},
+               "stw dev command-reference": (reference, "/reference/")}
+    for source, (path, route) in sources.items():
+        first_line, _, body = path.read_text(encoding="utf-8").partition("\n")
         if not first_line.startswith("# "):
             raise ValueError(f"Expected a level-one heading in {source}")
         key = route.strip("/")
@@ -32,6 +35,7 @@ def stage_markdown(site):
         target.parent.mkdir(parents=True, exist_ok=True)
         header = {"title": first_line.removeprefix("# "), "source": source, "url": route}
         target.write_text(json.dumps(header) + "\n" + body, encoding="utf-8")
+    reference.unlink()
     (site / "data").mkdir()
     (site / "data/routes.json").write_text(json.dumps({"README.md": "/", **PAGES}), encoding="utf-8")
 
@@ -57,13 +61,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--coverage", type=Path, help="cargo llvm-cov JSON summary")
+    parser.add_argument("--stw", default="stw", help="built STW executable for the generated command reference")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="stw-hugo-") as temporary:
         site = Path(temporary)
         shutil.copytree(ROOT / "site", site, dirs_exist_ok=True)
         shutil.copytree(ROOT / "docs/assets", site / "static/assets")
         shutil.copyfile(ROOT / "scripts/install.sh", site / "static/install.sh")
-        stage_markdown(site)
+        stage_markdown(site, args.stw)
         if args.coverage:
             add_coverage_badge(site, args.coverage)
         subprocess.run(

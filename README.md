@@ -131,7 +131,7 @@ activity.
 See the [roadmap](ROADMAP.md) for planned milestones and
 [what `stw` does not do](docs/what-stw-does-not-do.md).
 
-Use the [command reference](docs/command-reference.md) for flags and
+Use the [command reference](https://wstein.github.io/sourcesteward/reference/) for flags and
 syntax. The [migration plan](docs/migration-plan.md) tracks the cutover from
 [SourceSteward Go](https://github.com/wstein/sourcesteward-go).
 [Brand assets](brand/README.md)
