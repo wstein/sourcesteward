@@ -972,7 +972,39 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     if s.error.is_some() {
         v.push("error".into());
     }
+    v.extend(open_change_reasons(&s.open_changes));
     v
+}
+
+/// What an open Change asks of someone. A Change that only waits for a review asks nothing.
+fn open_change_reasons(changes: &Value) -> Vec<String> {
+    let rows = changes["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut found = std::collections::BTreeSet::new();
+    for row in rows {
+        if row["workflow"]["next_action"] == "save" {
+            found.insert("unsaved");
+        }
+        match row["phase"].as_str() {
+            Some("changes-requested") => found.insert("changes-requested"),
+            Some("awaiting-clear") => found.insert("awaiting-clear"),
+            Some("ready-to-land" | "ready-to-publish") => found.insert("ready-to-land"),
+            Some("blocked") => found.insert("blocked"),
+            Some("unknown") => found.insert("change-unknown"),
+            _ => false,
+        };
+    }
+    [
+        "unsaved",
+        "changes-requested",
+        "awaiting-clear",
+        "ready-to-land",
+        "blocked",
+        "change-unknown",
+    ]
+    .into_iter()
+    .filter(|reason| found.contains(reason))
+    .map(String::from)
+    .collect()
 }
 
 /// One notice of a run: what could not be read or done. The text block `Notices (N)` and the JSON array `notices`

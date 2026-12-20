@@ -33,6 +33,18 @@ fn status_text(fx: &Fx) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// The attention reasons that come from open Changes; the fixture repository has others of its own.
+fn change_reasons(fx: &Fx) -> Vec<String> {
+    const OURS: [&str; 6] = ["unsaved", "changes-requested", "awaiting-clear", "ready-to-land", "blocked", "change-unknown"];
+    status(fx)["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap().to_owned())
+        .filter(|r| OURS.contains(&r.as_str()))
+        .collect()
+}
+
 fn row(fx: &Fx, id: &str) -> Value {
     status(fx)["open_changes"]["items"]
         .as_array()
@@ -119,6 +131,7 @@ fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
     assert_eq!(item["phase"], "blocked", "{item}");
     assert_eq!(item["land_blocker"], "unsaved", "{item}");
     assert!(status_text(&fx).contains("land blocked: unsaved"));
+    assert_eq!(change_reasons(&fx), ["unsaved", "blocked"]);
 }
 
 #[test]
@@ -130,6 +143,41 @@ fn a_commit_without_the_trailer_gives_the_foreign_commit_reason() {
     let item = row(&fx, &id);
     assert!(item["commit_count"].is_null(), "{item}");
     assert_eq!(item["stats_reason"], "foreign-commit", "{item}");
+}
+
+#[test]
+fn open_change_states_are_attention_reasons_but_waiting_for_review_is_not() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let head = owned(&ws, &id, "one");
+    change(&ws, &["save", &id], 0);
+    stw(&fx.path, "terra-1", &["review", "start", &id], 0);
+    assert_eq!(row(&fx, &id)["phase"], "awaiting-review");
+    assert_eq!(change_reasons(&fx), Vec::<String>::new());
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the changed lines and test results.").unwrap();
+    stw(
+        &fx.path,
+        "sol-1",
+        &[
+            "review", "post", "--head", &head, "--vote", "Code-Review=-1", "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(row(&fx, &id)["phase"], "changes-requested");
+    assert_eq!(change_reasons(&fx), ["changes-requested"]);
+    stw(
+        &fx.path,
+        "sol-1",
+        &[
+            "review", "post", "--head", &head, "--vote", "Code-Review=+2", "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(row(&fx, &id)["phase"], "ready-to-land");
+    assert_eq!(change_reasons(&fx), ["ready-to-land"]);
 }
 
 fn post(fx: &Fx, agent: &str, head: &str, vote: &str) {
@@ -165,6 +213,7 @@ fn a_vote_that_is_no_clear_makes_the_phase_awaiting_clear() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "awaiting-clear", "{item}");
     assert_eq!(item["workflow"]["next_action"], "need-independent-clear", "{item}");
+    assert_eq!(change_reasons(&fx), ["awaiting-clear"]);
     // a CLEAR of the independent reviewer
     post(&fx, "sol-1", &head, "Code-Review=+2");
     assert_eq!(row(&fx, &id)["phase"], "ready-to-land");

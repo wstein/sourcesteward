@@ -388,6 +388,11 @@ that `land` refuses with: `several-work-heads`, `no-commits`, `work-head-mismatc
 `foreign-commit`, `merge-commit`, `limit`, `time-budget`, `records-incomplete`, `diff-unavailable`, `unreadable`); the text row
 ends with `counts unknown: CODE`.
 
+The `reasons` of a repository (and with it the `N of M need attention` line) also contain, once each and in this order,
+`unsaved` (an open Change has unsaved work), `changes-requested`, `awaiting-clear`, `ready-to-land` (also for
+`ready-to-publish`), `blocked` and `change-unknown` (a phase `unknown`). A Change that only waits for a review
+(`awaiting-review`, `awaiting-re-review`), is a draft, or waits for its base asks nothing.
+
 Statistics describe the net saved commit tree difference from the
 recorded base. A nonempty range requires one current work head, a linear
 path to the base, and exclusive recorded ownership with exactly one
