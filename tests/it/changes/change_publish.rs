@@ -540,6 +540,10 @@ fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env("HOME", &home)
+        // the host may set XDG_CONFIG_HOME (CI runners do), which hides `$HOME/.config/git/config`
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("GIT_CONFIG_NOSYSTEM")
         .env("WHR_WORKSPACE_NAME", "the-workspace")
         .env("GH_TOKEN", "SECRET-VALUE")
         .stdin(std::process::Stdio::null())
