@@ -550,99 +550,14 @@ impl Command {
                         "source and destination must belong to the same Change",
                     )
                 })?;
-                if old.number >= new.number {
-                    return Err(Issue::new(
-                        1,
-                        "carry-order",
-                        "carry requires a later patch set",
-                    ));
-                }
-                let history = load(&subject)?;
-                let review = Review::from_subject(ctx, &subject, &history)?;
-                let source = review.overview(old);
-                if !matches!(source.assessment.verdict, "clear" | "clear-carried") {
-                    return Err(Issue::new(
-                        1,
-                        "source-not-clear",
-                        "source has no trusted CLEAR",
-                    ));
-                }
-                if source.blocking() || source.assessment.depth >= crate::review::MAX_LINKS {
-                    return Err(Issue::new(
-                        1,
-                        "open-blocking",
-                        "source has open blocking findings or exhausted carry depth",
-                    ));
-                }
-                if review.overview(new).assessment.verdict == "findings" {
-                    return Err(Issue::new(
-                        1,
-                        "destination-findings",
-                        "destination has FINDINGS",
-                    ));
-                }
-                let old_base = explicit_base(ctx, None, review.effective_base(old))?;
-                let new_base = explicit_base(ctx, base.as_deref(), review.effective_base(new))?;
-                let patch_id = if msg_only {
-                    if review.effective_base(old) != Some(old_base)
-                        || review.effective_base(new) != Some(new_base)
-                    {
-                        return Err(Issue::new(
-                            1,
-                            "msg-only-unproved",
-                            "message-only carry requires recorded review bases",
-                        ));
-                    }
-                    policy::compare_msg_only(ctx, &subject.change.id, old, old_base, new, new_base)?
-                } else {
-                    policy::compare(ctx, old, old_base, new, new_base)?
-                };
-                let votes = json!({"Code-Review":2});
-                let body =
-                    crate::carryover::line(&from, &to, &patch_id, crate::review::PrRef::None);
-                let mut fields = json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
-                if msg_only {
-                    fields["proof"] = json!("msg-only");
-                }
-                append(
+                carry_proven(
                     ctx,
                     &actor,
                     &subject,
-                    new,
-                    new_base,
-                    fields,
-                    |_, history| {
-                        let review = Review::from_subject(ctx, &subject, history)?;
-                        if review.overview(new).assessment.verdict == "findings" {
-                            return Err(Issue::new(
-                                1,
-                                "destination-findings",
-                                "destination has FINDINGS",
-                            ));
-                        }
-                        if msg_only
-                            && (review.effective_base(old) != Some(old_base)
-                                || review.effective_base(new) != Some(new_base))
-                        {
-                            return Err(Issue::new(
-                                1,
-                                "msg-only-unproved",
-                                "recorded review bases changed",
-                            ));
-                        }
-                        let source = review.overview(old);
-                        if !matches!(source.assessment.verdict, "clear" | "clear-carried")
-                            || source.blocking()
-                            || source.assessment.depth >= crate::review::MAX_LINKS
-                        {
-                            return Err(Issue::new(
-                                1,
-                                "source-not-clear",
-                                "source no longer has trusted CLEAR",
-                            ));
-                        }
-                        Ok(())
-                    },
+                    (old, new),
+                    base.as_deref(),
+                    msg_only,
+                    &|_| Ok(()),
                 )
             }
             Self::Abandon { change, note, .. } => {
@@ -677,6 +592,120 @@ impl Command {
             Self::Prune { apply, .. } => prune(ctx, &refs, apply),
         }
     }
+}
+
+/// Append the carry action when the proof holds. The only writer of a carry; `extra` adds conditions that are
+/// checked again inside the append, against the history the action is written on.
+fn carry_proven(
+    ctx: &Ctx,
+    actor: &Actor,
+    subject: &Subject,
+    (old, new): (PatchSet, PatchSet),
+    base: Option<&str>,
+    msg_only: bool,
+    extra: &dyn Fn(&Review<'_>) -> Result<()>,
+) -> Result<Value> {
+    let (from, to) = (old.head.to_string(), new.head.to_string());
+    if old.number >= new.number {
+        return Err(Issue::new(
+            1,
+            "carry-order",
+            "carry requires a later patch set",
+        ));
+    }
+    let history = store::read(
+        &ctx.repo,
+        &subject.change.id,
+        store::tip(ctx, &subject.change.id)?,
+    )?;
+    let review = Review::from_subject(ctx, subject, &history)?;
+    extra(&review)?;
+    let source = review.overview(old);
+    if !matches!(source.assessment.verdict, "clear" | "clear-carried") {
+        return Err(Issue::new(
+            1,
+            "source-not-clear",
+            "source has no trusted CLEAR",
+        ));
+    }
+    if source.blocking() || source.assessment.depth >= crate::review::MAX_LINKS {
+        return Err(Issue::new(
+            1,
+            "open-blocking",
+            "source has open blocking findings or exhausted carry depth",
+        ));
+    }
+    if review.overview(new).assessment.verdict == "findings" {
+        return Err(Issue::new(
+            1,
+            "destination-findings",
+            "destination has FINDINGS",
+        ));
+    }
+    let old_base = explicit_base(ctx, None, review.effective_base(old))?;
+    let new_base = explicit_base(ctx, base, review.effective_base(new))?;
+    let patch_id = if msg_only {
+        if review.effective_base(old) != Some(old_base)
+            || review.effective_base(new) != Some(new_base)
+        {
+            return Err(Issue::new(
+                1,
+                "msg-only-unproved",
+                "message-only carry requires recorded review bases",
+            ));
+        }
+        policy::compare_msg_only(ctx, &subject.change.id, old, old_base, new, new_base)?
+    } else {
+        policy::compare(ctx, old, old_base, new, new_base)?
+    };
+    let votes = json!({"Code-Review":2});
+    let body =
+        crate::carryover::line(&from, &to, &patch_id, crate::review::PrRef::None);
+    let mut fields = json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
+    if msg_only {
+        fields["proof"] = json!("msg-only");
+    }
+    append(
+        ctx,
+        actor,
+        subject,
+        new,
+        new_base,
+        fields,
+        |_, history| {
+            let review = Review::from_subject(ctx, subject, history)?;
+            extra(&review)?;
+            if review.overview(new).assessment.verdict == "findings" {
+                return Err(Issue::new(
+                    1,
+                    "destination-findings",
+                    "destination has FINDINGS",
+                ));
+            }
+            if msg_only
+                && (review.effective_base(old) != Some(old_base)
+                    || review.effective_base(new) != Some(new_base))
+            {
+                return Err(Issue::new(
+                    1,
+                    "msg-only-unproved",
+                    "recorded review bases changed",
+                ));
+            }
+            let source = review.overview(old);
+            if !matches!(source.assessment.verdict, "clear" | "clear-carried")
+                || source.blocking()
+                || source.assessment.depth >= crate::review::MAX_LINKS
+            {
+                return Err(Issue::new(
+                    1,
+                    "source-not-clear",
+                    "source no longer has trusted CLEAR",
+                ));
+            }
+            Ok(())
+        },
+    )
 }
 
 fn necessary_base(value: Option<ObjectId>) -> Result<ObjectId> {
