@@ -72,8 +72,8 @@ impl From<crate::error::Error> for Refusal {
 /// The result of a command that went through.
 pub(super) struct Report {
     pub(super) outcome: &'static str,
-    writes: Vec<&'static str>,
-    next: Vec<(String, String)>,
+    pub(super) writes: Vec<&'static str>,
+    pub(super) next: Vec<(String, String)>,
     /// The fields of this command.
     pub(super) fields: Map<String, Value>,
     pub(super) text: String,

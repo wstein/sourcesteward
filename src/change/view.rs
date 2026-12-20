@@ -1,0 +1,373 @@
+//! Change overview, descriptions and detailed display.
+use super::*;
+use std::fmt::Write as _;
+
+/// The fields of one change, the same in every command.
+pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
+    let worktree = ctx.worktree_state(change);
+    let unsaved = match &worktree {
+        Worktree::Ok { admin, .. } if !change.closed => {
+            ctx.head_of(admin)?.0.filter(|head| *head != change.head)
+        }
+        _ => None,
+    };
+    let mut predecessors: Vec<Value> = change
+        .facts("edge")
+        .filter(|e| e["kind"] != "commit")
+        .map(|e| e["old"].clone())
+        .collect();
+    predecessors.extend(change.facts("kept").map(|f| f["v"].clone()));
+    let labels = change.labels();
+    Ok(json!({
+        "id": change.id,
+        "labels": labels.labels(),
+        "warnings": labels.warnings(),
+        "name": change.name(),
+        "status": change.status(),
+        "base": change.base()?.to_string(),
+        "head": change.head.to_string(),
+        "first_commit": change.value("first"),
+        "predecessors": predecessors,
+        "worktree": ctx.worktree_of(change).map(|p| p2s(&p)),
+        "worktree_state": worktree.label(),
+        "slot": change.slot(),
+        "unsaved_head": unsaved.map(|u| u.to_string()),
+        "published": change.published(),
+        "reason": change
+            .closed
+            .then(|| change.facts("closed").last().and_then(|f| f["reason"].as_str()))
+            .flatten(),
+    }))
+}
+
+/// A name from a record can come from another tool: no control character reaches the terminal.
+pub(super) fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+pub(super) fn overview(ctx: &Ctx, all: bool, labels: &[String]) -> Result<Report> {
+    for value in labels {
+        label::validate(value)?;
+    }
+    let mut report = Report::new("shown");
+    let mut changes = Vec::new();
+    let mut findings: Vec<Value> = Vec::new();
+    let mut find = |code: &str, id: &str, message: String| {
+        findings.push(json!({"code": code, "id": id, "message": message}));
+    };
+    let live = ctx.ids(LIVE)?;
+    let mut ids: Vec<&String> = live.iter().collect();
+    let closed = ctx.ids(CLOSED)?;
+    if all {
+        ids.extend(closed.iter().filter(|c| !live.contains(*c)));
+    }
+    for cid in ids {
+        let change = match ctx.load(cid) {
+            Ok(change) => change,
+            Err(e) => {
+                find("unreadable-record", cid, e.message);
+                continue;
+            }
+        };
+        let doc = match describe(ctx, &change) {
+            Ok(doc) => doc,
+            Err(e) => {
+                find("unreadable-record", cid, e.message);
+                continue;
+            }
+        };
+        if !change.closed {
+            if change.moved_outside() {
+                find(
+                    "moved-since",
+                    cid,
+                    format!("the head ref of {cid} moved outside stw"),
+                );
+            }
+            match ctx.worktree_state(&change) {
+                Worktree::Ok { admin, path } => {
+                    if let (_, Some(branch)) = ctx.head_of(&admin)? {
+                        find(
+                            "worktree-on-branch",
+                            cid,
+                            format!("{} is on {branch}; worktrees stay detached", path.display()),
+                        );
+                    }
+                    if doc["unsaved_head"].is_string() {
+                        find(
+                            "unsaved-commits",
+                            cid,
+                            format!("{cid} has commits that are not saved"),
+                        );
+                        report.next(format!("stw change save {cid}"), "record the new head");
+                    }
+                }
+                state => find(
+                    match state {
+                        Worktree::Foreign => "worktree-foreign",
+                        _ => "worktree-missing",
+                    },
+                    cid,
+                    format!("{cid} has no usable worktree ({})", state.label()),
+                ),
+            }
+        }
+        if let Some(count) = doc["warnings"][0]["count"].as_u64() {
+            find(
+                "bad-label-fact",
+                cid,
+                format!("record of {cid}: {count} invalid label facts"),
+            );
+        }
+        if labels.iter().all(|value| {
+            doc["labels"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)))
+        }) {
+            let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
+            changes.push((at.unwrap_or(0), doc));
+        }
+    }
+    // a start that was interrupted leaves a marked worktree without a change
+    if let Ok(admins) = fs::read_dir(ctx.common.join("worktrees")) {
+        for admin in admins.flatten() {
+            let lines = Ctx::marker(&admin.path());
+            if let [kind, cid, ..] = lines.as_slice() {
+                if kind == "stw-change" && !live.contains(cid) && !closed.contains(cid) {
+                    find(
+                        "worktree-without-change",
+                        cid,
+                        format!("a worktree of {} has no record", printable(cid)),
+                    );
+                }
+            }
+        }
+    }
+    for cid in &closed {
+        let unfinished = ctx.load(cid).ok().filter(|c| {
+            c.local.contains_key("reopening") && ctx.worktree_of(c).is_some_and(|ws| ws.is_dir())
+        });
+        if unfinished.is_some() {
+            find(
+                "reopen-unfinished",
+                cid,
+                format!("a reopen did not finish; run `stw change reopen {cid}`"),
+            );
+        }
+    }
+    changes.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
+    let changes: Vec<Value> = changes.into_iter().map(|c| c.1).collect();
+
+    let open = changes
+        .iter()
+        .filter(|c| live.contains(c["id"].as_str().unwrap_or("")))
+        .count();
+    let text = &mut report.text;
+    let _ = write!(
+        text,
+        "{open} open change{}",
+        if open == 1 { "" } else { "s" }
+    );
+    if changes.len() > open {
+        let _ = write!(text, ", {} closed", changes.len() - open);
+    }
+    text.push('\n');
+    if !changes.is_empty() {
+        let _ = writeln!(
+            text,
+            "\n{:<12}  {:<9}  {:<7}  {:<7}  NAME",
+            "ID", "STATE", "HEAD", "UNSAVED"
+        );
+        for c in &changes {
+            let field = |key: &str| c[key].as_str().unwrap_or("");
+            let mut name = printable(field("name"));
+            if let Some(branch) = c["published"]["branch"].as_str() {
+                let remote = c["published"]["remote"].as_str().unwrap_or("");
+                let _ = write!(name, " -> {}/{}", printable(remote), printable(branch));
+            }
+            let _ = writeln!(
+                text,
+                "{:<12}  {:<9}  {:<7}  {:<7}  {name}",
+                field("id"),
+                printable(field("status")),
+                &field("head")[..7],
+                if c["unsaved_head"].is_string() {
+                    "yes"
+                } else {
+                    "no"
+                },
+            );
+        }
+    }
+    if !findings.is_empty() {
+        text.push_str("\nfindings\n");
+        for finding in &findings {
+            let _ = writeln!(
+                text,
+                "  {}",
+                printable(finding["message"].as_str().unwrap_or(""))
+            );
+        }
+    }
+    if let Some(first) = changes.first().and_then(|c| c["id"].as_str()) {
+        report.next(format!("stw change show {first}"), "details of one change");
+    }
+    report.next(
+        "stw change start --name \"<what the change does>\"",
+        "a new change and its worktree",
+    );
+    report.field("changes", Value::Array(changes));
+    report.field("findings", Value::Array(findings));
+    Ok(report)
+}
+
+pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
+    let found = match lookup::classify(typed)? {
+        lookup::Query::Id => None,
+        lookup::Query::Hash(hex) => Some(lookup::locate(ctx, &hex)?),
+    };
+    let cid = match &found {
+        Some(found) => found.change.clone(),
+        None => ctx.resolve(typed)?,
+    };
+    let change = ctx.load(&cid)?;
+    let mut doc = describe(ctx, &change)?;
+    let label_state = change.labels();
+    let facts = |kinds: &[&str]| -> Vec<Value> {
+        change.meta["facts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(index, f)| {
+                kinds.iter().any(|k| f["k"] == *k)
+                    && (f["k"] != "label" || label_state.accepted.contains(index))
+            })
+            .map(|(_, f)| f.clone())
+            .collect()
+    };
+    doc["edges"] = Value::Array(facts(&["edge"]));
+    doc["history"] = Value::Array(facts(&[
+        "name",
+        "status",
+        "published",
+        "closed",
+        "restored",
+        "label",
+    ]));
+
+    let mut report = Report::new("shown");
+    let text = &mut report.text;
+    if let Some(found) = &found {
+        let head = change.head.to_string();
+        let sha = found.commit.id.to_string();
+        let is_head = found.commit.id == change.head;
+        let role = match (found.via.contains(&"record"), is_head) {
+            (true, true) => "the head of the change".to_string(),
+            (true, false) => format!(
+                "an earlier commit of the change; the head is {}",
+                short(&head)
+            ),
+            (false, _) => format!(
+                "names the change in its trailer Stw-Id; the record does not list it (the head is {})",
+                short(&head)
+            ),
+        };
+        let _ = writeln!(text, "commit {}  {:?}", short(&sha), found.commit.subject);
+        let _ = writeln!(text, "  {role}");
+        for (other, has_record) in &found.other_trailers {
+            let _ = writeln!(
+                text,
+                "  its trailer names {other}, {}",
+                if *has_record {
+                    "which does not list it"
+                } else {
+                    "for which no record can be read"
+                }
+            );
+        }
+        if !found.unreadable.is_empty() {
+            let _ = writeln!(
+                text,
+                "  unreadable records: {}",
+                found.unreadable.join(", ")
+            );
+        }
+        report.field(
+            "lookup",
+            json!({
+                "query": typed,
+                "kind": "hash",
+                "commit": sha,
+                "subject": found.commit.subject,
+                "via": found.via,
+                "trailer_ids": found.commit.trailer_ids,
+                "is_head": is_head,
+                "head": head,
+                "unreadable": found.unreadable,
+            }),
+        );
+    }
+    let text = &mut report.text;
+    let _ = writeln!(text, "change {} (a change id, not a commit)", change.id);
+    for key in [
+        "name",
+        "status",
+        "base",
+        "head",
+        "first_commit",
+        "worktree",
+        "worktree_state",
+        "unsaved_head",
+        "slot",
+        "reason",
+    ] {
+        if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
+            let _ = writeln!(text, "  {key:<15} {}", printable(value));
+        }
+        if key == "status" {
+            let values = label_state.labels();
+            let _ = writeln!(text, "  {:<15} {}", "labels", values.join(" "));
+        }
+    }
+    if label_state.invalid > 0 {
+        let _ = writeln!(
+            text,
+            "  warning: {} invalid label facts",
+            label_state.invalid
+        );
+    }
+    let predecessors: Vec<&str> = doc["predecessors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(short)
+        .collect();
+    if !predecessors.is_empty() {
+        let _ = writeln!(text, "  {:<15} {}", "predecessors", predecessors.join(" "));
+    }
+    if let Some(branch) = doc["published"]["branch"].as_str() {
+        let _ = writeln!(
+            text,
+            "  {:<15} {}/{} at {}",
+            "published",
+            printable(doc["published"]["remote"].as_str().unwrap_or("")),
+            printable(branch),
+            short(doc["published"]["sha"].as_str().unwrap_or(""))
+        );
+    }
+    if doc["unsaved_head"].is_string() {
+        report.next(
+            format!("stw change save {}", change.id),
+            "record the new head",
+        );
+    }
+    report.field("change", doc);
+    Ok(report)
+}
+
+/// The commit id of `--expect-head`: in full, so that no abbreviation or name stands for a head
+/// that nobody looked at.
