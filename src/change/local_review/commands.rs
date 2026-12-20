@@ -384,27 +384,36 @@ impl Command {
                 if prior {
                     fields["historical"] = json!(true);
                 }
-                let entry = append_with(ctx, &actor, &subject, ps, base, fields, change.is_none(), |_, history| {
-                    if code == Some(2)
-                        && Review::from_subject(ctx, &subject, history)?
-                            .overview(ps)
-                            .blocking()
-                    {
-                        Err(Issue::new(
-                            1,
-                            "clear-with-open-blocking",
-                            "resolve open blocking findings before posting CLEAR",
-                        ))
-                    } else if verdict == "CLEAR" && !body.chars().any(|c| c.is_alphanumeric()) {
-                        Err(Issue::new(
-                            1,
-                            "clear-rationale-required",
-                            "give a concise reason for CLEAR with --body-file FILE or --body-file -",
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                })?;
+                let entry = append_with(
+                    ctx,
+                    &actor,
+                    &subject,
+                    ps,
+                    base,
+                    fields,
+                    change.is_none(),
+                    |_, history| {
+                        if code == Some(2)
+                            && Review::from_subject(ctx, &subject, history)?
+                                .overview(ps)
+                                .blocking()
+                        {
+                            Err(Issue::new(
+                                1,
+                                "clear-with-open-blocking",
+                                "resolve open blocking findings before posting CLEAR",
+                            ))
+                        } else if verdict == "CLEAR" && !body.chars().any(|c| c.is_alphanumeric()) {
+                            Err(Issue::new(
+                                1,
+                                "clear-rationale-required",
+                                "give a concise reason for CLEAR with --body-file FILE or --body-file -",
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )?;
                 Ok(json!({"v":1, "entry":entry, "line":line}))
             }
             Self::Comment {
@@ -928,7 +937,10 @@ fn for_change_head(ctx: &Ctx, id: &str, raw: &str) -> Result<(Subject, PatchSet)
         Issue::new(
             2,
             "head-not-in-change",
-            format!("head {head} is not a patch set of Change {}", subject.change.id),
+            format!(
+                "head {head} is not a patch set of Change {}",
+                subject.change.id
+            ),
         )
     })?;
     Ok((subject, ps))
