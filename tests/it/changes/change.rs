@@ -26,6 +26,15 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
+/// The real path of `p`, which may not exist (its folder is resolved): stw prints and git lists real paths, while a
+/// fixture below a linked `TMPDIR` (macOS: /var -> /private/var) is given by the link.
+pub(crate) fn real(p: &Path) -> PathBuf {
+    match (p.parent().map(Path::canonicalize), p.file_name()) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => p.to_path_buf(),
+    }
+}
+
 pub(crate) fn fixture() -> Fx {
     let fx = Fx::new();
     fs::write(fx.path.join("a"), "a\n").unwrap();

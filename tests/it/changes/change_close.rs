@@ -62,7 +62,7 @@ fn copy_dir(fx: &Fx, id: &str) -> PathBuf {
 
 /// The folders of the trash that belong to `id`.
 fn trashed(fx: &Fx, id: &str) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(fx.path.join(".worktrees/.trash"))
+    let mut found: Vec<PathBuf> = fs::read_dir(real(&fx.path).join(".worktrees/.trash"))
         .into_iter()
         .flatten()
         .flatten()

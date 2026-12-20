@@ -35,7 +35,7 @@ fn item<'a>(repo: &'a Value, id: &str) -> &'a Value {
 }
 
 fn entry<'a>(repo: &'a Value, path: &Path) -> &'a Value {
-    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let canon = |p: &Path| crate::changes::change::real(p);
     let want = canon(path);
     repo["worktrees"]
         .as_array()

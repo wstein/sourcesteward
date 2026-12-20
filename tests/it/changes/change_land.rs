@@ -1140,7 +1140,7 @@ fn leased_preview_of_a_checked_out_target_is_read_only() {
     assert!(
         text.contains(&format!(
             "would fast-forward the checked-out branch in {}",
-            fx.path.display()
+            real(&fx.path).display()
         )),
         "{text}"
     );
@@ -1169,7 +1169,7 @@ fn leased_apply_fast_forwards_a_checked_out_target_beside_an_untouched_local_cha
     assert_eq!(doc["moved_to"], head.as_str());
     assert_eq!(
         doc["via"],
-        format!("merge --ff-only in {}", fx.path.display())
+        format!("merge --ff-only in {}", real(&fx.path).display())
     );
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
@@ -1253,7 +1253,7 @@ fn leased_apply_fast_forwards_in_the_linked_work_tree_that_has_the_target() {
     assert_eq!(doc["moved"], true, "{doc}");
     assert_eq!(
         doc["via"],
-        format!("merge --ff-only in {}", other.display())
+        format!("merge --ff-only in {}", real(&other).display())
     );
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(other.join("one")).unwrap(), "one\n");

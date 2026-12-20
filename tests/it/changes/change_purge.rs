@@ -14,7 +14,7 @@ const OLD: &str = "20200101T000000Z";
 fn closed_at(fx: &Fx, stamp: &str) -> (String, PathBuf) {
     let (id, _) = start(&fx.path);
     let from = text(&json(&fx.path, &["abandon", &id], 0)["trash"]);
-    let to = fx.path.join(format!(".worktrees/.trash/{id}-{stamp}"));
+    let to = real(&fx.path).join(format!(".worktrees/.trash/{id}-{stamp}"));
     if Path::new(&from) != to {
         git(
             &fx.path,
@@ -113,7 +113,7 @@ fn the_size_limit_takes_the_oldest_entries_first_and_stops_when_it_fits() {
         let (id, ws) = start(&fx.path);
         put(&ws, "build/data", &"x".repeat(10_000));
         let from = text(&json(&fx.path, &["abandon", &id], 0)["trash"]);
-        let to = fx.path.join(format!(".worktrees/.trash/{id}-{stamp}"));
+        let to = real(&fx.path).join(format!(".worktrees/.trash/{id}-{stamp}"));
         git(
             &fx.path,
             &["worktree", "move", &from, &to.display().to_string()],
@@ -261,7 +261,7 @@ fn landed_at(fx: &Fx, stamp: &str) -> (String, PathBuf) {
     let (id, ws) = start(&fx.path);
     commit(&ws, &format!("f-{id}"), "x\n", "work");
     let from = text(&json(&fx.path, &["land", &id], 0)["trash"]);
-    let to = fx.path.join(format!(".worktrees/.trash/{id}-{stamp}"));
+    let to = real(&fx.path).join(format!(".worktrees/.trash/{id}-{stamp}"));
     if Path::new(&from) != to {
         git(
             &fx.path,
