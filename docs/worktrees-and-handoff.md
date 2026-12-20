@@ -115,14 +115,16 @@ because of a claim beyond the check above.
 | --- | --- |
 | `change start` | the caller takes it as `author` (a caller without `STW_AGENT` and without a terminal is `unknown` and takes none) |
 | `review start --reviewer X` | the claim goes to the first reviewer as `reviewer`, the author's claim is recorded as `previous` (not with `--wip` or without a reviewer) |
-| `review post` by that reviewer | released (a post by another agent leaves it) |
+| `review post` by that reviewer | the claim goes back to the owner of the work as `author` (released when no owner is recorded); a post by another agent leaves it |
 | `change land` | the lander holds it while landing; released at the end, restored if the landing fails |
 | `change publish`, `change abandon` | released |
 | `change reopen` | the caller takes it as `author` |
 
 A reviewer works in own copies, not in the Change worktree; the claim shows
-who is on the Change. While a reviewer or lander holds the claim, the review
-owner stays the author. The report of a command that releases or hands over a
+who is on the Change. The owner of the work is recorded in the review request
+(`Stw-Owner`) and in the reviewer or lander claim (`work_owner`); the review
+owner never depends on a claim that is gone. `stw claim --role reviewer|lander`
+is refused (`no-owner`) unless the claim it replaces names an owner. The report of a command that releases or hands over a
 claim names it (`claim_released`, `handed_over_from`).
 
 `stw claim --prune` releases the claims of landed and abandoned Changes and
