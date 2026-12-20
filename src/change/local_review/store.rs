@@ -279,6 +279,24 @@ fn bounded(repo: &gix::Repository, id: ObjectId, kind: Kind, maximum: u64) -> Re
     Ok(())
 }
 
+/// The commits of the review chain from `tip` down to the root by first parents, newest first. No record is decoded; the
+/// walk stops with an error after `LIMIT + 2` commits.
+pub(super) fn chain(repo: &gix::Repository, tip: ObjectId) -> Result<Vec<ObjectId>> {
+    let mut ids = Vec::new();
+    let mut current = tip;
+    loop {
+        if ids.len() > LIMIT + 1 {
+            return Err(Issue::incomplete("review history exceeds 1000 actions"));
+        }
+        bounded(repo, current, Kind::Commit, MAX_RECORD)?;
+        ids.push(current);
+        match repo.find_commit(current)?.parent_ids().next() {
+            Some(parent) => current = parent.detach(),
+            None => return Ok(ids),
+        }
+    }
+}
+
 pub(super) fn read(
     repo: &gix::Repository,
     change: &str,

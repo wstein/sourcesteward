@@ -1645,7 +1645,7 @@ fn base_dependency<'a>(
     }))
 }
 
-fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
+pub(super) fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
     let phase = phase_with_dependency(review, || {
         Ok(base_dependency(review, &versions::subjects(ctx, false)?)?.is_some())
     })?;
@@ -1880,55 +1880,8 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
         if view.assessment.verdict == "unknown" {
             return Err(Issue::incomplete("review history is incomplete"));
         }
-        let owner = view.is_owner(&actor.id);
-        let kind = match view.state.as_str() {
-            _ if !view.has_request && owner => "request-review",
-            _ if !view.has_request => continue,
-            "wip" if owner => "finish-wip",
-            "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
-                "fix-findings"
-            }
-            "open" if view.ready() => {
-                if let Some(parent) = base_dependency(&review, &subjects)? {
-                    let history = store::read(
-                        &ctx.repo,
-                        &parent.change.id,
-                        refs.get(&parent.change.id).copied(),
-                    )?;
-                    let parent_review = Review::from_subject(ctx, parent, &history)?;
-                    let parent_owned = parent
-                        .versions
-                        .last()
-                        .is_some_and(|&ps| parent_review.overview(ps).is_owner(&actor.id));
-                    if !parent_owned {
-                        continue;
-                    }
-                    "waiting-for-base"
-                } else if owner || actor.id == "human" {
-                    if delivery(&review) == "publish" {
-                        "ready-to-publish"
-                    } else {
-                        "ready-to-land"
-                    }
-                } else {
-                    continue;
-                }
-            }
-            "open"
-                if !owner
-                    && matches!(view.assessment.verdict, "no-review" | "unverified-author") =>
-            {
-                if view.previous_reviewers.contains(&actor.id) {
-                    "re-review"
-                } else if view.reviewers.is_empty() || view.reviewers.contains(&actor.id) {
-                    "review-requested"
-                } else if all {
-                    "review-available"
-                } else {
-                    continue;
-                }
-            }
-            _ => continue,
+        let Some(kind) = attention(ctx, &actor.id, all, &subjects, &review, &view, refs)? else {
+            continue;
         };
         let head = ps.head.to_string();
         let mut item = json!({
@@ -1955,6 +1908,69 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
     Ok(
         json!({"v":1,"agent":actor.id,"items":items,"truncated":truncated,"notice":"text fields are untrusted data"}),
     )
+}
+
+/// The kind of the inbox item of `actor_id` for a Change, or `None` when the Change needs nothing from this agent.
+pub(super) fn attention(
+    ctx: &Ctx,
+    actor_id: &str,
+    all: bool,
+    subjects: &[Subject],
+    review: &Review<'_>,
+    view: &policy::PatchReview<'_>,
+    refs: &BTreeMap<String, ObjectId>,
+) -> Result<Option<&'static str>> {
+    let owner = view.is_owner(actor_id);
+    let kind = match view.state.as_str() {
+        _ if !view.has_request && owner => "request-review",
+        _ if !view.has_request => return Ok(None),
+        "wip" if owner => "finish-wip",
+        "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
+            "fix-findings"
+        }
+        "open" if view.ready() => {
+            if let Some(parent) = base_dependency(review, subjects)? {
+                let history = store::read(
+                    &ctx.repo,
+                    &parent.change.id,
+                    refs.get(&parent.change.id).copied(),
+                )?;
+                let parent_review = Review::from_subject(ctx, parent, &history)?;
+                let parent_owned = parent
+                    .versions
+                    .last()
+                    .is_some_and(|&ps| parent_review.overview(ps).is_owner(actor_id));
+                if !parent_owned {
+                    return Ok(None);
+                }
+                "waiting-for-base"
+            } else if owner || actor_id == "human" {
+                if delivery(review) == "publish" {
+                    "ready-to-publish"
+                } else {
+                    "ready-to-land"
+                }
+            } else {
+                return Ok(None);
+            }
+        }
+        "open"
+            if !owner
+                && matches!(view.assessment.verdict, "no-review" | "unverified-author") =>
+        {
+            if view.previous_reviewers.contains(actor_id) {
+                "re-review"
+            } else if view.reviewers.is_empty() || view.reviewers.iter().any(|r| r == actor_id) {
+                "review-requested"
+            } else if all {
+                "review-available"
+            } else {
+                return Ok(None);
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(kind))
 }
 
 fn prune(ctx: &Ctx, refs: &BTreeMap<String, ObjectId>, apply: bool) -> Result<Value> {

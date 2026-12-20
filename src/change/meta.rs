@@ -80,6 +80,11 @@ pub(super) fn validate(wi: Option<&str>, topic: Option<&str>) -> Result<()> {
     checked(topic, validate_topic)
 }
 
+/// The filter values of `stw change list` and `stw watch --changes`: the same validation, the message as text.
+pub(crate) fn validate_filters(wi: Option<&str>, topic: Option<&str>) -> std::result::Result<(), String> {
+    validate(wi, topic).map_err(|refusal| refusal.message)
+}
+
 impl Change {
     fn current(&self, kind: &str) -> Option<&str> {
         self.value(kind).filter(|value| !value.is_empty())
@@ -196,4 +201,9 @@ pub(super) fn run(
     report.field("id", json!(cid));
     report.field("change", doc);
     Ok(report)
+}
+
+/// A typed Change id or id prefix in its canonical spelling, for `stw watch --changes`.
+pub(crate) fn normalize_id(text: &str) -> Option<String> {
+    super::id::normalize(text)
 }

@@ -237,6 +237,16 @@ impl Claim {
         &self.owner.agent
     }
 
+    /// When the claim was taken or last renewed, in seconds since the epoch.
+    pub(crate) fn epoch(&self) -> i64 {
+        self.epoch
+    }
+
+    /// Whether the claim is older than seven days at `now` (seconds since the epoch).
+    pub(crate) fn stale_at(&self, now: i64) -> bool {
+        now.saturating_sub(self.epoch) > STALE_AFTER
+    }
+
     /// The recorded role. A record without one is `human` when the agent is `human` (that ID is only
     /// set by the terminal rule or by hand) and `unknown` otherwise: a claim cannot tell an author
     /// from a reviewer after the fact, and a guess would show the wrong person at work.
