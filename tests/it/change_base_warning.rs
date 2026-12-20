@@ -134,3 +134,47 @@ fn a_stacked_child_is_told_the_amended_parent() {
     assert_eq!(codes(&doc), ["base-older-than-first-parent"], "{doc}");
     assert_eq!(doc["warnings"][0]["suggested_base"], amended.as_str(), "{doc}");
 }
+
+#[test]
+fn equal_titles_make_the_pairing_unclear_and_give_no_warning() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "wip");
+    own(&ws, &id, "two", "2\n", "wip");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", &onto]);
+    own(&ws, &id, "three", "3\n", "wip");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
+}
+
+#[test]
+fn two_different_commits_are_paired_in_order() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "alpha");
+    own(&ws, &id, "two", "2\n", "beta");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", &onto]);
+    rewrite(&ws, &id, "two", "2, changed\n", "beta");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(codes(&doc), ["base-older-than-first-parent"], "{doc}");
+    assert_eq!(doc["warnings"][0]["suggested_base"], onto.as_str(), "{doc}");
+}
+
+#[test]
+fn equal_titles_on_the_rewritten_commits_give_no_warning_even_with_a_clear_parent() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "wip");
+    own(&ws, &id, "two", "2\n", "wip");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", &onto]);
+    rewrite(&ws, &id, "two", "2, changed\n", "wip");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
+}

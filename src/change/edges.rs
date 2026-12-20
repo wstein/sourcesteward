@@ -193,9 +193,22 @@ pub fn stale_base(
             .to_vec();
         Ok((commit_patch_id(&ctx.repo, commit)?, title))
     };
+    let mut old_ids = Vec::new();
+    let mut new_ids = Vec::new();
     for (o, n) in old_commits.iter().zip(&tops) {
-        let (old_patch, old_title) = identity(*o)?;
-        let (new_patch, new_title) = identity(*n)?;
+        old_ids.push(identity(*o)?);
+        new_ids.push(identity(*n)?);
+    }
+    // the same title twice on one side makes the pairing a guess: no warning
+    let repeated = |ids: &[(Option<ObjectId>, Vec<u8>)]| {
+        ids.iter()
+            .enumerate()
+            .any(|(i, (_, t))| ids[..i].iter().any(|(_, u)| u == t))
+    };
+    if repeated(&old_ids) || repeated(&new_ids) {
+        return Ok(None);
+    }
+    for ((old_patch, old_title), (new_patch, new_title)) in old_ids.iter().zip(&new_ids) {
         if !(old_title == new_title || (old_patch.is_some() && old_patch == new_patch)) {
             return Ok(None);
         }

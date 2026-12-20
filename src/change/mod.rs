@@ -1581,6 +1581,10 @@ fn stale_base_warning(
     }
     let base = before.base().ok()?;
     let suggested = edges::stale_base(ctx, base, before.head, head).ok()??;
+    // a base that is a commit of this change is no base
+    if carries_id(ctx, cid, suggested).ok()? {
+        return None;
+    }
     let text = format!(
         "the recorded base {} is older than the parent {} of your first commit; name it with: \
          stw change save {cid} --base {suggested}",
