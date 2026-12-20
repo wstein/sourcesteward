@@ -1495,6 +1495,18 @@ fn save(
     if base.is_some() {
         report.field("base", json!(now_base.to_string()));
     }
+    let warning = if explicit.is_none() {
+        stale_base_warning(ctx, &change, &update, &cid, head)
+    } else {
+        None
+    };
+    report.field(
+        "warnings",
+        json!(warning
+            .iter()
+            .map(|(doc, _)| doc.clone())
+            .collect::<Vec<_>>()),
+    );
     let mut after = change.clone();
     let mut carry = None;
     if update.changed && !dry_run {
@@ -1547,7 +1559,35 @@ fn save(
         report.text.push_str(&carry_line(&row));
         report.field("carry", row);
     }
+    if let Some((_, text)) = &warning {
+        report.text.push_str(&format!("warning: {text}\n"));
+    }
     report.next(look, "the change and its history");
     report.field("change", describe(ctx, &after)?);
     Ok(report)
+}
+
+/// A save that records a rewrite or an amend after a rebase leaves the recorded base where it was.
+/// When the chain of own commits is clear, the base that fits is named; the save is not refused.
+fn stale_base_warning(
+    ctx: &Ctx,
+    before: &Change,
+    update: &edges::Update,
+    cid: &str,
+    head: ObjectId,
+) -> Option<(Value, String)> {
+    if !matches!(update.kind, Some("rewrite" | "amend")) {
+        return None;
+    }
+    let base = before.base().ok()?;
+    let suggested = edges::stale_base(ctx, base, before.head, head).ok()??;
+    let text = format!(
+        "the recorded base {} is older than the parent {} of your first commit; name it with: \
+         stw change save {cid} --base {suggested}",
+        short(&base.to_string()),
+        short(&suggested.to_string())
+    );
+    let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
+        "suggested_base": suggested.to_string(), "message": text});
+    Some((doc, text))
 }

@@ -21,6 +21,7 @@ mod carryover;
 mod carryover_cli;
 mod change;
 mod change_absorb;
+mod change_base_warning;
 mod change_close;
 mod change_kept_rewritten;
 mod change_land;

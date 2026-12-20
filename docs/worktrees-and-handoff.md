@@ -137,7 +137,15 @@ Commit and amend leave saving the Change record to `stw change save`.
 `stw change save` records a new base by itself only after a rebase that keeps
 the patches of every commit. After a rebase with conflict resolution the
 patches differ, the save records a rewrite, and the base stays old. Name the
-base then: `stw change save --base REV`. REV must be a commit and an ancestor
+base then: `stw change save --base REV`. When the save records a rewrite or an
+amend and the chain of own commits is clear (the commits above the recorded base
+pair one to one, by patch id or subject, with the top commits of the new head,
+none of them a merge), the save warns if the parent of the lowest own commit is not
+the recorded base: JSON `warnings[]` with `code` `base-older-than-first-parent`,
+`base`, `suggested_base` and `message`, and a text line `warning: ... stw change
+save ID --base REV`. The exit code is unchanged and nothing is refused. With an
+added or dropped commit, a merge or a base that is not an ancestor there is no
+warning. `save --base` gives none. REV must be a commit and an ancestor
 of the worktree head. Every commit above it (merges aside) must carry this
 Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
 `base-not-ancestor`, `base-foreign-commit`) and writes nothing. The option

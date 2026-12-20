@@ -152,6 +152,57 @@ fn classify(ctx: &Ctx, base: ObjectId, old: ObjectId, new: ObjectId) -> Result<C
     )
 }
 
+/// The base that fits the work of `new` when it differs from `base`, and only when the chain is clear:
+/// the own commits of `old` (the range above `base`, no merge) pair one to one, by patch id or subject,
+/// with the commits at the top of `new` that form a line, and the parent of the lowest of them is not
+/// `base`. Anything else (an added or dropped commit, a merge, a base that is no ancestor) is `None`.
+pub fn stale_base(
+    ctx: &Ctx,
+    base: ObjectId,
+    old: ObjectId,
+    new: ObjectId,
+) -> Result<Option<ObjectId>> {
+    if !is_ancestor(&ctx.repo, base, old)? {
+        return Ok(None);
+    }
+    let old_all = range_commits(&ctx.repo, old, base)?;
+    let old_commits = without_merges(ctx, old_all.clone())?;
+    if old_commits.is_empty() || old_commits.len() != old_all.len() {
+        return Ok(None);
+    }
+    let mut tops = Vec::new();
+    let mut at = new;
+    while tops.len() < old_commits.len() {
+        let commit = ctx.repo.find_commit(at)?;
+        if commit.parent_ids().count() != 1 {
+            return Ok(None);
+        }
+        tops.push(at);
+        let Some(parent) = parent_of(ctx, at)? else {
+            return Ok(None);
+        };
+        at = parent;
+    }
+    let identity = |commit: ObjectId| -> Result<(Option<ObjectId>, Vec<u8>)> {
+        let found = ctx.repo.find_commit(commit)?;
+        let title = found
+            .message_raw_sloppy()
+            .split(|b| *b == b'\n')
+            .next()
+            .unwrap_or_default()
+            .to_vec();
+        Ok((commit_patch_id(&ctx.repo, commit)?, title))
+    };
+    for (o, n) in old_commits.iter().zip(&tops) {
+        let (old_patch, old_title) = identity(*o)?;
+        let (new_patch, new_title) = identity(*n)?;
+        if !(old_title == new_title || (old_patch.is_some() && old_patch == new_patch)) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(at).filter(|p| *p != base))
+}
+
 /// The reflog says that `new` replaced `old`: a chain of `commit --amend` that starts at `old`, or a
 /// reset away from `old` right before the commit. An amend of another commit says nothing about `old`.
 fn amend_evidence(log: &[Entry], new: ObjectId, old: ObjectId) -> bool {
