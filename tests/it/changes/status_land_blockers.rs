@@ -1,0 +1,134 @@
+//! `stw status` open Changes: land blockers in the phase, the reason of unknown statistics and the attention count.
+use std::{fs, path::Path, process::Command};
+
+use serde_json::Value;
+
+use super::change::{commit, fixture, git, json as change, start};
+use crate::common::Fx;
+
+fn stw(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env("STW_AGENT", agent)
+        .env_remove("STW_MODEL")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
+}
+
+fn status(fx: &Fx) -> Value {
+    let root = fx.path.to_str().unwrap();
+    stw(&fx.path, "owner", &["status", "--root", root, "--offline"], 0)["repos"][0].clone()
+}
+
+fn status_text(fx: &Fx) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn row(fx: &Fx, id: &str) -> Value {
+    status(fx)["open_changes"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap()
+        .clone()
+}
+
+fn owned(ws: &Path, id: &str, file: &str) -> String {
+    commit(ws, file, &format!("{file}\n"), &format!("Add {file}\n\nStw-Id: {id}"))
+}
+
+fn clear(fx: &Fx, id: &str, head: &str) {
+    stw(&fx.path, "terra-1", &["review", "start", id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the changed lines and test results.").unwrap();
+    stw(
+        &fx.path,
+        "sol-1",
+        &[
+            "review", "post", "--head", head, "--vote", "Code-Review=+2", "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+}
+
+/// A saved change with one owned commit and a CLEAR.
+fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let head = owned(&ws, &id, "one");
+    change(&ws, &["save", &id], 0);
+    clear(fx, &id, &head);
+    (id, ws, head)
+}
+
+fn dry_run(fx: &Fx, id: &str, exit: i32) -> Value {
+    change(&fx.path, &["land", id, "--dry-run"], exit)
+}
+
+#[test]
+fn a_clean_cleared_change_is_ready_to_land_and_land_agrees() {
+    let fx = fixture();
+    let (id, _ws, _) = cleared(&fx);
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "ready-to-land", "{item}");
+    assert!(item["land_blocker"].is_null(), "{item}");
+    assert_eq!(item["commit_count"], 1);
+    assert!(item["stats_reason"].is_null(), "{item}");
+    assert_eq!(dry_run(&fx, &id, 0)["outcome"], "planned");
+}
+
+#[test]
+fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
+    let fx = fixture();
+    let (id, ws, _) = cleared(&fx);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    owned(&ws, &id, "two");
+    change(&ws, &["save", &id], 0);
+    let item = row(&fx, &id);
+    // a clear of the new head does not exist, but the old one has it: the blocker must not depend on the review
+    assert_eq!(dry_run(&fx, &id, 1)["error"]["code"], "several-work-heads");
+    assert_ne!(item["phase"], "ready-to-land", "{item}");
+    assert!(item["commit_count"].is_null(), "{item}");
+    assert_eq!(item["stats_reason"], "several-work-heads", "{item}");
+    let head = item["head"].as_str().unwrap().to_owned();
+    clear(&fx, &id, &head);
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "blocked", "{item}");
+    assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
+    let text = status_text(&fx);
+    assert!(text.contains("land blocked: several-work-heads"), "{text}");
+    assert!(text.contains("counts unknown: several-work-heads"), "{text}");
+}
+
+#[test]
+fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
+    let fx = fixture();
+    let (id, ws, _) = cleared(&fx);
+    owned(&ws, &id, "two");
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "blocked", "{item}");
+    assert_eq!(item["land_blocker"], "unsaved", "{item}");
+    assert!(status_text(&fx).contains("land blocked: unsaved"));
+}
+
+#[test]
+fn a_commit_without_the_trailer_gives_the_foreign_commit_reason() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "No trailer");
+    change(&ws, &["save", &id], 0);
+    let item = row(&fx, &id);
+    assert!(item["commit_count"].is_null(), "{item}");
+    assert_eq!(item["stats_reason"], "foreign-commit", "{item}");
+}
+

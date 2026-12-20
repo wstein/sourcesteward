@@ -13,7 +13,8 @@ use super::{
     store::{self, oid, text},
     versions::{self, PatchSet, Subject},
 };
-use crate::change::store::Ctx;
+use crate::change::proof;
+use crate::change::store::{Change, Ctx};
 
 #[derive(Args)]
 pub(crate) struct Options {
@@ -1503,9 +1504,28 @@ fn base_dependency<'a>(
 }
 
 fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
-    phase_with_dependency(review, || {
+    let phase = phase_with_dependency(review, || {
         Ok(base_dependency(review, &versions::subjects(ctx, false)?)?.is_some())
-    })
+    })?;
+    let unsaved = super::super::describe(ctx, &review.subject.change)?["unsaved_head"].is_string();
+    Ok(blocked(phase, land_blocker(ctx, &review.subject.change, unsaved)).0)
+}
+
+/// What `land` and `publish` would refuse for the saved work, with their codes; the review is not part of it.
+fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static str> {
+    let blocker = match proof::work_heads(ctx, change) {
+        Ok(tips) => proof::head_blocker(&tips, change.head),
+        Err(_) => Some("work-heads-unknown"),
+    };
+    blocker.or(unsaved.then_some("unsaved"))
+}
+
+/// A phase that would deliver is `blocked` while `land` would refuse.
+fn blocked(phase: &'static str, blocker: Option<&'static str>) -> (&'static str, Option<&'static str>) {
+    match (phase, blocker) {
+        ("ready-to-land" | "ready-to-publish", Some(code)) => ("blocked", Some(code)),
+        _ => (phase, None),
+    }
 }
 
 fn phase_with_dependency(
@@ -1595,11 +1615,15 @@ pub(super) fn status_row(
     })
     .unwrap_or("unknown");
     let mut workflow = workflow(ctx, &review)?;
+    let (phase, land_blocker) = blocked(
+        phase,
+        land_blocker(ctx, &subject.change, workflow["unsaved_head"].is_string()),
+    );
     if phase == "unknown" && workflow["next_action"] == "ready" {
         workflow["next_action"] = json!("unknown");
         workflow["review_ready"] = json!(false);
     }
-    Ok(json!({
+    let mut row = json!({
         "id": subject.change.id,
         "title": review.title(),
         "head": subject.change.head.to_string(),
@@ -1609,7 +1633,11 @@ pub(super) fn status_row(
         "blocking_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "blocking").count()),
         "nit_count": view.as_ref().map_or(0, |view| view.findings.iter().filter(|row| row["severity"] == "nit").count()),
         "activity_epoch": last_activity,
-    }))
+    });
+    if let Some(code) = land_blocker {
+        row["land_blocker"] = json!(code);
+    }
+    Ok(row)
 }
 
 fn resolutions(rows: &[&Value]) -> Vec<Value> {

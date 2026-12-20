@@ -725,7 +725,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
         if tips.len() > 1 {
             return Err(Refusal::new(
-                "several-work-heads",
+                super::proof::SEVERAL_WORK_HEADS,
                 format!("change {cid} has {} unrelated work heads", tips.len()),
                 look,
             ));

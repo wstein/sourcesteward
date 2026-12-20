@@ -10,6 +10,19 @@ use super::{Refusal, Result};
 use crate::patch_id::commit_patch_id;
 use crate::repo::{is_ancestor, range_commits};
 
+/// The refusal code of `land` and `publish` when the work heads of a change are not exactly its saved head.
+pub const SEVERAL_WORK_HEADS: &str = "several-work-heads";
+
+/// Why the saved head of a change cannot be the one work head, with the codes that `land` uses. `None`: it is.
+pub fn head_blocker(tips: &[ObjectId], head: ObjectId) -> Option<&'static str> {
+    match tips {
+        [] => Some("no-commits"),
+        [tip] if *tip == head => None,
+        [_] => Some("work-head-mismatch"),
+        _ => Some(SEVERAL_WORK_HEADS),
+    }
+}
+
 /// The tips of the work made in this change. A head that only moved HEAD there does not count.
 pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
     let oid = |v: &Value| {

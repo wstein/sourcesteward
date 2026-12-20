@@ -21,58 +21,62 @@ const BUDGET: Duration = Duration::from_secs(3);
 
 /// The exact saved linear owned range, or unknown. A canonical trailer and
 /// exclusive record ownership on every commit prevent a stale base from
-/// accidentally counting inherited or competing work.
+/// accidentally counting inherited or competing work. The error is the reason
+/// that the count is unknown (`stats_reason`).
 fn owned_count(
     ctx: &Ctx,
     change: &Change,
     records: Option<&[&Change]>,
     deadline: Instant,
-) -> Option<usize> {
-    let base = change.base().ok()?;
+) -> std::result::Result<usize, &'static str> {
+    let base = change.base().map_err(|_| "unreadable")?;
     let mut current = change.head;
-    let tips = proof::work_heads(ctx, change).ok()?;
+    let tips = proof::work_heads(ctx, change).map_err(|_| "work-heads-unknown")?;
     if current == base && tips.is_empty() {
-        return Some(0);
+        return Ok(0);
     }
-    if tips != [current] {
-        return None;
+    if let Some(code) = proof::head_blocker(&tips, current) {
+        return Err(code);
     }
     let mut count = 0;
     while current != base {
-        if count == MAX_RANGE || Instant::now() >= deadline {
-            return None;
+        if count == MAX_RANGE {
+            return Err("limit");
         }
-        let records = records?;
+        if Instant::now() >= deadline {
+            return Err("time-budget");
+        }
+        let records = records.ok_or("records-incomplete")?;
         let mut owner = None;
         for record in records {
             if Instant::now() >= deadline {
-                return None;
+                return Err("time-budget");
             }
-            if lookup::lists_before(ctx, record, current, Some(deadline)).ok()? {
+            if lookup::lists_before(ctx, record, current, Some(deadline)).map_err(|_| "unreadable")? {
                 if owner.is_some() {
-                    return None;
+                    return Err("foreign-commit");
                 }
                 owner = Some(record.id.as_str());
             }
         }
         if owner != Some(change.id.as_str()) {
-            return None;
+            return Err("foreign-commit");
         }
-        let commit = ctx.repo.find_commit(current).ok()?;
-        let message = commit.message_raw().ok()?;
+        let commit = ctx.repo.find_commit(current).map_err(|_| "unreadable")?;
+        let message = commit.message_raw().map_err(|_| "unreadable")?;
         if !trailer::has_single_canonical_line(message, &change.id)
             || lookup::trailer_ids(message) != [change.id.as_str()]
         {
-            return None;
+            return Err("foreign-commit");
         }
         let mut parents = commit.parent_ids();
-        current = parents.next()?.detach();
+        current = parents.next().ok_or("unreadable")?.detach();
         if parents.next().is_some() {
-            return None;
+            return Err("merge-commit");
         }
         count += 1;
     }
-    Some(count)
+    Ok(count)
 }
 
 /// NUL-delimited numstat. A rename has an empty path followed by its two
@@ -183,7 +187,7 @@ fn predictions(files: BTreeMap<Vec<u8>, u128>) -> Vec<Value> {
 }
 
 fn unknown_row(id: &str) -> Value {
-    json!({"id":id,"phase":"unknown","title":null,"votes_summary":null,"blocking_count":null,"nit_count":null,"commit_count":null,"net_diff":null,"activity_epoch":null,"workflow":null})
+    json!({"id":id,"phase":"unknown","title":null,"votes_summary":null,"blocking_count":null,"nit_count":null,"commit_count":null,"net_diff":null,"stats_reason":"unreadable","activity_epoch":null,"workflow":null})
 }
 
 fn action_rank(row: &Value) -> u8 {
@@ -193,6 +197,7 @@ fn action_rank(row: &Value) -> u8 {
         _ => match row["phase"].as_str() {
             Some("changes-requested") => 1,
             Some("ready-to-land" | "ready-to-publish") => 2,
+            Some("blocked") => 2,
             Some("draft" | "not-requested") => 3,
             Some("awaiting-re-review" | "awaiting-review") => 4,
             Some("waiting-for-base") => 5,
@@ -330,8 +335,9 @@ pub(crate) fn open_changes(
         let mut row = commands::status_row(&ctx, subject, complete_subjects)
             .unwrap_or_else(|_| unknown_row(&subject.change.id));
         let owned = owned_count(&ctx, &subject.change, records, deadline);
-        row["commit_count"] = json!(owned);
+        row["commit_count"] = json!(owned.as_ref().ok());
         row["net_diff"] = match owned
+            .ok()
             .filter(|_| Instant::now() < deadline)
             .and_then(|count| net_diff(&ctx, &subject.change, count))
         {
@@ -345,6 +351,11 @@ pub(crate) fn open_changes(
             }
             None => Value::Null,
         };
+        if let Err(reason) = owned {
+            row["stats_reason"] = json!(reason);
+        } else if row["net_diff"].is_null() {
+            row["stats_reason"] = json!("diff-unavailable");
+        }
         *phases
             .entry(row["phase"].as_str().unwrap_or("unknown").to_owned())
             .or_default() += 1;

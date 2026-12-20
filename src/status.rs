@@ -1711,6 +1711,12 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
             if row["workflow"]["next_action"] == "save" {
                 out.push_str(" · unsaved work");
             }
+            if let Some(code) = row["land_blocker"].as_str() {
+                out.push_str(&format!(" · land blocked: {code}"));
+            }
+            if let Some(reason) = row["stats_reason"].as_str() {
+                out.push_str(&format!(" · counts unknown: {reason}"));
+            }
             out.push('\n');
         }
     }
