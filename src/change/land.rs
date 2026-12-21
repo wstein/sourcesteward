@@ -734,7 +734,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         // every own commit carries `Stw-Id`; `stw change save` adds a missing one
         let base = update.change.base()?;
         for tip in &tips {
-            super::trailer::require_all(ctx, cid, base, *tip)?;
+            super::trailer::require_all(ctx, cid, base, *tip, Some(old))?;
         }
     }
     if options.reviewed && contained {
@@ -1256,7 +1256,7 @@ pub fn prepare(
     require_reviewed(&[change.head], Some(expected_head), cid)?;
     let target = target(ctx, Some(into))?;
     target_lease(&target, old, ctx.reference(&target.refname)?)?;
-    super::trailer::require_all(ctx, cid, change.base()?, change.head)?;
+    super::trailer::require_all(ctx, cid, change.base()?, change.head, Some(old))?;
     let place = close::place(ctx, &change)?;
     let (ws, admin) = place.here().ok_or_else(|| {
         Refusal::new(

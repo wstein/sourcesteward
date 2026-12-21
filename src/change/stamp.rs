@@ -1,7 +1,7 @@
 //! `stw change save` adds the `Stw-Id` trailer to the commits of the open Change that lack one.
 //!
-//! Only the own commits of the Change are rewritten (`trailer::own_commits`: above the base, in no local or
-//! remote-tracking branch), and only their messages: every tree, author and parent order stays. A commit with a
+//! Only the own commits of the Change are rewritten (`trailer::own_commits`: above the base, not on the main line and not
+//! the work of another Change below), and only their messages: every tree, author and parent order stays. A commit with a
 //! foreign or malformed trailer is refused, never repaired; repeated lines of this Change's own are accepted. The detached HEAD of the worktree moves with a
 //! compare-and-swap on the head the save read, after a backup ref and an op log line for the old head.
 use std::path::Path;
@@ -30,7 +30,7 @@ pub(super) struct Done {
 /// never repaired; a repeated line of this Change (a squash) is accepted.
 pub(super) fn missing(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> Result<Vec<ObjectId>> {
     let mut out = Vec::new();
-    for oid in trailer::own_commits(ctx, base, head)? {
+    for oid in trailer::own_commits(ctx, cid, base, head, None)? {
         if trailer::lacks_trailer(ctx, oid)? {
             out.push(oid);
         } else if trailer::has_foreign(ctx, cid, oid)? {
@@ -76,7 +76,7 @@ pub(super) fn apply(
     old: ObjectId,
     worktree: &Path,
 ) -> Result<Done> {
-    let own = trailer::own_commits(ctx, base, old)?;
+    let own = trailer::own_commits(ctx, cid, base, old, None)?;
     let first = *own.first().ok_or_else(|| fail("the change has no own commits"))?;
     let mut parent = ctx
         .repo
@@ -196,4 +196,43 @@ pub(super) fn field(rewritten: &[(ObjectId, ObjectId)]) -> Value {
         .iter()
         .map(|(old, new)| json!({"old": old.to_string(), "new": new.to_string()}))
         .collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(repo: &gix::Repository, parent: Option<ObjectId>, message: &str) -> ObjectId {
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::now_utc(),
+        };
+        let tree = repo.empty_tree().id;
+        let commit = gix::objs::Commit {
+            tree,
+            parents: parent.into_iter().collect(),
+            author: who.clone(),
+            committer: who,
+            encoding: None,
+            message: message.into(),
+            extra_headers: vec![],
+        };
+        repo.write_object(&commit).unwrap().detach()
+    }
+
+    #[test]
+    fn the_head_moves_only_from_the_head_that_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut repo = gix::init(dir.path()).unwrap();
+        repo.committer_or_set_fallback("T", "t@example.com").unwrap();
+        let (a, b) = (commit(&repo, None, "a"), commit(&repo, None, "b"));
+        let c = commit(&repo, None, "c");
+        std::fs::write(dir.path().join(".git/HEAD"), format!("{a}\n")).unwrap();
+        // HEAD moved to `a` by someone else while the stamp read `b`: nothing moves
+        assert!(move_head(&repo, b, c).is_err());
+        assert_eq!(std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap().trim(), a.to_string());
+        move_head(&repo, a, c).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap().trim(), c.to_string());
+    }
 }

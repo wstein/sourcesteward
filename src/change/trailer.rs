@@ -154,21 +154,38 @@ pub(super) fn has_foreign(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
     Ok(!lacks_trailer(ctx, oid)? && !names_only(ctx, cid, oid)?)
 }
 
-/// The commits of the Change above `base` up to `head`, oldest first, merges aside: the commits that no
-/// local or remote-tracking branch contains. A base that is older than the work after a rebase would
-/// otherwise list the commits of the target as the Change's own.
-pub(super) fn own_commits(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<Vec<ObjectId>> {
+/// The commits of the Change above `base` up to `head`, oldest first, merges aside. Left out are the commits that are not
+/// the Change's: those the main line (`main` or `master`, local or remote-tracking) or the landing target already has, and
+/// those of the work of another open Change below `head` (a stacked parent). A branch or a remote-tracking ref that
+/// points at a commit of the Change, as `publish` leaves one, does not take the commit out: it still needs its trailer.
+/// A base that is older than the work after a rebase would otherwise list the commits of the target as the Change's own.
+pub(super) fn own_commits(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    head: ObjectId,
+    target: Option<ObjectId>,
+) -> Result<Vec<ObjectId>> {
     if !crate::repo::is_ancestor(&ctx.repo, base, head)? {
         return Ok(Vec::new());
     }
     let mut hidden = vec![base];
-    for prefix in ["refs/heads/", "refs/remotes/"] {
-        for found in ctx.repo.references()?.prefixed(prefix)? {
-            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
-            if let Some(tip) = found.try_id().and_then(|id| {
-                let commit = id.object().ok()?.peel_to_commit().ok()?;
-                Some(commit.id)
-            }) {
+    hidden.extend(target);
+    for name in ["main", "master"] {
+        let mut names = vec![format!("refs/heads/{name}")];
+        for remote in ctx.repo.remote_names() {
+            names.push(format!("refs/remotes/{remote}/{name}"));
+        }
+        for refname in names {
+            hidden.extend(ctx.reference(&refname)?);
+        }
+    }
+    for other in ctx.ids(super::store::LIVE)? {
+        if other == cid {
+            continue;
+        }
+        if let Some(tip) = ctx.reference(&format!("{}{other}/head", super::store::LIVE))? {
+            if crate::repo::is_ancestor(&ctx.repo, tip, head)? {
                 hidden.push(tip);
             }
         }
@@ -185,8 +202,14 @@ pub(super) fn own_commits(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<V
 }
 
 /// `prepare` and `land`: every own commit of the Change up to `tip` has `Stw-Id` lines, and each names this Change.
-pub(super) fn require_all(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<()> {
-    for oid in own_commits(ctx, base, tip)? {
+pub(super) fn require_all(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    tip: ObjectId,
+    target: Option<ObjectId>,
+) -> Result<()> {
+    for oid in own_commits(ctx, cid, base, tip, target)? {
         if lacks_trailer(ctx, oid)? {
             return Err(Refusal::new(
                 "missing-change-trailer",
