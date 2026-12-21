@@ -3,7 +3,7 @@
 Every `*.json` file in this directory except `index.json` is one scenario. They are generated from the Go tests of
 `stw watch` (`wstein/sourcesteward-go`, archived, commit `66010318`; `internal/watch`, `internal/watchcmd`, `internal/hosting/watch*`) by
 `tests/oracle/watch_scenarios.sh`; the expectations are what the Go code produced for the inputs, never typed by hand.
-The files are deterministic (two exports are byte-identical): object keys sorted, two-space indent, one trailing newline.
+The files are deterministic (two exports are byte-identical): object field order follows the Go structs, map keys are sorted, two-space indent, one trailing newline.
 `tests/it/observability/watch_scenarios.rs` checks the structure of every file and that this document names every field it checks; the
 semantics are played by the ports of the core (W1, W3), the observer (W2) and the command (W4).
 
@@ -162,7 +162,7 @@ and `status_now_offset_seconds`.
 
 ## What is not exported
 
-Tests of files, locks, signals, processes and the Go sources are not scenarios; they are listed in the README of the crate
+The corpus leaves 33 top-level Go tests unexported (files, locks, signals, processes and Go sources); they are listed in the README of the crate
 and are written by hand in W1 and W4 (journal truncation and corruption, state directory modes, lock, heartbeat file,
 signals, a second watcher, platform builds, import and verb source checks, token and `gh` handling, per-request
 deadlines).

@@ -2,7 +2,7 @@
 
 // Package watchexport is the shared part of the scenario exporter of `stw watch` (tests/oracle/watch_scenarios).
 // It lives inside a COPY of the Go module (internal/ packages are importable only there) and is never part of
-// the Go product. It writes deterministic JSON files: object keys sorted, two-space indent, no HTML escaping,
+// the Go product. It writes deterministic JSON files: struct field order and sorted map keys, two-space indent, no HTML escaping,
 // one trailing newline.
 package watchexport
 
