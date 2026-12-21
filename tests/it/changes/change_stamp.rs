@@ -181,6 +181,8 @@ fn land_refuses_a_commit_without_trailer_and_names_save() {
     let (id, ws) = start(&fx.path);
     let one = plain(&ws, "b", "one");
     let main = git(&fx.path, &["rev-parse", "main"]);
+    // a dry run saves nothing; a worktree with a stray file is not saved first (S1)
+    fs::write(ws.join("stray"), "x\n").unwrap();
     for args in [vec!["land", id.as_str(), "--dry-run"], vec!["land", id.as_str()]] {
         let doc = json(&fx.path, &args, 1);
         refused(&doc, "missing-change-trailer");
@@ -188,8 +190,24 @@ fn land_refuses_a_commit_without_trailer_and_names_save() {
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
         assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
     }
+    fs::remove_file(ws.join("stray")).unwrap();
+    let dry = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    refused(&dry, "missing-change-trailer");
     json(&fx.path, &["save", &id], 0);
     json(&fx.path, &["land", &id], 0);
+}
+
+#[test]
+fn land_of_a_clean_worktree_stamps_by_the_auto_save_and_lands() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let one = plain(&ws, "b", "one");
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["auto_save"]["previous_head"].as_str().map(str::len), Some(40), "{doc}");
+    let landed = git(&fx.path, &["rev-parse", "main"]);
+    assert_ne!(landed, one);
+    assert_eq!(trailers(&fx.path, &landed, &id), 1);
 }
 
 #[test]
@@ -274,6 +292,8 @@ fn land_and_prepare_refuse_a_commit_without_trailer_that_a_ref_points_at() {
         let fx = fixture();
         let (id, ws) = start(&fx.path);
         let one = plain(&ws, "b", "one");
+        // a stray file keeps the auto-save of land (S1) from stamping the commit
+        fs::write(ws.join("stray"), "x\n").unwrap();
         git(&fx.path, &["update-ref", pointer, &one]);
         let main = git(&fx.path, &["rev-parse", "main"]);
         let doc = json(&fx.path, &["land", &id], 1);

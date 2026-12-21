@@ -398,7 +398,11 @@ pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>
     if !clean {
         return Ok(None);
     }
-    let report = save(ctx, Some(&cid), None, None, false)?;
+    // a save that refuses (a foreign `Stw-Id` line, a busy change) is no refusal of the command: it goes on
+    // and gives its own answer, so the code a command refused with before S1 stays the same
+    let Ok(report) = save(ctx, Some(&cid), None, None, false) else {
+        return Ok(None);
+    };
     if report.outcome != "done" {
         return Ok(None);
     }

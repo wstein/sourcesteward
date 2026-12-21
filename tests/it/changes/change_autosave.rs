@@ -6,14 +6,17 @@ use super::change::{commit, fixture, git, json as change, record, reference, sta
 use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, TARGET};
 use crate::common::Fx;
 
-/// A saved change whose worktree was amended outside stw: (id, worktree, saved head, new head).
+/// A saved change whose worktree was amended outside stw: (id, worktree, saved head, new head). The amended
+/// message keeps the `Stw-Id` line, so the save has nothing to stamp and records the head as it is.
 fn amended(fx: &Fx) -> (String, std::path::PathBuf, String, String) {
     let (id, ws) = start(&fx.path);
-    let saved = commit(&ws, "one", "1\n", "Work one");
+    commit(&ws, "one", "1\n", "Work one");
     change(&ws, &["save", &id], 0);
+    let saved = git(&ws, &["rev-parse", "HEAD"]);
     fs::write(ws.join("one"), "1b\n").unwrap();
     git(&ws, &["add", "-A"]);
-    git(&ws, &["commit", "-q", "--amend", "-m", "Work one, amended"]);
+    let message = format!("Work one, amended\n\nStw-Id: {id}");
+    git(&ws, &["commit", "-q", "--amend", "-m", &message]);
     let new = git(&ws, &["rev-parse", "HEAD"]);
     assert_ne!(saved, new);
     (id, ws, saved, new)
