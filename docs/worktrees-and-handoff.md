@@ -398,7 +398,10 @@ checked-out branch in <worktree>`. A run that died between the fast-forward and
 the close is repeated with the same arguments: it finds the target past the
 lease with the work in it and only closes. A rebase is never part of a leased
 landing, and `--reviewed` still needs an unchecked-out target
-(`target-checked-out`). Git commands run independently of SourceSteward can
+(`target-checked-out`). After a manual `git merge --ff-only` in the checked-out
+target, `land` without `--reviewed` closes the Change (check the review first
+with `stw review check`); `--reviewed` then refuses with
+`reviewed-land-target-has-head` and names that command. Git commands run independently of SourceSteward can
 still race worktree checks or the later close.
 
 ## Local rebase proof: `stw prove` (new)
@@ -814,4 +817,7 @@ metadata ref in the target update transaction. With the exact target lease,
 the target branch must be unchecked out to move it. If the branch is checked
 out, make sure that checkout is clean, run `git switch --detach` there and
 retry the same reviewed command. After it lands, switch back to the target
-branch. Ordinary landing remains available through the existing command.
+branch. `--reviewed` fast-forwards the target itself. If the target
+was fast-forwarded by hand to the reviewed head, run `land` without `--reviewed`
+to close the Change; `--reviewed` refuses that state with
+`reviewed-land-target-has-head`. Ordinary landing remains available through the existing command.

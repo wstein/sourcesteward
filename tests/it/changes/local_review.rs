@@ -2315,6 +2315,73 @@ fn reviewed_land_refuses_clear_for_a_different_base() {
 }
 
 #[test]
+fn reviewed_land_after_a_manual_fast_forward_says_how_to_close() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let reason = fx.path.join("rationale.txt");
+    fs::write(&reason, "Checked the saved head.").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let reviewed = |target: &str| {
+        change(
+            &fx.path,
+            &[
+                "land",
+                &id,
+                "--reviewed",
+                "--into",
+                "refs/heads/main",
+                "--expect-head",
+                &head,
+                "--expect-target",
+                target,
+            ],
+            1,
+        )
+    };
+    // the target is behind the head and checked out: another refusal, unchanged
+    assert_eq!(reviewed(&base)["error"]["code"], "target-checked-out");
+    git(&fx.path, &["merge", "--ff-only", &head]);
+    let refused = reviewed(&base);
+    assert_eq!(
+        refused["error"]["code"], "reviewed-land-target-has-head",
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already contains the Change's work"),
+        "{refused}"
+    );
+    let close = format!("stw change land {id} --into refs/heads/main --expect-head {head}");
+    assert_eq!(refused["error"]["next"], close, "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", "refs/heads/main"]), head);
+    // the command it names closes the Change
+    let closed = change(
+        &fx.path,
+        &["land", &id, "--into", "refs/heads/main", "--expect-head", &head],
+        0,
+    );
+    assert_eq!(closed["outcome"], "done", "{closed}");
+    assert_eq!(closed["moved"], false, "{closed}");
+}
+
+#[test]
 fn review_patch_id_matches_git_for_rename_and_binary_attributes() {
     use std::{io::Write, process::Stdio};
     let fx = fixture();
