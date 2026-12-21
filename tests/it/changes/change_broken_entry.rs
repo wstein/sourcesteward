@@ -366,3 +366,13 @@ fn a_broken_grandparent_blocks_the_check_of_the_child_for_both_kinds_of_breakage
     assert!(refused["message"].as_str().unwrap().contains(&grand), "{refused}");
 }
 
+#[test]
+fn abandon_with_a_head_ref_moved_outside_stw_says_so() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&ws, &["reset", "--hard", &first]);
+    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{id}/head"), &base]);
+    let refused = change(&fx.path, &["abandon", &id], 1);
+    assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
+}
