@@ -224,17 +224,6 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
             format!("the change is {status}"),
         ));
     }
-    if change.stored != change.id {
-        return Ok(Row::because(
-            cid,
-            "skipped",
-            "legacy-id",
-            format!(
-                "stored under its old 12-character id {}; stw reads it and writes nothing to it",
-                change.stored
-            ),
-        ));
-    }
     let place = close::place(ctx, &change)?;
     // the record must hold what the worktree holds: else the work that is on the target may be only part of it
     if close::unsaved(ctx, &change, &place)?.changed {

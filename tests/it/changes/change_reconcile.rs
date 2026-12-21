@@ -371,38 +371,6 @@ fn uncommitted_files_of_the_worktree_block_the_change() {
 }
 
 #[test]
-fn an_old_twelve_character_record_is_read_and_never_written() {
-    let (fx, _bare) = with_origin();
-    // the record of an older version, with the work of its head already on main
-    let head = git(&fx.path, &["rev-parse", "HEAD"]);
-    let old = "K7M39QW2X4TB";
-    let meta = serde_json::json!({"schema": 1, "id": old, "facts": [
-        {"k": "name", "at": 1, "v": "from an old version"},
-        {"k": "status", "at": 1, "v": "open"},
-        {"k": "base", "at": 1, "v": head, "why": "start", "rev": "HEAD"},
-    ]});
-    let file = fx.path.join(".git/record.json");
-    fs::write(&file, meta.to_string()).unwrap();
-    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
-    for (leaf, value) in [("head", &head), ("meta", &blob)] {
-        git(
-            &fx.path,
-            &[
-                "update-ref",
-                &format!("refs/stw/changes/{old}/{leaf}"),
-                value,
-            ],
-        );
-    }
-    let before = state(&fx);
-    let doc = json(&fx.path, &["reconcile"], 0);
-    let one = row(&doc, "K7M39QW2X4TB0");
-    assert_eq!(one["state"], "skipped", "{doc}");
-    assert_eq!(one["code"], "legacy-id", "{doc}");
-    assert_eq!(state(&fx), before);
-}
-
-#[test]
 fn a_run_of_sync_reconciles_and_says_so_in_one_line() {
     let (fx, bare) = with_origin();
     let (id, ws) = start(&fx.path);

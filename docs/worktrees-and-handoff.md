@@ -351,7 +351,7 @@ The record is closed by the code of `land`, as `landed`, with the proof `kind: r
 target ref, the evidence and the target tip; the worktree goes to the trash and `stw change reopen` is the way back.
 `--dry-run` lists what would be closed and writes nothing. Warnings leave the Change open: `unsaved-work` (commits
 in the worktree that the record lacks; run `stw change save`), `uncommitted-work`, an unreadable target
-(`missing-branch`), and `legacy-id` (a record under an old 12-character id is read, never written). An abandoned
+(`missing-branch`). An abandoned
 Change is ignored. `stw sync` (a run, not a plan) does the same for the open Changes of each repository and prints
 `reconciled N changes`; it sends nothing.
 

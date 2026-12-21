@@ -46,6 +46,6 @@ branch that origin/HEAD names (the local branch of that name, then the remote-tr
 origin/HEAD nothing is guessed. The record is written as `land` writes it, with `via: reconcile`, the target
 ref, the evidence and the target tip; the worktree goes to the trash. Nothing is pushed or moved.
 Not reconciled, with a warning: an abandoned change (ignored), a change with commits that the record lacks
-(`unsaved-work`, run `save`), a worktree with uncommitted files, a target that cannot be read, and a record
-under an old 12-character id (`legacy-id`: read, never written). `stw sync` runs the same check for the
+(`unsaved-work`, run `save`), a worktree with uncommitted files, and a target that cannot be read.
+`stw sync` runs the same check for the
 open changes and prints `reconciled N changes`.";
