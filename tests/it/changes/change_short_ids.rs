@@ -256,3 +256,31 @@ fn review_status_and_inbox_show_the_short_id_and_keep_the_full_one_in_json() {
         "{doc}"
     );
 }
+
+#[test]
+fn ids_of_12_13_and_64_characters_mix() {
+    const TWELVE: &str = "K7M39QW2X4TB";
+    const THIRTEEN: &str = "K7M39QW2X4TB0";
+    let long = format!("P{}", "7".repeat(63));
+    let long_closed = format!("P{}8", "7".repeat(62));
+    let (fx, id, _) = planted(&[TWELVE, THIRTEEN, &long], &[&long_closed]);
+    let rows = listed(&fx);
+    // an id that is the prefix of another one is shown in full, so is each of the two
+    assert_eq!(short_of(&rows, TWELVE), TWELVE);
+    assert_eq!(short_of(&rows, THIRTEEN), THIRTEEN);
+    // the open one is short, the closed one shares 63 characters with an open one
+    assert_eq!(short_of(&rows, &long), "P777");
+    assert_eq!(short_of(&rows, &long_closed), long_closed);
+    assert_eq!(short_of(&rows, &id), &id[..4]);
+    // every full id names itself
+    for full in [TWELVE, THIRTEEN, long.as_str(), long_closed.as_str()] {
+        let doc = change(&fx.path, &["show", full], 0);
+        assert_eq!(doc["change"]["id"], full, "{doc}");
+    }
+    // a prefix of both the 12 and the 13 character id is ambiguous; the open one wins over the closed 64
+    let doc = change(&fx.path, &["show", "K7M39QW2X4T"], 1);
+    assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
+    let doc = change(&fx.path, &["show", "P777"], 0);
+    assert_eq!(doc["change"]["id"], long.as_str(), "{doc}");
+    assert!(text(&doc["notes"][0]).contains(&long_closed), "{doc}");
+}
