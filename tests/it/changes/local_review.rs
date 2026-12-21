@@ -4325,3 +4325,65 @@ mod follow_up_author {
         assert_eq!(entry["author"], "terra-3");
     }
 }
+
+#[test]
+fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let finding = |agent: &str| {
+        review(
+            &fx.path,
+            agent,
+            &[
+                "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity",
+                "blocking", "--text", "Wrong",
+            ],
+            0,
+        )
+    };
+    finding("sol-1");
+    let reason = fx.path.join("withdraw-reason");
+    fs::write(&reason, "Reviewed exact changes").unwrap();
+    let clear = |agent: &str, exit: i32| {
+        review(
+            &fx.path,
+            agent,
+            &[
+                "post", "--head", &head, "--vote", "Code-Review=+2", "--body-file",
+                reason.to_str().unwrap(),
+            ],
+            exit,
+        )
+    };
+    assert_eq!(clear("sol-2", 1)["code"], "clear-with-open-blocking");
+
+    let withdraw = |agent: &str, extra: &[&str], exit: i32| {
+        let mut args = vec!["resolve", "--head", head.as_str(), "c1", "--withdrawn"];
+        args.extend(extra);
+        review(&fx.path, agent, &args, exit)
+    };
+    // another reviewer, the owner and the human do not withdraw it; a note is required
+    for agent in ["sol-2", "terra-1", "human"] {
+        let doc = withdraw(agent, &["--note", "not mine"], 0);
+        assert_eq!(doc["warning"], "not-finding-author", "{agent}: {doc}");
+        assert_eq!(doc["written"], false, "{agent}: {doc}");
+    }
+    let chain = git(&fx.path, &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")]);
+    withdraw("sol-1", &["--note", " "], 2);
+    assert_eq!(
+        git(&fx.path, &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")]),
+        chain
+    );
+
+    let doc = withdraw("sol-1", &["--note", "Misread the diff"], 0);
+    assert!(doc["warning"].is_null(), "{doc}");
+    let chain = git(&fx.path, &["log", "--format=%B", &format!("refs/stw/review/{id}/meta")]);
+    assert!(chain.contains("Stw-State: withdrawn"), "{chain}");
+    clear("sol-2", 0);
+    // a withdrawn finding is closed: it cannot be withdrawn twice
+    assert_eq!(withdraw("sol-1", &["--note", "again"], 1)["code"], "not-open");
+    // the owner still reopens it
+    review(&fx.path, "terra-1", &["resolve", "--head", &head, "c1", "--reopen"], 0);
+    assert_eq!(clear("sol-3", 1)["code"], "clear-with-open-blocking");
+}
