@@ -142,8 +142,11 @@ pub(super) fn load_all(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>,
     Ok((subjects, broken.into_iter().map(|(_, line)| line).collect()))
 }
 
+/// The readable Changes, and the ID with the warning line of each unreadable entry.
+type Scanned = (Vec<Subject>, Vec<(String, String)>);
+
 /// `load_all` with the ID of each unreadable entry next to its warning line.
-fn scan(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>, Vec<(String, String)>)> {
+fn scan(ctx: &Ctx, include_closed: bool) -> Result<Scanned> {
     let mut ids = ctx.ids(LIVE)?;
     if include_closed {
         ids.extend(ctx.ids(CLOSED)?);
@@ -170,14 +173,24 @@ fn scan(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>, Vec<(String, S
 }
 
 /// A gate (a decision that others depend on) cannot skip an unreadable entry that may be the parent it looks for:
-/// the warning line of the first open Change whose record mentions `head`, or whose record cannot be read at all.
+/// the warning line of the first open Change that records `head` as a head of its own (the head ref, a predecessor ref
+/// or the new head of an edge; the base fact is not a head), or whose heads cannot be read at all.
 pub(super) fn unreadable_holding(ctx: &Ctx, head: ObjectId) -> Result<Option<String>> {
-    let wanted = head.to_string();
     for (id, line) in scan(ctx, false)?.1 {
-        let mentions = ctx
-            .load(&id)
-            .map_or(true, |change| change.meta.to_string().contains(&wanted));
-        if mentions {
+        let mut heads = BTreeSet::new();
+        if let Some(tip) = ctx.reference(&format!("{LIVE}{id}/head"))? {
+            heads.insert(tip);
+        }
+        for (_, pred) in ctx.refs_below(&format!("{LIVE}{id}/pred/"))? {
+            heads.insert(pred);
+        }
+        if let Ok(change) = ctx.load(&id) {
+            heads.insert(change.head);
+            heads.extend(change.facts("edge").filter_map(|edge| oid(text(edge, "new"))));
+        } else if heads.is_empty() {
+            return Ok(Some(line));
+        }
+        if heads.contains(&head) {
             return Ok(Some(line));
         }
     }

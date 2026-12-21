@@ -280,3 +280,34 @@ fn abandon_and_land_after_a_reset_to_an_earlier_head_refuse_and_leave_the_entry_
     assert_eq!(record(&fx, &id), before);
     review(&fx.path, "terra-1", &["status", &id], 0);
 }
+
+#[test]
+fn a_change_next_to_a_broken_entry_stays_clear() {
+    let fx = fixture();
+    let (broken, _, _) = two_saved(&fx);
+    let (lone, _, _) = two_saved(&fx);
+    review(&fx.path, "terra-1", &["start", &lone], 0);
+    let lone_head = record(&fx, &lone)["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|f| f["k"] == "edge")
+        .map(|f| f["new"].as_str().unwrap().to_string())
+        .unwrap();
+    let reason = fx.path.join("reason-lone");
+    fs::write(&reason, "Reviewed exact patch").unwrap();
+    let body = reason.to_str().unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &["post", "--head", &lone_head, "--vote", "Code-Review=+2", "--body-file", body],
+        0,
+    );
+    let before = review(&fx.path, "terra-1", &["check", &lone], 0);
+    corrupt(&fx, &format!("refs/stw/changes/{broken}/meta"));
+    let after = review(&fx.path, "terra-1", &["check", &lone], 0);
+    assert_eq!(after["judgment"], before["judgment"], "{after}");
+    assert_eq!(after["submittable"], true, "{after}");
+}
+
