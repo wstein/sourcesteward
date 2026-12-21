@@ -95,7 +95,7 @@ Exactly 6 TAB fields:
     <time> <amend|rebase|other> <old sha> <new sha> <extra> <branch|detached>
 
 `extra` and `branch` are reduced: every byte outside `[A-Za-z0-9._/+@-]` becomes `?` (one `?` per byte, so a multi-byte character gives several; the original is not recoverable); `extra` may be empty, `branch` is `detached` if none. The kind written by stw itself is `other` (Q3 proposes a fixed word `stw`).
-Readers ignore lines with fewer than 4 fields. **Unknown kinds are kept in the chain** (an edge is an edge; the kind is shown verbatim, escaped); only unknown `context` words of `refs.log` are skipped in the timeline (section 3.3). `(old, new)` is one edge; for duplicate pairs the first line wins. Self pairs are ignored. Several old commits with the same new commit = merge (fixup/squash); one old with several successors = split; cycles stop the chain. These semantics are those of `evolog` in the spike.
+Readers ignore lines with fewer than 4 fields. A kind is a nonempty word of ASCII letters, digits, underscores and hyphens. **Unknown kinds are kept in the chain** (an edge is an edge; the kind is shown verbatim, escaped); only unknown `context` words of `refs.log` are skipped in the timeline (section 3.3). `(old, new)` is one edge; for duplicate pairs the first line wins. Self pairs are ignored. Several old commits with the same new commit = merge (fixup/squash); one old with several successors = split; cycles stop the chain. These semantics are those of `evolog` in the spike.
 
 ## 5. Version field
 
