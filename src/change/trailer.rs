@@ -189,6 +189,47 @@ pub(super) fn own_commits(
     Ok(out)
 }
 
+/// The base that the head's own work stands on, found from the head alone: the parent of the lowest commit on the
+/// first-parent line from `head` down that is the Change's. A commit is not, when the main line (`main` or `master`,
+/// local or remote-tracking) or the work head of another open Change already has it, or when it has a `Stw-Id` line of
+/// another Change. A commit without a `Stw-Id` line counts as own (`save` stamps it). `None`: no own commit, or a merge
+/// or a root commit on the line (no single base).
+pub(super) fn own_base(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Option<ObjectId>> {
+    let mut tips = Vec::new();
+    for name in ["main", "master"] {
+        let mut names = vec![format!("refs/heads/{name}")];
+        for remote in ctx.repo.remote_names() {
+            names.push(format!("refs/remotes/{remote}/{name}"));
+        }
+        for refname in names {
+            tips.extend(ctx.reference(&refname)?);
+        }
+    }
+    for other in ctx.ids(super::store::LIVE)? {
+        if other != cid {
+            tips.extend(ctx.reference(&format!("{}{other}/head", super::store::LIVE))?);
+        }
+    }
+    let mut at = head;
+    let mut own = false;
+    loop {
+        let mut outside = has_foreign(ctx, cid, at)?;
+        for tip in &tips {
+            outside = outside || crate::repo::is_ancestor(&ctx.repo, at, *tip)?;
+        }
+        if outside {
+            return Ok(own.then_some(at));
+        }
+        own = true;
+        let commit = ctx.repo.find_commit(at)?;
+        let mut parents = commit.parent_ids();
+        match (parents.next(), parents.next()) {
+            (Some(parent), None) => at = parent.detach(),
+            _ => return Ok(None),
+        }
+    }
+}
+
 /// `prepare` and `land`: every own commit of the Change up to `tip` has `Stw-Id` lines, and each names this Change.
 pub(super) fn require_all(
     ctx: &Ctx,

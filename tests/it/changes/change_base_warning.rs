@@ -16,7 +16,13 @@ fn rewrite(ws: &Path, id: &str, file: &str, content: &str, title: &str) {
     git(ws, &["add", "-A"]);
     git(
         ws,
-        &["commit", "-q", "--amend", "-m", &format!("{title}\n\nStw-Id: {id}")],
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("{title}\n\nStw-Id: {id}"),
+        ],
     );
 }
 
@@ -83,7 +89,16 @@ fn the_usual_saves_have_no_warning() {
     own(&ws, &id, "one", "1\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
-    git(&ws, &["commit", "-q", "--amend", "-m", &format!("one, reworded\n\nStw-Id: {id}")]);
+    git(
+        &ws,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("one, reworded\n\nStw-Id: {id}"),
+        ],
+    );
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "amend", "{doc}");
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
@@ -127,7 +142,16 @@ fn stacked_on_an_amended_parent() -> (crate::common::Fx, String, PathBuf, String
     json(&fx.path, &["save", &child], 0);
     fs::write(pws.join("p"), "p, amended\n").unwrap();
     git(&pws, &["add", "-A"]);
-    git(&pws, &["commit", "-q", "--amend", "-m", &format!("parent\n\nStw-Id: {parent}")]);
+    git(
+        &pws,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("parent\n\nStw-Id: {parent}"),
+        ],
+    );
     let amended = git(&pws, &["rev-parse", "HEAD"]);
     json(&fx.path, &["save", &parent], 0);
     git(&cws, &["rebase", "-q", "--onto", &amended, &first]);
@@ -156,8 +180,14 @@ fn a_rewrite_that_leaves_the_base_off_the_head_records_the_base_in_the_same_save
     let base = shown["change"]["base"].as_str().unwrap().to_string();
     let head = shown["change"]["head"].as_str().unwrap().to_string();
     assert_eq!(base, amended, "{shown}");
-    assert!(is_ancestor(&fx, &base, &head), "the base {base} is no ancestor of {head}");
-    assert!(!is_ancestor(&fx, &first, &head), "the old base is off the head");
+    assert!(
+        is_ancestor(&fx, &base, &head),
+        "the base {base} is no ancestor of {head}"
+    );
+    assert!(
+        !is_ancestor(&fx, &first, &head),
+        "the old base is off the head"
+    );
 }
 
 #[test]
@@ -172,7 +202,16 @@ fn a_rebase_before_the_first_save_records_the_base_of_the_head() {
     own(&cws, &child, "c", "c\n", "child");
     fs::write(pws.join("p"), "p, amended\n").unwrap();
     git(&pws, &["add", "-A"]);
-    git(&pws, &["commit", "-q", "--amend", "-m", &format!("parent\n\nStw-Id: {parent}")]);
+    git(
+        &pws,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("parent\n\nStw-Id: {parent}"),
+        ],
+    );
     let amended = git(&pws, &["rev-parse", "HEAD"]);
     json(&fx.path, &["save", &parent], 0);
     git(&cws, &["rebase", "-q", "--onto", &amended, &first]);
@@ -235,4 +274,133 @@ fn equal_titles_on_the_rewritten_commits_give_no_warning_even_with_a_clear_paren
     rewrite(&ws, &id, "two", "2, changed\n", "wip");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
+}
+
+fn base_of(fx: &crate::common::Fx, id: &str) -> String {
+    let shown = json(&fx.path, &["show", id], 0);
+    shown["change"]["base"].as_str().unwrap().to_string()
+}
+
+fn head_of(fx: &crate::common::Fx, id: &str) -> String {
+    let shown = json(&fx.path, &["show", id], 0);
+    shown["change"]["head"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_head_without_the_trailer_is_stamped_and_gets_the_base() {
+    let (fx, child, cws, _first, amended) = stacked_on_an_amended_parent();
+    fs::write(cws.join("plain"), "x\n").unwrap();
+    git(&cws, &["add", "-A"]);
+    git(
+        &cws,
+        &[
+            "-c",
+            "core.hooksPath=/nonexistent-hooks",
+            "commit",
+            "-q",
+            "-m",
+            "plain",
+        ],
+    );
+    let doc = json(&fx.path, &["save", &child], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(doc["stamped"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
+    assert_eq!(base_of(&fx, &child), amended);
+    assert!(is_ancestor(&fx, &amended, &head_of(&fx, &child)));
+}
+
+#[test]
+fn a_commit_with_a_new_parent_next_to_the_old_base_records_the_base() {
+    let fx = fixture();
+    let (parent, pws) = start(&fx.path);
+    let first = own(&pws, &parent, "p", "p\n", "parent");
+    json(&fx.path, &["save", &parent], 0);
+    let doc = json(&fx.path, &["start", "--name", "child", "--base", &first], 0);
+    let child = doc["change"]["id"].as_str().unwrap().to_string();
+    let cws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let below = git(&fx.path, &["rev-parse", &format!("{first}^")]);
+    git(&cws, &["checkout", "-q", "--detach", &below]);
+    own(&cws, &child, "c", "c\n", "child");
+    let doc = json(&fx.path, &["save", &child], 0);
+    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(base_of(&fx, &child), below);
+}
+
+#[test]
+fn a_head_that_only_moved_there_keeps_the_base_and_says_nothing_is_written() {
+    let (fx, child, cws, first, _amended) = stacked_on_an_amended_parent();
+    let below = git(&fx.path, &["rev-parse", &format!("{first}^")]);
+    let tree = git(&cws, &["rev-parse", "HEAD^{tree}"]);
+    let made = git(
+        &cws,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &below,
+            "-m",
+            &format!("made elsewhere\n\nStw-Id: {child}"),
+        ],
+    );
+    git(&cws, &["checkout", "-q", "--detach", &made]);
+    let doc = json(&fx.path, &["save", &child], 0);
+    assert_eq!(doc["kind"], "move", "{doc}");
+    assert_eq!(base_of(&fx, &child), first);
+}
+
+#[test]
+fn a_merge_on_the_line_gives_no_base_and_a_warning() {
+    let (fx, child, cws, first, amended) = stacked_on_an_amended_parent();
+    rewrite(&cws, &child, "c", "c, changed\n", "child");
+    let below = git(&fx.path, &["rev-parse", &format!("{first}^")]);
+    let tree = git(&cws, &["rev-parse", "HEAD^{tree}"]);
+    let side = git(&cws, &["commit-tree", &tree, "-p", &below, "-m", "side"]);
+    git(
+        &cws,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            &format!("merge\n\nStw-Id: {child}"),
+            &side,
+        ],
+    );
+    let doc = json(&fx.path, &["save", &child], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert!(
+        codes(&doc).contains(&"base-off-the-head".to_string()),
+        "{doc}"
+    );
+    assert_eq!(base_of(&fx, &child), first);
+    assert_ne!(base_of(&fx, &child), amended);
+}
+
+#[test]
+fn a_commit_of_another_change_below_the_own_commits_is_the_base() {
+    let fx = fixture();
+    let (parent, pws) = start(&fx.path);
+    let first = own(&pws, &parent, "p", "p\n", "parent");
+    json(&fx.path, &["save", &parent], 0);
+    let doc = json(&fx.path, &["start", "--name", "child", "--base", &first], 0);
+    let child = doc["change"]["id"].as_str().unwrap().to_string();
+    let cws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let below = git(&fx.path, &["rev-parse", &format!("{first}^")]);
+    let tree = git(&cws, &["rev-parse", "HEAD^{tree}"]);
+    let other = git(
+        &cws,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &below,
+            "-m",
+            "another change\n\nStw-Id: ZZZZZZZZZZZZ",
+        ],
+    );
+    git(&cws, &["checkout", "-q", "--detach", &other]);
+    own(&cws, &child, "c", "c\n", "child");
+    json(&fx.path, &["save", &child], 0);
+    assert_eq!(base_of(&fx, &child), other);
 }

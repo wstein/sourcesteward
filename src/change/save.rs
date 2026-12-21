@@ -175,9 +175,17 @@ pub(super) fn save(
         .transpose()?;
     // the commits of the change without a `Stw-Id` get it; the worktree moves to the rewritten head
     // (the base the owner names with `--base` limits it, as it limits `base-foreign-commit`)
+    // a recorded base that is no ancestor of the head bounds no range: the own commits are found from the head
     let stamp_base = match explicit {
         Some(base) => base,
-        None => change.base()?,
+        None => {
+            let recorded = change.base()?;
+            if crate::repo::is_ancestor(&ctx.repo, recorded, head)? {
+                recorded
+            } else {
+                trailer::own_base(ctx, &cid, head)?.unwrap_or(recorded)
+            }
+        }
     };
     let lacking = stamp::missing(ctx, &cid, stamp_base, head)?;
     let mut stamped = None;
@@ -217,6 +225,7 @@ pub(super) fn save(
     if explicit.is_none() {
         warnings.extend(stale_base_warning(ctx, &change, &update, &cid, head));
     }
+    warnings.extend(base_off_head_warning(ctx, &update, head));
     warnings.extend(second_head_warning(ctx, &change, &update, &cid));
     report.field(
         "warnings",
@@ -333,6 +342,31 @@ pub(super) fn stale_base_warning(
     );
     let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
         "suggested_base": suggested.to_string(), "message": text});
+    Some((doc, text))
+}
+
+/// The recorded base is no ancestor of the saved head and the save found no base to write (no own commit, a merge or a
+/// root commit on the line): the net diff and the carry-over have no range. Never silent; name the base with `--base`.
+pub(super) fn base_off_head_warning(
+    ctx: &Ctx,
+    update: &edges::Update,
+    head: ObjectId,
+) -> Option<(Value, String)> {
+    if !matches!(update.kind, Some("rewrite" | "amend")) {
+        return None;
+    }
+    let base = update.change.base().ok()?;
+    if crate::repo::is_ancestor(&ctx.repo, base, head).ok()? {
+        return None;
+    }
+    let text = format!(
+        "the recorded base {} is no ancestor of the head {}; name the base with: stw change save {} --base REV",
+        short(&base.to_string()),
+        short(&head.to_string()),
+        update.change.id
+    );
+    let doc = json!({"code": "base-off-the-head", "base": base.to_string(),
+        "head": head.to_string(), "message": text});
     Some((doc, text))
 }
 

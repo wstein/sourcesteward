@@ -248,8 +248,10 @@ the recorded base is no ancestor of the new head any more (a stacked child whose
 parent Change was amended, then rebased onto the amended parent) and a
 rewrite or an amend is saved, the same save writes a base fact (`why`
 `rewrite`): the parent of the lowest commit in the first-parent line of the head
-that carries this Change's `Stw-Id`. With no such commit, or a merge in the way,
-the base stays. The warning below is then not given. When the save records a rewrite or an
+that is the Change's. A commit is not, when `main`/`master` (local or remote-tracking) or the
+work head of another open Change has it, or when it has another Change's `Stw-Id` line. A commit
+without a `Stw-Id` line counts as own and is stamped by the same save. With no own commit, or a merge or root
+commit on that line, the base stays and the save warns `base-off-the-head`. The warning below is then not given. When the save records a rewrite or an
 amend and the chain of own commits is clear (the commits above the recorded base
 pair one to one, by patch id or subject, with the top commits of the new head,
 none of them a merge), the save warns if the parent of the lowest own commit is not
