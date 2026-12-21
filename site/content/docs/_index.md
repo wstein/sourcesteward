@@ -8,6 +8,7 @@ title = "Guides"
 - [Status and sync](status-and-sync/) for workspace inspection, GitHub issues, and upstream updates.
 - [Worktrees and handoff](worktrees-and-handoff/) for Absorb, Restack, and saving or resuming work.
 - [Branch cleanup and recovery](cleanup-and-recovery/) for Tidy, ref history, and undo.
+- [Resolve a blockage in the stw data](unblocking-records/) for a damaged record that blocks `stw` for every Change.
 - [Pull request review and watch](review-and-watch/) for review evidence, readiness checks, and GitHub activity.
 
 ## Reference

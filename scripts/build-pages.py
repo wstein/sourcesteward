@@ -13,6 +13,7 @@ PAGES = {
     "docs/cleanup-and-recovery.md": "/docs/cleanup-and-recovery/",
     "docs/working-model.md": "/docs/working-model/",
     "docs/worktrees-and-handoff.md": "/docs/worktrees-and-handoff/",
+    "docs/unblocking-records.md": "/docs/unblocking-records/",
     "docs/review-and-watch.md": "/docs/review-and-watch/",
     "docs/development.md": "/docs/development/",
     "docs/migration-plan.md": "/docs/migration-plan/",
