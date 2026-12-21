@@ -1969,7 +1969,7 @@ fn an_untracked_file_without_a_trailing_newline_keeps_its_bytes() {
 }
 
 #[test]
-fn intent_to_add_and_tracked_newline_changes_keep_the_worktree_bytes() {
+fn intent_to_add_is_refused_and_tracked_newline_changes_keep_the_bytes() {
     let repo = Repo::new();
     let intent = "ü\nx".as_bytes();
     repo.write("intent.txt", intent);
@@ -2135,6 +2135,23 @@ fn non_utf8_and_tab_paths_are_refused_at_list_time() {
     assert!(
         refused.iter().any(|(_, reason)| reason == "tab-in-path"),
         "{refused:?}"
+    );
+}
+
+#[test]
+fn untracked_non_utf8_text_is_refused_at_list_time() {
+    let repo = Repo::new();
+    repo.write("untracked.txt", b"ok\xff\n");
+    let doc = list(&repo);
+    assert!(
+        refused_reasons(&doc).contains(&("untracked.txt".into(), "non-utf8-text".into())),
+        "{doc}"
+    );
+    assert!(
+        listed_hunks(&doc)
+            .iter()
+            .all(|hunk| hunk["path"] != "untracked.txt"),
+        "{doc}"
     );
 }
 

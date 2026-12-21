@@ -930,9 +930,7 @@ fn untracked_hunk(root: &Path, path: &str) -> Result<Option<Value>, Fail> {
         // is committed as file content. A lone CR is not a newline, so it
         // takes this path too.
         if !data.ends_with(b"\n") {
-            if body.last() != Some(&b'\n') {
-                body.push(b'\n');
-            }
+            body.push(b'\n');
             body.extend_from_slice(b"\\ No newline at end of file\n");
         }
         (new_count, body)
