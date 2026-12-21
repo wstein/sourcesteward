@@ -906,22 +906,23 @@ pub fn apply_to_json(root: &str, run: &str, list: &[ApplyRepo]) -> Value {
 }
 
 pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
+    use crate::status::escape_for_text as esc;
     let mut out = String::new();
     for r in list {
-        out += &format!("{}\n", r.name);
+        out += &format!("{}\n", esc(&r.name));
         if let Some(e) = &r.error {
-            out += &format!("  error: {e}\n");
+            out += &format!("  error: {}\n", esc(e));
         }
         if let Some(m) = &r.manifest {
-            out += &format!("  manifest: {m}\n");
+            out += &format!("  manifest: {}\n", esc(m));
         }
         for b in &r.branches {
             out += &format!(
                 "  {:<12} {} ({}) {}\n",
                 b.action,
-                b.branch,
+                esc(&b.branch),
                 short(&b.commit),
-                b.reason
+                esc(&b.reason)
             );
         }
         if let Some(o) = r
@@ -932,10 +933,10 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
             out += &format!("  undo: stw undo {o}\n");
         }
         if let Some(e) = r.exclude.as_ref().filter(|e| e.action != "present") {
-            out += &format!("  {:<12} exclude {} {}\n", e.action, e.path, e.reason);
+            out += &format!("  {:<12} exclude {} {}\n", e.action, esc(&e.path), esc(&e.reason));
         }
         for w in r.worktrees.iter().chain(&r.registrations) {
-            out += &format!("  {:<12} worktree {} {}\n", w.action, w.path, w.reason);
+            out += &format!("  {:<12} worktree {} {}\n", w.action, esc(&w.path), esc(&w.reason));
         }
         if r.error.is_none()
             && r.branches.is_empty()

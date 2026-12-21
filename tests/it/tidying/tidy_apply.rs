@@ -1379,3 +1379,20 @@ fn one_added_line_is_not_two_added_lines_with_the_same_text() {
     );
     assert_eq!((d, exists), ("keep", true), "[{proof}]");
 }
+
+#[test]
+fn apply_text_escapes_the_worktree_path_and_reason() {
+    let r = ApplyRepo {
+        name: "repo".into(),
+        worktrees: vec![stw::tidy_apply::ItemResult {
+            path: "worktree\u{202e}name".into(),
+            branch: Some("topic".into()),
+            action: "skipped",
+            reason: "locked: usb\u{1b}[31m".into(),
+        }],
+        ..Default::default()
+    };
+    let text = stw::tidy_apply::apply_render_human("run", &[r]);
+    assert!(text.contains("worktree\\u{202e}name locked: usb\\u{1b}[31m"), "{text}");
+    assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+}
