@@ -283,3 +283,45 @@ fn land_and_prepare_refuse_a_commit_without_trailer_that_a_ref_points_at() {
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     }
 }
+
+/// A change whose 13-character id ends in `0`: only such an id has a 12-character legacy trailer line.
+fn start_ending_in_zero(fx: &Fx) -> (String, std::path::PathBuf) {
+    for _ in 0..600 {
+        let (id, ws) = start(&fx.path);
+        if id.ends_with('0') {
+            return (id, ws);
+        }
+        json(&fx.path, &["abandon", &id], 0);
+    }
+    panic!("no id ending in 0 in 600 starts");
+}
+
+#[test]
+fn the_legacy_12_character_line_of_the_own_change_is_accepted_by_save_and_land() {
+    let fx = fixture();
+    let (id, ws) = start_ending_in_zero(&fx);
+    let legacy = &id[..12];
+    let old = plain(&ws, "b", &format!("one\n\nStw-Id: {legacy}"));
+    let both = plain(&ws, "c", &format!("two\n\nStw-Id: {legacy}\nStw-Id: {id}"));
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["new_head"], both.as_str(), "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", &format!("{both}~1")]), old);
+    assert!(backups(&fx).is_empty(), "nothing is stamped");
+    let plan = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+}
+
+#[test]
+fn the_legacy_12_character_line_of_another_change_is_refused() {
+    let fx = fixture();
+    let (id, ws) = start_ending_in_zero(&fx);
+    let (other, _) = start(&fx.path);
+    let foreign = plain(&ws, "b", &format!("one\n\nStw-Id: {}", &other[..12]));
+    let doc = json(&fx.path, &["save", &id], 1);
+    refused(&doc, "invalid-change-trailer");
+    assert!(backups(&fx).is_empty());
+    let doc = json(&fx.path, &["land", &id], 1);
+    refused(&doc, "foreign-change-trailer");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
+}
