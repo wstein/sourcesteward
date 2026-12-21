@@ -603,7 +603,7 @@ impl Update {
 }
 
 /// Why an edit replaces the old head, or `None` when the old head stays work of its own. An edit replaces
-/// the old head only if it is recognisably the same work: commit on top, amend, rebase, or a rewrite that
+/// the old head only if it is recognisably the same work: commit on top, amend, rebase, or an amend or rewrite that
 /// keeps the tree; a reflog that shows an amend, or folds and rebases from the old head (`replaced_by_work`), counts too.
 /// `save` and `repair` both ask here.
 fn replaces(
@@ -620,7 +620,7 @@ fn replaces(
     if matches!(class.kind, "amend" | "rebase") && class.same_patches {
         return Ok(Some("same patches"));
     }
-    if class.kind == "rewrite"
+    if matches!(class.kind, "amend" | "rewrite")
         && ctx.repo.find_commit(head)?.tree_id()? == ctx.repo.find_commit(old)?.tree_id()?
     {
         return Ok(Some("same tree"));
