@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json as change, start};
+use super::change::{commit, fixture, gcommit, git, json as change, start};
 use crate::common::Fx;
 
 fn stw(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
@@ -174,10 +174,10 @@ fn a_commit_with_another_changes_trailer_gives_the_foreign_commit_reason() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     let (other, other_ws) = start(&fx.path);
-    // the commit of another open change (its trailer names it): no own commit, so save leaves it
-    let theirs = commit(&other_ws, "one", "1\n", "Other trailer");
+    // the commit has the trailer of another open change that records it as its head: no own commit, so save leaves it
+    let theirs = gcommit(&ws, "one", "1\n", &format!("Other trailer\n\nStw-Id: {other}"));
+    git(&other_ws, &["checkout", "-q", "--detach", &theirs]);
     change(&other_ws, &["save", &other], 0);
-    git(&ws, &["checkout", "-q", "--detach", &theirs]);
     change(&ws, &["save", &id], 0);
     let item = row(&fx, &id);
     assert!(item["commit_count"].is_null(), "{item}");
