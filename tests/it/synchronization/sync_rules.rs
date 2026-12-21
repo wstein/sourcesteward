@@ -1136,3 +1136,61 @@ fn a_rules_plan_ignores_an_unreadable_nested_submodule() {
     assert_eq!(rec.dirty, 0, "{rec:?}");
     assert_eq!(j.tip(&j.ws), j.ws_old);
 }
+
+#[test]
+fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
+    let (fx, _origin, _) = with_local_origin();
+    let branch = "topic\u{202e}end";
+    fx.branch(branch, fx.tip("main"));
+    fx.set_head(branch);
+    let rec = agent_rules(fx.path.parent().unwrap(), None, &run_opts(&fx, true));
+    let text = render_human(&rec);
+    assert!(text.contains("topic\\u{202e}end is checked out"), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+    let missing = fx.path.join("missing\u{1b}[31m");
+    let rec = agent_rules(fx.path.parent().unwrap(), None, &RulesOpts {
+        path: Some(missing),
+        ..run_opts(&fx, true)
+    });
+    let text = render_human(&rec);
+    assert!(text.contains("missing\\u{1b}[31m"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+}
+
+#[test]
+fn the_rules_preview_escapes_remote_names_paths_and_commit_text() {
+    use stw::sync::rules::{NewCommit, RulesRec};
+    let rec = RulesRec {
+        state: "ahead".into(),
+        default_ref: Some("origin/main\u{202e}".into()),
+        ahead: Some(1),
+        requested: true,
+        action: "none".into(),
+        commits: vec![NewCommit {
+            sha: "a".repeat(40),
+            subject: "subject\u{1b}[31m".into(),
+            author: "author\u{202e}".into(),
+            ..Default::default()
+        }],
+        files: vec!["rules/a\u{202e}".into()],
+        foreign: vec!["other\u{1b}[32m".into()],
+        ..Default::default()
+    };
+    let text = render_human(&rec);
+    for expected in ["origin/main\\u{202e}", "subject\\u{1b}[31m", "author\\u{202e}", "rules/a\\u{202e}", "other\\u{1b}[32m"] {
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+    let rec = RulesRec {
+        state: "current".into(),
+        fetch: "ok".into(),
+        path: Some("/tmp/sub\u{202e}".into()),
+        submodule: true,
+        requested: true,
+        action: "updated".into(),
+        ..Default::default()
+    };
+    let text = render_human(&rec);
+    assert!(text.contains("sub\\u{202e} has a new commit"), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+}

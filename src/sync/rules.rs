@@ -24,7 +24,7 @@ use crate::github::Client;
 use crate::lint_pr::Identity;
 use crate::output::*;
 use crate::repo;
-use crate::status;
+use crate::status::{self, escape_for_text as esc};
 
 /// Where the checkout lives in a whr workspace: the agent-rules git submodule.
 pub const DEFAULT_DIR: &str = ".agents";
@@ -274,7 +274,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
         if o.update {
             refuse(
                 &mut rec,
-                format!("no agent-rules checkout at {}", path.display()),
+                format!("no agent-rules checkout at {}", esc(&p2s(&path))),
             );
         }
         return rec;
@@ -310,10 +310,13 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
         rec.via = f.via.map(str::to_string);
         if rec.fetch == "failed" || rec.fetch == "unsupported-remote" || rec.fetch == "unsupported"
         {
-            refuse(
-                &mut rec,
-                format!("fetch failed: {}", f.message().unwrap_or("unknown error")),
-            );
+            let message = f.message().unwrap_or("unknown error");
+            let shown = if f.git_error == Some("refused-refspec") {
+                message.to_string()
+            } else {
+                esc(message)
+            };
+            refuse(&mut rec, format!("fetch failed: {shown}"));
         }
     }
     let heads = match inspect(&repo, &mut rec) {
@@ -321,7 +324,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
         Err(e) => {
             rec.state = "unknown".into();
             if o.update {
-                refuse(&mut rec, format!("cannot read checkout: {e}"));
+                refuse(&mut rec, format!("cannot read checkout: {}", esc(&e.to_string())));
             }
             return rec;
         }
@@ -329,7 +332,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
     if !o.update || rec.action == "refused" {
         return rec;
     }
-    let default_ref = rec.default_ref.clone().unwrap_or_default();
+    let default_ref = esc(rec.default_ref.as_deref().unwrap_or_default());
     let (dirty, branch) = (rec.dirty, rec.branch.clone());
     match rec.state.as_str() {
         "dirty" => refuse(
@@ -340,7 +343,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
             &mut rec,
             format!(
                 "{} is checked out, not the default branch ({default_ref})",
-                branch.as_deref().unwrap_or("detached HEAD")
+                esc(branch.as_deref().unwrap_or("detached HEAD"))
             ),
         ),
         "diverged" => refuse(
@@ -353,7 +356,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
             } else if rec.head.is_none() {
                 "the checkout has no commits"
             } else if let Some(d) = &rec.default_ref {
-                &format!("{d} does not exist (origin/HEAD points to a missing ref)")
+                &format!("{} does not exist (origin/HEAD points to a missing ref)", esc(d))
             } else {
                 "origin has no default branch (no origin/HEAD, origin/main or origin/master)"
             };
@@ -362,7 +365,7 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
         "behind" => {
             let (head, target) = heads.expect("behind has heads");
             if let Err(e) = update_behind(root, &repo, head, target, o, &mut rec) {
-                refuse(&mut rec, e.to_string());
+                refuse(&mut rec, esc(&e.to_string()));
             }
         }
         _ => {}
@@ -402,13 +405,13 @@ fn update_behind(
             rec.head = Some(target.to_string());
             rec.updated = true;
         }
-        Err(e) => refuse(rec, format!("fast-forward refused: {e}")),
+        Err(e) => refuse(rec, format!("fast-forward refused: {}", esc(&e.to_string()))),
     }
     Ok(())
 }
 
 fn state_label(r: &RulesRec) -> String {
-    let d = r.default_ref.as_deref().unwrap_or("origin/<default>");
+    let d = esc(r.default_ref.as_deref().unwrap_or("origin/<default>"));
     match r.state.as_str() {
         "current" => "current".into(),
         "behind" => {
@@ -447,10 +450,10 @@ pub fn render_human(r: &RulesRec) -> String {
         );
     }
     for c in &r.commits {
-        out += &format!("    {} {}  [{}]\n", short(&c.sha), c.subject, c.author);
+        out += &format!("    {} {}  [{}]\n", short(&c.sha), esc(&c.subject), esc(&c.author));
     }
     for f in &r.files {
-        out += &format!("    {} {f}\n", if is_sensitive(f) { "!" } else { " " });
+        out += &format!("    {} {}\n", if is_sensitive(f) { "!" } else { " " }, esc(f));
     }
     if !r.flagged.is_empty() {
         out += &format!(
@@ -463,7 +466,7 @@ pub fn render_human(r: &RulesRec) -> String {
             let n = r.ahead.unwrap_or(0);
             out += &format!(
                 "    ahead of {} by {n} commit{}, nothing to fast-forward\n",
-                r.default_ref.as_deref().unwrap_or("origin/<default>"),
+                esc(r.default_ref.as_deref().unwrap_or("origin/<default>")),
                 if n == 1 { "" } else { "s" }
             );
         }
@@ -473,7 +476,7 @@ pub fn render_human(r: &RulesRec) -> String {
     if !r.foreign.is_empty() {
         out += &format!(
             "    info: new commits by {} (not the configured git identity)\n",
-            r.foreign.join(", ")
+            r.foreign.iter().map(|name| esc(name)).collect::<Vec<_>>().join(", ")
         );
     }
     match r.action.as_str() {
@@ -485,7 +488,7 @@ pub fn render_human(r: &RulesRec) -> String {
                     .as_deref()
                     .and_then(|p| Path::new(p).file_name())
                     .map_or(DEFAULT_DIR.into(), |n| n.to_string_lossy().into_owned());
-                out += &format!("    {name} has a new commit, recorded as modified in the workspace (not committed); the new commit is only kept once the workspace records it, git submodule update can restore the recorded commit (whr-up runs it when a submodule is not yet initialized)\n");
+                out += &format!("    {} has a new commit, recorded as modified in the workspace (not committed); the new commit is only kept once the workspace records it, git submodule update can restore the recorded commit (whr-up runs it when a submodule is not yet initialized)\n", esc(&name));
             }
         }
         "would-update" => {
