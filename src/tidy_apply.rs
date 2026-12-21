@@ -933,10 +933,20 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
             out += &format!("  undo: stw undo {o}\n");
         }
         if let Some(e) = r.exclude.as_ref().filter(|e| e.action != "present") {
-            out += &format!("  {:<12} exclude {} {}\n", e.action, esc(&e.path), esc(&e.reason));
+            out += &format!(
+                "  {:<12} exclude {} {}\n",
+                e.action,
+                esc(&e.path),
+                esc(&e.reason)
+            );
         }
         for w in r.worktrees.iter().chain(&r.registrations) {
-            out += &format!("  {:<12} worktree {} {}\n", w.action, esc(&w.path), esc(&w.reason));
+            out += &format!(
+                "  {:<12} worktree {} {}\n",
+                w.action,
+                esc(&w.path),
+                esc(&w.reason)
+            );
         }
         if r.error.is_none()
             && r.branches.is_empty()

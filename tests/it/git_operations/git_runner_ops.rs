@@ -458,8 +458,14 @@ fn a_version_message_marks_each_truncated_field() {
         found,
     }
     .to_string();
-    assert!(message.contains(&format!("{}\\u{{202e}}…", "c".repeat(79))), "{message}");
-    assert!(message.contains(&format!("{}\\u{{1b}}…", "v".repeat(79))), "{message}");
+    assert!(
+        message.contains(&format!("{}\\u{{202e}}…", "c".repeat(79))),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("{}\\u{{1b}}…", "v".repeat(79))),
+        "{message}"
+    );
     assert!(!message.contains("tail"), "{message}");
 }
 

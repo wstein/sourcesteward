@@ -1393,6 +1393,9 @@ fn apply_text_escapes_the_worktree_path_and_reason() {
         ..Default::default()
     };
     let text = stw::tidy_apply::apply_render_human("run", &[r]);
-    assert!(text.contains("worktree\\u{202e}name locked: usb\\u{1b}[31m"), "{text}");
+    assert!(
+        text.contains("worktree\\u{202e}name locked: usb\\u{1b}[31m"),
+        "{text}"
+    );
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
 }

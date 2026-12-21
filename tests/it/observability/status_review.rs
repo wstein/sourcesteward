@@ -1476,17 +1476,28 @@ fn the_review_notices_are_in_the_json_with_code_count_and_the_text_order() {
         .contains("--timeout of 1s"));
 }
 
-
 #[test]
 fn a_review_author_is_escaped_once_in_the_evidence() {
     let body = review("CLEAR", HEAD, PATCH, 1);
-    let api = forge(vec![(1, HEAD, "one")], vec![(1, Answer::Comments(vec![
-        comment(1, "boss\u{1b}[31m\u{202e}", "OWNER", &body),
-        comment(2, "stranger\u{1b}[32m", "NONE", &body),
-    ]))]);
+    let api = forge(
+        vec![(1, HEAD, "one")],
+        vec![(
+            1,
+            Answer::Comments(vec![
+                comment(1, "boss\u{1b}[31m\u{202e}", "OWNER", &body),
+                comment(2, "stranger\u{1b}[32m", "NONE", &body),
+            ]),
+        )],
+    );
     let text = out(&run_review(&api, &["--long"]));
-    assert!(text.contains("comment 1001 of boss\\u{1b}[31m\\u{202e} at"), "{text}");
-    assert!(text.contains("comment 1002 of stranger\\u{1b}[32m"), "{text}");
+    assert!(
+        text.contains("comment 1001 of boss\\u{1b}[31m\\u{202e} at"),
+        "{text}"
+    );
+    assert!(
+        text.contains("comment 1002 of stranger\\u{1b}[32m"),
+        "{text}"
+    );
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
 }
 
