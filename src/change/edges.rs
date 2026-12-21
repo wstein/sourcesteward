@@ -268,16 +268,31 @@ fn rebase_start(log: &[Entry], new: ObjectId) -> Option<ObjectId> {
 /// reflog is followed from `new` back, through commits (`commit`), folds (`absorb`, `stw change absorb`) and rebases, in
 /// any order and number, until it reaches `old` or a commit above it. At least one fold or rebase must stand on the way
 /// (commits alone are a plain `commit` edge). Once a rebase was crossed every commit of `old` must be taken over by `new`
-/// (same patch, same author and message, or the same paths). Any other entry (checkout, reset, merge, unknown) ends it.
+/// (same patch, same author and message, one commit of its own that touches the same paths, or the same paths). A reset
+/// below commits that the worktree made is crossed (the commits were made after it, on other ground); any other entry
+/// (checkout, reset without a commit above it, merge, unknown) ends it.
 /// Each head value is visited once, which ends a cycle.
 fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> Result<bool> {
     let mut at = new;
     let mut changed = false;
     let mut rebased = false;
+    let mut committed = false;
     let mut seen = BTreeSet::new();
     while seen.insert(at) {
         if changed && (at == old || is_ancestor(&ctx.repo, old, at)?) {
-            return Ok(!rebased || all_taken_over(ctx, old, new)?);
+            return Ok(!rebased || all_taken_over(ctx, old, new, true)?);
+        }
+        // a reset right below commits of this worktree: they were made after it, on other ground
+        if committed {
+            if let Some(reset) = log
+                .iter()
+                .find(|e| e.new == at)
+                .filter(|e| action(&e.subject).starts_with("reset"))
+            {
+                changed = true;
+                at = reset.old;
+                continue;
+            }
         }
         let Some(entry) = log.iter().find(|e| e.new == at && !moving(&e.subject)) else {
             return Ok(false);
@@ -287,6 +302,7 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
             changed = true;
             at = entry.old;
         } else if kind.starts_with("commit") {
+            committed = true;
             at = entry.old;
         } else if kind.contains("rebase") {
             let Some(before) = rebase_start(log, at) else {
@@ -312,18 +328,31 @@ fn written(ctx: &Ctx, commit: ObjectId) -> Result<(String, Vec<u8>)> {
     ))
 }
 
+/// The paths a commit changes against its first parent.
+fn touched(ctx: &Ctx, commit: ObjectId) -> Result<BTreeSet<Vec<u8>>> {
+    let Some(parent) = parent_of(ctx, commit)? else {
+        return Ok(BTreeSet::new());
+    };
+    Ok(changed_paths(ctx, parent, commit)?.into_iter().collect())
+}
+
 /// Has a rebase that ended at `new` taken over every commit of `old`? Each one is there with the same
-/// patch or with the same author and message, or the paths it changed are now what `old` had there
-/// (`fixup`, `squash`). A new commit stands for one old commit only. A commit that was dropped, or not
+/// patch or with the same author and message, or the same paths changed in a commit of its own (an edit), or the
+/// paths it changed are now what `old` had there (`fixup`, `squash`); with `edited` the work of the worktree itself
+/// is asked, where a rebase stopped to edit a commit. A new commit stands for one old commit only. A commit that was dropped, or not
 /// reached, is none of these.
-pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
+pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, edited: bool) -> Result<bool> {
     let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
         return Ok(false);
     };
     let base = base.detach();
     let mut theirs = Vec::new();
     for commit in without_merges(ctx, range_commits(&ctx.repo, new, base)?)? {
-        theirs.push((commit_patch_id(&ctx.repo, commit)?, written(ctx, commit)?));
+        theirs.push((
+            commit_patch_id(&ctx.repo, commit)?,
+            written(ctx, commit)?,
+            touched(ctx, commit)?,
+        ));
     }
     // the same patch claims its commit before anyone claims one by author and message
     let mut left = Vec::new();
@@ -339,6 +368,15 @@ pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<
         if let Some(at) = theirs.iter().position(|t| t.1 == text) {
             theirs.remove(at);
             continue;
+        }
+        // an edit of the commit (other content, maybe other words): the new commit of the same author and time that
+        // touches the same paths
+        let paths = touched(ctx, commit)?;
+        if edited && !paths.is_empty() {
+            if let Some(at) = theirs.iter().position(|t| t.1 .0 == text.0 && t.2 == paths) {
+                theirs.remove(at);
+                continue;
+            }
         }
         let Some(parent) = parent_of(ctx, commit)? else {
             return Ok(false);
@@ -382,7 +420,7 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
             if let (Some(from), Some(end), false) = (from, end, aborted) {
                 // `from` is the top of everything the run could have replayed: when the end of the run has taken
                 // over all of it, every commit below it was rewritten too
-                if all_taken_over(ctx, from, end)? {
+                if all_taken_over(ctx, from, end, false)? {
                     let mut left = Vec::new();
                     for c in candidates.drain(..) {
                         if c != from && !is_ancestor(&ctx.repo, c, from)? {
