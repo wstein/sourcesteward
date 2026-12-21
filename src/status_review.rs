@@ -325,9 +325,13 @@ impl Tally {
     }
 }
 
-/// `escape_untrusted` cut at `max` characters.
+/// `escape_untrusted` cut at `max` characters, with a visible truncation marker.
 fn esc_cut(s: &str, max: usize) -> String {
-    escape_untrusted(s, max).0
+    let (mut text, truncated) = escape_untrusted(s, max);
+    if truncated {
+        text.push('…');
+    }
+    text
 }
 
 /// A branch name for the JSON: escaped and cut, null when empty.
@@ -412,8 +416,9 @@ fn evidence_text(e: &Evidence) -> String {
             "comment"
         },
         e.comment_id,
-        esc_cut(&e.author, 100),
-        esc_cut(&e.created_at, 40),
+        // The forge reader already escapes and bounds these identity fields.
+        e.author,
+        e.created_at,
         if e.edited { ", edited" } else { "" },
         esc_cut(&line_text(&e.line), 200)
     )
@@ -450,7 +455,7 @@ pub fn evidence_lines(r: &PrReview) -> Vec<String> {
                 "comment"
             },
             f.comment_id,
-            esc_cut(&f.author, 100)
+            f.author
         ));
     }
     if st.findings.len() > SHOWN_FINDINGS {
