@@ -133,6 +133,9 @@ fn hooks_path(repo: &gix::Repository) -> Option<HooksPath> {
     let mut found = None;
     if let Some(sections) = file.sections_by_name("core") {
         for s in sections {
+            if s.header().subsection_name().is_some() {
+                continue;
+            }
             let Some(v) = s.body().value_implicit("hooksPath") else {
                 continue;
             };

@@ -477,6 +477,19 @@ fn core_hookspath_from_the_repository_config_refuses() {
 }
 
 #[test]
+fn a_core_subsection_does_not_set_core_hookspath() {
+    let r = R::new();
+    r.git(&[
+        "config",
+        "core.other.hooksPath",
+        "/nonexistent-hp/subsection",
+    ]);
+    let o = r.stw(&["install", "--yes"]);
+    assert_eq!(o.code, 0, "{}{}", o.out, o.err);
+    assert!(r.hook(POST).is_file() && r.hook(REF).is_file());
+}
+
+#[test]
 fn core_hookspath_from_the_global_config_refuses() {
     let r = R::new();
     std::fs::write(
