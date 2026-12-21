@@ -1056,3 +1056,17 @@ fn a_repo_filter_does_not_add_uninitialized_submodules() {
     assert_eq!(code, 0, "{v} {err}");
     assert_eq!(v["repos"].as_array().unwrap().len(), 1, "{v}");
 }
+
+#[test]
+fn a_pinned_submodule_move_reports_pruned_refs() {
+    let s = sub_setup();
+    s.pin_ahead();
+    s.w.git(&s.c, &["update-ref", "refs/remotes/origin/gone", &s.c1]);
+    let (code, v, err) = s.w.stw(&s.ws, &["--submodules", "--prune"]);
+    assert_eq!(code, 0, "{v} {err}");
+    let r = repo(&v, "c");
+    assert_eq!(r["result"], "submodule-moved", "{r}");
+    assert_eq!(r["pruned"], serde_json::json!(["refs/remotes/origin/gone"]));
+    assert!(r["reason"].as_str().unwrap().contains("pruned 1 remote-tracking ref(s): refs/remotes/origin/gone"), "{r}");
+    assert_eq!(s.head(), s.c2);
+}

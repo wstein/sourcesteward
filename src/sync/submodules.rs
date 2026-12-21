@@ -49,7 +49,7 @@ fn sh(id: &str) -> &str {
 /// Set the outcome of the submodule step on the record.
 fn put(rec: &mut SyncRec, result: &str, reason: String, sub: SubRec) {
     rec.result = result.to_string();
-    rec.reason = reason;
+    rec.reason = reason + &super::pruned_reason(rec);
     rec.submodule = Some(sub);
 }
 

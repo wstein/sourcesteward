@@ -61,7 +61,7 @@ pub struct SyncRec {
     pub pinned: bool,
     /// `--prune` (`"on"`) or `--no-prune` (`"off"`) was given; None without either.
     pub prune: Option<&'static str>,
-    /// Remote-tracking refs of `origin` that the fetch deleted (apply). Also set when the fetch failed afterwards.
+    /// Remote-tracking refs of `origin` that the fetch deleted. Also set when the fetch failed afterwards.
     pub pruned: Vec<String>,
     /// Offline plan with `--prune`: how many refs under `refs/remotes/origin/` are candidates.
     pub tracking_refs: Option<usize>,
@@ -461,25 +461,7 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
             }
         }
     }
-    if !rec.pruned.is_empty() && rec.fetch == "ok" {
-        let shown: Vec<String> = rec
-            .pruned
-            .iter()
-            .take(5)
-            .map(|n| crate::github::reads::escape_untrusted(n, 200).0)
-            .collect();
-        let more = rec.pruned.len().saturating_sub(5);
-        reason += &format!(
-            "; pruned {} remote-tracking ref(s): {}{}",
-            rec.pruned.len(),
-            shown.join(", "),
-            if more > 0 {
-                format!(", and {more} more")
-            } else {
-                String::new()
-            }
-        );
-    }
+    reason += &pruned_reason(rec);
     if let Some(note) = &rec.data {
         reason += &format!("; {note}");
     }
@@ -495,6 +477,36 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
     rec.reason = reason;
     rec.err = err;
     Ok(())
+}
+
+/// The prune note follows the result even when a later submodule step replaces the main reason.
+fn pruned_reason(rec: &SyncRec) -> String {
+    if rec.pruned.is_empty() || rec.fetch != "ok" {
+        return String::new();
+    }
+    let shown: Vec<String> = rec
+        .pruned
+        .iter()
+        .take(5)
+        .map(|name| {
+            let (mut text, truncated) = crate::github::reads::escape_untrusted(name, 200);
+            if truncated {
+                text.push('…');
+            }
+            text
+        })
+        .collect();
+    let more = rec.pruned.len().saturating_sub(5);
+    format!(
+        "; pruned {} remote-tracking ref(s): {}{}",
+        rec.pruned.len(),
+        shown.join(", "),
+        if more > 0 {
+            format!(", and {more} more")
+        } else {
+            String::new()
+        }
+    )
 }
 
 /// The run ID, when this run journaled a change in any repository (Go: `run_id` is null otherwise).
