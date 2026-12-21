@@ -4389,3 +4389,57 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
     review(&fx.path, "terra-1", &["resolve", "--head", &head, "c1", "--reopen"], 0);
     assert_eq!(clear("sol-3", 1)["code"], "clear-with-open-blocking");
 }
+
+#[test]
+fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
+            "--text", "Wrong",
+        ],
+        0,
+    );
+    review(&fx.path, "sol-1", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    let next = |fx: &crate::common::Fx| {
+        let status = review(&fx.path, "terra-1", &["status", &id], 0);
+        let row = &status["subjects"][0];
+        (row["workflow"]["next_action"].clone(), row["versions"][0]["verdict"].clone())
+    };
+    // an open blocking finding: fix it
+    assert_eq!(next(&fx), ("fix-findings".into(), "findings".into()));
+    let blocked = review(&fx.path, "terra-1", &["check", &id], 1);
+    assert!(blocked["message"].as_str().unwrap().contains("Open blocking findings."), "{blocked}");
+
+    // the finding is withdrawn: the -1 stays, the next step is a new vote of the reviewer
+    review(
+        &fx.path,
+        "sol-1",
+        &["resolve", "--head", &head, "c1", "--withdrawn", "--note", "Misread the diff"],
+        0,
+    );
+    assert_eq!(next(&fx), ("re-vote".into(), "findings".into()));
+    let checked = review(&fx.path, "terra-1", &["check", &id], 1);
+    let message = checked["message"].as_str().unwrap();
+    assert_eq!(checked["code"], "findings", "{checked}");
+    assert!(message.contains("Re-vote needed: sol-1 votes again"), "{checked}");
+    assert!(!message.contains("Open blocking findings."), "{checked}");
+    // the -1 keeps its effect until then (D-20261218-06)
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(status["subjects"][0]["phase"], "changes-requested", "{status}");
+
+    // the new vote of the same reviewer ends it
+    let reason = fx.path.join("revote-reason");
+    fs::write(&reason, "Reviewed exact changes").unwrap();
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=+2", "--body-file", reason.to_str().unwrap()],
+        0,
+    );
+    assert_eq!(next(&fx), ("ready".into(), "clear".into()));
+}
