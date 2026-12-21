@@ -181,3 +181,27 @@ fn a_checkout_of_the_base_and_a_commit_that_misses_a_commit_is_no_replacement() 
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
+
+/// The real case Q1SR8A9GMV29: the chain was made once more and saved, the reflog still lists every commit of the old
+/// chain, and a later save kept the next one of them: the record changed on every save and `land --reviewed` refused.
+#[test]
+fn the_commits_of_a_rewritten_chain_are_not_kept_one_by_one() {
+    let (fx, id, ws, old) = saved(3);
+    let commits = git(&ws, &["rev-list", "--reverse", "HEAD~3..HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~3"]);
+    for commit in commits.lines() {
+        git(&ws, &["cherry-pick", commit]);
+        git(&ws, &["commit", "-q", "--amend", "-m", &format!("again {commit}")]);
+    }
+    let first = json(&ws, &["save"], 0);
+    let before = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].clone();
+    let again = json(&ws, &["save"], 0);
+    assert_eq!(again["outcome"], "unchanged", "{first} {again}");
+    let after = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].clone();
+    assert_eq!(before, after);
+    let shown = after.to_string();
+    for lower in commits.lines().take(2) {
+        assert!(!shown.contains(lower), "{lower} of the old chain was kept: {shown}");
+    }
+    assert!(shown.contains(&old), "{shown}");
+}
