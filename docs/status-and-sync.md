@@ -182,7 +182,7 @@ Deviations from Go in these flags:
     text "sync --rules must not write a local ref; nothing was fetched"): exit 1, fetch `failed`, nothing written. Differences from Go, one by one:
     (a) Go does not fetch then and goes on with the state "as of last fetch" (`as_of_last_fetch`) and can still fast-forward to the last fetched
     `origin/<default>`; Rust refuses the whole run, as it does for a plan (and as for a failed fetch); (b) with `--offline` nothing is
-    fetched and no refspec is checked (as in Go with `noFetch`); (c) the refspec is shown escaped and cut at 200 characters.
+    fetched and no refspec is checked. Go has an internal `noFetch` path, but no `--offline` flag and does not set `noFetch` for `--rules`; (c) the refspec is shown escaped and cut at 200 characters.
 16. Similar patches in `tidy plan` (new, Go has no percentage measure; README "Similar patches in `tidy plan`"): the evidence class `similar-patches` (decision `review`, never
     `delete`) with `--similarity`, `--similarity-low` and `--no-similarity`, the JSON object `similarity` and `summary.similar`. Limits of the measure: reformatting counts as a
     difference (only the white space at the ends of a line is ignored); a rename shows only in `similarity_no_path`, not in the class; a squash or a split commit is not recognised (class
@@ -533,7 +533,7 @@ Which runs are read depends on the answer of GitHub, never on the kind of the to
 
 1. `GET /repos/OWNER/NAME/commits/SHA/check-runs` (needs `Checks: Read`; a classic token with the scope `repo` has it). `source` is `check-runs`.
 2. Only when that answers 403 (not 401, 404, 429, 5xx, not a rate limit): `GET /repos/OWNER/NAME/actions/runs?head_sha=SHA&per_page=100`
-   (`Actions: Read`; a private repository gives a fine-grained token no check runs, because `Checks` is not offered for fine-grained tokens, so that read ends here). Per workflow and event the newest run of
+   (`Actions: Read`). GitHub documents private check-run access for classic tokens with `repo` and GitHub App tokens with `Checks: Read`; it lists no fine-grained personal access token for this endpoint ([GitHub REST reference](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)). Per workflow and event the newest run of
    that commit counts (`created_at`, then `run_attempt`, then `id`); a run of another commit is ignored; the run is classified
    like a check run. No run is the class `none`: that says there is no Actions run for the head, not that there is no CI (see
    "What the two ways see"); it is not an error and no finding. `source` is `actions-runs`.
@@ -548,7 +548,7 @@ What the two ways see differs, and the `source` says which one was used:
   the `dynamic` runs of Dependabot updates, or `issue_comment` runs): an older red run is hidden by a newer green one, while
   `check-runs` shows it red. Observed on `cli/cli` at `trunk`: `check-runs` listed each of three Dependabot executions, the Actions way
   kept one per workflow and event.
-- Observed 2026-11-17: the same fine-grained token read check runs of public repositories (`via check runs`) and got 403 for a private one.
+- Observed 2026-11-17: the same fine-grained personal access token read check runs of public repositories (`via check runs`) and got 403 for a private one.
 
 When both ways are refused the read is `forbidden` and the cause names both rights: `forbidden: the token can read neither check
 runs nor Actions runs; it needs Checks: Read (classic token: scope repo) or Actions: Read`. Any other failure (401, 404, rate limit,
@@ -710,8 +710,7 @@ creates). The token is never printed or logged. Without a token everything works
 (and the notes say so) and fetching private repositories (the error says to set `GH_TOKEN` or `GITHUB_TOKEN`).
 Only `github.com` remotes are used for REST; the fetch offers the token to `github.com` over https only, as user
 `x-access-token`. HTTPS from `ureq` uses the platform trust store (on Linux, the system CA bundle). Certificate
-verification stays on. The Mozilla roots bundled with ureq are not used. The check class of a head needs `Checks: Read` (`ready-check`, and `status` first; a classic token has it with the scope `repo`; `Checks` is not offered for fine-grained tokens, which get 403 for check runs of a private
-repository), or `Actions: Read`, which `status` (not `ready-check`) tries when GitHub answers 403 for check runs (see "CI of the default branch in `stw status`"). Both ways also read `/statuses`, which needs `Commit statuses: Read`. `STW_GITHUB_API_URL` points the REST calls at another base URL (tests, GitHub Enterprise).
+verification stays on. The Mozilla roots bundled with ureq are not used. The check class of a head needs `Checks: Read` (`ready-check`, and `status` first; a classic token has it with the scope `repo`; GitHub App tokens can have `Checks: Read`, and the documented check-run endpoint does not list fine-grained personal access tokens), or `Actions: Read`, which `status` (not `ready-check`) tries when GitHub answers 403 for check runs (see "CI of the default branch in `stw status`"). Both ways also read `/statuses`, which needs `Commit statuses: Read`. `STW_GITHUB_API_URL` points the REST calls at another base URL (tests, GitHub Enterprise).
 
 ## stw add
 
