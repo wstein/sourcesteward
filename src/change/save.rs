@@ -65,8 +65,11 @@ pub(super) fn explicit_base(ctx: &Ctx, cid: &str, rev: &str, head: ObjectId) -> 
         if !carries_id(ctx, cid, commit)? {
             return Err(Refusal::new(
                 "base-foreign-commit",
-                format!("commit {commit} between {base} and the head has no Stw-Id: {cid}"),
-                format!("stw change check {cid} --base {base}"),
+                format!(
+                    "commit {commit} between {base} and the head has no Stw-Id: {cid}; \
+                     `stw change save` adds it to the commits of the change (name a higher base if the commit is not yours)"
+                ),
+                format!("stw change save {cid}"),
             ));
         }
     }
@@ -147,7 +150,7 @@ pub(super) fn save(
             look,
         ));
     }
-    let head = head.ok_or_else(|| Refusal::failed("the worktree has no HEAD commit"))?;
+    let mut head = head.ok_or_else(|| Refusal::failed("the worktree has no HEAD commit"))?;
     if let Some(expect) = expect {
         if full_id(expect)? != change.head {
             return Err(Refusal::new(
@@ -170,12 +173,20 @@ pub(super) fn save(
     let explicit = base
         .map(|rev| explicit_base(ctx, &cid, rev, head))
         .transpose()?;
+    // the commits of the change without a `Stw-Id` get it; the worktree moves to the rewritten head
+    let lacking = stamp::missing(ctx, &cid, change.base()?, head)?;
+    let mut stamped = None;
+    if !lacking.is_empty() && !dry_run {
+        let done = stamp::apply(ctx, &cid, change.base()?, head, &path)?;
+        head = done.new_head;
+        stamped = Some(done);
+    }
     let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
     if let Some(base) = explicit {
         update.set_base(base)?;
     }
     let now_base = update.change.base()?;
-    let mut report = Report::new(match (update.changed, dry_run) {
+    let mut report = Report::new(match (update.changed || !lacking.is_empty(), dry_run) {
         (false, _) => "unchanged",
         (true, true) => "planned",
         (true, false) => "done",
@@ -183,6 +194,16 @@ pub(super) fn save(
     report.field("previous_head", json!(change.head.to_string()));
     report.field("new_head", json!(head.to_string()));
     report.field("kind", json!(update.kind));
+    match &stamped {
+        Some(done) => {
+            report.field("stamped", stamp::field(&done.rewritten));
+            report.field("backup_ref", json!(done.backup_ref));
+        }
+        None => report.field(
+            "stamped",
+            json!(lacking.iter().map(ToString::to_string).collect::<Vec<_>>()),
+        ),
+    }
     if base.is_some() {
         report.field("base", json!(now_base.to_string()));
     }
@@ -202,7 +223,11 @@ pub(super) fn save(
     let mut carry = None;
     if update.changed && !dry_run {
         after = write_update(ctx, &change, &update)?;
-        report.writes = vec!["local-ref", "file"];
+        report.writes = if stamped.is_some() {
+            vec!["local-ref", "worktree-head", "file"]
+        } else {
+            vec!["local-ref", "file"]
+        };
         if matches!(update.kind, Some("rebase" | "rewrite")) {
             carry = local_review::carry_after_rewrite(ctx, &cid);
         }
@@ -246,6 +271,17 @@ pub(super) fn save(
             },
         ),
     };
+    match (&stamped, lacking.len()) {
+        (Some(done), _) => report.text.push_str(&format!(
+            "added Stw-Id: {cid} to {} commit(s); backup {} holds the head before\n",
+            done.rewritten.len(),
+            done.backup_ref
+        )),
+        (None, n) if n > 0 => report
+            .text
+            .push_str(&format!("would add Stw-Id: {cid} to {n} commit(s)\n")),
+        _ => {}
+    }
     if let Some(row) = carry {
         report.text.push_str(&carry_line(&row));
         report.field("carry", row);

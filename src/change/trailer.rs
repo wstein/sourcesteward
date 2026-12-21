@@ -110,6 +110,79 @@ pub(super) fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
     Ok(())
 }
 
+/// The message with its one canonical `Stw-Id: <cid>` trailer line, without the final newline. A message that has no
+/// trailer line of that key gets one appended; one that has any is accepted only if it is exactly the canonical one.
+pub(super) fn prepared_message(ctx: &Ctx, cid: &str, raw: &[u8]) -> Result<Vec<u8>> {
+    let line = canonical_line(cid);
+    let lines = accepted_lines(cid);
+    let parsed = parse(ctx, raw)?;
+    let mut prepared = raw.to_vec();
+    if candidates(raw).next().is_none() {
+        prepared.push(b'\n');
+        if parsed.is_empty() {
+            prepared.push(b'\n');
+        }
+        prepared.extend_from_slice(&line);
+        if !unit_trailer(&parse(ctx, &prepared)?, &lines) {
+            return Err(trailer_error(cid, "commit message"));
+        }
+    } else if !unit_trailer(raw, &lines) || !unit_trailer(&parsed, &lines) {
+        return Err(trailer_error(cid, "commit message"));
+    }
+    Ok(prepared)
+}
+
+/// Has the commit no line of the `Stw-Id` key at all (the only case `save` repairs)?
+pub(super) fn lacks_trailer(ctx: &Ctx, oid: ObjectId) -> Result<bool> {
+    let commit = ctx.repo.find_commit(oid)?;
+    Ok(candidates(commit.message_raw()?).next().is_none())
+}
+
+/// The commits of the Change above `base` up to `head`, oldest first, merges aside: the commits that no
+/// local or remote-tracking branch contains. A base that is older than the work after a rebase would
+/// otherwise list the commits of the target as the Change's own.
+pub(super) fn own_commits(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<Vec<ObjectId>> {
+    if !crate::repo::is_ancestor(&ctx.repo, base, head)? {
+        return Ok(Vec::new());
+    }
+    let mut hidden = vec![base];
+    for prefix in ["refs/heads/", "refs/remotes/"] {
+        for found in ctx.repo.references()?.prefixed(prefix)? {
+            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            if let Some(tip) = found.try_id().and_then(|id| {
+                let commit = id.object().ok()?.peel_to_commit().ok()?;
+                Some(commit.id)
+            }) {
+                hidden.push(tip);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for info in ctx.repo.rev_walk([head]).with_hidden(hidden).all()? {
+        let id = info?.id;
+        if ctx.repo.find_commit(id)?.parent_ids().count() < 2 {
+            out.push(id);
+        }
+    }
+    out.reverse();
+    Ok(out)
+}
+
+/// `prepare` and `land`: every own commit of the Change up to `tip` carries its trailer.
+pub(super) fn require_all(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<()> {
+    for oid in own_commits(ctx, base, tip)? {
+        if lacks_trailer(ctx, oid)? {
+            return Err(Refusal::new(
+                "missing-change-trailer",
+                format!("commit {oid} of change {cid} has no Stw-Id: {cid} trailer; save adds it"),
+                format!("stw change save {cid}"),
+            ));
+        }
+        verify(ctx, cid, oid)?;
+    }
+    Ok(())
+}
+
 pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool) -> Result<Report> {
     let cid = selected_id(ctx, typed)?;
     let _lock = ctx.lock(&cid)?;
@@ -136,23 +209,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
             "stw change commit --help",
         ));
     }
-    let raw = message.as_bytes();
-    let line = canonical_line(&cid);
-    let lines = accepted_lines(&cid);
-    let parsed = parse(ctx, raw)?;
-    let mut prepared = raw.to_vec();
-    if candidates(raw).next().is_none() {
-        prepared.push(b'\n');
-        if parsed.is_empty() {
-            prepared.push(b'\n');
-        }
-        prepared.extend_from_slice(&line);
-        if !unit_trailer(&parse(ctx, &prepared)?, &lines) {
-            return Err(trailer_error(&cid, "commit message"));
-        }
-    } else if !unit_trailer(raw, &lines) || !unit_trailer(&parsed, &lines) {
-        return Err(trailer_error(&cid, "commit message"));
-    }
+    let mut prepared = prepared_message(ctx, &cid, message.as_bytes())?;
     prepared.push(b'\n');
 
     require_same_head(ctx, &admin, before)?;

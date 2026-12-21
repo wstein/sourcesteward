@@ -586,7 +586,7 @@ fn worktree_matches_index(repo: &gix::Repository, files: &WorktreeSnapshot) -> b
     })
 }
 
-fn snapshot(repo: &gix::Repository, head: ObjectId) -> Result<String, Fail> {
+pub(crate) fn snapshot(repo: &gix::Repository, head: ObjectId) -> Result<String, Fail> {
     let (run, prev, blob) = take_run_with(repo, COUNTER_TRIES, &mut |_| {}).map_err(|e| {
         fail(
             "apply-failed",

@@ -730,6 +730,13 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
     let proved = prove_all(ctx, &tips, old)?;
     let contained = proved.is_ok();
+    if !contained {
+        // every own commit carries `Stw-Id`; `stw change save` adds a missing one
+        let base = update.change.base()?;
+        for tip in &tips {
+            super::trailer::require_all(ctx, cid, base, *tip)?;
+        }
+    }
     if options.reviewed && contained {
         return Err(Refusal::new(
             "reviewed-land-needs-fast-forward",
@@ -1249,6 +1256,7 @@ pub fn prepare(
     require_reviewed(&[change.head], Some(expected_head), cid)?;
     let target = target(ctx, Some(into))?;
     target_lease(&target, old, ctx.reference(&target.refname)?)?;
+    super::trailer::require_all(ctx, cid, change.base()?, change.head)?;
     let place = close::place(ctx, &change)?;
     let (ws, admin) = place.here().ok_or_else(|| {
         Refusal::new(
