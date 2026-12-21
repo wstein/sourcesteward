@@ -14,13 +14,21 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use super::store::{Ctx, CLOSED, LIVE};
-use super::{id, Result};
+use super::{id, Refusal, Result};
 
 /// The ids of a repository and their phases: open (live) or closed (landed, abandoned).
 pub(super) struct Index {
     open: BTreeSet<String>,
     /// Closed ids that are not open as well.
     closed: BTreeSet<String>,
+}
+
+/// What a command does with the change that it resolves (D-31b): a command that only reads follows the
+/// open-first rule, a command that changes a change or its record does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    Read,
+    Write,
 }
 
 /// What a typed prefix names.
@@ -73,6 +81,13 @@ impl Index {
     }
 
     /// The change that `wanted` (normalized, a prefix or a full id) names. A full id names itself.
+    /// The shortest prefix of `open`, longer than the typed one, that no closed change fits.
+    pub(super) fn clear_of_closed<'a>(&self, open: &'a str, typed_len: usize) -> Option<&'a str> {
+        (typed_len + 1..open.len())
+            .filter_map(|n| open.get(..n))
+            .find(|prefix| !self.closed.iter().any(|c| c.starts_with(prefix)))
+    }
+
     pub(super) fn find(&self, wanted: &str) -> Found {
         if self.open.contains(wanted) || self.closed.contains(wanted) {
             return Found::One(wanted.to_string());
@@ -118,6 +133,29 @@ pub(super) fn note(line: String) {
 /// The notes since the last call, each once.
 pub(crate) fn take_notes() -> Vec<String> {
     NOTES.with(|notes| std::mem::take(&mut *notes.borrow_mut()))
+}
+
+/// The refusal of a command that writes when `typed` names the open change `open` only by the open-first rule.
+pub(super) fn needs_full_id(
+    typed: &str,
+    open: &str,
+    closed: &[String],
+    longer: Option<&str>,
+) -> Refusal {
+    let way = match longer {
+        Some(prefix) => {
+            format!("the full id {open} or the longer prefix {prefix}, which no closed change fits")
+        }
+        None => format!("the full id {open}"),
+    };
+    Refusal::usage(
+        "needs-full-id",
+        format!(
+            "{typed} names the open change {open}, but closed changes fit it too ({}): a command that changes a change needs {way}",
+            closed.join(", ")
+        ),
+        format!("stw change show {open}"),
+    )
 }
 
 /// The note for a prefix that named an open change although closed ones fit as well.
@@ -235,6 +273,25 @@ mod tests {
             Found::Ambiguous(vec![D.into(), C.into()])
         );
         assert_eq!(idx.find("GGGG13"), Found::One(C.into()));
+    }
+
+    #[test]
+    fn a_longer_prefix_that_no_closed_change_fits_is_found() {
+        let idx = index(&["XZ88V3Y8QCZV"], &["XZ88V3Y800000"]);
+        assert_eq!(idx.clear_of_closed("XZ88V3Y8QCZV", 4), Some("XZ88V3Y8Q"));
+        assert_eq!(idx.clear_of_closed("XZ88V3Y8QCZV", 9), Some("XZ88V3Y8QC"));
+        // the full id is the way when no shorter prefix is clear
+        assert_eq!(idx.clear_of_closed("XZ88V3Y8QCZV", 11), None);
+        assert_eq!(
+            index(&["XZ88V3Y8QCZV"], &[]).clear_of_closed("XZ88V3Y8QCZV", 4),
+            Some("XZ88V")
+        );
+        assert_eq!(
+            needs_full_id("XZ88", "XZ88V3Y8QCZV", &["XZ88V3Y800000".into()], Some("XZ88V3Y8Q")).message,
+            "XZ88 names the open change XZ88V3Y8QCZV, but closed changes fit it too (XZ88V3Y800000): \
+             a command that changes a change needs the full id XZ88V3Y8QCZV or the longer prefix XZ88V3Y8Q, \
+             which no closed change fits"
+        );
     }
 
     #[test]

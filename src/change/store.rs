@@ -151,8 +151,18 @@ impl Ctx {
         Ok(out)
     }
 
-    /// The full id that typed text (a full id or a unique prefix) names, live or closed.
+    /// The full id that typed text (a full id or a unique prefix) names, live or closed, for a command that reads.
     pub fn resolve(&self, typed: &str) -> Result<String> {
+        self.resolve_for(typed, shortid::Access::Read)
+    }
+
+    /// The same for a command that changes a change or its record: a prefix that names an open change only
+    /// because the open one comes before closed ones is refused (D-31b).
+    pub fn resolve_for_write(&self, typed: &str) -> Result<String> {
+        self.resolve_for(typed, shortid::Access::Write)
+    }
+
+    pub(super) fn resolve_for(&self, typed: &str, access: shortid::Access) -> Result<String> {
         let wanted = id::normalize(typed).ok_or_else(|| {
             Refusal::usage(
                 "bad-id",
@@ -163,9 +173,14 @@ impl Ctx {
                 "stw change --all",
             )
         })?;
-        match shortid::Index::load(self)?.find(&wanted) {
+        let index = shortid::Index::load(self)?;
+        match index.find(&wanted) {
             shortid::Found::One(cid) => Ok(cid),
             shortid::Found::OpenFirst { open, closed } => {
+                if access == shortid::Access::Write {
+                    let longer = index.clear_of_closed(&open, wanted.len());
+                    return Err(shortid::needs_full_id(&wanted, &open, &closed, longer));
+                }
                 shortid::note(shortid::open_first_note(&wanted, &open, &closed));
                 Ok(open)
             }
