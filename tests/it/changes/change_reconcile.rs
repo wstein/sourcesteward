@@ -258,6 +258,20 @@ fn without_a_default_branch_nothing_is_guessed() {
 }
 
 #[test]
+fn a_change_without_commits_is_not_the_one_work_head_and_stays_open() {
+    let (fx, _bare) = with_origin();
+    // its head is the base, which main has: only the missing work of its own keeps it open
+    let (id, ws) = start(&fx.path);
+    let before = state(&fx);
+    let doc = json(&fx.path, &["reconcile", &id], 0);
+    let one = row(&doc, &id);
+    assert_eq!(one["state"], "skipped", "{doc}");
+    assert_eq!(one["code"], "no-commits", "{doc}");
+    assert_eq!(state(&fx), before);
+    assert!(ws.exists());
+}
+
+#[test]
 fn an_unreadable_target_is_a_warning_and_the_change_stays_open() {
     let (fx, _bare) = with_origin();
     let (id, ws) = start(&fx.path);
