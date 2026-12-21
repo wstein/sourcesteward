@@ -59,7 +59,11 @@ fn corrupt(fx: &Fx, reference: &str) -> String {
 fn warnings(doc: &Value) -> Vec<String> {
     doc["warnings"]
         .as_array()
-        .map(|rows| rows.iter().map(|w| w.as_str().unwrap().to_string()).collect())
+        .map(|rows| {
+            rows.iter()
+                .map(|w| w.as_str().unwrap().to_string())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -110,7 +114,10 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
     assert_eq!(doc["subjects"][0]["subject"], format!("change:{other}"));
     let rows = warnings(&doc);
     assert_eq!(rows.len(), 1, "{doc}");
-    assert!(rows[0].contains(&broken) && rows[0].contains(&doubled), "{rows:?}");
+    assert!(
+        rows[0].contains(&broken) && rows[0].contains(&doubled),
+        "{rows:?}"
+    );
     // --all lists the readable Changes and the warning
     let all = review(&ws, "terra-1", &["status", "--all"], 0);
     assert_eq!(all["subjects"].as_array().unwrap().len(), 1, "{all}");
@@ -123,7 +130,10 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
         .output()
         .unwrap();
     let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.starts_with(&format!("Warning: Change {broken}")), "{text}");
+    assert!(
+        text.starts_with(&format!("Warning: Change {broken}")),
+        "{text}"
+    );
     // the inbox keeps working
     let inbox = review(&ws, "terra-1", &["inbox"], 0);
     assert_eq!(warnings(&inbox), rows);
@@ -145,9 +155,18 @@ fn save_after_a_reset_to_an_earlier_head_writes_no_second_edge_to_it() {
     let refused = change(&ws, &["save", &id], 1);
     assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
     let message = refused["error"]["message"].as_str().unwrap();
-    assert!(message.contains(&first) && message.contains(&saved), "{message}");
+    assert!(
+        message.contains(&first) && message.contains(&saved),
+        "{message}"
+    );
     assert_eq!(record(&fx, &id), before);
-    assert_eq!(git(&fx.path, &["rev-parse", &format!("refs/stw/changes/{id}/head")]), saved);
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{id}/head")]
+        ),
+        saved
+    );
     // the way on: back to the recorded head, new work on top
     git(&ws, &["reset", "--hard", &saved]);
     let third = commit(&ws, "three.txt", "three\n", "Work three");
@@ -171,7 +190,10 @@ fn save_after_a_reset_to_an_earlier_head_writes_no_second_edge_to_it() {
 fn an_ordinary_save_chain_never_repeats_a_head() {
     let fx = fixture();
     let (id, ws, _) = two_saved(&fx);
-    git(&ws, &["commit", "-q", "--amend", "-m", "Work two, reworded"]);
+    git(
+        &ws,
+        &["commit", "-q", "--amend", "-m", "Work two, reworded"],
+    );
     change(&ws, &["save", &id], 0);
     commit(&ws, "three.txt", "three\n", "Work three");
     change(&ws, &["save", &id], 0);
@@ -201,12 +223,25 @@ fn a_gate_does_not_skip_an_unreadable_parent_of_the_stack() {
         &fx.path,
         "sol-1",
         &[
-            "comment", "--head", &parent_head, "--file", "one.txt", "--line", "1", "--severity",
-            "blocking", "--text", "Fix parent",
+            "comment",
+            "--head",
+            &parent_head,
+            "--file",
+            "one.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Fix parent",
         ],
         0,
     );
-    let doc = change(&fx.path, &["start", "--name", "Child", "--base", &parent_head], 0);
+    let doc = change(
+        &fx.path,
+        &["start", "--name", "Child", "--base", &parent_head],
+        0,
+    );
     let id = doc["change"]["id"].as_str().unwrap().to_string();
     let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
     let head = commit(&ws, "child.txt", "child\n", "Child patch");
@@ -217,15 +252,29 @@ fn a_gate_does_not_skip_an_unreadable_parent_of_the_stack() {
     review(
         &fx.path,
         "sol-2",
-        &["post", "--head", &head, "--vote", "Code-Review=+2", "--body-file", reason.to_str().unwrap()],
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
         0,
     );
-    assert_eq!(review(&fx.path, "terra-2", &["check", &id], 1)["code"], "stack-blocked");
+    assert_eq!(
+        review(&fx.path, "terra-2", &["check", &id], 1)["code"],
+        "stack-blocked"
+    );
     // the parent entry breaks: the check cannot say that the stack is free
     corrupt(&fx, &format!("refs/stw/changes/{parent}/meta"));
     let refused = review(&fx.path, "terra-2", &["check", &id], 3);
     assert_eq!(refused["code"], "incomplete", "{refused}");
-    assert!(refused["message"].as_str().unwrap().contains(&parent), "{refused}");
+    assert!(
+        refused["message"].as_str().unwrap().contains(&parent),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -236,13 +285,23 @@ fn an_unreadable_record_is_a_warning_line_too() {
     fs::write(&file, "this is not json\n").unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
     fs::remove_file(&file).unwrap();
-    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{broken}/meta"), &blob]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{broken}/meta"),
+            &blob,
+        ],
+    );
     let (other, ws, _) = two_saved(&fx);
     review(&ws, "terra-1", &["start", &other], 0);
     let all = review(&ws, "terra-1", &["status", "--all"], 0);
     let rows = warnings(&all);
     assert_eq!(rows.len(), 1, "{all}");
-    assert!(rows[0].starts_with(&format!("Change {broken}: ")), "{rows:?}");
+    assert!(
+        rows[0].starts_with(&format!("Change {broken}: ")),
+        "{rows:?}"
+    );
 }
 
 #[test]
@@ -301,7 +360,15 @@ fn a_change_next_to_a_broken_entry_stays_clear() {
     review(
         &fx.path,
         "sol-9",
-        &["post", "--head", &lone_head, "--vote", "Code-Review=+2", "--body-file", body],
+        &[
+            "post",
+            "--head",
+            &lone_head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            body,
+        ],
         0,
     );
     let before = review(&fx.path, "terra-1", &["check", &lone], 0);
@@ -325,7 +392,15 @@ fn stacked(fx: &Fx, base: &str, name: &str, agent: &str) -> (String, String) {
     review(
         &fx.path,
         "sol-9",
-        &["post", "--head", &head, "--vote", "Code-Review=+2", "--body-file", body],
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            body,
+        ],
         0,
     );
     (id, head)
@@ -341,19 +416,34 @@ fn a_broken_grandparent_blocks_the_check_of_the_child_for_both_kinds_of_breakage
         &fx.path,
         "sol-1",
         &[
-            "comment", "--head", &grand_head, "--file", "one.txt", "--line", "1", "--severity",
-            "blocking", "--text", "Fix grandparent",
+            "comment",
+            "--head",
+            &grand_head,
+            "--file",
+            "one.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Fix grandparent",
         ],
         0,
     );
     let (_, parent_head) = stacked(&fx, &grand_head, "parent", "terra-3");
     let (child, _) = stacked(&fx, &parent_head, "child", "terra-4");
-    assert_eq!(review(&fx.path, "terra-4", &["check", &child], 1)["code"], "stack-blocked");
+    assert_eq!(
+        review(&fx.path, "terra-4", &["check", &child], 1)["code"],
+        "stack-blocked"
+    );
     let meta = format!("refs/stw/changes/{grand}/meta");
     let good = git(&fx.path, &["rev-parse", &meta]);
     // a doubled head
     corrupt(&fx, &meta);
-    assert_eq!(review(&fx.path, "terra-4", &["check", &child], 3)["code"], "incomplete");
+    assert_eq!(
+        review(&fx.path, "terra-4", &["check", &child], 3)["code"],
+        "incomplete"
+    );
     // a record that is no JSON: only its head refs say that it holds the base
     git(&fx.path, &["update-ref", &meta, &good]);
     let file = fx.path.join("not-json");
@@ -363,7 +453,10 @@ fn a_broken_grandparent_blocks_the_check_of_the_child_for_both_kinds_of_breakage
     git(&fx.path, &["update-ref", &meta, &blob]);
     let refused = review(&fx.path, "terra-4", &["check", &child], 3);
     assert_eq!(refused["code"], "incomplete", "{refused}");
-    assert!(refused["message"].as_str().unwrap().contains(&grand), "{refused}");
+    assert!(
+        refused["message"].as_str().unwrap().contains(&grand),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -372,7 +465,10 @@ fn abandon_with_a_head_ref_moved_outside_stw_says_so() {
     let (id, ws, first) = two_saved(&fx);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     git(&ws, &["reset", "--hard", &first]);
-    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{id}/head"), &base]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), &base],
+    );
     let refused = change(&fx.path, &["abandon", &id], 1);
     assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
 }

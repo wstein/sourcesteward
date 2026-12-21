@@ -8,9 +8,9 @@ use std::path::Path;
 use gix::ObjectId;
 use serde_json::json;
 
-use super::{Refusal, Result};
 use super::proof::{changed_paths, entry};
 use super::store::{Change, Ctx};
+use super::{Refusal, Result};
 use crate::patch_id::commit_patch_id;
 use crate::repo::{is_ancestor, range_commits};
 
@@ -722,9 +722,10 @@ pub fn repair(ctx: &Ctx, change: &Change, log: &[Entry]) -> Result<(Change, Vec<
     Ok((next, healed))
 }
 
-/// `save` only: a worktree head that an edge of the change already named would be a second edge to that head, and the
-/// sequence of patch sets would repeat it. `close` and `land` read the worktree as it is (a checkout back to saved work is
-/// normal there) and write the edge as before.
+/// A worktree head that an edge of the change already named would be a second edge to that head, and the sequence of
+/// patch sets would repeat it (the base too: the first move to it is saved, the second is not). `save` and `abandon`
+/// call this; `land` reads the worktree as it is (a checkout back to the work head is normal there) and refuses a
+/// worktree that is not at the work head by itself.
 pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
     if head != change.head
         && change

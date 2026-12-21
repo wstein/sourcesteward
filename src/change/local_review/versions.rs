@@ -186,7 +186,11 @@ pub(super) fn unreadable_holding(ctx: &Ctx, head: ObjectId) -> Result<Option<Str
         }
         if let Ok(change) = ctx.load(&id) {
             heads.insert(change.head);
-            heads.extend(change.facts("edge").filter_map(|edge| oid(text(edge, "new"))));
+            heads.extend(
+                change
+                    .facts("edge")
+                    .filter_map(|edge| oid(text(edge, "new"))),
+            );
         } else if heads.is_empty() {
             return Ok(Some(line));
         }
