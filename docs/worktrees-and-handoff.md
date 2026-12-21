@@ -821,3 +821,22 @@ branch. `--reviewed` fast-forwards the target itself. If the target
 was fast-forwarded by hand to the reviewed head, run `land` without `--reviewed`
 to close the Change; `--reviewed` refuses that state with
 `reviewed-land-target-has-head`. Ordinary landing remains available through the existing command.
+
+## Land a topic branch: `stw topic plan` and `stw topic apply`
+
+`stw topic plan BRANCH --pr N --out FILE [--github OWNER/NAME] [-C PATH]` reads and writes one plan file outside the
+repository: branch heads (local and remote), the commits with author, committer and `Stw-Id`, the review verdict of
+every Change, the pull request (state, draft, head, base) and its checks, and the steps. The read starts with
+`git fetch origin`, which writes the remote-tracking refs; nothing else is written. The plan is blocked (exit 1) unless
+the topic is a linear fast-forward of `origin/main` with at least one commit, local and remote topic are equal, every
+commit has one `Stw-Id` and the identity of the Git configuration, every Change has a CLEAR on the last topic commit
+of that Change, the pull request is open, targets `main` and has the topic head, and every check is `SUCCESS` (skipped
+and neutral checks block; the owner has not decided this yet).
+
+`stw topic apply FILE [--dry-run] [--resume]` is for the owner and refuses when `STW_AGENT` is set (also empty). It reads
+the whole state again and compares it field by field with the plan; any deviation refuses (exit 2, nothing written).
+The plan has no expiry. When equal it prints the summary, pushes `topic:main` (fast-forward, no force, no tags),
+fetches, waits for the pull request to be `MERGED` (`STW_TOPIC_PR_WAIT` seconds, 0 to 600, default 30), deletes the
+remote topic branch (lease on the planned head, full name) and the local one (only at the planned head, not checked out
+in a worktree). A pull request that is not `MERGED` after the push ends with exit 1 and `pr-not-merged`; `--resume`
+takes the steps after the push. `--dry-run` takes no step, also with `--resume`.
