@@ -729,6 +729,150 @@ impl<'a> RepoGit<'a> {
     fn open(&self, step: &'static str) -> Result<gix::Repository, ReadError> {
         crate::repo::open_isolated(&self.dir).map_err(|e| ReadError::gix(step, e))
     }
+
+    fn git_range_rows(
+        &self,
+        old_base: &str,
+        old_head: &str,
+        new_base: &str,
+        new_head: &str,
+    ) -> Result<Vec<Row>, ReadError> {
+        let step = "range-diff";
+        let h =
+            |s: &str| Hex40::parse(s).ok_or_else(|| ReadError::gix(step, "not a 40-hex commit id"));
+        let out = self
+            .runner
+            .run(
+                &self.dir,
+                Op::RangeDiff {
+                    old_base: h(old_base)?,
+                    old_head: h(old_head)?,
+                    new_base: h(new_base)?,
+                    new_head: h(new_head)?,
+                },
+            )
+            .map_err(|e| ReadError::git(step, &e))?;
+        parse_range_diff(&String::from_utf8_lossy(&out.stdout)).map_err(|m| ReadError {
+            step,
+            via: git_runner::VIA,
+            kind: "output".into(),
+            unsupported: false,
+            message: m,
+        })
+    }
+
+    /// Confirm each pair independently with range-diff. The caller still checks the cumulative
+    /// and per-commit patch IDs including binary blob contents before accepting a carry-over.
+    fn binary_positional_rows(&self, r: &Request) -> Option<Vec<Row>> {
+        let repo = self.open("range-diff").ok()?;
+        let old = linear_range(&repo, &r.old_base, &r.old_head)?;
+        let new = linear_range(&repo, &r.new_base, &r.new_head)?;
+        if old.len() != new.len()
+            || !old
+                .iter()
+                .any(|&pair| binary_change(&repo, pair) == Some(true))
+        {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(old.len());
+        for (index, ((old_base, old_head), (new_base, new_head))) in
+            old.iter().zip(&new).enumerate()
+        {
+            let single = self
+                .git_range_rows(
+                    &old_base.to_string(),
+                    &old_head.to_string(),
+                    &new_base.to_string(),
+                    &new_head.to_string(),
+                )
+                .ok()?;
+            if single
+                != [Row {
+                    old: Some(1),
+                    mark: '=',
+                    new: Some(1),
+                }]
+            {
+                return None;
+            }
+            let position = (index + 1) as u32;
+            rows.push(Row {
+                old: Some(position),
+                mark: '=',
+                new: Some(position),
+            });
+        }
+        Some(rows)
+    }
+}
+
+/// The (parent, commit) pairs of a linear range, oldest first. Any non-linear or unreadable range
+/// retains the original range-diff refusal.
+fn linear_range(
+    repo: &gix::Repository,
+    base: &str,
+    head: &str,
+) -> Option<Vec<(gix::ObjectId, gix::ObjectId)>> {
+    let base = gix::ObjectId::from_hex(base.as_bytes()).ok()?;
+    let mut head = gix::ObjectId::from_hex(head.as_bytes()).ok()?;
+    let mut pairs = Vec::new();
+    while head != base {
+        if pairs.len() >= MAX_COMMITS {
+            return None;
+        }
+        let commit = repo.find_commit(head).ok()?;
+        let mut parents = commit.parent_ids();
+        let parent = parents.next()?.detach();
+        if parents.next().is_some() {
+            return None;
+        }
+        pairs.push((parent, head));
+        head = parent;
+    }
+    pairs.reverse();
+    Some(pairs)
+}
+
+fn binary_change(
+    repo: &gix::Repository,
+    (parent, commit): (gix::ObjectId, gix::ObjectId),
+) -> Option<bool> {
+    use gix::diff::tree_with_rewrites::Change;
+    let before = repo.find_commit(parent).ok()?.tree().ok()?;
+    let after = repo.find_commit(commit).ok()?.tree().ok()?;
+    let changes = repo
+        .diff_tree_to_tree(
+            &before,
+            &after,
+            gix::diff::Options::default().with_rewrites(None),
+        )
+        .ok()?;
+    let is_binary = |mode: gix::objs::tree::EntryMode, id| {
+        if mode.is_blob() {
+            Some(patch_id::is_binary(&repo.find_blob(id).ok()?.data))
+        } else {
+            Some(false)
+        }
+    };
+    for change in changes {
+        let hit = match change {
+            Change::Addition { entry_mode, id, .. } | Change::Deletion { entry_mode, id, .. } => {
+                is_binary(entry_mode, id)?
+            }
+            Change::Modification {
+                previous_entry_mode,
+                previous_id,
+                entry_mode,
+                id,
+                ..
+            } => is_binary(previous_entry_mode, previous_id)? || is_binary(entry_mode, id)?,
+            Change::Rewrite { .. } => return None,
+        };
+        if hit {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 fn oid(step: &'static str, s: &str) -> Result<gix::ObjectId, ReadError> {
@@ -845,27 +989,17 @@ impl Git for RepoGit<'_> {
     }
 
     fn range_rows(&self, r: &Request) -> Result<Vec<Row>, ReadError> {
-        let step = "range-diff";
-        let h =
-            |s: &str| Hex40::parse(s).ok_or_else(|| ReadError::gix(step, "not a 40-hex commit id"));
-        let out = self
-            .runner
-            .run(
-                &self.dir,
-                Op::RangeDiff {
-                    old_base: h(&r.old_base)?,
-                    old_head: h(&r.old_head)?,
-                    new_base: h(&r.new_base)?,
-                    new_head: h(&r.new_head)?,
-                },
-            )
-            .map_err(|e| ReadError::git(step, &e))?;
-        parse_range_diff(&String::from_utf8_lossy(&out.stdout)).map_err(|m| ReadError {
-            step,
-            via: git_runner::VIA,
-            kind: "output".into(),
-            unsupported: false,
-            message: m,
-        })
+        let rows = self.git_range_rows(&r.old_base, &r.old_head, &r.new_base, &r.new_head)?;
+        // Binary patches can look identical to range-diff and be paired across positions. A crossed
+        // pairing can be checked again position by position, but only for a linear binary range.
+        if rows
+            .iter()
+            .any(|row| row.old.is_some() && row.new.is_some() && row.old != row.new)
+        {
+            if let Some(positional) = self.binary_positional_rows(r) {
+                return Ok(positional);
+            }
+        }
+        Ok(rows)
     }
 }

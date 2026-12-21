@@ -690,6 +690,42 @@ fn binary_intermediate() -> (Fx, [ObjectId; 4]) {
 }
 
 #[test]
+fn a_rebased_two_commit_binary_chain_is_proved_in_position_order() {
+    if skip() {
+        return;
+    }
+    let fx = Fx::new();
+    let m1 = fx.commit(None, &[("img.bin", Some("\0X"))], "base");
+    let chain = |base| {
+        let c1 = fx.commit(Some(base), &[("img.bin", Some("\0Y"))], &msg("feat: image"));
+        fx.commit(Some(c1), &[("img.bin", Some("\0Z"))], &msg("feat: image"))
+    };
+    let old = chain(m1);
+    let m2 = fx.commit(Some(m1), &[("extra", Some("base change\n"))], "new base");
+    let new = chain(m2);
+    let result = run(&fx, &[&s(old), &s(new), "--base", &s(m2)]);
+    assert_eq!(result.code, 0, "{}{}", result.text, result.err);
+    assert!(
+        result.check_line("commit-patches").contains(" ok "),
+        "{}",
+        result.text
+    );
+    let changed = fx.commit(Some(m2), &[("img.bin", Some("\0W"))], &msg("feat: image"));
+    let changed = fx.commit(
+        Some(changed),
+        &[("img.bin", Some("\0Z"))],
+        &msg("feat: image"),
+    );
+    let result = run(&fx, &[&s(old), &s(changed), "--base", &s(m2)]);
+    assert_eq!(result.code, 1, "{}{}", result.text, result.err);
+    assert!(
+        result.text.contains("commit-patch-differs"),
+        "{}",
+        result.text
+    );
+}
+
+#[test]
 fn a_binary_file_with_other_contents_in_an_intermediate_commit_is_not_proved() {
     if skip() {
         return;
