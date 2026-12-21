@@ -28,6 +28,7 @@ Commands:
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
   claim        Claim a local branch or Change, or check who holds its claim
+  data         Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
   worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
@@ -2889,6 +2890,141 @@ Options:
       --ref <TEXT>
           A local reference for the work, such as a ticket identifier
 
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw data`
+
+```text
+Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
+
+Usage: stw data [OPTIONS] <COMMAND>
+
+Commands:
+  append  Changes the repository: append one event (a JSON object from standard input) to a record
+  read    Reads one record: its events in order, or one of them
+  list    Reads the records, all or of one category
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+A record is a chain of events under refs/stw/data/<category>/<id>, one canonical JSON object per event; a change
+of a record is a new event. Categories: changes, backlog, decisions, debt-ledger, logbook (public) and dayboard,
+conflicts, conflict-pins (local, never pushed). An id is one name of letters, digits, `_` and `-` (at most 120).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw data append`
+
+```text
+Changes the repository: append one event (a JSON object from standard input) to a record
+
+Usage: stw data append [OPTIONS] <CATEGORY> <ID>
+
+Arguments:
+  <CATEGORY>
+          changes, backlog, decisions, debt-ledger, logbook, dayboard, conflicts or conflict-pins
+
+  <ID>
+          The record
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw data read`
+
+```text
+Reads one record: its events in order, or one of them
+
+Usage: stw data read [OPTIONS] <CATEGORY> <ID>
+
+Arguments:
+  <CATEGORY>
+
+
+  <ID>
+
+
+Options:
+      --event <N>
+          Only this event (1 is the first)
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw data list`
+
+```text
+Reads the records, all or of one category
+
+Usage: stw data list [OPTIONS] [CATEGORY]
+
+Arguments:
+  [CATEGORY]
+
+
+Options:
       --json
           Print one JSON object instead of text
 
