@@ -148,10 +148,18 @@ pub(crate) fn start(dir: &Path) -> (String, PathBuf) {
     )
 }
 
+/// A commit in `ws`. In the worktree of a change it is made with `stw change commit` (with its `Stw-Id` trailer): `save`,
+/// `prepare` and `land` take a commit without one only after `save` has added it.
 pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> String {
     fs::write(ws.join(file), content).unwrap();
     git(ws, &["add", "-A"]);
-    git(ws, &["commit", "-qm", message]);
+    let linked = fs::read_to_string(ws.join(".git")).is_ok_and(|t| t.contains("/worktrees/"));
+    if linked {
+        let doc = json(ws, &["commit", "-m", message], 0);
+        assert_eq!(doc["outcome"], "done", "{doc}");
+    } else {
+        git(ws, &["commit", "-qm", message]);
+    }
     git(ws, &["rev-parse", "HEAD"])
 }
 
