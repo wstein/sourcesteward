@@ -237,7 +237,7 @@ fn step(root: &Path, rel: String, rec: &mut SyncRec, o: &Opts) {
             base,
         );
     }
-    if status::changes(&sub, false).map_or(true, |c| c.dirty_paths > 0) {
+    if status::changes_opts(&sub, false, true).map_or(true, |c| c.dirty_paths > 0) {
         return put(
             rec,
             "skip",

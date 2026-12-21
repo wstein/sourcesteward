@@ -1070,3 +1070,22 @@ fn a_pinned_submodule_move_reports_pruned_refs() {
     assert!(r["reason"].as_str().unwrap().contains("pruned 1 remote-tracking ref(s): refs/remotes/origin/gone"), "{r}");
     assert_eq!(s.head(), s.c2);
 }
+
+#[test]
+fn a_pinned_submodule_with_an_unreadable_nested_submodule_can_move() {
+    let j = crate::synchronization::sync_journal::setup();
+    let holder = j.w.p("holder");
+    std::fs::create_dir(&holder).unwrap();
+    j.w.git(&holder, &["init", "-q"]);
+    j.w.commit(&holder, "holder.txt", "holder\n");
+    j.w.git(&holder, &["submodule", "add", "-q", j.ws_origin.to_str().unwrap(), "ws"]);
+    j.w.git(&holder, &["commit", "-q", "-m", "pin ws"]);
+    let nested = holder.join("ws");
+    j.w.git(&nested, &["checkout", "-q", "--detach", &j.ws_old]);
+    j.w.git(&nested, &["submodule", "update", "--init", "--", "sub"]);
+    std::fs::write(nested.join("sub/.git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
+    let (code, v, err) = j.w.stw(&holder, &["--submodules", "--offline", "--repo", "ws"]);
+    assert_eq!(code, 0, "{v} {err}");
+    assert_eq!(repo(&v, "ws")["result"], "submodule-moved", "{v}");
+    assert_eq!(j.w.git(&nested, &["rev-parse", "HEAD"]), j.ws_new);
+}
