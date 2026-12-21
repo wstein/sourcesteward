@@ -343,7 +343,8 @@ own and both named in the output (`evidence`):
 - `ancestor`: the saved head is an ancestor of the target tip.
 - `stw-id+patch-id`: every commit of the Change (base to head) has a commit on the target with the same `Stw-Id`
   trailer and the same patch (a rebase merge rewrites the SHAs, not the patch). A Change with only some commits
-  there is `partial` and stays open.
+  there is `partial` and stays open. A squash merge makes one new commit with another patch and no `Stw-Id` of the
+  Change's commits, so such a Change stays open: close it with `stw change abandon` or `stw change land`.
 
 The record is closed by the code of `land`, as `landed`, with the proof `kind: reconcile`, `via: reconcile`, the
 target ref, the evidence and the target tip; the worktree goes to the trash and `stw change reopen` is the way back.
