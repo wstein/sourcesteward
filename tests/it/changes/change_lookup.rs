@@ -295,9 +295,9 @@ fn a_forged_trailer_does_not_add_a_change_to_one_that_a_record_lists() {
     let (id, ws) = start(&fx.path);
     let (other, _) = start(&fx.path);
     assert_ne!(id, other);
-    let mine = gcommit(&ws, "one", "1\n", &format!("one\n\nStw-Id: {other}"));
-    // a branch holds the commit, so that save does not take it for an own commit with a foreign trailer
-    git(&ws, &["branch", "holds-the-commit", &mine]);
+    // a commit of the main line with a trailer of another change: no own commit, so save leaves it
+    let mine = gcommit(&fx.path, "one", "1\n", &format!("one\n\nStw-Id: {other}"));
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
     json(&fx.path, &["save", &id], 0);
     let doc = json(&fx.path, &["show", &mine], 0);
     assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");

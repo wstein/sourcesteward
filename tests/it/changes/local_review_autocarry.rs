@@ -625,9 +625,10 @@ fn prepare_carries_a_clear_over_a_rebase_when_the_target_changed_a_moved_file() 
     assert_carried(&fx, &id, &report, &old, 1);
 }
 
-/// A change whose saved head `old` has no `Stw-Id` (a branch holds it, so that save leaves it as it is) with a request and
-/// a CLEAR; the branch is then removed, so that the next save adds the trailer. Returns (id, worktree, old head).
+/// A change whose saved head `old` has no `Stw-Id` (the main line holds it for a moment, so that save leaves it as it is)
+/// with a request and a CLEAR; main is then put back, so that the next save adds the trailer. Returns (id, worktree, old).
 fn cleared_without_trailer(fx: &Fx) -> (String, std::path::PathBuf, String) {
+    let main = git(&fx.path, &["rev-parse", "main"]);
     let (id, ws) = start(&fx.path);
     let old = gcommit(
         &ws,
@@ -635,11 +636,11 @@ fn cleared_without_trailer(fx: &Fx) -> (String, std::path::PathBuf, String) {
         &LINES.replace("l6\n", "l6\nmine\n"),
         "Work one",
     );
-    git(&ws, &["branch", "holds-the-commit", &old]);
+    git(&fx.path, &["update-ref", "refs/heads/main", &old]);
     run(&ws, "terra-1", &["change", "save", &id], 0);
     review(&fx.path, "terra-1", &["start", &id], 0);
     vote(fx, "sol-1", &old, "Code-Review=+2");
-    git(&ws, &["branch", "-D", "holds-the-commit"]);
+    git(&fx.path, &["update-ref", "refs/heads/main", &main]);
     (id, ws, old)
 }
 

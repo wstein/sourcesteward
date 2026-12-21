@@ -248,3 +248,38 @@ fn prepare_refuses_a_saved_head_with_a_foreign_trailer() {
     refused(&doc, "foreign-change-trailer");
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), target);
 }
+
+/// Refs that point at an own commit, as a branch of the owner or `publish` leaves them.
+const POINTERS: [&str; 2] = ["refs/heads/keep", "refs/remotes/origin/fix"];
+
+#[test]
+fn a_ref_on_the_tip_does_not_keep_save_from_adding_the_trailer() {
+    for pointer in POINTERS {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        let one = plain(&ws, "b", "one");
+        git(&fx.path, &["update-ref", pointer, &one]);
+        let doc = json(&fx.path, &["save", &id], 0);
+        let head = doc["new_head"].as_str().unwrap();
+        assert_ne!(head, one, "{pointer}: {doc}");
+        assert_eq!(trailers(&ws, head, &id), 1, "{pointer}");
+        // the ref keeps the old commit: a published change pushes the new head with its lease
+        assert_eq!(git(&fx.path, &["rev-parse", pointer]), one);
+    }
+}
+
+#[test]
+fn land_and_prepare_refuse_a_commit_without_trailer_that_a_ref_points_at() {
+    for pointer in POINTERS {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        let one = plain(&ws, "b", "one");
+        git(&fx.path, &["update-ref", pointer, &one]);
+        let main = git(&fx.path, &["rev-parse", "main"]);
+        let doc = json(&fx.path, &["land", &id], 1);
+        refused(&doc, "missing-change-trailer");
+        assert_eq!(doc["error"]["next"], format!("stw change save {id}"), "{doc}");
+        assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
+    }
+}
