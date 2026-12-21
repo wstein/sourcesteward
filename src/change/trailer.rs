@@ -135,7 +135,8 @@ pub(super) fn prepared_message(ctx: &Ctx, cid: &str, raw: &[u8]) -> Result<Vec<u
 /// Has the commit no line of the `Stw-Id` key at all (the only case `save` repairs)?
 pub(super) fn lacks_trailer(ctx: &Ctx, oid: ObjectId) -> Result<bool> {
     let commit = ctx.repo.find_commit(oid)?;
-    Ok(candidates(commit.message_raw()?).next().is_none())
+    let none = candidates(commit.message_raw()?).next().is_none();
+    Ok(none)
 }
 
 /// The commits of the Change above `base` up to `head`, oldest first, merges aside: the commits that no
