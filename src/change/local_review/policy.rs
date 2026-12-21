@@ -403,6 +403,10 @@ impl PatchReview<'_> {
             .iter()
             .any(|row| row["severity"] == "blocking")
     }
+    /// A -1 or -2 stays (D-20261218-06), but no blocking finding is open any more: the reviewer has to vote again.
+    pub fn revote_needed(&self) -> bool {
+        self.state == "open" && self.assessment.verdict == "findings" && !self.blocking()
+    }
     /// A vote of the current patch set exists, but none of them blocks or makes a valid CLEAR:
     /// a +1, or a CLEAR of the author or owner.
     pub fn awaiting_clear(&self) -> bool {

@@ -1366,7 +1366,12 @@ fn check_failures(view: &policy::PatchReview<'_>, merged_ok: bool) -> Vec<String
         "clear" | "clear-carried" => (),
         "findings" => {
             for (author, vote) in &view.assessment.votes {
-                if vote.value < 0 {
+                if vote.value < 0 && view.revote_needed() {
+                    failures.push(format!(
+                        "Re-vote needed: {author} votes again; Code-Review={} stays until then and no blocking finding is open.",
+                        vote.value
+                    ));
+                } else if vote.value < 0 {
                     failures.push(format!(
                         "Code-Review={} from {author} requests changes.",
                         vote.value
@@ -1647,6 +1652,7 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
             (_, "unknown") => "unknown",
             _ if !view.has_request => "request-review",
             ("wip", _) => "finish-wip",
+            ("open", "findings") if view.revote_needed() => "re-vote",
             ("open", "findings") => "fix-findings",
             ("open", _) if view.blocking() => "fix-findings",
             ("open", _) if view.ready() => "ready",

@@ -122,7 +122,10 @@ need no CLEAR. Skip and reopen are unchanged.
 (`STW_AGENT` or `--as`) may, at any severity; the owner, the human and other reviewers get the warning `not-finding-author` and
 nothing is written. The state is `withdrawn` (it blocks nothing; an open finding is the only one that blocks), the note is
 required and stored; only an open finding can be withdrawn (`not-open` otherwise). A vote the reviewer cast stays as it is: a
--1 stays until the reviewer votes again. An older reader refuses chains with the state `withdrawn` as incomplete. The
+-1 stays until the reviewer votes again. Once no blocking finding is open any more (resolved, skipped or withdrawn) and a -1 or -2 is
+left, `review status` gives the workflow `next_action` `re-vote` (before: `fix-findings`) and `review check` names the reviewer
+("Re-vote needed: ... votes again") instead of "Open blocking findings."; the code stays `findings` and the phase
+`changes-requested`, a CLEAR comes only with the new vote of that reviewer. An older reader refuses chains with the state `withdrawn` as incomplete. The
 resolution row keeps the closing agent (`by`) next to `by_change` and
 `by_head`, and `review status` shows it. A subsequent target rewrite does not
 invalidate recorded evidence; reopen the finding if needed. The review chain stores the full target ID and

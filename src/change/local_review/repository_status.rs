@@ -199,7 +199,7 @@ fn unknown_row(ctx: &Ctx, id: &str) -> Value {
 fn action_rank(row: &Value) -> u8 {
     match row["workflow"]["next_action"].as_str() {
         Some("save") => 0,
-        Some("fix-findings") => 1,
+        Some("fix-findings" | "re-vote") => 1,
         _ => match row["phase"].as_str() {
             Some("changes-requested") => 1,
             Some("ready-to-land" | "ready-to-publish") => 2,
