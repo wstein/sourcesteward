@@ -1,0 +1,258 @@
+//! Short ids of changes: the shortest unique prefix in every display, an open change first when a
+//! prefix names several, and the full id wherever it is stored. Planted ids start at `G` so that
+//! the id of a real change never shares more than its first characters with them.
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{json, Value};
+
+use super::change::{commit, fixture, git, json as change, record, reference, start, stw, text};
+use crate::common::Fx;
+
+const OPEN_A: &str = "GGGG1234567AB";
+const OPEN_B: &str = "GGGG1299999XY";
+const CLOSED_C: &str = "GGGG1300000CD";
+/// Its first eight characters belong to `OPEN_A`.
+const CLOSED_D: &str = "GGGG1234999ZZ";
+
+/// A record with the head and facts of `from` under the id `to`, live or closed.
+fn plant(fx: &Fx, from: &str, to: &str, closed: bool) {
+    let mut meta = record(fx, from);
+    meta["id"] = json!(to);
+    let file = fx.path.join(format!(".git/plant-{to}.json"));
+    std::fs::write(&file, meta.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    let head = reference(fx, from, "head");
+    let namespace = if closed {
+        "refs/stw/recovery"
+    } else {
+        "refs/stw/changes"
+    };
+    for (leaf, value) in [("head", head), ("meta", blob)] {
+        git(
+            &fx.path,
+            &["update-ref", &format!("{namespace}/{to}/{leaf}"), &value],
+        );
+    }
+}
+
+/// A repository with one real change and the planted ones.
+fn planted(open: &[&str], closed: &[&str]) -> (Fx, String, std::path::PathBuf) {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    for to in open {
+        plant(&fx, &id, to, false);
+    }
+    for to in closed {
+        plant(&fx, &id, to, true);
+    }
+    (fx, id, ws)
+}
+
+fn listed(fx: &Fx) -> Vec<(String, String)> {
+    let doc = change(&fx.path, &["list", "--all"], 0);
+    doc["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (text(&c["id"]), text(&c["short_id"])))
+        .collect()
+}
+
+fn short_of(rows: &[(String, String)], id: &str) -> String {
+    rows.iter()
+        .find(|(full, _)| full == id)
+        .unwrap_or_else(|| panic!("{id} is not listed: {rows:?}"))
+        .1
+        .clone()
+}
+
+fn stderr(dir: &Path, args: &[&str]) -> String {
+    let out = stw(dir, args);
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn an_open_change_has_the_shortest_prefix_among_the_open_and_a_closed_one_avoids_the_open() {
+    let (fx, id, _) = planted(&[OPEN_A], &[CLOSED_C]);
+    let rows = listed(&fx);
+    assert_eq!(short_of(&rows, OPEN_A), "GGGG");
+    assert_eq!(short_of(&rows, CLOSED_C), "GGGG13");
+    assert_eq!(short_of(&rows, &id), &id[..4]);
+    // the list shows the short ids and no full id of a planted change
+    let out = stw(&fx.path, &["list", "--all"]);
+    let output = String::from_utf8(out.stdout).unwrap();
+    // the table ends where the findings and the next commands begin; those name full ids
+    let table = output.split("\nfindings").next().unwrap().to_string();
+    let firsts: Vec<&str> = table
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert!(
+        firsts.contains(&"GGGG") && firsts.contains(&"GGGG13"),
+        "{table}"
+    );
+    assert!(
+        !table.contains(OPEN_A) && !table.contains(CLOSED_C),
+        "{table}"
+    );
+}
+
+#[test]
+fn two_open_changes_with_the_same_start_get_longer_prefixes() {
+    let (fx, _, _) = planted(&[OPEN_A, OPEN_B], &[CLOSED_C, CLOSED_D]);
+    let rows = listed(&fx);
+    assert_eq!(short_of(&rows, OPEN_A), "GGGG123");
+    assert_eq!(short_of(&rows, OPEN_B), "GGGG129");
+    assert_eq!(short_of(&rows, CLOSED_C), "GGGG13");
+    // no open change starts with it: `GGGG1234` and `GGGG12349` differ in the ninth character
+    assert_eq!(short_of(&rows, CLOSED_D), "GGGG12349");
+}
+
+#[test]
+fn the_display_is_a_function_of_the_set_of_ids_and_phases() {
+    let (fx, _, _) = planted(&[OPEN_A, OPEN_B], &[CLOSED_C]);
+    let first = listed(&fx);
+    let table = |fx: &Fx| String::from_utf8(stw(&fx.path, &["list", "--all"]).stdout).unwrap();
+    assert_eq!(table(&fx), table(&fx));
+    // refs written in another order give the same short ids
+    let (other, _, _) = planted(&[OPEN_B, OPEN_A], &[CLOSED_C]);
+    let second = listed(&other);
+    for id in [OPEN_A, OPEN_B, CLOSED_C] {
+        assert_eq!(short_of(&first, id), short_of(&second, id), "{id}");
+    }
+}
+
+#[test]
+fn a_prefix_that_names_an_open_and_a_closed_change_names_the_open_one_and_says_so() {
+    let (fx, _, _) = planted(&[OPEN_A], &[CLOSED_C]);
+    let doc = change(&fx.path, &["show", "GGGG"], 0);
+    assert_eq!(doc["change"]["id"], OPEN_A, "{doc}");
+    assert_eq!(doc["change"]["short_id"], "GGGG");
+    let notes = doc["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1, "{doc}");
+    let note = text(&notes[0]);
+    assert!(
+        note.contains(OPEN_A) && note.contains(CLOSED_C) && note.contains("closed"),
+        "{note}"
+    );
+    // the same line goes to stderr in text mode, stdout stays the report
+    let err = stderr(&fx.path, &["show", "GGGG1"]);
+    assert!(err.contains(OPEN_A) && err.contains("closed"), "{err}");
+    // the short id of a closed change names it
+    let doc = change(&fx.path, &["show", "GGGG13"], 0);
+    assert_eq!(doc["change"]["id"], CLOSED_C, "{doc}");
+    assert!(doc.get("notes").is_none(), "{doc}");
+    // a full id never prints a note
+    let doc = change(&fx.path, &["show", OPEN_A], 0);
+    assert!(doc.get("notes").is_none(), "{doc}");
+}
+
+#[test]
+fn a_prefix_that_names_two_open_changes_stays_ambiguous_and_lists_the_candidates() {
+    let (fx, _, _) = planted(&[OPEN_A, OPEN_B], &[CLOSED_C]);
+    let doc = change(&fx.path, &["show", "GGGG12"], 1);
+    assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
+    let message = text(&doc["error"]["message"]);
+    assert!(
+        message.contains(OPEN_A) && message.contains(OPEN_B),
+        "{message}"
+    );
+    // with the closed one among the matches it is listed, too
+    let doc = change(&fx.path, &["show", "GGGG1"], 1);
+    assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
+    assert!(text(&doc["error"]["message"]).contains(CLOSED_C), "{doc}");
+}
+
+#[test]
+fn a_prefix_below_the_minimum_is_refused() {
+    let (fx, _, _) = planted(&[OPEN_A], &[]);
+    let doc = change(&fx.path, &["show", "GGG"], 2);
+    assert_eq!(doc["error"]["code"], "bad-id", "{doc}");
+}
+
+#[test]
+fn the_full_id_stays_in_the_trailer_and_the_record() {
+    let (fx, id, ws) = planted(&[], &[]);
+    // a closed change that shares eight characters makes the open one longer than four, never the full id
+    let twin = format!("{}ZZZZZ", &id[..8]);
+    plant(&fx, &id, &twin, true);
+    let head = commit(&ws, "f", "f\n", "work");
+    change(&fx.path, &["save", &id], 0);
+    let message = git(&fx.path, &["log", "-1", "--format=%B", &head]);
+    assert!(message.contains(&format!("Stw-Id: {id}")), "{message}");
+    assert_eq!(record(&fx, &id)["id"], id.as_str());
+    let doc = change(&fx.path, &["show", &id[..4]], 0);
+    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["change"]["short_id"], &id[..4]);
+    let out = stw(&fx.path, &["show", &id]);
+    let shown = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        shown.starts_with(&format!("change {} ", &id[..4])),
+        "{shown}"
+    );
+    assert!(shown.contains(&format!("  {:<15} {id}", "id")), "{shown}");
+    assert!(!shown.contains("Stw-Id"), "{shown}");
+}
+
+fn review_text(repo: &Path, agent: &str, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_MODEL")
+        .arg("review")
+        .args(args)
+        .args(["--as", agent])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{args:?} {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn review_json(repo: &Path, agent: &str, args: &[&str]) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_MODEL")
+        .arg("review")
+        .args(args)
+        .args(["--as", agent, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{args:?} {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn review_status_and_inbox_show_the_short_id_and_keep_the_full_one_in_json() {
+    let (fx, id, ws) = planted(&[], &[]);
+    plant(&fx, &id, &format!("{}ZZZZZ", &id[..8]), true);
+    commit(&ws, "notes.txt", "one\n", "Work one");
+    change(&fx.path, &["save", &id], 0);
+    review_json(
+        &fx.path,
+        "coordinator",
+        &["start", &id, "--model", "Terra/1", "--reviewer", "sol-1"],
+    );
+    let short = &id[..4];
+    let doc = review_json(&fx.path, "sol-1", &["status", &id]);
+    assert_eq!(
+        doc["subjects"][0]["subject"],
+        format!("change:{id}"),
+        "{doc}"
+    );
+    assert_eq!(doc["subjects"][0]["short_id"], short, "{doc}");
+    let shown = review_text(&fx.path, "sol-1", &["status", &id]);
+    assert!(shown.starts_with(&format!("change:{short} ")), "{shown}");
+    let doc = review_json(&fx.path, "sol-1", &["inbox"]);
+    assert_eq!(doc["items"][0]["subject"], format!("change:{id}"), "{doc}");
+    assert_eq!(doc["items"][0]["short_id"], short, "{doc}");
+    let shown = review_text(&fx.path, "sol-1", &["inbox"]);
+    assert!(shown.contains(&format!(" change:{short} ")), "{shown}");
+    // `change:` takes the short id, as it took a prefix before
+    let doc = review_json(&fx.path, "sol-1", &["status", &format!("change:{short}")]);
+    assert_eq!(
+        doc["subjects"][0]["subject"],
+        format!("change:{id}"),
+        "{doc}"
+    );
+}

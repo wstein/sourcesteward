@@ -76,6 +76,27 @@ A Change can name the planned work it belongs to (`--wi WI-142` or `--wi OWNER/R
 Changes (`--topic stack-1`). Both are optional, set with `stw change start` or `stw change set ID`, and filter
 `stw change list`. See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 
+## Short ids
+
+Wherever a command takes a Change id, a prefix of at least four characters is enough if it fits one Change. Wherever
+stw shows a Change id to a person (`stw change`, `stw change list`, `stw change show`, `stw review status`,
+`stw review inbox` in text), it shows the shortest prefix that names the Change:
+
+- An open Change shows the shortest prefix of at least four characters that no other open Change starts with.
+- A landed or abandoned Change shows the shortest prefix of at least four characters that no open Change starts with
+  and no other closed Change shares.
+
+With an open `GGGG1234567AB` and a landed `GGGG1300000CD`, the open Change is `GGGG` and the landed one `GGGG13`.
+The short id of a Change changes when Changes are started, landed or reopened; it is a function of the set of ids and
+their phases and is never stored. Trailers, records, review texts, refs and the `id` field of the JSON output keep the
+full id. The JSON output has `short_id` beside `id` in the list, in `stw change show` and in `stw review status` and
+`stw review inbox`.
+
+When a prefix fits several Changes, exactly one open match wins over any number of closed ones. The command then
+prints one line, `note: PREFIX names the open change FULL-ID; closed changes fit too (...)`, on stderr (as `notes` in
+the JSON output). A prefix that fits several open Changes is refused with `ambiguous-id` and lists the candidates. A
+full id always names its own Change. `stw review` takes a prefix with `change:`, for example `change:GGGG`.
+
 ## Take it back
 
 `stw undo` takes back the newest operation of `sync`, `tidy`, `absorb` or `restack` in the current worktree, or the one

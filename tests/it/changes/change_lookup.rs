@@ -78,7 +78,9 @@ fn a_full_or_abbreviated_hash_names_the_change_of_its_commit() {
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(shown.contains(&format!("commit {}", &one[..12])), "{shown}");
     assert!(shown.contains("an earlier commit of the change"), "{shown}");
-    assert!(shown.contains(&format!("change {id}")), "{shown}");
+    // the heading shows the short id (D-31), the line `id` the full one
+    assert!(shown.contains(&format!("change {} ", &id[..4])), "{shown}");
+    assert!(shown.contains(&format!("  {:<15} {id}", "id")), "{shown}");
 }
 
 #[test]

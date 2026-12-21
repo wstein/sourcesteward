@@ -16,6 +16,7 @@ pub(crate) mod data_sync;
 pub(crate) mod change_repair;
 pub(crate) mod change_rewrite_tree;
 pub(crate) mod change_save_base;
+pub(crate) mod change_short_ids;
 pub(crate) mod change_stamp;
 pub(crate) mod change_trailer;
 pub(crate) mod clone;
