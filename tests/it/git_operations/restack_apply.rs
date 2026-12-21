@@ -688,11 +688,11 @@ fn home_config_and_hooks_do_not_affect_the_replay() {
         .unwrap();
     fs::write(
         home.join(".gitconfig"),
-        "[diff]\n\texternal = /bin/false\n[rebase]\n\tinstructionFormat = BROKEN %s\n[core]\n\thooksPath = hooks\n[commit]\n\tgpgsign = true\n[rerere]\n\tenabled = true\n[apply]\n\twhitespace = error\n",
+        format!("[diff]\n\texternal = /bin/false\n[rebase]\n\tinstructionFormat = BROKEN %s\n[core]\n\thooksPath = {}\n\tautocrlf = true\n[commit]\n\tgpgsign = true\n[rerere]\n\tenabled = true\n[apply]\n\twhitespace = error\n", home.join("hooks").display()),
     )
     .unwrap();
     let file = repo.plan_file();
-    let (code, out, err) = stw_env(
+    let (code, out, err) = stw_home(
         repo.path(),
         &[
             "restack",
@@ -703,13 +703,13 @@ fn home_config_and_hooks_do_not_affect_the_replay() {
             "--out",
             &file.to_string_lossy(),
         ],
-        &[("HOME", &home.to_string_lossy())],
+        &home,
     );
     assert_eq!(code, 0, "{out}{err}");
-    let (code, out, err) = stw_env(
+    let (code, out, err) = stw_home(
         repo.path(),
         &["restack", "apply", &file.to_string_lossy(), "--yes"],
-        &[("HOME", &home.to_string_lossy())],
+        &home,
     );
     assert_eq!(code, 0, "{out}{err}");
     assert!(!marker.exists());
@@ -757,6 +757,8 @@ fn json_names_the_command_and_a_missing_yes_is_usage() {
     assert_eq!(v["schema_version"], 1);
     let (code, _, _) = stw(repo.path(), &["restack", "undo", &file.to_string_lossy()]);
     assert_eq!(code, 2);
+    let repo = Repo::new();
+    let file = repo.plan_file();
     let (code, _, err) = stw(
         repo.path(),
         &[
@@ -768,6 +770,10 @@ fn json_names_the_command_and_a_missing_yes_is_usage() {
         ],
     );
     assert_eq!(code, 2, "{err}");
+    assert!(!file.exists());
+    assert!(repo
+        .git(&["for-each-ref", "refs/stw/restack-prepared"])
+        .is_empty());
 }
 
 #[test]
