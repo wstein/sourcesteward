@@ -26,6 +26,7 @@ mod report;
 mod save;
 mod store;
 mod shared;
+mod shortid;
 mod stamp;
 mod trailer;
 mod trash;
