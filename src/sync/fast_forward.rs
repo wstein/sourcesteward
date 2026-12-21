@@ -287,7 +287,8 @@ pub fn fast_forward_with(
 
     // 1. dirty check: tracked changes in this working tree and index. Unrelated submodules
     // must not make the superproject unreadable. Check touched gitlinks separately below.
-    let dirty = status::changes_opts(repo, false, true).map_err(|e| FfError::Other(e.to_string()))?;
+    let dirty =
+        status::changes_opts(repo, false, true).map_err(|e| FfError::Other(e.to_string()))?;
     if dirty.conflicts > 0 {
         return Err(FfError::Conflicts);
     }
@@ -306,7 +307,11 @@ pub fn fast_forward_with(
     let gitlinks: Vec<_> = changes
         .iter()
         .filter(|change| change.old.is_some_and(|(mode, _)| mode.is_commit()))
-        .filter_map(|change| index.entry_by_path(change.path.as_bstr()).map(|entry| (change.path.as_bstr(), entry)))
+        .filter_map(|change| {
+            index
+                .entry_by_path(change.path.as_bstr())
+                .map(|entry| (change.path.as_bstr(), entry))
+        })
         .collect();
     if !gitlinks.is_empty() {
         use gix::status::plumbing::index_as_worktree::traits::SubmoduleStatus;
@@ -317,15 +322,25 @@ pub fn fast_forward_with(
         match submodules {
             Ok(mut status) => {
                 for (path, entry) in gitlinks {
-                    if status.status(entry, path).map_err(|e| FfError::Other(e.to_string()))?.is_some() {
+                    if status
+                        .status(entry, path)
+                        .map_err(|e| FfError::Other(e.to_string()))?
+                        .is_some()
+                    {
                         overlap.push(path.to_str_lossy().into_owned());
                     }
                 }
             }
             Err(_) => {
                 // The high-level status has the fallback for invalid .gitmodules declarations.
-                let full = status::changes(repo, false).map_err(|e| FfError::Other(e.to_string()))?;
-                overlap.extend(full.paths.iter().filter(|path| touched.contains(path.as_bstr())).map(|path| path.to_str_lossy().into_owned()));
+                let full =
+                    status::changes(repo, false).map_err(|e| FfError::Other(e.to_string()))?;
+                overlap.extend(
+                    full.paths
+                        .iter()
+                        .filter(|path| touched.contains(path.as_bstr()))
+                        .map(|path| path.to_str_lossy().into_owned()),
+                );
             }
         }
         if !overlap.is_empty() {

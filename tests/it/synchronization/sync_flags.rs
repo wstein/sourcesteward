@@ -1057,7 +1057,6 @@ fn a_repo_filter_does_not_add_uninitialized_submodules() {
     assert_eq!(v["repos"].as_array().unwrap().len(), 1, "{v}");
 }
 
-
 #[test]
 fn a_pinned_submodule_with_an_operation_is_not_moved() {
     let s = sub_setup();
@@ -1084,7 +1083,13 @@ fn a_pinned_submodule_move_reports_pruned_refs() {
     let r = repo(&v, "c");
     assert_eq!(r["result"], "submodule-moved", "{r}");
     assert_eq!(r["pruned"], serde_json::json!(["refs/remotes/origin/gone"]));
-    assert!(r["reason"].as_str().unwrap().contains("pruned 1 remote-tracking ref(s): refs/remotes/origin/gone"), "{r}");
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("pruned 1 remote-tracking ref(s): refs/remotes/origin/gone"),
+        "{r}"
+    );
     assert_eq!(s.head(), s.c2);
 }
 
@@ -1100,25 +1105,46 @@ fn the_submodule_pass_rechecks_a_symlink_in_a_pinned_record() {
         result: "skip".into(),
         ..Default::default()
     }];
-    stw::sync::submodule_pass(&s.ws, &mut list, &stw::sync::Opts {
-        apply: true,
-        offline: true,
-        submodules: true,
-        ..Default::default()
-    }, false, Path::new("/none"));
+    stw::sync::submodule_pass(
+        &s.ws,
+        &mut list,
+        &stw::sync::Opts {
+            apply: true,
+            offline: true,
+            submodules: true,
+            ..Default::default()
+        },
+        false,
+        Path::new("/none"),
+    );
     let rec = &list[0];
-    assert_eq!(rec.submodule.as_ref().unwrap().state, "unreachable", "{rec:?}");
-    assert!(rec.reason.contains("goes through a symbolic link"), "{rec:?}");
+    assert_eq!(
+        rec.submodule.as_ref().unwrap().state,
+        "unreachable",
+        "{rec:?}"
+    );
+    assert!(
+        rec.reason.contains("goes through a symbolic link"),
+        "{rec:?}"
+    );
     assert_eq!(s.head(), s.c1);
 }
 
 #[test]
 fn the_plan_footer_counts_unsupported_fetches() {
-    let records = ["failed", "unsupported", "unsupported-remote", "ok"].map(|fetch| stw::sync::SyncRec {
-        name: fetch.into(), fetch: fetch.into(), ..Default::default()
-    });
+    let records =
+        ["failed", "unsupported", "unsupported-remote", "ok"].map(|fetch| stw::sync::SyncRec {
+            name: fetch.into(),
+            fetch: fetch.into(),
+            ..Default::default()
+        });
     let text = stw::sync::render_human(false, &records, &Default::default());
-    assert!(text.contains("The fetch failed for 3 repositories; their plan is based on the last fetch."), "{text}");
+    assert!(
+        text.contains(
+            "The fetch failed for 3 repositories; their plan is based on the last fetch."
+        ),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1134,14 +1160,29 @@ fn the_submodule_pass_refuses_absolute_and_parent_paths_before_opening_them() {
             result: "skip".into(),
             ..Default::default()
         }];
-        stw::sync::submodule_pass(&s.ws, &mut list, &stw::sync::Opts {
-            apply: true,
-            offline: true,
-            submodules: true,
-            ..Default::default()
-        }, false, Path::new("/none"));
-        assert_eq!(list[0].submodule.as_ref().unwrap().state, "unreachable", "{:?}", list[0]);
-        assert!(list[0].reason.contains("not a plain directory path"), "{:?}", list[0]);
+        stw::sync::submodule_pass(
+            &s.ws,
+            &mut list,
+            &stw::sync::Opts {
+                apply: true,
+                offline: true,
+                submodules: true,
+                ..Default::default()
+            },
+            false,
+            Path::new("/none"),
+        );
+        assert_eq!(
+            list[0].submodule.as_ref().unwrap().state,
+            "unreachable",
+            "{:?}",
+            list[0]
+        );
+        assert!(
+            list[0].reason.contains("not a plain directory path"),
+            "{:?}",
+            list[0]
+        );
     }
 }
 
@@ -1167,13 +1208,27 @@ fn a_pinned_submodule_with_an_unreadable_nested_submodule_can_move() {
     std::fs::create_dir(&holder).unwrap();
     j.w.git(&holder, &["init", "-q"]);
     j.w.commit(&holder, "holder.txt", "holder\n");
-    j.w.git(&holder, &["submodule", "add", "-q", j.ws_origin.to_str().unwrap(), "ws"]);
+    j.w.git(
+        &holder,
+        &[
+            "submodule",
+            "add",
+            "-q",
+            j.ws_origin.to_str().unwrap(),
+            "ws",
+        ],
+    );
     j.w.git(&holder, &["commit", "-q", "-m", "pin ws"]);
     let nested = holder.join("ws");
     j.w.git(&nested, &["checkout", "-q", "--detach", &j.ws_old]);
     j.w.git(&nested, &["submodule", "update", "--init", "--", "sub"]);
-    std::fs::write(nested.join("sub/.git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
-    let (code, v, err) = j.w.stw(&holder, &["--submodules", "--offline", "--repo", "ws"]);
+    std::fs::write(
+        nested.join("sub/.git"),
+        "gitdir: /nonexistent/stw/submodule\n",
+    )
+    .unwrap();
+    let (code, v, err) =
+        j.w.stw(&holder, &["--submodules", "--offline", "--repo", "ws"]);
     assert_eq!(code, 0, "{v} {err}");
     assert_eq!(repo(&v, "ws")["result"], "submodule-moved", "{v}");
     assert_eq!(j.w.git(&nested, &["rev-parse", "HEAD"]), j.ws_new);
@@ -1183,11 +1238,18 @@ fn a_pinned_submodule_with_an_unreadable_nested_submodule_can_move() {
 fn a_refused_submodule_path_marks_the_truncated_display() {
     let path = format!("{} bad tail", "x".repeat(200));
     let mut list = Vec::new();
-    stw::sync::rejected_pass(&[(path, "invalid path".into())], &mut list, &stw::sync::Opts {
-        submodules: true,
-        ..Default::default()
-    });
+    stw::sync::rejected_pass(
+        &[(path, "invalid path".into())],
+        &mut list,
+        &stw::sync::Opts {
+            submodules: true,
+            ..Default::default()
+        },
+    );
     let reason = &list[0].reason;
-    assert!(reason.contains(&format!("{}…", "x".repeat(200))), "{reason}");
+    assert!(
+        reason.contains(&format!("{}…", "x".repeat(200))),
+        "{reason}"
+    );
     assert!(!reason.contains("tail"), "{reason}");
 }
