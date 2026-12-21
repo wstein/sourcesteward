@@ -853,11 +853,60 @@ fn a_rename_setting_that_differs_from_the_replay_makes_a_clean_result_unknown() 
 }
 
 #[test]
-fn a_merge_attribute_makes_a_clean_result_unknown() {
+fn a_merge_attribute_for_an_unaffected_path_keeps_the_plan_clean() {
+    let s = build_with(
+        vec![(".gitattributes", Some("*.psd merge=lfs\n"))],
+        vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+        &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
+        &[],
+        &[],
+    );
+    let r = run(&s.fx, &["a", "--onto", "main", "--json"]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert_eq!(r.json()["levels"][0]["state"], "clean");
+}
+
+#[test]
+fn a_merge_attribute_matching_only_one_sides_change_keeps_the_plan_clean() {
     let s = build_with(
         vec![(".gitattributes", Some("*.txt merge=union\n"))],
         vec![("m.txt", Some("m1\nMAIN\nm3\n"))],
         &[vec![("a.txt", Some("A1\na2\na3\n"))]],
+        &[],
+        &[],
+    );
+    let r = run(&s.fx, &["a", "--onto", "main", "--json"]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert_eq!(r.json()["levels"][0]["state"], "clean");
+}
+
+#[test]
+fn a_nested_attribute_file_only_applies_within_its_directory() {
+    for (attribute_path, expected) in [
+        ("other/.gitattributes", "clean"),
+        ("dir/.gitattributes", "unknown"),
+    ] {
+        let s = build_with(
+            vec![
+                (attribute_path, Some("file.txt merge=union\n")),
+                ("dir/file.txt", Some("s1\ns2\ns3\n")),
+            ],
+            vec![("dir/file.txt", Some("S1\ns2\ns3\n"))],
+            &[vec![("dir/file.txt", Some("s1\ns2\nS3\n"))]],
+            &[],
+            &[],
+        );
+        let r = run(&s.fx, &["a", "--onto", "main", "--json"]);
+        assert_eq!(r.json()["levels"][0]["state"], expected, "{}", r.text);
+    }
+}
+
+#[test]
+fn a_merge_attribute_makes_a_clean_result_unknown() {
+    let s = build_with(
+        vec![(".gitattributes", Some("*.txt merge=union\n"))],
+        vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+        &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
         &[],
         &[],
     );
@@ -1042,7 +1091,12 @@ fn a_merge_attribute_in_info_attributes_of_the_common_dir_is_seen_from_a_linked_
     if skip() {
         return;
     }
-    let s = clean_stack();
+    let s = build(
+        vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+        &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
+        &[vec![("x.txt", Some("X1\nx2\nx3\n"))]],
+        &[vec![("y.txt", Some("Y1\ny2\ny3\n"))]],
+    );
     s.fx.checkout_head();
     let scratch = scratch();
     let wt = scratch.path().join("wt");
@@ -1096,9 +1150,12 @@ fn a_merge_attribute_in_info_attributes_of_the_common_dir_is_seen_from_a_linked_
 fn a_commit_in_the_range_that_adds_a_merge_attribute_makes_a_clean_result_unknown() {
     // the attribute is added in the first commit of a and removed in the second: no tip or base tree shows it
     let s = build(
-        vec![("m.txt", Some("m1\nMAIN\nm3\n"))],
+        vec![("shared.txt", Some("S1\ns2\ns3\n"))],
         &[
-            vec![(".gitattributes", Some("*.txt merge=union\n"))],
+            vec![
+                (".gitattributes", Some("*.txt merge=union\n")),
+                ("shared.txt", Some("s1\ns2\nS3\n")),
+            ],
             vec![(".gitattributes", None), ("a-new.txt", Some("n\n"))],
         ],
         &[],
@@ -1217,8 +1274,8 @@ fn the_binary_macro_makes_a_clean_result_unknown_like_a_merge_attribute() {
     for text in ["shared.txt -binary\n", "shared.txt !binary\n"] {
         let s = build_with(
             vec![(".gitattributes", Some(text))],
-            vec![("m.txt", Some("m1\nMAIN\nm3\n"))],
-            &[vec![("a.txt", Some("A1\na2\na3\n"))]],
+            vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+            &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
             &[],
             &[],
         );
@@ -1229,18 +1286,34 @@ fn the_binary_macro_makes_a_clean_result_unknown_like_a_merge_attribute() {
 #[test]
 fn a_macro_that_sets_binary_or_merge_makes_a_clean_result_unknown() {
     for text in [
-        "[attr]mine binary\n*.txt mine\n",
-        "[attr]mine -merge\n*.txt mine\n",
+        "[attr]mine binary\nother.txt mine\n",
+        "[attr]mine -merge\nother.txt mine\n",
         "[attr]other mine\n[attr]mine binary\n",
     ] {
         let s = build_with(
             vec![(".gitattributes", Some(text))],
-            vec![("m.txt", Some("m1\nMAIN\nm3\n"))],
-            &[vec![("a.txt", Some("A1\na2\na3\n"))]],
+            vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+            &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
             &[],
             &[],
         );
         unknown_with_merge_attribute(&s);
+    }
+    // When the macro itself selects the shared path, the engine can also predict a conflict.
+    for text in [
+        "[attr]mine binary\n*.txt mine\n",
+        "[attr]mine -merge\n*.txt mine\n",
+    ] {
+        let s = build_with(
+            vec![(".gitattributes", Some(text))],
+            vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+            &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
+            &[],
+            &[],
+        );
+        let r = run(&s.fx, &["a", "--onto", "main", "--json"]);
+        assert_eq!(r.code, 1, "{}", r.text);
+        assert_ne!(r.json()["levels"][0]["state"], "clean", "{}", r.text);
     }
     // an attribute that does not touch merging stays clean
     let s = build_with(
@@ -1248,8 +1321,8 @@ fn a_macro_that_sets_binary_or_merge_makes_a_clean_result_unknown() {
             ".gitattributes",
             Some("*.txt text eol=lf\n[attr]mine -diff\n"),
         )],
-        vec![("m.txt", Some("m1\nMAIN\nm3\n"))],
-        &[vec![("a.txt", Some("A1\na2\na3\n"))]],
+        vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+        &[vec![("shared.txt", Some("s1\ns2\nS3\n"))]],
         &[],
         &[],
     );

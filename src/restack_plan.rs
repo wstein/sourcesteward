@@ -17,7 +17,7 @@
 //!
 //! The engine is an approximation of `git rebase` (see the header of `replay.rs`: directory renames, rename detection
 //! pinned, no merge driver, no rerere). The plan never says `clean` when that approximation is not safe: a level whose
-//! result would be clean but whose repository has a `merge` attribute, a rename or diff setting that differs from the
+//! result would be clean but has a `merge` attribute on an affected path, a rename or diff setting that differs from the
 //! pinned one, or a commit that changes a submodule is `unknown` with the reason. A conflict that is predicted is
 //! reported as it is (the conservative direction); a conflict that rerere could resolve is not known to the plan.
 //!
@@ -436,29 +436,184 @@ fn detect(repo: &gix::Repository, onto: ObjectId, onto_rev: &str) -> Result<Dete
     Ok((chain, notes))
 }
 
-/// Whether the text of an attributes file sets, unsets or resets the `merge` attribute, or the built-in macro
-/// `binary` (which sets `-merge`), on some pattern, or defines a macro (`[attr]name ...`) that does. A macro definition
-/// that does is reported where it is defined, whether or not it is used: the conservative direction.
-fn mentions_merge(text: &[u8]) -> bool {
-    text.lines().any(|l| {
-        let l = l.trim();
-        if l.starts_with(b"#") {
-            return false;
-        }
-        l.fields().skip(1).any(|t| {
+/// A merge or binary attribute relevant to a path both sides of the replay can touch. Macro
+/// definitions remain conservative because another attribute file can invoke the macro.
+fn mentions_merge(
+    text: &[u8],
+    directory: &[u8],
+    paths: &BTreeSet<gix::bstr::BString>,
+    case: gix::glob::pattern::Case,
+) -> bool {
+    use gix::attrs::parse::Kind;
+    use gix::glob::wildmatch::Mode;
+    let relative: Vec<&BStr> = paths
+        .iter()
+        .filter_map(|path| path.as_slice().strip_prefix(directory).map(BStr::new))
+        .collect();
+    if relative.is_empty() {
+        return false;
+    }
+    let mentions = |line: &[u8]| {
+        line.fields().skip(1).any(|t| {
             matches!(
                 t,
                 b"merge" | b"-merge" | b"!merge" | b"binary" | b"-binary" | b"!binary"
             ) || t.starts_with(b"merge=")
         })
-    })
+    };
+    for line in gix::attrs::parse::Lines::new(text) {
+        let Ok((kind, mut assignments, _)) = line else {
+            // Fail conservatively for a malformed attributes file containing a merge directive.
+            return text.lines().any(mentions);
+        };
+        let sets_merge = assignments.any(|assignment| {
+            assignment.is_ok_and(|a| matches!(a.name.as_str(), "merge" | "binary"))
+        });
+        if !sets_merge {
+            continue;
+        }
+        match kind {
+            Kind::Macro(_) => return true,
+            Kind::Pattern(pattern)
+                if relative.iter().any(|path| {
+                    pattern.matches_repo_relative_path(
+                        path,
+                        path.rfind_byte(b'/').map(|i| i + 1),
+                        Some(false),
+                        case,
+                        Mode::NO_MATCH_SLASH_LITERAL,
+                    )
+                }) =>
+            {
+                return true
+            }
+            Kind::Pattern(_) => {}
+        }
+    }
+    false
+}
+
+/// The directory containing an attribute file, including its trailing slash.
+fn attr_directory(path: &BStr) -> &[u8] {
+    &path[..path.rfind_byte(b'/').map_or(0, |i| i + 1)]
+}
+
+/// The changed non-tree paths and whether the diff could include renames. Rename detection is
+/// intentionally left to the replay. A possible rename makes the candidate paths conservative.
+fn changed_paths(
+    repo: &gix::Repository,
+    from: ObjectId,
+    to: ObjectId,
+) -> Result<(BTreeSet<gix::bstr::BString>, bool), String> {
+    use gix::diff::tree_with_rewrites::Change;
+    let tree = |id| {
+        let commit = repo.find_commit(id).map_err(|e| e.to_string())?;
+        commit.tree().map_err(|e| e.to_string())
+    };
+    let from = tree(from)?;
+    let to = tree(to)?;
+    let changes = repo
+        .diff_tree_to_tree(
+            &from,
+            &to,
+            gix::diff::Options::default().with_rewrites(None),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut paths = BTreeSet::new();
+    let mut added = false;
+    let mut deleted = false;
+    for change in changes {
+        match change {
+            Change::Addition {
+                entry_mode,
+                location,
+                ..
+            } if !entry_mode.is_tree() => {
+                added = true;
+                paths.insert(location);
+            }
+            Change::Deletion {
+                entry_mode,
+                location,
+                ..
+            } if !entry_mode.is_tree() => {
+                deleted = true;
+                paths.insert(location);
+            }
+            Change::Modification {
+                previous_entry_mode,
+                entry_mode,
+                location,
+                ..
+            } if !previous_entry_mode.is_tree() || !entry_mode.is_tree() => {
+                paths.insert(location);
+            }
+            Change::Rewrite {
+                source_location,
+                location,
+                ..
+            } => {
+                added = true;
+                deleted = true;
+                paths.insert(source_location);
+                paths.insert(location);
+            }
+            _ => {}
+        }
+    }
+    Ok((paths, added && deleted))
+}
+
+/// Compare each original commit and the corresponding replay parent against the original parent.
+/// Both sides can modify the same path or a path below an entry the other side replaces.
+fn affected_merge_paths(
+    repo: &gix::Repository,
+    mut onto: ObjectId,
+    steps: &[replay::Step],
+) -> Result<BTreeSet<gix::bstr::BString>, String> {
+    let mut affected = BTreeSet::new();
+    for step in steps {
+        let commit = repo.find_commit(step.old).map_err(|e| e.to_string())?;
+        let parent = commit
+            .parent_ids()
+            .next()
+            .ok_or_else(|| "commit has no parent".to_string())?
+            .detach();
+        let (old, old_rename) = changed_paths(repo, parent, step.old)?;
+        let (new, new_rename) = changed_paths(repo, parent, onto)?;
+        if !old.is_empty() && !new.is_empty() {
+            if old_rename || new_rename {
+                // A rename can move the path where a merge is performed. Keep both sets in this case.
+                affected.extend(old);
+                affected.extend(new);
+            } else {
+                affected.extend(old.intersection(&new).cloned());
+                // A file/directory replacement can overlap another side's descendant path.
+                for (left, right) in [(&old, &new), (&new, &old)] {
+                    for path in left {
+                        for (i, _) in path.iter().enumerate().filter(|(_, b)| **b == b'/') {
+                            let ancestor = BStr::new(&path[..i]);
+                            if right.contains(ancestor) {
+                                affected.insert(path.clone());
+                                affected.insert(ancestor.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(new) = step.new {
+            onto = new;
+        }
+    }
+    Ok(affected)
 }
 
 /// The blobs of the `.gitattributes` files that `commit` adds or changes (the version after the commit).
 fn changed_attribute_blobs(
     repo: &gix::Repository,
     commit: ObjectId,
-) -> Result<Vec<ObjectId>, String> {
+) -> Result<Vec<(gix::bstr::BString, ObjectId)>, String> {
     use gix::diff::tree_with_rewrites::Change;
     let c = repo.find_commit(commit).map_err(|e| e.to_string())?;
     let Some(parent) = c.parent_ids().next() else {
@@ -481,7 +636,7 @@ fn changed_attribute_blobs(
             Change::Addition { location, id, .. } | Change::Modification { location, id, .. }
                 if is_attr(location.as_ref()) =>
             {
-                Some(*id)
+                Some((location.clone(), *id))
             }
             _ => None,
         })
@@ -490,7 +645,13 @@ fn changed_attribute_blobs(
 
 /// Settings and files that make the replay differ from `git rebase` in the dangerous direction (the plan says clean,
 /// git conflicts): the reasons, empty when there are none. The pinned values of the engine are the defaults.
-fn merge_uncertainty(repo: &gix::Repository, trees: &[ObjectId]) -> Vec<String> {
+fn merge_uncertainty(
+    repo: &gix::Repository,
+    object_repo: &gix::Repository,
+    trees: &[ObjectId],
+    paths: &BTreeSet<gix::bstr::BString>,
+    case: gix::glob::pattern::Case,
+) -> Vec<String> {
     let mut out = Vec::new();
     let snapshot = repo.config_snapshot();
     let cfg = snapshot.plumbing();
@@ -512,13 +673,16 @@ fn merge_uncertainty(repo: &gix::Repository, trees: &[ObjectId]) -> Vec<String> 
             }
         }
     }
-    // `merge` attribute of any .gitattributes of the trees involved or of info/attributes
+    // `merge` attributes from the involved trees and the common info/attributes file.
+    if paths.is_empty() {
+        return out;
+    }
     let mut found = false;
     if let Ok(text) = std::fs::read(repo.common_dir().join("info/attributes")) {
-        found |= mentions_merge(&text);
+        found |= mentions_merge(&text, b"", paths, case);
     }
     for tree in trees {
-        let Ok(tree) = repo.find_tree(*tree) else {
+        let Ok(tree) = object_repo.find_tree(*tree) else {
             continue;
         };
         let mut rec = gix::traverse::tree::Recorder::default();
@@ -530,8 +694,15 @@ fn merge_uncertainty(repo: &gix::Repository, trees: &[ObjectId]) -> Vec<String> 
             if e.mode.is_blob()
                 && e.filepath.rsplit(|b| *b == b'/').next() == Some(b".gitattributes")
             {
-                match repo.find_blob(e.oid) {
-                    Ok(b) => found |= mentions_merge(&b.data),
+                match object_repo.find_blob(e.oid) {
+                    Ok(b) => {
+                        found |= mentions_merge(
+                            &b.data,
+                            attr_directory(e.filepath.as_ref()),
+                            paths,
+                            case,
+                        )
+                    }
                     Err(_) => out.push("a .gitattributes file could not be read".into()),
                 }
             }
@@ -812,7 +983,11 @@ fn plan_inner(
             }
         }
     }
-    let uncertainty = merge_uncertainty(&repo, &trees);
+    let case = if repo.config_snapshot().boolean("core.ignoreCase") == Some(true) {
+        gix::glob::pattern::Case::Fold
+    } else {
+        gix::glob::pattern::Case::Sensitive
+    };
     #[derive(PartialEq)]
     enum Block {
         None,
@@ -903,13 +1078,34 @@ fn plan_inner(
             continue;
         }
         // the result would be clean: is the replay to be trusted here?
-        let mut why = uncertainty.clone();
+        let mut why = Vec::new();
+        let paths = match affected_merge_paths(&mem, new_tip, &steps) {
+            Ok(paths) => paths,
+            Err(error) => {
+                why.push(format!(
+                    "the paths affected by merge could not be read: {}",
+                    esc(&error)
+                ));
+                BTreeSet::new()
+            }
+        };
+        let mut level_trees = trees.clone();
+        for commit in [l.old_base, new_tip] {
+            if let Ok(commit) = mem.find_commit(commit) {
+                if let Ok(tree) = commit.tree_id() {
+                    level_trees.push(tree.detach());
+                }
+            }
+        }
+        level_trees.sort();
+        level_trees.dedup();
+        why.extend(merge_uncertainty(&repo, &mem, &level_trees, &paths, case));
         for s in &steps {
             match changed_attribute_blobs(&repo, s.old) {
                 Ok(blobs) => {
-                    for b in blobs {
+                    for (location, b) in blobs {
                         match repo.find_blob(b) {
-                            Ok(blob) if mentions_merge(&blob.data) => why.push(format!(
+                            Ok(blob) if mentions_merge(&blob.data, attr_directory(location.as_ref()), &paths, case) => why.push(format!(
                                 "commit {} changes a .gitattributes file that sets a merge attribute",
                                 s.old
                             )),
