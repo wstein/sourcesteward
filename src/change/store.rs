@@ -21,7 +21,7 @@ use gix::refs::{FullName, Target};
 use gix::ObjectId;
 use serde_json::{json, Map, Value};
 
-use super::{id, Refusal, Result};
+use super::{id, shortid, Refusal, Result};
 
 pub const LIVE: &str = "refs/stw/changes/";
 pub const CLOSED: &str = "refs/stw/recovery/";
@@ -163,29 +163,20 @@ impl Ctx {
                 "stw change --all",
             )
         })?;
-        let mut known = self.ids(LIVE)?;
-        known.extend(self.ids(CLOSED)?);
-        // an exact id wins over the longer ids that it is a prefix of
-        if known.contains(&wanted) {
-            return Ok(wanted);
-        }
-        let matches: Vec<&String> = known.iter().filter(|c| c.starts_with(&wanted)).collect();
-        match matches.as_slice() {
-            [one] => Ok((*one).clone()),
-            [] => Err(Refusal::new(
+        match shortid::Index::load(self)?.find(&wanted) {
+            shortid::Found::One(cid) => Ok(cid),
+            shortid::Found::OpenFirst { open, closed } => {
+                shortid::note(shortid::open_first_note(&wanted, &open, &closed));
+                Ok(open)
+            }
+            shortid::Found::None => Err(Refusal::new(
                 "not-found",
                 format!("no change {wanted}"),
                 "stw change --all",
             )),
-            many => Err(Refusal::new(
+            shortid::Found::Ambiguous(many) => Err(Refusal::new(
                 "ambiguous-id",
-                format!(
-                    "{wanted} matches {}",
-                    many.iter()
-                        .map(|s| s.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
+                format!("{wanted} matches {}", many.join(", ")),
                 "stw change --all",
             )),
         }

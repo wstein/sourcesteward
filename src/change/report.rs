@@ -116,12 +116,22 @@ pub(super) fn document(command: &str, outcome: &str, writes: &[&str], next: &[(S
 }
 
 pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -> u8 {
+    // a line that a prefix lookup left for the person (D-31): the JSON document carries it as `notes`
+    let notes = shortid::take_notes();
+    if !json {
+        for line in &notes {
+            eprintln!("{line}");
+        }
+    }
     match result {
         Ok(report) => {
             if json {
                 let mut doc = document(command, report.outcome, &report.writes, &report.next);
                 for (key, value) in report.fields {
                     doc[key] = value;
+                }
+                if !notes.is_empty() {
+                    doc["notes"] = json!(notes);
                 }
                 print_json(&doc);
             } else {
@@ -143,6 +153,9 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
                 let mut doc = document(command, outcome, &refusal.writes, &next);
                 doc["error"] =
                     json!({"code": refusal.code, "message": refusal.message, "next": refusal.next});
+                if !notes.is_empty() {
+                    doc["notes"] = json!(notes);
+                }
                 if let Some((row, _)) = &refusal.auto_save {
                     doc["auto_save"] = row.clone();
                 }
