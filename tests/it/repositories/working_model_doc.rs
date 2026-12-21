@@ -75,6 +75,13 @@ fn the_working_model_names_only_commands_and_options_of_the_help() {
             wrong.push(format!("{line}: no command"));
             continue;
         }
+        let next = words.get(path.len()).copied().unwrap_or("");
+        let lowercase_word = !next.is_empty()
+            && next.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+            && next.starts_with(|c: char| c.is_ascii_lowercase());
+        if lowercase_word && !subcommands(&help).is_empty() {
+            wrong.push(format!("{line}: `{}` has no command {next}", path.join(" ")));
+        }
         for word in words.iter().filter(|w| w.starts_with("--")) {
             let flag = word.split('=').next().unwrap();
             if !help.contains(flag) {

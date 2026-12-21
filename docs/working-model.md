@@ -11,7 +11,7 @@ holds the details of each step. Every command and option is as the `--help` of t
 | Step | Command | What it does |
 | --- | --- | --- |
 | Start | `stw change start --name "fix: what it does"` | Writes the record, takes the claim and makes a detached worktree in `.worktrees/ID`. |
-| Work | `stw change commit -m "fix: ..."` | Commits the staged files with the `Stw-Id` trailer of the Change. |
+| Work | `stw change commit -m "fix: ..."` | Commits the staged files with the `Stw-Id` trailer of the Change. This is the way to commit in a Change; a plain `git commit` writes no trailer. |
 | Save | `stw change save` | Records the head of the worktree as the next patch set. |
 | Check | `stw change check --base BASE` | Verifies the trailers of the range and prints the exact head for review. |
 | Prepare | `stw change prepare ID --into REF --expect-head SHA --expect-target SHA` | Rebases and saves the Change for review without moving the target. |
