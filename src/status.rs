@@ -1216,7 +1216,7 @@ fn ci_main_json(s: &RepoStatus) -> Value {
 }
 
 /// The JSON of the op log hook hint: `state` (`installed`, `missing`, `blocked`), `reason` (null, or `hooks-path`,
-/// `foreign-hook`, `hooks-dir-symlink`), `missing` (the names of the hooks that are not ours). Only a state, no command.
+/// `foreign-hook`, `hooks-dir-symlink`, `hooks-dir-unusable`, `hook-not-executable`), `missing` (the names of the hooks that are not ours). Only a state, no command.
 fn hooks_json(h: &HookHint) -> Value {
     json!({"state": h.state, "reason": h.reason.map(Blocked::word), "missing": h.missing})
 }
@@ -1235,6 +1235,11 @@ fn hooks_line(h: &HookHint) -> Option<String> {
         Some(Blocked::HooksPath) => "core.hooksPath is set",
         Some(Blocked::ForeignHook) => "another hook is in place",
         Some(Blocked::HooksDirSymlink) => "the hooks directory is a symbolic link",
+        Some(Blocked::HooksDirUnusable) => "the hooks directory is not readable",
+        Some(Blocked::HookNotExecutable) => return Some(
+            "op log hooks: not active, an own hook is not executable; see: stw oplog hooks status"
+                .into(),
+        ),
     };
     Some(format!(
         "op log hooks: not active, install is refused here ({why}); see: stw oplog hooks status"

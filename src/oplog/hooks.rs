@@ -121,6 +121,14 @@ fn is_link(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+/// An absent hooks directory can be created; an existing one must be readable as a directory.
+fn hooks_dir_unusable(p: &Path) -> bool {
+    match fs::symlink_metadata(p) {
+        Ok(m) => !m.is_dir() || fs::read_dir(p).is_err(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 struct HooksPath {
     value: String,
     origin: String,
@@ -277,6 +285,8 @@ pub enum Blocked {
     HooksPath,
     ForeignHook,
     HooksDirSymlink,
+    HooksDirUnusable,
+    HookNotExecutable,
 }
 
 impl Blocked {
@@ -285,6 +295,8 @@ impl Blocked {
             Blocked::HooksPath => "hooks-path",
             Blocked::ForeignHook => "foreign-hook",
             Blocked::HooksDirSymlink => "hooks-dir-symlink",
+            Blocked::HooksDirUnusable => "hooks-dir-unusable",
+            Blocked::HookNotExecutable => "hook-not-executable",
         }
     }
 }
@@ -295,7 +307,7 @@ pub struct HookHint {
     /// `installed` (both hooks are ours, nothing blocks them), `missing` (`install` would place them) or `blocked`.
     pub state: &'static str,
     pub reason: Option<Blocked>,
-    /// The names of the hooks that are not ours (all of them when blocked by `core.hooksPath` or a link).
+    /// The names of the hooks that are absent or foreign, independent of any blocker.
     pub missing: Vec<&'static str>,
 }
 
@@ -321,8 +333,12 @@ pub fn hint_of(repo: &gix::Repository) -> HookHint {
         Some(Blocked::HooksPath)
     } else if link {
         Some(Blocked::HooksDirSymlink)
+    } else if hooks_dir_unusable(&dir) {
+        Some(Blocked::HooksDirUnusable)
     } else if states.contains(&State::Foreign) {
         Some(Blocked::ForeignHook)
+    } else if states.contains(&State::Ours { executable: false }) {
+        Some(Blocked::HookNotExecutable)
     } else {
         None
     };
@@ -369,6 +385,12 @@ pub fn status(ctx: &Ctx) -> Result<Outcome> {
             ""
         }
     );
+    if !i.dir_is_link && hooks_dir_unusable(&i.hooks_dir) {
+        let _ = writeln!(
+            t,
+            "             not a readable directory; install would be refused"
+        );
+    }
     let _ = writeln!(t, "hooks        {}", executable_hooks(&i.hooks_dir));
     for (n, def) in HOOKS.iter().enumerate() {
         match i.states[n] {
@@ -636,6 +658,14 @@ pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
         let _ = writeln!(
             t,
             "refused  {} is a symbolic link (the directory may be shared with other repositories). Nothing was written; the owner decides.",
+            show(&i.hooks_dir)
+        );
+        return Ok(refused(t, j, &i, "refused"));
+    }
+    if hooks_dir_unusable(&i.hooks_dir) {
+        let _ = writeln!(
+            t,
+            "refused  {} is not a readable directory. Nothing was written.",
             show(&i.hooks_dir)
         );
         return Ok(refused(t, j, &i, "refused"));

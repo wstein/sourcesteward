@@ -97,6 +97,42 @@ fn both_hooks_ours_show_nothing() {
 }
 
 #[test]
+fn a_non_executable_own_hook_gives_status_advice() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    install(&fx);
+    std::fs::set_permissions(
+        hooks_dir(&fx).join(POST),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let (_, text) = status(&fx);
+    assert!(text.contains("not executable"), "{text}");
+    assert!(!text.contains("install with"), "{text}");
+    assert_eq!(
+        hooks(&status_json(&fx)),
+        json!({"state": "blocked", "reason": "hook-not-executable", "missing": []})
+    );
+}
+
+#[test]
+fn a_hooks_path_that_is_a_regular_file_gives_no_install_advice() {
+    let fx = fixture();
+    let dir = hooks_dir(&fx);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::write(&dir, "not a directory").unwrap();
+    let (_, text) = status(&fx);
+    assert!(text.contains("hooks directory"), "{text}");
+    assert!(!text.contains("install with"), "{text}");
+    assert_eq!(
+        hooks(&status_json(&fx)),
+        json!({"state": "blocked", "reason": "hooks-dir-unusable", "missing": [POST, REF]})
+    );
+}
+
+#[test]
 fn one_hook_ours_names_only_the_missing_one() {
     let fx = fixture();
     install(&fx);
