@@ -276,11 +276,13 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
     let mut at = new;
     let mut changed = false;
     let mut rebased = false;
+    let mut remade = false;
     let mut committed = false;
     let mut seen = BTreeSet::new();
     while seen.insert(at) {
         if changed && (at == old || is_ancestor(&ctx.repo, old, at)?) {
-            return Ok(!rebased || all_taken_over(ctx, old, new, true)?);
+            let how = if remade { Taken::Remade } else { Taken::Rebased };
+            return Ok((!rebased && !remade) || all_taken_over(ctx, old, new, how)?);
         }
         // a reset or checkout right below commits of this worktree: they were made after it, on other ground. After a
         // checkout every commit of `old` must be in `new` again (the commits were made once more, for example with a
@@ -292,7 +294,7 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
                     .then_some((e, kind.starts_with("checkout")))
             }) {
                 changed = true;
-                rebased |= checkout;
+                remade |= checkout;
                 at = away.old;
                 continue;
             }
@@ -331,6 +333,17 @@ fn written(ctx: &Ctx, commit: ObjectId) -> Result<(String, Vec<u8>)> {
     ))
 }
 
+/// What counts as taking a commit over, see [`all_taken_over`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// A kept commit and a tip: patch, author and message, or the same content of its paths.
+    Kept,
+    /// After a rebase of the worktree; also an edit of the commit.
+    Rebased,
+    /// After a checkout of the base and commits made once more: the same patch only.
+    Remade,
+}
+
 /// The paths a commit changes against its first parent.
 fn touched(ctx: &Ctx, commit: ObjectId) -> Result<BTreeSet<Vec<u8>>> {
     let Some(parent) = parent_of(ctx, commit)? else {
@@ -341,10 +354,11 @@ fn touched(ctx: &Ctx, commit: ObjectId) -> Result<BTreeSet<Vec<u8>>> {
 
 /// Has a rebase that ended at `new` taken over every commit of `old`? Each one is there with the same
 /// patch or with the same author and message, or the same paths changed in a commit of its own (an edit), or the
-/// paths it changed are now what `old` had there (`fixup`, `squash`); with `edited` the work of the worktree itself
-/// is asked, where a rebase stopped to edit a commit. A new commit stands for one old commit only. A commit that was dropped, or not
+/// paths it changed are now what `old` had there (`fixup`, `squash`); `how` says what counts: after a rebase of the
+/// worktree an edited commit (same author and time, same paths) does too, and for commits made once more after a
+/// checkout only the same patch counts. A new commit stands for one old commit only. A commit that was dropped, or not
 /// reached, is none of these.
-pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, edited: bool) -> Result<bool> {
+pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, how: Taken) -> Result<bool> {
     let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
         return Ok(false);
     };
@@ -366,6 +380,9 @@ pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, edited: bo
             None => left.push(commit),
         }
     }
+    if how == Taken::Remade && !left.is_empty() {
+        return Ok(false);
+    }
     for commit in left {
         let text = written(ctx, commit)?;
         if let Some(at) = theirs.iter().position(|t| t.1 == text) {
@@ -375,7 +392,7 @@ pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, edited: bo
         // an edit of the commit (other content, maybe other words): the new commit of the same author and time that
         // touches the same paths
         let paths = touched(ctx, commit)?;
-        if edited && !paths.is_empty() {
+        if how == Taken::Rebased && !paths.is_empty() {
             if let Some(at) = theirs.iter().position(|t| t.1 .0 == text.0 && t.2 == paths) {
                 theirs.remove(at);
                 continue;
@@ -423,7 +440,7 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
             if let (Some(from), Some(end), false) = (from, end, aborted) {
                 // `from` is the top of everything the run could have replayed: when the end of the run has taken
                 // over all of it, every commit below it was rewritten too
-                if all_taken_over(ctx, from, end, false)? {
+                if all_taken_over(ctx, from, end, Taken::Kept)? {
                     let mut left = Vec::new();
                     for c in candidates.drain(..) {
                         if c != from && !is_ancestor(&ctx.repo, c, from)? {
