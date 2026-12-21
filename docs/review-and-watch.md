@@ -40,6 +40,16 @@ A reviewed landing of an unchecked-out target leases the target, review history,
 
 For a message-only amendment, use `stw review carry --msg-only --from OLD --to NEW` explicitly. Both saved versions must belong to the same Change and share the same exact recorded base. The proof compares up to 200 ordered linear commits, preserving every tree, mapped parent, author identity and date, committer identity, encoding, and other semantic headers. Git may regenerate the committer timestamp and signature bytes; signature header presence and type must match, and this check does not validate signatures. Both ranges must have exactly the canonical Change trailer, with no review protocol or `Refs-Finding` lines in the new messages. The canonical range patch ID must match. Existing carry review, blocker, and chain-depth checks still apply. The action records `proof: "msg-only"` in status JSON and `Stw-Carry-Proof` in the local review commit. Older review records remain readable; older readers cannot read the new proof trailer.
 
+### One broken entry blocks only itself
+
+A Change entry whose edges repeat a head cannot be read as a sequence of patch sets. It blocks the operations on that Change only
+(`review status ID`, `start`, `check`, `post`, `carry`: exit 3, `incomplete`; the message names the Change ID and the doubled head
+and says where its facts are: `stw change show ID`, `refs/stw/changes/ID/meta`, closed `refs/stw/recovery/ID/meta`). Every
+other Change keeps working, also when a closed entry is broken, because the uniqueness check of a head reads closed entries too.
+`review status` without an ID or with `--all`, and `review inbox`, skip an unreadable entry and report it: JSON `warnings[]`, and a
+text line `Warning: Change ID: ...` before the list. `stw change --all` is unchanged. Fix the entry by restoring `meta` from its
+earlier blob (`git log -g` on the ref, or the op log), or close the Change and start it again.
+
 ### Carry over a pure rebase by itself
 
 `stw change prepare` (after its rebase) and `stw change save` (when the saved edge is a `rebase` or a `rewrite`,

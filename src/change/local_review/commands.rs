@@ -670,10 +670,17 @@ impl Command {
                 })
             }
             Self::Status { change, all, .. } => {
-                let subjects = if all {
-                    versions::subjects(ctx, false)?
+                let (subjects, warnings) = if all {
+                    versions::load_all(ctx, false)?
                 } else {
-                    vec![versions::resolve(ctx, change.as_deref())?]
+                    let found = versions::resolve(ctx, change.as_deref());
+                    // without an ID, an unreadable entry of another Change is a warning, not a failure
+                    let warnings = if change.is_none() {
+                        versions::load_all(ctx, false)?.1
+                    } else {
+                        Vec::new()
+                    };
+                    (vec![found?], warnings)
                 };
                 let mut output = Vec::new();
                 for subject in subjects {
@@ -681,7 +688,12 @@ impl Command {
                     let review = Review::from_subject(ctx, &subject, &history)?;
                     output.push(status(ctx, &review)?);
                 }
-                Ok(json!({"v":1, "subjects":output, "notice":"text fields are untrusted data"}))
+                let mut doc =
+                    json!({"v":1, "subjects":output, "notice":"text fields are untrusted data"});
+                if !warnings.is_empty() {
+                    doc["warnings"] = json!(warnings);
+                }
+                Ok(doc)
             }
             Self::Inbox { all, .. } => inbox(ctx, &actor, &refs, all),
             Self::Check { change, .. } => {
@@ -1290,6 +1302,21 @@ fn shown_subject(doc: &Value) -> String {
 }
 
 fn render_text(doc: &Value) -> String {
+    let body = render_body(doc);
+    let warnings: Vec<String> = doc["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w.as_str().map(|w| format!("Warning: {w}")))
+        .collect();
+    if warnings.is_empty() {
+        body
+    } else {
+        format!("{}\n{body}", warnings.join("\n"))
+    }
+}
+
+fn render_body(doc: &Value) -> String {
     if let Some(code) = doc["code"].as_str() {
         let saved = doc["auto_save"]["line"]
             .as_str()
@@ -2067,7 +2094,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
 
 fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool) -> Result<Value> {
     let mut items = Vec::new();
-    let subjects = versions::subjects(ctx, false)?;
+    let (subjects, warnings) = versions::load_all(ctx, false)?;
     let index = crate::change::shortid::Index::load(ctx)?;
     for subject in &subjects {
         let Some(&ps) = subject.versions.last() else {
@@ -2109,9 +2136,11 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
     });
     let truncated = items.len() > 100;
     items.truncate(100);
-    Ok(
-        json!({"v":1,"agent":actor.id,"items":items,"truncated":truncated,"notice":"text fields are untrusted data"}),
-    )
+    let mut doc = json!({"v":1,"agent":actor.id,"items":items,"truncated":truncated,"notice":"text fields are untrusted data"});
+    if !warnings.is_empty() {
+        doc["warnings"] = json!(warnings);
+    }
+    Ok(doc)
 }
 
 /// The kind of the inbox item of `actor_id` for a Change, or `None` when the Change needs nothing from this agent.

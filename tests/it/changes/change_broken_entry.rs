@@ -1,0 +1,136 @@
+//! One broken entry blocks only itself: a head that occurs twice in the edges of one Change stops the
+//! operations on that Change and is a warning line elsewhere. And `save` does not write such an edge.
+use std::{fs, path::Path, process::Command};
+
+use serde_json::{json, Value};
+
+use super::change::{commit, fixture, git, json as change, start};
+use crate::common::Fx;
+
+fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_MODEL")
+        .arg("review")
+        .args(args)
+        .args(["--as", agent, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
+}
+
+/// A Change with two saved commits; returns its id, worktree and the first head.
+fn two_saved(fx: &Fx) -> (String, std::path::PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let first = commit(&ws, "one.txt", "one\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    commit(&ws, "two.txt", "two\n", "Work two");
+    change(&ws, &["save", &id], 0);
+    (id, ws, first)
+}
+
+/// Writes the entry as the real case left it: the last edge goes back to the head of the first one.
+/// `reference` is the meta ref of the entry. Returns the doubled head.
+fn corrupt(fx: &Fx, reference: &str) -> String {
+    let blob = git(&fx.path, &["cat-file", "blob", reference]);
+    let mut doc: Value = serde_json::from_str(&blob).unwrap();
+    let edges: Vec<Value> = doc["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "edge")
+        .cloned()
+        .collect();
+    let (first, last) = (&edges[0]["new"], &edges[edges.len() - 1]["new"]);
+    let doubled = first.as_str().unwrap().to_string();
+    doc["facts"].as_array_mut().unwrap().push(json!({
+        "k": "edge", "old": last, "new": first, "kind": "rewrite",
+        "detected": false, "origin": "work", "supersedes": false
+    }));
+    let file = fx.path.join("corrupt-meta.json");
+    fs::write(&file, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let written = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", reference, &written]);
+    fs::remove_file(&file).unwrap();
+    doubled
+}
+
+fn warnings(doc: &Value) -> Vec<String> {
+    doc["warnings"]
+        .as_array()
+        .map(|rows| rows.iter().map(|w| w.as_str().unwrap().to_string()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_closed_entry_with_a_doubled_head_does_not_block_other_changes() {
+    let fx = fixture();
+    let (broken, _, _) = two_saved(&fx);
+    change(&fx.path, &["abandon", &broken], 0);
+    let doubled = corrupt(&fx, &format!("refs/stw/recovery/{broken}/meta"));
+    let (other, ws, _) = two_saved(&fx);
+    // review start of the other Change appends an entry and checks the uniqueness of its head
+    review(&ws, "terra-1", &["start", &other], 0);
+    let status = review(&ws, "terra-1", &["status", &other], 0);
+    assert_eq!(status["subjects"][0]["subject"], format!("change:{other}"));
+    review(&ws, "terra-1", &["check", &other], 1);
+    // carry on the other Change reaches the same uniqueness check
+    let (first, second) = {
+        let versions = &status["subjects"][0]["versions"];
+        (
+            versions[0]["head"].as_str().unwrap().to_string(),
+            versions[1]["head"].as_str().unwrap().to_string(),
+        )
+    };
+    let carried = review(
+        &ws,
+        "opus-1",
+        &["carry", "--from", &first, "--to", &second],
+        1,
+    );
+    assert_ne!(carried["code"], "incomplete", "{carried}");
+    // the Change itself is named in the error, with the doubled head and where to look
+    let own = review(&ws, "terra-1", &["status", &broken], 3);
+    let message = own["message"].as_str().unwrap();
+    assert!(message.contains(&broken), "{message}");
+    assert!(message.contains(&doubled), "{message}");
+    assert!(message.contains("refs/stw/recovery"), "{message}");
+}
+
+#[test]
+fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
+    let fx = fixture();
+    let (broken, _, _) = two_saved(&fx);
+    let doubled = corrupt(&fx, &format!("refs/stw/changes/{broken}/meta"));
+    let (other, ws, _) = two_saved(&fx);
+    review(&ws, "terra-1", &["start", &other], 0);
+    // without an ID, from the worktree of the other Change
+    let doc = review(&ws, "terra-1", &["status"], 0);
+    assert_eq!(doc["subjects"][0]["subject"], format!("change:{other}"));
+    let rows = warnings(&doc);
+    assert_eq!(rows.len(), 1, "{doc}");
+    assert!(rows[0].contains(&broken) && rows[0].contains(&doubled), "{rows:?}");
+    // --all lists the readable Changes and the warning
+    let all = review(&ws, "terra-1", &["status", "--all"], 0);
+    assert_eq!(all["subjects"].as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(warnings(&all), rows);
+    // the text form carries the line
+    let text = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env_remove("STW_MODEL")
+        .args(["review", "status", "--as", "terra-1"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.starts_with(&format!("Warning: Change {broken}")), "{text}");
+    // the inbox keeps working
+    let inbox = review(&ws, "terra-1", &["inbox"], 0);
+    assert_eq!(warnings(&inbox), rows);
+    // the Change itself fails, with its ID
+    let own = review(&ws, "terra-1", &["status", &broken], 3);
+    assert!(own["message"].as_str().unwrap().contains(&broken), "{own}");
+    // the Change list still reads every entry
+    let list = change(&fx.path, &["--all"], 0);
+    assert!(list.to_string().contains(&broken), "{list}");
+}

@@ -57,9 +57,12 @@ impl Subject {
                     }
                     if Some(head) != base {
                         if !seen.insert(head) {
-                            return Err(Issue::incomplete(
-                                "head occurs at conflicting patch-set positions",
-                            ));
+                            return Err(Issue::incomplete(format!(
+                                "Change {}: head {head} occurs at conflicting patch-set positions; \
+                                 find the entry with `stw change show {0}` or in the facts of \
+                                 refs/stw/changes/{0}/meta (closed: refs/stw/recovery/{0}/meta)",
+                                change.id
+                            )));
                         }
                         versions.push(PatchSet {
                             head,
@@ -132,7 +135,9 @@ impl Subject {
     }
 }
 
-pub(super) fn subjects(ctx: &Ctx, include_closed: bool) -> Result<Vec<Subject>> {
+/// Every readable Change, and one warning line for each entry that cannot be read. One broken entry
+/// blocks the operations on that Change only; the others stay usable.
+pub(super) fn load_all(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>, Vec<String>)> {
     let mut ids = ctx.ids(LIVE)?;
     if include_closed {
         ids.extend(ctx.ids(CLOSED)?);
@@ -140,9 +145,24 @@ pub(super) fn subjects(ctx: &Ctx, include_closed: bool) -> Result<Vec<Subject>> 
     if ids.len() > 2000 {
         return Err(Issue::incomplete("too many Changes to read"));
     }
-    ids.iter()
-        .map(|id| Subject::load(ctx, ctx.load(id)?))
-        .collect()
+    let mut subjects = Vec::new();
+    let mut warnings = Vec::new();
+    for id in &ids {
+        match ctx
+            .load(id)
+            .map_err(Issue::from)
+            .and_then(|change| Subject::load(ctx, change))
+        {
+            Ok(subject) => subjects.push(subject),
+            Err(issue) if issue.message.starts_with("Change ") => warnings.push(issue.message),
+            Err(issue) => warnings.push(format!("Change {id}: {}", issue.message)),
+        }
+    }
+    Ok((subjects, warnings))
+}
+
+pub(super) fn subjects(ctx: &Ctx, include_closed: bool) -> Result<Vec<Subject>> {
+    Ok(load_all(ctx, include_closed)?.0)
 }
 
 pub(super) fn commit(ctx: &Ctx, rev: &str) -> Result<ObjectId> {
