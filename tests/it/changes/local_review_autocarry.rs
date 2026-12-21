@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json as change, start, wcommit};
+use super::change::{commit, fixture, gcommit, git, json as change, start, wcommit};
 use crate::common::Fx;
 
 const TARGET: &str = "refs/heads/staging";
@@ -623,4 +623,69 @@ fn prepare_carries_a_clear_over_a_rebase_when_the_target_changed_a_moved_file() 
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
     assert_eq!(report["disposition"], "rebased", "{report}");
     assert_carried(&fx, &id, &report, &old, 1);
+}
+
+/// A change whose saved head `old` has no `Stw-Id` (a branch holds it, so that save leaves it as it is) with a request and
+/// a CLEAR; the branch is then removed, so that the next save adds the trailer. Returns (id, worktree, old head).
+fn cleared_without_trailer(fx: &Fx) -> (String, std::path::PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let old = gcommit(
+        &ws,
+        "lines.txt",
+        &LINES.replace("l6\n", "l6\nmine\n"),
+        "Work one",
+    );
+    git(&ws, &["branch", "holds-the-commit", &old]);
+    run(&ws, "terra-1", &["change", "save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(fx, "sol-1", &old, "Code-Review=+2");
+    git(&ws, &["branch", "-D", "holds-the-commit"]);
+    (id, ws, old)
+}
+
+#[test]
+fn save_carries_a_clear_over_the_added_stw_id_line() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared_without_trailer(&fx);
+    let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
+    let new = doc["new_head"].as_str().unwrap();
+    assert_ne!(new, old, "{doc}");
+    assert_eq!(doc["carry"]["carried"], true, "{doc}");
+    assert_eq!(doc["carry"]["from"], old.as_str(), "{doc}");
+    let ps = version(&fx, &id, 1);
+    assert_eq!(ps["head"], new);
+    assert_eq!(ps["verdict"], "clear-carried");
+    assert_eq!(ps["entries"][0]["proof"], "stamp");
+    let check = review(&fx.path, "terra-1", &["check", &id], 0);
+    assert_eq!(check["judgment"], "clear-carried");
+    assert_eq!(check["head"], new);
+}
+
+#[test]
+fn save_does_not_carry_a_clear_over_another_change_of_the_message() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared_without_trailer(&fx);
+    git(&ws, &["commit", "-q", "--amend", "-m", "Work one, reworded"]);
+    let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
+    assert_ne!(doc["new_head"], old.as_str(), "{doc}");
+    assert_eq!(doc["carry"]["carried"], false, "{doc}");
+    assert_eq!(doc["carry"]["reason"], "msg-only-unproved", "{doc}");
+    let ps = version(&fx, &id, 1);
+    assert_ne!(ps["verdict"], "clear-carried");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+}
+
+#[test]
+fn save_does_not_carry_a_clear_over_a_changed_tree() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared_without_trailer(&fx);
+    fs::write(ws.join("lines.txt"), LINES.replace("l6\n", "l6\nother\n")).unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "--amend", "-m", "Work one"]);
+    let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
+    assert_ne!(doc["new_head"], old.as_str(), "{doc}");
+    assert_eq!(doc["carry"]["carried"], false, "{doc}");
+    let ps = version(&fx, &id, 1);
+    assert_ne!(ps["verdict"], "clear-carried");
+    review(&fx.path, "terra-1", &["check", &id], 1);
 }

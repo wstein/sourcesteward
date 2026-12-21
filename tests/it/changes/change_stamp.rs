@@ -89,19 +89,43 @@ fn save_rewrites_only_the_commits_that_lack_the_trailer() {
 }
 
 #[test]
-fn save_leaves_a_foreign_trailer_as_it_is_and_check_refuses_it() {
+fn save_refuses_a_foreign_trailer_and_writes_nothing() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
-    let base = git(&ws, &["rev-parse", "HEAD"]);
     let (other, _) = start(&fx.path);
     let foreign = plain(&ws, "b", &format!("one\n\nStw-Id: {other}"));
-    let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["new_head"], foreign.as_str(), "{doc}");
-    assert_eq!(doc["stamped"].as_array().map(Vec::len), Some(0), "{doc}");
-    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
-    assert!(backups(&fx).is_empty());
-    let doc = json(&ws, &["check", "--base", &base], 1);
+    let before = reference(&fx, &id, "head");
+    let doc = json(&fx.path, &["save", &id], 1);
     refused(&doc, "invalid-change-trailer");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
+    assert_eq!(reference(&fx, &id, "head"), before);
+    assert!(backups(&fx).is_empty());
+}
+
+#[test]
+fn repeated_lines_of_the_own_id_stay_allowed() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let squashed = plain(&ws, "b", &format!("one\n\nStw-Id: {id}\nStw-Id: {id}"));
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["new_head"], squashed.as_str(), "{doc}");
+    assert!(backups(&fx).is_empty());
+    let plan = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+}
+
+#[test]
+fn land_refuses_a_foreign_trailer_and_names_the_fix() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let (other, _) = start(&fx.path);
+    let foreign = plain(&ws, "b", &format!("one\n\nStw-Id: {other}"));
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let doc = json(&fx.path, &["land", &id], 1);
+    refused(&doc, "foreign-change-trailer");
+    assert!(doc["error"]["next"].as_str().is_some_and(|n| n.starts_with("stw change")), "{doc}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
 }
 
 #[test]
@@ -197,5 +221,30 @@ fn prepare_refuses_a_saved_head_without_trailer_and_names_save() {
     );
     refused(&doc, "missing-change-trailer");
     assert_eq!(doc["error"]["next"], format!("stw change save {id}"), "{doc}");
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), target);
+}
+
+#[test]
+fn prepare_refuses_a_saved_head_with_a_foreign_trailer() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let (other, _) = start(&fx.path);
+    let head = commit(&ws, "b", "b\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let tree = format!("{head}^{{tree}}");
+    let parent = format!("{head}^");
+    let bare = git(
+        &ws,
+        &["commit-tree", &tree, "-p", &parent, "-m", &format!("one\n\nStw-Id: {other}")],
+    );
+    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare]);
+    git(&ws, &["checkout", "-q", "--detach", &bare]);
+    let target = git(&fx.path, &["rev-parse", "main"]);
+    let doc = json(
+        &fx.path,
+        &["prepare", &id, "--into", "refs/heads/main", "--expect-head", &bare, "--expect-target", &target],
+        1,
+    );
+    refused(&doc, "foreign-change-trailer");
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), target);
 }

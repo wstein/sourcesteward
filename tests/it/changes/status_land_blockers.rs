@@ -174,7 +174,9 @@ fn a_commit_with_another_changes_trailer_gives_the_foreign_commit_reason() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
     let (other, _) = start(&fx.path);
-    gcommit(&ws, "one", "1\n", &format!("Other trailer\n\nStw-Id: {other}"));
+    let one = gcommit(&ws, "one", "1\n", &format!("Other trailer\n\nStw-Id: {other}"));
+    // a branch holds the commit, so that save does not refuse it
+    git(&ws, &["branch", "holds-the-commit", &one]);
     change(&ws, &["save", &id], 0);
     let item = row(&fx, &id);
     assert!(item["commit_count"].is_null(), "{item}");

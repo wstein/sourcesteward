@@ -3233,12 +3233,13 @@ fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
     change(&second, &["save", &other], 0);
     let (legacy, legacy_ws) = start(&fx.path);
     // a trailer of another change: save does not repair it, the range stays unverified
-    gcommit(
+    let unverified = gcommit(
         &legacy_ws,
         "unverified",
         "no ownership trailer\n",
         &format!("Unverified range\n\nStw-Id: {other}"),
     );
+    git(&legacy_ws, &["branch", "holds-the-commit", &unverified]);
     change(&legacy_ws, &["save", &legacy], 0);
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
