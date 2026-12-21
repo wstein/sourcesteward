@@ -1490,9 +1490,9 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             let (ahead, behind) = (s.facts.ahead.unwrap_or(0), s.facts.behind.unwrap_or(0));
             let mut l = if let Some(u) = &s.facts.upstream.short {
                 if ahead == 0 && behind == 0 {
-                    format!("{u} up to date")
+                    format!("{} up to date", esc(u))
                 } else {
-                    let mut l = u.clone();
+                    let mut l = esc(u);
                     if ahead > 0 {
                         l += &format!(" ahead {ahead}");
                     }

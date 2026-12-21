@@ -503,3 +503,63 @@ fn text_output_never_contains_raw_escape_sequences_from_slugs_or_names() {
     let t = out(&stw(Some(&api.url), &["status", "--root", &r]));
     assert!(t.contains("\\u{1b}[31mRED"), "{t}");
 }
+
+
+#[test]
+fn text_escapes_the_checked_out_branch() {
+    let fx = Fx::new();
+    let c0 = fx.commit(None, &[("a.txt", Some("a\n"))], "c0");
+    let name = "topic\u{202e}end";
+    fx.branch(name, c0);
+    fx.set_head(name);
+    fx.checkout_head();
+    let text = out(&stw(None, &["status", "--root", &path_str(&fx.path), "--offline"]));
+    assert!(text.lines().any(|line| line.split_whitespace().any(|field| field == "topic\\u{202e}end")), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+}
+
+#[test]
+fn text_escapes_the_upstream_in_each_tracking_state() {
+    let fx = Fx::new();
+    let c0 = fx.commit(None, &[("a.txt", Some("a\n"))], "c0");
+    let name = "remote\u{202e}end";
+    fx.branch("topic", c0);
+    fx.remote(name, c0);
+    fx.origin_head(name);
+    use std::io::Write;
+    let mut cfg = std::fs::OpenOptions::new().append(true).open(fx.path.join(".git/config")).unwrap();
+    writeln!(cfg, "[branch \"topic\"]\n\tremote = origin\n\tmerge = refs/heads/{name}").unwrap();
+    fx.set_head("topic");
+    fx.checkout_head();
+    let args = ["status", "--root", &path_str(&fx.path), "--offline"];
+    let text = out(&stw(None, &args));
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+    assert!(text.contains("origin/remote\\u{202e}end up to date"), "{text}");
+    let c1 = fx.commit(Some(c0), &[("a.txt", Some("b\n"))], "c1");
+    fx.remote(name, c1);
+    let text = out(&stw(None, &args));
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+    assert!(text.contains("origin/remote\\u{202e}end behind 1"), "{text}");
+}
+
+#[test]
+fn text_escapes_remote_pull_titles_and_heads() {
+    let fx = workspace();
+    let api = FakeRoutes::start(|path, _| {
+        if let Some(b) = ci_docs(path) {
+            return (200, vec![], b);
+        }
+        let body = if path == "/repos/test/fixture/pulls" {
+            let mut item = pr(1, "me", "User");
+            item["title"] = json!("title\u{1b}[31m");
+            item["head"]["ref"] = json!("head\u{202e}end");
+            json!([item])
+        } else {
+            json!([])
+        };
+        (200, vec![], body.to_string())
+    });
+    let text = out(&stw(Some(&api.url), &["status", "--root", &path_str(&fx.path)]));
+    assert!(text.contains("title\\u{1b}[31m [head\\u{202e}end"), "{text}");
+    assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+}
