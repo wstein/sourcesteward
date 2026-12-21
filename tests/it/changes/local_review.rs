@@ -4510,3 +4510,37 @@ fn a_new_vote_is_asked_per_reviewer_not_for_the_whole_patch_set() {
     assert!(!message.contains("Re-vote needed: sol-1"), "{message}");
     assert!(message.contains("Code-Review=-1 from sol-1 requests changes."), "{message}");
 }
+
+#[test]
+fn an_open_blocking_finding_of_another_reviewer_keeps_fix_findings() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let comment = |agent: &str, text: &str| {
+        review(
+            &fx.path,
+            agent,
+            &[
+                "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
+                "--text", text,
+            ],
+            0,
+        )
+    };
+    comment("sol-2", "Wrong");
+    review(&fx.path, "sol-2", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    review(
+        &fx.path,
+        "sol-2",
+        &["resolve", "--head", &head, "c1", "--withdrawn", "--note", "Misread the diff"],
+        0,
+    );
+    let status = |action: &str| {
+        let status = review(&fx.path, "terra-1", &["status", &id], 0);
+        assert_eq!(status["subjects"][0]["workflow"]["next_action"], action, "{status}");
+    };
+    status("re-vote");
+    // sol-3 has no vote but an open blocking finding
+    comment("sol-3", "Third");
+    status("fix-findings");
+}
