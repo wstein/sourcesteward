@@ -246,7 +246,7 @@ fn an_unreadable_record_is_a_warning_line_too() {
 }
 
 #[test]
-fn a_reset_to_the_base_is_saved_and_the_chain_stays_readable() {
+fn a_reset_to_the_base_is_saved_once_and_the_chain_stays_readable() {
     let fx = fixture();
     let (id, ws, _) = two_saved(&fx);
     let base = record(&fx, &id)["facts"]
@@ -260,10 +260,11 @@ fn a_reset_to_the_base_is_saved_and_the_chain_stays_readable() {
     change(&ws, &["save", &id], 0);
     commit(&ws, "again.txt", "again\n", "Work again");
     change(&ws, &["save", &id], 0);
-    // and once more: the base is no repeated head
-    git(&ws, &["reset", "--hard", &base]);
-    change(&ws, &["save", &id], 0);
     review(&ws, "terra-1", &["status", &id], 0);
+    // the base is an earlier head now like any other
+    git(&ws, &["reset", "--hard", &base]);
+    let refused = change(&ws, &["save", &id], 1);
+    assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
 }
 
 #[test]

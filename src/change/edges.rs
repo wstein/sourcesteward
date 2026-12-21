@@ -727,7 +727,6 @@ pub fn repair(ctx: &Ctx, change: &Change, log: &[Entry]) -> Result<(Change, Vec<
 /// normal there) and write the edge as before.
 pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
     if head != change.head
-        && head != change.base()?
         && change
             .facts("edge")
             .any(|edge| oid(&edge["new"]) == Some(head))
