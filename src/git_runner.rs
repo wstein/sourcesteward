@@ -1568,6 +1568,14 @@ impl GitError {
     }
 }
 
+fn escaped_version_field(s: &str) -> String {
+    let (mut text, truncated) = escape_untrusted(s, 80);
+    if truncated {
+        text.push('…');
+    }
+    text
+}
+
 impl std::fmt::Display for GitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1580,8 +1588,8 @@ impl std::fmt::Display for GitError {
                 f,
                 "stw needs Git {} or newer for {} (found {})",
                 required.short(),
-                escape_untrusted(command, 80).0,
-                escape_untrusted(found, 80).0
+                escaped_version_field(command),
+                escaped_version_field(found)
             ),
             GitError::UnknownOption(l) => {
                 write!(f, "installed git does not know an option stw needs: {l}")

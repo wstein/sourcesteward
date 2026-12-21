@@ -449,6 +449,21 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
 }
 
 #[test]
+fn a_version_message_marks_each_truncated_field() {
+    let command = format!("{}\u{202e}{}", "c".repeat(79), "tail");
+    let found = format!("{}\u{1b}{}", "v".repeat(79), "tail");
+    let message = GitError::Version {
+        required: Version(2, 41, 0),
+        command,
+        found,
+    }
+    .to_string();
+    assert!(message.contains(&format!("{}\\u{{202e}}…", "c".repeat(79))), "{message}");
+    assert!(message.contains(&format!("{}\\u{{1b}}…", "v".repeat(79))), "{message}");
+    assert!(!message.contains("tail"), "{message}");
+}
+
+#[test]
 fn the_version_message_names_the_command_and_escapes_the_found_text() {
     let t = tmp();
     let repo = t.path().join("repo");
