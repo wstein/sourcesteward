@@ -1,0 +1,151 @@
+//! A rewrite in the worktree that changes the tree (an amend with other content, a reset and a new commit, an edit of a
+//! lower commit) replaces the old head: after `save` the old head is a predecessor and no second work head.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::change::{fixture, git, json, start};
+use crate::common::Fx;
+
+const TEN: &str = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\n";
+
+fn with_line(text: &str, n: usize, new: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines[n - 1] = new;
+    lines.join("\n") + "\n"
+}
+
+fn write_f(ws: &Path, n: usize, new: &str) {
+    let text = with_line(&fs::read_to_string(ws.join("f")).unwrap(), n, new);
+    fs::write(ws.join("f"), text).unwrap();
+}
+
+/// One saved commit (line 3) on a base with a ten-line `f`. Returns (fixture, id, worktree, saved head).
+fn saved(commits: usize) -> (Fx, String, PathBuf, String) {
+    let fx = fixture();
+    fs::write(fx.path.join("f"), TEN).unwrap();
+    git(&fx.path, &["add", "-A"]);
+    git(&fx.path, &["commit", "-qm", "main: f"]);
+    let (id, ws) = start(&fx.path);
+    for n in 0..commits {
+        write_f(&ws, 3 + 2 * n, &format!("l0{} own", 3 + 2 * n));
+        git(&ws, &["add", "-A"]);
+        json(&ws, &["commit", "-m", &format!("own{}", n + 1)], 0);
+    }
+    json(&ws, &["save"], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    (fx, id, ws, head)
+}
+
+/// After the rewrite and `save`: one work head (the new one), the old head is its predecessor, land plans.
+fn assert_replaced(fx: &Fx, id: &str, ws: &Path, old: &str, what: &str) {
+    let saved = json(ws, &["save"], 0);
+    let new = git(ws, &["rev-parse", "HEAD"]);
+    assert_ne!(new, old, "{what}: the rewrite did not move HEAD");
+    assert_eq!(saved["change"]["head"], new.as_str(), "{what}: {saved}");
+    let shown = json(&fx.path, &["show", id], 0);
+    assert!(
+        shown["change"]["predecessors"].to_string().contains(old),
+        "{what}: the old head is no predecessor: {shown}"
+    );
+    let landed = json(&fx.path, &["land", id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{what}: {landed}");
+}
+
+#[test]
+fn a_git_amend_with_other_content_replaces_the_old_head() {
+    let (fx, id, ws, old) = saved(1);
+    write_f(&ws, 8, "l08 more");
+    git(&ws, &["commit", "-q", "-a", "--amend", "-m", "own1, changed"]);
+    assert_replaced(&fx, &id, &ws, &old, "git commit --amend");
+}
+
+#[test]
+fn a_stw_amend_with_other_content_replaces_the_old_head() {
+    let (fx, id, ws, old) = saved(1);
+    write_f(&ws, 8, "l08 more");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "--amend", "-m", "own1, changed"], 0);
+    assert_replaced(&fx, &id, &ws, &old, "stw commit --amend");
+}
+
+#[test]
+fn a_soft_reset_and_a_new_commit_with_other_content_replace_the_old_head() {
+    let (fx, id, ws, old) = saved(1);
+    git(&ws, &["reset", "-q", "--soft", "HEAD~1"]);
+    write_f(&ws, 8, "l08 more");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "own1 again"], 0);
+    assert_replaced(&fx, &id, &ws, &old, "reset --soft and commit");
+}
+
+#[test]
+fn an_amend_of_a_lower_commit_with_other_content_replaces_the_old_head() {
+    let (fx, id, ws, old) = saved(2);
+    let base = git(&ws, &["rev-parse", "HEAD~2"]);
+    let out = Command::new("git")
+        .current_dir(&ws)
+        .env("GIT_SEQUENCE_EDITOR", "sed -i -e 1s/^pick/edit/")
+        .env("GIT_EDITOR", "true")
+        .args(["rebase", "-q", "-i", &base])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    write_f(&ws, 9, "l09 lower");
+    git(&ws, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+    git(&ws, &["rebase", "--continue"]);
+    assert_replaced(&fx, &id, &ws, &old, "edit of a lower commit");
+}
+
+#[test]
+fn an_edit_of_a_lower_commit_that_also_changes_its_message_replaces_the_old_head() {
+    let (fx, id, ws, old) = saved(2);
+    let base = git(&ws, &["rev-parse", "HEAD~2"]);
+    let out = Command::new("git")
+        .current_dir(&ws)
+        .env("GIT_SEQUENCE_EDITOR", "sed -i -e 1s/^pick/edit/")
+        .env("GIT_EDITOR", "true")
+        .args(["rebase", "-q", "-i", &base])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    write_f(&ws, 9, "l09 lower");
+    git(&ws, &["commit", "-q", "-a", "--amend", "-m", "own1, other words"]);
+    git(&ws, &["rebase", "--continue"]);
+    assert_replaced(&fx, &id, &ws, &old, "edit with a new message");
+}
+
+#[test]
+fn a_reset_to_the_base_and_new_commits_replace_the_old_head() {
+    let (fx, id, ws, old) = saved(2);
+    git(&ws, &["reset", "-q", "--hard", "HEAD~2"]);
+    write_f(&ws, 4, "l04 redo");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "redo one"], 0);
+    write_f(&ws, 6, "l06 redo");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "redo two"], 0);
+    assert_replaced(&fx, &id, &ws, &old, "reset and redo");
+}
+
+#[test]
+fn a_reset_without_a_new_commit_is_no_replacement() {
+    let (fx, id, ws, old) = saved(2);
+    git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    // the commit that was reset away stays the work head, the worktree is not at it
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    assert_eq!(refused["error"]["code"], "worktree-not-at-work-head", "{refused}");
+    assert!(refused["error"]["message"].as_str().unwrap().contains(&old), "{refused}");
+}
+
+#[test]
+fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
+    let (fx, id, ws, _old) = saved(1);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
+    write_f(&ws, 8, "l08 other");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "other"], 0);
+    json(&ws, &["save"], 0);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
+}

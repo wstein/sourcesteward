@@ -9,6 +9,7 @@ pub(crate) mod change_lookup;
 pub(crate) mod change_publish;
 pub(crate) mod change_purge;
 pub(crate) mod change_repair;
+pub(crate) mod change_rewrite_tree;
 pub(crate) mod change_save_base;
 pub(crate) mod change_trailer;
 pub(crate) mod claim;
