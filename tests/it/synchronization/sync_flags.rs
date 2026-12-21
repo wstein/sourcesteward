@@ -1078,18 +1078,24 @@ fn a_pinned_submodule_move_reports_pruned_refs() {
     let s = sub_setup();
     s.pin_ahead();
     s.w.git(&s.c, &["update-ref", "refs/remotes/origin/gone", &s.c1]);
+    let long_ref = format!("refs/remotes/origin/{}", "z".repeat(220));
+    s.w.git(&s.c, &["update-ref", &long_ref, &s.c1]);
     let (code, v, err) = s.w.stw(&s.ws, &["--submodules", "--prune"]);
     assert_eq!(code, 0, "{v} {err}");
     let r = repo(&v, "c");
     assert_eq!(r["result"], "submodule-moved", "{r}");
-    assert_eq!(r["pruned"], serde_json::json!(["refs/remotes/origin/gone"]));
+    assert_eq!(
+        r["pruned"],
+        serde_json::json!(["refs/remotes/origin/gone", long_ref])
+    );
+    let reason = r["reason"].as_str().unwrap();
     assert!(
-        r["reason"]
-            .as_str()
-            .unwrap()
-            .contains("pruned 1 remote-tracking ref(s): refs/remotes/origin/gone"),
+        reason.contains("pruned 2 remote-tracking ref(s): refs/remotes/origin/gone"),
         "{r}"
     );
+    let shortened: String = long_ref.chars().take(200).collect();
+    assert!(reason.contains(&format!("{shortened}…")), "{r}");
+    assert!(!reason.contains(&long_ref), "{r}");
     assert_eq!(s.head(), s.c2);
 }
 
