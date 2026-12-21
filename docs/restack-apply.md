@@ -3,7 +3,7 @@
 `prepare BRANCH --onto ONTO --out PLAN` replays one direct local branch onto one direct local branch and writes the plan file. `apply` and `undo` take `PLAN`. `apply` moves that
 branch. `undo` moves it back. `stw restack plan` stays the read-only preview and is a different command.
 
-The branch must not be checked out. A merge commit or a conflict is refused and nothing is written. The replayed
+The branch must not be checked out in a worktree. A merge commit or a conflict is refused and nothing is written. The replayed
 commits keep the author of the original commits. The committer is `user.name` and `user.email` from the Git
 configuration, so a user config is enough. `author.*` and `committer.*` in that configuration are refused.
 
@@ -28,6 +28,10 @@ every other failure reports `"outcome":"refused"`.
 
 Deviation from the spike: a replayed commit whose change is already in the onto tip is reported as `empty`, where the
 spike said `skipped`.
+
+A branch counts as checked out only when a worktree has it checked out, a linked worktree of a bare repository
+included. The branch that the HEAD of a bare repository names is not protected without such a worktree, as in Git and
+in the spike. Deviation from the earlier port, which refused that branch.
 
 Not in this command: conflicts left for later, merges, a stack of more than one branch, push, review carry-over,
 and Change-Id.

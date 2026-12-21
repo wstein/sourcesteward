@@ -1267,3 +1267,57 @@ fn author_and_committer_environment_does_not_reach_the_replayed_commit() {
         "Spike Tester <spike@example.invalid> | Spike Tester <spike@example.invalid>"
     );
 }
+
+fn bare_clone(repo: &Repo) -> PathBuf {
+    let bare = repo.dir.path().join("bare.git");
+    git(
+        repo.dir.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            &repo.path().to_string_lossy(),
+            &bare.to_string_lossy(),
+        ],
+    );
+    git(&bare, &["config", "user.name", "Spike Tester"]);
+    git(&bare, &["config", "user.email", "spike@example.invalid"]);
+    git(&bare, &["symbolic-ref", "HEAD", "refs/heads/topic"]);
+    bare
+}
+
+fn bare_prepare_apply(bare: &Path, plan: &Path) -> Result<String, String> {
+    stw::restack_apply::prepare(bare, "topic", "main", plan).map_err(|e| e.message)?;
+    stw::restack_apply::apply(bare, plan)
+        .map(|r| r.text)
+        .map_err(|e| e.message)
+}
+
+#[test]
+fn a_bare_repository_head_branch_without_a_worktree_is_moved() {
+    let repo = Repo::new();
+    let bare = bare_clone(&repo);
+    let old = git(&bare, &["rev-parse", "topic"]);
+    let plan = repo.dir.path().join("bare-plan");
+    let out = bare_prepare_apply(&bare, &plan);
+    assert!(out.is_ok(), "{out:?}");
+    assert_ne!(git(&bare, &["rev-parse", "topic"]), old);
+    assert_eq!(git(&bare, &["rev-parse", "refs/stw/backup/1/1"]), old);
+}
+
+#[test]
+fn a_bare_repository_branch_with_a_linked_worktree_is_refused() {
+    let repo = Repo::new();
+    let bare = bare_clone(&repo);
+    git(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    let old = git(&bare, &["rev-parse", "topic"]);
+    let wt = repo.dir.path().join("bare-wt");
+    git(
+        &bare,
+        &["worktree", "add", "-q", &wt.to_string_lossy(), "topic"],
+    );
+    let plan = repo.dir.path().join("bare-plan");
+    let err = bare_prepare_apply(&bare, &plan).unwrap_err();
+    assert!(err.contains("checked out"), "{err}");
+    assert_eq!(git(&bare, &["rev-parse", "topic"]), old);
+}

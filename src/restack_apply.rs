@@ -211,8 +211,16 @@ fn inspect(repo: &gix::Repository, branch: &str) -> Result<(), Fail> {
             "missing Git identity: set user.name and user.email",
         )
     })?;
+    // The HEAD of a bare repository is no checkout; only a worktree protects its branch.
+    let main_dir = repo
+        .main_repo()
+        .ok()
+        .map(|main| (main.git_dir().to_path_buf(), main.is_bare()));
     for dir in git_dirs(repo) {
-        if head_branch(&dir).as_deref() == Some(branch) {
+        let bare_head = main_dir
+            .as_ref()
+            .is_some_and(|(main, bare)| *bare && *main == dir);
+        if !bare_head && head_branch(&dir).as_deref() == Some(branch) {
             return Err(fail(
                 "checked-out",
                 format!("branch checked out in a worktree: {branch}"),
