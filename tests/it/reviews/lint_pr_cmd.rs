@@ -1035,7 +1035,10 @@ fn prepare_two_github_repositories_in_the_workspace_need_repo() {
 #[cfg(unix)]
 #[test]
 fn prepare_ignores_a_rejected_submodule_symlink() {
-    let fx = workspace("https://github.com/o/r.git", Some((OWNER_NAME, OWNER_EMAIL)));
+    let fx = workspace(
+        "https://github.com/o/r.git",
+        Some((OWNER_NAME, OWNER_EMAIL)),
+    );
     let target = fx.path.join("target");
     gix::init(&target).unwrap();
     let mut cfg = std::fs::OpenOptions::new()
