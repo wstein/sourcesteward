@@ -54,6 +54,25 @@ pub struct Resolved {
     pub scan: Option<(usize, usize)>,
 }
 
+/// Escape non-UTF-8 path bytes and literal backslashes so two different paths cannot share a display key.
+fn key_path(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        use std::fmt::Write;
+        use std::os::unix::ffi::OsStrExt;
+        let mut text = String::new();
+        for chunk in path.as_os_str().as_bytes().utf8_chunks() {
+            text.push_str(&chunk.valid().replace('\\', "\\\\"));
+            for byte in chunk.invalid() {
+                let _ = write!(text, "\\x{byte:02x}");
+            }
+        }
+        text
+    }
+    #[cfg(not(unix))]
+    crate::output::p2s(path)
+}
+
 /// The key of a repository: its path relative to the current directory (`.` for the directory itself, `..` components
 /// for a repository next to it), the absolute path when `absolute` (the argument was absolute) and it lies outside the
 /// current directory. Both paths are canonical.
@@ -62,22 +81,23 @@ pub fn key_of(real: &Path, cwd: &Path, absolute: bool) -> String {
         return if rel.as_os_str().is_empty() {
             ".".into()
         } else {
-            crate::output::p2s(rel)
+            key_path(rel)
         };
     }
     if absolute {
-        return crate::output::p2s(real);
+        return key_path(real);
     }
     let a: Vec<_> = real.components().collect();
     let b: Vec<_> = cwd.components().collect();
     let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let mut parts: Vec<String> = vec!["..".into(); b.len() - common];
-    parts.extend(
-        a[common..]
-            .iter()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
-    );
-    parts.join("/")
+    let mut relative = PathBuf::new();
+    for _ in common..b.len() {
+        relative.push("..");
+    }
+    for part in &a[common..] {
+        relative.push(part.as_os_str());
+    }
+    key_path(&relative)
 }
 
 fn canon(p: &Path) -> PathBuf {

@@ -1448,3 +1448,22 @@ fn a_scanned_directory_without_a_repository_is_a_notice_and_exit_0() {
     let v = at(&s, b, &["grp"], &["--json", "--depth", "0"]).json();
     assert!(note(&v).is_none(), "{v}");
 }
+
+#[cfg(unix)]
+#[test]
+fn invalid_utf8_status_keys_remain_distinct_from_each_other_and_literal_text() {
+    use std::os::unix::ffi::OsStrExt;
+    use stw::status_all::key_of;
+
+    let w = World::new();
+    let cwd = &w.base;
+    let a = cwd.join(std::ffi::OsStr::from_bytes(b"repo-\xff"));
+    let b = cwd.join(std::ffi::OsStr::from_bytes(b"repo-\xfe"));
+    let plain = cwd.join("repo-�");
+    for (real, is_absolute) in [(&a, false), (&a, true)] {
+        let ka = key_of(real, cwd, is_absolute);
+        assert_ne!(ka, key_of(&b, cwd, is_absolute));
+        assert_ne!(ka, key_of(&plain, cwd, is_absolute));
+        assert_ne!(ka, key_of(&cwd.join(&ka), cwd, is_absolute));
+    }
+}
