@@ -14,8 +14,14 @@ fn with_origin() -> (Fx, tempfile::TempDir) {
     let fx = repo();
     let bare = crate::common::tempdir();
     let url = bare.path().join("origin.git");
-    git(bare.path(), &["init", "-q", "--bare", url.to_str().unwrap()]);
-    git(&fx.path, &["remote", "set-url", "origin", url.to_str().unwrap()]);
+    git(
+        bare.path(),
+        &["init", "-q", "--bare", url.to_str().unwrap()],
+    );
+    git(
+        &fx.path,
+        &["remote", "set-url", "origin", url.to_str().unwrap()],
+    );
     git(&fx.path, &["push", "-q", "origin", "main"]);
     git(&fx.path, &["fetch", "-q", "origin"]);
     git(
@@ -91,7 +97,9 @@ fn a_change_that_main_has_by_fast_forward_is_closed_as_landed() {
     assert_eq!(doc["reconciled"], 1, "{doc}");
     let one = row(&doc, &id);
     assert_eq!(one["state"], "reconciled", "{doc}");
-    assert_eq!(one["evidence"], serde_json::json!(["ancestor"]), "{doc}");
+    // both proofs hold and are named on their own
+    let both = serde_json::json!(["ancestor", "stw-id+patch-id"]);
+    assert_eq!(one["evidence"], both, "{doc}");
     assert_eq!(one["target_ref"], "refs/heads/main");
     assert_eq!(one["target_tip"], head.as_str());
     assert_eq!(status_of(&fx, &id), "landed");
@@ -101,10 +109,23 @@ fn a_change_that_main_has_by_fast_forward_is_closed_as_landed() {
     assert_eq!(proof["via"], "reconcile");
     assert_eq!(proof["target_ref"], "refs/heads/main");
     assert_eq!(proof["target_tip"], head.as_str());
-    assert_eq!(proof["evidence"], serde_json::json!(["ancestor"]));
+    assert_eq!(proof["evidence"], both);
     // the way back is the one of land
     json(&fx.path, &["reopen", &id], 0);
     assert_eq!(status_of(&fx, &id), "open");
+}
+
+#[test]
+fn a_commit_without_a_stw_id_is_proved_by_ancestry_alone() {
+    let (fx, _bare) = with_origin();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "one", "one\n", "add one");
+    json(&fx.path, &["save", &id], 0);
+    ff_main(&fx, &head);
+    let doc = json(&fx.path, &["reconcile", &id], 0);
+    let one = row(&doc, &id);
+    assert_eq!(one["state"], "reconciled", "{doc}");
+    assert_eq!(one["evidence"], serde_json::json!(["ancestor"]), "{doc}");
 }
 
 #[test]
@@ -239,7 +260,8 @@ fn without_a_default_branch_nothing_is_guessed() {
 #[test]
 fn an_unreadable_target_is_a_warning_and_the_change_stays_open() {
     let (fx, _bare) = with_origin();
-    let (id, _ws) = start(&fx.path);
+    let (id, ws) = start(&fx.path);
+    work(&fx, &id, &ws, "one", "one\n");
     let before = state(&fx);
     let doc = json(&fx.path, &["reconcile", "--into", "nothing"], 0);
     let one = row(&doc, &id);

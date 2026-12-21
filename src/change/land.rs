@@ -31,11 +31,11 @@ pub struct Options {
 }
 
 /// The branch that `land` works against.
-struct Target {
-    name: String,
-    refname: String,
+pub(super) struct Target {
+    pub(super) name: String,
+    pub(super) refname: String,
     /// A local branch moves; a remote-tracking ref never does.
-    local: bool,
+    pub(super) local: bool,
 }
 
 fn exists(ctx: &Ctx, refname: &str) -> Result<bool> {
@@ -49,7 +49,7 @@ fn exists(ctx: &Ctx, refname: &str) -> Result<bool> {
     Ok(false)
 }
 
-fn target(ctx: &Ctx, into: Option<&str>) -> Result<Target> {
+pub(super) fn target(ctx: &Ctx, into: Option<&str>) -> Result<Target> {
     if let Some(refname) =
         into.filter(|name| name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
     {

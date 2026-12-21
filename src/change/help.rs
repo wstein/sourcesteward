@@ -34,3 +34,18 @@ Exit codes:
 
 --json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
 
+
+/// Long help of `stw change reconcile`.
+pub(crate) const RECONCILE_HELP: &str = "\
+A change that reached its target without `stw change land` (a fast-forward merge in another work tree, a
+rebase merge on GitHub) stays open in the record. `reconcile` closes it as landed when the target has its
+work, by one of two proofs that are checked on their own: (a) the saved head is an ancestor of the target
+tip; (b) every commit of the change (base to head) has a commit with the same `Stw-Id` trailer and the same
+patch on the target. A change with only some commits there is not landed. The target is --into, else the
+branch that origin/HEAD names (the local branch of that name, then the remote-tracking one); without
+origin/HEAD nothing is guessed. The record is written as `land` writes it, with `via: reconcile`, the target
+ref, the evidence and the target tip; the worktree goes to the trash. Nothing is pushed or moved.
+Not reconciled, with a warning: an abandoned change (ignored), a change with commits that the record lacks
+(`unsaved-work`, run `save`), a worktree with uncommitted files, a target that cannot be read, and a record
+under an old 12-character id (`legacy-id`: read, never written). `stw sync` runs the same check for the
+open changes and prints `reconciled N changes`.";

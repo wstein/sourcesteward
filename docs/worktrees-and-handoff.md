@@ -326,6 +326,33 @@ again. A closed Change whose trash entry is gone (`trash-missing`) opens with `s
 worktree at the recorded head, without ignored files. `stw change purge` empties the trash by age and size; see
 [Closed Change worktrees: the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
 
+## Reconcile the record: `stw change reconcile`
+
+A Change that reached its target without `stw change land` (a `git merge --ff-only` in the work tree that has the
+target, a GitHub merge seen in another clone) stays `open` in the record.
+
+```sh
+stw change reconcile [ID...] [--into REF] [--dry-run] [--json]
+```
+
+Without IDs it looks at every open Change. The target is `--into`, else the branch that `origin/HEAD` names (the
+local branch of that name, then the remote-tracking one); without `origin/HEAD` it reports `no-default-branch` and
+guesses nothing. A Change counts as landed when the target has its work by one of two proofs, each checked on its
+own and both named in the output (`evidence`):
+
+- `ancestor`: the saved head is an ancestor of the target tip.
+- `stw-id+patch-id`: every commit of the Change (base to head) has a commit on the target with the same `Stw-Id`
+  trailer and the same patch (a rebase merge rewrites the SHAs, not the patch). A Change with only some commits
+  there is `partial` and stays open.
+
+The record is closed by the code of `land`, as `landed`, with the proof `kind: reconcile`, `via: reconcile`, the
+target ref, the evidence and the target tip; the worktree goes to the trash and `stw change reopen` is the way back.
+`--dry-run` lists what would be closed and writes nothing. Warnings leave the Change open: `unsaved-work` (commits
+in the worktree that the record lacks; run `stw change save`), `uncommitted-work`, an unreadable target
+(`missing-branch`), and `legacy-id` (a record under an old 12-character id is read, never written). An abandoned
+Change is ignored. `stw sync` (a run, not a plan) does the same for the open Changes of each repository and prints
+`reconciled N changes`; it sends nothing.
+
 ## Preview a Change landing
 
 Use the full commit IDs of the reviewed work and the expected target, together

@@ -70,6 +70,8 @@ pub struct SyncRec {
     /// The public data records that a run fetched from `origin` (D-20261219-11), or why it did not; None when
     /// there was nothing to say (no run, nothing new).
     pub data: Option<String>,
+    /// Open changes that a run closed because their work was on the target already (`stw change reconcile`).
+    pub reconciled: usize,
     /// The journal entry of the branch change of a run (recovery ref and record); None when this repository was not
     /// changed, and always in a dry run.
     pub journal: Option<journal::Note>,
@@ -246,6 +248,17 @@ pub fn sync_repo(r: &RepoRef, gh: Option<&Client>, o: &Opts) -> SyncRec {
 /// The changed-file count shown for a repository: tracked changes including a changed submodule. A submodule that
 /// cannot be read makes that inspection fail; the count of the gate (no look into submodules) stands in then, so the
 /// repository stays readable for the run.
+/// Does the repository hold a record below `refs/stw/changes/`?
+fn has_open_changes(repo: &gix::Repository) -> bool {
+    let Ok(platform) = repo.references() else {
+        return false;
+    };
+    let Ok(mut found) = platform.prefixed("refs/stw/changes/") else {
+        return false;
+    };
+    found.next().is_some()
+}
+
 fn dirty_with_submodules(repo: &gix::Repository, gate_dirty: usize) -> usize {
     status::changes(repo, false).map_or(gate_dirty, |c| c.dirty_paths)
 }
@@ -348,6 +361,11 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
         // the public data records follow the branches: a run fetches them, never pushes them (`stw data push`)
         if o.apply && rec.fetch == "ok" {
             rec.data = crate::change::fetch_data_note(&r.path);
+        }
+        // open changes whose work reached the target without `stw change land`: closed on proof, nothing sent
+        // (looked at through the open repository first: a repository without changes starts no program)
+        if o.apply && has_open_changes(&repo) {
+            rec.reconciled = crate::change::reconcile_open(&r.path);
         }
         facts = status::head_facts(&repo)?;
         gate_dirty = status::changes_opts(&repo, false, true)?.dirty_paths;
@@ -464,6 +482,9 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
     if let Some(note) = &rec.data {
         reason += &format!("; {note}");
     }
+    if rec.reconciled > 0 {
+        reason += &format!("; reconciled {} changes", rec.reconciled);
+    }
     rec.branch = facts.branch.clone();
     rec.upstream = facts.upstream.short.clone();
     rec.ahead = facts.ahead;
@@ -514,6 +535,10 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
             // additive: only when a run fetched data records or could not
             if let Some(d) = &s.data {
                 v["data"] = json!(d);
+            }
+            // additive: only when a run closed changes
+            if s.reconciled > 0 {
+                v["reconciled"] = json!(s.reconciled);
             }
             if let Some(m) = &s.submodule {
                 v["submodule"] = m.to_json();

@@ -2049,23 +2049,24 @@ Reads the open changes (no subcommand): a change is the unit of work instead of 
 Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
-  start    Changes the repository: a new change and its detached worktree in .worktrees/
-  set      Changes a change: set or remove its work item and its topic (an empty value removes)
-  save     Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
-  repair   Changes a change: judge the stored edges again and mark those that replaced their old head
-  commit   Changes the worktree: commit staged files with the Change's Stw-Id trailer
-  absorb   Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
-  check    Reads the worktree: verify Change trailers above an exact base and print the review head
-  list     Reads the open changes (the same as `stw change`)
-  prepare  Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
-  land     Changes the repository: move the target to the work of a change (fast-forward only) and close it
-  publish  Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
-  label    Reads or modifies repository-local Change labels
-  abandon  Changes the repository: close a change without landing it and remove its worktree
-  reopen   Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
-  purge    Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
-  show     Reads one change with its history, by its id or by one of its commits
-  help     Print this message or the help of the given subcommand(s)
+  start      Changes the repository: a new change and its detached worktree in .worktrees/
+  set        Changes a change: set or remove its work item and its topic (an empty value removes)
+  save       Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
+  repair     Changes a change: judge the stored edges again and mark those that replaced their old head
+  commit     Changes the worktree: commit staged files with the Change's Stw-Id trailer
+  absorb     Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+  check      Reads the worktree: verify Change trailers above an exact base and print the review head
+  list       Reads the open changes (the same as `stw change`)
+  prepare    Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
+  land       Changes the repository: move the target to the work of a change (fast-forward only) and close it
+  reconcile  Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
+  publish    Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
+  label      Reads or modifies repository-local Change labels
+  abandon    Changes the repository: close a change without landing it and remove its worktree
+  reopen     Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
+  purge      Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
+  show       Reads one change with its history, by its id or by one of its commits
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
       --all
@@ -2511,6 +2512,55 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change reconcile`
+
+```text
+Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
+
+Usage: stw change reconcile [OPTIONS] [IDS]...
+
+Arguments:
+  [IDS]...
+          Change ids or unique prefixes of at least 4 characters [default: every open change]
+
+Options:
+      --into <BRANCH>
+          Target branch or full ref [default: the branch that origin/HEAD names; a remote-tracking branch is only proved]
+
+      --dry-run
+          Show what would be closed and write nothing
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+A change that reached its target without `stw change land` (a fast-forward merge in another work tree, a
+rebase merge on GitHub) stays open in the record. `reconcile` closes it as landed when the target has its
+work, by one of two proofs that are checked on their own: (a) the saved head is an ancestor of the target
+tip; (b) every commit of the change (base to head) has a commit with the same `Stw-Id` trailer and the same
+patch on the target. A change with only some commits there is not landed. The target is --into, else the
+branch that origin/HEAD names (the local branch of that name, then the remote-tracking one); without
+origin/HEAD nothing is guessed. The record is written as `land` writes it, with `via: reconcile`, the target
+ref, the evidence and the target tip; the worktree goes to the trash. Nothing is pushed or moved.
+Not reconciled, with a warning: an abandoned change (ignored), a change with commits that the record lacks
+(`unsaved-work`, run `save`), a worktree with uncommitted files, a target that cannot be read, and a record
+under an old 12-character id (`legacy-id`: read, never written). `stw sync` runs the same check for the
+open changes and prints `reconciled N changes`.
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

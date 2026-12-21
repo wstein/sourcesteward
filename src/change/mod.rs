@@ -20,6 +20,7 @@ mod lookup;
 pub(crate) mod meta;
 mod proof;
 mod publish;
+mod reconcile;
 mod repair;
 mod report;
 mod save;
@@ -50,6 +51,7 @@ use args::{ChangeCommand, Place};
 pub(crate) use claim::{run as run_claim, ClaimArgs};
 pub(crate) use data::{fetch_note as fetch_data_note, is_public_ref, PUBLIC as PUBLIC_CATEGORIES};
 pub(crate) use clone_cmd::{run as run_clone, CloneArgs};
+pub(crate) use reconcile::sync_run as reconcile_open;
 pub(crate) use data_cmd::{run as run_data, DataArgs};
 
 use save::*;
@@ -81,6 +83,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
         Some(ChangeCommand::Land { .. }) => "change land",
+        Some(ChangeCommand::Reconcile { .. }) => "change reconcile",
         Some(ChangeCommand::Publish { .. }) => "change publish",
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
         Some(ChangeCommand::Purge { .. }) => "change purge",
@@ -236,6 +239,9 @@ fn execute(
                 land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
             })();
             with_autosave(result, saved)
+        }
+        Some(ChangeCommand::Reconcile { ids, into, dry_run }) => {
+            reconcile::run(&ctx, &ids, reconcile::Options { into, dry_run })
         }
         Some(ChangeCommand::Land {
             id,
