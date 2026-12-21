@@ -252,7 +252,7 @@ a deletion plus an addition (`git diff-tree --no-renames`), a file diff without 
 hashed full blob ids; that was not git's value, and `stw lint review` rejected a `Carried-over:` line that `stw prove` had printed for a commit
 with a rename (debt ledger 2026-11-17, "prove/carry-over gix patch-id rename mismatch"). Measured then: 14 of 14 commits with a rename in
 three real histories and 16 of 21 cases of the fixture oracle differed from git; now 14 of 14 and 21 of 21 are equal, and the 66 pinned fixtures of
-`tests/it/reviews/patchid_git.rs` (48 rename and tie cases, 18 units cases) (units, binary files, type changes, gitlinks included) are equal. Sources: git `builtin/patch-id.c` (`get_one_patchid`), `diffcore-rename.c`, `diffcore-delta.c`, `diff.c`;
+`tests/it/reviews/patchid_git.rs` (48 rename and tie cases and 18 unit cases, including binary files, type changes and gitlinks) are equal. Sources: git `builtin/patch-id.c` (`get_one_patchid`), `diffcore-rename.c`, `diffcore-delta.c`, `diff.c`;
 the behavior is checked against the installed git, not copied from the source text.
 
 - Renames (`src/patch_rename.rs`): exact renames first (same blob id, the same base name preferred), then the base-name pass (a base name
