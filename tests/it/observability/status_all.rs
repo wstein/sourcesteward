@@ -1460,10 +1460,13 @@ fn invalid_utf8_status_keys_remain_distinct_from_each_other_and_literal_text() {
     let a = cwd.join(std::ffi::OsStr::from_bytes(b"repo-\xff"));
     let b = cwd.join(std::ffi::OsStr::from_bytes(b"repo-\xfe"));
     let plain = cwd.join("repo-�");
-    for (real, is_absolute) in [(&a, false), (&a, true)] {
-        let ka = key_of(real, cwd, is_absolute);
-        assert_ne!(ka, key_of(&b, cwd, is_absolute));
-        assert_ne!(ka, key_of(&plain, cwd, is_absolute));
-        assert_ne!(ka, key_of(&cwd.join(&ka), cwd, is_absolute));
+    let literal = cwd.join("repo-\\xff");
+    let sibling = cwd.join("sibling");
+    std::fs::create_dir(&sibling).unwrap();
+    for (anchor, is_absolute) in [(cwd, false), (&sibling, false), (&sibling, true)] {
+        let key = key_of(&a, anchor, is_absolute);
+        assert_ne!(key, key_of(&b, anchor, is_absolute));
+        assert_ne!(key, key_of(&plain, anchor, is_absolute));
+        assert_ne!(key, key_of(&literal, anchor, is_absolute));
     }
 }
