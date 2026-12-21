@@ -1,0 +1,97 @@
+//! The page `docs/working-model.md` names commands and options. Each `stw ...` line in a code span or code block must
+//! be a command that `stw --help` knows, with the options that the help of that command lists.
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn stw_help(path: &[&str]) -> Option<String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .args(path)
+        .arg("--help")
+        .output()
+        .unwrap();
+    out.status
+        .success()
+        .then(|| String::from_utf8(out.stdout).unwrap())
+}
+
+/// The subcommand names that the `Commands:` list of a help text names.
+fn subcommands(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|l| *l != "Commands:")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
+fn stw_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        if line.starts_with("```") {
+            in_block = !in_block;
+            continue;
+        }
+        if in_block {
+            if line.starts_with("stw ") {
+                lines.push(line.to_string());
+            }
+            continue;
+        }
+        let mut rest = line;
+        while let Some(start) = rest.find('`') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('`') else { break };
+            if after[..end].starts_with("stw ") {
+                lines.push(after[..end].to_string());
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    lines
+}
+
+#[test]
+fn the_working_model_names_only_commands_and_options_of_the_help() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/working-model.md");
+    let text = fs::read_to_string(&path).unwrap();
+    let lines = stw_lines(&text);
+    assert!(lines.len() >= 20, "found only {} command lines", lines.len());
+    let mut wrong = Vec::new();
+    for line in &lines {
+        let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+        let mut path: Vec<&str> = Vec::new();
+        let mut help = stw_help(&[]).unwrap();
+        for word in &words {
+            if subcommands(&help).iter().any(|s| s == word) {
+                path.push(word);
+                help = stw_help(&path).unwrap();
+            } else {
+                break;
+            }
+        }
+        if path.is_empty() {
+            wrong.push(format!("{line}: no command"));
+            continue;
+        }
+        for word in words.iter().filter(|w| w.starts_with("--")) {
+            let flag = word.split('=').next().unwrap();
+            if !help.contains(flag) {
+                wrong.push(format!("{line}: `{}` has no {flag}", path.join(" ")));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not in the help:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_working_model_is_a_page_of_the_site_and_is_linked_from_the_readme() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let pages = fs::read_to_string(root.join("scripts/build-pages.py")).unwrap();
+    assert!(pages.contains("\"docs/working-model.md\": \"/docs/working-model/\""));
+    let readme = fs::read_to_string(root.join("README.md")).unwrap();
+    assert!(readme.contains("(docs/working-model.md)"));
+    let index = fs::read_to_string(root.join("site/content/docs/_index.md")).unwrap();
+    assert!(index.contains("(working-model/)"));
+}
