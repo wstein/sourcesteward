@@ -218,7 +218,7 @@ of T branch subject(s) listed in its body, Pull-request trailer: yes|no` or `squ
 Deviations from the specification (5a), one by one: (1) the detail says `pull request merge commit` where the spec says `squash merge commit`: a one-parent merge commit is also a rebase of one commit
 (this owner's repositories merge by rebase); (2) `squash.pr` has `merge_commit_in_clone` (spec: a reason text for a missing object) and the subject object has `basis`, `candidate_subject`, `candidates` and
 `window`; (3) a pull request whose `head.repo` is empty counts as a fork where the slug is known; (4) no squash object for `rebase-identity` and for deletion proofs (spec silent); (5) the oldest of
-several candidates is taken (the spec leaves the tie open). Not here: the content layer, the classes `squashed-patches` and `partial`, `summary.squashed`, the oracle (5b, 5c), `landed_via` from layer 2.
+several candidates is taken (the spec leaves the tie open); (6) when several merged pull requests match, the one the plan already names takes precedence, then the latest merge time, then the higher pull request number. Not here: the content layer, the classes `squashed-patches` and `partial`, `summary.squashed`, the oracle (5b, 5c), `landed_via` from layer 2.
 
 ## Shallow clones
 
@@ -449,7 +449,7 @@ carries the file name instead of `-` (Q15); `rust-version` 1.89 (Q18).
 
 ### `stw oplog undo` and the backup refs (package 3)
 
-New behavior without a Go counterpart; the owner accepts it live (recipe: `scratch/abnahme-rezepte/rezept-stw-oplog-undo.md`).
+New behavior without a Go counterpart; the owner accepts it live (recipe: [tracked acceptance recipe](../acceptance/oplog-recipes.md#undo-a-branch-ref)).
 
 `stw oplog undo REF --to OLD --expect NEW --yes` moves one local branch back to an older value of its reflog. REF is a
 branch name or a full ref name; `--to` is a lower-case hex prefix of an old reflog value (as in `undo-plan`; no `--steps`);
@@ -470,7 +470,7 @@ Refused with exit 1 and nothing written: a failed check of `undo-plan` (a branch
 Usage errors (exit 2): no `--yes`, `--expect` not a full lower-case hash, a ref that is no local branch.
 Only the ref moves: index, working tree, other worktrees and pushes are not covered.
 
-`--keep` (package 5; recipe: `scratch/abnahme-rezepte/rezept-stw-oplog-undo-keep.md`; rules and differences: `docs/oplog-format.md`, 8a):
+`--keep` (package 5; recipe: [tracked acceptance recipe](../acceptance/oplog-recipes.md#undo-in-the-checked-out-worktree); rules and differences: `docs/oplog-format.md`, 8a):
 `stw oplog undo REF --to OLD --expect NEW --keep --yes` (and `undo-plan ... --keep`) undoes the branch that the current worktree has
 checked out. stw runs `git reset --keep OLD` through the runner (hooks off, no `--hard`), after the usual backup ref, and writes the
 `refs.log` line. Refused (exit 1, nothing written): the branch is not the `HEAD` branch of this worktree (detached, or another branch),
@@ -487,7 +487,7 @@ SHA-256 repositories, a concurrent `git` writing the same refs.
 
 ### `stw oplog hooks status | install | uninstall | print` (package 4)
 
-New behavior without a Go counterpart; the owner accepts it live (recipe: `scratch/abnahme-rezepte/rezept-stw-oplog-hooks-install.md`).
+New behavior without a Go counterpart; the owner accepts it live (recipe: [tracked acceptance recipe](../acceptance/oplog-recipes.md#install-hooks-and-inspect-the-status-hint)).
 Rules and deviations: `docs/oplog-format.md`, section 11.
 
 `stw oplog hooks install --yes` writes the two hooks of the spikes (`post-rewrite` -> `rewrites.log`, `reference-transaction` ->
@@ -503,4 +503,4 @@ Without `--yes` the plan is printed, nothing is written, exit 1.
 - No git program runs (`PATH=/nonexistent` in the tests); the installed hooks are tested end to end with a real `git` (amend, tag, branch delete).
 `--json`: `schema_version` 1, `command` `oplog hooks <sub>`. Mutations `OH1` to `OH48`.
 
-The hint in `stw status` (new behavior without a Go counterpart; the owner accepts it live, recipe `scratch/abnahme-rezepte/rezept-stw-status-hook-hint.md`): under each repository that was read, one line when at least one of the two hooks is not ours, nothing when both are ours and nothing blocks them. `op log hooks: not installed (post-rewrite, reference-transaction); install with: stw oplog hooks install` names the hooks that are missing. Where `install` would refuse (`core.hooksPath` set, a hook that is not ours, a hooks directory that is a symbolic link) the line is `op log hooks: not active, install is refused here (<reason>); see: stw oplog hooks status`, without the install command. A set `core.hooksPath` or a linked hooks directory counts as blocked even when both files are ours, because git does not run them there. Only a hint: status installs nothing and writes nothing, starts no program, the exit code does not change, and a repository that could not be read has no line. It is the one place where stw prints a command (owner decision 2026-11-13); the JSON has the state only. JSON (additive, `schema_version` stays 2; also in `status PATH`, whose one-line text has no hint line): per repository `oplog_hooks`, null for a repository that could not be read, else `{state, reason, missing}`: `state` `installed`, `missing` or `blocked`; `reason` null, `hooks-path`, `foreign-hook` or `hooks-dir-symlink`; `missing` the names of the hooks that are not ours. There is no switch to hide the hint (no other status hint has one). Mutations `HH1` to `HH11`.
+The hint in `stw status` (new behavior without a Go counterpart; the owner accepts it live, recipe [tracked acceptance recipe](../acceptance/oplog-recipes.md#install-hooks-and-inspect-the-status-hint)): under each repository that was read, one line when at least one of the two hooks is not ours, nothing when both are ours and nothing blocks them. `op log hooks: not installed (post-rewrite, reference-transaction); install with: stw oplog hooks install` names the hooks that are missing. Where `install` would refuse (`core.hooksPath` set, a hook that is not ours, a hooks directory that is a symbolic link) the line is `op log hooks: not active, install is refused here (<reason>); see: stw oplog hooks status`, without the install command. A set `core.hooksPath` or a linked hooks directory counts as blocked even when both files are ours, because git does not run them there. Only a hint: status installs nothing and writes nothing, starts no program, the exit code does not change, and a repository that could not be read has no line. It is the one place where stw prints a command (owner decision 2026-11-13); the JSON has the state only. JSON (additive, `schema_version` stays 2; also in `status PATH`, whose one-line text has no hint line): per repository `oplog_hooks`, null for a repository that could not be read, else `{state, reason, missing}`: `state` `installed`, `missing` or `blocked`; `reason` null, `hooks-path`, `foreign-hook` or `hooks-dir-symlink`; `missing` the names of the hooks that are not ours. There is no switch to hide the hint (no other status hint has one). Mutations `HH1` to `HH11`.
