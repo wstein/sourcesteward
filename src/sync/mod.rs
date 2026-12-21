@@ -245,10 +245,8 @@ pub fn sync_repo(r: &RepoRef, gh: Option<&Client>, o: &Opts) -> SyncRec {
     rec
 }
 
-/// The changed-file count shown for a repository: tracked changes including a changed submodule. A submodule that
-/// cannot be read makes that inspection fail; the count of the gate (no look into submodules) stands in then, so the
-/// repository stays readable for the run.
-/// Does the repository hold a record below `refs/stw/changes/`?
+/// Does the repository have an open change (a record below `refs/stw/changes/`; closed ones live below
+/// `refs/stw/recovery/`)? Reads refs only, so a repository without changes starts no program.
 fn has_open_changes(repo: &gix::Repository) -> bool {
     let Ok(platform) = repo.references() else {
         return false;
@@ -259,6 +257,9 @@ fn has_open_changes(repo: &gix::Repository) -> bool {
     found.next().is_some()
 }
 
+/// The changed-file count shown for a repository: tracked changes including a changed submodule. A submodule that
+/// cannot be read makes that inspection fail; the count of the gate (no look into submodules) stands in then, so the
+/// repository stays readable for the run.
 fn dirty_with_submodules(repo: &gix::Repository, gate_dirty: usize) -> usize {
     status::changes(repo, false).map_or(gate_dirty, |c| c.dirty_paths)
 }
