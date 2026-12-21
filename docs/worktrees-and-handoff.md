@@ -156,6 +156,7 @@ Passed through to `git clone`: `--depth`, `--shallow-since`, `--shallow-exclude`
 ## Glossary
 
 - **Change**: the unit of work: an id, a base, a current head and a status in `refs/stw/changes/`, with a detached worktree. Its commits carry the trailer `Stw-Id: ID`, and no other stw trailer.
+- **Change id**: 12 to 64 upper-case Crockford base32 characters, the first one of `G` to `Z` (so that an id never reads as a hex commit hash). stw reads an id exactly as it is written: a 12-character id stays a 12-character id and a 13-character id is another id; there is no alias and no migration. New ids have 12 characters. Typed text may be a prefix of at least 4 characters; an exact id is taken before a longer id that starts with it.
 - **Patch-set**: one reviewed head of a Change. A new head after `stw change save` is the next patch-set (`PS 1`, `PS 2`, ...); a pure rebase can carry the CLEAR of the one before.
 - **Work item**: the planned work a Change belongs to: `WI-<digits>` (a backlog entry of the workspace) or `<owner>/<repo>#<n>` (a GitHub issue). A Change has none or one.
 - **Topic**: a short slug (`stack-1`, `claim-port`) that groups several Changes, such as a stack or a larger undertaking. A Change has none or one.
@@ -319,7 +320,7 @@ a pure rebase). The result starts with one line, `auto-save: ID OLD -> NEW (kind
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
 (`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored
-files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../.trash/W7RX2G077QV40-20261219T101500Z`)
+files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../.trash/W7RX2G077QV4-20261219T101500Z`)
 with `git worktree move`; nothing is copied. The worktree stays registered with Git at its new path. `stw change
 reopen ID` moves the newest entry of that id back to `.worktrees/<id>`, so build output and local files are there
 again. A closed Change whose trash entry is gone (`trash-missing`) opens with `stw change reopen ID --fresh`: a clean
