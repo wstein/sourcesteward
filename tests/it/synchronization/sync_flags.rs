@@ -1057,6 +1057,23 @@ fn a_repo_filter_does_not_add_uninitialized_submodules() {
     assert_eq!(v["repos"].as_array().unwrap().len(), 1, "{v}");
 }
 
+
+#[test]
+fn a_pinned_submodule_with_an_operation_is_not_moved() {
+    let s = sub_setup();
+    s.pin_ahead();
+    let gitdir = s.w.git(&s.c, &["rev-parse", "--absolute-git-dir"]);
+    let marker = Path::new(&gitdir).join("rebase-merge");
+    std::fs::create_dir(&marker).unwrap();
+    std::fs::write(marker.join("head-name"), "refs/heads/main\n").unwrap();
+    let (code, v, err) = s.w.stw(&s.ws, &["--submodules", "--offline"]);
+    assert_eq!(code, 0, "{v} {err}");
+    let r = repo(&v, "c");
+    assert!(r["submodule"].is_null(), "{r}");
+    assert_eq!(s.head(), s.c1);
+    assert!(marker.is_dir());
+}
+
 #[test]
 fn a_pinned_submodule_move_reports_pruned_refs() {
     let s = sub_setup();
@@ -1069,6 +1086,78 @@ fn a_pinned_submodule_move_reports_pruned_refs() {
     assert_eq!(r["pruned"], serde_json::json!(["refs/remotes/origin/gone"]));
     assert!(r["reason"].as_str().unwrap().contains("pruned 1 remote-tracking ref(s): refs/remotes/origin/gone"), "{r}");
     assert_eq!(s.head(), s.c2);
+}
+
+#[test]
+fn the_submodule_pass_rechecks_a_symlink_in_a_pinned_record() {
+    let s = sub_setup();
+    s.pin_ahead();
+    std::os::unix::fs::symlink(".", s.ws.join("dir")).unwrap();
+    let mut list = vec![stw::sync::SyncRec {
+        name: "dir/c".into(),
+        path: s.ws.join("dir/c").to_string_lossy().into_owned(),
+        pinned: true,
+        result: "skip".into(),
+        ..Default::default()
+    }];
+    stw::sync::submodule_pass(&s.ws, &mut list, &stw::sync::Opts {
+        apply: true,
+        offline: true,
+        submodules: true,
+        ..Default::default()
+    }, false, Path::new("/none"));
+    let rec = &list[0];
+    assert_eq!(rec.submodule.as_ref().unwrap().state, "unreachable", "{rec:?}");
+    assert!(rec.reason.contains("goes through a symbolic link"), "{rec:?}");
+    assert_eq!(s.head(), s.c1);
+}
+
+#[test]
+fn the_plan_footer_counts_unsupported_fetches() {
+    let records = ["failed", "unsupported", "unsupported-remote", "ok"].map(|fetch| stw::sync::SyncRec {
+        name: fetch.into(), fetch: fetch.into(), ..Default::default()
+    });
+    let text = stw::sync::render_human(false, &records, &Default::default());
+    assert!(text.contains("The fetch failed for 3 repositories; their plan is based on the last fetch."), "{text}");
+}
+
+#[test]
+fn the_submodule_pass_refuses_absolute_and_parent_paths_before_opening_them() {
+    let s = sub_setup();
+    let absolute = s.w.p("c-up");
+    // These are both inside the throwaway world, even if the path guard regresses.
+    for name in ["../c-up", absolute.to_str().unwrap()] {
+        let mut list = vec![stw::sync::SyncRec {
+            name: name.into(),
+            path: s.ws.join(name).to_string_lossy().into_owned(),
+            pinned: true,
+            result: "skip".into(),
+            ..Default::default()
+        }];
+        stw::sync::submodule_pass(&s.ws, &mut list, &stw::sync::Opts {
+            apply: true,
+            offline: true,
+            submodules: true,
+            ..Default::default()
+        }, false, Path::new("/none"));
+        assert_eq!(list[0].submodule.as_ref().unwrap().state, "unreachable", "{:?}", list[0]);
+        assert!(list[0].reason.contains("not a plain directory path"), "{:?}", list[0]);
+    }
+}
+
+#[test]
+fn the_offline_plan_does_not_schedule_a_pinned_submodule_with_an_operation() {
+    let s = sub_setup();
+    s.pin_ahead();
+    let gitdir = s.w.git(&s.c, &["rev-parse", "--absolute-git-dir"]);
+    let marker = Path::new(&gitdir).join("rebase-merge");
+    std::fs::create_dir(&marker).unwrap();
+    std::fs::write(marker.join("head-name"), "refs/heads/main\n").unwrap();
+    let (code, v, err) = s.w.stw(&s.ws, &["--plan", "--submodules", "--offline"]);
+    assert_eq!(code, 0, "{v} {err}");
+    let r = repo(&v, "c");
+    assert!(r["submodule"].is_null(), "{r}");
+    assert_eq!(s.head(), s.c1);
 }
 
 #[test]
@@ -1101,83 +1190,4 @@ fn a_refused_submodule_path_marks_the_truncated_display() {
     let reason = &list[0].reason;
     assert!(reason.contains(&format!("{}…", "x".repeat(200))), "{reason}");
     assert!(!reason.contains("tail"), "{reason}");
-}
-
-#[test]
-fn a_pinned_submodule_with_an_operation_is_not_moved() {
-    let s = sub_setup();
-    s.pin_ahead();
-    let gitdir = s.w.git(&s.c, &["rev-parse", "--absolute-git-dir"]);
-    let marker = Path::new(&gitdir).join("rebase-merge");
-    std::fs::create_dir(&marker).unwrap();
-    std::fs::write(marker.join("head-name"), "refs/heads/main\n").unwrap();
-    let (code, v, err) = s.w.stw(&s.ws, &["--submodules", "--offline"]);
-    assert_eq!(code, 0, "{v} {err}");
-    let r = repo(&v, "c");
-    assert!(r["submodule"].is_null(), "{r}");
-    assert_eq!(s.head(), s.c1);
-    assert!(marker.is_dir());
-}
-
-#[test]
-fn the_offline_plan_does_not_schedule_a_pinned_submodule_with_an_operation() {
-    let s = sub_setup();
-    s.pin_ahead();
-    let gitdir = s.w.git(&s.c, &["rev-parse", "--absolute-git-dir"]);
-    let marker = Path::new(&gitdir).join("rebase-merge");
-    std::fs::create_dir(&marker).unwrap();
-    std::fs::write(marker.join("head-name"), "refs/heads/main\n").unwrap();
-    let (code, v, err) = s.w.stw(&s.ws, &["--plan", "--submodules", "--offline"]);
-    assert_eq!(code, 0, "{v} {err}");
-    let r = repo(&v, "c");
-    assert!(r["submodule"].is_null(), "{r}");
-    assert_eq!(s.head(), s.c1);
-}
-
-#[test]
-fn the_submodule_pass_rechecks_a_symlink_in_a_pinned_record() {
-    let s = sub_setup();
-    s.pin_ahead();
-    std::os::unix::fs::symlink(".", s.ws.join("dir")).unwrap();
-    let mut list = vec![stw::sync::SyncRec {
-        name: "dir/c".into(),
-        path: s.ws.join("dir/c").to_string_lossy().into_owned(),
-        pinned: true,
-        result: "skip".into(),
-        ..Default::default()
-    }];
-    stw::sync::submodule_pass(&s.ws, &mut list, &stw::sync::Opts {
-        apply: true,
-        offline: true,
-        submodules: true,
-        ..Default::default()
-    }, false, Path::new("/none"));
-    let rec = &list[0];
-    assert_eq!(rec.submodule.as_ref().unwrap().state, "unreachable", "{rec:?}");
-    assert!(rec.reason.contains("goes through a symbolic link"), "{rec:?}");
-    assert_eq!(s.head(), s.c1);
-}
-
-#[test]
-fn the_submodule_pass_refuses_absolute_and_parent_paths_before_opening_them() {
-    let s = sub_setup();
-    let absolute = s.w.p("c-up");
-    // These are both inside the throwaway world, even if the path guard regresses.
-    for name in ["../c-up", absolute.to_str().unwrap()] {
-        let mut list = vec![stw::sync::SyncRec {
-            name: name.into(),
-            path: s.ws.join(name).to_string_lossy().into_owned(),
-            pinned: true,
-            result: "skip".into(),
-            ..Default::default()
-        }];
-        stw::sync::submodule_pass(&s.ws, &mut list, &stw::sync::Opts {
-            apply: true,
-            offline: true,
-            submodules: true,
-            ..Default::default()
-        }, false, Path::new("/none"));
-        assert_eq!(list[0].submodule.as_ref().unwrap().state, "unreachable", "{:?}", list[0]);
-        assert!(list[0].reason.contains("not a plain directory path"), "{:?}", list[0]);
-    }
 }

@@ -827,6 +827,7 @@ fn a_run_that_moved_the_superproject_to_a_raised_gitlink_and_the_submodule_is_re
     assert_eq!(j.tip(&j.sub), j.sub_old);
 }
 
+
 #[test]
 fn a_fast_forward_ignores_an_unreadable_submodule_it_does_not_change() {
     let j = setup();
@@ -835,4 +836,18 @@ fn a_fast_forward_ignores_an_unreadable_submodule_it_does_not_change() {
     assert_eq!(code, 0, "{v} {err}");
     assert_eq!(repo(&v, "ws")["result"], "fast-forwarded", "{v}");
     assert_eq!(j.tip(&j.ws), j.ws_new);
+}
+
+#[test]
+fn restore_of_the_parent_ignores_an_unreadable_submodule_in_its_gate() {
+    let j = setup();
+    let (code, v, err) = j.w.stw(&j.ws, &["--repo", "ws"]);
+    assert_eq!(code, 0, "{v} {err}");
+    let id = v["run_id"].as_str().expect("run id");
+    assert_eq!(j.tip(&j.ws), j.ws_new);
+    std::fs::write(j.sub.join(".git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
+    let (code, v, err) = restore(&j, &["--run", id]);
+    assert_eq!(code, 0, "{v} {err}");
+    assert_eq!(v["summary"]["restored"], 1, "{v}");
+    assert_eq!(j.tip(&j.ws), j.ws_old);
 }
