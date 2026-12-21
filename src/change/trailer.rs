@@ -139,14 +139,14 @@ pub(super) fn lacks_trailer(ctx: &Ctx, oid: ObjectId) -> Result<bool> {
     Ok(none)
 }
 
-/// Every line of the `Stw-Id` key is exactly this Change's line (once or repeated, as a squash leaves it) and there is
+/// Every line of the `Stw-Id` key is exactly one of this Change's accepted lines (once or repeated, as a squash leaves it) and there is
 /// at least one. `false`: none (`lacks_trailer`), or one that names another Change or is malformed.
 fn names_only(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
     let commit = ctx.repo.find_commit(oid)?;
-    let line = canonical_line(cid);
+    let accepted = accepted_lines(cid);
     let mut lines = candidates(commit.message_raw()?).peekable();
     let any = lines.peek().is_some();
-    Ok(any && lines.all(|l| l == line.as_slice()))
+    Ok(any && lines.all(|l| accepted.iter().any(|line| line == l)))
 }
 
 /// The commit has `Stw-Id` lines and one of them names another Change or is malformed.
