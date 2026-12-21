@@ -1,48 +1,37 @@
-//! The id of a change (D-20261214-01): thirteen upper-case Crockford base32 characters (64 bits,
-//! D-20261220-12), the first one of `G` to `Z`, so that neither an id nor a prefix of it is a hex SHA.
+//! The id of a change (D-20261214-01, D-30): upper-case Crockford base32 characters, the first one of
+//! `G` to `Z`, so that neither an id nor a prefix of it is a hex SHA. An id has [`MIN_LENGTH`] to
+//! [`MAX_LENGTH`] characters and is read exactly as it is written: there is no alias and no migration.
+//! The generator writes [`GENERATED_LENGTH`] characters.
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LEAD: &[u8; 16] = b"GHJKMNPQRSTVWXYZ";
-pub const LENGTH: usize = 13;
+/// The shortest id.
+pub const MIN_LENGTH: usize = 12;
+/// The longest id.
+pub const MAX_LENGTH: usize = 64;
+/// The length of a new id. Moving the generator to 13 characters changes this constant and the width of
+/// the random bits in [`encode`] (`4 + 5 * (GENERATED_LENGTH - 1)` of the 64 bits); a test checks that
+/// [`encode`] follows the constant. An id of any length from [`MIN_LENGTH`] to [`MAX_LENGTH`] is read.
+pub const GENERATED_LENGTH: usize = 12;
 /// The shortest prefix that names a change.
 pub const PREFIX_MIN: usize = 4;
 
-/// The canonical form of 64 random bits: the only form that is ever written.
+/// The form of the low `4 + 5 * (GENERATED_LENGTH - 1)` bits of `bits`: the only form that is ever written.
 pub fn encode(bits: u64) -> String {
-    let mut out = String::with_capacity(LENGTH);
-    out.push(LEAD[(bits >> 60) as usize & 15] as char);
-    for i in (0..LENGTH - 1).rev() {
+    let mut out = String::with_capacity(GENERATED_LENGTH);
+    out.push(LEAD[(bits >> (5 * (GENERATED_LENGTH - 1))) as usize & 15] as char);
+    for i in (0..GENERATED_LENGTH - 1).rev() {
         out.push(ALPHABET[(bits >> (5 * i)) as usize & 31] as char);
     }
     out
 }
 
-/// True for a full id in its canonical form (ref names, records).
+/// True for a full id (ref names, records, trailers): [`MIN_LENGTH`] to [`MAX_LENGTH`] characters of the
+/// alphabet, the first one of `G` to `Z`.
 pub fn is_canonical(text: &str) -> bool {
-    shaped(text, LENGTH)
-}
-
-fn shaped(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|c| ALPHABET.contains(&c)) && leads(text)
-}
-
-/// An id as stored text names it (ref names, records, trailers): a 13-character id as it is, an old
-/// 12-character id as the id plus `0` at the end (D-20261220-12). Nothing else.
-pub fn read(text: &str) -> Option<String> {
-    if shaped(text, LENGTH) {
-        Some(text.to_string())
-    } else if shaped(text, LENGTH - 1) {
-        Some(format!("{text}0"))
-    } else {
-        None
-    }
-}
-
-/// The 12-character name under which an older version stored a change of this id: the id without its
-/// last character, when that is `0`.
-pub fn legacy_name(cid: &str) -> Option<&str> {
-    let old = cid.strip_suffix('0')?;
-    (is_canonical(cid) && shaped(old, LENGTH - 1)).then_some(old)
+    (MIN_LENGTH..=MAX_LENGTH).contains(&text.len())
+        && text.bytes().all(|c| ALPHABET.contains(&c))
+        && leads(text)
 }
 
 /// True when the first character can start an id (`G` to `Z` without `I`, `L`, `O`): such a text is
@@ -52,7 +41,7 @@ pub fn leads(text: &str) -> bool {
 }
 
 /// Tolerant reading of typed text: any case, `I` and `L` as 1, `O` as 0. `None` for another
-/// character, fewer than [`PREFIX_MIN`] or more than [`LENGTH`] characters.
+/// character, fewer than [`PREFIX_MIN`] or more than [`MAX_LENGTH`] characters.
 pub fn normalize(text: &str) -> Option<String> {
     let out: String = text
         .trim()
@@ -66,7 +55,7 @@ pub fn normalize(text: &str) -> Option<String> {
     let known = out
         .chars()
         .all(|c| c.is_ascii() && ALPHABET.contains(&(c as u8)));
-    (known && (PREFIX_MIN..=LENGTH).contains(&out.len())).then_some(out)
+    (known && (PREFIX_MIN..=MAX_LENGTH).contains(&out.len())).then_some(out)
 }
 
 /// Random bits for a new id. `RandomState` is seeded from the operating system's randomness; `start`
@@ -90,58 +79,82 @@ mod tests {
 
     #[test]
     fn the_leading_four_bits_choose_the_first_character() {
-        assert_eq!(encode(1 << 60), "H000000000000");
-        assert_eq!(encode(15 << 60), "Z000000000000");
-        assert_eq!(encode((1 << 60) - 1), "GZZZZZZZZZZZZ");
+        assert_eq!(encode(1 << 55), "H00000000000");
+        assert_eq!(encode(15 << 55), "Z00000000000");
+        assert_eq!(encode((1 << 55) - 1), "GZZZZZZZZZZZ");
     }
 
     #[test]
     fn the_first_character_is_never_a_hex_digit() {
         for lead in 0..16u64 {
-            let id = encode(lead << 60);
+            let id = encode(lead << 55);
             assert!(is_canonical(&id), "{id}");
             assert!(!id.as_bytes()[0].is_ascii_hexdigit(), "{id}");
         }
-        assert_eq!(encode(0), "G000000000000");
-        assert_eq!(encode(u64::MAX), "ZZZZZZZZZZZZZ");
+        assert_eq!(encode(0), "G00000000000");
+        assert_eq!(encode((1 << 59) - 1), "ZZZZZZZZZZZZ");
     }
 
     #[test]
-    fn an_id_has_thirteen_characters() {
-        assert_eq!(LENGTH, 13);
-        assert_eq!(encode(0x0123_4567_89AB_CDEF).len(), 13);
-        assert!(is_canonical("K7M39QW2X4TB0"));
-        assert!(!is_canonical("K7M39QW2X4TB"));
-        assert_eq!(normalize("k7m39qw2x4tb0").as_deref(), Some("K7M39QW2X4TB0"));
+    fn the_generator_follows_its_constant() {
+        // a generator of 13 characters changes GENERATED_LENGTH and the bit width only
+        let bits = 4 + 5 * (GENERATED_LENGTH - 1);
+        let top = u64::MAX >> (64 - bits);
+        assert_eq!(encode(top).len(), GENERATED_LENGTH);
+        assert_eq!(encode(0).len(), GENERATED_LENGTH);
+        assert_eq!(encode(top), "Z".repeat(GENERATED_LENGTH));
+        assert_eq!(
+            encode(1 << (bits - 4)),
+            format!("H{}", "0".repeat(GENERATED_LENGTH - 1))
+        );
+        assert!((MIN_LENGTH..=MAX_LENGTH).contains(&GENERATED_LENGTH));
     }
 
     #[test]
-    fn an_old_twelve_character_id_reads_as_the_id_plus_a_zero() {
-        assert_eq!(read("K7M39QW2X4TB").as_deref(), Some("K7M39QW2X4TB0"));
-        assert_eq!(read("K7M39QW2X4TB0").as_deref(), Some("K7M39QW2X4TB0"));
+    fn an_id_has_twelve_to_sixty_four_characters() {
+        assert_eq!((MIN_LENGTH, MAX_LENGTH), (12, 64));
+        for length in [12, 13, 20, 64] {
+            let id = format!("K{}", "7".repeat(length - 1));
+            assert!(is_canonical(&id), "{length}");
+            assert_eq!(normalize(&id.to_lowercase()).as_deref(), Some(id.as_str()));
+        }
+        for length in [1, 4, 11, 65, 100] {
+            let id = format!("K{}", "7".repeat(length - 1));
+            assert!(!is_canonical(&id), "{length}");
+        }
+        assert!(normalize(&format!("K{}", "7".repeat(64))).is_none());
+        assert!(normalize(&format!("K{}", "7".repeat(63))).is_some());
+    }
+
+    #[test]
+    fn a_twelve_character_id_stays_twelve_and_a_thirteen_character_id_is_its_own() {
+        for id in ["K7M39QW2X4TB", "K7M39QW2X4TB0", "K7M39QW2X4TB1"] {
+            assert!(is_canonical(id), "{id}");
+            assert_eq!(normalize(id).as_deref(), Some(id));
+        }
         for bad in [
             "",
             "K7M39QW2X4T",
-            "K7M39QW2X4TB00",
             "k7m39qw2x4tb",
             "A7M39QW2X4TB",
             "K7M39QW2X4TU",
             "K7M3",
         ] {
-            assert_eq!(read(bad), None, "{bad}");
+            assert!(!is_canonical(bad), "{bad}");
         }
-        assert_eq!(legacy_name("K7M39QW2X4TB0"), Some("K7M39QW2X4TB"));
-        assert_eq!(legacy_name("K7M39QW2X4TB1"), None);
-        assert_eq!(legacy_name("K7M39QW2X4TB"), None);
     }
 
     #[test]
     fn only_the_letters_g_to_z_start_an_id() {
         for lead in ["G", "K", "Z", "V"] {
             assert!(leads(&format!("{lead}123")), "{lead}");
+            assert!(is_canonical(&format!("{lead}00000000000")), "{lead}");
         }
         for other in ["", "0", "9", "A", "F", "I", "L", "O", "U", "1234", "ö"] {
             assert!(!leads(other), "{other:?}");
+        }
+        for other in ["A", "F", "0", "9", "I", "L", "O", "U"] {
+            assert!(!is_canonical(&format!("{other}00000000000")), "{other}");
         }
     }
 
@@ -149,7 +162,7 @@ mod tests {
     fn typed_text_is_normalised() {
         assert_eq!(normalize(" k7m3 ").as_deref(), Some("K7M3"));
         assert_eq!(normalize("kilo").as_deref(), Some("K110"));
-        for bad in ["K7M", "K7MU", "chg-K7M3", "K7M39QW2X4TB0X", "K7M3é"] {
+        for bad in ["K7M", "K7MU", "chg-K7M3", "K7M3é"] {
             assert_eq!(normalize(bad), None, "{bad}");
         }
     }
