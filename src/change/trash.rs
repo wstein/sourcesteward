@@ -106,7 +106,7 @@ pub fn newest(ctx: &Ctx, cid: &str) -> Option<PathBuf> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let (id, stamp, n) = parse(&name)?;
-            (id == cid).then(|| ((stamp.to_string(), n), e.path()))
+            (id::read(id).as_deref() == Some(cid)).then(|| ((stamp.to_string(), n), e.path()))
         })
         .max()
         .map(|(_, path)| path)
@@ -245,14 +245,16 @@ fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
             Some("not-a-directory")
         } else if parsed.is_none() {
             Some("unknown-name")
-        } else if parsed.is_some_and(|(cid, ..)| live.contains(cid)) {
+        } else if parsed.is_some_and(|(cid, ..)| {
+            id::read(cid).is_some_and(|cid| live.contains(cid.as_str()))
+        }) {
             Some("change-open")
         } else if matches!(tie, Tie::Elsewhere) {
             Some("registered-elsewhere")
         } else {
             None
         };
-        let record = parsed.and_then(|(cid, ..)| ctx.load(cid).ok());
+        let record = parsed.and_then(|(cid, ..)| ctx.load(&id::read(cid)?).ok());
         let kind = record.as_ref().and_then(|c| {
             c.facts("closed").last()?["status"]
                 .as_str()

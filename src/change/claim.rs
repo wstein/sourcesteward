@@ -275,9 +275,22 @@ impl Claim {
 }
 
 pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(ObjectId, Claim)>> {
-    let Some(reference) = repo.try_find_reference(key)? else {
+    // A claim an older version wrote sits under the 12-character name of its change (D-20261220-12).
+    let legacy = key
+        .strip_prefix(&format!("{PREFIX}changes/"))
+        .and_then(id::legacy_name)
+        .map(|old| format!("{PREFIX}changes/{old}"));
+    let found = match repo.try_find_reference(key)? {
+        Some(reference) => Some((reference, key.to_string())),
+        None => match &legacy {
+            Some(old) => repo.try_find_reference(old.as_str())?.map(|r| (r, old.clone())),
+            None => None,
+        },
+    };
+    let Some((reference, key)) = found else {
         return Ok(None);
     };
+    let key = key.as_str();
     let invalid = || error::Error::repository(format!("invalid claim record at {}", clean(key)));
     let oid = reference.try_id().ok_or_else(invalid)?.detach();
     let header = repo.find_header(oid)?;
@@ -291,10 +304,15 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
         }
         format!("{PREFIX}branches/{branch}")
     } else if let Some(id) = claim.subject.strip_prefix("change:") {
-        if !claim.branch.is_empty() || !self::id::is_canonical(id) {
+        let Some(id) = self::id::read(id).filter(|_| claim.branch.is_empty()) else {
             return Err(invalid());
-        }
-        claim_change_ref(id)?
+        };
+        let canonical = claim_change_ref(&id)?;
+        // the old spelling of the same id is as valid as the canonical one
+        let old = self::id::legacy_name(&id).map(|old| format!("{PREFIX}changes/{old}"));
+        let stored = if old.as_deref() == Some(key) { key.to_string() } else { canonical };
+        claim.subject = format!("change:{id}");
+        stored
     } else {
         return Err(invalid());
     };

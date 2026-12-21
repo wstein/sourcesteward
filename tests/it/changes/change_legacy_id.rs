@@ -3,7 +3,7 @@ use std::fs;
 
 use serde_json::json;
 
-use super::change::{fixture, git, json};
+use super::change::{fixture, git, json, real, start};
 use crate::common::Fx;
 
 const OPEN: &str = "K7M39QW2X4TB";
@@ -77,4 +77,65 @@ fn a_record_under_a_12_character_ref_is_never_written() {
         assert_eq!(doc["error"]["code"], "legacy-id", "{args:?}: {doc}");
         assert_eq!(refs(&fx), before, "{args:?}");
     }
+}
+
+#[test]
+fn purge_keeps_the_trash_folder_of_an_open_change_with_an_old_id() {
+    let fx = fixture();
+    old_record(&fx, "changes", OPEN, "open");
+    let folder = real(&fx.path).join(format!(".worktrees/.trash/{OPEN}-20200101T000000Z"));
+    fs::create_dir_all(&folder).unwrap();
+    let doc = json(&fx.path, &["purge"], 0);
+    let entry = doc["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"].as_str().is_some_and(|n| n.starts_with(OPEN)))
+        .unwrap_or_else(|| panic!("no entry: {doc}"));
+    assert_eq!(entry["decision"], "keep", "{doc}");
+    assert_eq!(entry["reason"], "change-open", "{doc}");
+    assert_eq!(doc["delete_count"], 0, "{doc}");
+}
+
+fn claim(dir: &std::path::Path, args: &[&str]) -> serde_json::Value {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .env_remove("STW_AGENT")
+        .env_remove("STW_MODEL")
+        .args(["claim", "--json"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn a_claim_under_a_12_character_ref_is_read_as_the_id_plus_a_zero() {
+    let fx = fixture();
+    let (id, worktree) = start(&fx.path);
+    claim(&worktree, &["--as", "holder"]);
+    let new_ref = format!("refs/stw/claim/changes/{id}");
+    let old = &id[..12];
+    let record = git(&fx.path, &["cat-file", "blob", &new_ref]).replace(&id, old);
+    let file = fx.path.join(".git/claim-old.json");
+    fs::write(&file, record).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", "-d", &new_ref]);
+    git(&fx.path, &["update-ref", &format!("refs/stw/claim/changes/{old}"), &blob]);
+    // the list names the claim by the 13-character id and does not fail for the whole repository
+    let list = claim(&fx.path, &["--list"]);
+    assert_eq!(list["claims"][0]["subject"], format!("change:{id}"), "{list}");
+    assert_eq!(list["claims"][0]["agent"], "holder", "{list}");
+    // a check by the 13-character id finds the holder
+    let held = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_remove("STW_AGENT")
+        .env_remove("STW_MODEL")
+        .args(["claim", "--json", "--as", "other", "--check", &id])
+        .output()
+        .unwrap();
+    assert_eq!(held.status.code(), Some(1), "{held:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&held.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "claimed-by-other", "{doc}");
 }
