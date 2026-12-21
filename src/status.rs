@@ -1216,7 +1216,8 @@ fn ci_main_json(s: &RepoStatus) -> Value {
 }
 
 /// The JSON of the op log hook hint: `state` (`installed`, `missing`, `blocked`), `reason` (null, or `hooks-path`,
-/// `foreign-hook`, `hooks-dir-symlink`, `hooks-dir-unusable`, `hook-not-executable`), `missing` (the names of the hooks that are not ours). Only a state, no command.
+/// `foreign-hook`, `hooks-dir-symlink`, `hooks-dir-unusable`, `hook-not-executable`), `missing` (the names of the
+/// hooks that are not ours). Only a state, no command.
 fn hooks_json(h: &HookHint) -> Value {
     json!({"state": h.state, "reason": h.reason.map(Blocked::word), "missing": h.missing})
 }

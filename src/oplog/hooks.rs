@@ -279,7 +279,7 @@ fn hook_json(i: &Inspect, n: usize, action: &str) -> Value {
 
 // ---- the hint of `stw status` ----------------------------------------------------------------------------------------
 
-/// Why `stw oplog hooks install` would refuse in this repository (the hint then points to `hooks status`).
+/// Why the status hint points to `stw oplog hooks status` instead of recommending installation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blocked {
     HooksPath,
