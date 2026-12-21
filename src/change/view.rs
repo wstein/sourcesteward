@@ -70,6 +70,7 @@ pub(super) fn overview(
     let live = ctx.ids(LIVE)?;
     let mut ids: Vec<&String> = live.iter().collect();
     let closed = ctx.ids(CLOSED)?;
+    let index = shortid::Index::new(live.iter().cloned(), closed.iter().cloned());
     if all {
         ids.extend(closed.iter().filter(|c| !live.contains(*c)));
     }
@@ -82,7 +83,10 @@ pub(super) fn overview(
             }
         };
         let doc = match describe(ctx, &change) {
-            Ok(doc) => doc,
+            Ok(mut doc) => {
+                doc["short_id"] = json!(index.short(&change.id));
+                doc
+            }
             Err(e) => {
                 find("unreadable-record", cid, e.message);
                 continue;
@@ -187,9 +191,15 @@ pub(super) fn overview(
     }
     text.push('\n');
     if !changes.is_empty() {
+        let width = changes
+            .iter()
+            .map(|c| c["short_id"].as_str().map_or(0, str::len))
+            .max()
+            .unwrap_or(0)
+            .max("ID".len());
         let _ = writeln!(
             text,
-            "\n{:<12}  {:<9}  {:<7}  {:<7}  NAME",
+            "\n{:<width$}  {:<9}  {:<7}  {:<7}  NAME",
             "ID", "STATE", "HEAD", "UNSAVED"
         );
         for c in &changes {
@@ -202,8 +212,8 @@ pub(super) fn overview(
             name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
             let _ = writeln!(
                 text,
-                "{:<12}  {:<9}  {:<7}  {:<7}  {name}",
-                field("id"),
+                "{:<width$}  {:<9}  {:<7}  {:<7}  {name}",
+                field("short_id"),
                 printable(field("status")),
                 &field("head")[..7],
                 if c["unsaved_head"].is_string() {
@@ -247,6 +257,8 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     };
     let change = ctx.load(&cid)?;
     let mut doc = describe(ctx, &change)?;
+    let short_id = shortid::Index::load(ctx)?.short(&change.id).to_string();
+    doc["short_id"] = json!(short_id);
     let label_state = change.labels();
     let facts = |kinds: &[&str]| -> Vec<Value> {
         change.meta["facts"]
@@ -326,7 +338,8 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         );
     }
     let text = &mut report.text;
-    let _ = writeln!(text, "change {} (a change id, not a commit)", change.id);
+    let _ = writeln!(text, "change {short_id} (a change id, not a commit)");
+    let _ = writeln!(text, "  {:<15} {}", "id", change.id);
     for key in [
         "name",
         "work_item",

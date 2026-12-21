@@ -225,10 +225,21 @@ impl Command {
         let result = Ctx::open(&options.repo)
             .map_err(Issue::from)
             .and_then(|ctx| self.execute(&ctx));
-        let (status, doc) = match result {
+        let (status, mut doc) = match result {
             Ok(doc) => (0, doc),
             Err(error) => (error.exit, error.json()),
         };
+        // a prefix that named an open change although closed ones fit as well (D-31)
+        let notes = crate::change::shortid::take_notes();
+        if json {
+            if !notes.is_empty() && doc.is_object() {
+                doc["notes"] = notes.into();
+            }
+        } else {
+            for line in &notes {
+                eprintln!("{line}");
+            }
+        }
         let output = if json {
             doc.to_string()
         } else {
@@ -1270,6 +1281,14 @@ fn parse_votes(input: &[String]) -> Result<Map<String, Value>> {
     Ok(votes)
 }
 
+/// `change:<short id>` where the document has one (D-31), else its subject as it is.
+fn shown_subject(doc: &Value) -> String {
+    match doc["short_id"].as_str() {
+        Some(short) => format!("change:{short}"),
+        None => text(doc, "subject").to_owned(),
+    }
+}
+
 fn render_text(doc: &Value) -> String {
     if let Some(code) = doc["code"].as_str() {
         let saved = doc["auto_save"]["line"]
@@ -1289,7 +1308,7 @@ fn render_text(doc: &Value) -> String {
         for subject in subjects {
             lines.push(format!(
                 "{} {} ({}){}",
-                text(subject, "subject"),
+                shown_subject(subject),
                 text(subject, "title"),
                 text(subject, "phase"),
                 crate::change::meta::tag(&subject["work_item"], &subject["topic"])
@@ -1348,7 +1367,7 @@ fn render_text(doc: &Value) -> String {
                     format!(
                         "{} {} {} {}",
                         text(item, "kind"),
-                        text(item, "subject"),
+                        shown_subject(item),
                         text(item, "head"),
                         text(item, "title")
                     )
@@ -2031,7 +2050,8 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         if !view.assessment.model.is_empty() { row["author_model"] = json!(view.assessment.model); }
         Ok(row)
     }).collect();
-    let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "title":review.title(),
+    let short = crate::change::shortid::Index::load(ctx)?.short(&review.subject.change.id).to_string();
+    let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "short_id":short, "title":review.title(),
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
         "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
@@ -2048,6 +2068,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
 fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool) -> Result<Value> {
     let mut items = Vec::new();
     let subjects = versions::subjects(ctx, false)?;
+    let index = crate::change::shortid::Index::load(ctx)?;
     for subject in &subjects {
         let Some(&ps) = subject.versions.last() else {
             continue;
@@ -2068,6 +2089,7 @@ fn inbox(ctx: &Ctx, actor: &Actor, refs: &BTreeMap<String, ObjectId>, all: bool)
         let head = ps.head.to_string();
         let mut item = json!({
             "kind":kind,"title":review.title(),"subject":format!("change:{}",subject.change.id),
+            "short_id":index.short(&subject.change.id),
             "ps":ps.number,"head":head,"base":review.effective_base(ps).map(|id|id.to_string()).unwrap_or_default(),
             "since":view.since,"open_findings":view.findings.iter().take(20).collect::<Vec<_>>(),
             "open_findings_truncated":view.findings.len()>20,
