@@ -142,7 +142,7 @@ fn a_reset_without_a_new_commit_is_no_replacement() {
 fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
     let (fx, id, ws, _old) = saved(1);
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
-    write_f(&ws, 8, "l08 other");
+    fs::write(ws.join("g"), "other\n").unwrap();
     git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "other"], 0);
     json(&ws, &["save"], 0);
@@ -150,16 +150,34 @@ fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
 
-/// The trailer added afterwards: the commit is picked onto its parent again and amended with another message.
+/// The case of a trailer added afterwards: every commit is picked onto the base again and amended with another message,
+/// then one more commit follows.
 #[test]
-fn a_message_only_rewrite_by_cherry_pick_replaces_the_old_head_and_repair_finds_it() {
-    let (fx, id, ws, old) = saved(1);
-    git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
-    git(&ws, &["cherry-pick", &old]);
-    git(&ws, &["commit", "-q", "--amend", "-m", "own1\n\nStw-Id: added afterwards"]);
-    assert_eq!(
-        git(&ws, &["rev-parse", "HEAD^{tree}"]),
-        git(&ws, &["rev-parse", &format!("{old}^{{tree}}")])
-    );
-    assert_replaced(&fx, &id, &ws, &old, "cherry-pick and amend of the message");
+fn commits_made_once_more_with_other_messages_replace_the_old_head() {
+    let (fx, id, ws, old) = saved(3);
+    let commits = git(&ws, &["rev-list", "--reverse", "HEAD~3..HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~3"]);
+    for commit in commits.lines() {
+        git(&ws, &["cherry-pick", commit]);
+        git(&ws, &["commit", "-q", "--amend", "-m", &format!("again {commit}")]);
+    }
+    write_f(&ws, 10, "l10 more");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "one more"], 0);
+    assert_replaced(&fx, &id, &ws, &old, "cherry-picked again with other messages");
+}
+
+/// Commits that were not made once more are not replaced by a checkout of the base and a commit.
+#[test]
+fn a_checkout_of_the_base_and_a_commit_that_misses_a_commit_is_no_replacement() {
+    let (fx, id, ws, _old) = saved(2);
+    let commits = git(&ws, &["rev-list", "--reverse", "HEAD~2..HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~2"]);
+    git(&ws, &["cherry-pick", commits.lines().next().unwrap()]);
+    fs::write(ws.join("g"), "instead\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "instead of the second"], 0);
+    json(&ws, &["save"], 0);
+    let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
+    assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
