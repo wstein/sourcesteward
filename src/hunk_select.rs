@@ -1342,8 +1342,12 @@ fn build_patch(hunk: &Value) -> Vec<u8> {
             (Some(old), Some(new)) => format!("old mode {old}\nnew mode {new}\n"),
             _ => String::new(),
         };
+        let a = git_quote(&format!("a/{old_path}"));
+        let b = git_quote(&format!("b/{path}"));
+        let from = git_quote(old_path);
+        let to = git_quote(path);
         let mut header = format!(
-            "diff --git a/{old_path} b/{path}\n{modes}similarity index {pct}%\nrename from {old_path}\nrename to {path}\n"
+            "diff --git {a} {b}\n{modes}similarity index {pct}%\nrename from {from}\nrename to {to}\n"
         )
         .into_bytes();
         if hunk["old_count"].as_u64() == Some(0)
@@ -1352,7 +1356,7 @@ fn build_patch(hunk: &Value) -> Vec<u8> {
         {
             return header;
         }
-        header.extend(format!("--- a/{old_path}\n+++ b/{path}\n").into_bytes());
+        header.extend(format!("--- {a}\n+++ {b}\n").into_bytes());
         header.extend_from_slice(body);
         return header;
     }
@@ -1875,6 +1879,33 @@ pub fn plan_body(doc: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{diff_metas, display_path, parse_diff_hunks, path_fault};
+
+    #[test]
+    fn reconstructed_rename_headers_quote_paths() {
+        let hunk = serde_json::json!({
+            "path": "new\\name.txt",
+            "old_path": "old\"name.txt",
+            "kind": "renamed",
+            "similarity": 80,
+            "old_count": 1,
+            "new_count": 1,
+            "text": "@@ -1 +1 @@\n-old\n+new\n",
+        });
+        let patch = super::build_patch(&hunk);
+        assert_eq!(
+            patch,
+            concat!(
+                "diff --git \"a/old\\\"name.txt\" \"b/new\\\\name.txt\"\n",
+                "similarity index 80%\n",
+                "rename from \"old\\\"name.txt\"\n",
+                "rename to \"new\\\\name.txt\"\n",
+                "--- \"a/old\\\"name.txt\"\n",
+                "+++ \"b/new\\\\name.txt\"\n",
+                "@@ -1 +1 @@\n-old\n+new\n",
+            )
+            .as_bytes()
+        );
+    }
 
     #[test]
     fn a_quoted_header_names_its_file_and_a_broken_header_drops_the_previous_path() {
