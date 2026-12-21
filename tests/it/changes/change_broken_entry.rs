@@ -190,3 +190,57 @@ fn an_ordinary_save_chain_never_repeats_a_head() {
     let status = review(&ws, "terra-1", &["status", &id], 0);
     assert!(status.get("warnings").is_none(), "{status}");
 }
+
+#[test]
+fn a_gate_does_not_skip_an_unreadable_parent_of_the_stack() {
+    let fx = fixture();
+    let (parent, parent_ws, _) = two_saved(&fx);
+    let parent_head = git(&parent_ws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &parent], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment", "--head", &parent_head, "--file", "one.txt", "--line", "1", "--severity",
+            "blocking", "--text", "Fix parent",
+        ],
+        0,
+    );
+    let doc = change(&fx.path, &["start", "--name", "Child", "--base", &parent_head], 0);
+    let id = doc["change"]["id"].as_str().unwrap().to_string();
+    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let head = commit(&ws, "child.txt", "child\n", "Child patch");
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-2", &["start", &id], 0);
+    let reason = fx.path.join("reason-child");
+    fs::write(&reason, "Reviewed exact child patch").unwrap();
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &head, "--vote", "Code-Review=+2", "--body-file", reason.to_str().unwrap()],
+        0,
+    );
+    assert_eq!(review(&fx.path, "terra-2", &["check", &id], 1)["code"], "stack-blocked");
+    // the parent entry breaks: the check cannot say that the stack is free
+    corrupt(&fx, &format!("refs/stw/changes/{parent}/meta"));
+    let refused = review(&fx.path, "terra-2", &["check", &id], 3);
+    assert_eq!(refused["code"], "incomplete", "{refused}");
+    assert!(refused["message"].as_str().unwrap().contains(&parent), "{refused}");
+}
+
+#[test]
+fn an_unreadable_record_is_a_warning_line_too() {
+    let fx = fixture();
+    let (broken, _, _) = two_saved(&fx);
+    let file = fx.path.join("not-json");
+    fs::write(&file, "this is not json\n").unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    fs::remove_file(&file).unwrap();
+    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{broken}/meta"), &blob]);
+    let (other, ws, _) = two_saved(&fx);
+    review(&ws, "terra-1", &["start", &other], 0);
+    let all = review(&ws, "terra-1", &["status", "--all"], 0);
+    let rows = warnings(&all);
+    assert_eq!(rows.len(), 1, "{all}");
+    assert!(rows[0].starts_with(&format!("Change {broken}: ")), "{rows:?}");
+}

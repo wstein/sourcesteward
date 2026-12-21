@@ -138,6 +138,12 @@ impl Subject {
 /// Every readable Change, and one warning line for each entry that cannot be read. One broken entry
 /// blocks the operations on that Change only; the others stay usable.
 pub(super) fn load_all(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>, Vec<String>)> {
+    let (subjects, broken) = scan(ctx, include_closed)?;
+    Ok((subjects, broken.into_iter().map(|(_, line)| line).collect()))
+}
+
+/// `load_all` with the ID of each unreadable entry next to its warning line.
+fn scan(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>, Vec<(String, String)>)> {
     let mut ids = ctx.ids(LIVE)?;
     if include_closed {
         ids.extend(ctx.ids(CLOSED)?);
@@ -154,11 +160,28 @@ pub(super) fn load_all(ctx: &Ctx, include_closed: bool) -> Result<(Vec<Subject>,
             .and_then(|change| Subject::load(ctx, change))
         {
             Ok(subject) => subjects.push(subject),
-            Err(issue) if issue.message.starts_with("Change ") => warnings.push(issue.message),
-            Err(issue) => warnings.push(format!("Change {id}: {}", issue.message)),
+            Err(issue) if issue.message.starts_with("Change ") => {
+                warnings.push((id.clone(), issue.message))
+            }
+            Err(issue) => warnings.push((id.clone(), format!("Change {id}: {}", issue.message))),
         }
     }
     Ok((subjects, warnings))
+}
+
+/// A gate (a decision that others depend on) cannot skip an unreadable entry that may be the parent it looks for:
+/// the warning line of the first open Change whose record mentions `head`, or whose record cannot be read at all.
+pub(super) fn unreadable_holding(ctx: &Ctx, head: ObjectId) -> Result<Option<String>> {
+    let wanted = head.to_string();
+    for (id, line) in scan(ctx, false)?.1 {
+        let mentions = ctx
+            .load(&id)
+            .map_or(true, |change| change.meta.to_string().contains(&wanted));
+        if mentions {
+            return Ok(Some(line));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn subjects(ctx: &Ctx, include_closed: bool) -> Result<Vec<Subject>> {

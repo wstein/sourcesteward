@@ -1500,6 +1500,12 @@ fn stack_blockers(ctx: &Ctx, subject: &Subject) -> Result<Vec<String>> {
             .iter()
             .filter(|candidate| candidate.versions.iter().any(|ps| ps.head == base));
         let Some(parent) = parents.next() else {
+            // an unreadable entry may hold the parent: no decision on a guess
+            if let Some(line) = versions::unreadable_holding(ctx, base)? {
+                return Err(Issue::incomplete(format!(
+                    "parent Change of the stack cannot be read: {line}"
+                )));
+            }
             break;
         };
         if parents.next().is_some() || !visited.insert(parent.change.id.as_str()) {

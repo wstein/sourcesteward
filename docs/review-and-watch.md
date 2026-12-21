@@ -47,7 +47,7 @@ A Change entry whose edges repeat a head cannot be read as a sequence of patch s
 and says where its facts are: `stw change show ID`, `refs/stw/changes/ID/meta`, closed `refs/stw/recovery/ID/meta`). Every
 other Change keeps working, also when a closed entry is broken, because the uniqueness check of a head reads closed entries too.
 `review status` without an ID or with `--all`, and `review inbox`, skip an unreadable entry and report it: JSON `warnings[]`, and a
-text line `Warning: Change ID: ...` before the list. `stw change --all` is unchanged. Fix the entry by restoring `meta` from its
+text line `Warning: Change ID: ...` before the list. `stw change --all` is unchanged. A decision does not skip an entry silently: `review check` of a stacked Change fails with `incomplete` (exit 3) when the base it looks for is not a patch set of a readable Change and an unreadable entry mentions it (or cannot be read at all). Displays (`status`, `inbox`, `phase`, `watch`) skip; the head uniqueness check of `post`, `start` and `carry` skips an unreadable entry, which cannot name its heads. Fix the entry by restoring `meta` from its
 earlier blob (`git log -g` on the ref, or the op log), or close the Change and start it again.
 
 ### Carry over a pure rebase by itself
