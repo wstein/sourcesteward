@@ -5,6 +5,7 @@ mod policy;
 mod record_json;
 pub(super) use commands::{carry_after_rewrite, carry_after_stamp, published_gate, reviewed_landing};
 pub(crate) use commands::Command;
+pub(crate) use commands::{topic_review, TopicReview};
 mod repository_status;
 mod store;
 mod versions;

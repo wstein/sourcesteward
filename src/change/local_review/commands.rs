@@ -1613,6 +1613,39 @@ fn submittable(
     ))
 }
 
+/// What `stw review check` says about one Change, for `stw topic plan`: the verdict and the exact saved head, or the
+/// code of the refusal, or that the answer is not known.
+pub(crate) enum TopicReview {
+    Clear { verdict: &'static str, head: String },
+    Blocked { code: String },
+    Unknown { message: String },
+}
+
+/// `stw review check CHANGE -C REPO`, read-only and in this process.
+pub(crate) fn topic_review(repo: &std::path::Path, change: &str) -> TopicReview {
+    let issue = match Ctx::open(repo)
+        .map_err(Issue::from)
+        .and_then(|ctx| submittable(&ctx, Some(change), false))
+    {
+        Ok((_, head, verdict)) => {
+            return TopicReview::Clear {
+                verdict,
+                head: head.to_string(),
+            }
+        }
+        Err(issue) => issue,
+    };
+    if issue.exit == 3 || issue.code == "not-a-change" {
+        TopicReview::Unknown {
+            message: format!("{}: {}", issue.code, issue.message),
+        }
+    } else {
+        TopicReview::Blocked {
+            code: issue.code.to_string(),
+        }
+    }
+}
+
 /// The gate of `stw change publish`: the saved head `tip` passes `review check`; the request of a landed
 /// change is closed by the landing, which the gate accepts (the CLEAR on the exact head still decides).
 pub(in crate::change) fn published_gate(
