@@ -803,3 +803,31 @@ fn the_journal_keeps_the_ten_latest_runs_after_rebases_too() {
         .count();
     assert_eq!(n, 10, "records in {}", dir.display());
 }
+
+
+#[test]
+fn an_old_git_refuses_rebase_or_merge_before_creating_a_journal() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        d.w.git(&d.ws, &["fetch", "-q", "origin"]);
+        let bin = d.w.p("old-bin");
+        std::fs::create_dir(&bin).unwrap();
+        executable(&bin.join("git"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.20.0'; exit 0; fi\nexit 99\n");
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .fixture_env_clear()
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .env("HOME", &d.w.home)
+            .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
+            .current_dir(&d.w.base)
+            .args(["sync", flag, "--offline", "--json", "--root"])
+            .arg(&d.ws)
+            .output().unwrap();
+        let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{v}");
+        let record = repo(&v, "ws");
+        assert!(record["error"].as_str().unwrap().contains("needs Git"), "{record}");
+        assert!(record["journal"].is_null(), "{record}");
+        assert_eq!(d.w.git(&d.ws, &["for-each-ref", "refs/stw/recovery/sync/"]), "");
+        assert_eq!(head(&d), d.local);
+    }
+}

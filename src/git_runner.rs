@@ -1905,21 +1905,8 @@ impl Runner {
         }
     }
 
-    /// Run `op` in `repo`. Checks the repository path, finds git, checks the version (once), starts the fixed
-    /// vector with the scrubbed environment, and bounds time and output.
-    pub fn run(&self, repo: &Path, op: Op) -> std::result::Result<Output, GitError> {
-        self.run_with_stdin(repo, op, None)
-    }
-
-    /// `run` with bytes on the standard input of the child; without input, stdin is closed.
-    pub fn run_with_stdin(
-        &self,
-        repo: &Path,
-        op: Op,
-        input: Option<&[u8]>,
-    ) -> std::result::Result<Output, GitError> {
-        let argv = self.argv(repo, op.clone())?;
-        let exe = self.find_git().ok_or(GitError::NotFound)?;
+    /// Check the installed Git version before an operation writes recovery state.
+    pub(crate) fn require_version(&self, op: &Op) -> std::result::Result<(), GitError> {
         let command = self.command.get().map_or("this step", String::as_str);
         let found = self.version().map_err(|e| match e {
             GitError::Version { found, .. } => GitError::Version {
@@ -1936,6 +1923,25 @@ impl Runner {
                 command: command.to_string(),
             });
         }
+        Ok(())
+    }
+
+    /// Run `op` in `repo`. Checks the repository path, finds git, checks the version (once), starts the fixed
+    /// vector with the scrubbed environment, and bounds time and output.
+    pub fn run(&self, repo: &Path, op: Op) -> std::result::Result<Output, GitError> {
+        self.run_with_stdin(repo, op, None)
+    }
+
+    /// `run` with bytes on the standard input of the child; without input, stdin is closed.
+    pub fn run_with_stdin(
+        &self,
+        repo: &Path,
+        op: Op,
+        input: Option<&[u8]>,
+    ) -> std::result::Result<Output, GitError> {
+        let argv = self.argv(repo, op.clone())?;
+        let exe = self.find_git().ok_or(GitError::NotFound)?;
+        self.require_version(&op)?;
         if matches!(op, Op::FetchPullHead { .. }) {
             check_fetch_transport(repo)?;
         }

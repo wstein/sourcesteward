@@ -138,6 +138,16 @@ pub fn apply(
             return fail("config-refused", why);
         }
     }
+    let op = match mode {
+        Diverged::Merge => Op::SyncMerge { target, autostash },
+        _ => Op::SyncRebase {
+            upstream: upstream.clone(),
+            autostash,
+        },
+    };
+    if let Err(e) = git_runner::shared().require_version(&op) {
+        return fail("git-failed", e.to_string());
+    }
     let reference = format!("refs/heads/{branch}");
     let mut j = Journal::new(&repo, run.clone());
     let i = match j.prepare_unplanned(&repo, &reference, &p2s(&r.path), old) {
@@ -156,13 +166,6 @@ pub fn apply(
         o.journal = Some(j.note(i));
         return o;
     }
-    let op = match mode {
-        Diverged::Merge => Op::SyncMerge { target, autostash },
-        _ => Op::SyncRebase {
-            upstream: upstream.clone(),
-            autostash,
-        },
-    };
     let ran = git_runner::shared().run(&r.path, op);
     let after = repo::open(&r.path);
     let mut o = match ran {
