@@ -14,9 +14,15 @@ const MAX_FACTS: usize = 64;
 #[derive(Subcommand)]
 pub(super) enum Action {
     /// Add a local label to an open Change
-    Add { label: String },
+    Add {
+        /// Label of 1 to 24 lowercase letters, digits and inner hyphens (at most eight per Change)
+        label: String,
+    },
     /// Remove a local label from an open Change
-    Rm { label: String },
+    Rm {
+        /// Label to remove
+        label: String,
+    },
     /// List the current local labels
     List,
 }

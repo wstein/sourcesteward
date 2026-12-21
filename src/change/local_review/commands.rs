@@ -38,7 +38,9 @@ pub(crate) enum Command {
     Start {
         #[command(flatten)]
         options: Options,
+        /// Change ID or a unique prefix [default: the Change of the current worktree]
         change: Option<String>,
+        /// Revision the review compares against [default: the base recorded for the patch set]
         #[arg(long)]
         base: Option<String>,
         /// Require this exact current saved head and an exact --base
@@ -47,12 +49,16 @@ pub(crate) enum Command {
         /// Require this full local target ref to still point to --base
         #[arg(long, requires = "expect_head")]
         into: Option<String>,
+        /// Number of the patch set to review [default: the current one]
         #[arg(long)]
         ps: Option<usize>,
+        /// Open the request as work in progress: the claim stays with the author
         #[arg(long)]
         wip: bool,
+        /// Agent ID of a reviewer (repeatable, at most 32); the first one takes over the claim
         #[arg(long = "reviewer")]
         reviewers: Vec<String>,
+        /// How the reviewed work is delivered: land it locally or publish it
         #[arg(long, default_value="land", value_parser=["land","publish"])]
         deliver: String,
     },
@@ -79,16 +85,22 @@ pub(crate) enum Command {
     Comment {
         #[command(flatten)]
         options: Options,
+        /// Full SHA of the patch-set head the finding is for
         #[arg(long)]
         head: String,
+        /// Path of the file in the saved tree
         #[arg(long)]
         file: String,
+        /// Line number in the new version of the file
         #[arg(long)]
         line: usize,
+        /// A blocking finding keeps the Change from being approved until it is resolved
         #[arg(long, value_parser = ["blocking", "nit", "info"])]
         severity: String,
+        /// The finding (at most 2000 characters)
         #[arg(long)]
         text: String,
+        /// ID of the finding this one answers
         #[arg(long)]
         reply_to: Option<String>,
     },
@@ -96,9 +108,12 @@ pub(crate) enum Command {
     Resolve {
         #[command(flatten)]
         options: Options,
+        /// Full SHA of the patch-set head the finding belongs to
         #[arg(long)]
         head: String,
+        /// ID of the finding
         id: String,
+        /// Mark the finding resolved; needs --by-head
         #[arg(long, conflicts_with_all = ["skipped", "withdrawn", "reopen"], requires = "by_head")]
         resolved: bool,
         /// Recorded patch set head that fixes the finding; with --by-change of another
@@ -109,13 +124,16 @@ pub(crate) enum Command {
         /// finding needs a CLEAR on that patch set, and for an open Change a follow-up built on its head
         #[arg(long, requires_all = ["resolved", "by_head"])]
         by_change: Option<String>,
+        /// Skip the finding without a fix; needs --note
         #[arg(long, conflicts_with_all = ["withdrawn", "reopen"], requires = "note")]
         skipped: bool,
         /// The reviewer who posted the finding takes it back (only that agent; needs --note)
         #[arg(long, conflicts_with = "reopen", requires = "note")]
         withdrawn: bool,
+        /// Open a closed finding again
         #[arg(long)]
         reopen: bool,
+        /// Reason for the disposition (at most 2000 characters)
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -123,8 +141,10 @@ pub(crate) enum Command {
     Status {
         #[command(flatten)]
         options: Options,
+        /// Change ID or a unique prefix [default: the Change of the current worktree]
         #[arg(conflicts_with = "all")]
         change: Option<String>,
+        /// Show the reviews of all Changes
         #[arg(long)]
         all: bool,
     },
@@ -140,16 +160,20 @@ pub(crate) enum Command {
     Check {
         #[command(flatten)]
         options: Options,
+        /// Change ID or a unique prefix [default: the Change of the current worktree]
         change: Option<String>,
     },
     /// Carry a trusted local review over a proven trivial rebase
     Carry {
         #[command(flatten)]
         options: Options,
+        /// Full SHA of the reviewed patch-set head the CLEAR comes from
         #[arg(long)]
         from: String,
+        /// Full SHA of the rewritten patch-set head of the same Change
         #[arg(long)]
         to: String,
+        /// Base of the rewritten head [default: the base recorded for it]
         #[arg(long)]
         base: Option<String>,
         /// Prove an exact same-base commit-message-only rewrite
@@ -160,7 +184,9 @@ pub(crate) enum Command {
     Abandon {
         #[command(flatten)]
         options: Options,
+        /// Change ID or a unique prefix [default: the Change of the current worktree]
         change: Option<String>,
+        /// Why the review request is given up (at most 2000 characters)
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -168,8 +194,10 @@ pub(crate) enum Command {
     Prune {
         #[command(flatten)]
         options: Options,
+        /// Show what would be deleted and write nothing (the default)
         #[arg(long, conflicts_with = "apply")]
         plan: bool,
+        /// Delete the review refs of the plan
         #[arg(long)]
         apply: bool,
     },

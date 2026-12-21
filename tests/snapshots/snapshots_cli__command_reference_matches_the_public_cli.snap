@@ -601,7 +601,7 @@ Usage: stw review start [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-
+          Change ID or a unique prefix [default: the Change of the current worktree]
 
 Options:
   -C <PATH>
@@ -619,7 +619,7 @@ Options:
           Print JSON version 1
 
       --base <BASE>
-
+          Revision the review compares against [default: the base recorded for the patch set]
 
       --expect-head <EXPECT_HEAD>
           Require this exact current saved head and an exact --base
@@ -628,15 +628,17 @@ Options:
           Require this full local target ref to still point to --base
 
       --ps <PS>
-
+          Number of the patch set to review [default: the current one]
 
       --wip
-
+          Open the request as work in progress: the claim stays with the author
 
       --reviewer <REVIEWERS>
-
+          Agent ID of a reviewer (repeatable, at most 32); the first one takes over the claim
 
       --deliver <DELIVER>
+          How the reviewed work is delivered: land it locally or publish it
+
           [default: land]
           [possible values: land, publish]
 
@@ -713,22 +715,24 @@ Options:
           Print JSON version 1
 
       --head <HEAD>
-
+          Full SHA of the patch-set head the finding is for
 
       --file <FILE>
-
+          Path of the file in the saved tree
 
       --line <LINE>
-
+          Line number in the new version of the file
 
       --severity <SEVERITY>
+          A blocking finding keeps the Change from being approved until it is resolved
+
           [possible values: blocking, nit, info]
 
       --text <TEXT>
-
+          The finding (at most 2000 characters)
 
       --reply-to <REPLY_TO>
-
+          ID of the finding this one answers
 
   -h, --help
           Print help (see a summary with '-h')
@@ -745,7 +749,7 @@ Usage: stw review resolve [OPTIONS] --head <HEAD> <ID>
 
 Arguments:
   <ID>
-
+          ID of the finding
 
 Options:
   -C <PATH>
@@ -763,10 +767,10 @@ Options:
           Print JSON version 1
 
       --head <HEAD>
-
+          Full SHA of the patch-set head the finding belongs to
 
       --resolved
-
+          Mark the finding resolved; needs --by-head
 
       --by-head <BY_HEAD>
           Recorded patch set head that fixes the finding; with --by-change of another Change, the author of that Change may resolve (not the reviewer of the finding)
@@ -775,15 +779,17 @@ Options:
           Change that records the resolving patch set (full ID or unique prefix); a blocking finding needs a CLEAR on that patch set, and for an open Change a follow-up built on its head
 
       --skipped
-
+          Skip the finding without a fix; needs --note
 
       --withdrawn
           The reviewer who posted the finding takes it back (only that agent; needs --note)
 
       --reopen
-
+          Open a resolved or skipped finding again
 
       --note <NOTE>
+          Reason for the disposition (at most 2000 characters)
+
           [default: ""]
 
   -h, --help
@@ -801,7 +807,7 @@ Usage: stw review status [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-
+          Change ID or a unique prefix [default: the Change of the current worktree]
 
 Options:
   -C <PATH>
@@ -819,7 +825,7 @@ Options:
           Print JSON version 1
 
       --all
-
+          Show the reviews of all Changes
 
   -h, --help
           Print help (see a summary with '-h')
@@ -867,7 +873,7 @@ Usage: stw review check [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-
+          Change ID or a unique prefix [default: the Change of the current worktree]
 
 Options:
   -C <PATH>
@@ -913,13 +919,13 @@ Options:
           Print JSON version 1
 
       --from <FROM>
-
+          Full SHA of the reviewed patch-set head the CLEAR comes from
 
       --to <TO>
-
+          Full SHA of the rewritten patch-set head of the same Change
 
       --base <BASE>
-
+          Base of the rewritten head [default: the base recorded for it]
 
       --msg-only
           Prove an exact same-base commit-message-only rewrite
@@ -939,7 +945,7 @@ Usage: stw review abandon [OPTIONS] [CHANGE]
 
 Arguments:
   [CHANGE]
-
+          Change ID or a unique prefix [default: the Change of the current worktree]
 
 Options:
   -C <PATH>
@@ -957,6 +963,8 @@ Options:
           Print JSON version 1
 
       --note <NOTE>
+          Why the review request is given up (at most 2000 characters)
+
           [default: ""]
 
   -h, --help
@@ -988,10 +996,10 @@ Options:
           Print JSON version 1
 
       --plan
-
+          Show what would be deleted and write nothing (the default)
 
       --apply
-
+          Delete the review refs of the plan
 
   -h, --help
           Print help (see a summary with '-h')
@@ -2598,7 +2606,7 @@ Usage: stw change label <ID> add [OPTIONS] <LABEL>
 
 Arguments:
   <LABEL>
-
+          Label of 1 to 24 lowercase letters, digits and inner hyphens (at most eight per Change)
 
 Options:
       --agent <AGENT>
@@ -2634,7 +2642,7 @@ Usage: stw change label <ID> rm [OPTIONS] <LABEL>
 
 Arguments:
   <LABEL>
-
+          Label to remove
 
 Options:
       --agent <AGENT>
