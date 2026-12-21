@@ -3230,6 +3230,7 @@ fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
     change(&worktree, &["save", &id], 0);
     let (other, second) = start(&fx.path);
     git(&second, &["reset", "--hard", &head]);
+    git(&second, &["branch", &format!("holds-{other}"), &head]);
     change(&second, &["save", &other], 0);
     let (legacy, legacy_ws) = start(&fx.path);
     // a trailer of another change: save does not repair it, the range stays unverified
@@ -3663,6 +3664,8 @@ fn resolve_by_change_refuses_unknown_wrong_abandoned_and_ambiguous_evidence() {
     // the operator explicitly names B.
     let (other, other_ws) = start(&fx.path);
     git(&other_ws, &["checkout", "--detach", &head]);
+    // a branch holds the commit of the first change: it is no own commit with a foreign trailer
+    git(&other_ws, &["branch", &format!("holds-{other}"), &head]);
     change(&other_ws, &["save", &other], 0);
     assert_eq!(
         cross_resolution(&fx.path, "terra-1", &from, &b, &head, 1)["code"],

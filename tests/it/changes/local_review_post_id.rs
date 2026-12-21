@@ -32,6 +32,8 @@ fn shared_head(repo: &Path) -> (String, String, String, std::path::PathBuf) {
     review(repo, &as_agent("terra", &["start", &a]), 0);
     let (b, other) = start(repo);
     git(&other, &["checkout", "--detach", &head]);
+    // a branch holds the commit of the first change: it is no own commit with a foreign trailer
+    git(&other, &["branch", &format!("holds-{b}"), &head]);
     change(&other, &["save", &b], 0);
     (a, b, head, worktree)
 }
