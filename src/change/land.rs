@@ -506,14 +506,18 @@ fn prove_all(
     }))
 }
 
-/// The work is in the remote-tracking branch of the target: moving the local one would make a
-/// second copy of it.
-fn landed_upstream(ctx: &Ctx, target: &Target, tips: &[ObjectId]) -> Result<Option<String>> {
+/// The work is in the remote-tracking branch of the target: moving the local one to the work would make a
+/// second copy of it. Returns the name of that branch and its tip.
+fn landed_upstream(
+    ctx: &Ctx,
+    target: &Target,
+    tips: &[ObjectId],
+) -> Result<Option<(String, ObjectId)>> {
     for remote in ctx.repo.remote_names() {
         let name = format!("{remote}/{}", target.name);
         if let Some(there) = ctx.reference(&format!("refs/remotes/{name}"))? {
             if prove_all(ctx, tips, there)?.is_ok() {
-                return Ok(Some(name));
+                return Ok(Some((name, there)));
             }
         }
     }
@@ -736,6 +740,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let mut head = tips[0];
     let mut checkout = None;
     let mut plan = None;
+    let mut upstream_ff: Option<(String, ObjectId)> = None;
     if let Err((tip, why)) = &proved {
         if !target.local {
             return Err(Refusal::new(
@@ -755,17 +760,31 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 look,
             ));
         }
-        if let Some(upstream) = landed_upstream(ctx, &target, &tips)? {
-            return Err(Refusal::new(
-                "landed-upstream",
-                format!(
-                    "the work is already in {upstream}, but not in {}; update {} first",
-                    target.name, target.name
-                ),
-                "stw sync",
-            ));
+        if let Some((upstream, there)) = landed_upstream(ctx, &target, &tips)? {
+            // the local target is behind the branch that has the work: it takes that tip (a fast-forward,
+            // with the same compare-and-swap as a landing) and the change closes; stw does not push
+            let behind = is_ancestor(&ctx.repo, old, there)?;
+            if !behind || lease.is_some() || options.reviewed {
+                let why = if !behind {
+                    format!("{} has commits that {upstream} lacks (it diverged)", target.name)
+                } else {
+                    "a landing with --expect-target or --reviewed does not move it".to_string()
+                };
+                return Err(Refusal::new(
+                    "landed-upstream",
+                    format!(
+                        "the work is already in {upstream}, but not in {}: {why}; bring {} up to {upstream} first",
+                        target.name, target.name
+                    ),
+                    "stw sync",
+                ));
+            }
+            upstream_ff = Some((upstream, there));
+            head = there;
         }
-        if let Some((ws, admin)) = place.here() {
+        // the worktree and the checks matter only for work that moves
+        if upstream_ff.is_some() {
+        } else if let Some((ws, admin)) = place.here() {
             if ctx.head_of(admin)?.0 != Some(head) {
                 // also what a `land` that was killed between its rebase and the record leaves
                 return Err(Refusal::new(
@@ -812,7 +831,15 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     if options.dry_run {
         let mut report = Report::new("planned");
         let list = commits(ctx, old, head)?;
-        report.text = if contained {
+        report.text = if let Some((upstream, _)) = &upstream_ff {
+            format!(
+                "the work is in {upstream} already: would fast-forward {} from {} to {} and close {cid}\ncommits: {}\n",
+                target.name,
+                short(&old.to_string()),
+                short(&head.to_string()),
+                list.len()
+            )
+        } else if contained {
             format!(
                 "{cid} is in {} already: land would only close it\n",
                 target.name
@@ -918,7 +945,8 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 head = change.head;
             }
             if let Some((ws, admin)) = place.here() {
-                ran = run_checks(ctx, cid, ws, admin, head, &options.checks)?;
+                let checks = if upstream_ff.is_some() { &[][..] } else { &options.checks[..] };
+                ran = run_checks(ctx, cid, ws, admin, head, checks)?;
             }
             removal = Some(close::preflight(ctx, &change, &place)?);
             let _repository = ctx.repo_lock()?;
@@ -1083,6 +1111,13 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             short(&old.to_string()),
             short(&head.to_string())
         );
+        if let Some((upstream, _)) = &upstream_ff {
+            let _ = writeln!(
+                report.text,
+                "the work was in {upstream} already: {} took its tip, nothing was pushed",
+                target.name
+            );
+        }
     } else {
         let _ = writeln!(
             report.text,
@@ -1133,6 +1168,10 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         json!(if moved { head } else { old }.to_string()),
     );
     report.field("via", json!(moved_via));
+    report.field(
+        "upstream",
+        json!(upstream_ff.as_ref().map(|(name, _)| name)),
+    );
     report.field("commits", json!(list));
     report.field("rebased", json!(rebased));
     report.field("checks", json!(ran));
