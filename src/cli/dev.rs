@@ -34,7 +34,9 @@ pub(super) fn cli_command() -> clap::Command {
             .mut_subcommands(add_agent_help)
     }
 
-    add_agent_help(Cli::command())
+    // clap takes a `&'static str` (feature `string` is off); the command is built once or twice per run
+    let version: &'static str = Box::leak(crate::output::version_text().into_boxed_str());
+    add_agent_help(Cli::command().version(version))
 }
 
 /// Generate the reference from the same command graph used by the CLI.

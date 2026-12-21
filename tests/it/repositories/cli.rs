@@ -229,6 +229,31 @@ fn json_names_why_pull_requests_were_not_read() {
 }
 
 #[test]
+fn version_flag_names_the_build_revision_and_the_pinned_gix() {
+    let version =
+        stw::version::format_version(env!("CARGO_PKG_VERSION"), option_env!("STW_BUILD_REV"));
+    for flag in ["--version", "-V"] {
+        let o = stw(&[flag]);
+        assert_eq!(code(&o), 0);
+        assert_eq!(
+            String::from_utf8(o.stdout).unwrap(),
+            format!("stw {version} (gitoxide {})\n", stw::output::GIX_VERSION),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn engine_has_the_same_version_as_the_flag() {
+    let version =
+        stw::version::format_version(env!("CARGO_PKG_VERSION"), option_env!("STW_BUILD_REV"));
+    assert_eq!(
+        stw::output::engine(),
+        format!("stw {version} (gitoxide {})", stw::output::GIX_VERSION)
+    );
+}
+
+#[test]
 fn engine_names_the_pinned_gix_version() {
     let manifest =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();

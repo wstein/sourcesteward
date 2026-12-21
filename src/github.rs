@@ -345,7 +345,7 @@ impl Client {
             .tls_config(crate::http_tls::config())
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
-            .user_agent(concat!("stw/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::version::USER_AGENT)
             .build()
             .into();
         let base = base.trim_end_matches('/').to_string();

@@ -158,6 +158,16 @@ Test helpers (dev-dependencies only, not in the binary): `proptest` (`tests/it/r
 `.slug` file pair per case in `tests/slug_cases/`).
 `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` are clean.
 
+### Version and build revision
+
+`Cargo.toml` carries the next version with `-dev` (`0.7.0-dev`). `build.rs` sets `STW_BUILD_REV` and `stw --version` prints
+`stw 0.7.0-dev+ab12cd34 (gitoxide 0.91.0)`: the 8 digit hash of `HEAD` as SemVer build metadata, with `.dirty` when
+`git status --porcelain` is not empty. The same version is the `engine` of every JSON document and the `version` of a journal
+record; the HTTP user agent stays `stw/<version>` without the hash. Order: the environment variable `STW_BUILD_REV` (1 to 40
+lowercase hex digits, optionally followed by `.dirty`; any other value is ignored; builds from a `git archive` copy have no `.git`
+and use it), then `git` in the manifest directory when it holds a `.git`, else no build metadata. `git` is only read and a failure
+never stops the build. Release (the owner tags and publishes): remove `-dev`, tag, then set the next `-dev`.
+
 ## Reflog identity and order of writes
 
 Reflog entries (fast-forward of the branch and `HEAD`, update of the remote-tracking refs by the fetch) need a

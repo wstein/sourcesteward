@@ -309,3 +309,20 @@ fn retention_keeps_the_operation_and_the_undo_behind_a_kept_undo_or_redo() {
     }
     assert!(refs_below(&repo, &format!("refs/stw/op/{lone}/")).is_empty());
 }
+
+#[test]
+fn the_record_carries_the_version_with_the_build_revision() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let j = Journal::begin(&repo, journal::new_id("absorb"), "absorb", &fx.path, "");
+    let expected =
+        stw::version::format_version(env!("CARGO_PKG_VERSION"), option_env!("STW_BUILD_REV"));
+    assert_eq!(j.rec.version, expected);
+    assert_eq!(j.rec.to_json()["version"], expected);
+    // a version with build metadata reads back as written
+    let mut rec = j.rec.clone();
+    rec.version = "0.7.0-dev+ab12cd34.dirty".into();
+    let text = serde_json::to_string(&rec.to_json()).unwrap();
+    let back = journal::Record::parse(&text, &rec.id).unwrap();
+    assert_eq!(back.version, "0.7.0-dev+ab12cd34.dirty");
+}

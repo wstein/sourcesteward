@@ -936,7 +936,7 @@ impl WatchHttp {
             .tls_config(crate::http_tls::config())
             .max_redirects(0)
             .http_status_as_error(false)
-            .user_agent(concat!("stw/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::version::USER_AGENT)
             .build()
             .into();
         WatchHttp {

@@ -32,7 +32,12 @@ pub const GIX_VERSION: &str = "0.91.0";
 
 /// `engine` field of every JSON document.
 pub fn engine() -> String {
-    format!("stw {} (gitoxide {GIX_VERSION})", env!("CARGO_PKG_VERSION"))
+    format!("stw {}", version_text())
+}
+
+/// Version of this binary with the build revision, and the pinned gix: `0.7.0-dev+ab12cd34 (gitoxide 0.91.0)`.
+pub fn version_text() -> String {
+    format!("{} (gitoxide {GIX_VERSION})", crate::version::full())
 }
 
 /// One compact JSON document on stdout, newline-terminated.

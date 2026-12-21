@@ -468,7 +468,7 @@ impl Journal {
                 args: std::env::args().skip(1).take(32).collect(),
                 started: crate::lint_pr_cmd::rfc3339_utc(secs as i64),
                 started_us: us,
-                version: env!("CARGO_PKG_VERSION").to_string(),
+                version: crate::version::full(),
                 worktree: crate::output::p2s(worktree),
                 change: String::new(),
                 state: STATE_PREPARED.into(),
