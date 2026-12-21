@@ -656,7 +656,7 @@ fn save_carries_a_clear_over_the_added_stw_id_line() {
     let ps = version(&fx, &id, 1);
     assert_eq!(ps["head"], new);
     assert_eq!(ps["verdict"], "clear-carried");
-    assert_eq!(ps["entries"][0]["proof"], "stamp");
+    assert_eq!(ps["entries"][0]["proof"], "msg-only");
     let check = review(&fx.path, "terra-1", &["check", &id], 0);
     assert_eq!(check["judgment"], "clear-carried");
     assert_eq!(check["head"], new);
