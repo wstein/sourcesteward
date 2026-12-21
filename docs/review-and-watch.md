@@ -98,7 +98,10 @@ each call, including a preview. It sends a single work head to the named
 branch of a configured remote. Names in the `refs/` or `stw/` namespace,
 including a recorded publication branch, are refused. Repository-local
 mirror or push refspec configuration is refused before saving or sending
-anything.
+anything. Before a push or preview, an open Change must have its commits
+saved (`unsaved-commits`) and an independent CLEAR of its exact saved head
+(`review-required`). Successful publication records the `published` fact
+without changing the Change status.
 
 `stw change publish` also works for a landed Change: landed and published
 are independent facts, and the status stays `landed`. The record is in the
@@ -109,6 +112,11 @@ the push sends the stored head, and the fact `published` goes into the closed
 record, where `change show` reads it. A landed Change has no worktree, so
 the refusal `unsaved-commits` does not apply. An abandoned Change is refused
 with `change-abandoned` (dropped work); `stw change reopen ID` brings it back.
+If an unreviewed landing rebased the Change to a new head, publication of
+that head requires its own independent CLEAR and is refused with
+`review-required` when the review covers only an earlier head. Prepare or
+save the rebased head and obtain the review before landing, or publish the
+reviewed head before landing.
 
 A follow-up Change can resolve an earlier finding with
 `stw review resolve --head SOURCE_HEAD c1 --resolved --by-head TARGET_HEAD --by-change TARGET_ID`.
@@ -221,7 +229,7 @@ Deviations from the Go `--review` (`internal/pulls/review.go`, `internal/reviews
 4. Carry-over: the chain rules of M3 (up to 16 links, patch-ids of all links equal, a `FINDINGS` of a chain head ends the chain) instead of Go's up to 8 links; the patch-ids are compared as declared (`stw review carry-over` proves them from git, `stw status` does not).
 5. Trust is per login: a login is trusted when one of its comments has the association OWNER, MEMBER or COLLABORATOR (Go: per comment). Go's `ignored` count and the hint `foreign-review-ignored` are the findings `untrusted-author` and the state `unverified-author`.
 6. Long threads: Go reads the first page and the last five pages and marks the state `truncated` (hint `truncated-review-unknown`); Rust reads from the first page up to the budget (500 comments) and then says `unknown` with the reason. A verdict on a page that was not read is never guessed.
-7. Hints: `clear-not-ready` (state `clear` or `clear-carried` and the pull request is a draft) and `base-not-default` (the base branch differs from the default branch) are ported with Go's conditions and names; they need no read of their own. Differences: the default branch comes from `base.repo.default_branch` of the pull request list, not from a repository read (Go: `RepoInfo`), and a pull request without `base.ref` or without a default branch has no `base-not-default` (Go: only an unknown default branch has none); the comparison is exact, as in Go. Not ported, on purpose: `no-final-review`, `truncated-review-unknown` and `foreign-review-ignored` (the states `no-review`, `unknown` and `unverified-author` already say it), `ready-mergeable` (needs the verdict groups of the Go readiness check, which Rust does not have here, so the Go counts per group do not exist either). Not ported, follow-up candidate: `parent-merged-retarget` (one more read of the closed pull requests per repository with stacked pull requests).
+7. Hints: `clear-not-ready` (state `clear` or `clear-carried` and the pull request is a draft) and `base-not-default` (the base branch differs from the default branch) are ported with Go's conditions and names; they need no read of their own. Differences: the default branch comes from `base.repo.default_branch` of the pull request list, not from a repository read (Go: `RepoInfo`), and a pull request without `base.ref` or without a default branch has no `base-not-default` (Go: only an unknown default branch has none); the comparison is exact, as in Go. Not ported, on purpose: `no-final-review`, `truncated-review-unknown` and `foreign-review-ignored` (the states `no-review`, `unknown` and `unverified-author` already say it), `ready-mergeable` (needs the verdict groups of the Go readiness check, which Rust does not have here, so the Go counts per group do not exist either). Deferred until needed: `parent-merged-retarget` requires an additional read of closed pull requests per repository with stacked pull requests.
 8. Output: Go prints one count line per repository (`reviews: 1 clear, 2 none (hints: ...)`) and the JSON `pulls.data.review{states,hints}`; Rust prints the same kind of count line (with the two hints), the state and the hints of every pull request in the text and in the JSON (`review`, `review_state`) and `pull_requests.review{states,not_read,limit}`. The JSON documents are not the Go ones (see the migration plan).
 9. Limit: Go reads the rows of the pulls cycle within `--limit` (default 200, drafts included, newest first); Rust reads at most 200 pull requests per run, in repository order, each repository newest first (a repository has at most 100 open pull requests in the list), with no `--limit` flag. Go reads four repositories at a time and the comments of a repository one after the other; Rust reads at most 16 comment lists at a time. Go stops every further request after the first rate-limit evidence; Rust does the same for the comment reads: after a 429 (or a 403 with `x-ratelimit-remaining: 0`, with `Retry-After`, or with "rate limit" or "abuse detection" in the first 4096 bytes of the body, as in Go) seen by any request of the run, no comment read starts any more, in any repository; the reads in flight (at most 15 besides the one that was limited) end on their own, the ones not started are `?` with the read error `not read: GitHub had reached the rate limit, ...` and are named by one notice for the run (`rate limit reached, N reads skipped (review state ?)`), the exit stays 0. Differences: Go also stops the other sources of the run (releases, issues, CI), Rust stops only the comment reads of `--review` (the pull request and issue lists are read before them); Rust does not wait or retry, as Go.
 10. Go exits 1 when a review read failed (a failed remote source); Rust prints the notice and exits 0, as for the other remote reads.
@@ -415,7 +423,7 @@ backoff, restack, health, baseline, lost state, replay and crash points of every
 `vectors` (pure functions: classification, shape, backoff, ids, restack candidates, human lines, config, remotes, flags, URL
 and rate-limit rules), 14 `observer-session` and 25 `http-reader` (the observer and the HTTP reader
 against a fake forge: the answers of the forge as data), 13 `run-loop` (the command with a fake clock: modes, exit
-codes). Not exportable as scenarios (written by hand in the packages W1 and W4): the journal file (truncated and corrupt tails),
+codes). 33 top-level Go tests are not exported as scenarios (written by hand in the packages W1 and W4): the journal file (truncated and corrupt tails),
 modes and checks of the state directory (work tree, `.stw`, symlinks), the lock and the second watcher, the heartbeat file, signals,
 cross builds, the source checks of the Go packages (no imports, no write verbs), the `gh` token lookup, per-request deadlines and
 cancellation of the HTTP client, the layout of the conditional-request store, and the config and FIFO checks that need files.
@@ -493,7 +501,7 @@ Deviations from the Go behavior (named one by one; D numbers are those of the po
 9. `restack-needed` keeps `argv` (D-20261119-03). The wired command fills it for class 1. `--human` shows the rebase hint when its arguments can be displayed as plain shell tokens.
 10. Lock: an error other than "busy" (the file cannot be opened or locked) is `Io` at once, not `Locked` after five attempts.
 11. `lock::holder` reports "not held" when the probe fails with an error other than "busy"; Go reports "held".
-12. `journal.jsonl` is opened as it is: a symbolic link is followed (as Go); the state directory itself is checked (mode, work tree), its files are not.
+12. Compatibility note: both implementations follow a symbolic link at `journal.jsonl`. The state directory itself is checked for its mode and work tree; its files are opened as they are.
 13. A red check keeps `shape` empty. Go classifies the failing set; this cycle does not.
 14. `restack-needed` is class 1 only: the child base equals the merged head ref. The contains class (same base, the child commits include the old parent) is absent, and a class-1 child is not checked against the commit list.
 15. The 194 `watch-cycles` scenarios are not replayed by this cycle. The checks, mergeability, timeout, and class-1 restack above are covered by hand-written tests in `tests/it/observability/watch_command.rs`.
@@ -569,6 +577,7 @@ flags, workspace; packages W1, W3, W4), 194 `watch-cycles` and 13 `run-loop` sce
 Own tests without a Go counterpart: the store (round trip, golden bytes, 25 refusals, bounds, prune), the Actions fallback,
 each rate-limit evidence alone, pages of check runs and statuses, a missing base branch, the request timeout, a refused
 connection, hostile Link headers, the page bound of an endless list, masked diagnostics. Mutations `WR1` to `WR89`.
+UNKNOWN for this test suite: a read against the live GitHub API. The HTTP tests use the loopback server.
 
 Deviations from Go (W2 part of the list of the plan, section 4):
 
