@@ -50,8 +50,8 @@ pub(super) struct PatchReview<'a> {
     pub rows: Vec<&'a Value>,
     pub assessment: Assessment,
     pub findings: Vec<Value>,
-    /// A blocking finding of this patch set was closed (resolved, skipped or withdrawn) and none is open again.
-    pub closed_blocking: bool,
+    /// The authors of the blocking findings of this patch set that were closed (resolved, skipped or withdrawn).
+    pub closed_blocking: BTreeSet<String>,
     pub state: String,
     /// The owner to show: the owner of the request, else the holder of the claim.
     pub owner: String,
@@ -225,23 +225,27 @@ fn open_findings(rows: &[&Value], ps: usize) -> Vec<Value> {
         .collect()
 }
 
-/// A blocking finding of these rows that a resolution closed (resolved, skipped or withdrawn).
-fn closed_blocking(rows: &[&Value]) -> bool {
-    let mut blocking: BTreeMap<&str, bool> = BTreeMap::new();
+/// The authors of the blocking findings of these rows that a resolution closed (resolved, skipped or withdrawn).
+fn closed_blocking(rows: &[&Value]) -> BTreeSet<String> {
+    let mut blocking: BTreeMap<&str, (&str, bool)> = BTreeMap::new();
     for row in rows {
         match text(row, "kind") {
             "comment" if row["parent"].is_null() && row["severity"] == "blocking" => {
-                blocking.insert(text(row, "id"), false);
+                blocking.insert(text(row, "id"), (text(row, "author"), false));
             }
             "resolve" if row["authorized"] == true => {
-                if let Some(closed) = blocking.get_mut(text(row, "target")) {
-                    *closed = row["state"] != "open";
+                if let Some(entry) = blocking.get_mut(text(row, "target")) {
+                    entry.1 = row["state"] != "open";
                 }
             }
             _ => {}
         }
     }
-    blocking.values().any(|closed| *closed)
+    blocking
+        .values()
+        .filter(|(_, closed)| *closed)
+        .map(|(author, _)| (*author).to_owned())
+        .collect()
 }
 
 /// The owner a request recorded (the owner of the work when it started, kept even if the claim is
@@ -425,12 +429,22 @@ impl PatchReview<'_> {
             .iter()
             .any(|row| row["severity"] == "blocking")
     }
-    /// A -1 or -2 stays (D-20261218-06), but no blocking finding is open any more: the reviewer has to vote again.
+    /// The -1 or -2 of `author` stays (D-20261218-06), but the author closed a blocking finding of this patch set and has
+    /// none open: the author has to vote again.
+    pub fn revote_for(&self, author: &str) -> bool {
+        self.closed_blocking.contains(author)
+            && !self
+                .findings
+                .iter()
+                .any(|row| row["severity"] == "blocking" && text(row, "author") == author)
+    }
+    /// Every -1 or -2 that is left asks for a new vote of its author (and at least one is left, so the verdict is
+    /// `findings`), and no blocking finding of any reviewer is open.
     pub fn revote_needed(&self) -> bool {
-        self.state == "open"
-            && self.assessment.verdict == "findings"
-            && self.closed_blocking
+        let mut negative = self.assessment.votes.iter().filter(|(_, vote)| vote.value < 0).peekable();
+        negative.peek().is_some()
             && !self.blocking()
+            && negative.all(|(author, _)| self.revote_for(author))
     }
     /// A vote of the current patch set exists, but none of them blocks or makes a valid CLEAR:
     /// a +1, or a CLEAR of the author or owner.

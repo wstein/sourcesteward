@@ -1366,9 +1366,9 @@ fn check_failures(view: &policy::PatchReview<'_>, merged_ok: bool) -> Vec<String
         "clear" | "clear-carried" => (),
         "findings" => {
             for (author, vote) in &view.assessment.votes {
-                if vote.value < 0 && view.revote_needed() {
+                if vote.value < 0 && view.revote_for(author) {
                     failures.push(format!(
-                        "Re-vote needed: {author} votes again; Code-Review={} stays until then and no blocking finding is open.",
+                        "Re-vote needed: {author} votes again; Code-Review={} stays until then and {author} has no open blocking finding.",
                         vote.value
                     ));
                 } else if vote.value < 0 {
