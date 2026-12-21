@@ -922,6 +922,25 @@ fn the_evolog_follows_the_recorded_rewrites_back() {
 }
 
 #[test]
+fn long_evolog_chain_does_not_overflow_the_stack() {
+    use std::fmt::Write as _;
+    let fx = Fx::new();
+    let count = 20_000usize;
+    let mut log = String::new();
+    for i in 1..=count {
+        writeln!(log, "{T}\trebase\t{i:040x}\t{:040x}\t\t", i + 1).unwrap();
+    }
+    oplog(&fx, "rewrites.log", &log);
+    let tip = format!("{:040x}", count + 1);
+    let limit = (count + 1).to_string();
+    let v = json(&fx, &["evolog", &tip, "--limit", &limit]);
+    let nodes = v["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), count + 1);
+    assert_eq!(nodes[count]["depth"], count);
+    assert_eq!(nodes[count]["commit"], format!("{:040x}", 1));
+}
+
+#[test]
 fn merges_splits_cycles_and_repeated_commits_are_flagged() {
     let fx = Fx::new();
     let [a, b, c] = three(&fx);

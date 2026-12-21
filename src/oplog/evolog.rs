@@ -71,45 +71,52 @@ struct Walker<'a> {
 
 impl Walker<'_> {
     fn walk(&mut self, sha: &str, depth: usize, ckind: &str, ctime: &str) {
-        let row = |flags: String| {
-            (
-                depth,
-                sha.to_string(),
-                ckind.to_string(),
-                ctime.to_string(),
-                flags,
-            )
-        };
-        if self.onpath.contains(sha) {
-            self.out.push(row("cycle".into()));
-            return;
+        enum Visit {
+            Enter(String, usize, String, String),
+            Leave(String),
         }
-        if self.done.contains(sha) {
-            self.out.push(row("seen-above".into()));
-            return;
+        let mut pending = vec![Visit::Enter(sha.into(), depth, ckind.into(), ctime.into())];
+        while let Some(visit) = pending.pop() {
+            let (sha, depth, kind, time) = match visit {
+                Visit::Enter(sha, depth, kind, time) => (sha, depth, kind, time),
+                Visit::Leave(sha) => {
+                    self.onpath.remove(&sha);
+                    continue;
+                }
+            };
+            let row = |flags: String| (depth, sha.clone(), kind.clone(), time.clone(), flags);
+            if self.onpath.contains(&sha) {
+                self.out.push(row("cycle".into()));
+                continue;
+            }
+            if self.done.contains(&sha) {
+                self.out.push(row("seen-above".into()));
+                continue;
+            }
+            if self.count >= self.limit {
+                self.out.push(row("limit".into()));
+                continue;
+            }
+            self.count += 1;
+            self.done.insert(sha.clone());
+            self.onpath.insert(sha.clone());
+            let preds = self.chain.pred.get(&sha).cloned().unwrap_or_default();
+            let mut fl = Vec::new();
+            if preds.len() > 1 {
+                fl.push(format!("merge={}", preds.len()));
+            }
+            let succ = self.chain.succ.get(&sha).copied().unwrap_or(0);
+            if succ > 1 {
+                fl.push(format!("split={succ}"));
+            }
+            self.out.push(row(fl.join(",")));
+            pending.push(Visit::Leave(sha.clone()));
+            // A stack visits the last pushed entry first; preserve the recorded predecessor order.
+            for pred in preds.into_iter().rev() {
+                let (time, kind) = self.chain.edge[&(pred.clone(), sha.clone())].clone();
+                pending.push(Visit::Enter(pred, depth + 1, kind, time));
+            }
         }
-        if self.count >= self.limit {
-            self.out.push(row("limit".into()));
-            return;
-        }
-        self.count += 1;
-        self.done.insert(sha.to_string());
-        self.onpath.insert(sha.to_string());
-        let preds = self.chain.pred.get(sha).cloned().unwrap_or_default();
-        let mut fl = Vec::new();
-        if preds.len() > 1 {
-            fl.push(format!("merge={}", preds.len()));
-        }
-        let succ = self.chain.succ.get(sha).copied().unwrap_or(0);
-        if succ > 1 {
-            fl.push(format!("split={succ}"));
-        }
-        self.out.push(row(fl.join(",")));
-        for q in preds {
-            let (t, k) = self.chain.edge[&(q.clone(), sha.to_string())].clone();
-            self.walk(&q, depth + 1, &k, &t);
-        }
-        self.onpath.remove(sha);
     }
 }
 
