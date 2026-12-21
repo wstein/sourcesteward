@@ -900,7 +900,7 @@ fn carry_after(ctx: &Ctx, cid: &str, mode: Msg) -> Option<Value> {
     match auto_carry(ctx, cid, mode) {
         Ok(None) => None,
         Ok(Some(done)) => Some(done),
-        Err(issue) => Some(json!({"carried":false, "reason":issue.code})),
+        Err(issue) => Some(json!({"carried":false, "reason":issue.code, "detail":issue.message})),
     }
 }
 
