@@ -1337,7 +1337,17 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 );
             }
             "trailer" => {
-                git(&worktree, &["commit", "--amend", "-m", "Missing trailer"]);
+                // `save` accepts the repeated line (a squash leaves it), a message-only carry does not; a message
+                // without the line would be stamped by `save`, and only a host that signs commits made the carry fail
+                git(
+                    &worktree,
+                    &[
+                        "commit",
+                        "--amend",
+                        "-m",
+                        &format!("Improved message\n\nStw-Id: {id}\nStw-Id: {id}"),
+                    ],
+                );
             }
             "valid-chain" => {
                 git(&worktree, &["reset", "--hard", &base]);
@@ -1404,6 +1414,13 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 1,
             );
             assert_eq!(result["code"], "msg-only-unproved", "{mode}: {result}");
+            if mode == "trailer" {
+                assert_eq!(
+                    result["message"],
+                    "message-only carry requires unchanged canonical Stw-Id trailers",
+                    "{result}"
+                );
+            }
             assert_eq!(git(&fx.path, &["rev-parse", &meta]), before, "{mode}");
         }
     }
