@@ -506,6 +506,23 @@ fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>
             })
 }
 
+/// The stamp of `save` writes the commit without a signature (stw cannot sign): the new headers are the old ones
+/// without the signature headers, and the new commit has none.
+fn same_extra_headers_unsigned(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>) -> bool {
+    let signed = |key: &[u8]| matches!(key, b"gpgsig" | b"gpgsig-sha256");
+    let old: Vec<_> = a
+        .extra_headers
+        .iter()
+        .filter(|header| !signed(header.0.as_ref()))
+        .collect();
+    b.extra_headers.iter().all(|header| !signed(header.0.as_ref()))
+        && old.len() == b.extra_headers.len()
+        && old
+            .iter()
+            .zip(&b.extra_headers)
+            .all(|(before, after)| before.0 == after.0 && before.1 == after.1)
+}
+
 /// A message-only rewrite has the same ordered snapshots and parent mapping.
 /// Exact parent trees and commit trees prove the same per-commit patches.
 /// The committer timestamp may change when Git creates the rewritten object.
@@ -538,7 +555,11 @@ pub(super) fn compare_msg_only(
             || a_writer.name != b_writer.name
             || a_writer.email != b_writer.email
             || a_info.encoding != b_info.encoding
-            || !same_extra_headers(&a_info, &b_info)
+            || !(if stamp {
+                same_extra_headers_unsigned(&a_info, &b_info)
+            } else {
+                same_extra_headers(&a_info, &b_info)
+            })
         {
             return Err(refuse(
                 "message-only carry changed a tree or commit metadata",

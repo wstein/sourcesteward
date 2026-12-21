@@ -232,7 +232,8 @@ rewritten commits as `old`/`new`) and `backup_ref`; with `--dry-run` `stamped` l
 and nothing is written. The new head replaces the old one (no second work head). A CLEAR of the old head is carried
 over to the new head when every tree, author and parent is unchanged and each new message is the old one plus the
 `Stw-Id: ID` line of this Change (`proof: stamp`, `compare_msg_only` in `src/change/local_review/policy.rs`); the old
-commits need no trailer. Any other change of a message or tree, or another trailer, does not carry.
+commits need no trailer. The rewritten commits carry no signature (stw cannot sign; the carry accepts the missing
+`gpgsig` header and no other header change). Any other change of a message or tree, or another trailer, does not carry.
 
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change
