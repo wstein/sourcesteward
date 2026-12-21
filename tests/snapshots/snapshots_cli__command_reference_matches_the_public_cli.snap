@@ -785,7 +785,7 @@ Options:
           The reviewer who posted the finding takes it back (only that agent; needs --note)
 
       --reopen
-          Open a resolved or skipped finding again
+          Open a closed finding again
 
       --note <NOTE>
           Reason for the disposition (at most 2000 characters)
