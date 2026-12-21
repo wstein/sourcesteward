@@ -109,7 +109,7 @@ fn state_of(path: &Path, header: &str) -> State {
     let second = head.split(|&b| b == b'\n').nth(1);
     if second == Some(header.as_bytes()) {
         State::Ours {
-            executable: md.permissions().mode() & 0o111 != 0,
+            executable: rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok(),
         }
     } else {
         State::Foreign
@@ -515,8 +515,8 @@ fn executable_hooks(dir: &Path) -> String {
         .flatten()
         .flatten()
         .filter(|e| {
-            e.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            e.metadata().is_ok_and(|m| m.is_file())
+                && rustix::fs::access(e.path(), rustix::fs::Access::EXEC_OK).is_ok()
         })
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| !n.ends_with(".sample") && !n.starts_with('.'))

@@ -116,6 +116,64 @@ fn a_non_executable_own_hook_gives_status_advice() {
 }
 
 #[test]
+fn hook_status_matches_git_access_for_owner_group_and_other_execute_bits() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    install(&fx);
+    let hook = hooks_dir(&fx).join(POST);
+    std::fs::write(&hook, "#!/bin/sh\n# stw-oplog-hook v1\nexit 0\n").unwrap();
+    for mode in [0o755, 0o644, 0o641, 0o654] {
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(mode)).unwrap();
+        let git = Command::new("git")
+            .fixture_env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/local/bin")
+            .env("HOME", "/nonexistent")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&fx.path)
+            .args(["hook", "run", POST])
+            .output()
+            .unwrap();
+        let executable = git.status.success();
+        if mode == 0o755 || mode == 0o644 {
+            assert_eq!(
+                executable,
+                mode == 0o755,
+                "Git control mode {mode:o}: {git:?}"
+            );
+        }
+        let detail = stw_in(&fx, &["oplog", "hooks", "status", "--json"]);
+        assert!(detail.status.success(), "{detail:?}");
+        let detail: Value = serde_json::from_slice(&detail.stdout).unwrap();
+        let text = stw_in(&fx, &["oplog", "hooks", "status"]);
+        assert!(text.status.success(), "{text:?}");
+        let text = String::from_utf8(text.stdout).unwrap();
+        let list = text
+            .lines()
+            .find(|line| line.starts_with("hooks        "))
+            .unwrap();
+        let listed = list.split_whitespace().any(|name| name == POST);
+        let (_, text) = status(&fx);
+        let state = hooks(&status_json(&fx));
+        let expected = if executable {
+            json!({"state": "installed", "reason": null, "missing": []})
+        } else {
+            json!({"state": "blocked", "reason": "hook-not-executable", "missing": []})
+        };
+        assert_eq!(
+            (detail["hooks"][0]["executable"].clone(), listed, state),
+            (json!(executable), executable, expected),
+            "mode {mode:o}: detail, hook list, status state"
+        );
+        assert_eq!(
+            text.contains("not executable"),
+            !executable,
+            "mode {mode:o}: {text}"
+        );
+        assert!(!text.contains("install with"), "mode {mode:o}: {text}");
+    }
+}
+
+#[test]
 fn a_hooks_path_that_is_a_regular_file_gives_no_install_advice() {
     let fx = fixture();
     let dir = hooks_dir(&fx);
