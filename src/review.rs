@@ -8,7 +8,7 @@
 //! `Review: <CLEAR|FINDINGS> head=<40 hex> patch-id=<40 hex> pr=<n|none>`
 //! `Carried-over: from=<40 hex> to=<40 hex> patch-id=<40 hex> pr=<n|none>`
 //! Hex is lower case. `n` is a decimal number from 1 without leading zeros. `none` marks a local review (no pull
-//! request); the shared dotagents grammar has no `none` yet.
+//! request), as in the shared dotagents review-line grammar.
 use serde_json::{json, Value};
 
 use crate::github::reads::{Comment, Read};

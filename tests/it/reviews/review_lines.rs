@@ -20,7 +20,7 @@ fn corpus(prefix: &str) -> Vec<String> {
 #[test]
 fn corpus_ok_lines_parse() {
     let ok = corpus("ok: ");
-    assert_eq!(ok.len(), 3);
+    assert_eq!(ok.len(), 5);
     for l in ok {
         assert!(parse_strict(&l).is_some(), "{l}");
         assert!(matches!(parse_body(&l, false), Parsed::Line(_)), "{l}");

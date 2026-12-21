@@ -6,13 +6,16 @@ Examples for the machine-readable first line of a review comment and of a carry-
 
 Format:
 
-    Review: <CLEAR|FINDINGS> head=<40-hex SHA> patch-id=<40-hex> pr=<n>
-    Carried-over: from=<40-hex SHA> to=<40-hex SHA> patch-id=<40-hex> pr=<n>
+    Review: <CLEAR|FINDINGS> head=<40-hex SHA> patch-id=<40-hex> pr=<n|none>
+    Carried-over: from=<40-hex SHA> to=<40-hex SHA> patch-id=<40-hex> pr=<n|none>
 
 Valid review lines:
 
 ok: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=15
 ok: Review: FINDINGS head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa patch-id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb pr=1
+
+ok: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=none
+ok: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=100
 
 Valid carry-over lines:
 
@@ -53,5 +56,17 @@ bad:  Carried-over: from=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa to=bbbbbbbbbbb
 bad: Review:CLEAR head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa patch-id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb pr=15
 bad: Carried.over: from=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa to=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb patch-id=cccccccccccccccccccccccccccccccccccccccc pr=15
 bad: Carried-over: from=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bis=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb patch-id=cccccccccccccccccccccccccccccccccccccccc pr=15
+
+Malformed PR fields from the shared dotagents corpus:
+
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=0
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=007
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=None
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=-1
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=+1
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=１５
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=none15
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=1 
+bad: Review: CLEAR head=0123456789abcdef0123456789abcdef01234567 patch-id=89abcdef0123456789abcdef0123456789abcdef pr=1
 
 Tab and CRLF cases cannot be shown in a markdown line; `test.sh` builds them inline.
