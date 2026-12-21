@@ -50,6 +50,8 @@ pub(super) struct PatchReview<'a> {
     pub rows: Vec<&'a Value>,
     pub assessment: Assessment,
     pub findings: Vec<Value>,
+    /// A blocking finding of this patch set was closed (resolved, skipped or withdrawn) and none is open again.
+    pub closed_blocking: bool,
     pub state: String,
     /// The owner to show: the owner of the request, else the holder of the claim.
     pub owner: String,
@@ -223,6 +225,25 @@ fn open_findings(rows: &[&Value], ps: usize) -> Vec<Value> {
         .collect()
 }
 
+/// A blocking finding of these rows that a resolution closed (resolved, skipped or withdrawn).
+fn closed_blocking(rows: &[&Value]) -> bool {
+    let mut blocking: BTreeMap<&str, bool> = BTreeMap::new();
+    for row in rows {
+        match text(row, "kind") {
+            "comment" if row["parent"].is_null() && row["severity"] == "blocking" => {
+                blocking.insert(text(row, "id"), false);
+            }
+            "resolve" if row["authorized"] == true => {
+                if let Some(closed) = blocking.get_mut(text(row, "target")) {
+                    *closed = row["state"] != "open";
+                }
+            }
+            _ => {}
+        }
+    }
+    blocking.values().any(|closed| *closed)
+}
+
 /// The owner a request recorded (the owner of the work when it started, kept even if the claim is
 /// gone), else the agent that started it.
 pub(super) fn request_owner_of(row: &Value) -> &str {
@@ -341,6 +362,7 @@ impl<'a> Review<'a> {
             .map(str::to_owned)
             .collect();
         PatchReview {
+            closed_blocking: closed_blocking(&self.rows(ps.head)),
             rows: self.rows(ps.head),
             assessment: prior.remove(&ps.head.to_string()).unwrap_or_default(),
             findings,
@@ -405,7 +427,10 @@ impl PatchReview<'_> {
     }
     /// A -1 or -2 stays (D-20261218-06), but no blocking finding is open any more: the reviewer has to vote again.
     pub fn revote_needed(&self) -> bool {
-        self.state == "open" && self.assessment.verdict == "findings" && !self.blocking()
+        self.state == "open"
+            && self.assessment.verdict == "findings"
+            && self.closed_blocking
+            && !self.blocking()
     }
     /// A vote of the current patch set exists, but none of them blocks or makes a valid CLEAR:
     /// a +1, or a CLEAR of the author or owner.

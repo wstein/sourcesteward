@@ -4404,6 +4404,15 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
         ],
         0,
     );
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
+            "--text", "Also wrong",
+        ],
+        0,
+    );
     review(&fx.path, "sol-1", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
     let next = |fx: &crate::common::Fx| {
         let status = review(&fx.path, "terra-1", &["status", &id], 0);
@@ -4415,7 +4424,15 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
     let blocked = review(&fx.path, "terra-1", &["check", &id], 1);
     assert!(blocked["message"].as_str().unwrap().contains("Open blocking findings."), "{blocked}");
 
-    // the finding is withdrawn: the -1 stays, the next step is a new vote of the reviewer
+    // one of two findings is withdrawn: the other one still blocks
+    review(
+        &fx.path,
+        "sol-1",
+        &["resolve", "--head", &head, "c2", "--withdrawn", "--note", "Misread the diff"],
+        0,
+    );
+    assert_eq!(next(&fx), ("fix-findings".into(), "findings".into()));
+    // the last one is withdrawn: the -1 stays, the next step is a new vote of the reviewer
     review(
         &fx.path,
         "sol-1",
