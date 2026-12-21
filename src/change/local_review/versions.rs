@@ -78,7 +78,7 @@ impl Subject {
             let prefix = format!(
                 "{}{}/pred/",
                 if change.closed { CLOSED } else { LIVE },
-                change.stored
+                change.id
             );
             let mut retained = Vec::new();
             for (name, head) in ctx.refs_below(&prefix)? {

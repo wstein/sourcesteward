@@ -10,7 +10,7 @@ use super::change::{
 };
 use crate::common::Fx;
 
-const TRAILER_ID: &str = "K7M39QW2X4TB0";
+const TRAILER_ID: &str = "K7M39QW2X4TB";
 
 /// A commit with `message` on the current branch of `dir`, without a change.
 fn plain_commit(dir: &Path, message: &str) -> String {
@@ -30,7 +30,7 @@ fn two_commits(fx: &Fx) -> (String, String, String) {
 
 /// A second live record with the same head and facts under another id.
 fn twin(fx: &Fx, id: &str) -> String {
-    let twin = format!("{}{}", &id[..12], if id.ends_with('7') { "8" } else { "7" });
+    let twin = format!("{}{}", &id[..11], if id.ends_with('7') { "8" } else { "7" });
     let mut meta = record(fx, id);
     meta["id"] = json!(twin);
     let file = fx.path.join(".git/twin.json");
@@ -339,7 +339,7 @@ fn a_broken_record_is_named_and_does_not_stop_the_lookup() {
     std::fs::write(&garbage, "not json").unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", garbage.to_str().unwrap()]);
     let head = reference(&fx, &id, "head");
-    let broken = "P2WQ8F1C0D9E0";
+    let broken = "P2WQ8F1C0D9E";
     for (leaf, value) in [("head", &head), ("meta", &blob)] {
         git(
             &fx.path,

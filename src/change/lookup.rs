@@ -41,7 +41,7 @@ pub(super) fn classify(typed: &str) -> Result<Query> {
     Err(Refusal::usage(
         "bad-id",
         format!(
-            "{typed:?} is neither a change id nor a commit hash: an id looks like K7M39QW2X4TB0 (a prefix needs {min} characters), \
+            "{typed:?} is neither a change id nor a commit hash: an id looks like K7M39QW2X4TB (a prefix needs {min} characters), \
              a hash has at least {min} hex digits",
             min = id::PREFIX_MIN
         ),
@@ -104,8 +104,8 @@ pub(super) fn trailer_ids(message: &[u8]) -> Vec<String> {
         let Ok(value) = std::str::from_utf8(value) else {
             continue;
         };
-        if let Some(value) = id::read(value).filter(|v| !out.contains(v)) {
-            out.push(value);
+        if id::is_canonical(value) && !out.iter().any(|seen| seen == value) {
+            out.push(value.to_string());
         }
     }
     out
@@ -194,7 +194,7 @@ pub(super) fn lists_before(
         .collect();
     let namespace = if change.closed { CLOSED } else { LIVE };
     let mut tips = vec![change.head];
-    for (_, tip) in ctx.refs_below(&format!("{namespace}{}/pred/", change.stored))? {
+    for (_, tip) in ctx.refs_below(&format!("{namespace}{}/pred/", change.id))? {
         tips.push(tip);
     }
     for fact in change.facts("edge").filter(|e| e["kind"] != "commit") {
@@ -361,16 +361,21 @@ pub(super) fn locate(ctx: &Ctx, hex: &str) -> Result<Found> {
 mod tests {
     use super::*;
 
-    const ID: &str = "K7M39QW2X4TB0";
+    const ID: &str = "K7M39QW2X4TB";
 
     #[test]
-    fn an_old_trailer_names_the_id_plus_a_zero() {
+    fn a_trailer_value_of_12_to_64_characters_is_an_id() {
         let ids = |m: &str| trailer_ids(m.as_bytes());
-        assert_eq!(ids("s\n\nStw-Id: K7M39QW2X4TB"), [ID]);
-        assert_eq!(
-            ids(&format!("s\n\nStw-Id: K7M39QW2X4TB\nStw-Id: {ID}")),
-            [ID]
+        let (long, too_long) = (
+            format!("K{}", "7".repeat(63)),
+            format!("K{}", "7".repeat(64)),
         );
+        assert_eq!(ids("s\n\nStw-Id: K7M39QW2X4TB"), ["K7M39QW2X4TB"]);
+        assert_eq!(ids("s\n\nStw-Id: K7M39QW2X4TB0"), ["K7M39QW2X4TB0"]);
+        assert_eq!(ids(&format!("s\n\nStw-Id: {long}")), [long.as_str()]);
+        for bad in ["K7M39QW2X4T".to_string(), too_long] {
+            assert!(ids(&format!("s\n\nStw-Id: {bad}")).is_empty(), "{bad}");
+        }
     }
 
     #[test]
@@ -381,15 +386,15 @@ mod tests {
         assert_eq!(ok(&format!("s\r\n\r\nStw-Id: {ID} \t\r\n")), [ID]);
         assert_eq!(
             ok(&format!(
-                "s\n\nA: b\nStw-Id: {ID}\nStw-Id: {ID}\nStw-Id: P2WQ8F1C0D9E0"
+                "s\n\nA: b\nStw-Id: {ID}\nStw-Id: {ID}\nStw-Id: P2WQ8F1C0D9E"
             )),
-            [ID, "P2WQ8F1C0D9E0"]
+            [ID, "P2WQ8F1C0D9E"]
         );
         for bad in [
             format!("Stw-Id: {ID}"),
             format!("s\n\nStw-Id: {ID}\n\ntail"),
             format!("s\n\nStw-Id: {}", ID.to_lowercase()),
-            format!("s\n\nStw-Id: {ID}0"),
+            format!("s\n\nStw-Id: {ID}U"),
             format!("s\n\nStw-Id:  {ID}"),
             format!("s\n\nStw-Id: {ID} x"),
             format!("s\n\nstw-id: {ID}"),

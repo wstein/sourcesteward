@@ -477,7 +477,6 @@ pub fn close(
     removal: Removal,
     ending: Ending,
 ) -> Result<Closed> {
-    change.require_current_name()?;
     let cid = change.id.clone();
     let expires_at = now() + ending.expires_days.saturating_mul(86_400);
     stopped()?;
@@ -614,7 +613,6 @@ pub struct Reopened {
 /// versions) from a copy of its ignored files, else, with `fresh`, a clean one. The caller holds the lock
 /// of the change.
 pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<Reopened> {
-    change.require_current_name()?;
     let cid = &change.id;
     let look = format!("stw change show {cid}");
     if !change.closed {

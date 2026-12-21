@@ -3144,7 +3144,7 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
     let blob = git(&fx.path, &["hash-object", "-w", invalid.to_str().unwrap()]);
     git(
         &fx.path,
-        &["update-ref", "refs/stw/changes/G000000000010/meta", &blob],
+        &["update-ref", "refs/stw/changes/G00000000001/meta", &blob],
     );
     let incomplete = status();
     let row = incomplete["items"]
@@ -3310,7 +3310,7 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
         );
     };
     for number in 0..101 {
-        install(&format!("G{number:012}"), &base, true);
+        install(&format!("G{number:011}"), &base, true);
     }
     let status = || {
         let output = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -3334,7 +3334,7 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
         row["net_diff"],
         json!({"additions":1,"deletions":0,"files":1})
     );
-    install("G000000001020", &head, false);
+    install("G00000000102", &head, false);
     let row = status();
     assert!(row["commit_count"].is_null(), "{row}");
     assert!(row["net_diff"].is_null(), "{row}");
@@ -3392,7 +3392,7 @@ fn repository_status_count_survives_bounded_rows() {
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let metadata = fx.path.join("metadata-fixture.json");
     for number in 0..100 {
-        let other = format!("G{number:012}");
+        let other = format!("G{number:011}");
         let mut record = template.clone();
         record["id"] = Value::String(other.clone());
         fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -3641,7 +3641,7 @@ fn resolve_by_change_refuses_unknown_wrong_abandoned_and_ambiguous_evidence() {
     let reference = format!("refs/stw/review/{a}/meta");
     let before = git(&fx.path, &["rev-parse", &reference]);
     for (target, evidence, exit, code) in [
-        ("G000000000010", head.as_str(), 1, "not-a-change"),
+        ("G00000000001", head.as_str(), 1, "not-a-change"),
         ("not an id", head.as_str(), 2, "bad-id"),
         (b.as_str(), "short", 2, "usage"),
         (b.as_str(), unrelated.as_str(), 1, "not-a-version"),
@@ -3709,7 +3709,7 @@ fn resolve_by_change_refuses_unknown_wrong_abandoned_and_ambiguous_evidence() {
         &fx.path,
         &["rev-parse", &format!("refs/stw/recovery/{b}/meta")],
     );
-    for fake in ["G000000000010", "G000000000020"] {
+    for fake in ["G00000000001", "G00000000002"] {
         git(
             &fx.path,
             &[

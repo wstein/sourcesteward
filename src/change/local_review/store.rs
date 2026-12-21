@@ -161,19 +161,9 @@ fn vote_fields(entry: &Value, kind: &str) -> bool {
             || (entry["votes"]["Code-Review"] == 2 && oid(text(entry, "from")).is_some()))
 }
 
-/// An entry names its change as `change:<id>`; an entry that an older version wrote says `change:<12 characters>`
-/// for the id plus `0` (D-20261220-12).
-fn subject_matches(found: &str, subject: &str) -> bool {
-    found == subject
-        || subject
-            .strip_prefix("change:")
-            .and_then(crate::change::id::legacy_name)
-            .is_some_and(|old| found.strip_prefix("change:") == Some(old))
-}
-
 fn valid(entry: &Value, subject: &str) -> bool {
     if entry["v"] != 1
-        || !subject_matches(text(entry, "subject"), subject)
+        || text(entry, "subject") != subject
         || !actor::valid_agent(text(entry, "author"))
         || crate::github::parse_utc(text(entry, "created")).is_none()
         || !entry["seq"]
@@ -191,9 +181,7 @@ fn valid(entry: &Value, subject: &str) -> bool {
     if let Some(target) = entry.get("by_change") {
         if text(entry, "kind") != "resolve"
             || text(entry, "state") != "resolved"
-            || !target
-                .as_str()
-                .is_some_and(|id| crate::change::id::read(id).is_some())
+            || !target.as_str().is_some_and(crate::change::id::is_canonical)
             || oid(text(entry, "by_head")).is_none()
         {
             return false;
@@ -255,7 +243,7 @@ pub(super) fn list_refs(ctx: &crate::change::store::Ctx) -> Result<BTreeMap<Stri
         let id = name
             .strip_prefix(PREFIX)
             .and_then(|suffix| suffix.strip_suffix("/meta"))
-            .and_then(crate::change::id::read)
+            .filter(|id| crate::change::id::is_canonical(id))
             .ok_or_else(|| {
                 Issue::new(
                     3,
@@ -271,18 +259,13 @@ pub(super) fn list_refs(ctx: &crate::change::store::Ctx) -> Result<BTreeMap<Stri
         if header.kind() != Kind::Commit || output.len() >= 2000 {
             return Err(Issue::incomplete("invalid or oversized review namespace"));
         }
-        output.insert(id, tip);
+        output.insert(id.to_owned(), tip);
     }
     Ok(output)
 }
 
 pub(super) fn tip(ctx: &crate::change::store::Ctx, change: &str) -> Result<Option<ObjectId>> {
-    let named = |name: &str| ctx.reference(&ref_name(name));
-    let found = match named(change) {
-        Ok(None) => crate::change::id::legacy_name(change).map_or(Ok(None), named),
-        other => other,
-    };
-    found.map_err(|error| {
+    ctx.reference(&ref_name(change)).map_err(|error| {
         if error.code == "unsafe-ref" {
             Issue::incomplete("review metadata ref must be direct")
         } else {

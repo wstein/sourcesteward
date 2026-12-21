@@ -5,7 +5,7 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Worktree,
+    close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -55,14 +55,6 @@ fn canonical_line(cid: &str) -> Vec<u8> {
     [TRAILER, cid.as_bytes()].concat()
 }
 
-/// The lines that count as the trailer of `cid`: its own, and for an id that ends in `0` the 12-character
-/// line that older commits carry (D-20261220-12; the history is not rewritten). New lines are always the long form.
-fn accepted_lines(cid: &str) -> Vec<Vec<u8>> {
-    std::iter::once(canonical_line(cid))
-        .chain(id::legacy_name(cid).map(canonical_line))
-        .collect()
-}
-
 fn candidates(message: &[u8]) -> impl Iterator<Item = &[u8]> {
     message.split(|b| *b == b'\n').filter(|line| {
         line.trim_ascii_start()
@@ -81,15 +73,12 @@ fn parse(ctx: &Ctx, message: &[u8]) -> Result<Vec<u8>> {
         .stdout)
 }
 
-fn unit_trailer(message: &[u8], lines: &[Vec<u8>]) -> bool {
-    let mut found = candidates(message);
-    found
-        .next()
-        .is_some_and(|one| found.next().is_none() && lines.iter().any(|line| line == one))
+fn unit_trailer(message: &[u8], line: &[u8]) -> bool {
+    candidates(message).eq([line])
 }
 
 pub(super) fn has_single_canonical_line(message: &[u8], cid: &str) -> bool {
-    unit_trailer(message, &accepted_lines(cid))
+    unit_trailer(message, &canonical_line(cid))
 }
 
 fn trailer_error(cid: &str, description: &str) -> Refusal {
@@ -103,8 +92,8 @@ fn trailer_error(cid: &str, description: &str) -> Refusal {
 pub(super) fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
     let commit = ctx.repo.find_commit(oid)?;
     let raw = commit.message_raw()?;
-    let lines = accepted_lines(cid);
-    if !unit_trailer(raw, &lines) || !unit_trailer(&parse(ctx, raw)?, &lines) {
+    let line = canonical_line(cid);
+    if !unit_trailer(raw, &line) || !unit_trailer(&parse(ctx, raw)?, &line) {
         return Err(trailer_error(cid, &format!("commit {oid}")));
     }
     Ok(())
@@ -114,7 +103,6 @@ pub(super) fn verify(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<()> {
 /// trailer line of that key gets one appended; one that has any is accepted only if it is exactly the canonical one.
 pub(super) fn prepared_message(ctx: &Ctx, cid: &str, raw: &[u8]) -> Result<Vec<u8>> {
     let line = canonical_line(cid);
-    let lines = accepted_lines(cid);
     let parsed = parse(ctx, raw)?;
     let mut prepared = raw.to_vec();
     if candidates(raw).next().is_none() {
@@ -123,10 +111,10 @@ pub(super) fn prepared_message(ctx: &Ctx, cid: &str, raw: &[u8]) -> Result<Vec<u
             prepared.push(b'\n');
         }
         prepared.extend_from_slice(&line);
-        if !unit_trailer(&parse(ctx, &prepared)?, &lines) {
+        if !unit_trailer(&parse(ctx, &prepared)?, &line) {
             return Err(trailer_error(cid, "commit message"));
         }
-    } else if !unit_trailer(raw, &lines) || !unit_trailer(&parsed, &lines) {
+    } else if !unit_trailer(raw, &line) || !unit_trailer(&parsed, &line) {
         return Err(trailer_error(cid, "commit message"));
     }
     Ok(prepared)
@@ -139,14 +127,14 @@ pub(super) fn lacks_trailer(ctx: &Ctx, oid: ObjectId) -> Result<bool> {
     Ok(none)
 }
 
-/// Every line of the `Stw-Id` key is exactly one of this Change's accepted lines (once or repeated, as a squash leaves it) and there is
+/// Every line of the `Stw-Id` key is exactly this Change's line (once or repeated, as a squash leaves it) and there is
 /// at least one. `false`: none (`lacks_trailer`), or one that names another Change or is malformed.
 fn names_only(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
     let commit = ctx.repo.find_commit(oid)?;
-    let accepted = accepted_lines(cid);
+    let line = canonical_line(cid);
     let mut lines = candidates(commit.message_raw()?).peekable();
     let any = lines.peek().is_some();
-    Ok(any && lines.all(|l| accepted.iter().any(|line| line == l)))
+    Ok(any && lines.all(|l| l == line))
 }
 
 /// The commit has `Stw-Id` lines and one of them names another Change or is malformed.
@@ -397,18 +385,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_commit_of_an_old_change_keeps_its_12_character_trailer() {
-        let old = b"s\n\nStw-Id: K7M39QW2X4TB\n";
-        let new = b"s\n\nStw-Id: K7M39QW2X4TB0\n";
-        assert!(has_single_canonical_line(old, "K7M39QW2X4TB0"));
-        assert!(has_single_canonical_line(new, "K7M39QW2X4TB0"));
-        // the old form belongs to the id that ends in `0` only, and two lines are never one trailer
-        assert!(!has_single_canonical_line(old, "K7M39QW2X4TB1"));
+    fn a_trailer_line_is_exactly_the_id_of_any_length_from_12_to_64() {
+        for cid in [
+            "K7M39QW2X4TB",
+            "K7M39QW2X4TB0",
+            &format!("K{}", "7".repeat(63)),
+        ] {
+            let message = format!("s\n\nStw-Id: {cid}\n");
+            assert!(has_single_canonical_line(message.as_bytes(), cid), "{cid}");
+            assert_eq!(canonical_line(cid), format!("Stw-Id: {cid}").into_bytes());
+        }
+        // a 12-character line is no line of the 13-character id that extends it, and two lines are never one trailer
+        let twelve = b"s\n\nStw-Id: K7M39QW2X4TB\n";
+        assert!(!has_single_canonical_line(twelve, "K7M39QW2X4TB0"));
         assert!(!has_single_canonical_line(
             b"s\n\nStw-Id: K7M39QW2X4TB\nStw-Id: K7M39QW2X4TB0\n",
             "K7M39QW2X4TB0"
         ));
-        // new lines are written in the long form only
-        assert_eq!(canonical_line("K7M39QW2X4TB0"), b"Stw-Id: K7M39QW2X4TB0");
     }
 }

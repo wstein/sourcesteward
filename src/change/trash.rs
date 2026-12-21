@@ -62,7 +62,7 @@ pub fn fresh_path(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
 /// `<ID>-<YYYYMMDDTHHMMSSZ>[-N]` as (id, stamp, N).
 fn parse(name: &str) -> Option<(&str, &str, u64)> {
     let (cid, rest) = name.split_once('-')?;
-    if id::read(cid).is_none() || rest.len() < STAMP || !rest.is_char_boundary(STAMP) {
+    if !id::is_canonical(cid) || rest.len() < STAMP || !rest.is_char_boundary(STAMP) {
         return None;
     }
     let (stamp, tail) = rest.split_at(STAMP);
@@ -106,7 +106,7 @@ pub fn newest(ctx: &Ctx, cid: &str) -> Option<PathBuf> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let (id, stamp, n) = parse(&name)?;
-            (id::read(id).as_deref() == Some(cid)).then(|| ((stamp.to_string(), n), e.path()))
+            (id == cid && id::is_canonical(id)).then(|| ((stamp.to_string(), n), e.path()))
         })
         .max()
         .map(|(_, path)| path)
@@ -245,16 +245,15 @@ fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
             Some("not-a-directory")
         } else if parsed.is_none() {
             Some("unknown-name")
-        } else if parsed.is_some_and(|(cid, ..)| {
-            id::read(cid).is_some_and(|cid| live.contains(cid.as_str()))
-        }) {
+        } else if parsed.is_some_and(|(cid, ..)| id::is_canonical(cid) && live.contains(cid)) {
             Some("change-open")
         } else if matches!(tie, Tie::Elsewhere) {
             Some("registered-elsewhere")
         } else {
             None
         };
-        let record = parsed.and_then(|(cid, ..)| ctx.load(&id::read(cid)?).ok());
+        let record = parsed
+            .and_then(|(cid, ..)| id::is_canonical(cid).then(|| ctx.load(cid).ok()).flatten());
         let kind = record.as_ref().and_then(|c| {
             c.facts("closed").last()?["status"]
                 .as_str()

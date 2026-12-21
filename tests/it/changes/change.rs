@@ -251,7 +251,7 @@ fn start_creates_a_detached_worktree_and_no_branch() {
     );
     assert!(doc["operation"].is_null() && doc["undo"].is_null());
     let id = text(&doc["change"]["id"]);
-    assert_eq!(id.len(), 13, "{id}");
+    assert_eq!(id.len(), 12, "{id}");
     assert!("GHJKMNPQRSTVWXYZ".contains(&id[..1]), "{id}");
     assert!(id
         .chars()
@@ -515,15 +515,15 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
     let typed = id.to_lowercase().replace('1', "l").replace('0', "o");
     let doc = json(&fx.path, &["show", &typed[..6]], 0);
     assert_eq!(doc["change"]["id"], id.as_str());
-    for bad in ["K7M", "chg-K7M3", "K7MU", "K7M39QW2X4TB0X"] {
+    for bad in ["K7M", "chg-K7M3", "K7MU", "K7M39QW2X4TBU"] {
         let doc = json(&fx.path, &["show", bad], 2);
         assert_eq!(doc["error"]["code"], "bad-id", "{bad}");
     }
-    let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ0"], 1);
+    let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ"], 1);
     assert_eq!(doc["error"]["code"], "not-found");
     assert_eq!(doc["error"]["next"], "stw change --all");
     // a second change with the same first four characters
-    let twin = format!("{}{}", &id[..12], if id.ends_with('7') { "8" } else { "7" });
+    let twin = format!("{}{}", &id[..11], if id.ends_with('7') { "8" } else { "7" });
     for leaf in ["head", "meta"] {
         let value = reference(&fx, &id, leaf);
         git(
@@ -687,7 +687,7 @@ fn the_overview_and_list_read_and_name_findings() {
 fn records_of_the_spike_are_read() {
     let fx = fixture();
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
-    let (open, closed) = ("K7M39QW2X4TB0", "P2WQ8F1C0D9E0");
+    let (open, closed) = ("K7M39QW2X4TB", "P2WQ8F1C0D9E");
     for (namespace, id, status) in [
         ("changes", open, "published"),
         ("recovery", closed, "abandoned"),
@@ -1306,7 +1306,7 @@ fn label_unknown_and_unreadable_change() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     assert_eq!(
-        label(&fx.path, "ZZZZZZZZZZZZ0", &["list"], "human", 1)["error"]["code"],
+        label(&fx.path, "ZZZZZZZZZZZZ", &["list"], "human", 1)["error"]["code"],
         "not-found"
     );
     assert_eq!(
