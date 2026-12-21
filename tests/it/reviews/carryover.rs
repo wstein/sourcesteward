@@ -472,6 +472,7 @@ fn a_rename_with_an_edit_whose_context_the_new_base_changed_is_not_carried() {
     let res = run(&s.fx, &req(12, s.m1, renamed, upstream, rebased));
     assert!(!res.carry_over, "{res:#?}");
     assert!(reasons(&res).contains(&"patch-id-differs"), "{res:#?}");
+    assert_eq!(res.range_diff.state, State::Differs, "{res:#?}");
 }
 
 #[test]

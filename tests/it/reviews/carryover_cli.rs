@@ -105,17 +105,23 @@ fn no_exits_one_with_the_result_and_without_a_line() {
     assert!(!text.contains("Carried-over:"), "{text}");
 }
 
-#[test]
-fn empty_new_range_reports_range_empty() {
+fn assert_empty_range(old: bool) {
     if !git_available() {
         return;
     }
     let (fx, ids) = rebase_fixture();
     let home = crate::common::tempdir();
+    let (old_head, new_head) = if old {
+        (&ids[0], &ids[3])
+    } else {
+        (&ids[1], &ids[2])
+    };
     let out = stw(
         &fx.path,
         home.path(),
-        &[&ids[0], &ids[1], &ids[2], &ids[2], "--pr", "none", "--json"],
+        &[
+            &ids[0], old_head, &ids[2], new_head, "--pr", "none", "--json",
+        ],
     );
     assert_eq!(out.status.code(), Some(1));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -135,6 +141,16 @@ fn empty_new_range_reports_range_empty() {
             .any(|r| r == "read-failed"),
         "{v}"
     );
+}
+
+#[test]
+fn empty_new_range_reports_range_empty() {
+    assert_empty_range(false);
+}
+
+#[test]
+fn empty_old_range_reports_range_empty() {
+    assert_empty_range(true);
 }
 
 #[test]
