@@ -53,7 +53,7 @@ git -C "$repo" add file.txt
 git -C "$repo" -c user.name=Smoke -c user.email=smoke@example.invalid commit -q -m "chore: smoke base" || die "cannot commit"
 export STW_AGENT=smoke STW_MODEL=smoke
 start=$("$stw" change start -C "$repo" --name "smoke: the archive works" --json) || die "change start failed: $start"
-id=$(printf '%s' "$start" | grep -oE '"id":"[0-9A-Z]{12}"' | head -n 1 | cut -d'"' -f4)
+id=$(printf '%s' "$start" | grep -oE '"id":"[0-9A-Z]{12,13}"' | head -n 1 | cut -d'"' -f4)
 [ -n "$id" ] || die "change start printed no id: $start"
 [ -d "$repo/.worktrees/$id" ] || die "no worktree for $id"
 "$stw" change list -C "$repo" --json | grep -q "$id" || die "change list does not show $id"
