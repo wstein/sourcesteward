@@ -58,10 +58,13 @@ pub fn parse_identity(raw: &str) -> Option<Identity> {
     let t = t.strip_suffix('>')?;
     let (name, addr) = t.split_once('<')?;
     let name = name.trim_matches(re_space);
-    if name.is_empty() || name.contains('>') {
+    if name.is_empty() || name.contains('>') || name.chars().any(char::is_control) {
         return None;
     }
-    if addr.chars().any(|c| c == '<' || c == '>' || re_space(c)) {
+    if addr
+        .chars()
+        .any(|c| c == '<' || c == '>' || re_space(c) || c.is_control())
+    {
         return None;
     }
     let (local, domain) = addr.split_once('@')?;

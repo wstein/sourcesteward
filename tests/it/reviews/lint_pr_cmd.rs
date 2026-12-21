@@ -34,6 +34,7 @@
 //!   malformed (`Link header`). `page=+2` is malformed in both.
 //! - D9 a body of more than one MiB (exactly one MiB is read) is `page-too-large` for comments and
 //!   `malformed-response` for `pulls/N` and commits, as in Go; a 304 is `malformed-response` (`unsolicited 304 response`).
+//! - D10 explicit owner identities reject embedded control characters, which the Go regex can accept.
 use crate::common::FixtureCommand as _;
 use std::cell::RefCell;
 use std::process::{Command, Output};
@@ -923,6 +924,18 @@ fn prepare_usage_errors() {
         parse_identity("<b>c <a@b.c>").is_none(),
         "no name before the first <"
     );
+}
+
+#[test]
+fn owner_identity_rejects_embedded_control_characters() {
+    for value in [
+        "A\u{1b}B <a@b.c>",
+        "A\nB <a@b.c>",
+        "A <a\u{1b}@b.c>",
+        "A <a@b\u{0}.c>",
+    ] {
+        assert!(parse_identity(value).is_none(), "accepted {value:?}");
+    }
 }
 
 /// A repository with an origin on github.com and `user.name`/`user.email` in its own config; the process
