@@ -50,6 +50,16 @@ fn action(subject: &str) -> &str {
     subject.split(':').next().unwrap_or("")
 }
 
+/// The commits that this worktree made (commit, amend, cherry-pick, the picks of a rebase): its HEAD reflog names
+/// them as the result of work, not of a checkout or the start of a run.
+pub fn made_here(admin: &Path) -> BTreeSet<ObjectId> {
+    reflog(admin)
+        .into_iter()
+        .filter(|e| !moving(&e.subject))
+        .map(|e| e.new)
+        .collect()
+}
+
 /// HEAD only moved: checkout, reset, fast-forward, and the `(start)`, `(finish)`, `(abort)` steps of a
 /// run. Every other text, also an unknown one, counts as work: a wrong guess is a refusal later.
 fn moving(subject: &str) -> bool {

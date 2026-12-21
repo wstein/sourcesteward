@@ -248,7 +248,7 @@ the recorded base is no ancestor of the new head any more (a stacked child whose
 parent Change was amended, then rebased onto the amended parent) and a
 rewrite or an amend is saved, the same save writes a base fact (`why`
 `rewrite`): the parent of the lowest commit in the first-parent line of the head
-that is the Change's. A commit is not, when a local branch or remote-tracking ref has it (`main`, `develop`, a colleague's topic; only the branch this Change published is left out), or when it has another Change's `Stw-Id` line. Commits that lie on such a branch are never counted as the Change's and never stamped, by this rule and by the stamping of `save` in general. A commit
+that is the Change's. A commit is not, when `main` or `master` (local or remote-tracking) has it, when another local branch or remote-tracking ref has it and this worktree did not make it (`develop`, a colleague's topic; a branch at a commit that the worktree's reflog shows as its own work does not count), or when it has another Change's `Stw-Id` line. Commits that lie on such a branch are never counted as the Change's and never stamped, by this rule and by the stamping of `save` in general. A commit
 without a `Stw-Id` line counts as own and is stamped by the same save. With no own commit, or a merge or root
 commit on that line, the base stays and the save warns `base-off-the-head`. The warning below is then not given. When the save records a rewrite or an
 amend and the chain of own commits is clear (the commits above the recorded base

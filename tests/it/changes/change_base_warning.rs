@@ -478,9 +478,11 @@ fn a_commit_of_a_side_branch_is_never_stamped_after_a_plain_rebase() {
 }
 
 #[test]
-fn a_head_that_a_branch_has_is_no_own_work() {
+fn a_head_that_main_has_is_no_own_work() {
     let (fx, child, cws, first, _amended) = stacked_on_an_amended_parent();
-    git(&cws, &["branch", "side"]);
+    rewrite(&cws, &child, "c", "c, changed\n", "child");
+    let head = git(&cws, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
     let doc = json(&fx.path, &["save", &child], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
     assert!(
