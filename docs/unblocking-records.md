@@ -55,7 +55,7 @@ stw review start change:<ID> -C <SCRATCH>/copy --reviewer <reviewer>
 
    The result of each earlier failing command goes into the request to the owner.
 
-   In a copy, `stw review start` can fail with `incomplete: review changed during all eight append attempts`, also when the data is intact (seen with Changes with a 12-character ID; the cause is not established). To test a repaired copy, run the command on a Change with a 13-character ID, or use another command that failed before.
+   In a copy, `stw review start` can fail with `incomplete: review changed during all eight append attempts`, also when the data is intact (seen in a copy with 12-character IDs; the cause is not established). To test a repaired copy, use another command that failed before, for example `stw review carry`.
 
 4. Ask the owner for approval. The approval names the exact command, for example `git update-ref -d refs/stw/recovery/<ID>/meta <old hash>`. A command name alone is not an approval. A `stw` command that does not exist is not an approval either: `stw change purge <ID>` does not exist, and `stw change purge` (options `--older-than`, `--max-size`, `--apply`, `--plan-sum`) only deletes entries of the trash of closed worktrees, see [the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
 
@@ -71,7 +71,7 @@ diff <SCRATCH>/refs-before.txt <SCRATCH>/refs-after.txt
 
    `diff` shows exactly the one line of the deleted ref. Then repeat the command that failed before.
 
-   Way back, as long as no `git gc` removed the blob: `git -C <REPO> update-ref <ref> <old hash>`. The blob copy `<SCRATCH>/meta-<ID>.json` also allows `git hash-object -w <SCRATCH>/meta-<ID>.json` and `git update-ref <ref> <that hash>`. `<SCRATCH>` lies outside every repository.
+   Way back, as long as no `git gc` removed the blob: `git -C <REPO> update-ref <ref> <old hash>`. The blob copy `<SCRATCH>/meta-<ID>.json` also allows `git -C <REPO> hash-object -w <SCRATCH>/meta-<ID>.json` and `git -C <REPO> update-ref <ref> <that hash>`. `<SCRATCH>` lies outside every repository.
 
 ## What is not deleted
 
