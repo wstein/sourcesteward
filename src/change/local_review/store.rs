@@ -221,7 +221,10 @@ fn valid(entry: &Value, subject: &str) -> bool {
         "resolve" => {
             finding(text(entry, "target"))
                 && entry["authorized"] == true
-                && matches!(text(entry, "state"), "open" | "skipped" | "resolved")
+                && matches!(
+                    text(entry, "state"),
+                    "open" | "skipped" | "withdrawn" | "resolved"
+                )
                 && (text(entry, "state") != "resolved" || oid(text(entry, "by_head")).is_some())
         }
         _ => false,

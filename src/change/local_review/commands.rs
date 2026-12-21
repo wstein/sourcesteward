@@ -92,14 +92,14 @@ pub(crate) enum Command {
         #[arg(long)]
         reply_to: Option<String>,
     },
-    /// Resolve, skip or reopen a finding
+    /// Resolve, skip, withdraw or reopen a finding
     Resolve {
         #[command(flatten)]
         options: Options,
         #[arg(long)]
         head: String,
         id: String,
-        #[arg(long, conflicts_with_all = ["skipped", "reopen"], requires = "by_head")]
+        #[arg(long, conflicts_with_all = ["skipped", "withdrawn", "reopen"], requires = "by_head")]
         resolved: bool,
         /// Recorded patch set head that fixes the finding; with --by-change of another
         /// Change, the author of that Change may resolve (not the reviewer of the finding)
@@ -109,8 +109,11 @@ pub(crate) enum Command {
         /// finding needs a CLEAR on that patch set, and for an open Change a follow-up built on its head
         #[arg(long, requires_all = ["resolved", "by_head"])]
         by_change: Option<String>,
-        #[arg(long, conflicts_with = "reopen", requires = "note")]
+        #[arg(long, conflicts_with_all = ["withdrawn", "reopen"], requires = "note")]
         skipped: bool,
+        /// The reviewer who posted the finding takes it back (only that agent; needs --note)
+        #[arg(long, conflicts_with = "reopen", requires = "note")]
+        withdrawn: bool,
         #[arg(long)]
         reopen: bool,
         #[arg(long, default_value = "")]
@@ -489,14 +492,15 @@ impl Command {
                 by_head,
                 by_change,
                 skipped,
+                withdrawn,
                 reopen,
                 note,
                 ..
             } => {
-                if !(resolved || skipped || reopen) {
+                if !(resolved || skipped || withdrawn || reopen) {
                     return Err(Issue::new(2, "usage", "select one resolution action"));
                 }
-                bounded_note(&note, skipped)?;
+                bounded_note(&note, skipped || withdrawn)?;
                 let target = match (&by_change, &by_head) {
                     (Some(target), Some(head)) => Some(resolving_change(ctx, target, head)?),
                     (None, _) => None,
@@ -526,8 +530,28 @@ impl Command {
                     }
                     None
                 };
+                if withdrawn {
+                    // only the agent that posted the finding takes it back; the owner and the author skip it instead
+                    if actor.id != text(finding, "author") {
+                        return Ok(json!({"v":1, "warning":"not-finding-author", "written":false}));
+                    }
+                    let open = rows
+                        .iter()
+                        .rev()
+                        .find(|row| {
+                            row["kind"] == "resolve"
+                                && row["authorized"] == true
+                                && row["target"] == id.as_str()
+                        })
+                        .is_none_or(|row| row["state"] == "open");
+                    if !open {
+                        return Err(Issue::new(1, "not-open", "the finding is not open"));
+                    }
+                }
                 let owned = review.overview(ps).is_owner(&actor.id);
-                let allowed = if reopen {
+                let allowed = if withdrawn {
+                    true
+                } else if reopen {
                     actor.id != text(finding, "author")
                 } else {
                     actor.id == "human" || owned
@@ -566,6 +590,8 @@ impl Command {
                     "resolved"
                 } else if skipped {
                     "skipped"
+                } else if withdrawn {
+                    "withdrawn"
                 } else {
                     "open"
                 };

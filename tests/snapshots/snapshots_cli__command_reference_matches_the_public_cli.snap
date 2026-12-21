@@ -528,7 +528,7 @@ Commands:
   start       Open a local review request for a saved Change patch set
   post        Record review votes for an exact local patch-set head
   comment     Record an inline finding on the saved Git tree
-  resolve     Resolve, skip or reopen a finding
+  resolve     Resolve, skip, withdraw or reopen a finding
   status      Read saved patch sets and their reviews
   inbox       Read the attention items for this agent
   check       Check local submission requirements without updating refs
@@ -738,7 +738,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review resolve`
 
 ```text
-Resolve, skip or reopen a finding
+Resolve, skip, withdraw or reopen a finding
 
 Usage: stw review resolve [OPTIONS] --head <HEAD> <ID>
 
@@ -775,6 +775,9 @@ Options:
 
       --skipped
 
+
+      --withdrawn
+          The reviewer who posted the finding takes it back (only that agent; needs --note)
 
       --reopen
 

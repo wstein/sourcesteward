@@ -117,7 +117,12 @@ blocking finding; otherwise the command reports `follow-up-not-cleared` and
 writes nothing. This holds for open and landed original Changes. If the
 original Change is still open, the follow-up head must also build on the
 finding's patch set head (`not-a-successor` otherwise). Nits and info findings
-need no CLEAR. Skip and reopen are unchanged. The
+need no CLEAR. Skip and reopen are unchanged.
+`stw review resolve --head HEAD ID --withdrawn --note TEXT` is the reviewer taking back an own finding: only the agent that posted it
+(`STW_AGENT` or `--as`) may, at any severity; the owner, the human and other reviewers get the warning `not-finding-author` and
+nothing is written. The state is `withdrawn` (it blocks nothing; an open finding is the only one that blocks), the note is
+required and stored; only an open finding can be withdrawn (`not-open` otherwise). A vote the reviewer cast stays as it is: a
+-1 stays until the reviewer votes again. An older reader refuses chains with the state `withdrawn` as incomplete. The
 resolution row keeps the closing agent (`by`) next to `by_change` and
 `by_head`, and `review status` shows it. A subsequent target rewrite does not
 invalidate recorded evidence; reopen the finding if needed. The review chain stores the full target ID and
