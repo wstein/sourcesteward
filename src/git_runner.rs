@@ -537,8 +537,6 @@ pub enum WorktreeOp {
     },
     /// `git diff -U0 --find-renames --exit-code HEAD`. Exit 1 (differences) is success.
     DiffWorktreeU0,
-    /// `git diff --summary --exit-code HEAD`. Exit 1 (differences) is success.
-    DiffSummary,
     LsFilesStage {
         path: BlamePath,
     },
@@ -729,17 +727,6 @@ impl WorktreeOp {
                 "--dst-prefix=b/",
                 "-U0",
                 "--find-renames",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--exit-code",
-                "HEAD",
-            ]),
-            Self::DiffSummary => v(&[
-                "diff",
-                "--no-color",
-                "--src-prefix=a/",
-                "--dst-prefix=b/",
-                "--summary",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--exit-code",
@@ -1147,7 +1134,7 @@ impl Op {
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
             | Op::FetchPullHead { .. } => &[],
-            Op::Worktree(WorktreeOp::DiffWorktreeU0 | WorktreeOp::DiffSummary) => HUNK_DIFF_LEADING,
+            Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
             Op::Worktree(_) => WORKTREE_LEADING,
             Op::BlameLines { .. } => {
@@ -1868,10 +1855,8 @@ impl Runner {
             text = format!("{}{text}", String::from_utf8_lossy(&stdout));
         }
         let stderr = shorten(&redact(&text, &self.secrets), 600);
-        let diff_differences = matches!(
-            op,
-            Op::Worktree(WorktreeOp::DiffWorktreeU0 | WorktreeOp::DiffSummary)
-        ) && status.code() == Some(1);
+        let diff_differences =
+            matches!(op, Op::Worktree(WorktreeOp::DiffWorktreeU0)) && status.code() == Some(1);
         if status.success() || diff_differences {
             return Ok(Output { stdout, stderr });
         }
