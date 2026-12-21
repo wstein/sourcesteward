@@ -18,11 +18,6 @@ pub fn full() -> String {
     format_version(env!("CARGO_PKG_VERSION"), BUILD_REV)
 }
 
-/// `--version` text after the program name: version and the pinned gix.
-pub fn long() -> String {
-    format!("{} (gitoxide {})", full(), crate::output::GIX_VERSION)
-}
-
 /// User agent of every HTTP request: the package version only, never the build revision.
 pub const USER_AGENT: &str = concat!("stw/", env!("CARGO_PKG_VERSION"));
 
