@@ -338,6 +338,52 @@ impl BlamePath {
     }
 }
 
+/// A value of a passed-through `git clone` option or the clone url and directory: not empty, no control character
+/// and not starting with `-`. Options are given as `--name=value`, so a value cannot become an option either.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloneText(String);
+
+impl CloneText {
+    pub fn parse(text: &str) -> Option<CloneText> {
+        (!text.is_empty() && !text.starts_with('-') && !text.chars().any(char::is_control))
+            .then(|| CloneText(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The options of `git clone` that `stw clone` passes through. Nothing that names a program (`--upload-pack`,
+/// `--template`) or writes configuration (`--config`) is among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloneOption {
+    Depth(u32),
+    ShallowSince(CloneText),
+    ShallowExclude(CloneText),
+    SingleBranch(bool),
+    Branch(CloneText),
+    Origin(RemoteName),
+    Filter(CloneText),
+    NoTags,
+}
+
+impl CloneOption {
+    fn arg(&self) -> String {
+        match self {
+            CloneOption::Depth(n) => format!("--depth={n}"),
+            CloneOption::ShallowSince(v) => format!("--shallow-since={}", v.as_str()),
+            CloneOption::ShallowExclude(v) => format!("--shallow-exclude={}", v.as_str()),
+            CloneOption::SingleBranch(true) => "--single-branch".into(),
+            CloneOption::SingleBranch(false) => "--no-single-branch".into(),
+            CloneOption::Branch(v) => format!("--branch={}", v.as_str()),
+            CloneOption::Origin(v) => format!("--origin={}", v.as_str()),
+            CloneOption::Filter(v) => format!("--filter={}", v.as_str()),
+            CloneOption::NoTags => "--no-tags".into(),
+        }
+    }
+}
+
 /// The ref namespace of `Op::FetchPullHead`; the only ref it writes is `<ROOT>pr-<n>`.
 pub const PULL_HEAD_NAMESPACE: &str = "refs/stw/carry-over/";
 
@@ -486,6 +532,14 @@ pub enum Op {
     DataPush {
         remote: RemoteName,
         refs: Vec<(DataRef, Hex40)>,
+    },
+    /// `git clone <options> -- <url> [<dir>]` in the existing directory `repo`, which is not a repository of its own
+    /// concern: no hook, no submodule, no configuration written by stw (`stw clone`). The options are the fixed set of
+    /// `CloneOption`. Runs for ssh, local-path, git and http(s) remotes, as `DataFetch` does.
+    Clone {
+        options: Vec<CloneOption>,
+        url: CloneText,
+        dir: Option<CloneText>,
     },
     /// `git blame --porcelain -L first,last <rev> -- <path>`: which commits last changed the lines `first` to `last` of
     /// `path` at `rev` (`stw absorb`, the evidence for a removed hunk). Read-only, no network: `GIT_NO_LAZY_FETCH=1`
@@ -892,6 +946,7 @@ impl Op {
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
             | Op::DataPush { .. }
+            | Op::Clone { .. }
             | Op::PublishBranch { .. } => Version(2, 30, 0),
             // `fetch --atomic`
             Op::DataFetch { .. } => Version(2, 31, 0),
@@ -1000,6 +1055,14 @@ impl Op {
                     "origin",
                 ]);
                 a.push(format!("+refs/pull/{pr}/head:{PULL_HEAD_NAMESPACE}pr-{pr}"));
+                a
+            }
+            Op::Clone { options, url, dir } => {
+                let mut a = v(&["clone", "--quiet"]);
+                a.extend(options.iter().map(CloneOption::arg));
+                a.push("--".to_string());
+                a.push(url.as_str().to_string());
+                a.extend(dir.iter().map(|d| d.as_str().to_string()));
                 a
             }
             Op::DataFetch { remote } => {
@@ -1203,6 +1266,7 @@ impl Op {
             | Op::FetchOriginNoPruneTags
             | Op::FetchPullHead { .. }
             | Op::DataFetch { .. }
+            | Op::Clone { .. }
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
@@ -1292,7 +1356,10 @@ impl Op {
             Op::FetchOrigin | Op::FetchOriginPrune { .. } | Op::FetchOriginNoPruneTags => {
                 "file:ssh:git:http:https"
             }
-            Op::PublishBranch { .. } | Op::DataFetch { .. } | Op::DataPush { .. } => {
+            Op::PublishBranch { .. }
+            | Op::DataFetch { .. }
+            | Op::Clone { .. }
+            | Op::DataPush { .. } => {
                 "file:ssh:git:http:https"
             }
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
@@ -1864,7 +1931,10 @@ impl Runner {
         if matches!(op, Op::FetchPullHead { .. }) {
             check_fetch_transport(repo)?;
         }
-        refuse_local_command_config(repo, &op)?;
+        // a clone starts in a directory that need not be a repository; its own configuration is the user's
+        if !matches!(op, Op::Clone { .. }) {
+            refuse_local_command_config(repo, &op)?;
+        }
         if matches!(
             op,
             Op::ResetKeep { .. }
@@ -1906,6 +1976,7 @@ impl Runner {
             )
             | Op::LandFastForward { .. }
             | Op::DataFetch { .. }
+            | Op::Clone { .. }
             | Op::DataPush { .. }
             | Op::PublishBranch { .. } => Limits {
                 timeout: Duration::from_secs(900),

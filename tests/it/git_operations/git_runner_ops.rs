@@ -359,6 +359,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             },
             Version(2, 46, 0),
         ),
+        (clone_op(), Version(2, 30, 0)),
         // `--no-update-refs` and `rebase.updateRefs` exist since 2.38
         (
             Op::SyncRebase {
@@ -376,6 +377,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::FetchOriginNoPruneTags
         | Op::FetchPullHead { .. }
         | Op::DataFetch { .. }
+        | Op::Clone { .. }
         | Op::DataPush { .. }
         | Op::UpdateBranchCas { .. }
         | Op::RangeDiff { .. }
@@ -718,6 +720,32 @@ fn pull_head_fetch_allows_only_the_file_and_ssh_transports_even_through_a_user_r
             "git must refuse the https transport: {stderr}"
         ),
         other => panic!("{other:?}"),
+    }
+}
+
+fn clone_op() -> Op {
+    use stw::git_runner::{CloneOption, CloneText};
+    Op::Clone {
+        options: vec![
+            CloneOption::Depth(1),
+            CloneOption::Branch(CloneText::parse("main").unwrap()),
+        ],
+        url: CloneText::parse("/srv/o/r.git").unwrap(),
+        dir: Some(CloneText::parse("out").unwrap()),
+    }
+}
+
+#[test]
+fn clone_argv_has_a_fixed_shape_and_no_way_to_name_a_program_or_a_setting() {
+    let a = argv(clone_op());
+    let at = a.iter().position(|x| x == "clone").expect("clone");
+    assert_eq!(
+        a[at..],
+        ["clone", "--quiet", "--depth=1", "--branch=main", "--", "/srv/o/r.git", "out"]
+    );
+    assert!(a.windows(2).any(|w| w == ["-c", "core.hooksPath=/dev/null"]), "{a:?}");
+    for bad in ["", "-x", "--upload-pack=x", "a\nb", "a\u{7}"] {
+        assert!(stw::git_runner::CloneText::parse(bad).is_none(), "{bad:?}");
     }
 }
 
