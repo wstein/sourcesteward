@@ -2919,6 +2919,8 @@ Commands:
   append  Changes the repository: append one event (a JSON object from standard input) to a record
   read    Reads one record: its events in order, or one of them
   list    Reads the records, all or of one category
+  push    Changes the remote: send the public records, fast-forward only (never automatic)
+  fetch   Changes the repository: bring the public records of a remote in, fast-forward only
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3025,6 +3027,68 @@ Arguments:
 
 
 Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw data push`
+
+```text
+Changes the remote: send the public records, fast-forward only (never automatic)
+
+Usage: stw data push [OPTIONS]
+
+Options:
+      --remote <NAME>
+          The remote to send to
+
+          [default: origin]
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw data fetch`
+
+```text
+Changes the repository: bring the public records of a remote in, fast-forward only
+
+Usage: stw data fetch [OPTIONS]
+
+Options:
+      --remote <NAME>
+          The remote to fetch from
+
+          [default: origin]
+
       --json
           Print one JSON object instead of text
 
