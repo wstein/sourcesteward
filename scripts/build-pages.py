@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGES = {
     "docs/status-and-sync.md": "/docs/status-and-sync/",
     "docs/cleanup-and-recovery.md": "/docs/cleanup-and-recovery/",
+    "docs/working-model.md": "/docs/working-model/",
     "docs/worktrees-and-handoff.md": "/docs/worktrees-and-handoff/",
     "docs/review-and-watch.md": "/docs/review-and-watch/",
     "docs/development.md": "/docs/development/",

@@ -1,0 +1,92 @@
+# The stw working model
+
+[SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/)
+
+A Change is the unit of work, instead of a branch. People and agents use the same few steps: start a Change, commit in
+its worktree, save, ask for an independent review, land. This page shows the whole path once and links to the guide that
+holds the details of each step. Every command is as `stw <command> --help` prints it.
+
+## The path of a Change
+
+| Step | Command | What it does |
+| --- | --- | --- |
+| Start | `stw change start --name "fix: what it does"` | Writes the record, takes the claim and makes a detached worktree in `.worktrees/ID`. |
+| Work | `stw change commit -m "fix: ..."` | Commits the staged files with the `Stw-Id` trailer of the Change. |
+| Save | `stw change save` | Records the head of the worktree as the next patch set. |
+| Check | `stw change check --base BASE` | Verifies the trailers of the range and prints the exact head for review. |
+| Prepare | `stw change prepare ID --into REF --expect-head SHA --expect-target SHA` | Rebases and saves the Change for review without moving the target. |
+| Request review | `stw review start ID --reviewer AGENT` | Opens a review request for the saved patch set. |
+| Review | `stw review post ID --head SHA --vote Code-Review=+2 --body-file FILE` | Records the verdict for one exact head. |
+| Land | `stw change land ID --into BRANCH --reviewed` | Moves the target to the work, fast-forward only, and closes the Change. |
+
+The detail of each step is in [Author and check a Change](worktrees-and-handoff.md#author-and-check-a-change),
+[Preview a Change landing](worktrees-and-handoff.md#preview-a-change-landing) and
+[Review a local Change](review-and-watch.md#review-a-local-change).
+
+A Change that is no longer wanted is closed without landing: `stw change abandon ID` (optionally `--reason TEXT`).
+`stw change land` and `stw change abandon` move the worktree to a trash, and `stw change reopen ID` brings it back; see
+[Close and reopen a Change](worktrees-and-handoff.md#close-and-reopen-a-change). Rework after a review is a new commit
+and a new `stw change save`; the saved head is the next patch set.
+
+## Review
+
+Review is local and works on saved patch sets. The reviewer is another agent or person than the author.
+
+```sh
+stw review start ID --reviewer AGENT
+stw review inbox
+stw review status ID
+stw review post ID --head SHA --vote Code-Review=+2 --body-file FILE
+stw review comment --head SHA --file PATH --line N --severity blocking --text "..."
+stw review resolve FINDING --head SHA --resolved
+stw review check ID
+```
+
+- `start` asks for review of the saved head. `inbox` lists what needs the attention of the calling agent.
+- `post` records the verdict for one exact head. A CLEAR needs a body; `stw` writes the protocol line. The owner of a
+  Change cannot give a CLEAR to their own head.
+- `comment` records a finding on the saved tree. `resolve` closes it (`--resolved`), skips it (`--skipped`) or
+  reopens it (`--reopen`). An open blocking finding keeps `check` from approving the Change.
+- `check` only reports whether the Change may land; `stw change land --reviewed` needs an independent CLEAR for the
+  exact range.
+- A new head needs a new review. A pure rebase carries the CLEAR of the patch set before it: `stw change prepare` and
+  `stw change save` run the proof of `stw review carry`, and nothing is written when a condition fails; see
+  [Carry over a pure rebase by itself](review-and-watch.md#carry-over-a-pure-rebase-by-itself).
+
+## Claims
+
+A claim records who works on a Change and in which role (`author`, `reviewer`, `lander`, `human`). The Change commands keep
+it current: `change start` takes it, `review start --reviewer` hands it to the reviewer, the reviewer's `review post` gives it
+back to the author, `change land` holds it while landing, and `change publish` and `change abandon` release it. Set
+`STW_AGENT` (and `STW_MODEL` as a display label) so every command knows who is calling.
+
+```sh
+stw claim --list
+stw claim --check --as AGENT ID
+stw claim --release --as AGENT ID
+stw claim --prune --dry-run
+```
+
+No command refuses because of a claim beyond `--check`. See
+[Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change).
+
+## Work item and topic
+
+A Change can name the planned work it belongs to (`--wi WI-142` or `--wi OWNER/REPO#26`) and a topic that groups several
+Changes (`--topic stack-1`). Both are optional, set with `stw change start` or `stw change set ID`, and filter
+`stw change list`. See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
+
+## Take it back
+
+`stw undo` takes back the newest operation of `sync`, `tidy`, `absorb` or `restack` in the current worktree, or the one
+named by its ID; `stw redo` puts it back. A ref that moved since is refused. `--dry-run` shows the plan. `stw oplog
+operations` lists the journal. The closing of a Change is not in the journal: `stw change reopen ID` is its way back, and
+`stw change absorb --apply` has the way back `git reset --soft`. See
+[Branch cleanup and recovery](cleanup-and-recovery.md).
+
+## Agents
+
+An agent sets `STW_AGENT` and `STW_MODEL` per call, works only in the worktree of its own Change, and uses `--json` where
+a script reads the answer. A refusal names a code and the next command. Agent instructions: [llms.md](../llms.md).
+
+`watch --changes`, a stream of the local Changes, is coming and is not part of this page yet.

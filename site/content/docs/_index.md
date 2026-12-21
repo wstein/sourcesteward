@@ -4,6 +4,7 @@ title = "Guides"
 
 ## Workflows
 
+- [The stw working model](working-model/) for the path of a Change, review, claims, and undo.
 - [Status and sync](status-and-sync/) for workspace inspection, GitHub issues, and upstream updates.
 - [Worktrees and handoff](worktrees-and-handoff/) for Absorb, Restack, and saving or resuming work.
 - [Branch cleanup and recovery](cleanup-and-recovery/) for Tidy, ref history, and undo.
