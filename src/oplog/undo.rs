@@ -206,6 +206,7 @@ pub fn take_run_with(
 
 /// Create the backup ref at `value`. Create-only: gix lets `MustNotExist` pass when the ref already holds the same value
 /// (gix-ref `prepare.rs`), so the ref is looked up first and an existing one, with any value, is an error.
+#[doc(hidden)]
 pub fn create_backup_with(
     repo: &gix::Repository,
     name: &str,
@@ -271,11 +272,14 @@ fn backup_refs(
 }
 
 /// Refs deleted by the retention (name, old value) and the failures (text).
+#[doc(hidden)]
 pub type Pruned = (Vec<(String, ObjectId)>, Vec<String>);
 
 /// Delete the refs of all runs but the `RETAINED_RUNS` highest and the run `own` that this call was made for (the newest
-/// run of the caller is never removed, whatever other writers did meanwhile); the counter ref is not below the prefix and stays.
+/// run of the caller is protected by this call, even if other writers have taken higher numbers. A later call can
+/// remove it once ten higher runs exist. The counter ref is outside the prefix and stays.
 /// Returns the deleted refs (name, old value) and the failures.
+#[doc(hidden)]
 pub fn prune(repo: &gix::Repository, own: u64) -> std::result::Result<Pruned, String> {
     let refs = backup_refs(repo)?;
     let runs: BTreeSet<u64> = refs.iter().map(|(r, _, _)| *r).collect();
@@ -305,6 +309,7 @@ pub fn undo_with(ctx: &Ctx, req: &Request, before_update: &mut dyn FnMut()) -> R
 
 /// `undo_with` and a hook for the counter: `between` is called after the counter was read and before it is updated, once
 /// per try (the tests let another writer win there, through the same path the command takes).
+#[doc(hidden)]
 pub fn undo_hooked(
     ctx: &Ctx,
     req: &Request,

@@ -417,7 +417,8 @@ after), no hook is installed and no `git` program runs. `--root PATH` and `--rep
   `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, `sequencer` in the git dirs), the ref still equals the newest reflog
   value, the target is not the creation entry and is a commit; notes: ancestry and the commits that only the reflog would
   keep. Exit 1 when a check is refused. When all pass it prints the `stw oplog undo` command that applies it
-  (`--json`: new key `apply`, null unless executable).
+  (`--json`: `apply` is null unless executable and otherwise holds the command with the raw ref name. The `result`
+  string is the human-readable result, including the POSIX-shell-quoted command when executable).
 
 Rules shared with the spec: a log that is a symbolic link, not a regular file, in a symbolic `stw` or `stw/oplog`
 directory, or over 64 MiB is not read (`unreadable`); a line is skipped and counted as `bad` when it is over 4 KB,
@@ -454,9 +455,12 @@ New behavior without a Go counterpart; the owner accepts it live (recipe: `scrat
 branch name or a full ref name; `--to` is a lower-case hex prefix of an old reflog value (as in `undo-plan`; no `--steps`);
 `--expect` is the full current value; `--yes` is required. It runs the checks of `undo-plan` (the same function), then:
 (1) takes a run number: the larger of the counter ref `refs/stw/backup-counter` (a blob `<run> <pid>-<nanos>`, compare-and-swap, up to 5
-tries against other writers) and the highest run that exists, plus one (a run number is never reused; a counter that was deleted or lowered by hand does not hand out a taken number), (2) creates `refs/stw/backup/<run>/1` on the current value
+tries against other writers) and the highest run that exists, plus one. A run number is never reused; a counter that
+was deleted or lowered by hand does not hand out a taken number. (2) Creates `refs/stw/backup/<run>/1` on the current value
 (create-only: an existing ref of that name is an error, whatever its value), (3) removes the backup refs of all but the 10
-highest runs (the counter and the run just taken are never removed; names that are not `<run>/<k>` with canonical positive decimals, that is no sign and no leading zero, are left alone: `+1/1` and `01/1` are no runs), (4) sets
+highest runs (this prune call also protects the run it just took; a later call may prune it once ten higher runs exist.
+The counter stays. Names other than `<run>/<k>` with canonical positive decimals, without signs or leading zeros,
+are left alone: `+1/1` and `01/1` are no runs), (4) sets
 the branch to OLD only if it still holds NEW (`MustExistAndMatch`, no-deref); a changed ref leaves the backup and the
 branch as the other writer left it. Reflog entries for the backup ref and the branch (message `stw oplog undo`) are written
 also with `core.logAllRefUpdates=false`. `refs.log` lines (context `stw`) are written for the counter, the backup ref, each
