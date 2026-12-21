@@ -116,11 +116,13 @@ fn a_change_that_main_has_by_fast_forward_is_closed_as_landed() {
 }
 
 #[test]
-fn a_commit_without_a_stw_id_is_proved_by_ancestry_alone() {
+fn a_commit_without_a_patch_is_proved_by_ancestry_alone() {
     let (fx, _bare) = with_origin();
     let (id, ws) = start(&fx.path);
-    let head = commit(&ws, "one", "one\n", "add one");
+    // save stamps the Stw-Id; an empty commit has no patch id, so only the ancestry can prove it
+    git(&ws, &["commit", "-q", "--allow-empty", "-m", "empty"]);
     json(&fx.path, &["save", &id], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
     ff_main(&fx, &head);
     let doc = json(&fx.path, &["reconcile", &id], 0);
     let one = row(&doc, &id);
