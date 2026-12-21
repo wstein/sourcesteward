@@ -77,12 +77,12 @@ fn bad_input_is_refused_and_writes_nothing() {
     for (args, input, code) in [
         (vec!["append", "nope", "x"], "{}", "invalid-data-record"),
         (
-            vec!["append", "changes", "a/b"],
+            vec!["append", "backlog", "a/b"],
             "{}",
             "invalid-data-record",
         ),
-        (vec!["append", "changes", "x"], "[1]", "invalid-data-record"),
-        (vec!["append", "changes", "x"], "not json", "invalid-event"),
+        (vec!["append", "backlog", "x"], "[1]", "invalid-data-record"),
+        (vec!["append", "backlog", "x"], "not json", "invalid-event"),
         (vec!["read", "changes", "x"], "", "not-found"),
     ] {
         let (exit, doc) = data(&fx.path, &args, input);
@@ -90,4 +90,17 @@ fn bad_input_is_refused_and_writes_nothing() {
         assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
     }
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/data"]), "");
+}
+
+#[test]
+fn append_refuses_the_changes_category() {
+    // only land writes changes/<ID> (D-20261220-80); a hand-made event would diverge from it
+    let fx = fixture();
+    let (exit, doc) = data(&fx.path, &["append", "changes", "K7M39QW2X4TB0"], "{}");
+    assert_ne!(exit, 0, "{doc}");
+    assert_eq!(doc["error"]["code"], "changes-are-written-by-land", "{doc}");
+    assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/data"]), "");
+    // the other public categories stay open to append
+    let (exit, _) = data(&fx.path, &["append", "backlog", "B-1"], "{}");
+    assert_eq!(exit, 0);
 }
