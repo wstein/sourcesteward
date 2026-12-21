@@ -1388,3 +1388,29 @@ fn git_worktrees(fx: &Fx) -> String {
         .unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
+
+
+#[test]
+fn fetch_failure_text_keeps_git_diagnostics_on_one_short_line() {
+    let f = fetch_setup();
+    f.w.git(&f.ws, &["remote", "set-url", "origin", "/nonexistent/stw/gone"]);
+    let output = status_of(&f, &["--offline", "--fetch"]);
+    let text = out(&output);
+    let diagnostics: Vec<_> = text.lines().filter(|line| line.contains("fetch failed")).collect();
+    assert_eq!(diagnostics.len(), 2, "{text}");
+    for diagnostic in diagnostics {
+        assert!(!diagnostic.contains("\\n"), "{diagnostic}");
+        assert!(diagnostic.contains("/nonexistent/stw/gone"), "{diagnostic}");
+    }
+}
+
+#[test]
+fn a_refused_status_fetch_refspec_is_escaped_once_in_text() {
+    let f = fetch_setup();
+    let spec = "+refs/heads/topic\u{202e}:refs/heads/local";
+    f.w.git(&f.ws, &["config", "--replace-all", "remote.origin.fetch", spec]);
+    let output = status_of(&f, &["--offline", "--fetch"]);
+    let text = out(&output);
+    assert!(text.contains("\"refs/heads/topic\\u{202e}:refs/heads/local\""), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+}

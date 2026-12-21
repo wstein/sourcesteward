@@ -1079,7 +1079,7 @@ fn the_rules_run_refuses_a_refspec_that_writes_outside_the_namespace_and_writes_
         assert_eq!(rec.fetch, "failed", "{spec}");
         assert!(!rec.updated, "{spec}");
         let shown = spec.trim_start_matches('+');
-        assert!(rec.reason.contains(shown), "{spec}: {}", rec.reason);
+        assert!(rec.reason.contains(&format!("\"{shown}\"")), "{spec}: {}", rec.reason);
         assert!(
             rec.reason.contains("writes outside refs/remotes/origin/*"),
             "{spec}: {}",
@@ -1087,7 +1087,7 @@ fn the_rules_run_refuses_a_refspec_that_writes_outside_the_namespace_and_writes_
         );
         assert!(
             rec.reason
-                .contains("sync --rules must not write a local ref"),
+                .contains("sync --rules must not write a local ref; nothing was fetched"),
             "{spec}: {}",
             rec.reason
         );
@@ -1104,4 +1104,18 @@ fn the_rules_run_checks_the_refspec_only_when_it_fetches() {
     assert_eq!(rec.fetch, "skipped-offline");
     assert!(!rec.reason.contains("refs/tags/*"), "{}", rec.reason);
     assert_ne!(tracking_tip(&fx), o1);
+}
+#[test]
+fn a_refused_refspec_is_escaped_once_and_truncation_is_visible() {
+    let (fx, _origin, _) = with_local_origin();
+    let hostile = format!("+refs/heads/topic\u{202e}:refs/heads/{}", "x".repeat(220));
+    add_origin_refspec(&fx, &hostile);
+    let rec = agent_rules(fx.path.parent().unwrap(), None, &run_opts(&fx, false));
+    assert_eq!(rec.action, "refused", "{}", rec.reason);
+    let text = render_human(&rec);
+    for rendered in [&rec.reason, &text] {
+        assert!(rendered.contains("\"refs/heads/topic\\u{202e}:refs/heads/"), "{rendered}");
+        assert!(rendered.contains("…\" of origin"), "{rendered}");
+        assert!(!rendered.contains('\u{202e}'), "{rendered:?}");
+    }
 }

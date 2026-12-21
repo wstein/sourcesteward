@@ -586,7 +586,17 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
             s.reason
         );
         if let Some(e) = &s.err {
-            out += &format!("    error: {}\n", escape_untrusted(e, 600).0);
+            let shown = if s.git_error.as_deref() == Some("refused-refspec") {
+                // The refspec check has already escaped and bounded the unsafe part.
+                e.clone()
+            } else {
+                let (mut shown, truncated) = escape_untrusted(e, 600);
+                if truncated {
+                    shown.push('…');
+                }
+                shown
+            };
+            out += &format!("    error: {shown}\n");
         }
     }
     let count = |r: &str| list.iter().filter(|x| x.result == r).count();

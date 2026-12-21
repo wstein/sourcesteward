@@ -918,6 +918,35 @@ fn the_pass_acts_on_the_typed_pinned_flag_not_on_the_reason_text() {
 }
 
 #[test]
+fn the_human_sync_error_escapes_control_characters() {
+    let text = stw::sync::render_human(true, &[stw::sync::SyncRec {
+        name: "repo".into(),
+        result: "error".into(),
+        err: Some("first\u{1b}[31m\nlast\u{202e}".into()),
+        ..Default::default()
+    }], &Default::default());
+    assert!(text.contains("    error: first\\u{1b}[31m\\nlast\\u{202e}\n"), "{text:?}");
+    assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+}
+
+#[test]
+fn the_human_sync_error_keeps_an_already_escaped_refspec_single_escaped() {
+    let p = prune_setup();
+    p.w.git(&p.ws, &["config", "remote.origin.fetch", "+refs/heads/topic\u{202e}:refs/heads/local"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &p.w.home)
+        .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
+        .args(["sync", "--prune", "--root"])
+        .arg(&p.ws)
+        .output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("\"refs/heads/topic\\u{202e}:refs/heads/local\""), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text:?}");
+}
+
+#[test]
 fn a_refspec_into_a_sibling_namespace_of_origin_refuses_prune() {
     let p = prune_setup();
     p.w.git(

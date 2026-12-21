@@ -126,9 +126,14 @@ fn check_scope(repo: &gix::Repository, consequence: &str) -> std::result::Result
             continue;
         };
         if !dst.is_empty() && !dst.starts_with(PRUNE_SCOPE) {
-            let (shown, _) = crate::github::reads::escape_untrusted(spec, 200);
+            let (mut shown, truncated) = crate::github::reads::escape_untrusted(spec, 200);
+            if truncated {
+                shown.push('…');
+            }
+            // Escape the surrounding quotes without escaping the backslashes already produced above.
+            let shown = shown.replace('"', "\\\"");
             return Err(format!(
-                "the fetch refspec {shown:?} of origin writes outside {PRUNE_SCOPE}*: {consequence}"
+                "the fetch refspec \"{shown}\" of origin writes outside {PRUNE_SCOPE}*: {consequence}"
             ));
         }
     }

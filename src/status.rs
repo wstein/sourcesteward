@@ -363,6 +363,8 @@ pub struct FetchFact {
     /// `git` (the installed git through the runner), `gix` (https, no program) or None.
     pub via: Option<&'static str>,
     pub error: Option<String>,
+    /// A scope refusal is already escaped and bounded by the refspec check.
+    error_escaped: bool,
 }
 
 impl FetchFact {
@@ -371,7 +373,23 @@ impl FetchFact {
             state: "not-run",
             via: None,
             error: None,
+            error_escaped: false,
         }
+    }
+
+    fn error_text(&self) -> Option<String> {
+        self.error.as_deref().map(|message| {
+            if self.error_escaped {
+                return message.to_string();
+            }
+            // Keep the diagnostic on one short line while still escaping terminal controls.
+            let one_line = message.replace(['\r', '\n'], " ");
+            let (mut text, truncated) = crate::github::reads::escape_untrusted(one_line.trim(), 200);
+            if truncated {
+                text.push('…');
+            }
+            text
+        })
     }
 
     fn json(&self) -> Value {
@@ -391,6 +409,7 @@ fn fetch_first(path: &Path, gh: Option<&Client>) -> FetchFact {
                 state: "failed",
                 via: None,
                 error: Some(e.to_string().chars().take(300).collect()),
+                error_escaped: false,
             }
         }
     };
@@ -399,6 +418,7 @@ fn fetch_first(path: &Path, gh: Option<&Client>) -> FetchFact {
             state: "failed",
             via: None,
             error: Some(m),
+            error_escaped: true,
         };
     }
     let f = fetch_origin_with(&repo, gh, Prune::Off);
@@ -407,6 +427,7 @@ fn fetch_first(path: &Path, gh: Option<&Client>) -> FetchFact {
         state: f.label(),
         via: f.via,
         error,
+        error_escaped: f.git_error == Some("refused-refspec"),
     }
 }
 
@@ -1063,11 +1084,11 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
             message,
             count: 1,
         };
-        if let Some(e) = &s.fetch.error {
+        if let Some(e) = s.fetch.error_text() {
             notices.push(one(
                 "fetch-failed",
                 "fetch",
-                format!("{name}: fetch failed ({})", esc(e)),
+                format!("{name}: fetch failed ({e})"),
             ));
         }
         if let Some(e) = &s.pr_error {
@@ -1546,8 +1567,8 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
         if let Some(ps @ ("ahead" | "behind" | "diverged-or-unknown")) = s.pinstate {
             out += &format!("    submodule: checked-out commit is {ps} the recorded gitlink\n");
         }
-        if let Some(e) = &s.fetch.error {
-            out += &format!("    fetch failed: {}\n", esc(e));
+        if let Some(e) = s.fetch.error_text() {
+            out += &format!("    fetch failed: {e}\n");
         }
         if let Some(l) = s.oplog_hooks.as_ref().and_then(hooks_line) {
             out += &format!("    {l}\n");
