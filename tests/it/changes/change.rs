@@ -786,6 +786,9 @@ fn submodule_with_change() -> (Fx, Fx, PathBuf, String, PathBuf, PathBuf) {
         ],
     );
     let sub = outer.path.join("sub").canonicalize().unwrap();
+    // a clone has no identity of its own, and `stw change commit` runs `git commit` without the identity `git()` sets
+    git(&sub, &["config", "user.name", "T"]);
+    git(&sub, &["config", "user.email", "t@example.com"]);
     let (id, ws) = start(&sub);
     let common = PathBuf::from(git(&sub, &["rev-parse", "--git-common-dir"]).trim());
     let common = if common.is_absolute() {
