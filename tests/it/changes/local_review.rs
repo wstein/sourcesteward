@@ -4460,3 +4460,53 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
     );
     assert_eq!(next(&fx), ("ready".into(), "clear".into()));
 }
+
+#[test]
+fn a_new_vote_is_asked_per_reviewer_not_for_the_whole_patch_set() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    // sol-1 votes -1 without a finding; sol-2 votes -1 with two blocking findings
+    review(&fx.path, "sol-1", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    for text in ["Wrong", "Also wrong"] {
+        review(
+            &fx.path,
+            "sol-2",
+            &[
+                "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
+                "--text", text,
+            ],
+            0,
+        );
+    }
+    review(&fx.path, "sol-2", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    let withdraw = |finding: &str| {
+        review(
+            &fx.path,
+            "sol-2",
+            &["resolve", "--head", &head, finding, "--withdrawn", "--note", "Misread the diff"],
+            0,
+        )
+    };
+    let next = || {
+        let status = review(&fx.path, "terra-1", &["status", &id], 0);
+        status["subjects"][0]["workflow"]["next_action"].clone()
+    };
+    let check = || review(&fx.path, "terra-1", &["check", &id], 1)["message"].as_str().unwrap().to_owned();
+
+    // one finding of sol-2 is still open: nobody is asked to vote again
+    withdraw("c1");
+    assert_eq!(next(), "fix-findings");
+    let message = check();
+    assert!(message.contains("Code-Review=-1 from sol-2 requests changes."), "{message}");
+    assert!(!message.contains("Re-vote needed"), "{message}");
+
+    // every finding of sol-2 is closed: sol-2 votes again, sol-1 has nothing to fix or to resolve, so the
+    // patch set as a whole still asks for fixes
+    withdraw("c2");
+    assert_eq!(next(), "fix-findings");
+    let message = check();
+    assert!(message.contains("Re-vote needed: sol-2 votes again"), "{message}");
+    assert!(!message.contains("Re-vote needed: sol-1"), "{message}");
+    assert!(message.contains("Code-Review=-1 from sol-1 requests changes."), "{message}");
+}
