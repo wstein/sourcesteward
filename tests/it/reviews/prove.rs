@@ -726,6 +726,29 @@ fn a_rebased_two_commit_binary_chain_is_proved_in_position_order() {
 }
 
 #[test]
+fn a_rebased_binary_chain_with_changed_commit_text_is_not_proved() {
+    if skip() {
+        return;
+    }
+    let fx = Fx::new();
+    let m1 = fx.commit(None, &[("img.bin", Some("\0X"))], "base");
+    let chain = |base, subject| {
+        let c1 = fx.commit(Some(base), &[("img.bin", Some("\0Y"))], &msg("feat: image"));
+        fx.commit(Some(c1), &[("img.bin", Some("\0Z"))], &msg(subject))
+    };
+    let old = chain(m1, "feat: image");
+    let m2 = fx.commit(Some(m1), &[("extra", Some("base change\n"))], "new base");
+    let new = chain(m2, "feat: different image");
+    let result = run(&fx, &[&s(old), &s(new), "--base", &s(m2)]);
+    assert_eq!(result.code, 1, "{}{}", result.text, result.err);
+    assert!(
+        result.text.contains("range-diff-not-equal"),
+        "{}",
+        result.text
+    );
+}
+
+#[test]
 fn a_binary_file_with_other_contents_in_an_intermediate_commit_is_not_proved() {
     if skip() {
         return;
