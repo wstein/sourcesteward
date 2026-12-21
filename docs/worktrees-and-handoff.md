@@ -218,6 +218,22 @@ run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.
 
+`stw change save` adds a missing `Stw-Id: ID` trailer to the commits of the open Change, for example those made
+with `git commit` in its worktree. Only the own commits are rewritten: the commits above the base of the record that no
+local or remote-tracking branch contains. The base, commits outside the Change and landed commits stay as they are.
+The rewrite changes messages only: trees, authors and order stay, and a commit that has the trailer keeps its id
+unless a parent below it changed. A commit with another Change's trailer or a malformed one is refused
+(`invalid-change-trailer`); so is a Change with a merge commit when a trailer is missing (`change-has-merge`).
+The worktree HEAD moves with a compare-and-swap on the head the save read (`worktree-head-moved` when it changed).
+Before that, `refs/stw/backup/<run>/1` holds the old head and the op log has a line for it. JSON has `stamped` (the
+rewritten commits as `old`/`new`) and `backup_ref`; with `--dry-run` `stamped` lists the commits that would change
+and nothing is written. The new head replaces the old one (no second work head). A CLEAR of the old head is not
+carried over: the carry of a message-only rewrite needs the trailer on the old commits as well
+(`src/change/local_review/policy.rs`), so the new head needs a new review.
+
+`stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
+(`missing-change-trailer`, next step `stw change save ID`). A Change that the target already contains is not checked.
+
 `stw change save` records a new base by itself only after a rebase that keeps
 the patches of every commit. After a rebase with conflict resolution the
 patches differ, the save records a rewrite, and the base stays old. Name the
@@ -232,7 +248,7 @@ added or dropped commit, a merge or a base that is not an ancestor there is no
 warning. `save --base` gives none. REV must be a commit and an ancestor
 of the worktree head. Every commit above it (merges aside) must carry this
 Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
-`base-not-ancestor`, `base-foreign-commit`) and writes nothing. The option
+`base-not-ancestor`, `base-foreign-commit`, whose next step is a plain `stw change save`) and writes nothing. The option
 does not change the head. For a stacked child, REV can be the head of the
 parent Change.
 
