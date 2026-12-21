@@ -205,3 +205,33 @@ fn the_commits_of_a_rewritten_chain_are_not_kept_one_by_one() {
     }
     assert!(shown.contains(&old), "{shown}");
 }
+
+/// A chain that a checkout left behind is kept by its tip. The next look must not report a commit below that tip as
+/// new kept work: the record changed at every save and `land --reviewed` refused (the case Q1SR8A9GMV29).
+#[test]
+fn a_kept_tip_covers_the_commits_below_it_on_the_next_look() {
+    let fx = fixture();
+    fs::write(fx.path.join("f"), TEN).unwrap();
+    git(&fx.path, &["add", "-A"]);
+    git(&fx.path, &["commit", "-qm", "main: f"]);
+    let (id, ws) = start(&fx.path);
+    let base = git(&ws, &["rev-parse", "HEAD"]);
+    for n in [3, 5] {
+        write_f(&ws, n, &format!("l0{n} first try"));
+        git(&ws, &["add", "-A"]);
+        json(&ws, &["commit", "-m", &format!("try {n}")], 0);
+    }
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    let lower = git(&ws, &["rev-parse", "HEAD~1"]);
+    git(&ws, &["checkout", "-q", "--detach", &base]);
+    write_f(&ws, 7, "l07 second try");
+    git(&ws, &["add", "-A"]);
+    json(&ws, &["commit", "-m", "second try"], 0);
+    let first = json(&ws, &["save"], 0);
+    let shown = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
+    assert!(shown.contains(&tip), "{first} {shown}");
+    let again = json(&ws, &["save"], 0);
+    assert_eq!(again["outcome"], "unchanged", "{first} {again}");
+    let shown = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
+    assert!(!shown.contains(&lower), "{lower} below the kept tip was kept too: {shown}");
+}
