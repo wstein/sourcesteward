@@ -89,17 +89,19 @@ fn save_rewrites_only_the_commits_that_lack_the_trailer() {
 }
 
 #[test]
-fn save_refuses_a_foreign_trailer_and_writes_nothing() {
+fn save_leaves_a_foreign_trailer_as_it_is_and_check_refuses_it() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
+    let base = git(&ws, &["rev-parse", "HEAD"]);
     let (other, _) = start(&fx.path);
     let foreign = plain(&ws, "b", &format!("one\n\nStw-Id: {other}"));
-    let before = reference(&fx, &id, "head");
-    let doc = json(&fx.path, &["save", &id], 1);
-    refused(&doc, "invalid-change-trailer");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["new_head"], foreign.as_str(), "{doc}");
+    assert_eq!(doc["stamped"].as_array().map(Vec::len), Some(0), "{doc}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
-    assert_eq!(reference(&fx, &id, "head"), before);
     assert!(backups(&fx).is_empty());
+    let doc = json(&ws, &["check", "--base", &base], 1);
+    refused(&doc, "invalid-change-trailer");
 }
 
 #[test]

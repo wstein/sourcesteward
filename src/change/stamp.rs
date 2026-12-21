@@ -2,7 +2,7 @@
 //!
 //! Only the own commits of the Change are rewritten (`trailer::own_commits`: above the base, in no local or
 //! remote-tracking branch), and only their messages: every tree, author and parent order stays. A commit with a
-//! foreign or malformed trailer is refused, never repaired. The detached HEAD of the worktree moves with a
+//! foreign or malformed trailer is never touched (`check` and `commit --amend` refuse it). The detached HEAD of the worktree moves with a
 //! compare-and-swap on the head the save read, after a backup ref and an op log line for the old head.
 use std::path::Path;
 use std::time::Duration;
@@ -26,14 +26,13 @@ pub(super) struct Done {
     pub rewritten: Vec<(ObjectId, ObjectId)>,
 }
 
-/// The own commits without a `Stw-Id` line, oldest first. A commit with a foreign or malformed one is refused.
+/// The own commits without a `Stw-Id` line, oldest first. A commit that has a line, also a foreign or malformed one, is
+/// left as it is: `check` and `commit --amend` refuse it, the save does not repair it.
 pub(super) fn missing(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> Result<Vec<ObjectId>> {
     let mut out = Vec::new();
     for oid in trailer::own_commits(ctx, base, head)? {
         if trailer::lacks_trailer(ctx, oid)? {
             out.push(oid);
-        } else {
-            trailer::verify(ctx, cid, oid)?;
         }
     }
     if !out.is_empty() && has_merge(ctx, base, head)? {
@@ -76,7 +75,7 @@ pub(super) fn apply(
         .next()
         .map(gix::Id::detach)
         .ok_or_else(|| fail("the first commit of the change has no parent"))?;
-    let repo = gix::open(worktree).map_err(|e| fail(format!("opening the worktree: {e}")))?;
+    let repo = crate::repo::open_for_commit(worktree).map_err(|e| fail(format!("opening the worktree: {e}")))?;
     let committer = crate::replay::configured_committer(&repo, gix::date::Time::now_utc())
         .map_err(|e| fail(format!("the rewrite has no committer: {e}")))?;
     let mut rewritten = Vec::new();

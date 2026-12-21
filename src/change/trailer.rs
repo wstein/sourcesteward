@@ -169,7 +169,7 @@ pub(super) fn own_commits(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<V
     Ok(out)
 }
 
-/// `prepare` and `land`: every own commit of the Change up to `tip` carries its trailer.
+/// `prepare` and `land`: every own commit of the Change up to `tip` has a `Stw-Id` line.
 pub(super) fn require_all(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<()> {
     for oid in own_commits(ctx, base, tip)? {
         if lacks_trailer(ctx, oid)? {
@@ -179,7 +179,6 @@ pub(super) fn require_all(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -
                 format!("stw change save {cid}"),
             ));
         }
-        verify(ctx, cid, oid)?;
     }
     Ok(())
 }

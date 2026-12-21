@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json as change, start};
+use super::change::{commit, fixture, gcommit, git, json as change, start};
 use crate::common::Fx;
 
 fn stw(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
@@ -170,10 +170,11 @@ fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
 }
 
 #[test]
-fn a_commit_without_the_trailer_gives_the_foreign_commit_reason() {
+fn a_commit_with_another_changes_trailer_gives_the_foreign_commit_reason() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
-    commit(&ws, "one", "1\n", "No trailer");
+    let (other, _) = start(&fx.path);
+    gcommit(&ws, "one", "1\n", &format!("Other trailer\n\nStw-Id: {other}"));
     change(&ws, &["save", &id], 0);
     let item = row(&fx, &id);
     assert!(item["commit_count"].is_null(), "{item}");

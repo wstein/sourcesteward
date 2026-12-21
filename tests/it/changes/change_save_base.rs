@@ -5,7 +5,7 @@ use std::process::Command;
 
 use serde_json::json;
 
-use super::change::{commit, fixture, git, json, reference, start, state, stw};
+use super::change::{commit, fixture, gcommit, git, json, reference, start, state, stw};
 
 /// A commit of the change itself: staged, then committed with its `Stw-Id` trailer.
 pub(super) fn own(ws: &Path, file: &str, content: &str, message: &str) -> String {
@@ -154,7 +154,7 @@ fn save_base_refuses_a_commit_without_the_trailer_between() {
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, ws) = start(&fx.path);
     own(&ws, "one", "1\n", "one");
-    commit(&ws, "plain", "p\n", "no trailer");
+    gcommit(&ws, "plain", "p\n", "no trailer");
     own(&ws, "two", "2\n", "two");
     let before = state(&fx);
     let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
@@ -228,7 +228,7 @@ fn merged_side(own_side: bool) -> (crate::common::Fx, String, String) {
     } else {
         "side".to_string()
     };
-    commit(&ws, "side", "s\n", &message);
+    gcommit(&ws, "side", "s\n", &message);
     let side = git(&ws, &["rev-parse", "HEAD"]);
     git(&ws, &["checkout", "-q", "--detach", &head]);
     git(&ws, &["merge", "-q", "--no-ff", "-m", "merge the side", &side]);

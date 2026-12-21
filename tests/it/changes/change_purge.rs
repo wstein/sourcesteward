@@ -347,7 +347,7 @@ fn the_plan_names_nested_repositories_and_commits_that_only_the_trash_holds() {
     let (id, dir) = closed_at(&fx, OLD);
     let (quiet, _) = closed_at(&fx, "20200102T000000Z");
     put(&dir, "build/sub/.git/HEAD", "ref: refs/heads/x\n");
-    commit(&dir, "late", "l\n", "late");
+    gcommit(&dir, "late", "l\n", "late");
     let doc = json(&fx.path, &["purge"], 0);
     let notes = entry(&doc, &id)["notes"].to_string();
     assert!(notes.contains("git repository of its own"), "{notes}");

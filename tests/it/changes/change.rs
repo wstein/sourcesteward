@@ -163,6 +163,26 @@ pub(crate) fn commit(ws: &Path, file: &str, content: &str, message: &str) -> Str
     git(ws, &["rev-parse", "HEAD"])
 }
 
+/// A commit made with `git commit` in any worktree: no trailer is added.
+pub(crate) fn gcommit(ws: &Path, file: &str, content: &str, message: &str) -> String {
+    fs::write(ws.join(file), content).unwrap();
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-qm", message]);
+    git(ws, &["rev-parse", "HEAD"])
+}
+
+/// Commits the staged files in the worktree of a change with `stw change commit`.
+pub(crate) fn wcommit(ws: &Path, message: &str) {
+    let doc = json(ws, &["commit", "-m", message], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+}
+
+/// Replaces the commit at HEAD of the worktree of a change with `stw change commit --amend`.
+pub(crate) fn wamend(ws: &Path, message: &str) {
+    let doc = json(ws, &["commit", "--amend", "-m", message], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+}
+
 pub(crate) fn files(dir: &Path, out: &mut BTreeSet<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -428,7 +448,7 @@ fn save_records_commits_amends_and_rebases() {
     assert_eq!(again["outcome"], "unchanged");
     assert_eq!(again["writes"], serde_json::json!([]));
 
-    git(&ws, &["commit", "-q", "--amend", "-m", "one, reworded"]);
+    wamend(&ws, "one, reworded");
     let amended = git(&ws, &["rev-parse", "HEAD"]);
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "amend", "{doc}");

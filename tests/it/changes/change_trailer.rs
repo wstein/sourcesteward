@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use super::change::{commit, fixture, git, json, start, stw};
+use super::change::{commit, fixture, gcommit, git, json, start, stw};
 
 fn stage(ws: &Path, file: &str) {
     fs::write(ws.join(file), "content\n").unwrap();
@@ -99,7 +99,7 @@ fn refuses_foreign_worktree_imports_and_noncanonical_trailers() {
         );
     }
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), base);
-    let imported = commit(&ws, "import", "imported", "imported without trailer");
+    let imported = gcommit(&ws, "import", "imported", "imported without trailer");
     assert_eq!(
         json(&ws, &["check", "--base", &base], 1)["error"]["code"],
         "invalid-change-trailer"
@@ -207,7 +207,7 @@ fn amend_adds_a_missing_trailer_to_the_head_and_keeps_other_trailers() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let (id, ws) = start(&fx.path);
-    commit(&ws, "import", "imported", "imported without trailer");
+    gcommit(&ws, "import", "imported", "imported without trailer");
     assert_eq!(
         json(&ws, &["check", "--base", &base], 1)["error"]["code"],
         "invalid-change-trailer"
@@ -244,7 +244,7 @@ fn amend_adds_a_missing_trailer_to_the_head_and_keeps_other_trailers() {
 fn amend_refuses_a_head_with_a_foreign_trailer_and_leaves_it() {
     let fx = fixture();
     let (_id, ws) = start(&fx.path);
-    let foreign = commit(
+    let foreign = gcommit(
         &ws,
         "import",
         "imported",

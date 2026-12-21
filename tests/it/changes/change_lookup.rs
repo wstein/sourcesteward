@@ -5,7 +5,9 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-use super::change::{commit, fixture, git, json, record, reference, start, state, stw, text};
+use super::change::{
+    commit, fixture, gcommit, git, json, record, reference, start, state, stw, text, wamend,
+};
 use crate::common::Fx;
 
 const TRAILER_ID: &str = "K7M39QW2X4TB0";
@@ -64,7 +66,7 @@ fn a_full_or_abbreviated_hash_names_the_change_of_its_commit() {
         assert_eq!(doc["lookup"]["kind"], "hash");
         assert_eq!(doc["lookup"]["commit"], two.as_str());
         assert_eq!(doc["lookup"]["subject"], "two");
-        assert_eq!(doc["lookup"]["via"], json!(["record"]));
+        assert_eq!(doc["lookup"]["via"], json!(["record", "trailer"]));
         assert_eq!(doc["lookup"]["is_head"], true);
     }
     let doc = json(&fx.path, &["show", &one], 0);
@@ -94,7 +96,7 @@ fn a_hash_from_before_a_rewrite_leads_to_the_current_head() {
     let (id, ws) = start(&fx.path);
     let old = commit(&ws, "one", "1\n", "one");
     json(&fx.path, &["save", &id], 0);
-    git(&ws, &["commit", "-q", "--amend", "-m", "one, reworded"]);
+    wamend(&ws, "one, reworded");
     let new = git(&ws, &["rev-parse", "HEAD"]);
     json(&fx.path, &["save", &id], 0);
     let onto = commit(&fx.path, "moved", "m\n", "main moves");
@@ -119,7 +121,7 @@ fn amended(fx: &Fx) -> (String, String, String) {
     let (id, ws) = start(&fx.path);
     let old = commit(&ws, "one", "1\n", "one");
     json(&fx.path, &["save", &id], 0);
-    git(&ws, &["commit", "-q", "--amend", "-m", "one, reworded"]);
+    wamend(&ws, "one, reworded");
     let new = git(&ws, &["rev-parse", "HEAD"]);
     json(&fx.path, &["save", &id], 0);
     (id, old, new)
@@ -171,7 +173,7 @@ fn a_closed_change_is_found_by_its_commits() {
     let doc = json(&fx.path, &["show", &one], 0);
     assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
     assert_eq!(doc["change"]["status"], "abandoned");
-    assert_eq!(doc["lookup"]["via"], json!(["record"]));
+    assert_eq!(doc["lookup"]["via"], json!(["record", "trailer"]));
 }
 
 #[test]
@@ -293,7 +295,7 @@ fn a_forged_trailer_does_not_add_a_change_to_one_that_a_record_lists() {
     let (id, ws) = start(&fx.path);
     let (other, _) = start(&fx.path);
     assert_ne!(id, other);
-    let mine = commit(&ws, "one", "1\n", &format!("one\n\nStw-Id: {other}"));
+    let mine = gcommit(&ws, "one", "1\n", &format!("one\n\nStw-Id: {other}"));
     json(&fx.path, &["save", &id], 0);
     let doc = json(&fx.path, &["show", &mine], 0);
     assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");

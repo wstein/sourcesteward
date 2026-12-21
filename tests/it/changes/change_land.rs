@@ -225,7 +225,7 @@ fn content_that_differs_is_not_taken_for_landed() {
     // a mode change only
     let (id, ws) = start(&fx.path);
     git(&ws, &["update-index", "--chmod=+x", "a"]);
-    git(&ws, &["commit", "-qm", "mode"]);
+    wcommit(&ws, "mode");
     git(&ws, &["checkout", "-q", "a"]);
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
@@ -236,7 +236,7 @@ fn content_that_differs_is_not_taken_for_landed() {
     // a removed file counts only when it is gone there
     let (id, ws) = start(&fx.path);
     git(&ws, &["rm", "-q", "a"]);
-    git(&ws, &["commit", "-qm", "rm"]);
+    wcommit(&ws, "rm");
     refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
 }
 
@@ -602,7 +602,7 @@ fn a_commit_that_appears_after_the_move_keeps_the_change_open() {
         "--ff-only",
         "",
         &format!(
-            "echo late > '{ws}/late'; '{git}' -C '{ws}' add late; '{git}' -C '{ws}' commit -qm late >&2",
+            "echo late > '{ws}/late'; '{git}' -C '{ws}' add late; '{git}' -C '{ws}' commit -qm late -m 'Stw-Id: {id}' >&2",
             ws = ws.display(),
             git = real_git().display()
         ),
@@ -699,7 +699,7 @@ fn work_is_followed_through_moves_amends_and_rebases_of_the_worktree() {
     // an amend that was never saved: its first version is not work that still has to land
     let (id, ws, _) = change_with(&fx, "two");
     json(&ws, &["save"], 0);
-    git(&ws, &["commit", "-q", "--amend", "-m", "two, amended"]);
+    wamend(&ws, "two, amended");
     let amended = git(&ws, &["rev-parse", "HEAD"]);
     json(&fx.path, &["land", &id], 0);
     assert_eq!(main_head(&fx), amended);
@@ -766,7 +766,7 @@ fn odd_file_names_are_compared_as_bytes() {
     fs::write(ws.join(latin1), "x").unwrap();
     fs::write(ws.join(" lead"), "y").unwrap();
     git(&ws, &["add", "-A"]);
-    git(&ws, &["commit", "-qm", "names"]);
+    wcommit(&ws, "names");
     git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
     refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
     // the same content by another commit is proved
@@ -860,7 +860,7 @@ fn a_head_of_unclear_origin_is_work_that_must_land() {
     let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
     let made = git(
         &ws,
-        &["commit-tree", &tree, "-p", "HEAD", "-m", "made elsewhere"],
+        &["commit-tree", &tree, "-p", "HEAD", "-m", &format!("made elsewhere\n\nStw-Id: {id}")],
     );
     git(
         &ws,
@@ -872,7 +872,10 @@ fn a_head_of_unclear_origin_is_work_that_must_land() {
     // unsaved work below a commit that HEAD only moved to
     let (id, ws, one) = change_with(&fx, "one");
     let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
-    let above = git(&ws, &["commit-tree", &tree, "-p", &one, "-m", "on top"]);
+    let above = git(
+        &ws,
+        &["commit-tree", &tree, "-p", &one, "-m", &format!("on top\n\nStw-Id: {id}")],
+    );
     git(&ws, &["reset", "-q", "--hard", &above]);
     refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
 
@@ -967,7 +970,7 @@ fn an_amend_of_another_commit_does_not_replace_the_saved_one() {
     // beside it, then amended: the saved commit is still work
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     commit(&ws, "other", "o\n", "other");
-    git(&ws, &["commit", "-q", "--amend", "-m", "other, amended"]);
+    wamend(&ws, "other, amended");
     let doc = refused(&fx, &ws, &[&id], "several-work-heads");
     assert!(
         git(&fx.path, &["cat-file", "-t", &saved]) == "commit",
@@ -987,7 +990,7 @@ fn an_amend_of_another_commit_does_not_replace_the_saved_one() {
             git(&ws, &["reset", "-q", "--soft", "HEAD~1"]);
             fs::write(ws.join(way), "redone").unwrap();
             git(&ws, &["add", "-A"]);
-            git(&ws, &["commit", "-qm", "redone"]);
+            wcommit(&ws, "redone");
         }
         let head = git(&ws, &["rev-parse", "HEAD"]);
         json(&fx.path, &["land", &id], 0);
