@@ -68,6 +68,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_leading_four_bits_choose_the_first_character() {
+        assert_eq!(encode(1 << 60), "H000000000000");
+        assert_eq!(encode(15 << 60), "ZZ".to_string() + &"0".repeat(11));
+        assert_eq!(encode((1 << 60) - 1), "GZZZZZZZZZZZZ");
+    }
+
+    #[test]
     fn the_first_character_is_never_a_hex_digit() {
         for lead in 0..16u64 {
             let id = encode(lead << 60);

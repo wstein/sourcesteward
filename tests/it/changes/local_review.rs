@@ -3307,7 +3307,7 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
         );
     };
     for number in 0..101 {
-        install(&format!("G{number:011}"), &base, true);
+        install(&format!("G{number:012}"), &base, true);
     }
     let status = || {
         let output = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -3389,7 +3389,7 @@ fn repository_status_count_survives_bounded_rows() {
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let metadata = fx.path.join("metadata-fixture.json");
     for number in 0..100 {
-        let other = format!("G{number:011}");
+        let other = format!("G{number:012}");
         let mut record = template.clone();
         record["id"] = Value::String(other.clone());
         fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -3424,6 +3424,8 @@ fn repository_status_count_survives_bounded_rows() {
         .unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     let projection = &value["repos"][0]["open_changes"];
+    let listed = change(&fx.path, &["list"], 0)["changes"].as_array().unwrap().len();
+    assert_eq!(listed, 101, "the fixture records must be valid ids");
     assert_eq!(projection["count"], 101);
     assert_eq!(projection["truncated"], true);
     let rows = projection["items"].as_array().unwrap().len();
