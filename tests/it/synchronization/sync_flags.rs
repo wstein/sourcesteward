@@ -930,6 +930,20 @@ fn the_human_sync_error_escapes_control_characters() {
 }
 
 #[test]
+fn the_human_sync_output_marks_truncated_names_and_branches() {
+    let name = format!("{}tail", "n".repeat(200));
+    let branch = format!("{}tail", "b".repeat(200));
+    let text = stw::sync::render_human(true, &[stw::sync::SyncRec {
+        name,
+        branch: Some(branch),
+        ..Default::default()
+    }], &Default::default());
+    assert!(text.contains(&format!("{}…", "n".repeat(200))), "{text}");
+    assert!(text.contains(&format!("{}…", "b".repeat(200))), "{text}");
+    assert!(!text.contains("tail"), "{text}");
+}
+
+#[test]
 fn the_human_sync_error_keeps_an_already_escaped_refspec_single_escaped() {
     let p = prune_setup();
     p.w.git(&p.ws, &["config", "remote.origin.fetch", "+refs/heads/topic\u{202e}:refs/heads/local"]);

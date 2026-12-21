@@ -575,13 +575,21 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
                        "pruned": list.iter().map(|x| x.pruned.len()).sum::<usize>()}})
 }
 
+fn escape_sync_text(s: &str, max_chars: usize) -> String {
+    let (mut text, truncated) = escape_untrusted(s, max_chars);
+    if truncated {
+        text.push('…');
+    }
+    text
+}
+
 pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
     let mut out = String::new();
     for s in list {
         out += &format!(
             "{:<18} {:<26} {:<16} {}\n",
-            escape_untrusted(&s.name, 200).0,
-            escape_untrusted(s.branch.as_deref().unwrap_or("(detached)"), 200).0,
+            escape_sync_text(&s.name, 200),
+            escape_sync_text(s.branch.as_deref().unwrap_or("(detached)"), 200),
             s.result,
             s.reason
         );
@@ -590,11 +598,7 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
                 // The refspec check has already escaped and bounded the unsafe part.
                 e.clone()
             } else {
-                let (mut shown, truncated) = escape_untrusted(e, 600);
-                if truncated {
-                    shown.push('…');
-                }
-                shown
+                escape_sync_text(e, 600)
             };
             out += &format!("    error: {shown}\n");
         }
