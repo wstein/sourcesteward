@@ -118,6 +118,8 @@ fn a_clean_cleared_change_is_ready_to_land_and_land_agrees() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "ready-to-land", "{item}");
     assert!(item["land_blocker"].is_null(), "{item}");
+    assert!(item["land_blocker_reason"].is_null(), "{item}");
+    assert!(item["land_blocker_next"].is_null(), "{item}");
     assert_eq!(item["commit_count"], 1);
     assert!(item["stats_reason"].is_null(), "{item}");
     assert_eq!(dry_run(&fx, &id, 0)["outcome"], "planned");
@@ -141,6 +143,10 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
     assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
+    let reason = item["land_blocker_reason"].as_str().unwrap();
+    assert!(reason.starts_with("2 work heads: "), "{item}");
+    assert!(reason.contains(&head[..8]) && reason.contains(" and "), "{item}");
+    assert_eq!(item["land_blocker_next"], format!("stw change repair {id}"), "{item}");
     let text = status_text(&fx);
     assert!(text.contains("land blocked: several-work-heads"), "{text}");
     assert!(
@@ -157,6 +163,8 @@ fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
     assert_eq!(item["land_blocker"], "unsaved", "{item}");
+    assert_eq!(item["land_blocker_reason"], "the worktree is ahead of the saved head", "{item}");
+    assert_eq!(item["land_blocker_next"], format!("stw change save {id}"), "{item}");
     assert!(status_text(&fx).contains("land blocked: unsaved"));
     assert_eq!(change_reasons(&fx), ["unsaved", "blocked"]);
 }
@@ -303,4 +311,42 @@ fn an_open_change_item_names_its_base_and_worktree_but_no_target() {
         item.get("into").is_none() && item.get("target").is_none(),
         "{item}"
     );
+}
+
+#[test]
+fn a_new_patch_set_after_a_clear_says_review_outdated() {
+    let fx = fixture();
+    let (id, ws, first) = cleared(&fx);
+    let second = owned(&ws, &id, "two");
+    change(&ws, &["save", &id], 0);
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "awaiting-re-review", "{item}");
+    assert_eq!(item["land_blocker"], "review-outdated", "{item}");
+    assert_eq!(
+        item["land_blocker_reason"],
+        format!("the CLEAR is on {}, the saved head is {}", &first[..8], &second[..8]),
+        "{item}"
+    );
+    assert_eq!(item["land_blocker_next"], format!("stw review status {id}"), "{item}");
+}
+
+#[test]
+fn a_child_of_an_unlanded_base_says_waiting_for_base() {
+    let fx = fixture();
+    let (parent, _pws, parent_head) = cleared(&fx);
+    let doc = change(&fx.path, &["start", "--name", "Child", "--base", &parent_head], 0);
+    let id = doc["change"]["id"].as_str().unwrap().to_owned();
+    let ws = Path::new(doc["change"]["worktree"].as_str().unwrap()).to_path_buf();
+    let head = owned(&ws, &id, "child");
+    change(&ws, &["save", &id], 0);
+    clear(&fx, &id, &head);
+    let item = row(&fx, &id);
+    assert_eq!(item["phase"], "waiting-for-base", "{item}");
+    assert_eq!(item["land_blocker"], "waiting-for-base", "{item}");
+    assert_eq!(
+        item["land_blocker_reason"],
+        format!("waits for its base change {parent} to land"),
+        "{item}"
+    );
+    assert_eq!(item["land_blocker_next"], format!("stw change land {parent}"), "{item}");
 }
