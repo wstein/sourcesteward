@@ -520,6 +520,89 @@ fn an_ignored_file_in_the_way_refuses_before_the_backup() {
     assert_eq!(fx.read("g").as_deref(), Some("PRECIOUS\n"));
 }
 
+#[cfg(unix)]
+fn assert_added_path_in_the_way(target_is_link: bool) {
+    use gix::objs::tree::EntryKind;
+    let fx = Fx::new();
+    let base = fx.commit(None, &[("f", Some("base\n"))], "base");
+    let repo = fx.repo();
+    let tree = repo.find_commit(base).unwrap().tree_id().unwrap().detach();
+    let mut edit = repo.edit_tree(tree).unwrap();
+    let content = repo.write_blob(b"missing-target").unwrap().detach();
+    let kind = if target_is_link {
+        EntryKind::Link
+    } else {
+        EntryKind::Blob
+    };
+    edit.upsert("blocked", kind, content).unwrap();
+    let tree = edit.write().unwrap().detach();
+    let sig = gix::actor::Signature {
+        name: "T".into(),
+        email: "t@example.com".into(),
+        time: gix::date::Time::new(1_800_000_000, 0),
+    };
+    let target = repo
+        .write_object(&gix::objs::Commit {
+            tree,
+            parents: vec![base].into(),
+            author: sig.clone(),
+            committer: sig,
+            encoding: None,
+            message: "add path".into(),
+            extra_headers: vec![],
+        })
+        .unwrap()
+        .detach();
+    let current = fx.commit(Some(target), &[("blocked", None)], "remove path");
+    fx.branch("work", current);
+    fx.set_head("work");
+    set_reflog(
+        &fx,
+        "work",
+        &[
+            (Z.into(), base, "branch: Created"),
+            (base.to_string(), target, "commit: add"),
+            (target.to_string(), current, "commit: remove"),
+        ],
+    );
+    fx.checkout_head();
+    if target_is_link {
+        fx.write_plain("blocked", "untracked\n");
+    } else {
+        std::os::unix::fs::symlink("missing-untracked", fx.path.join("blocked")).unwrap();
+    }
+    let result = run(&fx, &keep_args(&target.to_string(), &current.to_string()));
+    assert_eq!(result.code, 1, "{}{}", result.text, result.err);
+    assert!(
+        result.text.contains("untracked or ignored"),
+        "{}{}",
+        result.text,
+        result.err
+    );
+    assert_eq!(fx.tip("work"), current);
+    assert!(stw_refs(&fx).is_empty());
+    if target_is_link {
+        assert_eq!(fx.read("blocked").as_deref(), Some("untracked\n"));
+    } else {
+        assert_eq!(
+            std::fs::read_link(fx.path.join("blocked")).unwrap(),
+            std::path::Path::new("missing-untracked")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_added_symlink_is_checked_for_an_untracked_file() {
+    assert_added_path_in_the_way(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_untracked_dangling_symlink_is_in_the_way() {
+    assert_added_path_in_the_way(false);
+}
+
 #[test]
 fn a_file_where_the_target_needs_a_directory_refuses() {
     let fx = Fx::new();

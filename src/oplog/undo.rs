@@ -515,16 +515,7 @@ fn keep_update(
         ));
     }
     if let Err(e) = git_runner::shared().run(&workdir, Op::ResetKeep { target }) {
-        let text = esc(&e.to_string());
-        // a git that was killed or stopped may have written part of the work tree; one that exited or never started did not
-        return Err(match e {
-            GitError::Timeout { .. }
-            | GitError::OutputLimit { .. }
-            | GitError::Exit { code: None, .. } => Error::repository(format!(
-                "git reset --keep did not finish ({text}): the branch and the work tree may be changed in part; look at `git status` and `git reflog`. The backup {backup_ref} stays ({expect})"
-            )),
-            _ => stays(format!("git reset --keep failed: {text}")),
-        });
+        return Err(reset_failure(e, &backup_ref, expect));
     }
     log_ref_update(
         repo,
@@ -552,6 +543,40 @@ fn keep_update(
         way_back,
         keep: true,
     })))
+}
+
+fn reset_failure(error: GitError, backup_ref: &str, expect: ObjectId) -> Error {
+    let text = esc(&error.to_string());
+    // A Git process that was killed or stopped may have written part of the work tree.
+    match error {
+        GitError::Timeout { .. }
+        | GitError::OutputLimit { .. }
+        | GitError::Exit { code: None, .. } => Error::repository(format!(
+            "git reset --keep did not finish ({text}): the branch and the work tree may be changed in part; look at `git status` and `git reflog`. The backup {backup_ref} stays ({expect})"
+        )),
+        _ => Error::repository(format!(
+            "the branch was not changed (git reset --keep failed: {text}). The backup {backup_ref} stays ({expect})"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod reset_failure_tests {
+    use super::*;
+
+    #[test]
+    fn timed_out_reset_warns_that_the_worktree_may_have_changed() {
+        let expect = ObjectId::from_hex(&[b'1'; 40]).unwrap();
+        let message = reset_failure(
+            GitError::Timeout { secs: 120 },
+            "refs/stw/backup/1/1",
+            expect,
+        )
+        .to_string();
+        assert!(message.contains("may be changed in part"), "{message}");
+        assert!(!message.contains("branch was not changed"), "{message}");
+        assert!(message.contains("refs/stw/backup/1/1"), "{message}");
+    }
 }
 
 pub fn undo(ctx: &Ctx, req: &Request) -> Result<Outcome> {
