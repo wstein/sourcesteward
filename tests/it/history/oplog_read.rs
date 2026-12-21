@@ -760,6 +760,52 @@ fn a_worktree_id_outside_the_reduced_character_set_is_bad() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_fifo_log_is_refused_without_blocking() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let fx = Fx::new();
+    let dir = fx.path.join(".git/stw/oplog");
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = Command::new("mkfifo")
+        .arg(dir.join("refs.log"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let home = crate::common::tempdir();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", "/nonexistent")
+        .env("HOME", home.path())
+        .current_dir(&fx.path)
+        .args(["oplog", "timeline", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("oplog reader blocked on FIFO");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        gap(&v, "unreadable").unwrap()["text"],
+        "not read: not a regular file"
+    );
+}
+
 #[test]
 fn a_log_that_is_a_directory_is_not_read_as_a_regular_file() {
     let fx = Fx::new();
