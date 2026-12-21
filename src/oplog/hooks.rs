@@ -622,6 +622,10 @@ fn chain_proposal(def: &HookDef) -> String {
 
 /// Install both hooks. Without `yes`: the plan, nothing written, exit 1.
 pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
+    install_with(ctx, yes, &mut |_| {})
+}
+
+fn install_with(ctx: &Ctx, yes: bool, before_write: &mut dyn FnMut(usize)) -> Result<Outcome> {
     let i = inspect(ctx)?;
     let mut t = format!("install  repo={}\n", show(&i.common));
     let mut j = base_json("oplog hooks install", &i.common);
@@ -760,11 +764,12 @@ pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
             exit: exit::FAILED,
         });
     }
-    let mut done: Vec<usize> = Vec::new();
+    let mut done = Vec::new();
     for &n in &todo {
+        before_write(n);
         match write_hook(&i.hooks_dir, &HOOKS[n]) {
-            Ok(()) => {
-                done.push(n);
+            Ok(identity) => {
+                done.push((n, identity));
                 let _ = writeln!(
                     t,
                     "Result: installed {}",
@@ -773,13 +778,22 @@ pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
             }
             Err(why) => {
                 let _ = writeln!(t, "refused  {why}");
-                if !done.is_empty() {
-                    let _ = writeln!(
-                        t,
-                        "         the hook above stays installed; `stw oplog hooks uninstall --yes` removes it"
-                    );
+                let mut rollback_failed = false;
+                for (n, identity) in done {
+                    let def = &HOOKS[n];
+                    let path = i.hooks_dir.join(def.name);
+                    match rollback_hook(&path, def, identity) {
+                        Ok(()) => {
+                            let _ = writeln!(t, "Result: rolled back {}", show(&path));
+                        }
+                        Err(error) => {
+                            rollback_failed = true;
+                            let _ =
+                                writeln!(t, "         cannot roll back {}: {error}", show(&path));
+                        }
+                    }
                 }
-                j["executed"] = json!(!done.is_empty());
+                j["executed"] = json!(rollback_failed);
                 j["result"] = json!(format!("failed: {why}"));
                 return Ok(Outcome {
                     text: t,
@@ -791,14 +805,14 @@ pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
     }
     match prepare_oplog_dir(&i.common) {
         Ok(dir) => {
-            for &n in &done {
+            for &(n, _) in &done {
                 if let Err(why) = append_event(&dir, HOOKS[n].events, "install") {
                     notes.push(format!("no install record for {}: {why}", HOOKS[n].name));
                 }
             }
         }
         Err(why) => {
-            for &n in &done {
+            for &(n, _) in &done {
                 notes.push(format!("no install record for {}: {why}", HOOKS[n].name));
             }
         }
@@ -834,7 +848,7 @@ fn refused(t: String, mut j: Value, i: &Inspect, action: &str) -> Outcome {
 
 /// Write the script next to the target under a temporary name, then link it into place: `link` fails when the target
 /// exists, so a hook that appeared meanwhile wins and is never replaced.
-fn write_hook(dir: &Path, def: &HookDef) -> std::result::Result<(), String> {
+fn write_hook(dir: &Path, def: &HookDef) -> std::result::Result<(u64, u64), String> {
     let target = dir.join(def.name);
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", show(dir)))?;
     let nanos = std::time::SystemTime::now()
@@ -845,7 +859,7 @@ fn write_hook(dir: &Path, def: &HookDef) -> std::result::Result<(), String> {
         def.name,
         std::process::id()
     ));
-    let write = || -> std::io::Result<()> {
+    let write = || -> std::io::Result<(u64, u64)> {
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -854,20 +868,53 @@ fn write_hook(dir: &Path, def: &HookDef) -> std::result::Result<(), String> {
         f.write_all(def.text.as_bytes())?;
         f.sync_all()?;
         // the umask may have taken bits away from the creation mode
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))
+        f.set_permissions(fs::Permissions::from_mode(0o755))?;
+        let metadata = f.metadata()?;
+        Ok((metadata.dev(), metadata.ino()))
     };
-    if let Err(e) = write() {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("cannot write {}: {e}", show(&tmp)));
-    }
+    let identity = match write() {
+        Ok(identity) => identity,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("cannot write {}: {e}", show(&tmp)));
+        }
+    };
     let linked = fs::hard_link(&tmp, &target);
     let _ = fs::remove_file(&tmp);
-    linked.map_err(|e| {
+    linked.map(|()| identity).map_err(|e| {
         format!(
             "{} appeared or cannot be linked ({e}); nothing installed there",
             show(&target)
         )
     })
+}
+
+/// Remove only the file this install linked, if its identity and contents still match.
+fn rollback_hook(
+    path: &Path,
+    def: &HookDef,
+    identity: (u64, u64),
+) -> std::result::Result<(), String> {
+    use std::io::Read;
+    let changed = || "the file changed during installation; it was left in place".to_string();
+    let matches = |metadata: &fs::Metadata| {
+        metadata.is_file() && (metadata.dev(), metadata.ino()) == identity
+    };
+    if !fs::symlink_metadata(path).is_ok_and(|m| matches(&m)) {
+        return Err(changed());
+    }
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    if !file.metadata().is_ok_and(|m| matches(&m)) {
+        return Err(changed());
+    }
+    let mut bytes = Vec::new();
+    file.take(def.text.len() as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes != def.text.as_bytes() || !fs::symlink_metadata(path).is_ok_and(|m| matches(&m)) {
+        return Err(changed());
+    }
+    fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 /// `<common>/stw/oplog`, created private (0700) unless `stw` or `stw/oplog` is a link or no directory.
@@ -1085,6 +1132,71 @@ mod tests {
             assert_eq!(def.text.lines().next(), Some("#!/bin/sh"), "{}", def.name);
             assert_eq!(def.text.lines().nth(1), Some(def.header), "{}", def.name);
         }
+    }
+
+    #[test]
+    fn a_failed_second_hook_write_rolls_back_the_first() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = gix::init(d.path()).unwrap();
+        let common = repo.common_dir().to_path_buf();
+        let hooks = common.join("hooks");
+        let ctx = Ctx {
+            repo: Some(repo),
+            common,
+        };
+        let outcome = install_with(&ctx, true, &mut |n| {
+            if n == 1 {
+                fs::write(hooks.join(HOOKS[1].name), "foreign\n").unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(outcome.exit, exit::FAILED);
+        assert!(!hooks.join(HOOKS[0].name).exists(), "{}", outcome.text);
+        assert_eq!(
+            fs::read_to_string(hooks.join(HOOKS[1].name)).unwrap(),
+            "foreign\n"
+        );
+        assert!(!oplog_dir(&ctx.common).exists());
+    }
+
+    #[test]
+    fn rollback_leaves_a_replacement_with_the_same_contents() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = gix::init(d.path()).unwrap();
+        let common = repo.common_dir().to_path_buf();
+        let hooks = common.join("hooks");
+        let ctx = Ctx {
+            repo: Some(repo),
+            common,
+        };
+        let replaced = hooks.join(HOOKS[0].name);
+        let outcome = install_with(&ctx, true, &mut |n| {
+            if n == 1 {
+                fs::rename(&replaced, hooks.join("saved-first")).unwrap();
+                fs::write(&replaced, HOOKS[0].text).unwrap();
+                fs::write(hooks.join(HOOKS[1].name), "foreign\n").unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(outcome.exit, exit::FAILED);
+        assert_eq!(fs::read_to_string(replaced).unwrap(), HOOKS[0].text);
+        assert!(
+            outcome.text.contains("changed during installation"),
+            "{}",
+            outcome.text
+        );
+    }
+
+    #[test]
+    fn rollback_leaves_a_hook_edited_in_place() {
+        let d = tempfile::tempdir().unwrap();
+        let def = &HOOKS[0];
+        let identity = write_hook(d.path(), def).unwrap();
+        let path = d.path().join(def.name);
+        fs::write(&path, "owner's updated hook\n").unwrap();
+        let error = rollback_hook(&path, def, identity).unwrap_err();
+        assert!(error.contains("changed during installation"), "{error}");
+        assert_eq!(fs::read_to_string(path).unwrap(), "owner's updated hook\n");
     }
 
     #[test]
