@@ -25,7 +25,7 @@ cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-c
 Do not edit `CHANGELOG.md`. Its existing `Unreleased` block is frozen input for the next release draft.
 Exception: a release Change may maintain the block `Draft of X`; the frozen `Unreleased` block stays unchanged.
 Describe each user-visible change in a commit trailer, `User-visible: <one sentence>`; use `Changelog: skip` for changes without user-visible effects.
-The workspace tool `scratch/tools/changelog-draft <repo> --since <tag>` drafts release text from landed commits. The owner reviews and publishes that text.
+The tool `scratch/tools/changelog-draft <repo> --since <tag>` in the workspace repository drafts release text from landed commits. The owner reviews and publishes that text.
 
 ## Propose new behavior
 
@@ -42,9 +42,4 @@ change, list the checks you ran, and explain any effects on Git state. Give
 the reason for any skipped checks. Address review feedback on the topic branch.
 The repository owner merges pull requests and publishes releases.
 
-The command reference is generated from the current CLI during the documentation site build; do not check it in. Its CLI snapshot lives under `tests/snapshots/`. After CLI changes, review the snapshot with `cargo insta review`. Build the site with a matching binary:
-
-```sh
-cargo build --locked --bin stw
-python3 scripts/build-pages.py /tmp/stw-site --stw "$PWD/target/debug/stw"
-```
+For the generated command reference and local site build, see [Documentation site](docs/development.md#documentation-site).
