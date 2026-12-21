@@ -393,6 +393,15 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             Version(2, 46, 0),
         ),
         (clone_op(), Version(2, 30, 0)),
+        (push_ff_op(), Version(2, 30, 0)),
+        (delete_remote_op(), Version(2, 30, 0)),
+        (
+            Op::DeleteBranchCas {
+                branch: stw::git_runner::BranchRef::parse("refs/heads/x").unwrap(),
+                expected: h('b'),
+            },
+            Version(2, 30, 0),
+        ),
         // `--no-update-refs` and `rebase.updateRefs` exist since 2.38
         (
             Op::SyncRebase {
@@ -429,6 +438,9 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::SyncRebase { .. }
         | Op::ResetKeep { .. }
         | Op::LandFastForward { .. }
+        | Op::PushFastForward { .. }
+        | Op::DeleteRemoteBranch { .. }
+        | Op::DeleteBranchCas { .. }
         | Op::PublishBranch { .. } => (),
     };
     for (op, floor) in ops {
@@ -903,4 +915,68 @@ fn publish_argv_pushes_one_commit_with_an_explicit_lease() {
     for name in ["-x", "a b", "a:b", ""] {
         assert!(stw::git_runner::RemoteName::parse(name).is_none(), "{name}");
     }
+}
+
+fn push_ff_op() -> Op {
+    Op::PushFastForward {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        branch: stw::git_runner::BranchRef::parse("refs/heads/main").unwrap(),
+        new: h('a'),
+    }
+}
+
+fn delete_remote_op() -> Op {
+    Op::DeleteRemoteBranch {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        branch: stw::git_runner::BranchRef::parse("refs/heads/x").unwrap(),
+        expected: h('b'),
+    }
+}
+
+#[test]
+fn topic_ops_have_fixed_argument_vectors_without_force() {
+    let push = argv(push_ff_op());
+    let i = push.iter().position(|a| a == "push").unwrap();
+    assert_eq!(
+        push[i..],
+        [
+            "push".to_string(),
+            "--porcelain".into(),
+            "--no-follow-tags".into(),
+            "--no-recurse-submodules".into(),
+            "--no-signed".into(),
+            "--receive-pack=git-receive-pack".into(),
+            "--".into(),
+            "origin".into(),
+            format!("{}:refs/heads/main", "a".repeat(40)),
+        ]
+    );
+    let del = argv(delete_remote_op());
+    assert!(
+        del.contains(&format!(
+            "--force-with-lease=refs/heads/x:{}",
+            "b".repeat(40)
+        )),
+        "{del:?}"
+    );
+    assert_eq!(
+        del[del.len() - 3..],
+        ["--".to_string(), "origin".into(), ":refs/heads/x".into()]
+    );
+    assert!(del.contains(&"--no-follow-tags".to_string()));
+    let cas = argv(Op::DeleteBranchCas {
+        branch: stw::git_runner::BranchRef::parse("refs/heads/x").unwrap(),
+        expected: h('b'),
+    });
+    let i = cas.iter().position(|a| a == "update-ref").unwrap();
+    assert_eq!(
+        cas[i..],
+        [
+            "update-ref".to_string(),
+            "--no-deref".into(),
+            "-d".into(),
+            "refs/heads/x".into(),
+            "b".repeat(40)
+        ]
+    );
 }

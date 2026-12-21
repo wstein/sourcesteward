@@ -520,6 +520,27 @@ pub enum Op {
         new: Hex40,
         expected: Option<Hex40>,
     },
+    /// `git push <remote> <new>:<branch>` (`stw topic apply`): one commit to one branch, never forced (no lease, no
+    /// `+`), so the remote refuses a commit that is not a descendant of its branch. No tags, no submodules, no
+    /// signing, no hook, no local branch.
+    PushFastForward {
+        remote: RemoteName,
+        branch: BranchRef,
+        new: Hex40,
+    },
+    /// `git push --force-with-lease=<branch>:<expected> <remote> :<branch>` (`stw topic apply`): delete one branch of
+    /// the remote, only while it still points at `expected`. The name is always the full `refs/heads/<name>`.
+    DeleteRemoteBranch {
+        remote: RemoteName,
+        branch: BranchRef,
+        expected: Hex40,
+    },
+    /// `git update-ref --no-deref -d <branch> <expected>`: delete a local branch that is checked out nowhere, only
+    /// while it still points at `expected` (compare and swap; `stw topic apply`).
+    DeleteBranchCas {
+        branch: BranchRef,
+        expected: Hex40,
+    },
     /// `git fetch --atomic <remote> +refs/stw/data/<category>/*:refs/stw/data-incoming/<category>/*` for the public
     /// categories (`stw data fetch`, `stw sync`): objects and the staging refs only, no tags, no FETCH_HEAD, no
     /// configured refmap. The caller moves the records from the staging refs and deletes them.
@@ -947,7 +968,10 @@ impl Op {
             | Op::UpdateBranchCas { .. }
             | Op::DataPush { .. }
             | Op::Clone { .. }
-            | Op::PublishBranch { .. } => Version(2, 30, 0),
+            | Op::PublishBranch { .. }
+            | Op::PushFastForward { .. }
+            | Op::DeleteRemoteBranch { .. }
+            | Op::DeleteBranchCas { .. } => Version(2, 30, 0),
             // `fetch --atomic`
             Op::DataFetch { .. } => Version(2, 31, 0),
             // `GIT_NO_LAZY_FETCH` is honored since 2.46; an older git would fetch missing objects of a partial clone
@@ -1235,6 +1259,53 @@ impl Op {
                 a.push(format!("{}:{}", new.as_str(), branch.as_str()));
                 a
             }
+            Op::PushFastForward {
+                remote,
+                branch,
+                new,
+            } => {
+                let mut a = v(&[
+                    "push",
+                    "--porcelain",
+                    "--no-follow-tags",
+                    "--no-recurse-submodules",
+                    "--no-signed",
+                    "--receive-pack=git-receive-pack",
+                    "--",
+                ]);
+                a.push(remote.as_str().to_string());
+                a.push(format!("{}:{}", new.as_str(), branch.as_str()));
+                a
+            }
+            Op::DeleteRemoteBranch {
+                remote,
+                branch,
+                expected,
+            } => {
+                let mut a = v(&[
+                    "push",
+                    "--porcelain",
+                    "--no-follow-tags",
+                    "--no-recurse-submodules",
+                    "--no-signed",
+                    "--receive-pack=git-receive-pack",
+                ]);
+                a.push(format!(
+                    "--force-with-lease={}:{}",
+                    branch.as_str(),
+                    expected.as_str()
+                ));
+                a.push("--".to_string());
+                a.push(remote.as_str().to_string());
+                a.push(format!(":{}", branch.as_str()));
+                a
+            }
+            Op::DeleteBranchCas { branch, expected } => {
+                let mut a = v(&["update-ref", "--no-deref", "-d"]);
+                a.push(branch.as_str().to_string());
+                a.push(expected.as_str().to_string());
+                a
+            }
             Op::CheckoutClone => v(&["reset", "--hard", "--quiet", "HEAD"]),
             Op::SubmoduleAddExisting { url, path } => {
                 let mut a = v(&["submodule", "add", "--"]);
@@ -1357,6 +1428,8 @@ impl Op {
                 "file:ssh:git:http:https"
             }
             Op::PublishBranch { .. }
+            | Op::PushFastForward { .. }
+            | Op::DeleteRemoteBranch { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::DataPush { .. } => {
@@ -1992,6 +2065,8 @@ impl Runner {
             | Op::DataFetch { .. }
             | Op::Clone { .. }
             | Op::DataPush { .. }
+            | Op::PushFastForward { .. }
+            | Op::DeleteRemoteBranch { .. }
             | Op::PublishBranch { .. } => Limits {
                 timeout: Duration::from_secs(900),
                 ..self.limits
@@ -2011,7 +2086,14 @@ impl Runner {
         let (status, stdout, stderr) = self.exec_in(cmd, &limits, input, group)?;
         let mut text = String::from_utf8_lossy(&stderr).into_owned();
         // `push --porcelain` says why a ref was rejected on stdout
-        if matches!(op, Op::PublishBranch { .. } | Op::DataPush { .. }) && !status.success() {
+        if matches!(
+            op,
+            Op::PublishBranch { .. }
+                | Op::DataPush { .. }
+                | Op::PushFastForward { .. }
+                | Op::DeleteRemoteBranch { .. }
+        ) && !status.success()
+        {
             text = format!("{}{text}", String::from_utf8_lossy(&stdout));
         }
         let stderr = shorten(&redact(&text, &self.secrets), 600);
@@ -2210,7 +2292,13 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
     // a merge or rebase starts the merge driver a `merge.<name>.driver` names
     let merges = matches!(op, Op::SyncMerge { .. } | Op::SyncRebase { .. });
     // a push goes to any remote, not only to `origin`
-    if matches!(op, Op::PublishBranch { .. } | Op::DataPush { .. }) {
+    if matches!(
+        op,
+        Op::PublishBranch { .. }
+            | Op::DataPush { .. }
+            | Op::PushFastForward { .. }
+            | Op::DeleteRemoteBranch { .. }
+    ) {
         return check_config_for_publish(repo);
     }
     refuse_config(repo, &|section, sub, key| {
