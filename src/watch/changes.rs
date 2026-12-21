@@ -102,8 +102,14 @@ pub fn parse_until(entry: &str) -> Result<Until, String> {
     }
 }
 
-fn prefixed(change: &str, id: &str) -> bool {
-    change.starts_with(id)
+/// Whether `change` is the Change that the typed `id` names: a typed id that is the id of a Change in the state
+/// names that Change alone (D-30), anything else is a prefix.
+fn names(state: &State, change: &str, id: &str) -> bool {
+    if state.changes.contains_key(id) {
+        change == id
+    } else {
+        change.starts_with(id)
+    }
 }
 
 impl Until {
@@ -114,10 +120,10 @@ impl Until {
             Until::Kind(kind, id) => {
                 let state_hit = match (kind, id) {
                     (Kind::Landed, Some(id)) => {
-                        states().any(|(c, cur)| prefixed(c, id) && cur.status == "landed")
+                        states().any(|(c, cur)| names(state, c, id) && cur.status == "landed")
                     }
                     (Kind::Abandoned, Some(id)) => {
-                        states().any(|(c, cur)| prefixed(c, id) && cur.status == "abandoned")
+                        states().any(|(c, cur)| names(state, c, id) && cur.status == "abandoned")
                     }
                     _ => false,
                 };
@@ -125,23 +131,23 @@ impl Until {
                     || events.iter().any(|ev| {
                         ev.kind() == *kind
                             && id.as_ref().is_none_or(|id| match &ev.details {
-                                Details::Change(d) => prefixed(&d.change, id),
+                                Details::Change(d) => names(state, &d.change, id),
                                 _ => false,
                             })
                     })
             }
             Until::Clear(id) => states().any(|(c, cur)| {
-                prefixed(c, id)
+                names(state, c, id)
                     && cur.status == "open"
                     && matches!(cur.verdict.as_str(), "clear" | "clear-carried")
             }),
             Until::Findings(id) => states().any(|(c, cur)| {
-                prefixed(c, id)
+                names(state, c, id)
                     && cur.status == "open"
                     && (cur.verdict == "findings" || cur.phase == "changes-requested")
             }),
             Until::Phase(id, phase) => {
-                states().any(|(c, cur)| prefixed(c, id) && &cur.phase == phase)
+                states().any(|(c, cur)| names(state, c, id) && &cur.phase == phase)
             }
         }
     }
@@ -858,5 +864,37 @@ pub fn run(
             core.close();
             return Ok(0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(open: &[(&str, &str)]) -> State {
+        let mut state = State::new();
+        for (id, verdict) in open {
+            state.changes.insert(
+                (*id).to_string(),
+                ChangeCursor {
+                    status: "open".into(),
+                    verdict: (*verdict).into(),
+                    ..ChangeCursor::default()
+                },
+            );
+        }
+        state
+    }
+
+    #[test]
+    fn a_full_id_names_its_change_and_not_the_longer_ids_that_it_is_a_prefix_of() {
+        let both = state(&[("K7M39QW2X4TB0", "clear"), ("K7M39QW2X4TB", "no-review")]);
+        // the 13 character change is clear, the 12 character one is not: clear:<12 characters> does not end the wait
+        assert!(!Until::Clear("K7M39QW2X4TB".into()).met(&[], &both));
+        assert!(Until::Clear("K7M39QW2X4TB0".into()).met(&[], &both));
+        // a prefix that is no id of the state still names every change it starts
+        assert!(Until::Clear("K7M3".into()).met(&[], &both));
+        let other = state(&[("K7M39QW2X4TB0", "clear")]);
+        assert!(Until::Clear("K7M39QW2X4TB".into()).met(&[], &other));
     }
 }
