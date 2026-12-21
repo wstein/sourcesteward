@@ -745,6 +745,25 @@ pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
     Ok(())
 }
 
+/// The parent of the lowest of the commits on the first-parent line from `head` down that carry this change's
+/// `Stw-Id`; `None` when `head` has no such commit or a merge stands in the way.
+fn own_base(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Option<ObjectId>> {
+    let mut at = head;
+    let mut own = false;
+    loop {
+        if !super::save::carries_id(ctx, cid, at)? {
+            return Ok(own.then_some(at));
+        }
+        own = true;
+        let commit = ctx.repo.find_commit(at)?;
+        let mut parents = commit.parent_ids();
+        match (parents.next(), parents.next()) {
+            (Some(parent), None) => at = parent.detach(),
+            _ => return Ok(None),
+        }
+    }
+}
+
 /// The facts that `head` adds to the change. Writes nothing.
 pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Result<Update> {
     let mut next = change.clone();
@@ -782,6 +801,15 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         }
         if let Some(base) = class.base {
             next.add_fact("base", json!({"v": base.to_string(), "why": "rebase"}));
+        } else if origin == "work"
+            && matches!(class.kind, "rewrite" | "amend")
+            && !is_ancestor(&ctx.repo, base, head)?
+        {
+            // the recorded base left the history of the head: it bounds no range any more, so the base is
+            // written with the head, in this one update
+            if let Some(own) = own_base(ctx, &change.id, head)? {
+                next.add_fact("base", json!({"v": own.to_string(), "why": "rewrite"}));
+            }
         }
         next.head = head;
         kind = Some(class.kind);

@@ -316,6 +316,10 @@ pub(super) fn stale_base_warning(
         return None;
     }
     let base = before.base().ok()?;
+    // the save wrote a base itself: nothing is left to name
+    if update.change.base().ok()? != base {
+        return None;
+    }
     let suggested = edges::stale_base(ctx, base, before.head, head).ok()??;
     // a base that is a commit of this change is no base
     if carries_id(ctx, cid, suggested).ok()? {

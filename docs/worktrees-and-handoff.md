@@ -243,7 +243,13 @@ commits need no trailer. The rewritten commits carry no signature (stw cannot si
 `stw change save` records a new base by itself only after a rebase that keeps
 the patches of every commit. After a rebase with conflict resolution the
 patches differ, the save records a rewrite, and the base stays old. Name the
-base then: `stw change save --base REV`. When the save records a rewrite or an
+base then: `stw change save --base REV`. One case is not left to the owner: when
+the recorded base is no ancestor of the new head any more (a stacked child whose
+parent Change was amended, then rebased onto the amended parent) and a
+rewrite or an amend is saved, the same save writes a base fact (`why`
+`rewrite`): the parent of the lowest commit in the first-parent line of the head
+that carries this Change's `Stw-Id`. With no such commit, or a merge in the way,
+the base stays. The warning below is then not given. When the save records a rewrite or an
 amend and the chain of own commits is clear (the commits above the recorded base
 pair one to one, by patch id or subject, with the top commits of the new head,
 none of them a merge), the save warns if the parent of the lowest own commit is not
