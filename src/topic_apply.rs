@@ -113,7 +113,7 @@ fn target(plan: &Value) -> Result<Target, Stop> {
             wait: Duration::ZERO,
         })
     })();
-    let steps_ok = s["steps"]
+    let steps_ok = plan["steps"]
         .as_array()
         .is_some_and(|a| a.iter().all(Value::is_string));
     t.filter(|_| steps_ok)
