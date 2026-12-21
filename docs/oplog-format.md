@@ -119,7 +119,7 @@ Adding a new `context` word or `rewrites.log` kind is not a format change (reade
 
 ## 7. Timeline model
 
-The timeline merges reflog rows (gix reflog iterator, origin `reflog`) with `refs.log` rows (origin `hook` or `stw`; the sync journal refs `refs/stw/recovery/sync/**` are written by gix and get origin `stw` once stw logs its own writes, see section 8 item 7), sorted by time, then by file order. Rows with `time=unknown` follow dated rows in file order; the JSON `epoch` remains 0 for such rows. Row fields: `time`, `ref`, `old`, `new`, `origin`, `text`, `flag`.
+The timeline merges reflog rows (gix reflog iterator, origin `reflog`) with `refs.log` rows (origin `hook` or `stw`; the sync journal refs `refs/stw/recovery/sync/**` are written by gix and get origin `stw` once stw logs its own writes, see section 8 item 7), sorted by time, then by file order. Rows with `time=unknown` follow dated rows in file order. The JSON `epoch` remains 0 for such rows. Row fields: `time`, `ref`, `old`, `new`, `origin`, `text`, `flag`.
 
 - A ref change is `covered` when a log line exists for the same (ref, new value) within the hook window (after `install`, before `uninstall`); a reflog row without it inside the window is `uncovered`. Comparison by (ref, new value); the same value twice counts as covered once (known nit of the spike).
 - Grouping is always labelled `suspected` (`"group_basis":"suspected"`): same text stem and time proximity. It is a display aid and never proof of one operation. Undo plans refer to one explicitly named ref change, never to a group.
