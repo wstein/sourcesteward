@@ -244,3 +244,38 @@ fn an_unreadable_record_is_a_warning_line_too() {
     assert_eq!(rows.len(), 1, "{all}");
     assert!(rows[0].starts_with(&format!("Change {broken}: ")), "{rows:?}");
 }
+
+#[test]
+fn a_reset_to_the_base_is_saved_and_the_chain_stays_readable() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    let base = record(&fx, &id)["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["k"] == "base")
+        .map(|f| f["v"].as_str().unwrap().to_string())
+        .unwrap();
+    git(&ws, &["reset", "--hard", &base]);
+    change(&ws, &["save", &id], 0);
+    commit(&ws, "again.txt", "again\n", "Work again");
+    change(&ws, &["save", &id], 0);
+    // and once more: the base is no repeated head
+    git(&ws, &["reset", "--hard", &base]);
+    change(&ws, &["save", &id], 0);
+    review(&ws, "terra-1", &["status", &id], 0);
+}
+
+#[test]
+fn abandon_and_land_after_a_reset_to_an_earlier_head_refuse_and_leave_the_entry_readable() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let before = record(&fx, &id);
+    git(&ws, &["reset", "--hard", &first]);
+    let abandon = change(&fx.path, &["abandon", &id], 1);
+    assert_eq!(abandon["error"]["code"], "head-seen-before", "{abandon}");
+    let land = change(&fx.path, &["land", &id], 1);
+    assert_eq!(land["error"]["code"], "worktree-not-at-work-head", "{land}");
+    assert_eq!(record(&fx, &id), before);
+    review(&fx.path, "terra-1", &["status", &id], 0);
+}

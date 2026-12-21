@@ -261,7 +261,7 @@ parent Change.
 ### Back to an earlier head
 
 `git reset --hard` to a head that the Change already recorded (an earlier `new` of an edge) and then `stw change save` is refused
-with `head-seen-before` (exit 1, nothing written; `next`: `stw change show ID`). `close` and `land` do not refuse: a checkout back to saved work is normal there, and they write the edge as before. The alternative was an edge of its own kind for the way back; that edge would repeat a patch set in the
+with `head-seen-before` (exit 1, nothing written; `next`: `stw change show ID`). `abandon` refuses the same way: closing would write the edge. `land` already refuses a worktree that is not at the work head (`worktree-not-at-work-head`); a checkout back to saved work that is the work head still lands. The alternative was an edge of its own kind for the way back; that edge would repeat a patch set in the
 sequence of the Change, and the reviews, `supersedes` and the patch-set numbers of that head would need a second meaning. The refusal
 changes none of them. Way on: `git reset --hard` to the recorded head of the Change (named in the message), then commit the new work
 on top, or start a new Change from the earlier head. Resetting to the base of the Change is not refused.

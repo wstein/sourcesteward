@@ -14,6 +14,14 @@ pub(super) fn abandon(
     let change = ctx.load(&cid)?;
     require_open(&change)?;
     let place = close::place(ctx, &change)?;
+    // the edge to the worktree head would repeat an earlier head in the record: the same refusal as `save`
+    if let Some((_, admin)) = place.here() {
+        if !change.moved_outside() {
+            if let Some(head) = ctx.head_of(admin)?.0 {
+                super::edges::refuse_repeat(&change, head)?;
+            }
+        }
+    }
     let update = close::unsaved(ctx, &change, &place)?;
     let removal = close::preflight(ctx, &update.change, &place)?;
     let way_back = format!("stw change reopen {cid}");
