@@ -106,6 +106,38 @@ fn no_exits_one_with_the_result_and_without_a_line() {
 }
 
 #[test]
+fn empty_new_range_reports_range_empty() {
+    if !git_available() {
+        return;
+    }
+    let (fx, ids) = rebase_fixture();
+    let home = crate::common::tempdir();
+    let out = stw(
+        &fx.path,
+        home.path(),
+        &[&ids[0], &ids[1], &ids[2], &ids[2], "--pr", "none", "--json"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        v["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "range-empty"),
+        "{v}"
+    );
+    assert!(
+        !v["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "read-failed"),
+        "{v}"
+    );
+}
+
+#[test]
 fn a_directory_that_is_no_repository_is_a_read_failure_with_exit_one() {
     let home = crate::common::tempdir();
     let id = "a".repeat(40);

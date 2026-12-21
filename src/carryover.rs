@@ -532,6 +532,11 @@ impl CarryOver {
     }
 
     fn check_range(&mut self, g: &dyn Git, req: &Request) {
+        if req.old_base == req.old_head || req.new_base == req.new_head {
+            self.range_diff.state = State::Differs;
+            self.fail(Reason::RangeEmpty, None);
+            return;
+        }
         let rows = match g.range_rows(req) {
             Ok(r) => r,
             Err(e) => {
