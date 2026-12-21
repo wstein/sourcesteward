@@ -21,7 +21,7 @@ reported destination and `git worktree list` for partial state before
 retrying.
 
 The plan also records the revision as typed (`revision`). Plans saved before
-this field existed have no `revision` and apply them as before. Older stw
+this field existed have no `revision`; stw applies them as before. Older stw
 versions reject a plan that has it. At apply time stw resolves the revision
 again and compares it with the pin:
 
@@ -214,7 +214,8 @@ the exact HEAD for review after verifying each commit in the linear range
 `stw change commit --amend -m "updated message"` replaces a commit that
 carries the same Change trailer or no `Stw-Id` line; in the second case the
 trailer is added to the new message. A commit with another Change's trailer or a
-malformed one is refused (`invalid-change-trailer`). Commit hooks and configured signing
+malformed one is refused (`invalid-change-trailer`). The base commit and a head
+that is outside the Change’s range are refused (`amend-outside-change`). Commit hooks and configured signing
 run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.

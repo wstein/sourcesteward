@@ -39,6 +39,7 @@ stw review status ID
 stw review post ID --head SHA --vote Code-Review=+2 --body-file FILE
 stw review comment --head SHA --file PATH --line N --severity blocking --text "..."
 stw review resolve FINDING --head SHA --resolved
+stw review resolve FINDING --head SHA --withdrawn --note TEXT
 stw review check ID
 ```
 
@@ -46,7 +47,7 @@ stw review check ID
 - `post` records the verdict for one exact head. A CLEAR needs a body; `stw` writes the protocol line. The owner of a
   Change cannot give a CLEAR to their own head.
 - `comment` records a finding on the saved tree. `resolve` closes it (`--resolved`), skips it (`--skipped`) or
-  reopens it (`--reopen`). An open blocking finding keeps `check` from approving the Change.
+  reopens it (`--reopen`). The reviewer who posted an open finding can withdraw it (`--withdrawn --note TEXT`). An open blocking finding keeps `check` from approving the Change.
 - `check` only reports whether the Change may land; `stw change land --reviewed` needs an independent CLEAR for the
   exact range.
 - A new head needs a new review. A pure rebase carries the CLEAR of the patch set before it: `stw change prepare` and
@@ -117,4 +118,4 @@ operations` lists the journal. The closing of a Change is not in the journal: `s
 An agent sets `STW_AGENT` and `STW_MODEL` per call, works only in the worktree of its own Change, and uses `--json` where
 a script reads the answer. A refusal names a code and the next command. Agent instructions: [llms.md](../llms.md).
 
-`watch --changes`, a stream of the local Changes, is coming and is not part of this page yet.
+`stw watch --changes` streams events from local Changes. See [Local Change events](review-and-watch.md#local-change-events-stw-watch---changes).
