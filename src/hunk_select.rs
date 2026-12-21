@@ -1290,7 +1290,12 @@ fn git_quote(path: &str) -> String {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
-            c if c.is_control() => out.push_str(&format!("\\{:03o}", u32::from(c))),
+            c if c.is_control() => {
+                let mut encoded = [0; 4];
+                for byte in c.encode_utf8(&mut encoded).bytes() {
+                    out.push_str(&format!("\\{byte:03o}"));
+                }
+            }
             c => out.push(c),
         }
     }
@@ -1877,6 +1882,13 @@ pub fn plan_body(doc: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{diff_metas, display_path, parse_diff_hunks, path_fault};
+
+    #[test]
+    fn git_quote_round_trips_utf8_control_character_bytes() {
+        let path = "a/name\u{85}.txt";
+        let quoted = super::git_quote(path);
+        assert_eq!(super::unquote_token(quoted.as_bytes()), path.as_bytes());
+    }
 
     #[test]
     fn reconstructed_rename_headers_quote_paths() {
