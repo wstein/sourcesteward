@@ -305,6 +305,15 @@ second work head (the case in which `land` later refuses), the save still goes t
 previous head and `stw change repair ID`; JSON: `warnings[]` with `code` `previous-head-not-replaced`,
 `previous_head` and `message`. The warning uses the same work-head rule as `land` and `repair`.
 
+`stw review start`, `stw change prepare`, `stw change land` and `stw change publish` run that save first, so a rewrite made
+outside stw (rebase, amend, cherry-pick) leaves no second work head and a review always binds to a saved head. They save
+only a clean, detached worktree that is in no Git operation (rebase, merge, cherry-pick, revert, bisect) and whose head
+moved by a commit, amend, rebase or rewrite; a checkout elsewhere is not saved. In every other state, and with `--dry-run`,
+nothing is saved and the command goes on as before. The save is `stw change save` (backup ref, oplog, carry of a CLEAR over
+a pure rebase). The result starts with one line, `auto-save: ID OLD -> NEW (kind)`; JSON: `auto_save` with `previous_head`,
+`new_head`, `kind` and `carry`. A command that refuses afterwards leaves the save. `stw review check`, `stw review status`,
+`stw status` and `stw change show` never save.
+
 ## Close and reopen a Change
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse

@@ -289,6 +289,8 @@ fn assert_publish_refused(
     code: &str,
     exit: i32,
 ) -> serde_json::Value {
+    // S1: publish first saves the clean work of the worktree; the refusal after it leaves that save
+    stw(&fx.path, &["save", args[1]]);
     let before = git(&fx.path, &["for-each-ref"]);
     let remote_before = git(bare, &["for-each-ref"]);
     let local = fx
@@ -725,9 +727,11 @@ fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
     let (id, ws) = named(&fx, "gate");
     let one = commit(&ws, "one", "1\n", "one");
     let publish = ["publish", id.as_str(), "--branch", "gate"];
-    // never saved, never reviewed
+    // never saved (a dirty worktree is not saved first), never reviewed
+    std::fs::write(ws.join("stray"), "x\n").unwrap();
     let doc = json(&fx.path, &publish, 1);
     assert_eq!(doc["error"]["code"], "unsaved-commits", "{doc}");
+    std::fs::remove_file(ws.join("stray")).unwrap();
     json(&fx.path, &["save", &id], 0);
     let doc = json(&fx.path, &publish, 1);
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");

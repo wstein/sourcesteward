@@ -274,6 +274,11 @@ impl Command {
                 ..
             } => {
                 let mut subject = versions::resolve(ctx, change.as_deref())?;
+                // S1: record an unsaved rewrite first, so the request binds to a saved head
+                let saved = crate::change::autosave(ctx, &subject.change.id)?;
+                if saved.is_some() {
+                    subject = versions::resolve(ctx, Some(&subject.change.id))?;
+                }
                 let _lock = if expect_head.is_some() {
                     let lock = ctx.lock(&subject.change.id)?;
                     subject = versions::resolve(ctx, Some(&subject.change.id))?;
@@ -352,6 +357,12 @@ impl Command {
                 if let Some(claim) = claim {
                     doc["claim"] = claim["claim"].clone();
                     doc["handed_over_from"] = claim["handed_over_from"].clone();
+                }
+                if let Some((row, line)) = saved {
+                    doc["auto_save"] = row;
+                    if let Some(summary) = doc["summary"].as_str() {
+                        doc["summary"] = json!(format!("{}\n{summary}", line.trim_end()));
+                    }
                 }
                 Ok(doc)
             }

@@ -53,6 +53,7 @@ pub(crate) use clone_cmd::{run as run_clone, CloneArgs};
 pub(crate) use data_cmd::{run as run_data, DataArgs};
 
 use save::*;
+pub(crate) use save::autosave;
 use shared::*;
 use lifecycle::*;
 use view::*;
@@ -213,10 +214,11 @@ fn execute(
                 expect,
                 dry_run,
             };
+            let saved = if options.dry_run { None } else { autosave(&ctx, &id)? };
             let cid = ctx.resolve(&id)?;
             publish::preflight(&ctx, &cid, &options)?;
             let (cid, _lock) = open_change(&ctx, &id)?;
-            publish::publish(&ctx, &cid, options)
+            publish::publish(&ctx, &cid, options).map(|report| with_autosave(report, saved))
         }
         Some(ChangeCommand::Prepare {
             id,
@@ -224,8 +226,10 @@ fn execute(
             expect_head,
             expect_target,
         }) => {
+            let saved = autosave(&ctx, &id)?;
             let (cid, _lock) = open_change(&ctx, &id)?;
             land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
+                .map(|report| with_autosave(report, saved))
         }
         Some(ChangeCommand::Land {
             id,
@@ -237,6 +241,7 @@ fn execute(
             expires_days,
             dry_run,
         }) => {
+            let saved = if dry_run { None } else { autosave(&ctx, &id)? };
             // closing may remove the worktree this was started in: work from the main work tree
             let ctx = Ctx::open(&ctx.main)?;
             let (cid, _lock) = open_change(&ctx, &id)?;
@@ -249,7 +254,7 @@ fn execute(
                 expires_days,
                 dry_run,
             };
-            land::land(&ctx, &cid, options)
+            land::land(&ctx, &cid, options).map(|report| with_autosave(report, saved))
         }
     }
 }

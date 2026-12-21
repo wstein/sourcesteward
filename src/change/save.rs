@@ -354,3 +354,75 @@ pub(super) fn second_head_warning(
         "message": text});
     Some((doc, text))
 }
+
+/// The save that `review start`, `prepare`, `land` and `publish` run first (S1): a rewrite made outside
+/// stw (rebase, amend, cherry-pick) is recorded before the head is used, so no second work head stays
+/// and a review binds to a saved head. It saves only a closed-off, clean, detached worktree that is in
+/// no Git operation and whose head moved; in every other state it does nothing and the command goes
+/// on as before. The save is `stw change save` itself (stamps, backup ref, oplog, carry of a CLEAR).
+/// Returns the report fields and the one line for the text; callers skip it for `--dry-run`.
+pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>> {
+    let Ok(cid) = ctx.resolve(typed) else {
+        return Ok(None);
+    };
+    let Ok(change) = ctx.load(&cid) else {
+        return Ok(None);
+    };
+    if change.closed || change.moved_outside() {
+        return Ok(None);
+    }
+    let Worktree::Ok { path, admin } = ctx.worktree_state(&change) else {
+        return Ok(None);
+    };
+    if admin.join("locked").exists()
+        || close::OPERATION_MARKERS
+            .iter()
+            .any(|marker| admin.join(marker).exists())
+    {
+        return Ok(None);
+    }
+    let head = match ctx.head_of(&admin) {
+        Ok((Some(head), None)) if head != change.head => head,
+        _ => return Ok(None),
+    };
+    // only the work of the change: a commit, amend, rebase or rewrite; a checkout elsewhere is no work
+    let kind = edges::update(ctx, &change, head, &edges::reflog(&admin))
+        .ok()
+        .and_then(|update| update.kind);
+    if !matches!(kind, Some("commit" | "amend" | "rebase" | "rewrite")) {
+        return Ok(None);
+    }
+    let clean = git_runner::shared()
+        .run(&path, Op::Worktree(WorktreeOp::StatusAll))
+        .is_ok_and(|status| status.stdout.is_empty());
+    if !clean {
+        return Ok(None);
+    }
+    let report = save(ctx, Some(&cid), None, None, false)?;
+    if report.outcome != "done" {
+        return Ok(None);
+    }
+    let old = short(&change.head.to_string()).to_string();
+    let new = short(report.fields["new_head"].as_str().unwrap_or_default()).to_string();
+    let kind = report.fields["kind"].as_str().unwrap_or("save").to_string();
+    let line = format!("auto-save: {cid} {old} -> {new} ({kind})\n");
+    let row = json!({
+        "previous_head": report.fields["previous_head"],
+        "new_head": report.fields["new_head"],
+        "kind": report.fields["kind"],
+        "carry": report.fields.get("carry").cloned().unwrap_or(Value::Null),
+    });
+    Ok(Some((row, line)))
+}
+
+/// Puts the auto-save of the command in front of its report.
+pub(super) fn with_autosave(mut report: Report, saved: Option<(Value, String)>) -> Report {
+    if let Some((row, line)) = saved {
+        report.text.insert_str(0, &line);
+        report.field("auto_save", row);
+        if !report.writes.contains(&"local-ref") {
+            report.writes.push("local-ref");
+        }
+    }
+    report
+}

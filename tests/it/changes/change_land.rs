@@ -26,6 +26,13 @@ fn change_with(fx: &Fx, file: &str) -> (String, PathBuf, String) {
 
 /// `land` refuses with `code` and changes neither refs, worktree, data nor the main work tree.
 fn refused(fx: &Fx, ws: &Path, args: &[&str], code: &str) -> Value {
+    // S1: land first saves the clean work of the worktree; the refusal after it leaves that save
+    stw(&fx.path, &["save", args[0]]);
+    refused_as_is(fx, ws, args, code)
+}
+
+/// `refused` without the save before it.
+fn refused_as_is(fx: &Fx, ws: &Path, args: &[&str], code: &str) -> Value {
     let before = (snapshot(fx, ws), status(&fx.path));
     let mut all = vec!["land"];
     all.extend(args);
@@ -373,11 +380,11 @@ fn merge_commits_are_landed_forward_but_never_flattened() {
 #[test]
 fn what_is_in_the_way_is_never_written_over() {
     let fx = repo();
-    let (id, ws, _) = change_with(&fx, "one");
+    let (id, ws, first) = change_with(&fx, "one");
     put(&fx.path, "one", "mine, untracked");
     // a head that was never saved is recorded before the move is tried
-    let doc = json(&fx.path, &["land", &id], 1);
-    assert_eq!(doc["writes"], j!(["local-ref", "file"]), "{doc}");
+    json(&fx.path, &["land", &id], 1);
+    assert_eq!(reference(&fx, &id, "head"), first);
     refused(&fx, &ws, &[&id], "merge-refused");
     fs::remove_file(fx.path.join("one")).unwrap();
 
@@ -1642,8 +1649,11 @@ fn prepare_refuses_stale_dirty_and_unsaved_states_without_writes() {
     put(&ws, "dirty", "untracked");
     verify(&head, &base, "uncommitted-work");
     fs::remove_file(ws.join("dirty")).unwrap();
-    commit(&ws, "later", "unsaved\n", "unsaved");
-    verify(&head, &base, "unsaved-head");
+    // a clean unsaved commit is saved first (S1); the review of the older head then no longer fits
+    let later = commit(&ws, "later", "unsaved\n", "unsaved");
+    let report = json(&fx.path, &prepare_args(&id, &head, &base), 1);
+    assert_eq!(report["error"]["code"], "review-outdated", "{report}");
+    assert_eq!(reference(&fx, &id, "head"), later);
 }
 
 #[test]
@@ -1772,7 +1782,7 @@ fn an_unsaved_commit_below_a_worktree_back_at_the_head_is_not_closed_over() {
     let lost = commit(&ws, "lost", "l\n", "lost");
     git(&ws, &["checkout", "-q", "--detach", &head]);
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
-    let doc = refused(&fx, &ws, &[&id, "--expect-head", &head], "review-outdated");
+    let doc = refused_as_is(&fx, &ws, &[&id, "--expect-head", &head], "review-outdated");
     assert!(
         doc["error"]["message"].as_str().unwrap().contains(&lost),
         "{doc}"

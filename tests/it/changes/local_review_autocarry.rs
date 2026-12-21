@@ -6,9 +6,9 @@ use serde_json::Value;
 use super::change::{commit, fixture, gcommit, git, json as change, start, wcommit};
 use crate::common::Fx;
 
-const TARGET: &str = "refs/heads/staging";
+pub(super) const TARGET: &str = "refs/heads/staging";
 
-fn run(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+pub(super) fn run(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(repo)
         .env("STW_AGENT", agent)
@@ -21,13 +21,13 @@ fn run(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {output:?}"))
 }
 
-fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+pub(super) fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
     let mut all = vec!["review"];
     all.extend(args);
     run(repo, agent, &all, exit)
 }
 
-fn vote(fx: &Fx, agent: &str, head: &str, vote: &str) {
+pub(super) fn vote(fx: &Fx, agent: &str, head: &str, vote: &str) {
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the changed lines and test results.").unwrap();
     review(
@@ -46,16 +46,16 @@ fn vote(fx: &Fx, agent: &str, head: &str, vote: &str) {
     );
 }
 
-const LINES: &str = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n";
+pub(super) const LINES: &str = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n";
 
-fn lines_fixture() -> Fx {
+pub(super) fn lines_fixture() -> Fx {
     let fx = fixture();
     commit(&fx.path, "lines.txt", LINES, "Add lines");
     fx
 }
 
 /// A saved change with one commit that has an open request and a CLEAR of `sol-1`.
-fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
+pub(super) fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
     let (id, ws) = start(&fx.path);
     let head = commit(
         &ws,
@@ -70,7 +70,7 @@ fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
 }
 
 /// Move the target forward by one commit that touches `file` and return its id.
-fn advance(fx: &Fx, file: &str, content: &str) -> String {
+pub(super) fn advance(fx: &Fx, file: &str, content: &str) -> String {
     let tip = commit(&fx.path, file, content, "Upstream");
     git(&fx.path, &["branch", "-f", "staging", &tip]);
     tip
