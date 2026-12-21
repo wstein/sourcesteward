@@ -95,7 +95,14 @@ full id. The JSON output has `short_id` beside `id` in the list, in `stw change 
 When a prefix fits several Changes, exactly one open match wins over any number of closed ones. The command then
 prints one line, `note: PREFIX names the open change FULL-ID; closed changes fit too (...)`, on stderr (as `notes` in
 the JSON output). A prefix that fits several open Changes is refused with `ambiguous-id` and lists the candidates. A
-full id always names its own Change. `stw review` takes a prefix with `change:`, for example `change:GGGG`.
+full id always names its own Change.
+
+The open-first rule is for commands that read (`stw change show`, `list`, `check`, `label ID list`,
+`stw review status`). A command that changes a Change or its record (`save`, `commit`, `set`,
+`label add`/`rm`, `repair`, `prepare`, `publish`, `land`, `abandon`, `reopen`, `reconcile`, `stw review start`,
+`post`, `comment`, `resolve`, `carry`, `abandon`) does not use it: it refuses a prefix that only the rule resolves with
+`needs-full-id` (exit 2). The message names the open Change and the closed ones that fit and asks for the full id or a
+longer prefix that no closed Change fits. A full id and a prefix with no closed match work as before. `stw review` takes a prefix with `change:`, for example `change:GGGG`.
 
 ## Take it back
 
