@@ -1089,3 +1089,16 @@ fn a_pinned_submodule_with_an_unreadable_nested_submodule_can_move() {
     assert_eq!(repo(&v, "ws")["result"], "submodule-moved", "{v}");
     assert_eq!(j.w.git(&nested, &["rev-parse", "HEAD"]), j.ws_new);
 }
+
+#[test]
+fn a_refused_submodule_path_marks_the_truncated_display() {
+    let path = format!("{} bad tail", "x".repeat(200));
+    let mut list = Vec::new();
+    stw::sync::rejected_pass(&[(path, "invalid path".into())], &mut list, &stw::sync::Opts {
+        submodules: true,
+        ..Default::default()
+    });
+    let reason = &list[0].reason;
+    assert!(reason.contains(&format!("{}…", "x".repeat(200))), "{reason}");
+    assert!(!reason.contains("tail"), "{reason}");
+}

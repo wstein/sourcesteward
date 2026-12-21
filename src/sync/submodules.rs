@@ -39,7 +39,11 @@ impl SubRec {
 }
 
 fn esc(s: &str) -> String {
-    escape_untrusted(s, 200).0
+    let (mut text, truncated) = escape_untrusted(s, 200);
+    if truncated {
+        text.push('…');
+    }
+    text
 }
 
 fn sh(id: &str) -> &str {
