@@ -311,3 +311,58 @@ fn a_change_next_to_a_broken_entry_stays_clear() {
     assert_eq!(after["submittable"], true, "{after}");
 }
 
+/// A stacked Change with a CLEAR on its head: starts at `base`, reviewed by `agent`.
+fn stacked(fx: &Fx, base: &str, name: &str, agent: &str) -> (String, String) {
+    let doc = change(&fx.path, &["start", "--name", name, "--base", base], 0);
+    let id = doc["change"]["id"].as_str().unwrap().to_string();
+    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let head = commit(&ws, &format!("{name}.txt"), "x\n", name);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, agent, &["start", &id], 0);
+    let reason = fx.path.join(format!("reason-{name}"));
+    fs::write(&reason, "Reviewed exact patch").unwrap();
+    let body = reason.to_str().unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &["post", "--head", &head, "--vote", "Code-Review=+2", "--body-file", body],
+        0,
+    );
+    (id, head)
+}
+
+#[test]
+fn a_broken_grandparent_blocks_the_check_of_the_child_for_both_kinds_of_breakage() {
+    let fx = fixture();
+    let (grand, gws, _) = two_saved(&fx);
+    let grand_head = git(&gws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &grand], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &[
+            "comment", "--head", &grand_head, "--file", "one.txt", "--line", "1", "--severity",
+            "blocking", "--text", "Fix grandparent",
+        ],
+        0,
+    );
+    let (_, parent_head) = stacked(&fx, &grand_head, "parent", "terra-3");
+    let (child, _) = stacked(&fx, &parent_head, "child", "terra-4");
+    assert_eq!(review(&fx.path, "terra-4", &["check", &child], 1)["code"], "stack-blocked");
+    let meta = format!("refs/stw/changes/{grand}/meta");
+    let good = git(&fx.path, &["rev-parse", &meta]);
+    // a doubled head
+    corrupt(&fx, &meta);
+    assert_eq!(review(&fx.path, "terra-4", &["check", &child], 3)["code"], "incomplete");
+    // a record that is no JSON: only its head refs say that it holds the base
+    git(&fx.path, &["update-ref", &meta, &good]);
+    let file = fx.path.join("not-json");
+    fs::write(&file, "nope\n").unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    fs::remove_file(&file).unwrap();
+    git(&fx.path, &["update-ref", &meta, &blob]);
+    let refused = review(&fx.path, "terra-4", &["check", &child], 3);
+    assert_eq!(refused["code"], "incomplete", "{refused}");
+    assert!(refused["message"].as_str().unwrap().contains(&grand), "{refused}");
+}
+
