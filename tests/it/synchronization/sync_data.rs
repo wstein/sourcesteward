@@ -62,7 +62,7 @@ fn a_sync_fetches_public_records_and_a_plan_and_an_offline_run_do_not() {
     data(
         &w,
         &other,
-        &["append", "changes", "K7M39QW2X4TB0"],
+        &["append", "backlog", "K7M39QW2X4TB0"],
         r#"{"state":"landed"}"#,
     );
     data(&w, &other, &["append", "dayboard", "today"], "{}");
@@ -80,11 +80,11 @@ fn a_sync_fetches_public_records_and_a_plan_and_an_offline_run_do_not() {
     }
     let (code, v, err) = w.stw(&ws, &[]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(records(&ws), "refs/stw/data/changes/K7M39QW2X4TB0");
+    assert_eq!(records(&ws), "refs/stw/data/backlog/K7M39QW2X4TB0");
     assert!(
         v["repos"][0]["data"]
             .as_str()
-            .is_some_and(|d| d.contains("changes/K7M39QW2X4TB0")),
+            .is_some_and(|d| d.contains("backlog/K7M39QW2X4TB0")),
         "{v}"
     );
     assert_eq!(w.git(&ws, &["for-each-ref", "refs/stw/data-incoming"]), "");
@@ -95,18 +95,18 @@ fn a_sync_fetches_public_records_and_a_plan_and_an_offline_run_do_not() {
     data(
         &w,
         &ws,
-        &["append", "changes", "K7M39QW2X4TB0"],
+        &["append", "backlog", "K7M39QW2X4TB0"],
         r#"{"n":2}"#,
     );
     w.stw(&ws, &[]);
     assert_eq!(
         w.git(
             &origin,
-            &["rev-parse", "refs/stw/data/changes/K7M39QW2X4TB0"]
+            &["rev-parse", "refs/stw/data/backlog/K7M39QW2X4TB0"]
         ),
         w.git(
             &other,
-            &["rev-parse", "refs/stw/data/changes/K7M39QW2X4TB0"]
+            &["rev-parse", "refs/stw/data/backlog/K7M39QW2X4TB0"]
         )
     );
 }

@@ -38,7 +38,7 @@ fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
     let (_keep, bare, one, _two) = pair();
     data(
         &one.path,
-        &["append", "changes", "K7M39QW2X4TB0"],
+        &["append", "backlog", "K7M39QW2X4TB0"],
         r#"{"state":"landed"}"#,
     );
     data(&one.path, &["append", "decisions", "D-1"], "{}");
@@ -49,11 +49,11 @@ fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
     assert_eq!(code, 0, "{doc}");
     assert_eq!(
         remote_refs(&bare),
-        "refs/stw/data/changes/K7M39QW2X4TB0\nrefs/stw/data/decisions/D-1"
+        "refs/stw/data/backlog/K7M39QW2X4TB0\nrefs/stw/data/decisions/D-1"
     );
     assert_eq!(
         doc["pushed"],
-        json!(["changes/K7M39QW2X4TB0", "decisions/D-1"]),
+        json!(["backlog/K7M39QW2X4TB0", "decisions/D-1"]),
         "{doc}"
     );
     assert_eq!(
@@ -147,7 +147,7 @@ fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
 #[test]
 fn an_unknown_remote_is_refused() {
     let fx = fixture();
-    data(&fx.path, &["append", "changes", "X"], "{}");
+    data(&fx.path, &["append", "backlog", "X"], "{}");
     for verb in ["push", "fetch"] {
         let (code, doc) = data(&fx.path, &[verb], "");
         assert_ne!(code, 0, "{verb}: {doc}");
