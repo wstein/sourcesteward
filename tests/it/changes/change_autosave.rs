@@ -143,3 +143,60 @@ fn dry_runs_and_reads_do_not_save() {
     assert_eq!(saved_head(&fx, &id), old);
     assert_eq!(record(&fx, &id), before);
 }
+
+/// A refusal after the save still reports the save: `writes` and `auto_save`, and the ref is moved.
+fn assert_refused_after_save(fx: &Fx, id: &str, doc: &serde_json::Value, saved: &str, new: &str) {
+    assert_eq!(doc["writes"], serde_json::json!(["local-ref", "file"]), "{doc}");
+    assert_eq!(doc["auto_save"]["previous_head"], saved, "{doc}");
+    assert_eq!(doc["auto_save"]["new_head"], new, "{doc}");
+    assert_eq!(saved_head(fx, id), new);
+}
+
+#[test]
+fn a_land_that_refuses_after_the_save_reports_it() {
+    let fx = fixture();
+    let (id, _ws, saved, new) = amended(&fx);
+    let doc = change(&fx.path, &["land", &id, "--expect-head", &saved], 1);
+    assert_eq!(doc["error"]["code"], "review-outdated", "{doc}");
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}
+
+#[test]
+fn a_publish_that_refuses_after_the_save_reports_it() {
+    let fx = fixture();
+    let (id, _ws, saved, new) = amended(&fx);
+    let doc = change(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}
+
+#[test]
+fn a_prepare_that_refuses_after_the_save_reports_it() {
+    let fx = fixture();
+    let (id, _ws, saved, new) = amended(&fx);
+    let target = git(&fx.path, &["rev-parse", "HEAD"]);
+    let doc = change(
+        &fx.path,
+        &[
+            "prepare", &id, "--into", "refs/heads/main", "--expect-head", &saved,
+            "--expect-target", &target,
+        ],
+        1,
+    );
+    assert_eq!(doc["error"]["code"], "review-outdated", "{doc}");
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}
+
+#[test]
+fn a_review_start_that_refuses_after_the_save_reports_it() {
+    let fx = fixture();
+    let (id, ws, saved, new) = amended(&fx);
+    let base = git(&ws, &["rev-parse", &format!("{new}^")]);
+    let doc = review(
+        &fx.path,
+        "terra-1",
+        &["start", &id, "--expect-head", &saved, "--base", &base],
+        1,
+    );
+    assert_eq!(doc["code"], "review-head-moved", "{doc}");
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}

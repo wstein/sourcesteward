@@ -383,7 +383,8 @@ fn what_is_in_the_way_is_never_written_over() {
     let (id, ws, first) = change_with(&fx, "one");
     put(&fx.path, "one", "mine, untracked");
     // a head that was never saved is recorded before the move is tried
-    json(&fx.path, &["land", &id], 1);
+    let doc = json(&fx.path, &["land", &id], 1);
+    assert_eq!(doc["writes"], j!(["local-ref", "file"]), "{doc}");
     assert_eq!(reference(&fx, &id, "head"), first);
     refused(&fx, &ws, &[&id], "merge-refused");
     fs::remove_file(fx.path.join("one")).unwrap();

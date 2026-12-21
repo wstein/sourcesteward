@@ -11,6 +11,8 @@ pub(crate) struct Refusal {
     pub(super) failed: bool,
     /// What was written before the refusal.
     pub(super) writes: Vec<&'static str>,
+    /// The auto-save (S1) that ran before the refusal.
+    pub(super) auto_save: Option<(Value, String)>,
 }
 
 pub(super) type Result<T> = std::result::Result<T, Refusal>;
@@ -24,6 +26,7 @@ impl Refusal {
             exit: exit::FAILED,
             failed: false,
             writes: Vec::new(),
+            auto_save: None,
         }
     }
 
@@ -140,8 +143,14 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
                 let mut doc = document(command, outcome, &refusal.writes, &next);
                 doc["error"] =
                     json!({"code": refusal.code, "message": refusal.message, "next": refusal.next});
+                if let Some((row, _)) = &refusal.auto_save {
+                    doc["auto_save"] = row.clone();
+                }
                 print_json(&doc);
             } else {
+                if let Some((_, line)) = &refusal.auto_save {
+                    eprint!("{line}");
+                }
                 eprintln!(
                     "error: {}: {}\nnext:  {}",
                     refusal.code, refusal.message, refusal.next

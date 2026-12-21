@@ -279,6 +279,8 @@ impl Command {
                 if saved.is_some() {
                     subject = versions::resolve(ctx, Some(&subject.change.id))?;
                 }
+                let for_error = saved.clone();
+                let result = (move || -> Result<Value> {
                 let _lock = if expect_head.is_some() {
                     let lock = ctx.lock(&subject.change.id)?;
                     subject = versions::resolve(ctx, Some(&subject.change.id))?;
@@ -365,6 +367,12 @@ impl Command {
                     }
                 }
                 Ok(doc)
+                })();
+                // a refusal after the save still reports what the save wrote
+                result.map_err(|mut error| {
+                    error.auto_save = for_error.map(|(row, _)| row);
+                    error
+                })
             }
             Self::Post {
                 change,
@@ -1264,7 +1272,11 @@ fn parse_votes(input: &[String]) -> Result<Map<String, Value>> {
 
 fn render_text(doc: &Value) -> String {
     if let Some(code) = doc["code"].as_str() {
-        return format!("{code}: {}", text(doc, "message"));
+        let saved = doc["auto_save"]["line"]
+            .as_str()
+            .map(|line| format!("{line}\n"))
+            .unwrap_or_default();
+        return format!("{saved}{code}: {}", text(doc, "message"));
     }
     if let Some(line) = ["line", "summary"]
         .iter()

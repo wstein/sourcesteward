@@ -311,7 +311,8 @@ only a clean, detached worktree that is in no Git operation (rebase, merge, cher
 moved by a commit, amend, rebase or rewrite; a checkout elsewhere is not saved. In every other state, and with `--dry-run`,
 nothing is saved and the command goes on as before. The save is `stw change save` (backup ref, oplog, carry of a CLEAR over
 a pure rebase). The result starts with one line, `auto-save: ID OLD -> NEW (kind)`; JSON: `auto_save` with `previous_head`,
-`new_head`, `kind` and `carry`. A command that refuses afterwards leaves the save. `stw review check`, `stw review status`,
+`new_head`, `kind` and `carry`. A command that refuses afterwards leaves the save and reports it: the refusal has
+`writes` `["local-ref", "file"]` and `auto_save` (the text refusal starts with the same line). `stw review check`, `stw review status`,
 `stw status` and `stw change show` never save.
 
 ## Close and reopen a Change

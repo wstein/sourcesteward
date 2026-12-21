@@ -218,7 +218,7 @@ fn execute(
             let cid = ctx.resolve(&id)?;
             publish::preflight(&ctx, &cid, &options)?;
             let (cid, _lock) = open_change(&ctx, &id)?;
-            publish::publish(&ctx, &cid, options).map(|report| with_autosave(report, saved))
+            with_autosave(publish::publish(&ctx, &cid, options), saved)
         }
         Some(ChangeCommand::Prepare {
             id,
@@ -228,8 +228,10 @@ fn execute(
         }) => {
             let saved = autosave(&ctx, &id)?;
             let (cid, _lock) = open_change(&ctx, &id)?;
-            land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
-                .map(|report| with_autosave(report, saved))
+            with_autosave(
+                land::prepare(&ctx, &cid, &into, &expect_head, &expect_target),
+                saved,
+            )
         }
         Some(ChangeCommand::Land {
             id,
@@ -254,7 +256,7 @@ fn execute(
                 expires_days,
                 dry_run,
             };
-            land::land(&ctx, &cid, options).map(|report| with_autosave(report, saved))
+            with_autosave(land::land(&ctx, &cid, options), saved)
         }
     }
 }

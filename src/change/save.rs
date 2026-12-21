@@ -407,6 +407,7 @@ pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>
     let kind = report.fields["kind"].as_str().unwrap_or("save").to_string();
     let line = format!("auto-save: {cid} {old} -> {new} ({kind})\n");
     let row = json!({
+        "line": line.trim_end(),
         "previous_head": report.fields["previous_head"],
         "new_head": report.fields["new_head"],
         "kind": report.fields["kind"],
@@ -415,8 +416,30 @@ pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>
     Ok(Some((row, line)))
 }
 
-/// Puts the auto-save of the command in front of its report.
-pub(super) fn with_autosave(mut report: Report, saved: Option<(Value, String)>) -> Report {
+/// Puts the auto-save of the command in front of its report, or on its refusal: the save stays when the
+/// command refuses afterwards, so the refusal reports its writes and the `auto_save` too.
+pub(super) fn with_autosave(
+    result: Result<Report>,
+    saved: Option<(Value, String)>,
+) -> Result<Report> {
+    let Some(saved) = saved else {
+        return result;
+    };
+    match result {
+        Ok(report) => Ok(with_autosave_report(report, Some(saved))),
+        Err(mut refusal) => {
+            for write in ["local-ref", "file"] {
+                if !refusal.writes.contains(&write) {
+                    refusal.writes.push(write);
+                }
+            }
+            refusal.auto_save = Some(saved);
+            Err(refusal)
+        }
+    }
+}
+
+fn with_autosave_report(mut report: Report, saved: Option<(Value, String)>) -> Report {
     if let Some((row, line)) = saved {
         report.text.insert_str(0, &line);
         report.field("auto_save", row);

@@ -22,6 +22,8 @@ struct Issue {
     exit: u8,
     code: &'static str,
     message: String,
+    /// The auto-save (S1) that ran before the refusal: it wrote a local ref and the record.
+    auto_save: Option<Value>,
 }
 
 impl Issue {
@@ -30,6 +32,7 @@ impl Issue {
             exit,
             code,
             message: message.into(),
+            auto_save: None,
         }
     }
     fn incomplete(message: impl Into<String>) -> Self {
@@ -38,6 +41,9 @@ impl Issue {
     fn json(&self) -> Value {
         if self.exit == 3 {
             json!({"v":1, "code": self.code, "message": self.message, "state":"unknown", "incomplete":true})
+        } else if let Some(row) = &self.auto_save {
+            json!({"v":1, "code": self.code, "message":self.message,
+                "writes":["local-ref","file"], "auto_save": row})
         } else {
             json!({"v":1, "code": self.code, "message":self.message})
         }
