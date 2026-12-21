@@ -5,14 +5,14 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, lookup::TRAILER, require_open, Ctx, Refusal, Report, Result, Worktree,
+    close, current_id, lookup::TRAILER, require_open, shortid, Ctx, Refusal, Report, Result, Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
 const REVIEW_LIMIT: usize = 200;
 
-fn selected_id(ctx: &Ctx, typed: Option<&str>) -> Result<String> {
-    typed.map_or_else(|| current_id(ctx), |typed| ctx.resolve(typed))
+fn selected_id(ctx: &Ctx, typed: Option<&str>, access: shortid::Access) -> Result<String> {
+    typed.map_or_else(|| current_id(ctx), |typed| ctx.resolve_for(typed, access))
 }
 
 pub(super) fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
@@ -220,7 +220,7 @@ pub(super) fn require_all(
 }
 
 pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool) -> Result<Report> {
-    let cid = selected_id(ctx, typed)?;
+    let cid = selected_id(ctx, typed, shortid::Access::Write)?;
     let _lock = ctx.lock(&cid)?;
     crate::signals::arm_stop().map_err(Refusal::failed)?;
     let admin = worktree(ctx, &cid)?;
@@ -329,7 +329,7 @@ fn require_same_head(ctx: &Ctx, admin: &Path, expected: ObjectId) -> Result<()> 
 }
 
 pub(super) fn check(ctx: &Ctx, typed: Option<&str>, base: &str) -> Result<Report> {
-    let cid = selected_id(ctx, typed)?;
+    let cid = selected_id(ctx, typed, shortid::Access::Read)?;
     let admin = worktree(ctx, &cid)?;
     let head = detached_head(ctx, &admin)?;
     let invalid_range =

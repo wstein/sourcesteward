@@ -338,7 +338,7 @@ fn reconcile(ctx: &Ctx, ids: &[String], options: &Options) -> Result<(Vec<Row>, 
         cids.extend(ctx.ids(LIVE)?);
     } else {
         for typed in ids {
-            let cid = ctx.resolve(typed)?;
+            let cid = ctx.resolve_for_write(typed)?;
             if !cids.contains(&cid) {
                 cids.push(cid);
             }

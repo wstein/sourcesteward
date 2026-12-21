@@ -22,7 +22,7 @@ fn heads_text(ctx: &Ctx, change: &Change) -> Vec<String> {
 
 pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
     let cid = match typed {
-        Some(typed) => ctx.resolve(typed)?,
+        Some(typed) => ctx.resolve_for_write(typed)?,
         None => current_id(ctx)?,
     };
     let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;

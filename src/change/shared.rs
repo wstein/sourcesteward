@@ -41,7 +41,7 @@ pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -
 
 /// A change that a command is about to write, and its id.
 pub(super) fn open_change(ctx: &Ctx, typed: &str) -> Result<(String, store::Lock)> {
-    let cid = ctx.resolve(typed)?;
+    let cid = ctx.resolve_for_write(typed)?;
     let lock = ctx.lock(&cid)?;
     crate::signals::arm_stop().map_err(Refusal::failed)?;
     Ok((cid, lock))

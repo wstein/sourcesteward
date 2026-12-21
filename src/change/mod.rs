@@ -221,7 +221,7 @@ fn execute(
             let saved = if options.dry_run { None } else { autosave(&ctx, &id)? };
             // every step after the auto-save goes through `with_autosave`: a refusal reports the save
             let result = (|| {
-                let cid = ctx.resolve(&id)?;
+                let cid = ctx.resolve_for_write(&id)?;
                 publish::preflight(&ctx, &cid, &options)?;
                 let (cid, _lock) = open_change(&ctx, &id)?;
                 publish::publish(&ctx, &cid, options)

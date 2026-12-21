@@ -284,7 +284,7 @@ impl Command {
                 deliver,
                 ..
             } => {
-                let mut subject = versions::resolve(ctx, change.as_deref())?;
+                let mut subject = versions::resolve_for_write(ctx, change.as_deref())?;
                 // S1: record an unsaved rewrite first, so the request binds to a saved head
                 let saved = crate::change::autosave(ctx, &subject.change.id)?;
                 let for_error = saved.clone();
@@ -715,7 +715,7 @@ impl Command {
                 )
             }
             Self::Abandon { change, note, .. } => {
-                let subject = versions::resolve(ctx, change.as_deref())?;
+                let subject = versions::resolve_for_write(ctx, change.as_deref())?;
                 require_open(&subject)?;
                 let ps = subject.current(None)?;
                 let history = load(&subject)?;
@@ -1091,7 +1091,7 @@ fn builds_on(ctx: &Ctx, resolving: &str, finding: ObjectId) -> Result<bool> {
 }
 
 fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, PatchSet)> {
-    let cid = ctx.resolve(target).map_err(|error| {
+    let cid = ctx.resolve_for_write(target).map_err(|error| {
         if error.code == "ambiguous-id" {
             Issue::new(1, "ambiguous", error.message)
         } else {
@@ -1118,7 +1118,7 @@ fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, 
 
 fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
     let head = exact(raw)?;
-    let subject = versions::resolve(ctx, Some(raw)).map_err(|error| {
+    let subject = versions::resolve_for_write(ctx, Some(raw)).map_err(|error| {
         if error.code == "not-a-change" {
             Issue::new(1, "unknown-head", "no review requested for this head")
         } else {
@@ -1132,7 +1132,7 @@ fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
 /// The head as a patch set of the Change that the ID names. The ID, not the head, picks the Change.
 fn for_change_head(ctx: &Ctx, id: &str, raw: &str) -> Result<(Subject, PatchSet)> {
     let head = exact(raw)?;
-    let subject = versions::resolve(ctx, Some(id))?;
+    let subject = versions::resolve_for_write(ctx, Some(id))?;
     let ps = subject.patch(head).map_err(|_| {
         Issue::new(
             2,

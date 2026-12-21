@@ -6,6 +6,7 @@ use super::{
     store::{oid, text},
     Issue, Result,
 };
+use crate::change::shortid::Access;
 use crate::change::{
     id,
     store::{Change, Ctx, CLOSED, LIVE},
@@ -158,6 +159,15 @@ pub(super) fn commit(ctx: &Ctx, rev: &str) -> Result<ObjectId> {
 }
 
 pub(super) fn resolve(ctx: &Ctx, input: Option<&str>) -> Result<Subject> {
+    resolve_for(ctx, input, Access::Read)
+}
+
+/// For a command that changes the review or the Change: see `Ctx::resolve_for_write`.
+pub(super) fn resolve_for_write(ctx: &Ctx, input: Option<&str>) -> Result<Subject> {
+    resolve_for(ctx, input, Access::Write)
+}
+
+fn resolve_for(ctx: &Ctx, input: Option<&str>, access: Access) -> Result<Subject> {
     let typed = input.unwrap_or("HEAD");
     let explicit = typed.strip_prefix("change:").or_else(|| {
         id::normalize(typed)
@@ -165,7 +175,7 @@ pub(super) fn resolve(ctx: &Ctx, input: Option<&str>) -> Result<Subject> {
             .map(|_| typed)
     });
     let cid = if let Some(id) = explicit {
-        ctx.resolve(id)?
+        ctx.resolve_for(id, access)?
     } else {
         let object = commit(ctx, typed)?;
         let found = super::super::lookup::locate(ctx, &object.to_string())?;

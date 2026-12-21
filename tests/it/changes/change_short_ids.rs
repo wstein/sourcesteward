@@ -284,3 +284,144 @@ fn ids_of_12_13_and_64_characters_mix() {
     assert_eq!(doc["change"]["id"], long.as_str(), "{doc}");
     assert!(text(&doc["notes"][0]).contains(&long_closed), "{doc}");
 }
+
+const PROBE_OPEN: &str = "XZ88V3Y8QCZV";
+const PROBE_CLOSED: &str = "XZ88V3Y800000";
+
+/// The prefix `XZ88` fits one open and one closed change: the case of the review probe (D-31b).
+fn probe() -> (Fx, String) {
+    let (fx, _, _) = planted(&[PROBE_OPEN], &[PROBE_CLOSED]);
+    let head = git(&fx.path, &["rev-parse", "HEAD"]);
+    (fx, head)
+}
+
+/// Each command that changes a change or its record, with the prefix `XZ88` in place of `ID`.
+fn writing_commands(head: &str) -> Vec<Vec<String>> {
+    let v = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    vec![
+        v(&["abandon", "ID"]),
+        v(&["reopen", "ID"]),
+        v(&["land", "ID", "--dry-run"]),
+        v(&["publish", "ID", "--dry-run"]),
+        v(&[
+            "prepare",
+            "ID",
+            "--into",
+            "main",
+            "--expect-head",
+            head,
+            "--expect-target",
+            head,
+        ]),
+        v(&["set", "ID", "--wi", "WI-1"]),
+        v(&["label", "ID", "add", "x"]),
+        v(&["save", "ID"]),
+        v(&["repair", "ID", "--dry-run"]),
+        v(&["commit", "ID", "-m", "x"]),
+        v(&["reconcile", "ID", "--dry-run"]),
+    ]
+}
+
+fn with_id(args: &[String], id: &str) -> Vec<String> {
+    args.iter()
+        .map(|a| if a == "ID" { id.to_string() } else { a.clone() })
+        .collect()
+}
+
+fn doc_of(fx: &Fx, args: &[String]) -> (Option<i32>, Value) {
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    args.push("--json");
+    let out = stw(&fx.path, &args);
+    let doc =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{args:?}: {e}: {out:?}"));
+    (out.status.code(), doc)
+}
+
+#[test]
+fn a_command_that_writes_refuses_a_prefix_that_only_the_open_first_rule_resolves() {
+    let (fx, head) = probe();
+    for args in writing_commands(&head) {
+        let before = super::change::state(&fx);
+        let (code, doc) = doc_of(&fx, &with_id(&args, "XZ88"));
+        assert_eq!(code, Some(2), "{args:?}: {doc}");
+        assert_eq!(doc["error"]["code"], "needs-full-id", "{args:?}: {doc}");
+        let message = text(&doc["error"]["message"]);
+        assert!(
+            message.contains(PROBE_OPEN) && message.contains(PROBE_CLOSED),
+            "{args:?}: {message}"
+        );
+        assert!(
+            message.contains("the full id XZ88V3Y8QCZV or the longer prefix XZ88V3Y8Q"),
+            "{args:?}: {message}"
+        );
+        assert!(doc.get("notes").is_none(), "{args:?}: {doc}");
+        assert_eq!(super::change::state(&fx), before, "{args:?} wrote");
+    }
+}
+
+#[test]
+fn a_full_id_and_a_prefix_without_a_closed_match_still_reach_the_command() {
+    let (fx, head) = probe();
+    for args in writing_commands(&head) {
+        // the same commands with an id that needs no precedence get past the lookup
+        for typed in [PROBE_OPEN, "XZ88V3Y8Q"] {
+            let (_, doc) = doc_of(&fx, &with_id(&args, typed));
+            assert_ne!(
+                doc["error"]["code"], "needs-full-id",
+                "{args:?} {typed}: {doc}"
+            );
+            assert_ne!(
+                doc["error"]["code"], "ambiguous-id",
+                "{args:?} {typed}: {doc}"
+            );
+            assert_ne!(doc["error"]["code"], "bad-id", "{args:?} {typed}: {doc}");
+            assert!(doc.get("notes").is_none(), "{args:?} {typed}: {doc}");
+        }
+    }
+}
+
+#[test]
+fn a_command_that_only_reads_keeps_the_precedence() {
+    let (fx, _) = probe();
+    let doc = change(&fx.path, &["show", "XZ88"], 0);
+    assert_eq!(doc["change"]["id"], PROBE_OPEN, "{doc}");
+    assert!(text(&doc["notes"][0]).contains(PROBE_CLOSED), "{doc}");
+    let doc = change(&fx.path, &["label", "XZ88", "list"], 0);
+    assert_eq!(doc["id"], PROBE_OPEN, "{doc}");
+    let args: Vec<String> = ["check", "XZ88", "--base", "HEAD"]
+        .map(String::from)
+        .to_vec();
+    let (_, doc) = doc_of(&fx, &args);
+    assert_ne!(doc["error"]["code"], "needs-full-id", "{doc}");
+}
+
+#[test]
+fn review_commands_that_write_refuse_such_a_prefix_and_status_reads_it() {
+    let (fx, _) = probe();
+    for args in [vec!["start", "change:XZ88"], vec!["abandon", "change:XZ88"]] {
+        let before = super::change::state(&fx);
+        let mut all = args.clone();
+        all.extend(["--as", "coordinator", "--json"]);
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env_remove("STW_MODEL")
+            .arg("review")
+            .args(&all)
+            .output()
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {doc}");
+        assert_eq!(doc["code"], "needs-full-id", "{args:?}: {doc}");
+        assert!(text(&doc["message"]).contains(PROBE_OPEN), "{doc}");
+        assert_eq!(super::change::state(&fx), before, "{args:?} wrote");
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_remove("STW_MODEL")
+        .args(["review", "status", "change:XZ88", "--as", "x", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_ne!(doc["code"], "needs-full-id", "{doc}");
+    assert_eq!(doc["notes"].as_array().map(Vec::len), Some(1), "{doc}");
+}

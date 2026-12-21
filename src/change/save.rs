@@ -103,7 +103,7 @@ pub(super) fn save(
     dry_run: bool,
 ) -> Result<Report> {
     let cid = match typed {
-        Some(typed) => ctx.resolve(typed)?,
+        Some(typed) => ctx.resolve_for_write(typed)?,
         None => current_id(ctx)?,
     };
     let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
@@ -362,7 +362,7 @@ pub(super) fn second_head_warning(
 /// on as before. The save is `stw change save` itself (stamps, backup ref, oplog, carry of a CLEAR).
 /// Returns the report fields and the one line for the text; callers skip it for `--dry-run`.
 pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>> {
-    let Ok(cid) = ctx.resolve(typed) else {
+    let Ok(cid) = ctx.resolve_for_write(typed) else {
         return Ok(None);
     };
     let Ok(change) = ctx.load(&cid) else {
