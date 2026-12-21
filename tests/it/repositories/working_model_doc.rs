@@ -52,6 +52,35 @@ fn stw_lines(text: &str) -> Vec<String> {
     lines
 }
 
+fn help_contains_option(help: &str, flag: &str) -> bool {
+    help.lines()
+        .skip_while(|line| *line != "Options:")
+        .skip(1)
+        .take_while(|line| line.is_empty() || line.starts_with(' '))
+        .filter(|line| line.starts_with("  -") || line.starts_with("      --"))
+        .any(|line| {
+            let mut words = line.split_whitespace();
+            let option = words.next().unwrap();
+            let long = if option.ends_with(',') {
+                words.next()
+            } else {
+                Some(option)
+            };
+            long == Some(flag)
+        })
+}
+
+#[test]
+fn a_flag_must_match_a_complete_help_option() {
+    let help = "Usage: stw example [--usage-only]\n\nOptions:\n      --reviewed  Review is required\n  -h, --help  Print --description-only\n      --root <PATH>\n";
+    assert!(help_contains_option(help, "--reviewed"));
+    assert!(help_contains_option(help, "--help"));
+    assert!(help_contains_option(help, "--root"));
+    assert!(!help_contains_option(help, "--re"));
+    assert!(!help_contains_option(help, "--description-only"));
+    assert!(!help_contains_option(help, "--usage-only"));
+}
+
 #[test]
 fn the_working_model_names_only_commands_and_options_of_the_help() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/working-model.md");
@@ -84,7 +113,7 @@ fn the_working_model_names_only_commands_and_options_of_the_help() {
         }
         for word in words.iter().filter(|w| w.starts_with("--")) {
             let flag = word.split('=').next().unwrap();
-            if !help.contains(flag) {
+            if !help_contains_option(&help, flag) {
                 wrong.push(format!("{line}: `{}` has no {flag}", path.join(" ")));
             }
         }
