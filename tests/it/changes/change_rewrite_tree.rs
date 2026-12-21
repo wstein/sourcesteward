@@ -149,3 +149,17 @@ fn a_checkout_of_the_base_and_a_new_commit_are_no_replacement() {
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
     assert_eq!(refused["error"]["code"], "several-work-heads", "{refused}");
 }
+
+/// The trailer added afterwards: the commit is picked onto its parent again and amended with another message.
+#[test]
+fn a_message_only_rewrite_by_cherry_pick_replaces_the_old_head_and_repair_finds_it() {
+    let (fx, id, ws, old) = saved(1);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
+    git(&ws, &["cherry-pick", &old]);
+    git(&ws, &["commit", "-q", "--amend", "-m", "own1\n\nStw-Id: added afterwards"]);
+    assert_eq!(
+        git(&ws, &["rev-parse", "HEAD^{tree}"]),
+        git(&ws, &["rev-parse", &format!("{old}^{{tree}}")])
+    );
+    assert_replaced(&fx, &id, &ws, &old, "cherry-pick and amend of the message");
+}
