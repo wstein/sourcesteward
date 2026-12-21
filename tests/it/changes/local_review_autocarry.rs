@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json as change, start};
+use super::change::{commit, fixture, git, json as change, start, wcommit};
 use crate::common::Fx;
 
 const TARGET: &str = "refs/heads/staging";
@@ -614,7 +614,7 @@ fn prepare_carries_a_clear_over_a_rebase_when_the_target_changed_a_moved_file() 
     let fx = lines_fixture();
     let (id, ws) = start(&fx.path);
     git(&ws, &["mv", "lines.txt", "moved.txt"]);
-    git(&ws, &["commit", "-qm", "Move lines"]);
+    wcommit(&ws, "Move lines");
     let old = git(&ws, &["rev-parse", "HEAD"]);
     change(&ws, &["save", &id], 0);
     review(&fx.path, "terra-1", &["start", &id], 0);

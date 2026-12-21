@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command, thread};
 
 use serde_json::{json, Value};
 
-use super::change::{commit, fixture, git, json as change, start};
+use super::change::{commit, fixture, gcommit, git, json as change, start};
 
 fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -3232,11 +3232,12 @@ fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
     git(&second, &["reset", "--hard", &head]);
     change(&second, &["save", &other], 0);
     let (legacy, legacy_ws) = start(&fx.path);
-    commit(
+    // a trailer of another change: save does not repair it, the range stays unverified
+    gcommit(
         &legacy_ws,
         "unverified",
         "no ownership trailer\n",
-        "Unverified range",
+        &format!("Unverified range\n\nStw-Id: {other}"),
     );
     change(&legacy_ws, &["save", &legacy], 0);
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -3748,7 +3749,10 @@ fn resolve_by_change_accepts_landed_and_historical_target_heads() {
     let (b, worktree, head) = cross_change_target(&fx.path, "follow-up.txt");
     fs::write(worktree.join("follow-up.txt"), "rewritten evidence\n").unwrap();
     git(&worktree, &["add", "follow-up.txt"]);
-    git(&worktree, &["commit", "--amend", "-qm", "Rewrite evidence"]);
+    git(
+        &worktree,
+        &["commit", "--amend", "-qm", &format!("Rewrite evidence\n\nStw-Id: {b}")],
+    );
     let latest = git(&worktree, &["rev-parse", "HEAD"]);
     let ancestry = Command::new("git")
         .current_dir(&fx.path)

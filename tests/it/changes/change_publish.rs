@@ -120,7 +120,7 @@ fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
     );
 
     // again, after an amend, saved and cleared: the lease is the last push
-    git(&ws, &["commit", "-q", "--amend", "-m", "one, again"]);
+    wamend(&ws, "one, again");
     let two = git(&ws, &["rev-parse", "HEAD"]);
     cleared(&fx, &id, &ws, &two, false);
     let doc = json(
