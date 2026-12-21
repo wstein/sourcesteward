@@ -64,6 +64,13 @@ fn execute(
     let ctx = open_place(args.place, "stw data", repository)?;
     match args.command {
         DataCommand::Append { category, id } => {
+            if category == "changes" {
+                return Err(Refusal::new(
+                    "changes-are-written-by-land",
+                    "the category changes is written by stw change land only",
+                    "stw change land --help",
+                ));
+            }
             let mut text = String::new();
             std::io::stdin()
                 .take(1 << 20)
