@@ -786,6 +786,10 @@ fn lint_against_git(dir: &Path, base: &str, head_rev: &str, head_id: &str) -> Ou
 fn a_lint_diff_failure_is_a_usage_error_with_pinned_git_settings() {
     use std::os::unix::fs::PermissionsExt;
 
+    if !git_available() {
+        eprintln!("git not installed: not run");
+        return;
+    }
     let (repo, base) = real_repo();
     put(repo.path(), "a.txt", b"changed\n");
     let head = commit(repo.path(), "change");
