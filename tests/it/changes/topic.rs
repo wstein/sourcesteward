@@ -231,13 +231,6 @@ impl W {
         self.apply_with(extra, None, &[])
     }
 
-    fn apply_ok(&self) -> Output {
-        self.plan();
-        let o = self.apply(&[]);
-        assert_eq!(o.status.code(), Some(0), "{o:?}");
-        o
-    }
-
     fn remote_refs(&self) -> String {
         git(&self.bare, &["for-each-ref"])
     }

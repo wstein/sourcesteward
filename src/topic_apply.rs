@@ -435,11 +435,12 @@ fn local_delete(
         steps.push(step(6, "ok", "local branch already gone"));
         return Ok(());
     };
-    if local.to_string() != t.head {
+    let local = local.to_string();
+    if local != t.head {
         return Err(fail(
             format!(
                 "step 6: local topic head {} is not the plan head; not deleted",
-                &local.to_string()[..12]
+                &local[..12]
             ),
             steps,
         ));
