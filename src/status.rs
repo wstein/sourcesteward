@@ -382,7 +382,11 @@ impl FetchFact {
             if self.error_escaped {
                 return message.to_string();
             }
-            // Keep the diagnostic on one short line while still escaping terminal controls.
+            if self.via != Some(crate::git_runner::VIA) {
+                return esc(message);
+            }
+            // Keep Git's multi-line diagnostic short; other transport errors can include hostile
+            // URL characters, and their escapes must stay visible.
             let one_line = message.replace(['\r', '\n'], " ");
             let (mut text, truncated) = crate::github::reads::escape_untrusted(one_line.trim(), 200);
             if truncated {
