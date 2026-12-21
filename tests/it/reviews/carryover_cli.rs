@@ -107,6 +107,7 @@ fn no_exits_one_with_the_result_and_without_a_line() {
 
 fn assert_empty_range(old: bool) {
     if !git_available() {
+        eprintln!("git not installed: not run");
         return;
     }
     let (fx, ids) = rebase_fixture();
