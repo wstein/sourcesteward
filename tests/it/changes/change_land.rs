@@ -243,14 +243,85 @@ fn content_that_differs_is_not_taken_for_landed() {
 #[test]
 fn a_remote_tracking_branch_proves_and_never_moves() {
     let fx = repo();
-    let (id, ws, head) = change_with(&fx, "one");
+    let (id, _ws, head) = change_with(&fx, "one");
     git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
-    let doc = refused(&fx, &ws, &[&id], "landed-upstream");
-    assert_eq!(doc["error"]["next"], "stw sync", "{doc}");
     let before = main_head(&fx);
     let doc = json(&fx.path, &["land", &id, "--into", "origin/main"], 0);
     assert_eq!(doc["moved"], false, "{doc}");
     assert_eq!(main_head(&fx), before);
+    assert_eq!(git(&fx.path, &["rev-parse", "origin/main"]), head);
+}
+
+/// The work is in `origin/<branch>`; the local branch is behind it. Returns the id, the worktree and the work head.
+fn landed_upstream(fx: &Fx, branch: &str) -> (String, PathBuf, String) {
+    let (id, ws, head) = change_with(fx, "one");
+    git(&fx.path, &["update-ref", &format!("refs/remotes/origin/{branch}"), &head]);
+    (id, ws, head)
+}
+
+#[test]
+fn land_fast_forwards_a_target_that_is_behind_upstream_and_closes() {
+    // checked out: the files follow the ref
+    let fx = repo();
+    let (id, ws, head) = landed_upstream(&fx, "main");
+    let base = main_head(&fx);
+    let doc = json(&fx.path, &["land", &id], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["moved"], true, "{doc}");
+    assert_eq!(doc["moved_from"], base.as_str());
+    assert_eq!(doc["moved_to"], head.as_str());
+    assert_eq!(main_head(&fx), head);
+    assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
+    assert!(!ws.exists() && !live(&fx, &id));
+    assert_eq!(git(&fx.path, &["rev-parse", "origin/main"]), head);
+
+    // checked out nowhere: the ref moves with a compare-and-swap
+    let fx = repo();
+    git(&fx.path, &["branch", "release"]);
+    let (id, ws, head) = landed_upstream(&fx, "release");
+    let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
+    assert_eq!(doc["via"], "ref update", "{doc}");
+    assert_eq!(git(&fx.path, &["rev-parse", "release"]), head);
+    assert!(!ws.exists() && !live(&fx, &id));
+    assert_ne!(main_head(&fx), head);
+}
+
+#[test]
+fn the_upstream_fast_forward_is_planned_and_a_dry_run_writes_nothing() {
+    let fx = repo();
+    git(&fx.path, &["branch", "release"]);
+    let (id, ws, head) = landed_upstream(&fx, "release");
+    let before = (snapshot(&fx, &ws), status(&fx.path));
+    let doc = json(&fx.path, &["land", &id, "--into", "release", "--dry-run"], 0);
+    assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert_eq!(doc["would_move"], true, "{doc}");
+    assert_eq!(doc["head"], head.as_str(), "{doc}");
+    assert_eq!((snapshot(&fx, &ws), status(&fx.path)), before);
+}
+
+#[test]
+fn a_target_that_diverged_from_upstream_is_refused_and_untouched() {
+    let fx = repo();
+    git(&fx.path, &["branch", "release"]);
+    let (id, ws, _head) = landed_upstream(&fx, "release");
+    git(&fx.path, &["switch", "-q", "release"]);
+    commit(&fx.path, "local", "l\n", "only here");
+    git(&fx.path, &["switch", "-q", "main"]);
+    let doc = refused(&fx, &ws, &[&id, "--into", "release"], "landed-upstream");
+    assert!(doc["error"]["message"].as_str().unwrap().contains("diverged"), "{doc}");
+}
+
+#[test]
+fn a_local_change_that_the_upstream_fast_forward_would_overwrite_is_refused() {
+    let fx = repo();
+    let (id, ws, _head) = landed_upstream(&fx, "main");
+    put(&fx.path, "one", "mine\n");
+    let before = main_head(&fx);
+    let doc = json(&fx.path, &["land", &id], 1);
+    assert_eq!(doc["error"]["code"], "merge-refused", "{doc}");
+    assert_eq!(main_head(&fx), before);
+    assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "mine\n");
+    assert!(ws.is_dir() && live(&fx, &id));
 }
 
 #[test]
