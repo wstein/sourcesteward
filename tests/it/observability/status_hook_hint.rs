@@ -132,6 +132,40 @@ fn a_hooks_path_that_is_a_regular_file_gives_no_install_advice() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn an_unreadable_hooks_directory_gives_no_install_advice() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let dir = hooks_dir(&fx);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = std::fs::read_dir(&dir).is_err();
+    let (_, text) = status(&fx);
+    let json_output = stw_in(
+        &fx,
+        &[
+            "status",
+            "--root",
+            &path_str(&fx.path),
+            "--offline",
+            "--json",
+        ],
+    );
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !unreadable {
+        eprintln!("directory modes do not prevent reads here: not run");
+        return;
+    }
+    assert!(text.contains("hooks directory"), "{text}");
+    assert!(!text.contains("install with"), "{text}");
+    let fields = hooks(&serde_json::from_slice(&json_output.stdout).unwrap());
+    assert_eq!(
+        fields,
+        json!({"state": "blocked", "reason": "hooks-dir-unusable", "missing": [POST, REF]})
+    );
+}
+
 #[test]
 fn one_hook_ours_names_only_the_missing_one() {
     let fx = fixture();
