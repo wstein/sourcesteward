@@ -265,7 +265,7 @@ fn rebase_start(log: &[Entry], new: ObjectId) -> Option<ObjectId> {
 }
 
 /// Did the work in this worktree make `new` out of `old`, so that `new` replaces `old` and is no second tip? The HEAD
-/// reflog is followed from `new` back, through commits (`commit`), folds (`absorb`, `stw change absorb`) and rebases, in
+/// reflog is followed from `new` back, through commits (`commit`, `cherry-pick`), folds (`absorb`, `stw change absorb`) and rebases, in
 /// any order and number, until it reaches `old` or a commit above it. At least one fold or rebase must stand on the way
 /// (commits alone are a plain `commit` edge). Once a rebase was crossed every commit of `old` must be taken over by `new`
 /// (same patch, same author and message, one commit of its own that touches the same paths, or the same paths). A reset
@@ -282,15 +282,18 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
         if changed && (at == old || is_ancestor(&ctx.repo, old, at)?) {
             return Ok(!rebased || all_taken_over(ctx, old, new, true)?);
         }
-        // a reset right below commits of this worktree: they were made after it, on other ground
+        // a reset or checkout right below commits of this worktree: they were made after it, on other ground. After a
+        // checkout every commit of `old` must be in `new` again (the commits were made once more, for example with a
+        // cherry-pick and another message); a reset says the old work was dropped on purpose.
         if committed {
-            if let Some(reset) = log
-                .iter()
-                .find(|e| e.new == at)
-                .filter(|e| action(&e.subject).starts_with("reset"))
-            {
+            if let Some((away, checkout)) = log.iter().find(|e| e.new == at).and_then(|e| {
+                let kind = action(&e.subject);
+                (kind.starts_with("reset") || kind.starts_with("checkout"))
+                    .then_some((e, kind.starts_with("checkout")))
+            }) {
                 changed = true;
-                at = reset.old;
+                rebased |= checkout;
+                at = away.old;
                 continue;
             }
         }
@@ -301,7 +304,7 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
         if kind == "absorb" {
             changed = true;
             at = entry.old;
-        } else if kind.starts_with("commit") {
+        } else if kind.starts_with("commit") || kind.starts_with("cherry-pick") {
             committed = true;
             at = entry.old;
         } else if kind.contains("rebase") {
@@ -603,7 +606,7 @@ impl Update {
 }
 
 /// Why an edit replaces the old head, or `None` when the old head stays work of its own. An edit replaces
-/// the old head only if it is recognisably the same work: commit on top, amend, rebase, or an amend or rewrite that
+/// the old head only if it is recognisably the same work: commit on top, amend, rebase, or a rewrite that
 /// keeps the tree; a reflog that shows an amend, or folds and rebases from the old head (`replaced_by_work`), counts too.
 /// `save` and `repair` both ask here.
 fn replaces(
@@ -620,7 +623,7 @@ fn replaces(
     if matches!(class.kind, "amend" | "rebase") && class.same_patches {
         return Ok(Some("same patches"));
     }
-    if matches!(class.kind, "amend" | "rewrite")
+    if class.kind == "rewrite"
         && ctx.repo.find_commit(head)?.tree_id()? == ctx.repo.find_commit(old)?.tree_id()?
     {
         return Ok(Some("same tree"));
