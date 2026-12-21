@@ -448,7 +448,19 @@ fn mentions_merge(
     use gix::glob::wildmatch::Mode;
     let relative: Vec<&BStr> = paths
         .iter()
-        .filter_map(|path| path.as_slice().strip_prefix(directory).map(BStr::new))
+        .filter_map(|path| {
+            let path = path.as_slice();
+            match case {
+                gix::glob::pattern::Case::Sensitive => path.strip_prefix(directory),
+                gix::glob::pattern::Case::Fold => {
+                    let prefix = path.get(..directory.len())?;
+                    prefix
+                        .eq_ignore_ascii_case(directory)
+                        .then(|| &path[directory.len()..])
+                }
+            }
+            .map(BStr::new)
+        })
         .collect();
     if relative.is_empty() {
         return false;

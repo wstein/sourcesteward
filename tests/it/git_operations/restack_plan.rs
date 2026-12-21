@@ -902,6 +902,47 @@ fn a_nested_attribute_file_only_applies_within_its_directory() {
 }
 
 #[test]
+fn a_nested_merge_attribute_respects_case_folding_and_directory_boundaries() {
+    for (attribute_path, ignore_case, expected) in [
+        ("dir/.gitattributes", "true", "unknown"),
+        ("dir/.gitattributes", "false", "clean"),
+        ("di/.gitattributes", "true", "clean"),
+        ("dir2/.gitattributes", "true", "clean"),
+    ] {
+        let s = build_with(
+            vec![
+                (attribute_path, Some("* -merge\n")),
+                ("DIR/file.txt", Some("s1\ns2\ns3\n")),
+            ],
+            vec![("DIR/file.txt", Some("S1\ns2\ns3\n"))],
+            &[vec![("DIR/file.txt", Some("s1\ns2\nS3\n"))]],
+            &[],
+            &[],
+        );
+        let (code, output) = git(&s.fx.path, &["config", "core.ignoreCase", ignore_case]);
+        assert_eq!(code, 0, "{output}");
+        let r = run(&s.fx, &["a", "--onto", "main", "--json"]);
+        let v = r.json();
+        assert_eq!(
+            v["levels"][0]["state"], expected,
+            "{attribute_path}, ignoreCase={ignore_case}: {v}"
+        );
+        if expected == "unknown" {
+            assert_eq!(r.code, 1, "{v}");
+            assert!(
+                v["levels"][0]["reasons"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("merge attribute"),
+                "{v}"
+            );
+        } else {
+            assert_eq!(r.code, 0, "{v}");
+        }
+    }
+}
+
+#[test]
 fn a_merge_attribute_makes_a_clean_result_unknown() {
     let s = build_with(
         vec![(".gitattributes", Some("*.txt merge=union\n"))],
