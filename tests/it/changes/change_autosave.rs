@@ -200,3 +200,22 @@ fn a_review_start_that_refuses_after_the_save_reports_it() {
     assert_eq!(doc["code"], "review-head-moved", "{doc}");
     assert_refused_after_save(&fx, &id, &doc, &saved, &new);
 }
+
+#[test]
+fn a_publish_refused_before_any_push_step_reports_the_save() {
+    let fx = fixture();
+    let (id, _ws, saved, new) = amended(&fx);
+    // no --branch: the preflight refuses, after the save
+    let doc = change(&fx.path, &["publish", &id], 2);
+    assert_eq!(doc["error"]["code"], "bad-branch", "{doc}");
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}
+
+#[test]
+fn a_review_start_that_refuses_its_arguments_reports_the_save() {
+    let fx = fixture();
+    let (id, _ws, saved, new) = amended(&fx);
+    let doc = review(&fx.path, "terra-1", &["start", &id, "--reviewer", "bad id!"], 2);
+    assert_eq!(doc["code"], "usage", "{doc}");
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}

@@ -276,11 +276,11 @@ impl Command {
                 let mut subject = versions::resolve(ctx, change.as_deref())?;
                 // S1: record an unsaved rewrite first, so the request binds to a saved head
                 let saved = crate::change::autosave(ctx, &subject.change.id)?;
+                let for_error = saved.clone();
+                let result = (move || -> Result<Value> {
                 if saved.is_some() {
                     subject = versions::resolve(ctx, Some(&subject.change.id))?;
                 }
-                let for_error = saved.clone();
-                let result = (move || -> Result<Value> {
                 let _lock = if expect_head.is_some() {
                     let lock = ctx.lock(&subject.change.id)?;
                     subject = versions::resolve(ctx, Some(&subject.change.id))?;

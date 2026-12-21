@@ -215,10 +215,14 @@ fn execute(
                 dry_run,
             };
             let saved = if options.dry_run { None } else { autosave(&ctx, &id)? };
-            let cid = ctx.resolve(&id)?;
-            publish::preflight(&ctx, &cid, &options)?;
-            let (cid, _lock) = open_change(&ctx, &id)?;
-            with_autosave(publish::publish(&ctx, &cid, options), saved)
+            // every step after the auto-save goes through `with_autosave`: a refusal reports the save
+            let result = (|| {
+                let cid = ctx.resolve(&id)?;
+                publish::preflight(&ctx, &cid, &options)?;
+                let (cid, _lock) = open_change(&ctx, &id)?;
+                publish::publish(&ctx, &cid, options)
+            })();
+            with_autosave(result, saved)
         }
         Some(ChangeCommand::Prepare {
             id,
@@ -227,11 +231,11 @@ fn execute(
             expect_target,
         }) => {
             let saved = autosave(&ctx, &id)?;
-            let (cid, _lock) = open_change(&ctx, &id)?;
-            with_autosave(
-                land::prepare(&ctx, &cid, &into, &expect_head, &expect_target),
-                saved,
-            )
+            let result = (|| {
+                let (cid, _lock) = open_change(&ctx, &id)?;
+                land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
+            })();
+            with_autosave(result, saved)
         }
         Some(ChangeCommand::Land {
             id,
@@ -245,18 +249,21 @@ fn execute(
         }) => {
             let saved = if dry_run { None } else { autosave(&ctx, &id)? };
             // closing may remove the worktree this was started in: work from the main work tree
-            let ctx = Ctx::open(&ctx.main)?;
-            let (cid, _lock) = open_change(&ctx, &id)?;
-            let options = land::Options {
-                into,
-                checks: check,
-                expect_head,
-                expect_target,
-                reviewed,
-                expires_days,
-                dry_run,
-            };
-            with_autosave(land::land(&ctx, &cid, options), saved)
+            let result = (|| {
+                let ctx = Ctx::open(&ctx.main)?;
+                let (cid, _lock) = open_change(&ctx, &id)?;
+                let options = land::Options {
+                    into,
+                    checks: check,
+                    expect_head,
+                    expect_target,
+                    reviewed,
+                    expires_days,
+                    dry_run,
+                };
+                land::land(&ctx, &cid, options)
+            })();
+            with_autosave(result, saved)
         }
     }
 }
