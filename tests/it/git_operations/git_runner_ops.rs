@@ -110,6 +110,39 @@ fn hex40_accepts_only_lower_case_object_ids() {
 }
 
 #[test]
+fn lint_diff_range_pins_myers() {
+    let args = argv(Op::DiffRange {
+        base: h('1'),
+        head: h('2'),
+    });
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["-c", "diff.algorithm=myers"]),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn lint_diff_range_disables_replacement_objects() {
+    let t = tmp();
+    let runner = Runner::from_env(osv(&[("PATH", "/usr/bin")]));
+    let env = runner
+        .child_env_for(
+            t.path(),
+            &Op::DiffRange {
+                base: h('1'),
+                head: h('2'),
+            },
+        )
+        .unwrap();
+    assert!(
+        env.iter()
+            .any(|(key, value)| key == "GIT_NO_REPLACE_OBJECTS" && value == "1"),
+        "{env:?}"
+    );
+}
+
+#[test]
 fn range_diff_argv_is_fixed_and_pins_the_patch_comparison() {
     // Go TestGuardAllowsOnlyTheReviewedVectors, TestDiffAndLogPinEveryOutputFlag (the rows that apply)
     let v = argv(range_diff());

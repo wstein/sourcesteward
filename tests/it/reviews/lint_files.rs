@@ -781,6 +781,65 @@ fn lint_against_git(dir: &Path, base: &str, head_rev: &str, head_id: &str) -> Ou
     )
 }
 
+#[cfg(unix)]
+#[test]
+fn a_lint_diff_failure_is_a_usage_error_with_pinned_git_settings() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (repo, base) = real_repo();
+    put(repo.path(), "a.txt", b"changed\n");
+    let head = commit(repo.path(), "change");
+    let home = scratch();
+    let fake = home.path().join("git");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    printf 'git version 2.47.3\n'
+    exit 0
+fi
+[ "$GIT_NO_REPLACE_OBJECTS" = 1 ] || { printf 'replace objects not disabled\n' >&2; exit 1; }
+for arg in "$@"; do
+    [ "$arg" = diff.algorithm=myers ] && { printf 'intentional diff failure\n' >&2; exit 1; }
+done
+printf 'myers not pinned\n' >&2
+exit 1
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let comment = home.path().join("review.txt");
+    std::fs::write(
+        &comment,
+        format!("Review: CLEAR head={head} patch-id={PATCH} pr=5\n"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", home.path())
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .args([
+            "lint",
+            "review",
+            comment.to_str().unwrap(),
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--checkout",
+            repo.path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 2, "{}", out_text(&output));
+    assert!(
+        out_text(&output).contains("intentional diff failure"),
+        "{}",
+        out_text(&output)
+    );
+}
+
 #[test]
 fn the_patch_id_is_the_one_of_real_git() {
     if !git_available() {
