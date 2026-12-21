@@ -1790,3 +1790,18 @@ fn a_landing_with_an_expected_target_does_not_take_the_upstream_tip() {
     );
     assert!(doc["error"]["message"].as_str().unwrap().contains("--expect-target"), "{doc}");
 }
+
+#[test]
+fn the_target_takes_the_upstream_tip_when_upstream_has_more_than_the_work() {
+    let fx = repo();
+    git(&fx.path, &["branch", "release"]);
+    let (id, _ws, head) = landed_upstream(&fx, "release");
+    let tip = git(
+        &fx.path,
+        &["commit-tree", &format!("{head}^{{tree}}"), "-p", &head, "-m", "later upstream"],
+    );
+    git(&fx.path, &["update-ref", "refs/remotes/origin/release", &tip]);
+    let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
+    assert_eq!(doc["moved_to"], tip.as_str(), "{doc}");
+    assert_eq!(git(&fx.path, &["rev-parse", "release"]), tip);
+}
