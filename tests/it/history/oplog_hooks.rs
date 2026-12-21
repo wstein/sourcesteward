@@ -937,6 +937,27 @@ fn an_events_file_that_is_a_link_or_a_log_directory_that_is_a_file_is_not_writte
 }
 
 #[test]
+fn a_hooks_directory_that_is_a_file_is_refused_before_writing() {
+    let r = R::new();
+    let hooks = r.dot_git().join("hooks");
+    std::fs::remove_dir_all(&hooks).unwrap();
+    std::fs::write(&hooks, "ordinary file\n").unwrap();
+    let out = r.stw(&["install", "--yes"]);
+    assert_eq!(out.code, 1, "{}{}", out.out, out.err);
+    assert!(out.out.contains("not a readable directory"), "{}", out.out);
+    let status = r.stw(&["status"]);
+    assert!(
+        status
+            .out
+            .contains("not a readable directory; install would be refused"),
+        "{}",
+        status.out
+    );
+    assert_eq!(r.read(&hooks), "ordinary file\n");
+    assert!(!r.oplog_dir().exists());
+}
+
+#[test]
 fn a_hooks_directory_that_cannot_be_written_is_reported_and_nothing_changes() {
     let r = R::new();
     if unsafe { libc::geteuid() } == 0 {
