@@ -1032,6 +1032,33 @@ fn prepare_two_github_repositories_in_the_workspace_need_repo() {
     assert_eq!(prepare(&f).unwrap().repo, "o/s");
 }
 
+#[cfg(unix)]
+#[test]
+fn prepare_ignores_a_rejected_submodule_symlink() {
+    let fx = workspace("https://github.com/o/r.git", Some((OWNER_NAME, OWNER_EMAIL)));
+    let target = fx.path.join("target");
+    gix::init(&target).unwrap();
+    let mut cfg = std::fs::OpenOptions::new()
+        .append(true)
+        .open(target.join(".git/config"))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut cfg,
+        b"[remote \"origin\"]\n\turl = https://github.com/o/other.git\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&target, fx.path.join("link")).unwrap();
+    fx.write(
+        ".gitmodules",
+        "[submodule \"link\"]\n\tpath = link\n\turl = https://github.com/o/other.git\n",
+    );
+    fx.stage_gitlink("link");
+    let mut f = flags();
+    f.repo = None;
+    f.path = Some(path_str(&fx.path));
+    assert_eq!(prepare(&f).unwrap().repo, "o/r");
+}
+
 // ---- the binary against a fake API (cli/lint_test.go) -------------------------------------------------
 
 const TOKEN: &str = "SECRETTOKEN-0123456789";
