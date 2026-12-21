@@ -258,6 +258,14 @@ Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
 does not change the head. For a stacked child, REV can be the head of the
 parent Change.
 
+### Back to an earlier head
+
+`git reset --hard` to a head that the Change already recorded (an earlier `new` of an edge) and then `stw change save` is refused
+with `head-seen-before` (exit 1, nothing written; `next`: `stw change show ID`). `close` and `land` do not refuse: a checkout back to saved work is normal there, and they write the edge as before. The alternative was an edge of its own kind for the way back; that edge would repeat a patch set in the
+sequence of the Change, and the reviews, `supersedes` and the patch-set numbers of that head would need a second meaning. The refusal
+changes none of them. Way on: `git reset --hard` to the recorded head of the Change (named in the message), then commit the new work
+on top, or start a new Change from the earlier head. Resetting to the base of the Change is not refused.
+
 ### Fold into a Change: `stw change absorb`
 
 `stw absorb` puts the staged hunks into the unpushed commits that own the changed lines. In the worktree of a Change

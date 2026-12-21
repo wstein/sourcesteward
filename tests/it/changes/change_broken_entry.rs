@@ -4,7 +4,7 @@ use std::{fs, path::Path, process::Command};
 
 use serde_json::{json, Value};
 
-use super::change::{commit, fixture, git, json as change, start};
+use super::change::{commit, fixture, git, json as change, record, start};
 use crate::common::Fx;
 
 fn review(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
@@ -133,4 +133,60 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
     // the Change list still reads every entry
     let list = change(&fx.path, &["--all"], 0);
     assert!(list.to_string().contains(&broken), "{list}");
+}
+
+#[test]
+fn save_after_a_reset_to_an_earlier_head_writes_no_second_edge_to_it() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let saved = git(&ws, &["rev-parse", "HEAD"]);
+    let before = record(&fx, &id);
+    git(&ws, &["reset", "--hard", &first]);
+    let refused = change(&ws, &["save", &id], 1);
+    assert_eq!(refused["error"]["code"], "head-seen-before", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&first) && message.contains(&saved), "{message}");
+    assert_eq!(record(&fx, &id), before);
+    assert_eq!(git(&fx.path, &["rev-parse", &format!("refs/stw/changes/{id}/head")]), saved);
+    // the way on: back to the recorded head, new work on top
+    git(&ws, &["reset", "--hard", &saved]);
+    let third = commit(&ws, "three.txt", "three\n", "Work three");
+    change(&ws, &["save", &id], 0);
+    let doc = record(&fx, &id);
+    let heads: Vec<&str> = doc["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "edge")
+        .map(|f| f["new"].as_str().unwrap())
+        .collect();
+    assert_eq!(heads.last(), Some(&third.as_str()));
+    let mut unique = heads.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), heads.len(), "{heads:?}");
+}
+
+#[test]
+fn an_ordinary_save_chain_never_repeats_a_head() {
+    let fx = fixture();
+    let (id, ws, _) = two_saved(&fx);
+    git(&ws, &["commit", "-q", "--amend", "-m", "Work two, reworded"]);
+    change(&ws, &["save", &id], 0);
+    commit(&ws, "three.txt", "three\n", "Work three");
+    change(&ws, &["save", &id], 0);
+    let doc = record(&fx, &id);
+    let mut heads: Vec<String> = doc["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "edge")
+        .map(|f| f["new"].as_str().unwrap().to_string())
+        .collect();
+    let count = heads.len();
+    heads.sort_unstable();
+    heads.dedup();
+    assert_eq!(heads.len(), count);
+    let status = review(&ws, "terra-1", &["status", &id], 0);
+    assert!(status.get("warnings").is_none(), "{status}");
 }

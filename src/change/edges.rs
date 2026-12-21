@@ -8,7 +8,7 @@ use std::path::Path;
 use gix::ObjectId;
 use serde_json::json;
 
-use super::Result;
+use super::{Refusal, Result};
 use super::proof::{changed_paths, entry};
 use super::store::{Change, Ctx};
 use crate::patch_id::commit_patch_id;
@@ -720,6 +720,29 @@ pub fn repair(ctx: &Ctx, change: &Change, log: &[Entry]) -> Result<(Change, Vec<
         }
     }
     Ok((next, healed))
+}
+
+/// `save` only: a worktree head that an edge of the change already named would be a second edge to that head, and the
+/// sequence of patch sets would repeat it. `close` and `land` read the worktree as it is (a checkout back to saved work is
+/// normal there) and write the edge as before.
+pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
+    if head != change.head
+        && head != change.base()?
+        && change
+            .facts("edge")
+            .any(|edge| oid(&edge["new"]) == Some(head))
+    {
+        return Err(Refusal::new(
+            "head-seen-before",
+            format!(
+                "the worktree head {head} is an earlier head of {}; saving would record it twice. \
+                 Reset the worktree to the recorded head {} and commit the new work on top",
+                change.id, change.head
+            ),
+            format!("stw change show {}", change.id),
+        ));
+    }
+    Ok(())
 }
 
 /// The facts that `head` adds to the change. Writes nothing.

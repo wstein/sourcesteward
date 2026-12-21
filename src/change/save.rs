@@ -186,6 +186,7 @@ pub(super) fn save(
         head = done.new_head;
         stamped = Some(done);
     }
+    edges::refuse_repeat(&change, head)?;
     let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
     if let Some(base) = explicit {
         update.set_base(base)?;
