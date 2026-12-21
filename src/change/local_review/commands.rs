@@ -805,7 +805,7 @@ fn carry_proven(
     let mut fields =
         json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
     if msg_only {
-        fields["proof"] = json!(if mode == Msg::Stamp { "stamp" } else { "msg-only" });
+        fields["proof"] = json!("msg-only");
     }
     append(ctx, actor, subject, new, new_base, fields, |_, history| {
         let review = Review::from_subject(ctx, subject, history)?;
