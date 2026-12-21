@@ -1662,6 +1662,43 @@ fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static st
     blocker.or(unsaved.then_some("unsaved"))
 }
 
+/// The reason of a land blocker as one sentence and the command that goes on. Reads only; the heads are the ones
+/// `work_heads` finds, short.
+fn blocker_text(ctx: &Ctx, change: &Change, code: &str) -> (String, String) {
+    let id = &change.id;
+    let short = |c: &gix::ObjectId| c.to_string()[..8].to_owned();
+    match code {
+        "several-work-heads" => {
+            let tips: Vec<String> = proof::work_heads(ctx, change)
+                .map(|tips| tips.iter().map(short).collect())
+                .unwrap_or_default();
+            (
+                format!("{} work heads: {}", tips.len(), tips.join(" and ")),
+                format!("stw change repair {id}"),
+            )
+        }
+        "no-commits" => (
+            "the change has no commits of its own".to_owned(),
+            format!("stw change show {id}"),
+        ),
+        "work-head-mismatch" => (
+            format!(
+                "the one work head is not the saved head {}",
+                short(&change.head)
+            ),
+            format!("stw change save {id}"),
+        ),
+        "work-heads-unknown" => (
+            "the worktree has no HEAD reflog: its own commits cannot be told from a moved HEAD".to_owned(),
+            format!("stw change show {id}"),
+        ),
+        _ => (
+            "the worktree is ahead of the saved head".to_owned(),
+            format!("stw change save {id}"),
+        ),
+    }
+}
+
 /// A phase that would deliver is `blocked` while `land` would refuse.
 fn blocked(
     phase: &'static str,
@@ -1785,8 +1822,42 @@ pub(super) fn status_row(
         "topic": subject.change.topic(),
         "claim": crate::change::claim::claim_json(ctx, &subject.change.id),
     });
-    if let Some(code) = land_blocker {
+    // Why the Change does not land as it is: the code, one sentence and the next command. A landable Change has none.
+    let mut blocker: Option<(String, String, String)> = land_blocker.map(|code| {
+        let (reason, next) = blocker_text(ctx, &subject.change, code);
+        (code.to_owned(), reason, next)
+    });
+    if phase == "waiting-for-base" {
+        if let Some(base) = subjects.and_then(|all| base_dependency(&review, all).ok().flatten()) {
+            blocker = Some((
+                "waiting-for-base".to_owned(),
+                format!("waits for its base change {} to land", base.change.id),
+                format!("stw change land {}", base.change.id),
+            ));
+        }
+    }
+    if phase == "awaiting-re-review" {
+        if let [.., earlier, current] = subject.versions.as_slice() {
+            if matches!(
+                review.overview(*earlier).assessment.verdict,
+                "clear" | "clear-carried"
+            ) {
+                blocker = Some((
+                    "review-outdated".to_owned(),
+                    format!(
+                        "the CLEAR is on {}, the saved head is {}",
+                        &earlier.head.to_string()[..8],
+                        &current.head.to_string()[..8]
+                    ),
+                    format!("stw review status {}", subject.change.id),
+                ));
+            }
+        }
+    }
+    if let Some((code, reason, next)) = blocker {
         row["land_blocker"] = json!(code);
+        row["land_blocker_reason"] = json!(reason);
+        row["land_blocker_next"] = json!(next);
     }
     Ok(row)
 }

@@ -387,7 +387,13 @@ current patch set exists (a +1, or a CLEAR of the author or owner) but none bloc
 `next_action` is `need-independent-clear`. `ready-to-land` (and `ready-to-publish`) only holds when the saved head is
 the one work head and no work is unsaved. Otherwise the phase is `blocked` and the item has `land_blocker` with the code
 that `land` refuses with: `several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`, or `unsaved`
-(the worktree is ahead of the saved head). The text row ends with `land blocked: CODE`. A null `commit_count` or
+(the worktree is ahead of the saved head). The text row ends with `land blocked: CODE`. Every item that does not land as it is
+also carries `land_blocker_reason` (one sentence, for example `2 work heads: 2bb0878d and 20dbdadc`) and `land_blocker_next` (the
+command that goes on, for example `stw change repair ID`); a Change that lands has none of the three fields. Two codes join the
+list above, for a Change that is not `blocked` by the heads: `waiting-for-base` (phase `waiting-for-base`; the reason names the
+base Change, the next command is `stw change land BASE`) and `review-outdated` (phase `awaiting-re-review` while an earlier patch
+set has a CLEAR; the reason names that head and the saved head). The fields are read-only (no write, no rebase) and additive,
+`schema_version` stays 2. A null `commit_count` or
 `net_diff` comes with `stats_reason` (`several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`,
 `foreign-commit`, `merge-commit`, `limit`, `time-budget`, `records-incomplete`, `diff-unavailable`, `unreadable`); the text row
 ends with `counts unknown: CODE`.
