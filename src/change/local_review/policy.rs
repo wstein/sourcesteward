@@ -516,6 +516,7 @@ pub(super) fn compare_msg_only(
     old_base: ObjectId,
     new: PatchSet,
     new_base: ObjectId,
+    stamp: bool,
 ) -> Result<String> {
     let refuse = |message| Issue::new(1, "msg-only-unproved", message);
     if old_base != new_base {
@@ -550,10 +551,36 @@ pub(super) fn compare_msg_only(
         if a_parents.next().is_some() || b_parents.next().is_some() {
             return Err(refuse("message-only carry requires a linear range"));
         }
-        for oid in [before, after] {
-            crate::change::trailer::verify(ctx, cid, oid).map_err(|_| {
-                refuse("message-only carry requires unchanged canonical Stw-Id trailers")
-            })?;
+        if stamp {
+            // the save added the line: the new commit has the canonical trailer, and its message is the old one with
+            // that line appended (or the old one unchanged); the old commit needs no trailer
+            let ok = crate::change::trailer::verify(ctx, cid, after).is_ok() && {
+                let (old_text, new_text): (&[u8], &[u8]) =
+                    (a_info.message.as_ref(), b_info.message.as_ref());
+                old_text == new_text || {
+                    let trimmed = &old_text[..old_text
+                        .iter()
+                        .rposition(|b| *b != b'\n')
+                        .map_or(0, |last| last + 1)];
+                    crate::change::trailer::lacks_trailer(ctx, before).unwrap_or(false)
+                        && crate::change::trailer::prepared_message(ctx, cid, trimmed)
+                            .is_ok_and(|mut text| {
+                                text.push(b'\n');
+                                text == new_text
+                            })
+                }
+            };
+            if !ok {
+                return Err(refuse(
+                    "stamp carry requires the new message to be the old one plus the Stw-Id line of the Change",
+                ));
+            }
+        } else {
+            for oid in [before, after] {
+                crate::change::trailer::verify(ctx, cid, oid).map_err(|_| {
+                    refuse("message-only carry requires unchanged canonical Stw-Id trailers")
+                })?;
+            }
         }
         let message = std::str::from_utf8(b_info.message.as_ref())
             .map_err(|_| refuse("message-only carry requires a readable commit message"))?;

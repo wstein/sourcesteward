@@ -139,6 +139,21 @@ pub(super) fn lacks_trailer(ctx: &Ctx, oid: ObjectId) -> Result<bool> {
     Ok(none)
 }
 
+/// Every line of the `Stw-Id` key is exactly this Change's line (once or repeated, as a squash leaves it) and there is
+/// at least one. `false`: none (`lacks_trailer`), or one that names another Change or is malformed.
+fn names_only(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
+    let commit = ctx.repo.find_commit(oid)?;
+    let line = canonical_line(cid);
+    let mut lines = candidates(commit.message_raw()?).peekable();
+    let any = lines.peek().is_some();
+    Ok(any && lines.all(|l| l == line.as_slice()))
+}
+
+/// The commit has `Stw-Id` lines and one of them names another Change or is malformed.
+pub(super) fn has_foreign(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
+    Ok(!lacks_trailer(ctx, oid)? && !names_only(ctx, cid, oid)?)
+}
+
 /// The commits of the Change above `base` up to `head`, oldest first, merges aside: the commits that no
 /// local or remote-tracking branch contains. A base that is older than the work after a rebase would
 /// otherwise list the commits of the target as the Change's own.
@@ -169,7 +184,7 @@ pub(super) fn own_commits(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<V
     Ok(out)
 }
 
-/// `prepare` and `land`: every own commit of the Change up to `tip` has a `Stw-Id` line.
+/// `prepare` and `land`: every own commit of the Change up to `tip` has `Stw-Id` lines, and each names this Change.
 pub(super) fn require_all(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<()> {
     for oid in own_commits(ctx, base, tip)? {
         if lacks_trailer(ctx, oid)? {
@@ -177,6 +192,16 @@ pub(super) fn require_all(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -
                 "missing-change-trailer",
                 format!("commit {oid} of change {cid} has no Stw-Id: {cid} trailer; save adds it"),
                 format!("stw change save {cid}"),
+            ));
+        }
+        if has_foreign(ctx, cid, oid)? {
+            return Err(Refusal::new(
+                "foreign-change-trailer",
+                format!(
+                    "commit {oid} of change {cid} has a Stw-Id line that is not `Stw-Id: {cid}`; \
+                     reword the commit with `stw change commit --amend` (the head) or an interactive rebase, then save"
+                ),
+                "stw change commit --help",
             ));
         }
     }

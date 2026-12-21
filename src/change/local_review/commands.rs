@@ -680,7 +680,7 @@ impl Command {
                     &subject,
                     (old, new),
                     base.as_deref(),
-                    msg_only,
+                    if msg_only { Msg::Free } else { Msg::No },
                     &carry_conditions(&actor, old, new),
                 )
             }
@@ -718,6 +718,15 @@ impl Command {
     }
 }
 
+/// How a carry treats the commit messages: the patch IDs and range diff of `No`, a message-only rewrite of `Free` (`stw
+/// review carry --msg-only`), or `Stamp`: the new messages are the old ones plus the `Stw-Id` line that `save` adds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Msg {
+    No,
+    Free,
+    Stamp,
+}
+
 /// Append the carry action when the proof holds. The only writer of a carry; `extra` adds conditions that are
 /// checked again inside the append, against the history the action is written on.
 fn carry_proven(
@@ -726,9 +735,10 @@ fn carry_proven(
     subject: &Subject,
     (old, new): (PatchSet, PatchSet),
     base: Option<&str>,
-    msg_only: bool,
+    mode: Msg,
     extra: &dyn Fn(&Review<'_>) -> Result<()>,
 ) -> Result<Value> {
+    let msg_only = mode != Msg::No;
     let (from, to) = (old.head.to_string(), new.head.to_string());
     if old.number >= new.number {
         return Err(Issue::new(
@@ -778,7 +788,15 @@ fn carry_proven(
                 "message-only carry requires recorded review bases",
             ));
         }
-        policy::compare_msg_only(ctx, &subject.change.id, old, old_base, new, new_base)?
+        policy::compare_msg_only(
+            ctx,
+            &subject.change.id,
+            old,
+            old_base,
+            new,
+            new_base,
+            mode == Msg::Stamp,
+        )?
     } else {
         policy::compare(ctx, old, old_base, new, new_base)?
     };
@@ -787,7 +805,7 @@ fn carry_proven(
     let mut fields =
         json!({"kind":"carry", "from":from,"patch_id":patch_id,"votes":votes,"body":body});
     if msg_only {
-        fields["proof"] = json!("msg-only");
+        fields["proof"] = json!(if mode == Msg::Stamp { "stamp" } else { "msg-only" });
     }
     append(ctx, actor, subject, new, new_base, fields, |_, history| {
         let review = Review::from_subject(ctx, subject, history)?;
@@ -869,14 +887,24 @@ fn carry_conditions(
 /// only the directly preceding patch set carries, its request is open, and the CLEAR is not from the carrier or
 /// from the owner. The row is written by the carrier; the reviewer of the original stays the reviewer.
 pub(in crate::change) fn carry_after_rewrite(ctx: &Ctx, cid: &str) -> Option<Value> {
-    match auto_carry(ctx, cid) {
+    carry_after(ctx, cid, Msg::No)
+}
+
+/// The same carry after `stw change save` added the missing `Stw-Id` lines: it holds only when every tree, author and
+/// parent is unchanged and each new message is the old one plus that line (`policy::compare_msg_only`).
+pub(in crate::change) fn carry_after_stamp(ctx: &Ctx, cid: &str) -> Option<Value> {
+    carry_after(ctx, cid, Msg::Stamp)
+}
+
+fn carry_after(ctx: &Ctx, cid: &str, mode: Msg) -> Option<Value> {
+    match auto_carry(ctx, cid, mode) {
         Ok(None) => None,
         Ok(Some(done)) => Some(done),
         Err(issue) => Some(json!({"carried":false, "reason":issue.code})),
     }
 }
 
-fn auto_carry(ctx: &Ctx, cid: &str) -> Result<Option<Value>> {
+fn auto_carry(ctx: &Ctx, cid: &str, mode: Msg) -> Result<Option<Value>> {
     let subject = versions::resolve(ctx, Some(&format!("change:{cid}")))?;
     require_open(&subject)?;
     let new = subject.current(None)?;
@@ -908,7 +936,7 @@ fn auto_carry(ctx: &Ctx, cid: &str) -> Result<Option<Value>> {
         &subject,
         (old, new),
         None,
-        false,
+        mode,
         &carry_conditions(&actor, old, new),
     )?;
     Ok(Some(json!({

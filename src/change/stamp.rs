@@ -2,7 +2,7 @@
 //!
 //! Only the own commits of the Change are rewritten (`trailer::own_commits`: above the base, in no local or
 //! remote-tracking branch), and only their messages: every tree, author and parent order stays. A commit with a
-//! foreign or malformed trailer is never touched (`check` and `commit --amend` refuse it). The detached HEAD of the worktree moves with a
+//! foreign or malformed trailer is refused, never repaired; repeated lines of this Change's own are accepted. The detached HEAD of the worktree moves with a
 //! compare-and-swap on the head the save read, after a backup ref and an op log line for the old head.
 use std::path::Path;
 use std::time::Duration;
@@ -26,13 +26,23 @@ pub(super) struct Done {
     pub rewritten: Vec<(ObjectId, ObjectId)>,
 }
 
-/// The own commits without a `Stw-Id` line, oldest first. A commit that has a line, also a foreign or malformed one, is
-/// left as it is: `check` and `commit --amend` refuse it, the save does not repair it.
+/// The own commits without a `Stw-Id` line, oldest first. A commit with a line that is not this Change's is refused and
+/// never repaired; a repeated line of this Change (a squash) is accepted.
 pub(super) fn missing(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> Result<Vec<ObjectId>> {
     let mut out = Vec::new();
     for oid in trailer::own_commits(ctx, base, head)? {
         if trailer::lacks_trailer(ctx, oid)? {
             out.push(oid);
+        } else if trailer::has_foreign(ctx, cid, oid)? {
+            return Err(Refusal::new(
+                "invalid-change-trailer",
+                format!(
+                    "commit {oid} of change {cid} has a Stw-Id line that is not `Stw-Id: {cid}`; \
+                     reword the commit with `stw change commit --amend` (the head) or an interactive rebase; \
+                     a commit of a parent Change below yours is no error: name the base with `stw change save {cid} --base REV`"
+                ),
+                "git log -1 --format=%B",
+            ));
         }
     }
     if !out.is_empty() && has_merge(ctx, base, head)? {

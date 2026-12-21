@@ -222,17 +222,21 @@ Commit and amend leave saving the Change record to `stw change save`.
 with `git commit` in its worktree. Only the own commits are rewritten: the commits above the base of the record that no
 local or remote-tracking branch contains. The base, commits outside the Change and landed commits stay as they are.
 The rewrite changes messages only: trees, authors and order stay, and a commit that has the trailer keeps its id
-unless a parent below it changed. A commit with another Change's trailer or a malformed one is refused
-(`invalid-change-trailer`); so is a Change with a merge commit when a trailer is missing (`change-has-merge`).
+unless a parent below it changed. A commit with a `Stw-Id` line that is not this Change's, or malformed, is refused
+(`invalid-change-trailer`); repeated lines of this Change's own id, as a squash leaves them, stay allowed. A commit of a
+parent Change below yours is one of those: name the base with `save --base REV`, which also limits the commits that
+are rewritten. A Change with a merge commit and a missing trailer is refused (`change-has-merge`).
 The worktree HEAD moves with a compare-and-swap on the head the save read (`worktree-head-moved` when it changed).
 Before that, `refs/stw/backup/<run>/1` holds the old head and the op log has a line for it. JSON has `stamped` (the
 rewritten commits as `old`/`new`) and `backup_ref`; with `--dry-run` `stamped` lists the commits that would change
-and nothing is written. The new head replaces the old one (no second work head). A CLEAR of the old head is not
-carried over: the carry of a message-only rewrite needs the trailer on the old commits as well
-(`src/change/local_review/policy.rs`), so the new head needs a new review.
+and nothing is written. The new head replaces the old one (no second work head). A CLEAR of the old head is carried
+over to the new head when every tree, author and parent is unchanged and each new message is the old one plus the
+`Stw-Id: ID` line of this Change (`proof: stamp`, `compare_msg_only` in `src/change/local_review/policy.rs`); the old
+commits need no trailer. Any other change of a message or tree, or another trailer, does not carry.
 
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
-(`missing-change-trailer`, next step `stw change save ID`). A Change that the target already contains is not checked.
+(`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change
+(`foreign-change-trailer`). A Change that the target already contains is not checked.
 
 `stw change save` records a new base by itself only after a rebase that keeps
 the patches of every commit. After a rebase with conflict resolution the

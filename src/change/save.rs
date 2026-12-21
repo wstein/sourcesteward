@@ -174,10 +174,15 @@ pub(super) fn save(
         .map(|rev| explicit_base(ctx, &cid, rev, head))
         .transpose()?;
     // the commits of the change without a `Stw-Id` get it; the worktree moves to the rewritten head
-    let lacking = stamp::missing(ctx, &cid, change.base()?, head)?;
+    // (the base the owner names with `--base` limits it, as it limits `base-foreign-commit`)
+    let stamp_base = match explicit {
+        Some(base) => base,
+        None => change.base()?,
+    };
+    let lacking = stamp::missing(ctx, &cid, stamp_base, head)?;
     let mut stamped = None;
     if !lacking.is_empty() && !dry_run {
-        let done = stamp::apply(ctx, &cid, change.base()?, head, &path)?;
+        let done = stamp::apply(ctx, &cid, stamp_base, head, &path)?;
         head = done.new_head;
         stamped = Some(done);
     }
@@ -228,7 +233,10 @@ pub(super) fn save(
         } else {
             vec!["local-ref", "file"]
         };
-        if matches!(update.kind, Some("rebase" | "rewrite")) {
+        if stamped.is_some() {
+            // the messages changed by the added `Stw-Id` line only: `compare_msg_only` in stamp mode decides
+            carry = local_review::carry_after_stamp(ctx, &cid);
+        } else if matches!(update.kind, Some("rebase" | "rewrite")) {
             carry = local_review::carry_after_rewrite(ctx, &cid);
         }
     }
