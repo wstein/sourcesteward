@@ -133,7 +133,7 @@ fn counter_run(repo: &gix::Repository, blob: ObjectId) -> std::result::Result<u6
     let text = String::from_utf8_lossy(&obj.data).into_owned();
     text.split(' ')
         .next()
-        .and_then(|n| n.parse::<u64>().ok())
+        .and_then(canonical)
         .ok_or_else(|| format!("{COUNTER_REF} does not hold a run number"))
 }
 
@@ -168,7 +168,10 @@ pub fn take_run_with(
             Some(blob) => counter_run(repo, blob)?,
             None => 0,
         };
-        let run = counted.max(existing).saturating_add(1);
+        let run = counted
+            .max(existing)
+            .checked_add(1)
+            .ok_or_else(|| "backup run number overflow".to_string())?;
         let blob = repo
             .write_blob(format!("{run} {}", nonce()).as_bytes())
             .map_err(|e| e.to_string())?

@@ -434,6 +434,37 @@ fn put_counter(fx: &Fx, text: &str) {
 }
 
 #[test]
+fn exhausted_backup_counter_does_not_reuse_the_last_run() {
+    let (fx, commit) = plain_repo();
+    let max = u64::MAX.to_string();
+    put_counter(&fx, &format!("{max} seed"));
+    let repo = fx.repo();
+    let before = refname_value(&fx, COUNTER_REF);
+    let err = undo::take_run_with(&repo, 5, &mut |_| {}).unwrap_err();
+    assert!(err.contains("run number overflow"), "{err}");
+    assert_eq!(refname_value(&fx, COUNTER_REF), before);
+
+    put_counter(&fx, "5 seed");
+    fx.set_ref(&format!("refs/stw/backup/{max}/1"), commit);
+    let before = refname_value(&fx, COUNTER_REF);
+    let err = undo::take_run_with(&repo, 5, &mut |_| {}).unwrap_err();
+    assert!(err.contains("run number overflow"), "{err}");
+    assert_eq!(refname_value(&fx, COUNTER_REF), before);
+}
+
+#[test]
+fn backup_counter_requires_canonical_positive_decimal() {
+    for number in ["+5", "05", "0"] {
+        let (fx, _) = plain_repo();
+        put_counter(&fx, &format!("{number} seed"));
+        let before = refname_value(&fx, COUNTER_REF);
+        let err = undo::take_run_with(&fx.repo(), 5, &mut |_| {}).unwrap_err();
+        assert!(err.contains("does not hold a run number"), "{err}");
+        assert_eq!(refname_value(&fx, COUNTER_REF), before);
+    }
+}
+
+#[test]
 fn a_lost_race_for_the_first_run_takes_the_next_number() {
     let (fx, _) = plain_repo();
     let repo = fx.repo();
