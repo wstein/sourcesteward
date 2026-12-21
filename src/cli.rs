@@ -82,6 +82,10 @@ use add_cmd::*;
 mod inspect_cmd;
 use inspect_cmd::*;
 
+#[path = "cli/topic.rs"]
+mod topic_cmd;
+use topic_cmd::*;
+
 pub use status_cmd::{MAX_TIMEOUT, MIN_TIMEOUT, parse_timeout};
 
 const EXIT_CODES: &str = "\
@@ -181,6 +185,12 @@ enum Command {
     /// Watch GitHub activity and print transitions (read-only)
     #[command(after_help = WATCH_HELP)]
     Watch(WatchArgs),
+    /// Land a topic branch on main: `plan` reads and writes a plan file, `apply` (owner only) pushes it fast-forward
+    #[command(subcommand_required = true, arg_required_else_help = true, after_help = TOPIC_HELP)]
+    Topic {
+        #[command(subcommand)]
+        command: TopicCommand,
+    },
     /// Check work products against the working rules (read-only)
     #[command(subcommand_required = true, arg_required_else_help = true, after_help = EXIT_CODES)]
     Lint {
@@ -250,6 +260,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Prove(_) => "prove",
         Command::Absorb(_) => "absorb",
         Command::ReadyCheck(_) => "ready-check",
+        Command::Topic { .. } => "topic",
         Command::Lint {
             command: LintCommand::Review(_),
         } => "lint review",
@@ -291,6 +302,7 @@ fn run(command: Command) -> Result<u8> {
     match command {
         Command::Status(a) => run_status(a),
         Command::ReadyCheck(a) => run_ready_check(a),
+        Command::Topic { command } => run_topic(command),
         Command::Tidy {
             command: TidyCommand::Plan(a),
         } => {

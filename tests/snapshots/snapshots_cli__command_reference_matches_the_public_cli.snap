@@ -33,6 +33,7 @@ Commands:
   worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
+  topic        Land a topic branch on main: `plan` reads and writes a plan file, `apply` (owner only) pushes it fast-forward
   lint         Check work products against the working rules (read-only)
   help         Print this message or the help of the given subcommand(s)
 
@@ -3677,6 +3678,101 @@ stw watch --changes watches the local Changes instead of GitHub (no network, no 
   Interval: --interval DURATION from 1s [default: 2s].
 
 See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw topic`
+
+```text
+Land a topic branch on main: `plan` reads and writes a plan file, `apply` (owner only) pushes it fast-forward
+
+Usage: stw topic <COMMAND>
+
+Commands:
+  plan   Read a topic branch and write the plan of its fast-forward landing on main (the plan file is the only write)
+  apply  Carry out a plan: push topic to main (fast-forward only), then delete the topic branch; owner only
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+`plan` reads (git, the GitHub API and the local reviews) and writes one plan file: the state of the world and the steps
+`apply` would take. The read starts with `git fetch origin`, which writes the remote-tracking refs; nothing else is
+written. `apply` is for the owner and refuses when STW_AGENT is set (also when it is empty). It reads the whole state
+again and compares it field by field with the plan; any deviation refuses with exit 2 and writes nothing. Only when
+everything is equal it pushes the topic to main (fast-forward only, no force, no tags), waits for GitHub to report the
+pull request as merged, then deletes the topic branch on the remote (only while it is still at the planned head) and
+locally. A plan has no expiry; a plan that is blocked is never applied.
+
+Exit codes:
+  0  plan written and not blocked; apply took every step (or --dry-run listed them)
+  1  plan blocked or a read failed; apply stopped after a step (push refused, PR not MERGED after the push, a delete
+     failed); `apply FILE --resume` takes the steps after the push
+  2  usage error, or apply refused (nothing was written)
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw topic plan`
+
+```text
+Read a topic branch and write the plan of its fast-forward landing on main (the plan file is the only write)
+
+Usage: stw topic plan [OPTIONS] --pr <N> --out <FILE> <BRANCH>
+
+Arguments:
+  <BRANCH>
+          Local and remote topic branch (short name)
+
+Options:
+      --pr <N>
+          Pull request number of the topic
+
+      --out <FILE>
+          Plan file to write (outside the repository)
+
+      --github <OWNER/NAME>
+          Repository OWNER/NAME on GitHub [default: the GitHub origin of the repository]
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+          [default: .]
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw topic apply`
+
+```text
+Carry out a plan: push topic to main (fast-forward only), then delete the topic branch; owner only
+
+Usage: stw topic apply [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          Plan file written by `stw topic plan`
+
+Options:
+      --dry-run
+          Compare and list the steps; take none (with --resume: check what a resume needs)
+
+      --resume
+          Take the steps after the push, when an earlier run stopped there
+
+      --json
+          Print one JSON object instead of text
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

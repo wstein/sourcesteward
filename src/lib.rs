@@ -50,6 +50,8 @@ pub mod tidy_oracle;
 pub mod tidy_rebase;
 pub mod tidy_similarity;
 pub mod tidy_squash;
+pub mod topic;
+pub mod topic_apply;
 pub mod undo;
 pub mod version;
 pub mod watch;
