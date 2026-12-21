@@ -388,7 +388,8 @@ impl FetchFact {
             // Keep Git's multi-line diagnostic short; other transport errors can include hostile
             // URL characters, and their escapes must stay visible.
             let one_line = message.replace(['\r', '\n'], " ");
-            let (mut text, truncated) = crate::github::reads::escape_untrusted(one_line.trim(), 200);
+            let (mut text, truncated) =
+                crate::github::reads::escape_untrusted(one_line.trim(), 200);
             if truncated {
                 text.push('…');
             }

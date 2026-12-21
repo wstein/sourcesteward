@@ -324,7 +324,10 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
         Err(e) => {
             rec.state = "unknown".into();
             if o.update {
-                refuse(&mut rec, format!("cannot read checkout: {}", esc(&e.to_string())));
+                refuse(
+                    &mut rec,
+                    format!("cannot read checkout: {}", esc(&e.to_string())),
+                );
             }
             return rec;
         }
@@ -356,7 +359,10 @@ pub fn agent_rules(root: &Path, gh: Option<&Client>, o: &RulesOpts) -> RulesRec 
             } else if rec.head.is_none() {
                 "the checkout has no commits"
             } else if let Some(d) = &rec.default_ref {
-                &format!("{} does not exist (origin/HEAD points to a missing ref)", esc(d))
+                &format!(
+                    "{} does not exist (origin/HEAD points to a missing ref)",
+                    esc(d)
+                )
             } else {
                 "origin has no default branch (no origin/HEAD, origin/main or origin/master)"
             };
@@ -405,7 +411,10 @@ fn update_behind(
             rec.head = Some(target.to_string());
             rec.updated = true;
         }
-        Err(e) => refuse(rec, format!("fast-forward refused: {}", esc(&e.to_string()))),
+        Err(e) => refuse(
+            rec,
+            format!("fast-forward refused: {}", esc(&e.to_string())),
+        ),
     }
     Ok(())
 }
@@ -450,10 +459,19 @@ pub fn render_human(r: &RulesRec) -> String {
         );
     }
     for c in &r.commits {
-        out += &format!("    {} {}  [{}]\n", short(&c.sha), esc(&c.subject), esc(&c.author));
+        out += &format!(
+            "    {} {}  [{}]\n",
+            short(&c.sha),
+            esc(&c.subject),
+            esc(&c.author)
+        );
     }
     for f in &r.files {
-        out += &format!("    {} {}\n", if is_sensitive(f) { "!" } else { " " }, esc(f));
+        out += &format!(
+            "    {} {}\n",
+            if is_sensitive(f) { "!" } else { " " },
+            esc(f)
+        );
     }
     if !r.flagged.is_empty() {
         out += &format!(
@@ -476,7 +494,11 @@ pub fn render_human(r: &RulesRec) -> String {
     if !r.foreign.is_empty() {
         out += &format!(
             "    info: new commits by {} (not the configured git identity)\n",
-            r.foreign.iter().map(|name| esc(name)).collect::<Vec<_>>().join(", ")
+            r.foreign
+                .iter()
+                .map(|name| esc(name))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     match r.action.as_str() {

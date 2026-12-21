@@ -259,7 +259,10 @@ fn dry_run_shows_the_result_and_changes_nothing() {
         },
     );
     assert_eq!(rec.action, "would-update");
-    assert_eq!(rec.fetch, "skipped-offline", "an offline dry run never fetches");
+    assert_eq!(
+        rec.fetch, "skipped-offline",
+        "an offline dry run never fetches"
+    );
     assert_eq!(rec.commits.len(), 2);
     assert_eq!(rec.head.as_deref(), Some(r.old.to_string().as_str()));
     let text = render_human(&rec);
@@ -1079,7 +1082,11 @@ fn the_rules_run_refuses_a_refspec_that_writes_outside_the_namespace_and_writes_
         assert_eq!(rec.fetch, "failed", "{spec}");
         assert!(!rec.updated, "{spec}");
         let shown = spec.trim_start_matches('+');
-        assert!(rec.reason.contains(&format!("\"{shown}\"")), "{spec}: {}", rec.reason);
+        assert!(
+            rec.reason.contains(&format!("\"{shown}\"")),
+            "{spec}: {}",
+            rec.reason
+        );
         assert!(
             rec.reason.contains("writes outside refs/remotes/origin/*"),
             "{spec}: {}",
@@ -1106,7 +1113,6 @@ fn the_rules_run_checks_the_refspec_only_when_it_fetches() {
     assert_ne!(tracking_tip(&fx), o1);
 }
 
-
 #[test]
 fn a_refused_refspec_is_escaped_once_and_truncation_is_visible() {
     let (fx, _origin, _) = with_local_origin();
@@ -1116,12 +1122,14 @@ fn a_refused_refspec_is_escaped_once_and_truncation_is_visible() {
     assert_eq!(rec.action, "refused", "{}", rec.reason);
     let text = render_human(&rec);
     for rendered in [&rec.reason, &text] {
-        assert!(rendered.contains("\"refs/heads/topic\\u{202e}:refs/heads/"), "{rendered}");
+        assert!(
+            rendered.contains("\"refs/heads/topic\\u{202e}:refs/heads/"),
+            "{rendered}"
+        );
         assert!(rendered.contains("…\" of origin"), "{rendered}");
         assert!(!rendered.contains('\u{202e}'), "{rendered:?}");
     }
 }
-
 
 #[test]
 fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
@@ -1134,29 +1142,44 @@ fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
     assert!(text.contains("topic\\u{202e}end is checked out"), "{text}");
     assert!(!text.contains('\u{202e}'), "{text:?}");
     let missing = fx.path.join("missing\u{1b}[31m");
-    let rec = agent_rules(fx.path.parent().unwrap(), None, &RulesOpts {
-        path: Some(missing),
-        ..run_opts(&fx, true)
-    });
+    let rec = agent_rules(
+        fx.path.parent().unwrap(),
+        None,
+        &RulesOpts {
+            path: Some(missing),
+            ..run_opts(&fx, true)
+        },
+    );
     let text = render_human(&rec);
     assert!(text.contains("missing\\u{1b}[31m"), "{text}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
 }
-
 
 fn verify_rules_fetch_tag_choice(apply: bool) {
     let (fx, _origin, _) = with_local_origin();
     let tag = fx.tip("main");
     fx.set_ref("refs/tags/localtag", tag);
     use std::io::Write;
-    let mut cfg = std::fs::OpenOptions::new().append(true).open(fx.path.join(".git/config")).unwrap();
-    cfg.write_all(b"[fetch]\n\tprune = true\n\tpruneTags = true\n").unwrap();
-    let rec = agent_rules(fx.path.parent().unwrap(), None, &RulesOpts {
-        apply,
-        ..plan_opts(&fx, false)
-    });
+    let mut cfg = std::fs::OpenOptions::new()
+        .append(true)
+        .open(fx.path.join(".git/config"))
+        .unwrap();
+    cfg.write_all(b"[fetch]\n\tprune = true\n\tpruneTags = true\n")
+        .unwrap();
+    let rec = agent_rules(
+        fx.path.parent().unwrap(),
+        None,
+        &RulesOpts {
+            apply,
+            ..plan_opts(&fx, false)
+        },
+    );
     assert_eq!(rec.fetch, "ok", "{rec:?}");
-    assert_eq!(fx.repo().find_reference("refs/tags/localtag").is_ok(), !apply, "apply={apply}: {rec:?}");
+    assert_eq!(
+        fx.repo().find_reference("refs/tags/localtag").is_ok(),
+        !apply,
+        "apply={apply}: {rec:?}"
+    );
 }
 
 #[test]
@@ -1174,13 +1197,17 @@ fn a_rules_plan_ignores_an_unreadable_nested_submodule() {
     let j = crate::synchronization::sync_journal::setup();
     j.w.git(&j.ws, &["fetch", "-q", "origin"]);
     std::fs::write(j.sub.join(".git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
-    let rec = agent_rules(&j.w.base, None, &RulesOpts {
-        path: Some(j.ws.clone()),
-        update: true,
-        apply: false,
-        offline: true,
-        ..Default::default()
-    });
+    let rec = agent_rules(
+        &j.w.base,
+        None,
+        &RulesOpts {
+            path: Some(j.ws.clone()),
+            update: true,
+            apply: false,
+            offline: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(rec.action, "would-update", "{rec:?}");
     assert_eq!(rec.dirty, 0, "{rec:?}");
     assert_eq!(j.tip(&j.ws), j.ws_old);
@@ -1206,7 +1233,13 @@ fn the_rules_preview_escapes_remote_names_paths_and_commit_text() {
         ..Default::default()
     };
     let text = render_human(&rec);
-    for expected in ["origin/main\\u{202e}", "subject\\u{1b}[31m", "author\\u{202e}", "rules/a\\u{202e}", "other\\u{1b}[32m"] {
+    for expected in [
+        "origin/main\\u{202e}",
+        "subject\\u{1b}[31m",
+        "author\\u{202e}",
+        "rules/a\\u{202e}",
+        "other\\u{1b}[32m",
+    ] {
         assert!(text.contains(expected), "{text}");
     }
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
