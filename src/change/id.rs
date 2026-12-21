@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn the_leading_four_bits_choose_the_first_character() {
         assert_eq!(encode(1 << 60), "H000000000000");
-        assert_eq!(encode(15 << 60), "ZZ".to_string() + &"0".repeat(11));
+        assert_eq!(encode(15 << 60), "Z000000000000");
         assert_eq!(encode((1 << 60) - 1), "GZZZZZZZZZZZZ");
     }
 
