@@ -1,4 +1,5 @@
 //! Explicit authoring and review checks for the Stw-Id commit trailer.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use gix::ObjectId;
@@ -142,10 +143,40 @@ pub(super) fn has_foreign(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
     Ok(!lacks_trailer(ctx, oid)? && !names_only(ctx, cid, oid)?)
 }
 
+/// The tips of every local branch and remote-tracking ref, except the branches this Change published itself (a
+/// worktree of a Change is detached, so a commit on any other branch is somebody else's work: `main`, `develop`, a
+/// colleague's topic). The commits below these tips are never counted as the Change's and never stamped.
+fn branch_tips(ctx: &Ctx, cid: &str) -> Result<Vec<ObjectId>> {
+    let mut own = BTreeSet::new();
+    if let Ok(change) = ctx.load(cid) {
+        for fact in change.facts("published") {
+            if let (Some(remote), Some(branch)) = (fact["remote"].as_str(), fact["branch"].as_str())
+            {
+                own.insert(format!("refs/heads/{branch}"));
+                own.insert(format!("refs/remotes/{remote}/{branch}"));
+            }
+        }
+    }
+    let mut tips = Vec::new();
+    for prefix in ["refs/heads/", "refs/remotes/"] {
+        for found in ctx.repo.references()?.prefixed(prefix)? {
+            let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            let name = found.name().as_bstr().to_string();
+            if own.contains(&name) {
+                continue;
+            }
+            if let Ok(id) = found.peel_to_id() {
+                tips.push(id.detach());
+            }
+        }
+    }
+    Ok(tips)
+}
+
 /// The commits of the Change above `base` up to `head`, oldest first, merges aside. Left out are the commits that are not
-/// the Change's: those the main line (`main` or `master`, local or remote-tracking) or the landing target already has, and
-/// those of the work of another open Change below `head` (a stacked parent). A branch or a remote-tracking ref that
-/// points at a commit of the Change, as `publish` leaves one, does not take the commit out: it still needs its trailer.
+/// the Change's: those a local branch or a remote-tracking ref has (`main`, `develop`, a colleague's topic), except the
+/// branch this Change published itself, which still needs its trailers; those the landing target already has; and
+/// those of the work of another open Change below `head` (a stacked parent).
 /// A base that is older than the work after a rebase would otherwise list the commits of the target as the Change's own.
 pub(super) fn own_commits(
     ctx: &Ctx,
@@ -159,15 +190,7 @@ pub(super) fn own_commits(
     }
     let mut hidden = vec![base];
     hidden.extend(target);
-    for name in ["main", "master"] {
-        let mut names = vec![format!("refs/heads/{name}")];
-        for remote in ctx.repo.remote_names() {
-            names.push(format!("refs/remotes/{remote}/{name}"));
-        }
-        for refname in names {
-            hidden.extend(ctx.reference(&refname)?);
-        }
-    }
+    hidden.extend(branch_tips(ctx, cid)?);
     for other in ctx.ids(super::store::LIVE)? {
         if other == cid {
             continue;
@@ -190,26 +213,11 @@ pub(super) fn own_commits(
 }
 
 /// The base that the head's own work stands on, found from the head alone: the parent of the lowest commit on the
-/// first-parent line from `head` down that is the Change's. A commit is not, when the main line (`main` or `master`,
-/// local or remote-tracking) or the work head of another open Change already has it, or when it has a `Stw-Id` line of
-/// another Change. A commit without a `Stw-Id` line counts as own (`save` stamps it). `None`: no own commit, or a merge
+/// first-parent line from `head` down that is the Change's. A commit is not, when a branch (see `branch_tips`)
+/// has it, or when it has a `Stw-Id` line of another Change (the saved work of another open Change has one). A commit without a `Stw-Id` line counts as own (`save` stamps it). `None`: no own commit, or a merge
 /// or a root commit on the line (no single base).
 pub(super) fn own_base(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Option<ObjectId>> {
-    let mut tips = Vec::new();
-    for name in ["main", "master"] {
-        let mut names = vec![format!("refs/heads/{name}")];
-        for remote in ctx.repo.remote_names() {
-            names.push(format!("refs/remotes/{remote}/{name}"));
-        }
-        for refname in names {
-            tips.extend(ctx.reference(&refname)?);
-        }
-    }
-    for other in ctx.ids(super::store::LIVE)? {
-        if other != cid {
-            tips.extend(ctx.reference(&format!("{}{other}/head", super::store::LIVE))?);
-        }
-    }
+    let tips = branch_tips(ctx, cid)?;
     let mut at = head;
     let mut own = false;
     loop {

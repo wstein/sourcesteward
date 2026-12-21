@@ -782,8 +782,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         }
         if let Some(base) = class.base {
             next.add_fact("base", json!({"v": base.to_string(), "why": "rebase"}));
-        } else if matches!(class.kind, "rewrite" | "amend")
-            && !is_ancestor(&ctx.repo, base, head)?
+        } else if matches!(class.kind, "rewrite" | "amend") && !is_ancestor(&ctx.repo, base, head)?
         {
             // the recorded base left the history of the head: it bounds no range any more, so the base is
             // written with the head, in this one update

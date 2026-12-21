@@ -346,6 +346,7 @@ fn a_head_that_only_moved_there_keeps_the_base_and_says_nothing_is_written() {
     git(&cws, &["checkout", "-q", "--detach", &made]);
     let doc = json(&fx.path, &["save", &child], 0);
     assert_eq!(doc["kind"], "move", "{doc}");
+    assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     assert_eq!(base_of(&fx, &child), first);
 }
 
@@ -403,4 +404,88 @@ fn a_commit_of_another_change_below_the_own_commits_is_the_base() {
     own(&cws, &child, "c", "c\n", "child");
     json(&fx.path, &["save", &child], 0);
     assert_eq!(base_of(&fx, &child), other);
+}
+
+/// A commit with the tree of `ws` HEAD and the parent `parent`, made without moving any ref.
+fn side_commit(ws: &Path, parent: &str, message: &str) -> String {
+    let tree = git(ws, &["rev-parse", "HEAD^{tree}"]);
+    git(ws, &["commit-tree", &tree, "-p", parent, "-m", message])
+}
+
+fn message_of(fx: &crate::common::Fx, commit: &str) -> String {
+    git(&fx.path, &["log", "-1", "--format=%B", commit])
+}
+
+/// A colleague's commit on `develop`, a Change started on it, and one own commit saved.
+fn on_a_colleague_branch(remote_only: bool) -> (crate::common::Fx, String, PathBuf, String) {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "HEAD"]);
+    let colleague = side_commit(&fx.path, &main, "colleague");
+    let branch = if remote_only {
+        "refs/remotes/origin/develop"
+    } else {
+        "refs/heads/develop"
+    };
+    git(&fx.path, &["update-ref", branch, &colleague]);
+    let doc = json(
+        &fx.path,
+        &["start", "--name", "work", "--base", &colleague],
+        0,
+    );
+    let id = doc["change"]["id"].as_str().unwrap().to_string();
+    let ws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    own(&ws, &id, "c", "c\n", "own");
+    json(&fx.path, &["save", &id], 0);
+    (fx, id, ws, colleague)
+}
+
+#[test]
+fn a_commit_of_a_side_branch_is_never_stamped_after_a_rewrite_that_leaves_the_base_off() {
+    for remote_only in [false, true] {
+        let (fx, id, ws, colleague) = on_a_colleague_branch(remote_only);
+        let branch = if remote_only {
+            "refs/remotes/origin/develop"
+        } else {
+            "refs/heads/develop"
+        };
+        let main = git(&fx.path, &["rev-parse", "main"]);
+        let amended = side_commit(&fx.path, &main, "colleague, amended");
+        git(&fx.path, &["update-ref", branch, &amended]);
+        git(&ws, &["rebase", "-q", "--onto", &amended, &colleague]);
+        rewrite(&ws, &id, "c", "c, changed\n", "own");
+        let doc = json(&fx.path, &["save", &id], 0);
+        assert_eq!(doc["kind"], "rewrite", "{doc}");
+        assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+        assert_eq!(base_of(&fx, &id), amended, "{doc}");
+        assert!(!message_of(&fx, &amended).contains("Stw-Id"));
+    }
+}
+
+#[test]
+fn a_commit_of_a_side_branch_is_never_stamped_after_a_plain_rebase() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "c", "c\n", "own");
+    json(&fx.path, &["save", &id], 0);
+    let colleague = side_commit(&fx.path, &main, "colleague");
+    git(&fx.path, &["update-ref", "refs/heads/develop", &colleague]);
+    git(&ws, &["rebase", "-q", "--onto", &colleague, &main]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert!(!message_of(&fx, &colleague).contains("Stw-Id"));
+    assert_eq!(base_of(&fx, &id), colleague, "{doc}");
+}
+
+#[test]
+fn a_head_that_a_branch_has_is_no_own_work() {
+    let (fx, child, cws, first, _amended) = stacked_on_an_amended_parent();
+    git(&cws, &["branch", "side"]);
+    let doc = json(&fx.path, &["save", &child], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert!(
+        codes(&doc).contains(&"base-off-the-head".to_string()),
+        "{doc}"
+    );
+    assert_eq!(base_of(&fx, &child), first);
 }
