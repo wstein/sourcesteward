@@ -59,6 +59,23 @@ cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/stub/"
 pack "$T/stub" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_linux_arm64.tar.gz"
 EXPECT="does not list"; chk "a binary without the change commands is refused" refuses "$SMOKE" "$T/out/stw_v${version}_linux_arm64.tar.gz"
 
+# change ids of 13 characters: a stub stw hands the version and the help to the built one and answers the workflow itself
+mkdir "$T/stub13" && cat > "$T/stub13/stw" <<STUB
+#!/usr/bin/env bash
+id=ABCDEFGHJKMNP
+case "\$*" in
+  --version|--help) exec "$STW_BIN" "\$@" ;;
+  "change start"*) repo=\$4; mkdir -p "\$repo/.worktrees/\$id"; echo "{\\"change\\":{\\"id\\":\\"\$id\\"}}" ;;
+  "change list"*|"claim -C"*) echo "\$id" ;;
+  *) exit 0 ;;
+esac
+STUB
+chmod +x "$T/stub13/stw"
+cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/stub13/"
+pack "$T/stub13" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_darwin_arm64.tar.gz"
+out=$("$SMOKE" "$T/out/stw_v${version}_darwin_arm64.tar.gz" 2>&1)
+chk "a change id of 13 characters passes" grep -qF "change ABCDEFGHJKMNP" <<<"$out"
+
 [ -z "$(ls -d "${TMPDIR:-/tmp}"/stw-smoke.* 2>/dev/null)" ] || { FAILN=$((FAILN+1)); echo "FAIL: the smoke test left a temporary directory"; }
 echo "pass $PASS, fail $FAILN"
 [ "$FAILN" -eq 0 ]
