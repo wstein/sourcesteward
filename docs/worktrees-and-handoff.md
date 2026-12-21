@@ -137,6 +137,22 @@ branches are kept. Nothing prunes while reading.
 Change, else `{agent, model, role, since, git_name?}` (`model` is `null`
 without a label; `git_name` only for the agent `human`).
 
+## Clone with the data records: `stw clone`
+
+`stw clone <url> [dir]` changes the filesystem: it runs `git clone`, then `stw data fetch`, so the records under
+`refs/stw/data` arrive with the repository. It lists `.worktrees/` in `.git/info/exclude` of the clone (the one file
+it writes; no Git configuration, no hook, no `user.*`, `credential.*` or `safe.directory`).
+
+Passed through to `git clone`: `--depth`, `--shallow-since`, `--shallow-exclude`, `--single-branch`,
+`--no-single-branch`, `-b/--branch`, `-o/--origin`, `--filter`, `--no-tags`. Other options are a usage error (exit 2).
+`--depth` and `--shallow-*` print a warning (`warnings` in `--json`): the data records may be incomplete.
+`-C PATH` runs as if started in PATH; `--json` prints one object (`dir`, `remote`, `updated`, `warnings`).
+
+- A target directory that exists and is not empty is an error as with git; nothing is written to it.
+- A remote without records is no error: `no stw data on the remote`.
+- When the fetch of the records fails, the clone stays and the exit code is 1 (`data-fetch-failed`); run
+  `stw data fetch` in the clone to catch up.
+
 ## Glossary
 
 - **Change**: the unit of work: an id, a base, a current head and a status in `refs/stw/changes/`, with a detached worktree. Its commits carry the trailer `Stw-Id: ID`, and no other stw trailer.
