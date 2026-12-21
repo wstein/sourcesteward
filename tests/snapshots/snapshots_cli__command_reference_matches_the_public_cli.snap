@@ -29,6 +29,7 @@ Commands:
   change       Reads the open changes: a change is the unit of work instead of a branch
   claim        Claim a local branch or Change, or check who holds its claim
   data         Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
+  clone        Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
   worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
@@ -3111,6 +3112,66 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw clone`
+
+```text
+Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
+
+Usage: stw clone [OPTIONS] <URL> [DIR]
+
+Arguments:
+  <URL>
+          Where to clone from (a path, ssh, git or http(s) address)
+
+  [DIR]
+          Directory to clone into [default: the name of the repository]
+
+Options:
+      --depth <N>
+          Cut the history to N commits (the data records may be incomplete)
+
+      --shallow-since <DATE>
+          Cut the history at this date (the data records may be incomplete)
+
+      --shallow-exclude <REV>
+          Cut the history at this revision (repeatable; the data records may be incomplete)
+
+      --single-branch
+          Fetch only one branch
+
+      --no-single-branch
+          Fetch all branches even with --depth
+
+  -b, --branch <NAME>
+          Check out this branch instead of the one HEAD names
+
+  -o, --origin <NAME>
+          Name of the remote [default: origin]
+
+      --filter <SPEC>
+          Partial clone: omit objects as the filter says (for example blob:none)
+
+      --no-tags
+          Fetch no tags
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Runs `git clone` (options below are passed through), then `stw data fetch`, so the records under refs/stw/data
+arrive with the repository, and lists `.worktrees/` in .git/info/exclude of the clone. Only that file is written; no
+Git configuration. With --depth or --shallow-*, the records may be incomplete (the warning says so).
+A remote without records is no error. When the fetch of the records fails, the clone stays; run `stw data fetch`
+in it later.
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

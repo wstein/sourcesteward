@@ -18,3 +18,7 @@ pub(super) fn run_data(args: crate::change::DataArgs) -> Result<u8> {
         Ok(selected_repo(root, Some(name))?.path)
     }))
 }
+
+pub(super) fn run_clone(args: crate::change::CloneArgs) -> Result<u8> {
+    Ok(crate::change::run_clone(args))
+}

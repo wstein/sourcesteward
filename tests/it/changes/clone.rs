@@ -1,0 +1,173 @@
+//! `stw clone`: `git clone` with passed-through options, then the data records, and `.worktrees/` in
+//! `info/exclude`. Local bare repositories are the remotes; nothing asks the network.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+use super::change::{fixture, git};
+use super::data_store::data;
+use crate::common::Fx;
+
+/// A bare remote with one commit on main; `one` is the working repository that fills it.
+fn remote() -> (tempfile::TempDir, PathBuf, Fx) {
+    let keep = tempfile::tempdir().unwrap();
+    let bare = keep.path().join("origin.git");
+    std::fs::create_dir(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+    let one = fixture();
+    one.set_origin_url(bare.to_str().unwrap());
+    git(&one.path, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    (keep, bare, one)
+}
+
+/// `stw clone ARGS` in `dir`: exit code, standard output, standard error.
+fn clone(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    assert!(dir.is_absolute(), "unconfined");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .arg("clone")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn clone_json(dir: &Path, args: &[&str]) -> (i32, Value) {
+    let mut args = args.to_vec();
+    args.push("--json");
+    let (code, out, err) = clone(dir, &args);
+    let doc = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out:?} {err:?}"));
+    (code, doc)
+}
+
+fn exclude(clone: &Path) -> String {
+    std::fs::read_to_string(clone.join(".git/info/exclude")).unwrap_or_default()
+}
+
+#[test]
+fn a_clone_brings_the_data_records_in_and_excludes_the_worktrees_directory() {
+    let (_keep, bare, one) = remote();
+    data(&one.path, &["append", "backlog", "B-1"], r#"{"n":1}"#);
+    data(&one.path, &["append", "dayboard", "today"], "{}");
+    data(&one.path, &["push"], "");
+    let work = tempfile::tempdir().unwrap();
+    let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "out"]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["updated"], json!(["backlog/B-1"]), "{doc}");
+    let out = work.path().join("out");
+    assert!(out.join("a").is_file(), "the work tree is checked out");
+    let (_, doc) = data(&out, &["read", "backlog", "B-1"], "");
+    assert_eq!(doc["events"], json!([{"n": 1}]));
+    let (_, doc) = data(&out, &["list"], "");
+    assert_eq!(doc["records"].as_array().unwrap().len(), 1, "no local record: {doc}");
+    assert_eq!(git(&out, &["for-each-ref", "refs/stw/data-incoming"]), "");
+    assert!(
+        exclude(&out).lines().any(|l| l == ".worktrees/"),
+        "{}",
+        exclude(&out)
+    );
+    // no identity or hook setting was written to the clone
+    let config = std::fs::read_to_string(out.join(".git/config")).unwrap();
+    for key in ["[user]", "hooksPath", "[credential", "safe"] {
+        assert!(!config.contains(key), "{key} in {config}");
+    }
+}
+
+#[test]
+fn a_remote_without_data_records_is_no_error() {
+    let (_keep, bare, _one) = remote();
+    let work = tempfile::tempdir().unwrap();
+    let (code, out, err) = clone(work.path(), &[bare.to_str().unwrap(), "plain"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("no stw data on the remote"), "{out}");
+    assert!(work.path().join("plain/a").is_file());
+    assert!(exclude(&work.path().join("plain")).contains(".worktrees/"));
+}
+
+#[test]
+fn the_directory_defaults_to_the_name_of_the_remote_and_the_remote_name_follows_origin() {
+    let (_keep, bare, one) = remote();
+    data(&one.path, &["append", "decisions", "D-1"], "{}");
+    data(&one.path, &["push"], "");
+    let work = tempfile::tempdir().unwrap();
+    let (code, doc) = clone_json(work.path(), &["--origin", "up", bare.to_str().unwrap()]);
+    assert_eq!(code, 0, "{doc}");
+    let out = work.path().join("origin");
+    assert!(out.join("a").is_file(), "{doc}");
+    assert_eq!(doc["remote"], "up", "{doc}");
+    assert_eq!(doc["updated"], json!(["decisions/D-1"]), "{doc}");
+    assert_eq!(git(&out, &["remote"]), "up");
+}
+
+#[test]
+fn a_depth_clone_warns_that_the_data_records_may_be_incomplete() {
+    let (_keep, bare, one) = remote();
+    data(&one.path, &["append", "backlog", "B-2"], "{}");
+    data(&one.path, &["push"], "");
+    let work = tempfile::tempdir().unwrap();
+    let url = format!("file://{}", bare.display());
+    let (code, doc) = clone_json(work.path(), &["--depth", "1", &url, "shallow"]);
+    assert_eq!(code, 0, "{doc}");
+    let warnings = doc["warnings"].to_string();
+    assert!(warnings.contains("--depth") && warnings.contains("incomplete"), "{doc}");
+    let out = work.path().join("shallow");
+    assert_eq!(git(&out, &["rev-parse", "--is-shallow-repository"]), "true");
+    assert_eq!(doc["updated"], json!(["backlog/B-2"]), "{doc}");
+    // a full clone has no warning
+    let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "full"]);
+    assert_eq!((code, &doc["warnings"]), (0, &json!([])), "{doc}");
+}
+
+#[test]
+fn an_existing_directory_is_an_error_as_with_git_and_stays_as_it_was() {
+    let (_keep, bare, _one) = remote();
+    let work = tempfile::tempdir().unwrap();
+    let taken = work.path().join("taken");
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("mine"), "x").unwrap();
+    let (code, out, err) = clone(work.path(), &[bare.to_str().unwrap(), "taken"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("already exists"), "{err}");
+    assert_eq!(std::fs::read_to_string(taken.join("mine")).unwrap(), "x");
+    assert!(!taken.join(".git").exists());
+}
+
+#[test]
+fn a_failed_data_fetch_keeps_the_clone_and_names_the_way_to_catch_up() {
+    let (_keep, bare, one) = remote();
+    // a record ref that names a commit whose tree is no event list
+    git(
+        &one.path,
+        &["push", "-q", "origin", "HEAD:refs/stw/data/backlog/BAD"],
+    );
+    let work = tempfile::tempdir().unwrap();
+    let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "kept"]);
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(doc["error"]["code"], "data-fetch-failed", "{doc}");
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(message.contains("stw data fetch"), "{message}");
+    let out = work.path().join("kept");
+    assert!(out.join("a").is_file(), "the clone stays");
+    assert!(exclude(&out).contains(".worktrees/"), "the exclude is written before the fetch");
+    assert_eq!(git(&out, &["for-each-ref", "refs/stw/data-incoming"]), "");
+}
+
+#[test]
+fn an_option_that_stw_does_not_pass_through_is_a_usage_error() {
+    let (_keep, bare, _one) = remote();
+    let work = tempfile::tempdir().unwrap();
+    for bad in ["--upload-pack=touch x", "--config=core.hooksPath=/tmp", "--template=/tmp"] {
+        let (code, _, _) = clone(work.path(), &[bad, bare.to_str().unwrap(), "no"]);
+        assert_eq!(code, 2, "{bad}");
+    }
+    // a URL or directory that starts with a dash is not taken for an option
+    let (code, _, _) = clone(work.path(), &["--", "-oops", "no"]);
+    assert_ne!(code, 0);
+    assert!(!work.path().join("no").exists());
+}

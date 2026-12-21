@@ -166,6 +166,8 @@ enum Command {
     Claim(crate::change::ClaimArgs),
     /// Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
     Data(crate::change::DataArgs),
+    /// Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
+    Clone(crate::change::CloneArgs),
     /// Save and resume a local task checkpoint
     Worktree {
         #[command(subcommand)]
@@ -232,6 +234,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Change(_) => "change",
         Command::Claim(_) => "claim",
         Command::Data(_) => "data",
+        Command::Clone(_) => "clone",
         Command::Sync(SyncArgs {
             sub: Some(SyncCommand::Restore(_)),
             ..
@@ -367,6 +370,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Change(args) => run_change(args),
         Command::Claim(args) => run_claim(args),
         Command::Data(args) => run_data(args),
+        Command::Clone(args) => run_clone(args),
         Command::Inspect { source } => {
             let report = match source {
                 InspectSource::Github { repo, pr } => crate::inspect::published(&repo, pr),

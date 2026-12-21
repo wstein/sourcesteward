@@ -4,6 +4,7 @@
 mod absorb;
 mod args;
 pub(crate) mod claim;
+mod clone_cmd;
 mod close;
 mod conflict_records;
 mod data;
@@ -47,6 +48,7 @@ use args::{ChangeCommand, Place};
 
 pub(crate) use claim::{run as run_claim, ClaimArgs};
 pub(crate) use data::{fetch_note as fetch_data_note, is_public_ref, PUBLIC as PUBLIC_CATEGORIES};
+pub(crate) use clone_cmd::{run as run_clone, CloneArgs};
 pub(crate) use data_cmd::{run as run_data, DataArgs};
 
 use save::*;

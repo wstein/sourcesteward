@@ -22,6 +22,7 @@ Commands:
   change       Reads the open changes: a change is the unit of work instead of a branch
   claim        Claim a local branch or Change, or check who holds its claim
   data         Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
+  clone        Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
   worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out
   watch        Watch GitHub activity and print transitions (read-only)
