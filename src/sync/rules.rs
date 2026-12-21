@@ -207,7 +207,7 @@ fn inspect(
     rec.branch = facts.branch.clone();
     rec.detached = facts.branch.is_none();
     rec.head = facts.head.map(|h| h.to_string());
-    rec.dirty = status::changes(repo, false)?.dirty_paths;
+    rec.dirty = status::changes_opts(repo, false, true)?.dirty_paths;
     rec.fetched_ago = std::fs::metadata(repo.git_dir().join("FETCH_HEAD"))
         .and_then(|m| m.modified())
         .ok()

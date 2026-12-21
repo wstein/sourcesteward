@@ -1119,3 +1119,20 @@ fn a_refused_refspec_is_escaped_once_and_truncation_is_visible() {
         assert!(!rendered.contains('\u{202e}'), "{rendered:?}");
     }
 }
+
+#[test]
+fn a_rules_plan_ignores_an_unreadable_nested_submodule() {
+    let j = crate::synchronization::sync_journal::setup();
+    j.w.git(&j.ws, &["fetch", "-q", "origin"]);
+    std::fs::write(j.sub.join(".git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
+    let rec = agent_rules(&j.w.base, None, &RulesOpts {
+        path: Some(j.ws.clone()),
+        update: true,
+        apply: false,
+        offline: true,
+        ..Default::default()
+    });
+    assert_eq!(rec.action, "would-update", "{rec:?}");
+    assert_eq!(rec.dirty, 0, "{rec:?}");
+    assert_eq!(j.tip(&j.ws), j.ws_old);
+}
