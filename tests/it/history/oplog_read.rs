@@ -807,6 +807,22 @@ fn a_fifo_log_is_refused_without_blocking() {
 }
 
 #[test]
+fn undated_hook_entries_follow_dated_entries() {
+    let fx = Fx::new();
+    oplog(
+        &fx,
+        "refs.log",
+        &(line("unknown", Z, &h('1'), "refs/heads/unknown", "stw", "main")
+            + &line(T, Z, &h('2'), "refs/heads/dated", "stw", "main")),
+    );
+    let v = json(&fx, &["timeline"]);
+    let rows = entries(&v);
+    assert_eq!(rows.len(), 2, "{v}");
+    assert_eq!(rows[0]["time"], T, "{v}");
+    assert_eq!(rows[1]["time"], "unknown", "{v}");
+}
+
+#[test]
 fn a_log_that_is_a_directory_is_not_read_as_a_regular_file() {
     let fx = Fx::new();
     std::fs::create_dir_all(fx.path.join(".git/stw/oplog/refs.log")).unwrap();

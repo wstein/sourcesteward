@@ -355,7 +355,7 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
             order,
         });
     }
-    entries.sort_by_key(|e| (e.epoch, e.order));
+    entries.sort_by_key(|e| (e.time == "unknown", e.epoch, e.order));
     assign_groups(&mut entries);
 
     // gaps from the log files
