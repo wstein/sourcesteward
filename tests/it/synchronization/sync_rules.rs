@@ -259,7 +259,7 @@ fn dry_run_shows_the_result_and_changes_nothing() {
         },
     );
     assert_eq!(rec.action, "would-update");
-    assert_ne!(rec.fetch, "ok", "an offline dry run never fetches");
+    assert_eq!(rec.fetch, "skipped-offline", "an offline dry run never fetches");
     assert_eq!(rec.commits.len(), 2);
     assert_eq!(rec.head.as_deref(), Some(r.old.to_string().as_str()));
     let text = render_human(&rec);
@@ -1105,10 +1105,12 @@ fn the_rules_run_checks_the_refspec_only_when_it_fetches() {
     assert!(!rec.reason.contains("refs/tags/*"), "{}", rec.reason);
     assert_ne!(tracking_tip(&fx), o1);
 }
+
+
 #[test]
 fn a_refused_refspec_is_escaped_once_and_truncation_is_visible() {
     let (fx, _origin, _) = with_local_origin();
-    let hostile = format!("+refs/heads/topic\u{202e}:refs/heads/{}", "x".repeat(220));
+    let hostile = format!("refs/heads/topic\u{202e}:refs/heads/{}", "x".repeat(220));
     add_origin_refspec(&fx, &hostile);
     let rec = agent_rules(fx.path.parent().unwrap(), None, &run_opts(&fx, false));
     assert_eq!(rec.action, "refused", "{}", rec.reason);
@@ -1120,22 +1122,6 @@ fn a_refused_refspec_is_escaped_once_and_truncation_is_visible() {
     }
 }
 
-#[test]
-fn a_rules_plan_ignores_an_unreadable_nested_submodule() {
-    let j = crate::synchronization::sync_journal::setup();
-    j.w.git(&j.ws, &["fetch", "-q", "origin"]);
-    std::fs::write(j.sub.join(".git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
-    let rec = agent_rules(&j.w.base, None, &RulesOpts {
-        path: Some(j.ws.clone()),
-        update: true,
-        apply: false,
-        offline: true,
-        ..Default::default()
-    });
-    assert_eq!(rec.action, "would-update", "{rec:?}");
-    assert_eq!(rec.dirty, 0, "{rec:?}");
-    assert_eq!(j.tip(&j.ws), j.ws_old);
-}
 
 #[test]
 fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
@@ -1155,6 +1141,49 @@ fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
     let text = render_human(&rec);
     assert!(text.contains("missing\\u{1b}[31m"), "{text}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
+}
+
+
+fn verify_rules_fetch_tag_choice(apply: bool) {
+    let (fx, _origin, _) = with_local_origin();
+    let tag = fx.tip("main");
+    fx.set_ref("refs/tags/localtag", tag);
+    use std::io::Write;
+    let mut cfg = std::fs::OpenOptions::new().append(true).open(fx.path.join(".git/config")).unwrap();
+    cfg.write_all(b"[fetch]\n\tprune = true\n\tpruneTags = true\n").unwrap();
+    let rec = agent_rules(fx.path.parent().unwrap(), None, &RulesOpts {
+        apply,
+        ..plan_opts(&fx, false)
+    });
+    assert_eq!(rec.fetch, "ok", "{rec:?}");
+    assert_eq!(fx.repo().find_reference("refs/tags/localtag").is_ok(), !apply, "apply={apply}: {rec:?}");
+}
+
+#[test]
+fn rules_plan_preserves_tags_even_with_prune_tags_configuration() {
+    verify_rules_fetch_tag_choice(false);
+}
+
+#[test]
+fn rules_run_follows_prune_tags_configuration() {
+    verify_rules_fetch_tag_choice(true);
+}
+
+#[test]
+fn a_rules_plan_ignores_an_unreadable_nested_submodule() {
+    let j = crate::synchronization::sync_journal::setup();
+    j.w.git(&j.ws, &["fetch", "-q", "origin"]);
+    std::fs::write(j.sub.join(".git"), "gitdir: /nonexistent/stw/submodule\n").unwrap();
+    let rec = agent_rules(&j.w.base, None, &RulesOpts {
+        path: Some(j.ws.clone()),
+        update: true,
+        apply: false,
+        offline: true,
+        ..Default::default()
+    });
+    assert_eq!(rec.action, "would-update", "{rec:?}");
+    assert_eq!(rec.dirty, 0, "{rec:?}");
+    assert_eq!(j.tip(&j.ws), j.ws_old);
 }
 
 #[test]
