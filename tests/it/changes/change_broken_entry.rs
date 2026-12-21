@@ -472,3 +472,80 @@ fn abandon_with_a_head_ref_moved_outside_stw_says_so() {
     let refused = change(&fx.path, &["abandon", &id], 1);
     assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
 }
+
+#[test]
+fn reviewed_land_agrees_with_the_check_next_to_and_above_a_broken_entry() {
+    let fx = fixture();
+    // an unstacked Change next to a broken one: the check is clear and the reviewed land goes through
+    let (broken, _, _) = two_saved(&fx);
+    let (lone, lws, _) = two_saved(&fx);
+    let lone_head = git(&lws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &lone], 0);
+    let reason = fx.path.join("reason-lone");
+    fs::write(&reason, "Reviewed exact patch").unwrap();
+    let body = reason.to_str().unwrap();
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--head",
+            &lone_head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            body,
+        ],
+        0,
+    );
+    corrupt(&fx, &format!("refs/stw/changes/{broken}/meta"));
+    review(&fx.path, "terra-1", &["check", &lone], 0);
+    git(&fx.path, &["checkout", "-q", "--detach"]);
+    let main = git(&fx.path, &["rev-parse", "refs/heads/main"]);
+    let landed = change(
+        &fx.path,
+        &[
+            "land",
+            &lone,
+            "--reviewed",
+            "--expect-head",
+            &lone_head,
+            "--into",
+            "refs/heads/main",
+            "--expect-target",
+            &main,
+        ],
+        0,
+    );
+    assert_eq!(landed["moved"], true, "{landed}");
+
+    // a child of an unreadable parent: the check cannot say; the reviewed land needs a fast-forward of the target, which a stacked child is not
+    let (parent, pws, _) = two_saved(&fx);
+    let parent_head = git(&pws, &["rev-parse", "HEAD"]);
+    let (child, child_head) = stacked(&fx, &parent_head, "child", "terra-4");
+    corrupt(&fx, &format!("refs/stw/changes/{parent}/meta"));
+    assert_eq!(
+        review(&fx.path, "terra-4", &["check", &child], 3)["code"],
+        "incomplete"
+    );
+    let main = git(&fx.path, &["rev-parse", "refs/heads/main"]);
+    let refused = change(
+        &fx.path,
+        &[
+            "land",
+            &child,
+            "--reviewed",
+            "--expect-head",
+            &child_head,
+            "--into",
+            "refs/heads/main",
+            "--expect-target",
+            &main,
+        ],
+        1,
+    );
+    assert_eq!(
+        refused["error"]["code"], "reviewed-land-needs-fast-forward",
+        "{refused}"
+    );
+}
