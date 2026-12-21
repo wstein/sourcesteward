@@ -23,6 +23,7 @@ cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-c
 ## Release notes
 
 Do not edit `CHANGELOG.md`. Its existing `Unreleased` block is frozen input for the next release draft.
+Exception: a release Change may maintain the block `Draft of X`; the frozen `Unreleased` block stays unchanged.
 Describe each user-visible change in a commit trailer, `User-visible: <one sentence>`; use `Changelog: skip` for changes without user-visible effects.
 The workspace tool `scratch/tools/changelog-draft <repo> --since <tag>` drafts release text from landed commits. The owner reviews and publishes that text.
 
