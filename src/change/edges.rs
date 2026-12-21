@@ -503,6 +503,19 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     candidates.retain(|c| {
         !known.contains(c) && *c != change.head && *c != new && ctx.repo.find_commit(*c).is_ok()
     });
+    // A commit below a head that the record already names (a kept commit, an old or new head of an edge) is part of that
+    // head: the reflog lists the commits of a rewritten chain one by one, the record keeps only its tip.
+    let mut below = Vec::new();
+    for c in candidates.drain(..) {
+        let mut part = false;
+        for k in known.iter().filter(|k| ctx.repo.find_commit(**k).is_ok()) {
+            part |= is_ancestor(&ctx.repo, c, *k)?;
+        }
+        if !part {
+            below.push(c);
+        }
+    }
+    candidates = below;
     // A head that only moved HEAD says nothing about earlier commits.
     let new_is_work = origin(new, log) == "work";
     let head_is_work = change.facts("edge").any(|e| {
