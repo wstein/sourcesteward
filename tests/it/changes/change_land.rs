@@ -1776,3 +1776,17 @@ fn an_unsaved_commit_below_a_worktree_back_at_the_head_is_not_closed_over() {
     );
     assert!(git(&fx.path, &["branch", "--contains", &lost]).is_empty());
 }
+
+#[test]
+fn a_landing_with_an_expected_target_does_not_take_the_upstream_tip() {
+    let fx = repo();
+    let (id, ws, _head) = landed_upstream(&fx, "main");
+    let main = main_head(&fx);
+    let doc = refused(
+        &fx,
+        &ws,
+        &[&id, "--into", "refs/heads/main", "--expect-target", &main],
+        "landed-upstream",
+    );
+    assert!(doc["error"]["message"].as_str().unwrap().contains("--expect-target"), "{doc}");
+}
