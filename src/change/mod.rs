@@ -18,6 +18,7 @@ mod lifecycle;
 pub(crate) mod local_review;
 mod lookup;
 pub(crate) mod meta;
+mod message;
 mod proof;
 mod publish;
 mod reconcile;
@@ -54,6 +55,7 @@ pub(crate) use data::{fetch_note as fetch_data_note, is_public_ref, PUBLIC as PU
 pub(crate) use clone_cmd::{run as run_clone, CloneArgs};
 pub(crate) use reconcile::sync_run as reconcile_open;
 pub(crate) use data_cmd::{run as run_data, DataArgs};
+pub(crate) use message::{run as run_message, watch_messages, MessageArgs};
 
 use save::*;
 pub(crate) use save::autosave;

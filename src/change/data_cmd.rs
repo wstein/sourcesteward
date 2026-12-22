@@ -12,7 +12,7 @@ use super::{data, open_place, Refusal, Result};
 const HELP: &str = "\
 A record is a chain of events under refs/stw/data/<category>/<id>, one canonical JSON object per event; a change
 of a record is a new event. Categories: changes, backlog, decisions, debt-ledger, logbook (public) and dayboard,
-conflicts, conflict-pins (local, never pushed). An id is one name of letters, digits, `_` and `-` (at most 120).";
+conflicts, conflict-pins, messages (local, never pushed; messages are written by `stw message`). An id is one name of letters, digits, `_` and `-` (at most 120).";
 
 #[derive(Args)]
 #[command(subcommand_required = true, arg_required_else_help = true, after_help = HELP)]
@@ -27,7 +27,7 @@ pub(crate) struct DataArgs {
 enum DataCommand {
     /// Changes the repository: append one event (a JSON object from standard input) to a record
     Append {
-        /// changes, backlog, decisions, debt-ledger, logbook, dayboard, conflicts or conflict-pins
+        /// changes, backlog, decisions, debt-ledger, logbook, dayboard, conflicts, conflict-pins or messages
         category: String,
         /// The record
         id: String,
@@ -83,6 +83,13 @@ fn execute(
                     "changes-are-written-by-land",
                     "the category changes is written by stw change land only",
                     "stw change land --help",
+                ));
+            }
+            if category == "messages" {
+                return Err(Refusal::new(
+                    "messages-are-written-by-message",
+                    "the category messages is written by stw message only",
+                    "stw message --help",
                 ));
             }
             let mut text = String::new();

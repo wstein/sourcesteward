@@ -23,8 +23,9 @@ mod tests;
 pub(super) const PREFIX: &str = "refs/stw/data/";
 /// Categories that `stw data push` sends and `stw sync` fetches.
 pub(crate) const PUBLIC: [&str; 5] = ["changes", "backlog", "decisions", "debt-ledger", "logbook"];
-/// Categories that stay in this repository: the dayboard (day state), conflict records and their object pins.
-pub(super) const LOCAL: [&str; 3] = ["dayboard", "conflicts", "conflict-pins"];
+/// Categories that stay in this repository: the dayboard (day state), conflict records and their object pins, and
+/// the messages between agents (`stw message`).
+pub(super) const LOCAL: [&str; 4] = ["dayboard", "conflicts", "conflict-pins", "messages"];
 const ID_LIMIT: usize = 120;
 const EVENT_LIMIT: usize = 999_999;
 
