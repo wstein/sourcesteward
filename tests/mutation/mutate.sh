@@ -1,14 +1,18 @@
 #!/bin/bash
 # Mutation proofs: each mutation breaks one rule in a COPY of the crate; the named test must then fail
 # at its assertion. Usage: mutate.sh SCRATCH_DIR [ID...]   (cargo on PATH). The crate itself is never modified.
-# Exit 0 only if every mutation was killed.
+# Exit 0 only if every mutation was killed. Use --check-selectors for the registry preflight alone.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/../.." && pwd)
-SCRATCH=${1:?usage: mutate.sh SCRATCH_DIR [ID...]}; shift
-ONLY=" $* "
-WORK=$SCRATCH/mut-crate
-export CARGO_TARGET_DIR=$SCRATCH/mut-target
+CHECK_ONLY=0
+if [ "${1:-}" = --check-selectors ]; then
+  if [ "$#" != 1 ]; then echo "usage: mutate.sh --check-selectors" >&2; exit 2; fi
+  CHECK_ONLY=1
+else
+  SCRATCH=${1:?usage: mutate.sh SCRATCH_DIR [ID...]}; shift
+  ONLY=" $* "
+fi
 
 # Each mutation: id | file | old text | new text | test target | test name.
 # Old text must occur exactly once in the file (otherwise the mutation is reported as BAD).
@@ -5929,6 +5933,64 @@ m WR88 'the keys of a page are written in another order' src/watch_reader/cond_s
 m WR89 'a tip with a bad SHA is accepted' src/watch_reader/cond_store.rs \
   'if encode_branch_segment(b).is_none() || !valid_sha(&sha) {' 'if encode_branch_segment(b).is_none() {' \
   watch_reader cond_store_refuses_what_does_not_fit_the_layout
+
+# Check the entire registry before creating a scratch crate or invoking cargo, even for a selected subset.
+# One Perl process caches each source file; selectors are literal bytes, including newlines.
+check_selectors() {
+  for i in "${!IDS[@]}"; do
+    printf '%s\0%s\0%s\0' "${IDS[$i]}" "${FILES[$i]}" "${OLDS[$i]}"
+  done | perl -e '
+    use strict;
+    use warnings;
+    my $src = shift;
+    my (%files, $bad, $total);
+    ($bad, $total) = (0, 0);
+    local $/ = "\0";
+    while (defined(my $id = <STDIN>)) {
+      my $file = <STDIN>;
+      my $old = <STDIN>;
+      die "incomplete selector record\n" unless defined($file) && defined($old);
+      chomp($id, $file, $old);
+      ++$total;
+      if (!exists $files{$file}) {
+        if (open(my $input, "<:raw", "$src/$file")) {
+          local $/;
+          $files{$file} = <$input> // "";
+        } else {
+          $files{$file} = undef;
+        }
+      }
+      if (!defined($files{$file})) {
+        print STDERR "$id BAD MUTATION (cannot read $file)\n";
+        ++$bad;
+        next;
+      }
+      if ($old eq "") {
+        print STDERR "$id BAD MUTATION (empty selector in $file)\n";
+        ++$bad;
+        next;
+      }
+      my ($count, $pos) = (0, 0);
+      while (($pos = index($files{$file}, $old, $pos)) >= 0) {
+        ++$count;
+        $pos += length($old);
+      }
+      if ($count != 1) {
+        print STDERR "$id BAD MUTATION (pattern occurs $count times in $file)\n";
+        ++$bad;
+      }
+    }
+    if ($bad) {
+      print STDERR "$bad bad mutation selectors of $total\n";
+      exit 1;
+    }
+    print "$total mutation selectors match exactly once\n";
+  ' "$SRC"
+}
+check_selectors || exit 1
+if [ "$CHECK_ONLY" = 1 ]; then exit 0; fi
+WORK=$SCRATCH/mut-crate
+export CARGO_TARGET_DIR=$SCRATCH/mut-target
 
 killed=0 bad=0
 for i in "${!IDS[@]}"; do
