@@ -1673,8 +1673,12 @@ m XR11 'the branch name is not escaped in the restore text' src/sync/restore.rs 
   '            escape_untrusted(x.branch.as_deref().unwrap_or("-"), 200).0,' '            x.branch.as_deref().unwrap_or("-"),' \
   sync_restore a_hostile_branch_name_is_escaped_in_the_text
 m XR12 'the expected tip is not part of the compare and swap' src/git_runner.rs \
-  '                a.push(expected.as_str().to_string());
-' '' \
+  '                a.push(format!("stw: sync restore {run}"));
+                a.push(branch.as_str().to_string());
+                a.push(new.as_str().to_string());
+                a.push(expected.as_str().to_string());' '                a.push(format!("stw: sync restore {run}"));
+                a.push(branch.as_str().to_string());
+                a.push(new.as_str().to_string());' \
   sync_journal the_argument_vectors_of_the_journal_operations_are_fixed
 m XR13 'an old tip that is gone is not noticed' src/sync/restore.rs \
   '    if repo.find_commit(old_id).is_err() {' '    if false {' \
@@ -1867,7 +1871,15 @@ m LF36 'lint review: git patch-id runs without --stable' src/git_runner.rs \
   'Op::PatchIdStable => v(&["patch-id", "--stable"]),' 'Op::PatchIdStable => v(&["patch-id"]),' \
   lint_files the_patch_id_is_the_one_of_real_git
 m LF37 'lint review: git diff detects no renames' src/git_runner.rs \
-  '"diff.renames=true",' '"diff.renames=false",' \
+  '                "diff.submodule=short",
+                "-c",
+                "core.attributesFile=/dev/null",
+                "-c",
+                "diff.renames=true",' '                "diff.submodule=short",
+                "-c",
+                "core.attributesFile=/dev/null",
+                "-c",
+                "diff.renames=false",' \
   lint_files the_patch_id_is_the_one_of_real_git
 m LF38 'lint review: the diff is taken between BASE and HEAD, not from the merge base' src/git_runner.rs \
   'a.push(format!("{}...{}", base.as_str(), head.as_str()));' 'a.push(format!("{}..{}", base.as_str(), head.as_str()));' \
@@ -3033,7 +3045,11 @@ m OU22 'oplog undo: the prune has no refs.log lines' src/oplog/undo.rs \
   '                        refname: name,' '                        refname: "refs/stw/other",' \
   oplog_undo the_eleventh_run_prunes_the_oldest_runs_whole_and_never_the_counter_or_the_newest
 m OU23 'oplog undo: the next run number is the counter, not counter plus one' src/oplog/undo.rs \
-  'let run = counted.max(existing).saturating_add(1);' 'let run = counted.max(existing);' \
+  '        let run = counted
+            .max(existing)
+            .checked_add(1)' '        let run = counted
+            .max(existing)
+            .checked_add(0)' \
   oplog_undo the_counter_is_never_reused_after_the_backups_are_pruned
 m OU24 'oplog undo: the way back has --to and --expect swapped' src/oplog/undo.rs \
   '        &expect.to_string(),
@@ -3290,7 +3306,7 @@ m OH30 'oplog hooks: status counts the linked worktrees only' src/oplog/hooks.rs
             show(&i.hooks_dir),' \
   oplog_hooks a_linked_worktree_installs_into_the_common_hooks_and_logs_there
 m OH31 'oplog hooks: status calls every hook of ours executable' src/oplog/hooks.rs \
-  '            executable: md.permissions().mode() & 0o111 != 0,' '            executable: true,' \
+  'executable: rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok(),' 'executable: true,' \
   oplog_hooks status_reports_absent_ours_foreign_and_not_executable
 m OH32 'oplog hooks: print accepts an unknown name' src/oplog/hooks.rs \
   'hook_text(name).map(str::to_string)' 'hook_text(name).or(Some(HOOKS[0].text)).map(str::to_string)' \
@@ -3501,7 +3517,7 @@ m OK35 'oplog undo --keep: a file where a directory is needed is not seen' src/o
   '.is_ok_and(|m| !m.is_dir() && !deleted.contains(dir))' '.is_ok_and(|_| false)' \
   oplog_undo_keep a_file_where_the_target_needs_a_directory_refuses
 m OK36 'oplog undo --keep: an existing entry at the added path is not seen' src/oplog/undo_plan.rs \
-  'if at(rel).symlink_metadata().is_ok() {' 'if false {' \
+  'if let Ok(meta) = at(rel).symlink_metadata() {' 'if let Some(meta) = at(rel).symlink_metadata().ok().filter(|_| false) {' \
   oplog_undo_keep an_ignored_file_in_the_way_refuses_before_the_backup
 m OK37 'oplog undo --keep: a file the target deletes itself counts as in the way' src/oplog/undo_plan.rs \
   '!m.is_dir() && !deleted.contains(dir)' '!m.is_dir()' \
@@ -4688,7 +4704,7 @@ m SQ40 'merge commits of the base are candidates' src/tidy_squash.rs \
   'chain.head(pos).filter(|h| h.parents <= 1)' 'chain.head(pos)' \
   tidy_squash a_merge_commit_on_the_base_is_never_a_candidate
 m SQ41 'the newest of several candidates is taken' src/tidy_squash.rs \
-  '.min_by_key(|h| (h.key.secs, h.id))' '.max_by_key(|h| (h.key.secs, h.id))' \
+  '(older, h.key.secs, h.id)' '(older, std::cmp::Reverse(h.key.secs), h.id)' \
   tidy_squash of_several_commits_with_a_matching_subject_the_oldest_counts
 m SQ42 'the merge commit of the pull request is not the first basis' src/tidy_squash.rs \
   'if let Some(m) = pr.and_then(|p| p.merge_commit) {' 'if let Some(m) = pr.and_then(|p| p.merge_commit).filter(|_| false) {' \
@@ -5473,7 +5489,7 @@ m AB56 'an index equal to HEAD is planned' src/absorb.rs \
   'if changes.is_empty() {' 'if false {' \
   absorb_guards nothing_staged
 m AB57 'a detached head is reported as no commits' src/absorb.rs \
-  'return fail("detached-head", "HEAD is not on a branch");' 'return fail("no-commits", "HEAD is not on a branch");' \
+  '(None, false) => return fail("detached-head", "HEAD is not on a branch"),' '(None, false) => return fail("no-commits", "HEAD is not on a branch"),' \
   absorb_guards detached_head
 m AB58 'the e-mail address of the identity is not read' src/absorb.rs \
   'for key in ["user.name", "user.email"] {' 'for key in ["user.name"] {' \
@@ -5568,10 +5584,7 @@ m AB83 'the oldest target does not decide the rewrite' src/absorb.rs \
   'fixups.iter().map(|(i, _)| *i).max()' 'fixups.iter().map(|(i, _)| *i).min()' \
   absorb_targets two_hunks_go_to_two_commits_and_keep_order
 m AB84 'the rewritten commits are listed newest first' src/absorb.rs \
-  '                .iter()
-                .rev()
-                .map(|r| r.id.to_string())' '                .iter()
-                .map(|r| r.id.to_string())' \
+  'Some(oldest) => self.stack[..=oldest].iter().rev().map(|r| r.id).collect(),' 'Some(oldest) => self.stack[..=oldest].iter().map(|r| r.id).collect(),' \
   absorb_targets rewrite_counts_the_target_and_its_descendants
 m AB85 'the text names no fixup' src/absorb.rs \
   '"{} <- {}"' '"{} {}"' \
@@ -5606,7 +5619,8 @@ m AB94 'blame may fetch missing objects' src/git_runner.rs \
   'set("GIT_NO_LAZY_FETCH", "1".into());' 'let _ = 0;' \
   git_runner_blame the_child_gets_no_lazy_fetch_and_the_other_ops_are_unchanged
 m AB95 'blame has the floor of the other reads' src/git_runner.rs \
-  'Op::BlameLines { .. } => Version(2, 46, 0),' 'Op::BlameLines { .. } => Version(2, 30, 0),' \
+  'Op::BlameLines { .. } | Op::Worktree(_) => Version(2, 46, 0),' 'Op::BlameLines { .. } => Version(2, 30, 0),
+            Op::Worktree(_) => Version(2, 46, 0),' \
   git_runner_ops the_floor_of_every_op_is_declared_and_enforced
 m AB96 'an empty blame range is not refused' src/git_runner.rs \
   'Op::BlameLines { first, last, .. } if *first == 0 || last < first => {' 'Op::BlameLines { first, last, .. } if *first == 99 && last < first => {' \
