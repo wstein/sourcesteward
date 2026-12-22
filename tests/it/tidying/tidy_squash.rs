@@ -564,14 +564,10 @@ fn a_candidate_older_than_the_youngest_branch_commit_ranks_behind_and_stays_a_ca
     };
     let older = on_main(&mut w, "step 0", "", T0 - 2 * 86_400, "old");
     assert_eq!(pick(&w), (Some(older), 1), "alone it is still found");
-    // equal time ranks above an older one, a newer one above both
-    let equal = on_main(&mut w, "step 1", "", youngest, "equal");
-    assert_eq!(pick(&w), (Some(equal), 2));
+    // only an older one ranks behind: an equal time and a newer one are one rank, the oldest of it counts
     let newer = on_main(&mut w, "step 2", "", youngest + 1, "newer");
+    assert_eq!(pick(&w), (Some(newer), 2));
+    let equal = on_main(&mut w, "step 1", "", youngest, "equal");
     on_main(&mut w, "step 2", "", youngest + 2, "newest");
-    assert_eq!(
-        pick(&w),
-        (Some(newer), 4),
-        "of the newer ones the oldest counts"
-    );
+    assert_eq!(pick(&w), (Some(equal), 4));
 }
