@@ -510,7 +510,8 @@ branch name or a full ref name; `--to` is a lower-case hex prefix of an old refl
 `--expect` is the full current value; `--yes` is required. It runs the checks of `undo-plan` (the same function), then:
 (1) takes a run number: the larger of the counter ref `refs/stw/backup-counter` (a blob `<run> <pid>-<nanos>`, compare-and-swap, up to 5
 tries against other writers) and the highest run that exists, plus one. A run number is never reused. A counter that
-was deleted or lowered by hand does not hand out a taken number. (2) creates `refs/stw/backup/<run>/1` on the current value
+was deleted or lowered by hand does not hand out a taken number. A counter that is a symbolic ref or whose blob holds
+no canonical run number, and a highest number that cannot be counted up, are refused and the branch stays. (2) creates `refs/stw/backup/<run>/1` on the current value
 (create-only: an existing ref of that name is an error, whatever its value), (3) removes the backup refs of all but the 10
 highest runs, protecting the run this call just took. A later call may prune it once ten higher runs exist. The counter stays.
 Names other than `<run>/<k>` with canonical positive decimals, without signs or leading zeros, are left alone (`+1/1` and

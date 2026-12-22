@@ -346,6 +346,8 @@ fn start_refuses_a_missing_or_blank_name_and_writes_nothing() {
         Some("\u{200B}"),
         Some("\u{202E} \u{FEFF}"),
         Some("\u{200E}"),
+        Some("\u{2066}\u{2069}"),
+        Some("\u{AD}"),
         Some(" \t\n "),
     ] {
         for dry in [false, true] {

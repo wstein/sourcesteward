@@ -179,7 +179,7 @@ pub(super) fn clean_reason(reason: Option<&str>) -> Result<Option<String>> {
 /// Blanks and invisible format characters (zero-width, direction marks, BOM) say nothing.
 pub(super) fn is_invisible(c: char) -> bool {
     c.is_whitespace()
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{00AD}' | '\u{FEFF}')
 }
 
 /// Remove a worktree that this run created: its folder below `.worktrees/` and its own admin entry.
