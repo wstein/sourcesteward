@@ -1129,8 +1129,7 @@ fn a_different_time_zone_is_noted_on_the_mapping_line() {
     assert!(u.contains(&map_line(m, " (time zone differs)")), "{u:#?}");
 }
 
-#[test]
-fn a_pull_request_head_that_is_not_in_the_branch_is_the_reason_of_the_hint() {
+fn absent_pr_head_plan() -> RepoPlan {
     let mut w = world();
     w.fx.set_origin_url("https://github.com/o/r.git");
     let list: Vec<C> = cs(0, 2)
@@ -1157,15 +1156,47 @@ fn a_pull_request_head_that_is_not_in_the_branch_is_the_reason_of_the_hint() {
         landed.last().unwrap().to_string(),
         MERGE_SECS,
     )];
-    let p = plan_api(&w, prs, PrApi::Client(&cl), &opts());
+    plan_api(&w, prs, PrApi::Client(&cl), &opts())
+}
+
+#[test]
+fn a_pull_request_head_that_is_not_in_the_branch_is_the_reason_of_the_hint() {
+    let p = absent_pr_head_plan();
     let a = &get(&p, "feat").rebase.as_ref().unwrap().api;
     assert_eq!(a.head_in_branch, Some(false), "{a:?}");
     let u = under(&explained(&p), "feat");
+    assert!(
+        u.iter().any(|line| {
+            line.starts_with("pull request: #5") && line.contains("the head is not in the branch")
+        }),
+        "{u:#?}"
+    );
     assert!(
         u.contains(
             &"  hint only: the pull request head is not in the branch; the pull request mapping gives no proof of its own"
                 .to_string()
         ),
+        "{u:#?}"
+    );
+}
+
+#[test]
+fn a_strong_api_report_explains_that_the_mapping_is_no_proof() {
+    // The renderer also accepts a strong API report; the exact-PR-head plan path
+    // normally bypasses this mapping, so exercise the renderer with that report shape.
+    let mut displayed = absent_pr_head_plan();
+    let branch = displayed
+        .branches
+        .iter_mut()
+        .find(|row| row.branch == "feat")
+        .unwrap();
+    let api = &mut branch.rebase.as_mut().unwrap().api;
+    api.strength = stw::tidy_rebase::Strength::Strong;
+    api.head_in_branch = Some(true);
+    api.remaining.clear();
+    let u = under(&explained(&displayed), "feat");
+    assert!(
+        u.contains(&"  strong, but the pull request mapping gives no proof of its own".to_string()),
         "{u:#?}"
     );
 }
