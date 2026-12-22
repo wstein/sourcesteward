@@ -34,7 +34,14 @@ pub(super) fn selected_repo(root: Option<&Path>, name: Option<&str>) -> Result<R
             .join(", ")
     };
     if let Some(n) = name {
-        if let Some(r) = repos.iter().find(|r| r.name == n) {
+        let mut matches = repos.iter().filter(|r| r.name == n);
+        if let Some(r) = matches.next() {
+            if matches.next().is_some() {
+                return Err(Error::usage(format!(
+                    "ambiguous repository {}; use a unique repository name",
+                    escape_name(n)
+                )));
+            }
             return Ok(r.clone());
         }
         let rejected = repo::rejected_paths(&root)
@@ -160,6 +167,16 @@ pub(super) fn workspace(c: &Common, rules_path: Option<&Path>) -> Result<Workspa
             return Err(Error::usage(format!(
                 "unknown repository {bad:?}; the workspace has: {}",
                 known.join(", ")
+            )));
+        }
+        if let Some(ambiguous) = c
+            .repos
+            .iter()
+            .find(|name| known.iter().filter(|known_name| *known_name == *name).count() > 1)
+        {
+            return Err(Error::usage(format!(
+                "ambiguous repository {}; use a unique repository name",
+                escape_name(ambiguous)
             )));
         }
         repos.retain(|r| c.repos.contains(&r.name));

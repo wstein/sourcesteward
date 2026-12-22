@@ -437,6 +437,42 @@ fn a_gitlink_is_listed_and_synced_once() {
     assert_eq!(stw::repo::rejected_paths(&t.ws).len(), 1);
 }
 
+fn assert_ambiguous_repo_selector(args: &[&str]) {
+    let t = setup();
+    t.w.git(&t.w.base, &["clone", "-q", "o.git", "ws/ws"]);
+    write_gitmodules(&t.ws, &["ws"]);
+    for json in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+        command
+            .fixture_env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &t.w.home)
+            .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
+            .current_dir(&t.w.base)
+            .args(args)
+            .arg("--root")
+            .arg(&t.ws);
+        if json {
+            command.arg("--json");
+        }
+        let output = command.output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
+        assert!(error.contains("ambiguous repository"), "{error}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn a_workspace_repo_selector_refuses_an_ambiguous_name() {
+    assert_ambiguous_repo_selector(&["status", "--offline", "--repo", "ws"]);
+}
+
+#[test]
+fn a_single_repo_selector_refuses_an_ambiguous_name() {
+    assert_ambiguous_repo_selector(&["oplog", "timeline", "--repo", "ws"]);
+}
+
 #[test]
 fn a_submodule_named_like_the_root_is_listed_and_a_refused_one_is_reported() {
     let t = setup();

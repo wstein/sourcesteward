@@ -239,7 +239,7 @@ fetch, last_fetch_seconds_ago, requested, action (`none`, `would-update`, `updat
 flagged_files, foreign_authors, updated}.
 
 Shared options: `--json`, `--offline` (no GitHub, no fetch), `--root PATH` (default: the repository or
-superproject of the current directory, else `$STW_ROOT`), `--repo NAME` (repeatable; an unknown name is a usage error).
+superproject of the current directory, else `$STW_ROOT`), `--repo NAME` (repeatable; an unknown or ambiguous name is a usage error).
 
 ## Exit codes
 
