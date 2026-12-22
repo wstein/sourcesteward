@@ -314,8 +314,8 @@ pub(super) fn save(
     Ok(report)
 }
 
-/// A save that records a rewrite or an amend after a rebase leaves the recorded base where it was.
-/// When the chain of own commits is clear, the base that fits is named; the save is not refused.
+/// A save writes the new base itself when the head shows it (`edges::update`). Where it does not, the recorded base
+/// stays; when the chain of own commits is clear, the base that fits is named. The save is not refused.
 pub(super) fn stale_base_warning(
     ctx: &Ctx,
     before: &Change,

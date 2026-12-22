@@ -169,6 +169,24 @@ fn land_reviewed(fx: &Fx, id: &str, head: &str, target: &str, exit: i32) -> Valu
 }
 
 #[test]
+fn a_rebase_that_changed_the_content_records_the_base_and_carries_nothing() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared(&fx);
+    let tip = commit(&fx.path, "upstream", "one\n", "Upstream");
+    git(&ws, &["rebase", "-q", &tip]);
+    fs::write(ws.join("lines.txt"), LINES.replace("l6\n", "l6\nother\n")).unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "--amend", "--no-edit"]);
+    let saved = run(&ws, "terra-1", &["change", "save", &id], 0);
+    assert_eq!(saved["change"]["base"], tip.as_str(), "{saved}");
+    assert_eq!(saved["carry"]["reason"], "patch-id-differs", "{saved}");
+    let ps = version(&fx, &id, 1);
+    assert_ne!(ps["head"], old.as_str());
+    assert_eq!(ps["verdict"], "no-review", "{ps}");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+}
+
+#[test]
 fn land_reviewed_accepts_a_clear_that_stw_carried_over_a_pure_rebase() {
     let fx = lines_fixture();
     let (id, _ws, old) = cleared(&fx);

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json, start, stw};
+use super::change::{commit, fixture, git, json, record, start, stw};
 
 /// A commit that carries the trailer of the change.
 fn own(ws: &Path, id: &str, file: &str, content: &str, title: &str) -> String {
@@ -47,36 +47,101 @@ fn rebased_and_changed() -> (crate::common::Fx, String, PathBuf, String) {
     (fx, id, ws, onto)
 }
 
-#[test]
-fn a_rewrite_after_a_rebase_names_the_base_to_record() {
-    let (fx, id, _ws, onto) = rebased_and_changed();
-    let old = git(&fx.path, &["rev-parse", &format!("{onto}^")]);
-    let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(codes(&doc), ["base-older-than-first-parent"], "{doc}");
-    assert_eq!(doc["warnings"][0]["suggested_base"], onto.as_str(), "{doc}");
-    assert_eq!(doc["change"]["base"], old.as_str(), "{doc}");
+/// A merge above `main` that no branch holds: the line below the own commits has no single base, so a save does not
+/// find one by itself.
+fn merge_of_no_branch(repo: &Path) -> String {
+    let main = git(repo, &["rev-parse", "main"]);
+    let below = git(repo, &["rev-parse", "main^"]);
+    commit(repo, "merged", "m\n", "content of the merge");
+    let tree = git(repo, &["rev-parse", "HEAD^{tree}"]);
+    git(repo, &["reset", "-q", "--hard", &main]);
+    git(
+        repo,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &main,
+            "-p",
+            &below,
+            "-m",
+            "merge",
+        ],
+    )
+}
+
+fn rebase_onto_merge(fx: &crate::common::Fx, ws: &Path) -> String {
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let onto = merge_of_no_branch(&fx.path);
+    git(ws, &["rebase", "-q", "--onto", &onto, &main]);
+    onto
+}
+
+/// Like `rebased_and_changed`, but the head alone does not show where the own work starts.
+fn rebased_onto_a_merge_of_no_branch() -> (crate::common::Fx, String, PathBuf, String) {
+    let fx = fixture();
+    commit(&fx.path, "second", "s\n", "second");
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let onto = rebase_onto_merge(&fx, &ws);
+    rewrite(&ws, &id, "one", "1, changed\n", "one");
+    (fx, id, ws, onto)
+}
+
+fn base_why(fx: &crate::common::Fx, id: &str) -> Vec<(String, String)> {
+    let meta = record(fx, id);
+    meta["facts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no facts: {meta}"))
+        .iter()
+        .filter(|f| f["k"] == "base")
+        .map(|f| {
+            let text = |k: &str| f[k].as_str().unwrap_or_default().to_string();
+            (text("v"), text("why"))
+        })
+        .collect()
 }
 
 #[test]
-fn the_text_names_the_command_with_the_full_base() {
+fn a_rewrite_after_a_rebase_records_the_new_base_itself() {
     let (fx, id, _ws, onto) = rebased_and_changed();
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
+    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("{}^", first_of(&fx, &id))]
+        ),
+        onto
+    );
+    assert_eq!(
+        base_why(&fx, &id).last().unwrap(),
+        &(onto, "rewrite".to_string())
+    );
+}
+
+#[test]
+fn a_rewrite_onto_a_merge_of_no_branch_keeps_the_base_and_names_the_command() {
+    let (fx, id, _ws, onto) = rebased_onto_a_merge_of_no_branch();
+    let old = git(&fx.path, &["rev-parse", "main"]);
     let out = stw(&fx.path, &["save", &id]);
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        text.contains(&format!("warning: the recorded base ")),
-        "{text}"
-    );
+    assert!(text.contains("warning: the recorded base "), "{text}");
     assert!(
         text.contains(&format!("stw change save {id} --base {onto}")),
         "{text}"
     );
+    assert_eq!(base_of(&fx, &id), old);
 }
 
 #[test]
 fn save_base_leaves_no_warning() {
-    let (fx, id, _ws, onto) = rebased_and_changed();
+    let (fx, id, _ws, onto) = rebased_onto_a_merge_of_no_branch();
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
@@ -116,11 +181,11 @@ fn the_usual_saves_have_no_warning() {
 #[test]
 fn an_added_commit_makes_the_chain_unclear_and_gives_no_warning() {
     let fx = fixture();
+    commit(&fx.path, "second", "s\n", "second");
     let (id, ws) = start(&fx.path);
     own(&ws, &id, "one", "1\n", "one");
     json(&fx.path, &["save", &id], 0);
-    let onto = commit(&fx.path, "moved", "m\n", "main moves");
-    git(&ws, &["rebase", "-q", &onto]);
+    rebase_onto_merge(&fx, &ws);
     own(&ws, &id, "two", "2\n", "two");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
@@ -223,13 +288,107 @@ fn a_rebase_before_the_first_save_records_the_base_of_the_head() {
     assert!(is_ancestor(&fx, &amended, &head), "{shown}");
 }
 
+/// A base that `--base` set below a commit of the change that `main` already has.
+fn with_a_deeper_base() -> (crate::common::Fx, String, PathBuf, String) {
+    let fx = fixture();
+    let below = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    let landed = own(&ws, &id, "one", "1\n", "one");
+    own(&ws, &id, "two", "2\n", "two");
+    json(&fx.path, &["save", &id], 0);
+    git(&fx.path, &["merge", "-q", "--ff-only", &landed]);
+    json(&fx.path, &["save", &id, "--base", &below], 0);
+    (fx, id, ws, below)
+}
+
 #[test]
-fn a_rewrite_whose_base_is_still_on_the_head_keeps_it() {
-    let (fx, id, _ws, onto) = rebased_and_changed();
-    let old = git(&fx.path, &["rev-parse", &format!("{onto}^")]);
+fn a_plain_amend_does_not_move_the_base() {
+    let (fx, id, ws, below) = with_a_deeper_base();
+    rewrite(&ws, &id, "two", "2, changed\n", "two");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(base_of(&fx, &id), below, "{doc}");
+}
+
+#[test]
+fn a_plain_amend_does_not_correct_a_base_that_stayed_behind() {
+    let (fx, id, ws, onto) = rebased_onto_a_merge_of_no_branch();
+    json(&fx.path, &["save", &id], 0);
+    let old = base_of(&fx, &id);
+    // main has the merge now, so the head alone shows it
+    git(&fx.path, &["reset", "-q", "--hard", &onto]);
+    rewrite(&ws, &id, "one", "1, changed again\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(base_of(&fx, &id), old, "{doc}");
+}
+
+#[test]
+fn a_rebase_onto_new_ground_replaces_a_base_that_was_named() {
+    let (fx, id, ws, _below) = with_a_deeper_base();
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", &onto]);
+    rewrite(&ws, &id, "two", "2, changed\n", "two");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["change"]["base"], old.as_str(), "{doc}");
+    assert_eq!(base_of(&fx, &id), onto, "{doc}");
+}
+
+#[test]
+fn a_named_base_wins_over_the_one_of_the_head() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let landed = own(&ws, &id, "two", "2\n", "two");
+    json(&fx.path, &["save", &id], 0);
+    let below = git(&fx.path, &["rev-parse", "main"]);
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", &onto]);
+    rewrite(&ws, &id, "two", "2, changed\n", "two");
+    let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
+    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_ne!(below, onto);
+    assert_ne!(landed, onto);
+}
+
+#[test]
+fn a_new_base_that_carries_the_id_of_the_change_is_not_recorded() {
+    let fx = fixture();
+    let old = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(
+        &fx.path,
+        "moved",
+        "m\n",
+        &format!("picked into main\n\nStw-Id: {id}"),
+    );
+    git(&ws, &["rebase", "-q", &onto]);
+    rewrite(&ws, &id, "one", "1, changed\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(base_of(&fx, &id), old, "{doc}");
+}
+
+#[test]
+fn a_child_on_a_grown_parent_records_the_new_parent_head() {
+    let fx = fixture();
+    let (parent, pws) = start(&fx.path);
+    let first = own(&pws, &parent, "p", "p\n", "parent");
+    json(&fx.path, &["save", &parent], 0);
+    let doc = json(&fx.path, &["start", "--name", "child", "--base", &first], 0);
+    let child = doc["change"]["id"].as_str().unwrap().to_string();
+    let cws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    own(&cws, &child, "c", "c\n", "child");
+    json(&fx.path, &["save", &child], 0);
+    let grown = own(&pws, &parent, "p2", "p2\n", "parent grows");
+    json(&fx.path, &["save", &parent], 0);
+    git(&cws, &["rebase", "-q", &grown]);
+    rewrite(&cws, &child, "c", "c, changed\n", "child");
+    json(&fx.path, &["save", &child], 0);
+    assert_eq!(base_of(&fx, &child), grown);
 }
 
 #[test]
@@ -245,17 +404,18 @@ fn equal_titles_make_the_pairing_unclear_and_give_no_warning() {
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
+    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
 }
 
 #[test]
 fn two_different_commits_are_paired_in_order() {
     let fx = fixture();
+    commit(&fx.path, "second", "s\n", "second");
     let (id, ws) = start(&fx.path);
     own(&ws, &id, "one", "1\n", "alpha");
     own(&ws, &id, "two", "2\n", "beta");
     json(&fx.path, &["save", &id], 0);
-    let onto = commit(&fx.path, "moved", "m\n", "main moves");
-    git(&ws, &["rebase", "-q", &onto]);
+    let onto = rebase_onto_merge(&fx, &ws);
     rewrite(&ws, &id, "two", "2, changed\n", "beta");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(codes(&doc), ["base-older-than-first-parent"], "{doc}");
@@ -265,12 +425,12 @@ fn two_different_commits_are_paired_in_order() {
 #[test]
 fn equal_titles_on_the_rewritten_commits_give_no_warning_even_with_a_clear_parent() {
     let fx = fixture();
+    commit(&fx.path, "second", "s\n", "second");
     let (id, ws) = start(&fx.path);
     own(&ws, &id, "one", "1\n", "wip");
     own(&ws, &id, "two", "2\n", "wip");
     json(&fx.path, &["save", &id], 0);
-    let onto = commit(&fx.path, "moved", "m\n", "main moves");
-    git(&ws, &["rebase", "-q", &onto]);
+    rebase_onto_merge(&fx, &ws);
     rewrite(&ws, &id, "two", "2, changed\n", "wip");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");

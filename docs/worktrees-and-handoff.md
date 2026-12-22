@@ -242,25 +242,40 @@ commits need no trailer. The rewritten commits carry no signature (stw cannot si
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change
 (`foreign-change-trailer`). A Change that the target already contains is not checked.
 
-`stw change save` records a new base by itself only after a rebase that keeps
-the patches of every commit. After a rebase with conflict resolution the
-patches differ, the save records a rewrite, and the base stays old. Name the
-base then: `stw change save --base REV`. One case is not left to the owner: when
-the recorded base is no ancestor of the new head any more (a stacked child whose
-parent Change was amended, then rebased onto the amended parent) and a
-rewrite or an amend is saved, the same save writes a base fact (`why`
-`rewrite`): the parent of the lowest commit in the first-parent line of the head
-that is the Change's. A commit is not, when `main` or `master` (local or remote-tracking) has it, when another local branch or remote-tracking ref has it and this worktree did not make it (`develop`, a colleague's topic; a branch at a commit that the worktree's reflog shows as its own work does not count), or when it has another Change's `Stw-Id` line. Commits that lie on such a branch are never counted as the Change's and never stamped, by this rule and by the stamping of `save` in general. A commit
-without a `Stw-Id` line counts as own and is stamped by the same save. With no own commit, or a merge or root
-commit on that line, the base stays and the save warns `base-off-the-head`. The warning below is then not given. When the save records a rewrite or an
-amend and the chain of own commits is clear (the commits above the recorded base
-pair one to one, by patch id or subject, with the top commits of the new head,
-none of them a merge), the save warns if the parent of the lowest own commit is not
-the recorded base: JSON `warnings[]` with `code` `base-older-than-first-parent`,
-`base`, `suggested_base` and `message`, and a text line `warning: ... stw change
-save ID --base REV`. The exit code is unchanged and nothing is refused. With an
-added or dropped commit, a merge or a base that is not an ancestor there is no
-warning. `save --base` gives none. REV must be a commit and an ancestor
+`stw change save` records a new base by itself (a base fact with `why`
+`rebase` after a rebase that keeps the patches of every commit, `why` `rewrite`
+when the save records a rewrite or an amend, for example after a rebase with
+conflict resolution). For the second case the base is the parent of the lowest
+commit in the first-parent line of the head that is the Change's. A commit is
+not, when `main` or `master` (local or remote-tracking) has it, when another
+local branch or remote-tracking ref has it and this worktree did not make it
+(`develop`, a colleague's topic; a branch at a commit that the worktree's reflog
+shows as its own work does not count), or when it has another Change's `Stw-Id`
+line. Commits that lie on such a branch are never counted as the Change's and
+never stamped, by this rule and by the stamping of `save` in general. A commit
+without a `Stw-Id` line counts as own and is stamped by the same save.
+
+While the recorded base is an ancestor of the new head, it moves only onto new
+ground: a commit that the previous head already had is not taken, so a plain
+amend keeps the base, also one that `save --base` set deeper. A later rebase
+onto a newer commit replaces that base too. The base also stays when the found
+commit carries this Change's `Stw-Id`, and with no own commit or a merge or root
+commit on the line. `save --base` always wins. A base that an earlier save left
+behind is not corrected by saving the same head again or by a plain amend; name
+it with `--base`.
+
+A base that stays and is no ancestor of the new head gives the warning
+`base-off-the-head`. When the base stays on the head and the chain of own
+commits is clear (the commits above the recorded base pair one to one, by patch
+id or subject, with the top commits of the new head, none of them a merge), the
+save warns if the parent of the lowest own commit is not the recorded base, for
+example when the line below the own commits reaches a merge that no branch
+holds: JSON `warnings[]`
+with `code` `base-older-than-first-parent`, `base`, `suggested_base` and
+`message`, and a text line `warning: ... stw change save ID --base REV`. The
+exit code is unchanged and nothing is refused. With an added or dropped commit,
+a merge or a base that is not an ancestor there is no such warning.
+`save --base` gives none. REV must be a commit and an ancestor
 of the worktree head. Every commit above it (merges aside) must carry this
 Change's `Stw-Id`; otherwise the save is refused (`missing-rev`,
 `base-not-ancestor`, `base-foreign-commit`, whose next step is a plain `stw change save`) and writes nothing. The option

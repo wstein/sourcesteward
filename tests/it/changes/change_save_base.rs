@@ -46,13 +46,12 @@ pub(super) fn conflicting() -> (crate::common::Fx, String, std::path::PathBuf, S
 }
 
 #[test]
-fn a_rebase_with_conflicts_keeps_the_old_base_without_the_option() {
+fn a_rebase_with_conflicts_records_the_new_base_without_the_option() {
     let (fx, id, ws, onto) = conflicting();
-    let old = git(&fx.path, &["rev-parse", &format!("{onto}^")]);
     rebase_with_conflict(&ws, &onto, "merged\n");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["change"]["base"], old.as_str(), "{doc}");
+    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
     assert!(doc.get("base").is_none(), "{doc}");
 }
 
@@ -78,6 +77,22 @@ fn save_base_records_the_new_base_and_leaves_the_head_as_it_is() {
 #[test]
 fn save_base_alone_corrects_a_head_that_is_already_saved() {
     let (fx, id, ws, onto) = conflicting();
+    // a merge that no branch holds: the plain save does not see where the own work starts
+    let tree = git(&fx.path, &["rev-parse", &format!("{onto}^{{tree}}")]);
+    let below = git(&fx.path, &["rev-parse", &format!("{onto}^")]);
+    let onto = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &onto,
+            "-p",
+            &below,
+            "-m",
+            "merge",
+        ],
+    );
     rebase_with_conflict(&ws, &onto, "merged\n");
     json(&fx.path, &["save", &id], 0);
     let head = git(&ws, &["rev-parse", "HEAD"]);

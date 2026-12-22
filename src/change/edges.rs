@@ -755,6 +755,26 @@ pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
     Ok(())
 }
 
+/// The base that a rewrite or an amend from `old` to `head` moved the work to, or `None` when `base` stays: the head
+/// shows no single base (`own_base`), or it names a commit that carries the `Stw-Id` of this Change. While `base` is
+/// on the head, only a move onto new ground counts: a commit that `old` had is none (a plain amend, or a base that
+/// `--base` set deeper).
+fn moved_base(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    old: ObjectId,
+    head: ObjectId,
+) -> Result<Option<ObjectId>> {
+    let Some(own) = super::trailer::own_base(ctx, cid, head)? else {
+        return Ok(None);
+    };
+    let stays = own == base
+        || (is_ancestor(&ctx.repo, base, head)? && is_ancestor(&ctx.repo, own, old)?)
+        || super::save::carries_id(ctx, cid, own)?;
+    Ok((!stays).then_some(own))
+}
+
 /// The facts that `head` adds to the change. Writes nothing.
 pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Result<Update> {
     let mut next = change.clone();
@@ -792,13 +812,11 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         }
         if let Some(base) = class.base {
             next.add_fact("base", json!({"v": base.to_string(), "why": "rebase"}));
-        } else if matches!(class.kind, "rewrite" | "amend") && !is_ancestor(&ctx.repo, base, head)?
-        {
-            // the recorded base left the history of the head: it bounds no range any more, so the base is
-            // written with the head, in this one update
-            if let Some(own) = super::trailer::own_base(ctx, &change.id, head)? {
+        } else if matches!(class.kind, "rewrite" | "amend") {
+            // the base the work stands on now is written with the head, in this one update
+            if let Some(own) = moved_base(ctx, &change.id, base, old, head)? {
                 next.add_fact("base", json!({"v": own.to_string(), "why": "rewrite"}));
-                // the first commit of the record stands below the old base: it is the lowest commit above the new one
+                // the first commit of the record is the lowest commit above the new base
                 if let Some(first) = range_commits(&ctx.repo, head, own)?.last() {
                     next.add_fact("first", json!({"v": first.to_string()}));
                 }
