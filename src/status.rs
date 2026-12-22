@@ -989,6 +989,16 @@ mod esc_tests {
         assert_eq!(esc("x\u{1b}y"), "x\\u{1b}y");
     }
     #[test]
+    fn masked_repository_names_keep_complete_escapes_inside_the_column() {
+        let name = "a\u{1b}bc";
+        for (width, expected) in [(7, "a…"), (8, "a\\u{1b}…"), (9, "a\\u{1b}bc")] {
+            let shown = super::table_name(name, width);
+            assert_eq!(shown, expected, "width {width}");
+            assert!(shown.chars().count() <= width, "width {width}: {shown}");
+        }
+    }
+
+    #[test]
     fn long_repository_names_have_bounded_table_columns() {
         let name = "n".repeat(200);
         let mut row = super::blank(name.clone(), name.clone());
