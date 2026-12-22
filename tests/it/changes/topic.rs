@@ -731,7 +731,7 @@ fn deviation(name: &str, field: &str, change: impl FnOnce(&W)) {
 }
 
 #[test]
-fn apply_refuses_every_deviation_and_writes_nothing() {
+fn apply_refuses_every_deviation_and_preserves_remote_refs() {
     deviation("origin main moved", "origin_main", |w| {
         git(&w.fx.path, &["commit", "-q", "--allow-empty", "-m", "m"]);
         git(&w.fx.path, &["push", "-q", "origin", "main"]);
@@ -1042,7 +1042,7 @@ fn apply_does_not_force_over_a_main_that_moved_during_the_push() {
 }
 
 #[test]
-fn dry_run_writes_nothing_also_with_resume() {
+fn dry_run_preserves_remote_refs_also_with_resume() {
     let w = world(true);
     w.plan();
     let refs = w.remote_refs();
