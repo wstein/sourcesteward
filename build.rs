@@ -82,27 +82,41 @@ mod tests {
 
     #[test]
     fn build_metadata_status_preserves_the_index_bytes() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        git(dir, &["init", "--quiet"]).unwrap();
-        let tracked = dir.join("tracked");
-        std::fs::write(&tracked, "one\n").unwrap();
-        git(dir, &["add", "tracked"]).unwrap();
-        let index = dir.join(".git/index");
-        let before = std::fs::read(&index).unwrap();
-        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(30);
-        std::fs::File::options()
-            .write(true)
-            .open(&tracked)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(future))
-            .unwrap();
-        let status = git(dir, &["status", "--porcelain"]).unwrap();
-        assert!(status.contains("tracked"), "{status}");
-        assert_eq!(
-            std::fs::read(index).unwrap(),
-            before,
-            "build metadata refreshed the index"
+        crate::isolated_metadata_case(
+            "build_script::tests::build_metadata_status_preserves_the_index_bytes",
+            |dir| {
+                git(dir, &["init", "--quiet"]).expect("metadata fixture initialization");
+                let selected = git(dir, &["rev-parse", "--show-toplevel"])
+                    .expect("metadata fixture repository selection");
+                assert_eq!(
+                    std::fs::canonicalize(selected.trim()).unwrap(),
+                    std::fs::canonicalize(dir).unwrap(),
+                    "metadata fixture repository selection escaped"
+                );
+                assert!(
+                    !dir.join(".git/leaked-template").exists(),
+                    "metadata fixture inherited global template configuration"
+                );
+                let tracked = dir.join("tracked");
+                std::fs::write(&tracked, "one\n").unwrap();
+                git(dir, &["add", "tracked"]).unwrap();
+                let index = dir.join(".git/index");
+                let before = std::fs::read(&index).unwrap();
+                let future = std::time::SystemTime::now() + std::time::Duration::from_secs(30);
+                std::fs::File::options()
+                    .write(true)
+                    .open(&tracked)
+                    .unwrap()
+                    .set_times(std::fs::FileTimes::new().set_modified(future))
+                    .unwrap();
+                let status = git(dir, &["status", "--porcelain"]).unwrap();
+                assert!(status.contains("tracked"), "{status}");
+                assert_eq!(
+                    std::fs::read(index).unwrap(),
+                    before,
+                    "build metadata refreshed the index"
+                );
+            },
         );
     }
 
