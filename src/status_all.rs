@@ -477,6 +477,9 @@ fn dirty_cell(s: &RepoStatus) -> String {
     if s.head_unreadable() {
         return "do not commit".into();
     }
+    if s.changes_unknown {
+        return "unknown".into();
+    }
     let c = &s.changes;
     let parts: Vec<String> = [
         (c.conflicts, "conflicts"),

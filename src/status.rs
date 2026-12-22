@@ -1,6 +1,9 @@
 //! `stw status`: where am I in every repository of the workspace. Read-only.
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use gix::bstr::BString;
 use gix::state::InProgress;
@@ -43,6 +46,53 @@ pub fn changes_opts(
     with_untracked: bool,
     ignore_submodule_changes: bool,
 ) -> Result<Changes> {
+    collect_changes(
+        repo,
+        with_untracked,
+        ignore_submodule_changes,
+        &Arc::default(),
+    )
+}
+
+/// The time `stw status` gives the changes of one repository, within the shared deadline of the run.
+const CHANGES_BUDGET: Duration = Duration::from_secs(3);
+
+/// `changes` that stops at `deadline`: `None` when the time ran out first, never a part of the answer. Only for
+/// a report: a command that needs a clean tree calls `changes` or `changes_opts`, which have no limit.
+pub fn changes_until(
+    repo: &gix::Repository,
+    with_untracked: bool,
+    deadline: Instant,
+) -> Result<Option<Changes>> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Ok(None);
+    }
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let (done, wait) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let flag = interrupt.clone();
+        scope.spawn(move || {
+            if wait.recv_timeout(remaining) == Err(mpsc::RecvTimeoutError::Timeout) {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        let found = collect_changes(repo, with_untracked, false, &interrupt);
+        drop(done);
+        // a walk that was interrupted ends like a finished one, or with an error of its own
+        if interrupt.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        found.map(Some)
+    })
+}
+
+fn collect_changes(
+    repo: &gix::Repository,
+    with_untracked: bool,
+    ignore_submodule_changes: bool,
+    interrupt: &Arc<AtomicBool>,
+) -> Result<Changes> {
     use gix::status::index_worktree::Item as W;
     use gix::status::Item;
     let mut staged: BTreeSet<BString> = BTreeSet::new();
@@ -51,6 +101,7 @@ pub fn changes_opts(
     let mut untracked_paths: Vec<BString> = Vec::new();
     let mut platform = repo
         .status(gix::progress::Discard)?
+        .should_interrupt_owned(interrupt.clone())
         .untracked_files(if with_untracked {
             gix::status::UntrackedFiles::Collapsed
         } else {
@@ -60,25 +111,32 @@ pub fn changes_opts(
         // `--ignore-submodules=all`: a submodule is not looked into, so one that cannot be read does not make its parent unreadable
         platform = platform.index_worktree_submodules(None);
     }
-    let items: Box<dyn Iterator<Item = gix::Result<Item>>> = match platform
-        .into_iter(Vec::<BString>::new())
-    {
-        Ok(items) => Box::new(items),
-        Err(err) => {
-            let invalid_module_path = repo
-                .submodules()?
-                .is_some_and(|mut modules| modules.any(|module| module.try_path().is_err()));
-            if !invalid_module_path {
-                return Err(err.into());
-            }
-            Box::new(
-                status_with_refused_module_paths(repo, with_untracked, ignore_submodule_changes)?
+    let items: Box<dyn Iterator<Item = gix::Result<Item>>> =
+        match platform.into_iter(Vec::<BString>::new()) {
+            Ok(items) => Box::new(items),
+            Err(err) => {
+                let invalid_module_path = repo
+                    .submodules()?
+                    .is_some_and(|mut modules| modules.any(|module| module.try_path().is_err()));
+                if !invalid_module_path {
+                    return Err(err.into());
+                }
+                Box::new(
+                    status_with_refused_module_paths(
+                        repo,
+                        with_untracked,
+                        ignore_submodule_changes,
+                        interrupt,
+                    )?
                     .into_iter()
                     .map(Ok),
-            )
-        }
-    };
+                )
+            }
+        };
     for item in items {
+        if interrupt.load(Ordering::SeqCst) {
+            break;
+        }
         match item? {
             Item::TreeIndex(ch) => {
                 use gix::diff::index::Change as C;
@@ -115,7 +173,7 @@ pub fn changes_opts(
             Item::IndexWorktree(W::Rewrite { .. }) => {}
         }
     }
-    let untracked = if untracked_paths.is_empty() {
+    let untracked = if untracked_paths.is_empty() || interrupt.load(Ordering::SeqCst) {
         0
     } else {
         collapse_untracked(repo, &untracked_paths)?
@@ -141,6 +199,7 @@ fn status_with_refused_module_paths(
     repo: &gix::Repository,
     with_untracked: bool,
     ignore_submodule_changes: bool,
+    interrupt: &AtomicBool,
 ) -> gix::Result<Vec<gix::status::Item>> {
     use gix::status::{index_worktree, plumbing, tree_index::TrackRenames, Item};
 
@@ -178,7 +237,7 @@ fn status_with_refused_module_paths(
             ignore: ignore_submodule_changes,
         },
         &mut gix::progress::Discard,
-        &std::sync::atomic::AtomicBool::new(false),
+        interrupt,
         options,
     )?;
     items.extend(
@@ -445,6 +504,8 @@ pub struct WorktreeInfo {
     pub detached: bool,
     /// Any tracked change or untracked file in it (a worktree that cannot be read counts as dirty).
     pub dirty: bool,
+    /// The time ran out before its changes were read: `dirty` says nothing (JSON null).
+    pub unread: bool,
     /// The directory does not exist.
     pub missing: bool,
     /// Locked: the reason, empty when none was given.
@@ -456,7 +517,7 @@ pub struct WorktreeInfo {
 impl WorktreeInfo {
     fn json(&self) -> Value {
         json!({"path": self.path, "branch": jopt(self.branch.as_deref()), "detached": self.detached,
-               "dirty": self.dirty, "missing": self.missing, "locked": jopt(self.locked.as_deref()),
+               "dirty": (!self.unread).then_some(self.dirty), "missing": self.missing, "locked": jopt(self.locked.as_deref()),
                "prunable": self.prunable})
     }
 }
@@ -471,7 +532,10 @@ pub(crate) fn in_trash(dir: &std::path::Path) -> bool {
 /// The linked worktrees of a repository, sorted by path: those whose directory exists (with the dirty check
 /// of their own), relative links, and the registrations whose checkout is gone (`missing`, and `prunable`
 /// unless locked).
-pub fn worktree_list(w: &crate::repo::worktrees::Worktrees) -> Vec<WorktreeInfo> {
+pub fn worktree_list(
+    w: &crate::repo::worktrees::Worktrees,
+    deadline: Option<Instant>,
+) -> Vec<WorktreeInfo> {
     use crate::repo::worktrees::show;
     let mut v: Vec<WorktreeInfo> = Vec::new();
     for l in w
@@ -481,16 +545,26 @@ pub fn worktree_list(w: &crate::repo::worktrees::Worktrees) -> Vec<WorktreeInfo>
         .filter(|l| !in_trash(&l.dir))
     {
         let missing = !l.dir.is_dir();
-        let dirty = !missing
-            && repo::open(&l.dir)
-                .and_then(|r| changes(&r, true))
-                .map(|c| c.staged + c.unstaged + c.untracked + c.conflicts > 0)
-                .unwrap_or(true);
+        let found = (!missing).then(|| {
+            repo::open(&l.dir).and_then(|r| match deadline {
+                Some(deadline) => changes_until(&r, true, deadline),
+                None => changes(&r, true).map(Some),
+            })
+        });
+        let unread = matches!(found, Some(Ok(None)));
+        // a worktree that cannot be read counts as dirty
+        let dirty = match found {
+            None => false,
+            Some(Ok(Some(c))) => c.staged + c.unstaged + c.untracked + c.conflicts > 0,
+            Some(Ok(None)) => false,
+            Some(Err(_)) => true,
+        };
         v.push(WorktreeInfo {
             path: show(&l.dir),
             detached: l.branch.is_none(),
             branch: l.branch.clone(),
             dirty,
+            unread,
             missing,
             locked: l.locked.then(|| l.lock_reason.clone().unwrap_or_default()),
             prunable: false,
@@ -502,6 +576,7 @@ pub fn worktree_list(w: &crate::repo::worktrees::Worktrees) -> Vec<WorktreeInfo>
             detached: st.branch.is_none(),
             branch: st.branch.clone(),
             dirty: false,
+            unread: false,
             missing: !st.path.is_dir(),
             locked: st
                 .locked
@@ -520,6 +595,8 @@ pub struct RepoStatus {
     pub error: Option<String>,
     pub facts: HeadFacts,
     pub changes: Changes,
+    /// The time ran out before `changes` was read: its counts say nothing.
+    pub changes_unknown: bool,
     /// Refs that exist and cannot be read (`ref_health`).
     pub(crate) broken_refs: Vec<ref_health::Broken>,
     pub open_changes: Value,
@@ -600,6 +677,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         error: None,
         facts: HeadFacts::default(),
         changes: Changes::default(),
+        changes_unknown: false,
         broken_refs: Vec::new(),
         open_changes: Value::Null,
         worktrees_report: Value::Null,
@@ -653,30 +731,48 @@ pub fn collect_local(
         // first: a later read may fail on the same ref, and the reason must still be told
         s.broken_refs = ref_health::inspect(&repo, &ref_health::MAIN_LINES);
         s.facts = head_facts(&repo)?;
+        // read before the open Changes: they are basic facts, and the Changes can use up the time of the run.
+        // A failure is reported after them, as before.
+        let read = match opts.change_deadline {
+            None => changes(&repo, true).map(Some),
+            Some(shared) => {
+                let deadline = shared.min(Instant::now() + CHANGES_BUDGET);
+                changes_until(&repo, true, deadline)
+            }
+        };
         (s.open_changes, s.hotspots) = crate::change::local_review::open_changes(
             &r.path,
             s.facts.head,
             s.facts.upstream.tip,
             opts.change_deadline,
         );
-        s.worktrees_report =
-            crate::change::local_review::worktrees_report(&r.path, &s.open_changes, opts.change_deadline);
-        s.changes = changes(&repo, true)?;
+        s.worktrees_report = crate::change::local_review::worktrees_report(
+            &r.path,
+            &s.open_changes,
+            opts.change_deadline,
+        );
+        match read {
+            Ok(Some(found)) => s.changes = found,
+            Ok(None) => s.changes_unknown = true,
+            Err(err) => return Err(err),
+        }
         s.stash = stash_count(&repo);
         s.branches_local = repo::local_branches(&repo).ok().map(|b| b.len());
         s.branches_remote = remote_branch_count(&repo).ok();
         let wts = crate::repo::worktrees::scan(&repo).ok();
-        s.worktrees = wts
-            .as_ref()
-            .map(|w| {
-                w.linked.iter().filter(|l| !in_trash(&l.dir)).count()
-                    + w.relative
-                        .iter()
-                        .filter(|l| l.dir.is_dir() && !in_trash(&l.dir))
-                        .count()
-            });
+        s.worktrees = wts.as_ref().map(|w| {
+            w.linked.iter().filter(|l| !in_trash(&l.dir)).count()
+                + w.relative
+                    .iter()
+                    .filter(|l| l.dir.is_dir() && !in_trash(&l.dir))
+                    .count()
+        });
         if opts.worktrees {
-            s.worktree_list = wts.as_ref().map(worktree_list);
+            // one budget for the whole list, within the shared deadline of the run
+            let deadline = opts
+                .change_deadline
+                .map(|shared| shared.min(Instant::now() + CHANGES_BUDGET));
+            s.worktree_list = wts.as_ref().map(|w| worktree_list(w, deadline));
         }
         s.op = operation(&repo);
         s.oplog_hooks = Some(hint_of(&repo));
@@ -870,7 +966,6 @@ fn table_name(name: &str, width: usize) -> String {
     }
 }
 
-
 #[cfg(test)]
 mod esc_tests {
     use super::esc;
@@ -971,8 +1066,10 @@ fn num(n: Option<usize>) -> String {
 
 /// The `Counts` block: one aligned line per repository, then `All`.
 fn counts_block(list: &[RepoStatus]) -> String {
-    let mut rows: Vec<(String, Counts)> =
-        list.iter().map(|s| (table_name(&s.name, 40), counts_of(s))).collect();
+    let mut rows: Vec<(String, Counts)> = list
+        .iter()
+        .map(|s| (table_name(&s.name, 40), counts_of(s)))
+        .collect();
     rows.push(("All".into(), totals(list)));
     let cells: Vec<Vec<String>> = rows
         .iter()
@@ -1023,6 +1120,27 @@ fn counts_block(list: &[RepoStatus]) -> String {
     out
 }
 
+/// Some open Change has a worktree whose changed files were not read.
+fn has_unread_dirty_files(open_changes: &Value) -> bool {
+    open_changes["items"].as_array().is_some_and(|rows| {
+        rows.iter().any(|row| {
+            matches!(
+                row["dirty_files"]["state"].as_str(),
+                Some("partial" | "unknown")
+            )
+        })
+    })
+}
+
+fn changes_json(s: &RepoStatus) -> Value {
+    if s.changes_unknown {
+        return json!({"staged": null, "unstaged": null, "untracked": null, "conflicts": null,
+                      "state": "unknown", "reason": "time-budget"});
+    }
+    json!({"staged": s.changes.staged, "unstaged": s.changes.unstaged,
+           "untracked": s.changes.untracked, "conflicts": s.changes.conflicts})
+}
+
 /// Attention reasons, in the prototype's order.
 pub fn reasons(s: &RepoStatus) -> Vec<String> {
     let mut v = vec![];
@@ -1034,6 +1152,13 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     }
     if s.changes.conflicts > 0 {
         v.push("conflicts".into());
+    }
+    // what could not be read is never read as clean
+    if s.changes_unknown
+        || s.worktree_list.iter().flatten().any(|w| w.unread)
+        || has_unread_dirty_files(&s.open_changes)
+    {
+        v.push("changes-unknown".into());
     }
     if crate::change::local_review::has_dirty_change(&s.open_changes) {
         v.push("dirty".into());
@@ -1219,8 +1344,7 @@ pub fn to_json(
                 "upstream": jopt(s.facts.upstream.short.as_deref()),
                 "upstream_gone": s.facts.upstream.gone,
                 "ahead": s.facts.ahead, "behind": s.facts.behind,
-                "changes": {"staged": s.changes.staged, "unstaged": s.changes.unstaged,
-                            "untracked": s.changes.untracked, "conflicts": s.changes.conflicts},
+                "changes": changes_json(s),
                 "open_changes": s.open_changes,
                 "worktrees": s.worktrees_report,
                 "hotspots": s.hotspots,
@@ -1437,6 +1561,10 @@ pub fn explain(s: &RepoStatus, reason: &str) -> String {
                 if n == 1 { "" } else { "s" }
             )
         }
+        "changes-unknown" => {
+            "changed files could not be read in time (or git failed): nothing says that these work trees are clean"
+                .to_string()
+        }
         "staged" => format!(
             "{} staged but not committed: commit them or unstage them",
             paths(c.staged)
@@ -1515,10 +1643,14 @@ fn card(s: &RepoStatus) -> Vec<String> {
         (None, false) => "upstream: none".to_string(),
     });
     let c = &s.changes;
-    v.push(format!(
-        "changes: {} staged, {} unstaged, {} untracked, {} conflicts",
-        c.staged, c.unstaged, c.untracked, c.conflicts
-    ));
+    v.push(if s.changes_unknown {
+        "changes: unknown (time-budget)".to_string()
+    } else {
+        format!(
+            "changes: {} staged, {} unstaged, {} untracked, {} conflicts",
+            c.staged, c.unstaged, c.untracked, c.conflicts
+        )
+    });
     let n = |o: Option<usize>| o.map_or("?".to_string(), |n| n.to_string());
     v.push(format!(
         "branches: {} local, {} remote; linked worktrees: {}; stash: {}",
@@ -1622,13 +1754,19 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
                     ch += &format!(" {n} {w}");
                 }
             }
-            if ch.is_empty() {
+            if s.changes_unknown {
+                ch = " changes unknown".into();
+            } else if ch.is_empty() {
                 ch = " clean".into();
             }
             l += &format!("  {ch}");
             l
         };
-        out += &format!("{mark}{:<18} {:<30} {line}\n", table_name(&s.name, 18), esc(&where_));
+        out += &format!(
+            "{mark}{:<18} {:<30} {line}\n",
+            table_name(&s.name, 18),
+            esc(&where_)
+        );
         for broken in &s.broken_refs {
             out += &format!("    {}\n", broken.text());
         }
@@ -1665,7 +1803,9 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
                 esc(&wt.path),
                 wt.branch.as_deref().map_or("detached".to_string(), esc)
             );
-            if wt.dirty {
+            if wt.unread {
+                out += "  changes unknown";
+            } else if wt.dirty {
                 out += "  dirty";
             }
             if let Some(reason) = &wt.locked {
@@ -1784,7 +1924,8 @@ pub(crate) const MAX_PREDICTIONS: usize = 3;
 
 pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Value], remaining: &mut usize) {
     for hotspot in hotspots.iter().take(*remaining) {
-        let (Some(path), Some(count)) = (hotspot["path"].as_str(), hotspot["count"].as_u64()) else {
+        let (Some(path), Some(count)) = (hotspot["path"].as_str(), hotspot["count"].as_u64())
+        else {
             continue;
         };
         let partial = if hotspot["partial"] == true {
@@ -1792,7 +1933,9 @@ pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Value], remaining: &
         } else {
             ""
         };
-        out.push_str(&format!("    Prediction: {path} · {count} open Changes{partial}\n"));
+        out.push_str(&format!(
+            "    Prediction: {path} · {count} open Changes{partial}\n"
+        ));
         *remaining -= 1;
     }
 }
@@ -1922,7 +2065,11 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
             match row["dirty_files"]["count"].as_u64() {
                 Some(1) => out.push_str(" · 1 changed file"),
                 Some(n) if n > 1 => out.push_str(&format!(" · {n} changed files")),
-                None if matches!(row["dirty_files"]["state"].as_str(), Some("partial" | "unknown")) => {
+                None if matches!(
+                    row["dirty_files"]["state"].as_str(),
+                    Some("partial" | "unknown")
+                ) =>
+                {
                     out.push_str(" · changed files: unknown")
                 }
                 _ => {}

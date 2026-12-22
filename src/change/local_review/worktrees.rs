@@ -17,17 +17,33 @@ pub(crate) const STALE_DAYS: u64 = 7;
 const BUDGET: Duration = Duration::from_secs(3);
 
 fn dirty_unknown(state: &str) -> Value {
-    json!({"state":state,"count":null,"items":[],"truncated":false})
+    let reason = if state == "partial" {
+        "time-budget"
+    } else {
+        "git-failed"
+    };
+    json!({"state":state,"reason":reason,"count":null,"items":[],"truncated":false})
 }
 
 /// The paths with changes in `dir`, from `git status --porcelain -z --untracked-files=all` (the same call the
-/// close checks use). `state` is `ok`, `partial` (the time ran out before git was asked) or `unknown` (git failed).
+/// close checks use). `state` is `ok`, `partial` (the time ran out: git was not asked, or was stopped) or `unknown`
+/// (git failed). The call gets what is left of the budget; a command that needs a clean tree asks git without it.
 pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
-    if Instant::now() >= deadline {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
         return dirty_unknown("partial");
     }
-    let Ok(out) = git_runner::shared().run(dir, Op::Worktree(WorktreeOp::StatusAll)) else {
-        return dirty_unknown("unknown");
+    // a group of its own: the timeout also stops the `git status` that git runs in a submodule
+    let runner = git_runner::Runner::from_process()
+        .group_mode(git_runner::GroupMode::Own)
+        .limits(git_runner::Limits {
+            timeout: remaining,
+            ..git_runner::Limits::default()
+        });
+    let out = match runner.run(dir, Op::Worktree(WorktreeOp::StatusAll)) {
+        Ok(out) => out,
+        Err(git_runner::GitError::Timeout { .. }) => return dirty_unknown("partial"),
+        Err(_) => return dirty_unknown("unknown"),
     };
     let mut entries = out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty());
     let mut items = Vec::new();

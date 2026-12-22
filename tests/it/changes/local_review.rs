@@ -3540,7 +3540,7 @@ fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_ou
 
 /// A `git` on a PATH of its own whose `status` alone outlasts the time budget of the projection.
 #[cfg(unix)]
-fn slow_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
+fn slow_git_status(fast: &str) -> (tempfile::TempDir, std::ffi::OsString) {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap();
     let real = std::env::split_paths(&path)
@@ -3552,7 +3552,7 @@ fn slow_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
     fs::write(
         &slow,
         format!(
-            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && sleep 4; done\nexec \"{}\" \"$@\"\n",
+            "#!/bin/sh\ncase \"$(pwd -P)\" in */{fast}) ;; *) for a in \"$@\"; do [ \"$a\" = status ] && sleep 30; done ;; esac\nexec \"{}\" \"$@\"\n",
             real.display()
         ),
     )
@@ -3601,15 +3601,19 @@ fn repository_status_reads_the_changed_files_before_the_landed_work() {
     change(&fx.path, &["land", &landed], 0);
     let (_, open) = start(&fx.path);
     fs::write(open.join("dirty.txt"), "uncommitted\n").unwrap();
-    let (_shim, path) = slow_git_status();
+    // `git status` never ends in time: it was asked first and left no time for the landed work
+    let (_shim, path) = slow_git_status("none");
     let repo = status_with_path(&fx.path, &path);
     let projection = &repo["open_changes"];
-    assert_eq!(projection["items"][0]["dirty_files"]["count"], 1, "{repo}");
+    assert_eq!(
+        projection["items"][0]["dirty_files"]["state"], "partial",
+        "{repo}"
+    );
     assert!(
         repo["reasons"]
             .as_array()
             .unwrap()
-            .contains(&json!("dirty")),
+            .contains(&json!("changes-unknown")),
         "{repo}"
     );
     assert_eq!(projection["landed_unpushed_complete"], false, "{repo}");
@@ -3629,7 +3633,8 @@ fn repository_status_gives_the_top_row_its_statistics_first() {
         "one\n",
         &format!("Work\n\nStw-Id: {top}"),
     );
-    let (_shim, path) = slow_git_status();
+    // only the worktree of the top row answers in time: any other one asked first leaves no time for it
+    let (_shim, path) = slow_git_status(top);
     let repo = status_with_path(&fx.path, &path);
     let rows = &repo["open_changes"]["items"];
     assert_eq!(rows[0]["id"], *top, "{repo}");
@@ -3740,7 +3745,7 @@ fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
         );
         change(&worktree, &["save", &id], 0);
     }
-    let (_shim, path) = slow_git_status();
+    let (_shim, path) = slow_git_status("none");
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env("PATH", path)
@@ -3766,7 +3771,7 @@ fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
         .map(|row| row["dirty_files"]["state"].as_str().unwrap())
         .collect::<Vec<_>>();
     states.sort_unstable();
-    assert_eq!(states, ["ok", "partial"], "{projection}");
+    assert_eq!(states, ["partial", "partial"], "{projection}");
     assert_eq!(projection["state"], "partial");
     // The overlap comes from the net diffs, which are complete.
     let predicted = &doc["repos"][0]["hotspots"][0];

@@ -394,3 +394,122 @@ fn a_worktree_without_access_is_listed_once() {
         .count();
     assert_eq!(n, 1, "{}", repo["worktrees"]);
 }
+
+/// A `PATH` on which `git status` never ends within the budget of `stw status`.
+#[cfg(unix)]
+fn stuck_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let shim = tempfile::tempdir().unwrap();
+    let slow = shim.path().join("git");
+    fs::write(
+        &slow,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && sleep 30; done\nexec \"{}\" \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let joined = std::env::join_paths(dirs).unwrap();
+    (shim, joined)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_status_that_outlasts_the_budget_is_stopped_and_its_files_are_unknown() {
+    let fx = fixture();
+    let (id, ws) = saved_change(&fx.path);
+    fs::write(ws.join("new.txt"), "n\n").unwrap();
+    let (_shim, path) = stuck_git_status();
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("PATH", &path)
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(25), "{took:?}");
+    assert!(out.status.success(), "{out:?}");
+    let repo = serde_json::from_slice::<Value>(&out.stdout).unwrap()["repos"][0].clone();
+    let dirty = &item(&repo, &id)["dirty_files"];
+    assert_eq!(dirty["state"], "partial", "{repo}");
+    assert_eq!(dirty["reason"], "time-budget", "{repo}");
+    assert!(dirty["count"].is_null(), "{repo}");
+    let reasons = repo["reasons"].as_array().unwrap();
+    assert!(reasons.iter().any(|r| r == "changes-unknown"), "{repo}");
+}
+
+#[test]
+fn a_repository_whose_time_ran_out_is_never_shown_as_clean() {
+    let fx = fixture();
+    saved_change(&fx.path);
+    let repo = stw::repo::RepoRef {
+        name: "r".into(),
+        path: fx.path.clone(),
+    };
+    let opts = stw::status::StatusOpts {
+        worktrees: true,
+        change_deadline: Some(std::time::Instant::now()),
+        ..Default::default()
+    };
+    let read = stw::status::collect_local(&repo, &fx.path, &opts, None);
+    assert!(read.changes_unknown, "{:?}", read.error);
+    assert!(stw::status::reasons(&read).contains(&"changes-unknown".to_string()));
+    let gh = stw::github::GithubState::discover(true);
+    let list = [read];
+    let json = stw::status::to_json("/", &gh, &list, &[], &opts, None);
+    let linked = &json["repos"][0]["worktree_list"];
+    assert_eq!(linked.as_array().map(Vec::len), Some(1), "{json}");
+    assert!(linked[0]["dirty"].is_null(), "{json}");
+    let changes = &json["repos"][0]["changes"];
+    assert_eq!(changes["state"], "unknown", "{json}");
+    assert_eq!(changes["reason"], "time-budget", "{json}");
+    for key in ["staged", "unstaged", "untracked", "conflicts"] {
+        assert!(changes[key].is_null(), "{json}");
+    }
+    for long in [false, true] {
+        let view = stw::status::View {
+            icons: stw::status::Icons::Ascii,
+            long,
+            diagnostics: "",
+        };
+        let text = stw::status::render_human(&[], &list, "", &view);
+        // the row of a clean repository ends in three spaces and `clean`
+        assert!(!text.contains("   clean"), "{text}");
+        assert!(text.contains("changes unknown") || long, "{text}");
+        assert!(text.contains("unknown"), "{text}");
+        assert!(!text.contains("  dirty"), "{text}");
+    }
+    let paths = stw::status_all::render(&["r".to_string()], &list, &[], None, None);
+    assert!(
+        paths.contains("unknown") && !paths.contains(" clean"),
+        "{paths}"
+    );
+}
+
+#[test]
+fn a_walk_that_has_no_time_left_gives_no_counts_at_all() {
+    let fx = fixture();
+    fs::write(fx.path.join("new.txt"), "n\n").unwrap();
+    let repo = stw::repo::open(&fx.path).unwrap();
+    let now = std::time::Instant::now();
+    assert!(stw::status::changes_until(&repo, true, now)
+        .unwrap()
+        .is_none());
+    let enough = now + Duration::from_secs(60);
+    let found = stw::status::changes_until(&repo, true, enough).unwrap();
+    assert_eq!(found.unwrap().untracked, 1);
+}
