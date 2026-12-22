@@ -162,7 +162,7 @@ fn display_hotspot_path(path: &[u8]) -> String {
 
 /// Up to MAX_ITEMS verified ranges contribute one bit each. Directory counts
 /// are unions of the touching Changes, never sums of the child file counts.
-fn predictions(files: BTreeMap<Vec<u8>, u128>) -> Vec<Value> {
+fn predictions(files: BTreeMap<Vec<u8>, u128>, partial: bool) -> Vec<Value> {
     let mut candidates = Vec::new();
     let mut directories = BTreeMap::<Vec<u8>, (usize, u128)>::new();
     for (path, changes) in files {
@@ -187,8 +187,20 @@ fn predictions(files: BTreeMap<Vec<u8>, u128>) -> Vec<Value> {
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.cmp(&b.2))
     });
-    candidates.into_iter().take(crate::status::MAX_PREDICTIONS)
-        .map(|(count, _, path)| json!({"path":display_hotspot_path(&path), "count":count, "kind":"predicted"}))
+    candidates
+        .into_iter()
+        .take(crate::status::MAX_PREDICTIONS)
+        .map(|(count, _, path)| {
+            let mut prediction = json!({
+                "path": display_hotspot_path(&path),
+                "count": count,
+                "kind": "predicted"
+            });
+            if partial {
+                prediction["partial"] = json!(true);
+            }
+            prediction
+        })
         .collect()
 }
 
@@ -396,6 +408,6 @@ pub(crate) fn open_changes(
         landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
     (
         json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":complete}),
-        predictions(touched),
+        predictions(touched, partial),
     )
 }

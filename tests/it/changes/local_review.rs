@@ -4177,6 +4177,38 @@ fn hotspot_prediction_excludes_inherited_paths_and_caps_the_status_view() {
     );
 }
 
+#[test]
+fn a_partial_hotspot_projection_marks_predictions() {
+    let fx = fixture();
+    let (other, _) = hotspot_change(&fx.path, &["shared.txt"]);
+    hotspot_change(&fx.path, &["shared.txt"]);
+    assert_eq!(
+        predicted(&fx.path),
+        json!([{"path":"shared.txt","count":2,"kind":"predicted"}])
+    );
+    let (legacy, legacy_worktree) = start(&fx.path);
+    gcommit(
+        &fx.path,
+        "other.txt",
+        "Unverified range\n",
+        &format!("Unverified range\n\nStw-Id: {other}"),
+    );
+    git(&legacy_worktree, &["checkout", "-q", "--detach", "main"]);
+    change(&legacy_worktree, &["save", &legacy], 0);
+    let status: Value = serde_json::from_str(&hotspot_status(&fx.path, true)).unwrap();
+    let repo = &status["repos"][0];
+    assert_eq!(repo["open_changes"]["state"], "partial", "{repo}");
+    assert_eq!(
+        repo["hotspots"],
+        json!([{"path":"shared.txt","count":2,"kind":"predicted","partial":true}])
+    );
+    let text = hotspot_status(&fx.path, false);
+    assert!(
+        text.contains("Prediction: shared.txt · 2 open Changes (partial)"),
+        "{text}"
+    );
+}
+
 mod follow_up_author {
     use super::*;
 

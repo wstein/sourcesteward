@@ -1712,7 +1712,12 @@ pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Value], remaining: &
         let (Some(path), Some(count)) = (hotspot["path"].as_str(), hotspot["count"].as_u64()) else {
             continue;
         };
-        out.push_str(&format!("    Prediction: {path} · {count} open Changes\n"));
+        let partial = if hotspot["partial"] == true {
+            " (partial)"
+        } else {
+            ""
+        };
+        out.push_str(&format!("    Prediction: {path} · {count} open Changes{partial}\n"));
         *remaining -= 1;
     }
 }

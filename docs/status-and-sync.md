@@ -422,9 +422,10 @@ paths of a rename participate, and a containing directory is eligible only
 when at least two of its immediate files qualify. Directory counts are the
 union of the Changes touching those files. Each item has `path` (directories
 end in `/`), `count`, and `kind: "predicted"`. Unavailable ranges contribute
-nothing; a partial open-Change projection can therefore omit overlaps. Text
-shows at most three prediction lines across the repositories of the status
-call. These predictions do not claim that a conflict has occurred.
+nothing; a partial open-Change projection can therefore omit overlaps.
+Each prediction from such a projection carries `partial: true` and its text
+line ends in `(partial)`. Text shows at most three prediction lines across
+the repositories of the status call. These predictions do not claim that a conflict has occurred.
 
 The local projection reads at most 100 Change rows per repository and 200
 commits per verified range. Change metadata blobs beyond 1 MiB and local
