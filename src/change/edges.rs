@@ -590,6 +590,8 @@ pub struct Update {
     /// New `pred/<n>` refs.
     pub preds: Vec<(usize, ObjectId)>,
     pub changed: bool,
+    /// A base that the head shows and that was not recorded: commits below it could be work of the change.
+    pub held: Option<ObjectId>,
 }
 
 impl Update {
@@ -600,6 +602,7 @@ impl Update {
             kind: None,
             preds: Vec::new(),
             changed: false,
+            held: None,
         }
     }
 
@@ -755,24 +758,34 @@ pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
     Ok(())
 }
 
-/// The base that a rewrite or an amend from `old` to `head` moved the work to, or `None` when `base` stays: the head
-/// shows no single base (`own_base`), or it names a commit that carries the `Stw-Id` of this Change. While `base` is
-/// on the head, only a move onto new ground counts: a commit that `old` had is none (a plain amend, or a base that
-/// `--base` set deeper).
-fn moved_base(
-    ctx: &Ctx,
-    cid: &str,
-    base: ObjectId,
-    old: ObjectId,
-    head: ObjectId,
-) -> Result<Option<ObjectId>> {
+/// Where a rewrite or an amend leaves the base.
+enum Base {
+    Stays,
+    /// The work stands on this commit now.
+    Moved(ObjectId),
+    /// The head shows this base, but commits below it could be work of the change (`trailer::drops_work`).
+    Held(ObjectId),
+}
+
+/// The base after a rewrite or an amend from `old` to `head`. It stays when the head shows no single base
+/// (`own_base`) or one that carries the `Stw-Id` of this Change. While `base` is on the head, only a move onto new
+/// ground counts: a commit that `old` had is none (a plain amend, or a base that `--base` set deeper).
+fn moved_base(ctx: &Ctx, cid: &str, base: ObjectId, old: ObjectId, head: ObjectId) -> Result<Base> {
     let Some(own) = super::trailer::own_base(ctx, cid, head)? else {
-        return Ok(None);
+        return Ok(Base::Stays);
     };
-    let stays = own == base
-        || (is_ancestor(&ctx.repo, base, head)? && is_ancestor(&ctx.repo, own, old)?)
-        || super::save::carries_id(ctx, cid, own)?;
-    Ok((!stays).then_some(own))
+    let on_head = is_ancestor(&ctx.repo, base, head)?;
+    if own == base
+        || (on_head && is_ancestor(&ctx.repo, own, old)?)
+        || super::save::carries_id(ctx, cid, own)?
+    {
+        return Ok(Base::Stays);
+    }
+    Ok(if super::trailer::drops_work(ctx, cid, base, own, on_head)? {
+        Base::Held(own)
+    } else {
+        Base::Moved(own)
+    })
 }
 
 /// The facts that `head` adds to the change. Writes nothing.
@@ -783,6 +796,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
     let kept = kept_commits(ctx, change, log, head)?;
     let old = change.head;
     let mut kind = None;
+    let mut held = None;
     if head != old {
         let base = change.base()?;
         let origin = origin(head, log);
@@ -814,11 +828,15 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
             next.add_fact("base", json!({"v": base.to_string(), "why": "rebase"}));
         } else if matches!(class.kind, "rewrite" | "amend") {
             // the base the work stands on now is written with the head, in this one update
-            if let Some(own) = moved_base(ctx, &change.id, base, old, head)? {
-                next.add_fact("base", json!({"v": own.to_string(), "why": "rewrite"}));
-                // the first commit of the record is the lowest commit above the new base
-                if let Some(first) = range_commits(&ctx.repo, head, own)?.last() {
-                    next.add_fact("first", json!({"v": first.to_string()}));
+            match moved_base(ctx, &change.id, base, old, head)? {
+                Base::Stays => {}
+                Base::Held(own) => held = Some(own),
+                Base::Moved(own) => {
+                    next.add_fact("base", json!({"v": own.to_string(), "why": "rewrite"}));
+                    // the first commit of the record is the lowest commit above the new base
+                    if let Some(first) = range_commits(&ctx.repo, head, own)?.last() {
+                        next.add_fact("first", json!({"v": first.to_string()}));
+                    }
                 }
             }
         }
@@ -835,5 +853,6 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         change: next,
         kind,
         preds,
+        held,
     })
 }

@@ -264,6 +264,17 @@ commit on the line. `save --base` always wins. A base that an earlier save left
 behind is not corrected by saving the same head again or by a plain amend; name
 it with `--base`.
 
+The base also stays when moving it would take a commit out of the range that
+may be work of this Change: one that `main`, `master` and `trunk` (local and
+remote-tracking) lack and that carries this Change's `Stw-Id`, or, while the base
+is on the head, any such commit that is not saved work of another open Change.
+So a `git pull --rebase` of a pushed topic branch onto a colleague's commit keeps
+the base below your pushed commits. So does a rebase of one of your commits onto
+a Change that is stacked on an earlier one of them. A commit without a `Stw-Id`,
+for example on `develop`, keeps it too. The save then warns
+`base-older-than-first-parent` with the base it did not take; use
+`save --base` only if the commits below it are not part of the Change.
+
 A base that stays and is no ancestor of the new head gives the warning
 `base-off-the-head`. When the base stays on the head and the chain of own
 commits is clear (the commits above the recorded base pair one to one, by patch

@@ -691,3 +691,254 @@ fn the_first_commit_follows_the_base_that_a_rewrite_records() {
     assert_eq!(git(&fx.path, &["rev-parse", &format!("{now}^")]), amended);
     assert_ne!(first, amended);
 }
+
+/// The base stayed and the save names the one it did not take.
+fn assert_held(fx: &crate::common::Fx, id: &str, doc: &Value, base: &str, not_taken: &str) {
+    assert_eq!(codes(doc), ["base-older-than-first-parent"], "{doc}");
+    assert_eq!(doc["warnings"][0]["suggested_base"], not_taken, "{doc}");
+    let text = doc["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("stw change save {id} --base {not_taken}")),
+        "{text}"
+    );
+    assert_eq!(base_of(fx, id), base, "{doc}");
+}
+
+#[test]
+fn a_pull_onto_a_colleagues_commit_keeps_the_pushed_own_commits() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let pushed = own(&ws, &id, "x", "x\n", "x");
+    json(&fx.path, &["save", &id], 0);
+    let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
+    let theirs = git(&ws, &["commit-tree", &tree, "-p", &pushed, "-m", "theirs"]);
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/topic", &theirs],
+    );
+    own(&ws, &id, "b", "b\n", "b");
+    json(&fx.path, &["save", &id], 0);
+    git(&ws, &["rebase", "-q", "refs/remotes/origin/topic"]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_held(&fx, &id, &doc, &main, &theirs);
+}
+
+#[test]
+fn a_rebase_onto_a_change_stacked_on_own_work_keeps_that_work() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let first = own(&ws, &id, "x", "x\n", "x");
+    json(&fx.path, &["save", &id], 0);
+    let other = json(&fx.path, &["start", "--name", "other", "--base", &first], 0);
+    let other_id = other["change"]["id"].as_str().unwrap().to_string();
+    let other_ws = PathBuf::from(other["change"]["worktree"].as_str().unwrap());
+    let stacked = own(&other_ws, &other_id, "s", "s\n", "stacked");
+    json(&fx.path, &["save", &other_id], 0);
+    own(&ws, &id, "b", "b\n", "b");
+    json(&fx.path, &["save", &id], 0);
+    git(&ws, &["rebase", "-q", "--onto", &stacked, &first]);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_held(&fx, &id, &doc, &main, &stacked);
+}
+
+/// A change with one saved commit, rebased onto `onto` and changed at once.
+fn moved_onto(fx: &crate::common::Fx, branch: &str) -> (String, Value, String) {
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let onto = commit(&fx.path, "moved", "m\n", "moved on");
+    git(&fx.path, &["update-ref", branch, &onto]);
+    git(&fx.path, &["reset", "-q", "--hard", &main]);
+    git(&ws, &["rebase", "-q", &onto]);
+    rewrite(&ws, &id, "one", "1, changed\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    (id, doc, onto)
+}
+
+#[test]
+fn a_commit_without_the_trailer_of_another_branch_is_not_dropped_silently() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, doc, onto) = moved_onto(&fx, "refs/heads/develop");
+    assert_held(&fx, &id, &doc, &main, &onto);
+}
+
+#[test]
+fn a_rebase_onto_a_main_line_that_is_ahead_records_it() {
+    for branch in ["refs/remotes/origin/main", "refs/heads/trunk"] {
+        let fx = fixture();
+        let (id, doc, onto) = moved_onto(&fx, branch);
+        assert_eq!(codes(&doc), Vec::<String>::new(), "{branch}: {doc}");
+        assert_eq!(base_of(&fx, &id), onto, "{branch}: {doc}");
+    }
+}
+
+#[test]
+fn a_return_onto_the_unchanged_base_adds_no_base_fact() {
+    let fx = fixture();
+    commit(&fx.path, "second", "s\n", "second");
+    let second = git(&fx.path, &["rev-parse", "main"]);
+    let main = commit(&fx.path, "third", "t\n", "third");
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    // a merge that has not `main` below it, so the base is off the head while the work stands on it
+    let tree = git(&fx.path, &["rev-parse", "main^{tree}"]);
+    let below = git(&fx.path, &["rev-parse", &format!("{second}^")]);
+    let onto = git(
+        &fx.path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &second,
+            "-p",
+            &below,
+            "-m",
+            "merge",
+        ],
+    );
+    git(&ws, &["rebase", "-q", "--onto", &onto, &main]);
+    rewrite(&ws, &id, "one", "1, changed\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let facts = base_why(&fx, &id);
+    git(&ws, &["rebase", "-q", "--onto", &main, &onto]);
+    rewrite(&ws, &id, "one", "1, changed again\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(base_why(&fx, &id), facts, "{doc}");
+}
+
+#[test]
+fn a_base_off_the_head_does_not_drop_own_work_below_a_stacked_commit() {
+    let fx = fixture();
+    let (parent, pws) = start(&fx.path);
+    let first = own(&pws, &parent, "p", "p\n", "parent");
+    json(&fx.path, &["save", &parent], 0);
+    let doc = json(&fx.path, &["start", "--name", "child", "--base", &first], 0);
+    let child = doc["change"]["id"].as_str().unwrap().to_string();
+    let cws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let x = own(&cws, &child, "x", "x\n", "x");
+    json(&fx.path, &["save", &child], 0);
+    let doc = json(&fx.path, &["start", "--name", "other", "--base", &x], 0);
+    let other = doc["change"]["id"].as_str().unwrap().to_string();
+    let ows = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let stacked = own(&ows, &other, "s", "s\n", "stacked");
+    json(&fx.path, &["save", &other], 0);
+    let b = own(&cws, &child, "b", "b\n", "b");
+    json(&fx.path, &["save", &child], 0);
+    fs::write(pws.join("p"), "p, amended\n").unwrap();
+    git(&pws, &["add", "-A"]);
+    git(
+        &pws,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("parent\n\nStw-Id: {parent}"),
+        ],
+    );
+    let amended = git(&pws, &["rev-parse", "HEAD"]);
+    json(&fx.path, &["save", &parent], 0);
+    git(&cws, &["reset", "-q", "--hard", &amended]);
+    git(&cws, &["cherry-pick", &x, &stacked, &b]);
+    let not_taken = git(&cws, &["rev-parse", "HEAD^"]);
+    let doc = json(&fx.path, &["save", &child], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(base_of(&fx, &child), first, "{doc}");
+    assert!(
+        codes(&doc).contains(&"base-older-than-first-parent".to_string()),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["warnings"][0]["suggested_base"],
+        not_taken.as_str(),
+        "{doc}"
+    );
+}
+
+/// Two saved commits on `main`; `edit` rewrites them and the save must leave the base on `main`.
+fn base_after(edit: impl Fn(&Path, &str)) {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "one");
+    own(&ws, &id, "two", "2\n", "two");
+    json(&fx.path, &["save", &id], 0);
+    edit(&ws, &id);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(base_of(&fx, &id), main, "{doc}");
+}
+
+#[test]
+fn a_dropped_commit_keeps_the_base() {
+    base_after(|ws, _| {
+        git(ws, &["rebase", "-q", "--onto", "HEAD~2", "HEAD~1"]);
+    });
+}
+
+#[test]
+fn reordered_commits_keep_the_base() {
+    base_after(|ws, _| {
+        let (one, two) = (
+            git(ws, &["rev-parse", "HEAD~1"]),
+            git(ws, &["rev-parse", "HEAD"]),
+        );
+        git(ws, &["reset", "-q", "--hard", "HEAD~2"]);
+        git(ws, &["cherry-pick", &two, &one]);
+    });
+}
+
+#[test]
+fn an_inserted_commit_keeps_the_base() {
+    base_after(|ws, id| {
+        let two = git(ws, &["rev-parse", "HEAD"]);
+        git(ws, &["reset", "-q", "--hard", "HEAD~1"]);
+        own(ws, id, "between", "b\n", "between");
+        git(ws, &["cherry-pick", &two]);
+    });
+}
+
+#[test]
+fn squashed_commits_keep_the_base() {
+    base_after(|ws, id| {
+        git(ws, &["reset", "-q", "--soft", "HEAD~2"]);
+        git(
+            ws,
+            &["commit", "-q", "-m", &format!("both\n\nStw-Id: {id}")],
+        );
+    });
+}
+
+#[test]
+fn a_merge_in_the_range_keeps_the_base() {
+    base_after(|ws, id| {
+        let tree = git(ws, &["rev-parse", "HEAD^{tree}"]);
+        let message = format!("side\n\nStw-Id: {id}");
+        let side = git(ws, &["commit-tree", &tree, "-p", "HEAD~2", "-m", &message]);
+        let message = format!("merge\n\nStw-Id: {id}");
+        git(ws, &["merge", "-q", "--no-ff", "-m", &message, &side]);
+        own(ws, id, "after", "a\n", "after");
+    });
+}
+
+#[test]
+fn a_second_rebase_and_a_step_back_follow_the_work() {
+    let (fx, id, ws, first) = rebased_and_changed();
+    json(&fx.path, &["save", &id], 0);
+    let second = commit(&fx.path, "moved2", "m2\n", "main moves again");
+    git(&ws, &["rebase", "-q", &second]);
+    rewrite(&ws, &id, "one", "1, again\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    assert_eq!(base_of(&fx, &id), second);
+    git(&ws, &["rebase", "-q", "--onto", &first, &second]);
+    rewrite(&ws, &id, "one", "1, back\n", "one");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(base_of(&fx, &id), first, "{doc}");
+}

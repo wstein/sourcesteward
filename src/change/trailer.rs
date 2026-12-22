@@ -237,6 +237,59 @@ pub(super) fn own_commits(
     Ok(out)
 }
 
+/// Would moving the base from `base` up to `own` take a commit out of the range that may be work of this Change? Every
+/// commit of `base..own` that `main`, `master` or `trunk` (local or remote-tracking) lacks must be provably other
+/// work: no `Stw-Id` line of this Change and, while `base` is on the head (`on_head`), a `Stw-Id` of another open
+/// Change whose saved head holds it (the lower Change of a stack). A commit without a `Stw-Id` may be own work.
+pub(super) fn drops_work(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    own: ObjectId,
+    on_head: bool,
+) -> Result<bool> {
+    let mut hidden = vec![base];
+    for prefix in ["refs/heads/", "refs/remotes/"] {
+        for found in ctx.repo.references()?.prefixed(prefix)? {
+            let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            let name = found.name().as_bstr().to_string();
+            let short = match name.strip_prefix("refs/remotes/") {
+                Some(rest) => rest.split_once('/').map_or("", |(_, branch)| branch),
+                None => name.strip_prefix("refs/heads/").unwrap_or(""),
+            };
+            if matches!(short, "main" | "master" | "trunk") {
+                if let Ok(id) = found.peel_to_id() {
+                    hidden.push(id.detach());
+                }
+            }
+        }
+    }
+    let mut saved = Vec::new();
+    for other in ctx.ids(super::store::LIVE)? {
+        if other != cid {
+            saved.extend(ctx.reference(&format!("{}{other}/head", super::store::LIVE))?);
+        }
+    }
+    let line = canonical_line(cid);
+    for info in ctx.repo.rev_walk([own]).with_hidden(hidden).all()? {
+        let id = info?.id;
+        let commit = ctx.repo.find_commit(id)?;
+        if candidates(commit.message_raw()?).any(|l| l == line) {
+            return Ok(true);
+        }
+        if on_head {
+            let mut held = false;
+            for tip in &saved {
+                held = held || crate::repo::is_ancestor(&ctx.repo, id, *tip)?;
+            }
+            if !(held && has_foreign(ctx, cid, id)?) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The base that the head's own work stands on, found from the head alone: the parent of the lowest commit on the
 /// first-parent line from `head` down that is the Change's. A commit is not, when a branch (see `Held`)
 /// has it, or when it has a `Stw-Id` line of another Change (the saved work of another open Change has one). A commit without a `Stw-Id` line counts as own (`save` stamps it). `None`: no own commit, or a merge

@@ -331,6 +331,17 @@ pub(super) fn stale_base_warning(
     if update.change.base().ok()? != base {
         return None;
     }
+    if let Some(own) = update.held {
+        let text = format!(
+            "the recorded base {} stays: moving it to {} would take commits out of the change that are not on main; \
+             if they are not part of it: stw change save {cid} --base {own}",
+            short(&base.to_string()),
+            short(&own.to_string())
+        );
+        let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
+            "suggested_base": own.to_string(), "message": text});
+        return Some((doc, text));
+    }
     let suggested = edges::stale_base(ctx, base, before.head, head).ok()??;
     // a base that is a commit of this change is no base
     if carries_id(ctx, cid, suggested).ok()? {
