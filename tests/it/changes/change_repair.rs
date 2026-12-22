@@ -428,3 +428,26 @@ fn only_the_owner_discards_and_only_a_work_head() {
     let refused = run("alpha", &reference(&fx, &id, "head"), 1);
     assert_eq!(refused["error"]["code"], "one-work-head", "{refused}");
 }
+
+#[test]
+fn discarding_names_only_the_commits_that_no_other_head_holds() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let tip = |file: &str| {
+        own(&ws, file, "x\n", file);
+        json(&fx.path, &["save", &id], 0);
+        reference(&fx, &id, "head")
+    };
+    tip("shared");
+    let first = tip("first");
+    git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
+    tip("second");
+    let plan = json(
+        &fx.path,
+        &["repair", &id, "--discard-head", &first, "--dry-run"],
+        0,
+    );
+    let gone: Vec<&Value> = plan["discarded"].as_array().unwrap().iter().collect();
+    assert_eq!(gone.len(), 1, "{plan}");
+    assert_eq!(gone[0]["commit"], first.as_str(), "{plan}");
+}
