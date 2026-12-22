@@ -791,7 +791,7 @@ fn legacy_record(common: &Path, id: &str) {
     fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
 }
 
-fn submodule_with_change() -> (Fx, Fx, PathBuf, String, PathBuf, PathBuf) {
+fn submodule_with_change(relative: &str) -> (Fx, Fx, PathBuf, String, PathBuf, PathBuf) {
     let inner = fixture();
     let outer = fixture();
     git(
@@ -803,10 +803,10 @@ fn submodule_with_change() -> (Fx, Fx, PathBuf, String, PathBuf, PathBuf) {
             "add",
             "-q",
             inner.path.to_str().unwrap(),
-            "sub",
+            relative,
         ],
     );
-    let sub = outer.path.join("sub").canonicalize().unwrap();
+    let sub = outer.path.join(relative).canonicalize().unwrap();
     // a clone has no identity of its own, and `stw change commit` runs `git commit` without the identity `git()` sets
     git(&sub, &["config", "user.name", "T"]);
     git(&sub, &["config", "user.email", "t@example.com"]);
@@ -823,7 +823,7 @@ fn submodule_with_change() -> (Fx, Fx, PathBuf, String, PathBuf, PathBuf) {
 #[test]
 fn a_record_from_before_the_rename_still_finds_its_worktree_in_a_submodule() {
     for command in ["show", "save", "abandon"] {
-        let (_inner, _outer, _sub, id, ws, common) = submodule_with_change();
+        let (_inner, _outer, _sub, id, ws, common) = submodule_with_change("sub");
         legacy_record(&common, &id);
         // from inside the worktree: the fallback `.worktrees/<id>` must be found below the work tree of the submodule
         let exit = if command == "abandon" { 1 } else { 0 };
@@ -839,7 +839,7 @@ fn a_record_from_before_the_rename_still_finds_its_worktree_in_a_submodule() {
 
 #[test]
 fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_submodule() {
-    let (_inner, _outer, sub, id, ws, common) = submodule_with_change();
+    let (_inner, _outer, sub, id, ws, common) = submodule_with_change("sub");
     json(&sub, &["abandon", &id], 0);
     assert!(!ws.exists());
     legacy_record(&common, &id);
@@ -856,19 +856,21 @@ fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_sub
 
 #[test]
 fn a_record_without_a_path_finds_its_worktree_below_the_work_tree_of_a_submodule() {
-    let (_inner, _outer, _sub, id, ws, common) = submodule_with_change();
+    let (_inner, _outer, _sub, id, ws, common) = submodule_with_change("projects/sub");
+    assert!(common.ends_with(".git/modules/projects/sub"), "{common:?}");
     let path = common.join("stw/changes").join(format!("{id}.json"));
     let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     doc.as_object_mut().unwrap().remove("worktree");
     fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
-    // the git dir of the submodule is .git/modules/sub: only core.worktree leads to <sub>/.worktrees/<id>
+    // The nested git dir is .git/modules/projects/sub; core.worktree names the actual submodule checkout.
     let shown = json(&ws, &["show", &id], 0);
     assert_eq!(shown["change"]["worktree_state"], "ok", "{shown}");
+    assert_eq!(shown["change"]["worktree"], ws.to_str().unwrap(), "{shown}");
 }
 
 #[test]
 fn a_legacy_workspace_key_is_read_and_a_save_writes_worktree() {
-    let (_inner, _outer, sub, id, ws, common) = submodule_with_change();
+    let (_inner, _outer, sub, id, ws, common) = submodule_with_change("sub");
     legacy_record(&common, &id);
     commit(&ws, "x.txt", "x\n", "More work");
     let doc = json(&sub, &["save", &id], 0);
