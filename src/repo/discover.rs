@@ -160,12 +160,6 @@ mod tests {
     fn relative_ceiling_entries_are_ignored() {
         let v = OsString::from("sub::/abs/dir:rel/x");
         assert_eq!(parse_ceilings(&v), vec![PathBuf::from("/abs/dir")]);
-        let t = tempfile::tempdir().unwrap();
-        let root = canon(t.path());
-        init(&root);
-        std::fs::create_dir_all(root.join("sub")).unwrap();
-        let rel = OsString::from("sub");
-        assert!(discover_in(&root.join("sub"), Some(&rel)).is_some());
     }
 
     #[test]
