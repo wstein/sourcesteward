@@ -355,12 +355,9 @@ pub(crate) fn open_changes(
             (index, row)
         })
         .collect::<Vec<_>>();
-    // The statistics follow in the order of the list, so the rows at the top get them first.
+    // The statistics follow in the order of the list, so the rows at the top get them first: the counts of every
+    // row, then the changed files. `git status` of one worktree can use up the budget alone.
     rows.sort_by(|a, b| row_order(&a.1, &b.1));
-    for (index, row) in &mut rows {
-        row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subjects[*index].change, deadline);
-        row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
-    }
     let mut closed = Vec::new();
     let mut closed_complete = false;
     if let Ok(ids) = ctx.ids(CLOSED) {
@@ -384,7 +381,8 @@ pub(crate) fn open_changes(
         (complete_subjects.is_some() && closed_complete).then_some(all_records.as_slice());
     let mut memo = lookup::WalkMemo::default();
     let mut touched = BTreeMap::<Vec<u8>, u128>::new();
-    for (index, mut row) in rows {
+    for (index, row) in &mut rows {
+        let index = *index;
         let subject = &subjects[index];
         let owned = owned_count(&ctx, &subject.change, records, deadline, &mut memo);
         row["commit_count"] = json!(owned.as_ref().ok());
@@ -408,6 +406,14 @@ pub(crate) fn open_changes(
             }
             None => Value::Null,
         };
+    }
+    let (landed, complete) =
+        landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
+    for (index, row) in &mut rows {
+        row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subjects[*index].change, deadline);
+        row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
+    }
+    for (_, row) in rows {
         *phases
             .entry(row["phase"].as_str().unwrap_or("unknown").to_owned())
             .or_default() += 1;
@@ -419,19 +425,19 @@ pub(crate) fn open_changes(
     }
     items.sort_by(row_order);
     let truncated = items.len() < count;
-    let partial = truncated
+    // The predictions come from the net diffs alone; unread changed files do not make them incomplete.
+    let diffs_partial = truncated
         || phases.contains_key("unknown")
+        || items.iter().any(|row| row["net_diff"].is_null());
+    let partial = diffs_partial
         || items.iter().any(|row| {
-            row["net_diff"].is_null()
-                || row["dirty_files"]["state"]
-                    .as_str()
-                    .is_some_and(|state| state != "ok")
+            row["dirty_files"]["state"]
+                .as_str()
+                .is_some_and(|state| state != "ok")
         });
-    let (landed, complete) =
-        landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
     (
         json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":complete}),
-        predictions(touched, partial),
+        predictions(touched, diffs_partial),
     )
 }
 

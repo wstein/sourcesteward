@@ -3538,6 +3538,72 @@ fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_ou
     assert_eq!(idle["state"], "partial", "{idle}");
 }
 
+#[cfg(unix)]
+#[test]
+fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    for text in ["first\n", "second\n"] {
+        let (id, worktree) = start(&fx.path);
+        commit(
+            &worktree,
+            "shared.txt",
+            text,
+            &format!("Work\n\nStw-Id: {id}"),
+        );
+        change(&worktree, &["save", &id], 0);
+    }
+    // A `git status` that alone outlasts the time budget of the projection.
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let shim = tempfile::tempdir().unwrap();
+    let slow = shim.path().join("git");
+    fs::write(
+        &slow,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && sleep 4; done\nexec \"{}\" \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let projection = &doc["repos"][0]["open_changes"];
+    let rows = projection["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{projection}");
+    for row in rows {
+        assert_eq!(row["commit_count"], 1, "{projection}");
+        assert_eq!(row["net_diff"]["files"], 1, "{projection}");
+    }
+    let mut states = rows
+        .iter()
+        .map(|row| row["dirty_files"]["state"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    states.sort_unstable();
+    assert_eq!(states, ["ok", "partial"], "{projection}");
+    assert_eq!(projection["state"], "partial");
+    // The overlap comes from the net diffs, which are complete.
+    let predicted = &doc["repos"][0]["hotspots"][0];
+    assert_eq!(predicted["path"], "shared.txt", "{doc}");
+    assert!(predicted["partial"].is_null(), "{doc}");
+}
+
 #[test]
 fn repository_status_count_survives_bounded_rows() {
     let fx = fixture();
