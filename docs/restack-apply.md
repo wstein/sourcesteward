@@ -14,7 +14,7 @@ gix transaction: the commands do not call `git commit`, `git rebase` or `git upd
 program is `range-diff` for the plan text, through the existing runner, without a patch (`--no-patch`). An empty
 replay skips that call. A range-diff failure writes no plan file and no prepared ref. The demonstration below
 sets no repository identity: the configured user identity is the committer. The in-process merge reads Git
-attributes, including the user configuration’s `core.attributesFile` when configured.
+attributes, including the user configuration's `core.attributesFile` when configured.
 
 The plan file is created only when it does not exist and holds the plan id. The objects stay reachable from
 `refs/stw/restack-prepared/<id>`. Apply checks both tips again. A branch or an onto tip that moved is left at the
