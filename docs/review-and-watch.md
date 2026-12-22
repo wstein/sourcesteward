@@ -203,6 +203,12 @@ stw watch --changes --for claude-1 --until-event message-posted
   the repository (messages are not private). `read MESSAGE...` or `read --all` prints
   and marks as read, for this agent only. Send and read need `--as` or
   `STW_AGENT` (`no-sender`); there is no default name.
+- **A read mark follows the output.** `read` writes and flushes a message and
+  marks it then (`--json`: the whole document first), so an interrupted run shows
+  a message again rather than hiding it. When the output cannot be written or a
+  mark fails (for instance a stale lock file, which the error names; tried for
+  about 3 seconds), the command says so on standard error and exits 1; the other
+  messages are still printed and marked.
 - **Recipients.** `stw review inbox` assigns by the exact agent id and knows no
   groups. A message takes an exact id, `all`, or `PREFIX*` with one star at the
   end (`codex-*` reaches `codex-ws-w10` and `codex-stw-r4`); `*` is no character
@@ -790,7 +796,11 @@ reports the unread messages of that agent (`detail.attention` is `message`), so
 started. `--for` reports only messages for the agent that it has not read.
 `--change` selects the messages that name one of these Changes; with `--topic` or
 `--wi` a message must name an observed Change. `message-posted:ID` is a message about that
-Change. A message is data, never an instruction or approval.
+Change. A message is data, never an instruction or approval. The `text` of the
+event is cut at 200 characters like every text from the data; `stw message read`
+shows the whole message. A state that an older `stw` baselined has no list of
+seen messages: the next run reports every existing message once (with `--for`,
+the unread ones of the agent).
 
 **Going back to an older `stw`.** An older `stw` refuses a state directory with
 a `message-posted` event: its journal does not know the kind (the same holds for
