@@ -19,10 +19,6 @@ const _: () = assert!(MAX_ITEMS <= u128::BITS as usize);
 const MAX_RANGE: usize = 200;
 const BUDGET: Duration = Duration::from_secs(3);
 
-/// The exact saved linear owned range, or unknown. A canonical trailer and
-/// exclusive record ownership on every commit prevent a stale base from
-/// accidentally counting inherited or competing work. The error is the reason
-/// that the count is unknown (`stats_reason`).
 /// Why a walk that ended in an error left the count unknown.
 fn walk_error(deadline: Instant) -> &'static str {
     if Instant::now() >= deadline {
@@ -32,6 +28,10 @@ fn walk_error(deadline: Instant) -> &'static str {
     }
 }
 
+/// The exact saved linear owned range, or unknown. A canonical trailer and
+/// exclusive record ownership on every commit prevent a stale base from
+/// accidentally counting inherited or competing work. The error is the reason
+/// that the count is unknown (`stats_reason`).
 fn owned_count(
     ctx: &Ctx,
     change: &Change,
