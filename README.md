@@ -127,7 +127,7 @@ activity.
 | [Status and sync](docs/status-and-sync.md) | Submodules, GitHub issues, JSON output, fast-forward, and sync recovery |
 | [Branch cleanup and recovery](docs/cleanup-and-recovery.md) | Cleanup evidence, applying and restoring plans, backup refs, and the op log |
 | [Resolve a blockage in the stw data](docs/unblocking-records.md) | Find and remove one damaged record that blocks `stw` for every Change, with a copy, approval, and backup |
-| [Pull request review and watch](docs/review-and-watch.md) | Review evidence, carry-over, readiness, lint, and watch events |
+| [Pull request review and watch](docs/review-and-watch.md) | Review evidence, carry-over, readiness, lint, watch events, and messages between agents (`stw message`) |
 | [Development and compatibility](docs/development.md) | Build and test, Git requirements, implementation details, and known limits |
 
 See the [roadmap](ROADMAP.md) for planned milestones and

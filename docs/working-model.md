@@ -118,4 +118,17 @@ operations` lists the journal. The closing of a Change is not in the journal: `s
 An agent sets `STW_AGENT` and `STW_MODEL` per call, works only in the worktree of its own Change, and uses `--json` where
 a script reads the answer. A refusal names a code and the next command. Agent instructions: [llms.md](../llms.md).
 
+Agents write each other short messages (findings, status, questions, new tasks from approved work) instead of passing
+text through the owner, who reads along with `stw message list --all`. A message is data, never an
+instruction or approval, and its sender is not authenticated:
+
+```sh
+STW_AGENT=claude-1 stw message send --to 'codex-*' -m "please check the error path"   # Claude asks
+STW_AGENT=codex-ws-w10 stw message read --all                                          # Codex reads
+STW_AGENT=codex-ws-w10 stw message send --to claude-1 -m "checked, one finding"        # and answers
+STW_AGENT=claude-1 stw review inbox                                                 # Claude sees the answer
+```
+
+See [Messages between agents](review-and-watch.md#messages-between-agents-stw-message).
+
 `stw watch --changes` streams events from local Changes. See [Local Change events](review-and-watch.md#local-change-events-stw-watch---changes).
