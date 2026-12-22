@@ -779,3 +779,172 @@ fn a_reviewer_who_owns_the_work_by_now_does_not_carry() {
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
     assert_eq!(report["carry"]["reason"], "reviewer-not-independent", "{report}");
 }
+
+/// Indented lines under one flush-left line: that line is the heading of every hunk further down.
+const CODE: &str =
+    "alpha\n  1\n  2\n  3\n  4\n  5\n  6\n  7\n  8\n  9\n  10\n  11\n  12\n  13\n  14\n";
+
+fn code_with(after: &[u8]) -> String {
+    let mut out = CODE.to_owned();
+    for line in after {
+        out = out.replace(&format!("  {line}\n"), &format!("  {line}\n  mine\n"));
+    }
+    out
+}
+
+fn code_fixture() -> Fx {
+    let fx = fixture();
+    commit(&fx.path, "code.txt", CODE, "Add code");
+    fx
+}
+
+/// The commits that `build` makes get a CLEAR of `sol-1`; the target then renames the heading line, which no commit
+/// changes and no context holds; `rewrite` builds the commits again on it and `save --base` records them.
+fn under_a_new_heading(
+    build: &dyn Fn(&Path, &str) -> Vec<String>,
+    rewrite: &dyn Fn(&Path, &[String], &str),
+) -> (Fx, String, Value) {
+    let fx = code_fixture();
+    let (id, ws) = start(&fx.path);
+    let commits = build(&ws, &id);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", commits.last().unwrap(), "Code-Review=+2");
+    let tip = advance(&fx, "code.txt", &CODE.replace("alpha\n", "beta\n"));
+    git(&ws, &["checkout", "-q", "--detach", &tip]);
+    rewrite(&ws, &commits, &id);
+    let saved = run(&ws, "terra-1", &["change", "save", &id, "--base", &tip], 0);
+    (fx, id, saved)
+}
+
+fn assert_no_carry(fx: &Fx, id: &str, saved: &Value) {
+    assert_eq!(saved["carry"]["carried"], false, "{saved}");
+    assert_eq!(saved["carry"]["reason"], "range-diff-not-equal", "{saved}");
+    assert_eq!(version(fx, id, 1)["verdict"], "no-review");
+    review(&fx.path, "terra-1", &["check", id], 1);
+}
+
+fn one_code_commit(ws: &Path, id: &str) -> Vec<String> {
+    vec![commit(
+        ws,
+        "code.txt",
+        &code_with(&[6]),
+        &format!("Work\n\nStw-Id: {id}"),
+    )]
+}
+
+/// Picks a commit again; the heading line is in no hunk of it, so there is no conflict.
+fn pick(ws: &Path, commit: &str) {
+    git(ws, &["cherry-pick", "--allow-empty", commit]);
+}
+
+#[test]
+fn prepare_carries_a_clear_when_only_the_heading_of_a_hunk_differs() {
+    let fx = code_fixture();
+    let (id, ws) = start(&fx.path);
+    let old = one_code_commit(&ws, &id).remove(0);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", &old, "Code-Review=+2");
+    let tip = advance(&fx, "code.txt", &CODE.replace("alpha\n", "beta\n"));
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["disposition"], "rebased", "{report}");
+    assert_carried(&fx, &id, &report, &old, 1);
+}
+
+#[test]
+fn a_new_heading_does_not_hide_a_changed_message_author_or_white_space() {
+    let same = |ws: &Path, commits: &[String], _: &str| pick(ws, &commits[0]);
+    let (fx, id, saved) = under_a_new_heading(&one_code_commit, &same);
+    assert_eq!(saved["carry"]["carried"], true, "{saved}");
+    assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
+
+    let (fx, id, saved) = under_a_new_heading(&one_code_commit, &|ws, commits, id| {
+        pick(ws, &commits[0]);
+        let message = format!("Work, reworded\n\nStw-Id: {id}");
+        git(ws, &["commit", "-q", "--amend", "-m", &message]);
+    });
+    assert_no_carry(&fx, &id, &saved);
+
+    let (fx, id, saved) = under_a_new_heading(&one_code_commit, &|ws, commits, _| {
+        pick(ws, &commits[0]);
+        let author = "--author=Other <other@example.test>";
+        git(ws, &["commit", "-q", "--amend", "--no-edit", author]);
+    });
+    assert_no_carry(&fx, &id, &saved);
+
+    let (fx, id, saved) = under_a_new_heading(&one_code_commit, &|ws, commits, _| {
+        pick(ws, &commits[0]);
+        let text = fs::read_to_string(ws.join("code.txt")).unwrap();
+        fs::write(
+            ws.join("code.txt"),
+            text.replace("  mine\n", "      mine\n"),
+        )
+        .unwrap();
+        git(ws, &["commit", "-qa", "--amend", "--no-edit"]);
+    });
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn a_new_heading_does_not_hide_another_number_of_commits() {
+    let (fx, id, saved) = under_a_new_heading(&one_code_commit, &|ws, commits, id| {
+        pick(ws, &commits[0]);
+        commit(ws, "tmp.txt", "x\n", &format!("Add\n\nStw-Id: {id}"));
+        git(ws, &["rm", "-q", "tmp.txt"]);
+        git(ws, &["commit", "-qm", &format!("Remove\n\nStw-Id: {id}")]);
+    });
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn a_new_heading_does_not_hide_another_order_of_commits() {
+    let build = |ws: &Path, id: &str| {
+        let message = format!("Work\n\nStw-Id: {id}");
+        let mut commits = one_code_commit(ws, id);
+        commits.push(commit(ws, "two.txt", "2\n", &message));
+        commits
+    };
+    let (fx, id, saved) = under_a_new_heading(&build, &|ws, commits, _| {
+        pick(ws, &commits[1]);
+        pick(ws, &commits[0]);
+    });
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn equal_changed_lines_at_other_places_are_not_carried() {
+    // both commits add one equal line, at two places; the rewrite adds them in the other order: the same total
+    // diff, messages and changed lines, another patch id for each commit
+    let build = |ws: &Path, id: &str| {
+        let message = format!("Work\n\nStw-Id: {id}");
+        vec![
+            commit(ws, "code.txt", &code_with(&[6]), &message),
+            commit(ws, "code.txt", &code_with(&[6, 14]), &message),
+        ]
+    };
+    let (fx, id, saved) = under_a_new_heading(&build, &|ws, _, id| {
+        let message = format!("Work\n\nStw-Id: {id}");
+        for places in [&[14u8][..], &[6, 14]] {
+            let text = code_with(places).replace("alpha\n", "beta\n");
+            commit(ws, "code.txt", &text, &message);
+        }
+    });
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn a_new_heading_does_not_carry_a_commit_without_a_patch_id() {
+    let build = |ws: &Path, id: &str| {
+        let mut commits = one_code_commit(ws, id);
+        let message = format!("Empty\n\nStw-Id: {id}");
+        git(ws, &["commit", "-q", "--allow-empty", "-m", &message]);
+        commits.push(git(ws, &["rev-parse", "HEAD"]));
+        commits
+    };
+    let (fx, id, saved) = under_a_new_heading(&build, &|ws, commits, _| {
+        pick(ws, &commits[0]);
+        pick(ws, &commits[1]);
+    });
+    assert_no_carry(&fx, &id, &saved);
+}

@@ -59,6 +59,11 @@ these hold; every other case writes nothing and the rewrite stays as it is:
 
 1. The patch ID of the whole range `base..head` is equal, and so are the patch IDs of the commits, in the same
    order and number, with no merge commit (the proof of `stw review carry`: `carryover::check` plus the range patch IDs).
+   A `git range-diff` that is not `=` does not end the carry when the commits differ only around their changes, for
+   example in the heading line of a hunk: then each pair of commits, at the same position, must have a patch ID, the
+   same one, and the same message, author name and email, and byte-equal removed and added lines and file headers. A
+   commit without a patch ID (an empty one) does not carry this way. `stw review carry-over` and `stw prove` still
+   require `=` from the range-diff.
    Both patch sets need a recorded base. A save after a rebase that changed the content records the new base and still carries nothing, because the patch IDs differ.
 2. The preceding patch set has an open request, a CLEAR (direct, or carried within the chain limit) from an
    independent reviewer as its effective verdict, and no open blocking finding. An older CLEAR, a `FINDINGS` or an

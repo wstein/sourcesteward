@@ -644,6 +644,35 @@ pub(super) fn compare_msg_only(
     Ok(new_id)
 }
 
+/// The commits of two ranges, pair by pair: each has a patch ID, the same one, and the same message, author and
+/// changed lines. `git range-diff` also marks a pair that differs only in the context of its hunks (the heading line);
+/// this is what still carries then.
+fn same_commits(ctx: &Ctx, old: &[ObjectId], new: &[ObjectId]) -> Result<bool> {
+    if old.len() != new.len() {
+        return Ok(false);
+    }
+    for (&before, &after) in old.iter().zip(new) {
+        let (Some(a_changes), Some(b_changes)) = (
+            crate::patch_id::commit_changes(&ctx.repo, before)
+                .map_err(|error| Issue::incomplete(error.to_string()))?,
+            crate::patch_id::commit_changes(&ctx.repo, after)
+                .map_err(|error| Issue::incomplete(error.to_string()))?,
+        ) else {
+            return Ok(false);
+        };
+        let (a, b) = (ctx.repo.find_commit(before)?, ctx.repo.find_commit(after)?);
+        let (a_author, b_author) = (a.author()?, b.author()?);
+        if a_changes != b_changes
+            || a.message_raw_sloppy() != b.message_raw_sloppy()
+            || a_author.name != b_author.name
+            || a_author.email != b_author.email
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn compare(
     ctx: &Ctx,
     old: PatchSet,
@@ -651,7 +680,11 @@ pub(super) fn compare(
     new: PatchSet,
     new_base: ObjectId,
 ) -> Result<String> {
-    for (base, head) in [(old_base, old.head), (new_base, new.head)] {
+    let mut ranges = [Vec::new(), Vec::new()];
+    for ((base, head), range) in [(old_base, old.head), (new_base, new.head)]
+        .into_iter()
+        .zip(&mut ranges)
+    {
         let common = ctx.repo.merge_base(base, head)?.map(|mb| mb.detach());
         if common != Some(base) {
             return Err(Issue::new(
@@ -681,8 +714,11 @@ pub(super) fn compare(
                     "carry ranges are limited to 200 commits",
                 ));
             }
+            range.push(current);
             current = parents[0];
         }
+        // oldest first, as `git range-diff` numbers them
+        range.reverse();
     }
     let evidence = crate::carryover::check(
         &crate::carryover::RepoGit::new(&ctx.top, crate::git_runner::shared()),
@@ -698,7 +734,10 @@ pub(super) fn compare(
     if !evidence.read_errors.is_empty() {
         return Err(Issue::incomplete("could not compare saved review ranges"));
     }
-    if !evidence.carry_over {
+    // only the range-diff said no: the patch ID of the whole range is equal and there is no merge
+    let context_only = evidence.reasons == [crate::carryover::Reason::RangeDiffNotEqual]
+        && same_commits(ctx, &ranges[0], &ranges[1])?;
+    if !evidence.carry_over && !context_only {
         let code = evidence
             .reasons
             .first()

@@ -359,6 +359,37 @@ pub fn commit_patch_key(repo: &gix::Repository, commit: ObjectId) -> Result<Opti
     tree_diff_inner(repo, &old_tree, &new_tree, false).map(|((id, exact), _)| Some((id, exact)))
 }
 
+/// Patch ID of `commit` and its diff lines without the context lines, byte for byte: the file headers, the removed and
+/// the added lines, and the full blob ids of a binary change. `None` where `commit_patch_key` gives none.
+pub(crate) fn commit_changes(
+    repo: &gix::Repository,
+    commit: ObjectId,
+) -> Result<Option<(ObjectId, Vec<Vec<u8>>)>> {
+    let Some((id, _)) = commit_patch_key(repo, commit)? else {
+        return Ok(None);
+    };
+    let c = repo.find_commit(commit)?;
+    let old_tree = match c.parent_ids().next() {
+        Some(p) => repo.find_commit(p.detach())?.tree()?,
+        None => repo.empty_tree(),
+    };
+    let mut lines = Vec::new();
+    for pair in patch_rename::pair_renames(repo, changed_files(repo, &old_tree, &c.tree()?)?)? {
+        for line in render_pair(repo, &pair)? {
+            match line {
+                Line::Text(text) if !text.starts_with(b" ") => lines.push(text),
+                Line::Index {
+                    pre_full,
+                    post_full,
+                    ..
+                } => lines.push(format!("{pre_full}..{post_full}").into_bytes()),
+                _ => {}
+            }
+        }
+    }
+    Ok(Some((id, lines)))
+}
+
 /// Patch ID of the difference between two trees.
 pub fn tree_diff_patch_id(
     repo: &gix::Repository,
