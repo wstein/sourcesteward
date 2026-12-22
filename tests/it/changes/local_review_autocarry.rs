@@ -1,4 +1,4 @@
-//! A CLEAR is carried over a pure rebase by `stw change prepare` and `stw review start`, and by nothing else.
+//! A CLEAR is carried over a pure rebase by `stw change prepare` and `stw change save`, and by nothing else.
 use std::{fs, path::Path, process::Command};
 
 use serde_json::Value;
