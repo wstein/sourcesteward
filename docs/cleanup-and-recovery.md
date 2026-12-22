@@ -245,6 +245,11 @@ parents are in the object database or not (another ref can hold them), and `git 
 - Not covered: a partial clone (`--filter`; UNKNOWN); a shallow clone whose branch is merged into the base, with the
   commits on the base inside the clone, is judged as in a full clone.
 
+The full-clone comparison in review `f163ac0` (2026-11-19) found that gix counted 4 and 6 commits on
+`mlanded` and `mfeat`, respectively, where Git counted 2 and 4. In the same fixture the shallow
+clone had an equal-patches proof for `mlanded`, while the full clone retained it for review.
+These are observations of that fixture.
+
 ## Explanation in `tidy plan --explain`
 
 `stw tidy plan --explain` prints under each branch of the text plan (indented by four spaces) the evidence that led to the decision, or the evidence that is missing. It reads
