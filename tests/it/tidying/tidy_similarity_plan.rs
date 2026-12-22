@@ -288,6 +288,17 @@ fn modified_partial_squash_and_empty_branches_stay_unmerged_with_their_class() {
 }
 
 #[test]
+fn an_empty_only_workspace_has_no_similarity_index() {
+    let w = world();
+    let empty = w.on(None, &[], "empty", T0);
+    w.fx.branch("empty", empty);
+    let p = plan(&w);
+    let branch = get(&p, "empty");
+    assert_eq!((branch.decision, branch.proof), ("keep", "unmerged"));
+    assert!(branch.similarity.is_none());
+}
+
+#[test]
 fn without_the_stage_the_plan_is_the_old_plan() {
     let w = scenarios();
     let p = plan_with(&w, None, &opts(None));

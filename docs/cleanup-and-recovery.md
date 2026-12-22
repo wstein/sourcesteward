@@ -130,8 +130,12 @@ Flags on `tidy plan`: `--similarity PCT` (1 to 100, default 95), `--similarity-l
 `--no-similarity` (the stage does not run: the text plan is the plan without it, JSON has `similarity: null`; conflicts with the other two). `tidy apply` has
 no flag and plans without the stage. The window of 7 days (a candidate is at most 7 days older than the commit, author time) is a constant. The index of the base
 holds the commits from one window before the oldest `+` commit on; a commit whose parent is missing (the boundary of a shallow clone) is left out and counted.
+The stage uses its fixed Myers line diff without the slider heuristic, independently of Git's configurable `diff.algorithm`.
+Subject matching strips conventional-commit prefixes. It has no additional normalization for GitHub squash-number
+suffixes, `fixup!` subjects or Git's generated `Revert "…"` spelling. File overlap is a separate candidate rule.
 
-JSON, additive in schema 2, per branch `similarity` (null where the stage did not run: a proof applies, a gate holds, `--no-similarity`):
+JSON, additive in schema 2, per branch `similarity` (null where the stage did not run: a proof applies, a gate holds, `--no-similarity`,
+or no branch has any `+` commit to index):
 `class` (`landed`: all `+` commits at or above the threshold; `modified`: all at or above `threshold_low`, one below the threshold; `partial`: one without candidate, without
 value or below `threshold_low`; `none`: no commit to judge), `threshold`, `threshold_low`, `window_days`, `plus_commits`, `at_or_above`, `min` and `median` (percent with one decimal or null),
 `without_candidate`, `skipped{merges,empty,too_large,shallow}` (`shallow`: commits of the base left out of the index), `bounds{candidates_cut,main_commits_indexed}` and
@@ -150,7 +154,9 @@ commits of a branch to the first-parent chain of the base by that key and says h
 
 Proof `rebase-identity`, decision `review`, never `delete`: every commit of the branch (merge commits of the branch do not count) has a commit on the chain with the same author
 name, author mail (lower case), author second and subject, the targets are one block in branch order, every commit has a content value of at least 95 % (the owner's floor) and
-none is a later version. The detail reads `rebase-identity (3 of 3 commits, run of 3, min 100 %)`. `tidy apply` does not act on it (it acts on `delete` only and plans without the
+none is a later version. An identity mapping is a later version when the branch commit's committer second is strictly greater
+than the mapped base commit's, including a one-second difference. Equal patch-ID mappings are exempt. Clock skew or an
+identity-only amend after landing can therefore reduce otherwise adequate content evidence to a hint. The detail reads `rebase-identity (3 of 3 commits, run of 3, min 100 %)`. `tidy apply` does not act on it (it acts on `delete` only and plans without the
 stage), a plan file edited to say `delete` for such a branch is refused (`the proof no longer holds`), and the plan prints no command. The order: after `equal-patches`,
 `merged-pull-request-head` and the backup proofs, before `similar-patches`, `pull-request-merged-branch-moved`, `upstream-gone` and `unmerged` (the existing proofs and the gates keep
 their place; a branch in a worktree is `in-worktree` and its `rebase` object stays). A hint of the stage (identity without one run, a partial landing) takes nothing away from the similarity stage: it judges every commit as before, so
