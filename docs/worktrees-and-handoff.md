@@ -216,7 +216,7 @@ the exact HEAD for review after verifying each commit in the linear range
 carries the same Change trailer or no `Stw-Id` line; in the second case the
 trailer is added to the new message. A commit with another Change's trailer or a
 malformed one is refused (`invalid-change-trailer`). The base commit and a head
-that is outside the Change’s range are refused (`amend-outside-change`). Commit hooks and configured signing
+that is outside the Change's range are refused (`amend-outside-change`). Commit hooks and configured signing
 run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.
