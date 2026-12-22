@@ -5097,7 +5097,7 @@ m WK18 'an empty XDG_STATE_HOME is used' src/watch/statedir.rs \
 m WK19 'the freshness window is one minute at least' src/watch/statedir.rs \
   '.max(180)' '.max(60)' \
   watch_core the_freshness_window_is_three_intervals_but_at_least_three_minutes
-m WK20 'SHA-256 starts from another state' src/watch/statedir.rs \
+m WK20 'SHA-256 starts from another state' src/sha256.rs \
   '0x6a09e667,' '0x6a09e668,' \
   watch_core sha256_matches_the_nist_vectors
 m WK21 'a relative state directory is accepted' src/watch/statedir.rs \
