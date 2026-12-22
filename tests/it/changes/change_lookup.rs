@@ -84,6 +84,25 @@ fn a_full_or_abbreviated_hash_names_the_change_of_its_commit() {
 }
 
 #[test]
+fn a_lookup_subject_keeps_its_value_and_is_escaped_once_in_text() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let subject = "subject \u{2066}example\u{2069}";
+    let head = commit(&ws, "one", "one\n", subject);
+    json(&fx.path, &["save", &id], 0);
+    let doc = json(&fx.path, &["show", &head], 0);
+    assert_eq!(doc["lookup"]["subject"], subject, "{doc}");
+    let out = stw(&fx.path, &["show", &head]);
+    assert!(out.status.success(), "{out:?}");
+    let shown = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        shown.contains(&format!("commit {}  {subject:?}", &head[..12])),
+        "{shown}"
+    );
+    assert!(!shown.contains("\\\\u{2066}"), "{shown:?}");
+}
+
+#[test]
 fn an_id_still_shows_the_change_and_has_no_lookup_block() {
     let fx = fixture();
     let (id, _, _) = two_commits(&fx);

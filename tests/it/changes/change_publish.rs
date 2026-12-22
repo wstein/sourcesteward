@@ -65,6 +65,29 @@ fn cleared(fx: &Fx, id: &str, dir: &Path, head: &str, start: bool) {
 }
 
 #[test]
+fn the_suggested_pull_request_title_keeps_emoji_sequences() {
+    let title = "Fix \u{2764}\u{fe0f} and \u{1f469}\u{200d}\u{1f4bb}";
+    let suggested = format!("gh pr create --head 'fix-emoji' --base main --title '{title}'");
+    for as_json in [true, false] {
+        let (fx, _dir, bare) = published_repo();
+        let (id, ws) = named(&fx, title);
+        let head = commit(&ws, "one", "one\n", "work");
+        cleared(&fx, &id, &ws, &head, true);
+        let args = ["publish", &id, "--branch", "fix-emoji"];
+        if as_json {
+            let doc = json(&fx.path, &args, 0);
+            assert_eq!(doc["gh"], suggested, "{doc}");
+        } else {
+            let out = stw(&fx.path, &args);
+            assert!(out.status.success(), "{out:?}");
+            let shown = String::from_utf8(out.stdout).unwrap();
+            assert!(shown.contains(&suggested), "{shown}");
+        }
+        assert_eq!(git(&bare, &["rev-parse", "fix-emoji"]), head);
+    }
+}
+
+#[test]
 fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "Fix it: don't $(touch pwned)");

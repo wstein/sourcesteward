@@ -43,8 +43,15 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
     }))
 }
 
-/// A record can come from another tool: no control or invisible format character reaches the terminal.
+/// Mask controls when using a record value or commit subject in another command or structured output.
 pub(super) fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// Escape invisible format characters for the display text rendered by this module.
+fn display_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_control() {
@@ -163,7 +170,7 @@ pub(super) fn overview(
                     find(
                         "worktree-without-change",
                         cid,
-                        format!("a worktree of {} has no record", printable(cid)),
+                        format!("a worktree of {} has no record", display_text(cid)),
                     );
                 }
             }
@@ -212,17 +219,17 @@ pub(super) fn overview(
         );
         for c in &changes {
             let field = |key: &str| c[key].as_str().unwrap_or("");
-            let mut name = printable(field("name"));
+            let mut name = display_text(field("name"));
             if let Some(branch) = c["published"]["branch"].as_str() {
                 let remote = c["published"]["remote"].as_str().unwrap_or("");
-                let _ = write!(name, " -> {}/{}", printable(remote), printable(branch));
+                let _ = write!(name, " -> {}/{}", display_text(remote), display_text(branch));
             }
             name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
             let _ = writeln!(
                 text,
                 "{:<width$}  {:<9}  {:<7}  {:<7}  {name}",
                 field("short_id"),
-                printable(field("status")),
+                display_text(field("status")),
                 &field("head")[..7],
                 if c["unsaved_head"].is_string() {
                     "yes"
@@ -238,7 +245,7 @@ pub(super) fn overview(
             let _ = writeln!(
                 text,
                 "  {}",
-                printable(finding["message"].as_str().unwrap_or(""))
+                display_text(finding["message"].as_str().unwrap_or(""))
             );
         }
     }
@@ -363,7 +370,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "reason",
     ] {
         if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
-            let _ = writeln!(text, "  {key:<15} {}", printable(value));
+            let _ = writeln!(text, "  {key:<15} {}", display_text(value));
         }
         if key == "status" {
             let values = label_state.labels();
@@ -392,8 +399,8 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             text,
             "  {:<15} {}/{} at {}",
             "published",
-            printable(doc["published"]["remote"].as_str().unwrap_or("")),
-            printable(branch),
+            display_text(doc["published"]["remote"].as_str().unwrap_or("")),
+            display_text(branch),
             short(doc["published"]["sha"].as_str().unwrap_or(""))
         );
     }
