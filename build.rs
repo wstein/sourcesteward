@@ -106,4 +106,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn build_metadata_finds_the_plain_repository_gitdir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dot_git = tmp.path().join(".git");
+        std::fs::create_dir(&dot_git).unwrap();
+        assert_eq!(git_dir(tmp.path()), Some(dot_git));
+    }
+
+    #[test]
+    fn build_metadata_resolves_relative_and_absolute_worktree_gitdirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("worktree");
+        let metadata = tmp.path().join("metadata");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&metadata).unwrap();
+        for path in [PathBuf::from("../metadata"), metadata.clone()] {
+            std::fs::write(dir.join(".git"), format!("gitdir: {}\n", path.display())).unwrap();
+            assert_eq!(
+                std::fs::canonicalize(git_dir(&dir).unwrap()).unwrap(),
+                std::fs::canonicalize(&metadata).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn build_metadata_refuses_missing_or_malformed_gitdirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert_eq!(git_dir(dir), None);
+        for value in ["not a gitdir\n", "gitdir: absent\n", "gitdir: a-file\n"] {
+            std::fs::write(dir.join("a-file"), "file").unwrap();
+            std::fs::write(dir.join(".git"), value).unwrap();
+            assert_eq!(git_dir(dir), None, "{value}");
+        }
+    }
 }
