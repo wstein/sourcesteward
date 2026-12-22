@@ -208,7 +208,7 @@ pub fn apply(
         return Err(Stop::refused(
             "state-deviates",
             format!(
-                "the state deviates from the plan; nothing was written:\n{}",
+                "the state deviates from the plan; nothing was pushed or deleted (the fetch updated remote-tracking refs):\n{}",
                 found.join("\n")
             ),
             again,

@@ -17,7 +17,7 @@ Exit codes:
   0  plan written and not blocked; apply took every step (or --dry-run listed them)
   1  plan blocked or a read failed; apply stopped after a step (push refused, PR not MERGED after the push, a delete
      failed); `apply FILE --resume` takes the steps after the push
-  2  usage error, or apply refused (nothing was written)";
+  2  usage error, or apply refused (no push, no delete; the fetch may have updated remote-tracking refs)";
 
 #[derive(Subcommand)]
 pub(super) enum TopicCommand {
