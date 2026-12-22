@@ -118,7 +118,7 @@ impl Repo {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().canonicalize().unwrap();
         gix::init(&dir).unwrap();
-        let repo = gix::open(&dir).unwrap();
+        let repo = crate::repo::open(&dir).unwrap();
         let git = repo.git_dir().to_path_buf();
         let head = commit(&repo, "one\n");
         let other = commit(&repo, "two\n");
