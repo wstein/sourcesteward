@@ -54,6 +54,12 @@ fn sh(id: &str) -> &str {
 fn put(rec: &mut SyncRec, result: &str, reason: String, sub: SubRec) {
     rec.result = result.to_string();
     rec.reason = reason + &super::pruned_reason(rec);
+    if let Some(note) = &rec.data {
+        rec.reason += &format!("; {note}");
+    }
+    if rec.reconciled > 0 {
+        rec.reason += &format!("; reconciled {} changes", rec.reconciled);
+    }
     rec.submodule = Some(sub);
 }
 
@@ -483,5 +489,47 @@ fn holder_of(root: &Path, all: &[repo::RepoRef], name: &str) -> (PathBuf, String
     match best {
         Some((r, rest)) => (r.path.clone(), rest.to_string()),
         None => (root.to_path_buf(), name.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn submodule_outcome_keeps_data_reconciliation_and_prune_notes_once() {
+        for (data, reconciled) in [
+            (None, 0),
+            (Some("public data fetched"), 0),
+            (None, 2),
+            (Some("public data fetched"), 2),
+        ] {
+            let mut rec = SyncRec {
+                fetch: "ok".into(),
+                pruned: vec!["refs/remotes/origin/old".into()],
+                data: data.map(str::to_owned),
+                reconciled,
+                ..Default::default()
+            };
+            for reason in ["submodule would move", "submodule updated"] {
+                put(&mut rec, "fast-forward", reason.into(), SubRec::default());
+                assert!(rec.reason.starts_with(reason), "{}", rec.reason);
+                assert_eq!(rec.reason.matches("pruned").count(), 1, "{}", rec.reason);
+                assert_eq!(
+                    rec.reason.matches("public data fetched").count(),
+                    usize::from(data.is_some()),
+                    "{}",
+                    rec.reason
+                );
+                assert_eq!(
+                    rec.reason.matches("reconciled 2 changes").count(),
+                    usize::from(reconciled > 0),
+                    "{}",
+                    rec.reason
+                );
+                assert_eq!(rec.data.as_deref(), data);
+                assert_eq!(rec.reconciled, reconciled);
+            }
+        }
     }
 }
