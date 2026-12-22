@@ -927,7 +927,8 @@ pub struct ApiReport {
     /// The PR head is the branch tip or an ancestor of it.
     pub head_in_branch: Option<bool>,
     pub kind: LandedKind,
-    /// Merge and squash are strong. A rebase is strong when nothing remains and the PR head is in the branch.
+    /// Merge and squash are strong only when the branch tip is the PR head or its ancestor.
+    /// A rebase is strong when nothing remains and the PR head is in the branch.
     pub strength: Strength,
     /// Branch commits that are PR commits, with their rewritten counterparts (method `api`).
     pub mapping: Vec<MapEntry>,
