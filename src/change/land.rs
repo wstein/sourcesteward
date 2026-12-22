@@ -253,7 +253,7 @@ fn plan_rebase(
             ),
         );
     }
-    // what the move of the worktree would write over: git does not protect ignored files
+    // what the move of the worktree would write over
     let mem = Ctx {
         repo: replay.repo.clone(),
         common: ctx.common.clone(),
@@ -261,21 +261,7 @@ fn plan_rebase(
         main: ctx.main.clone(),
         status_reads: false,
     };
-    let written = changed_paths(&mem, head, replay.tip)?;
-    let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();
-    let ignored = git_runner::shared()
-        .run(ws, Op::Worktree(WorktreeOp::Untracked { ignored: true }))
-        .map_err(|e| Refusal::failed(format!("git ls-files: {e}")))?
-        .stdout;
-    let blocked: Vec<String> = ignored
-        .split(|b| *b == 0)
-        .filter(|f| !f.is_empty())
-        .filter(|f| {
-            written.contains(*f) || folders.contains(f) || parents(f).any(|p| written.contains(p))
-        })
-        .take(20)
-        .map(|f| String::from_utf8_lossy(f).into_owned())
-        .collect();
+    let blocked = ignored_in_the_way(&mem, ws, head, replay.tip)?;
     if !blocked.is_empty() {
         return refuse(
             "ignored-in-the-way",
@@ -290,6 +276,31 @@ fn plan_rebase(
         onto,
         replaced,
     })
+}
+
+/// The ignored files of the worktree `ws` that a move from `from` to `to` would write over (at most 20): git does not
+/// protect them.
+pub(super) fn ignored_in_the_way(
+    ctx: &Ctx,
+    ws: &Path,
+    from: ObjectId,
+    to: ObjectId,
+) -> Result<Vec<String>> {
+    let written = changed_paths(ctx, from, to)?;
+    let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();
+    let ignored = git_runner::shared()
+        .run(ws, Op::Worktree(WorktreeOp::Untracked { ignored: true }))
+        .map_err(|e| Refusal::failed(format!("git ls-files: {e}")))?
+        .stdout;
+    Ok(ignored
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .filter(|f| {
+            written.contains(*f) || folders.contains(f) || parents(f).any(|p| written.contains(p))
+        })
+        .take(20)
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect())
 }
 
 /// The folders above a path.

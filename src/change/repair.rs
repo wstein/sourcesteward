@@ -13,7 +13,7 @@ use super::edges::{self, Healed};
 use super::proof::work_heads;
 use super::store::{Change, Ctx, LIVE, Worktree};
 use super::{
-    claim, close, current_id, describe, trailer, write_update, Refusal, Report, Result,
+    claim, close, current_id, describe, land, trailer, write_update, Refusal, Report, Result,
 };
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::short;
@@ -226,6 +226,16 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
                 format!(
                     "{} holds uncommitted work; commit or remove it first",
                     ws.display()
+                ),
+            ));
+        }
+        let blocked = land::ignored_in_the_way(ctx, ws, gone, keep)?;
+        if !blocked.is_empty() {
+            return Err(refuse(
+                "ignored-in-the-way",
+                format!(
+                    "the move to the kept head would overwrite ignored files of the worktree: {}; move them away first",
+                    blocked.join(", ")
                 ),
             ));
         }
