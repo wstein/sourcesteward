@@ -1618,6 +1618,17 @@ fn submittable(
     if !failures.is_empty() {
         return Err(Issue::new(1, code, failures.join("\n")));
     }
+    // `land` and `prepare` refuse a second work head: an open change with one is blocked, as `review status` says
+    let second_head = !subject.change.closed
+        && land_blocker(ctx, &subject.change, false) == Some(proof::SEVERAL_WORK_HEADS);
+    if second_head {
+        let (reason, next) = blocker_text(ctx, &subject.change, proof::SEVERAL_WORK_HEADS);
+        return Err(Issue::new(
+            1,
+            proof::SEVERAL_WORK_HEADS,
+            format!("{reason}; run `{next}`"),
+        ));
+    }
     if overview.assessment.verdict == "clear-carried" {
         carried_chain_clean(&review, &subject, ps)?;
     }

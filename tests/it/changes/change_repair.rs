@@ -851,3 +851,17 @@ fn show_marks_the_discarded_head() {
     let mark = format!("{} (discarded)", &second[..12]);
     assert!(line.contains(&mark), "{text}");
 }
+
+#[test]
+fn review_check_is_not_clear_while_a_second_work_head_stays() {
+    let (fx, id, _ws, _first, second) = two_beside();
+    clear(&fx, &id, &second);
+    let refused = by(&fx, "author-1", &["review", "check", &id], 1);
+    assert_eq!(refused["code"], "several-work-heads", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("2 work heads"), "{refused}");
+    assert!(
+        message.contains(&format!("stw change repair {id}")),
+        "{refused}"
+    );
+}
