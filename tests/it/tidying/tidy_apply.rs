@@ -1304,6 +1304,16 @@ fn a_change_that_differs_only_in_white_space_is_kept() {
     assert_eq!((d, exists), ("keep", true), "[{proof}]");
 }
 
+#[test]
+fn equal_length_whitespace_changes_do_not_count_as_the_same_content() {
+    let (decision, proof, exists) = feature_vs_main(
+        &[("f.txt", Some("base\n"))],
+        &[("f.txt", Some("\tx\n"))],
+        &[("f.txt", Some(" x\n"))],
+    );
+    assert_eq!((decision, exists), ("keep", true), "[{proof}]");
+}
+
 /// The same change with the same white space is still recognised, also when main has other commits before it
 /// (a rebase of an unchanged commit).
 #[test]

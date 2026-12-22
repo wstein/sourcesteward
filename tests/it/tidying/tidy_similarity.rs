@@ -42,6 +42,19 @@ fn dice_numbers() {
 }
 
 #[test]
+fn an_exact_half_permille_rounds_up() {
+    assert_eq!(
+        Sim {
+            inter: 1,
+            a: 2000,
+            b: 2000
+        }
+        .permille(),
+        1
+    );
+}
+
+#[test]
 fn threshold_is_at_or_above_in_integers() {
     let (a, b) = pair(20, 20, 19, "f.txt");
     assert!(a.similarity(&b).ge_pct(95), "exactly 95.0 counts");
@@ -322,6 +335,27 @@ fn a_binary_file_is_one_key_by_blob_id_without_content_lines() {
 }
 
 #[test]
+fn binary_on_only_the_old_side_is_still_one_binary_key() {
+    let fx = Fx::new();
+    let base = mk_full(
+        &fx,
+        &[],
+        None,
+        &[(b"f.bin", Some((EntryKind::Blob, b"\0old")))],
+        "base",
+        T0,
+    );
+    let edited = mk(&fx, Some(base), &[put("f.bin", "text\n")], "text", T0 + 1);
+    match entries(&fx, edited) {
+        Entries::Lines(lines) => {
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].sign, b'B');
+        }
+        other => panic!("expected one binary key, got {other:?}"),
+    }
+}
+
+#[test]
 fn crlf_and_lf_versions_of_a_change_have_equal_keys() {
     let fx = Fx::new();
     let lf = mk(&fx, None, &[put("f.txt", "a\nb\nc\n")], "lf base", T0);
@@ -435,6 +469,31 @@ fn a_commit_over_the_limits_is_too_large() {
 }
 
 #[test]
+fn the_blob_byte_limit_is_inclusive() {
+    let fx = Fx::new();
+    let base = mk(&fx, None, &[put("other", "x\n")], "base", T0);
+    let limit = Limits::default().max_blob_bytes as usize;
+    let exactly = "a".repeat(limit);
+    let more = "a".repeat(limit + 1);
+    let good = mk(
+        &fx,
+        Some(base),
+        &[put("f.txt", &exactly)],
+        "at limit",
+        T0 + 1,
+    );
+    let bad = mk(
+        &fx,
+        Some(base),
+        &[put("f.txt", &more)],
+        "over limit",
+        T0 + 2,
+    );
+    assert!(matches!(entries(&fx, good), Entries::Lines(lines) if lines.len() == 1));
+    assert_eq!(entries(&fx, bad), Entries::Skipped(Skip::TooLarge));
+}
+
+#[test]
 fn a_submodule_change_is_two_lines_with_the_commit_ids() {
     let fx = Fx::new();
     let base = mk(&fx, None, &[put("a.txt", "x\n")], "base", T0);
@@ -471,6 +530,14 @@ fn a_mode_change_and_an_empty_new_file_have_their_own_keys() {
         lines_of(&entries(&fx, empty_file)),
         vec![s("e.txt", b'N', "")]
     );
+    let removed = mk(
+        &fx,
+        Some(empty_file),
+        &[(b"e.txt", None)],
+        "delete empty",
+        T0 + 62,
+    );
+    assert_eq!(lines_of(&entries(&fx, removed)), vec![s("e.txt", b'X', "")]);
 }
 
 #[test]
@@ -1010,6 +1077,41 @@ fn the_best_candidate_is_the_highest_and_a_tie_goes_to_the_smaller_id() {
 }
 
 #[test]
+fn an_equal_file_candidate_can_win_against_the_subject_candidate() {
+    let fx = Fx::new();
+    let base = base_of(&fx);
+    let source = mk(
+        &fx,
+        Some(base),
+        &[put("f.txt", "same\n")],
+        "subject",
+        T0 + 100,
+    );
+    let by_subject = mk(
+        &fx,
+        Some(base),
+        &[put("f.txt", "same\n")],
+        "subject",
+        T0 + 101,
+    );
+    let by_files = (0..100)
+        .map(|k| {
+            mk(
+                &fx,
+                Some(base),
+                &[put("f.txt", "same\n")],
+                "different",
+                T0 + 102 + k,
+            )
+        })
+        .find(|id| *id < by_subject)
+        .expect("a smaller candidate id");
+    let report = eval(&fx, &[by_subject, by_files], &[source]);
+    assert_eq!(cmp0(&report).candidate, by_files);
+    assert_eq!(cmp0(&report).reason, Reason::Files);
+}
+
+#[test]
 fn candidates_are_cut_at_the_limit_and_the_cut_is_reported() {
     let fx = Fx::new();
     let base = base_of(&fx);
@@ -1180,6 +1282,19 @@ fn figures_count_minimum_and_median() {
 }
 
 #[test]
+fn the_displayed_median_rounds_half_up() {
+    // Both input values are exact permilles; only the median calculation rounds.
+    let report = rep(&[Some((999, 1000, 1000)), Some((1000, 1000, 1000))]);
+    assert_eq!(report.median_permille, Some(1000));
+}
+
+#[test]
+fn the_displayed_median_obeys_the_class_thresholds() {
+    let report = rep(&[Some((4749, 5000, 5001))]);
+    assert_eq!(report.median_permille, Some(949));
+}
+
+#[test]
 fn evidence_names_the_biggest_differences_masked_and_at_most_five() {
     let fx = Fx::new();
     let base = base_of(&fx);
@@ -1202,7 +1317,6 @@ fn evidence_names_the_biggest_differences_masked_and_at_most_five() {
     assert!(ev
         .iter()
         .all(|e| e.count_a != e.count_b && e.path == "f.txt"));
-    let all: String = ev.iter().map(|e| e.line.clone()).collect();
     let shown = evidence_all(&fx, a, m);
     assert!(
         !shown.contains('\u{1b}') && !shown.contains('\u{202e}') && !shown.contains('\t'),
@@ -1212,7 +1326,6 @@ fn evidence_names_the_biggest_differences_masked_and_at_most_five() {
         shown.contains("\\u{1b}[31mred\\u{202e}") && shown.contains("tab\\there"),
         "{shown:?}"
     );
-    let _ = all;
 }
 
 fn evidence_all(fx: &Fx, a: ObjectId, m: ObjectId) -> String {
