@@ -158,7 +158,8 @@ Test helpers (dev-dependencies only, not in the binary): `proptest` (`tests/it/r
 `insta` (`tests/snapshots_cli.rs`; snapshots in `tests/snapshots/`, review with `cargo insta review` or
 `INSTA_UPDATE=always cargo test --test snapshots_cli`), `datatest-stable` (`tests/slug_cases.rs`: one `.url` and
 `.slug` file pair per case in `tests/slug_cases/`).
-`cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` are clean.
+Check with `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`. Existing warnings and formatting
+differences are recorded as debt; report the result for the head being tested.
 
 ### Version and build revision
 
