@@ -310,7 +310,9 @@ fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> O
         note += "; the object of that value is missing";
         value = None;
     }
-    let repair = value.and_then(|id| command(repo, &refname, id, in_the_way));
+    let packed = known.iter().find(|(source, _)| *source == PACKED);
+    let repair =
+        value.and_then(|id| command(repo, &refname, id, packed.map(|(_, id)| *id), in_the_way));
     let read_again = git_line(repo, &["rev-parse", "--verify", &refname]);
     Some(Broken {
         refname,
@@ -339,9 +341,18 @@ fn command(
     repo: &gix::Repository,
     refname: &str,
     id: ObjectId,
+    packed: Option<ObjectId>,
     in_the_way: bool,
 ) -> Option<String> {
-    let update = git_line(repo, &["update-ref", refname, &id.to_string()])?;
+    // the expected old value: a ref that is readable again by the time of the paste must stay as it is. Without
+    // its file the ref is what `packed-refs` says, else it does not exist (zeros).
+    let old = packed
+        .filter(|_| in_the_way)
+        .unwrap_or_else(|| ObjectId::null(id.kind()));
+    let update = git_line(
+        repo,
+        &["update-ref", refname, &id.to_string(), &old.to_string()],
+    )?;
     if !in_the_way {
         return Some(update);
     }
@@ -349,8 +360,10 @@ fn command(
     let common = std::path::absolute(repo.common_dir()).ok()?;
     let common = std::fs::canonicalize(&common).unwrap_or(common);
     let leaf = refname.replace('/', "-");
+    // nothing is moved when Git can read the ref again
+    let probe = git_line(repo, &["rev-parse", "--verify", "-q", refname])?;
     Some(format!(
-        "mv -n {} {} && {update}",
+        "! {probe} >/dev/null && mv -n {} {} && {update}",
         word(common.join(refname).to_str()?)?,
         word(common.join(format!("stw-broken-{leaf}")).to_str()?)?
     ))

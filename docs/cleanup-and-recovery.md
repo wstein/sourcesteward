@@ -7,8 +7,10 @@
 Do not commit while `stw status` says `ref unreadable`: the commit could have no parent. Read the ref again first
 (`git rev-parse REF`); a stale cache of a shared volume may pass. stw never repairs a ref. It prints a command only
 when `packed-refs` and the reflog know one value (or only one of them knows it) and the object is there:
-`git -C DIR update-ref REF SHA`, with `mv` of the broken file out of `refs/` in front when Git refuses to update over
-it (empty, no object name, no permission, link loop). `packed-refs` alone may hold an older value: check the SHA
+`git -C DIR update-ref REF SHA OLD`. OLD is the value Git must find (zeros for a ref that does not exist), so a command
+pasted after the ref is readable again changes nothing. When Git refuses to update over the broken file (empty, no
+object name, no permission, link loop), `mv` of that file out of `refs/` stands in front, only if Git still cannot read
+the ref. `packed-refs` alone may hold an older value: check the SHA
 against what you know. When the two differ, no command is printed.
 
 Git itself takes the value of `packed-refs` only when `stat` of the loose file says "no such file". When `stat`

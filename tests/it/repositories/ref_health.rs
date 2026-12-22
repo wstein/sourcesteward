@@ -143,11 +143,13 @@ fn every_broken_form_is_reported_and_the_proposed_command_repairs_it() {
             .unwrap()
             .contains(&"ref-unreadable".into()));
         let repair = found["repair"].as_str().unwrap();
+        let zero = "0".repeat(40);
+        let old = if moves { &head } else { &zero };
         assert!(
-            repair.ends_with(&format!("update-ref {MAIN} {head}")),
+            repair.ends_with(&format!("update-ref {MAIN} {head} {old}")),
             "{repair}"
         );
-        assert_eq!(repair.starts_with("mv -n "), moves, "{kind}: {repair}");
+        assert_eq!(repair.contains(" && mv -n "), moves, "{kind}: {repair}");
         let message = found["message"].as_str().unwrap();
         assert!(message.contains("Do not commit") && message.contains("Read it again first"));
         // status writes nothing
@@ -462,4 +464,52 @@ fn the_commands_to_paste_quote_the_path_and_the_branch() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), head, "{out:?}");
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
     assert!(!dir.join("pwned").exists() && !base.join("pwned-dir").exists());
+}
+
+#[test]
+fn a_command_pasted_late_leaves_a_ref_that_is_readable_again() {
+    for (kind, packed, code) in [
+        ("dangling", true, 128),
+        ("dangling", false, 128),
+        ("empty", true, 1),
+        ("empty", false, 1),
+    ] {
+        let (fx, head) = packed_repo();
+        let git_dir = fx.path.join(".git");
+        if !packed {
+            fs::remove_file(git_dir.join("packed-refs")).unwrap();
+        }
+        break_ref(&git_dir, MAIN, kind);
+        let repair = row(&fx.path)["broken_refs"][0]["repair"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // the ref is back, with one more commit, before the command is pasted
+        let tree = format!("{head}^{{tree}}");
+        let newer = git(
+            &fx.path,
+            &["commit-tree", "-p", &head, "-m", "newer", &tree],
+        );
+        let file = git_dir.join(MAIN);
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, format!("{newer}\n")).unwrap();
+        let out = Command::new("sh").arg("-c").arg(&repair).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{repair}: {out:?}");
+        assert_eq!(
+            git(&fx.path, &["rev-parse", MAIN]),
+            newer,
+            "{kind} {packed}"
+        );
+    }
+}
+
+#[test]
+fn the_commands_repair_a_broken_ref_without_a_packed_entry() {
+    for kind in ["dangling", "loop", "empty", "garbage"] {
+        let (fx, head) = packed_repo();
+        fs::remove_file(fx.path.join(".git/packed-refs")).unwrap();
+        break_ref(&fx.path.join(".git"), MAIN, kind);
+        sh(row(&fx.path)["broken_refs"][0]["repair"].as_str().unwrap());
+        assert_eq!(git(&fx.path, &["rev-parse", MAIN]), head, "{kind}");
+    }
 }
