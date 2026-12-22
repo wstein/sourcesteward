@@ -5,7 +5,8 @@
 ## A ref that cannot be read
 
 Do not commit while `stw status` says `ref unreadable`: the commit could have no parent. Read the ref again first
-(`git rev-parse REF`); a stale cache of a shared volume may pass. stw never repairs a ref. It prints a command only
+(`git rev-parse REF`); a stale cache of a shared volume may pass. stw writes no ref value here. It clears one state
+itself (below); for everything else it prints a command only
 when `packed-refs` and the reflog know one value (or only one of them knows it) and the object is there:
 `git -C DIR update-ref REF SHA OLD`. OLD is the value Git must find (zeros for a ref that does not exist), so a command
 pasted after the ref is readable again changes nothing. When Git refuses to update over the broken file (empty, no
@@ -16,6 +17,33 @@ against what you know. When the two differ, no command is printed.
 Git itself takes the value of `packed-refs` only when `stat` of the loose file says "no such file". When `stat`
 succeeds and opening fails, Git retries and gives up without that fallback
 ([`refs/files-backend.c`, v2.47.3](https://github.com/git/git/blob/v2.47.3/refs/files-backend.c)).
+
+### The stale entry stw clears
+
+On a volume shared between macOS and a Linux machine, deleting a loose ref on the Mac (`git pack-refs`) can leave a
+stale entry in Linux: `lstat` finds a regular file, `open` says "no such file", the directory does not list the name.
+Renaming that name fails with "no such file" and drops the entry. `stw status`, `sync` (not `--plan`) and the
+`stw change` commands that check refs (`start` from HEAD, `commit`, `save`, `prepare`, `land`) do this for every ref
+of `packed-refs` (at most 4096 per run), when all of this holds:
+
+- the refs are files (not reftable), and `packed-refs` has a value for the name whose object is there;
+- the reflog of the ref, if it has entries, ends at that value;
+- Git's lock of the ref (`<ref>.lock`) is free; the conditions are read again under it.
+
+The name is renamed to a free name below `<git dir>/stw/stale-refs/`, never unlinked. When the rename works, the file
+was real: it is put back without writing over anything (or stays below `stale-refs/` when a newer file took its
+place). No ref value is written and `packed-refs` is not changed. Afterwards `git rev-parse --verify` must give the
+packed value (a ref on a blob or tree: the name must be gone). One line on stderr names the refs; `status --json` adds
+`repos[].cleared_refs`. A ref that fails a condition is left as it is and the line says why. A stale entry whose
+folder the Mac removed as well has not been tried on a real volume.
+
+## One repository on a shared volume
+
+The `flock` locks of stw do not work between macOS and Linux on a shared volume: each side locks for itself, and no
+error is reported. Run the stw commands that write on one side only; reading works on both. Commits made with Git on
+the other side (from an IDE, for example) go through Git, not through stw. `git config maintenance.auto false` and
+`git config gc.packRefs false` in such a repository make stale entries less likely; this is a recommendation, stw
+does not check it.
 
 ## `stw undo`
 

@@ -343,7 +343,9 @@ issue list across a main repository and two submodules. It requires a built
 On a shared or network file system `stat` can still find `.git/refs/heads/main` after `git pack-refs` on the other side
 deleted it, while opening it says "no such file". Git then looks at an unborn branch with every file new, although
 `packed-refs` holds the value (and gitoxide reads it). `stw status` reports such a ref instead (text below the repository; JSON `repos[].broken_refs`, only
-when there is one: `ref`, `head`, `reason`, `known`, `repair`, `message`; reason `ref-unreadable`). It looks at the branch
+when there is one: `ref`, `head`, `reason`, `known`, `repair`, `message`; reason `ref-unreadable`). Before that look, stw
+clears the stale entry of a packed ref when `packed-refs` and the reflog agree (one line on stderr, JSON
+`repos[].cleared_refs`; [the conditions](cleanup-and-recovery.md#the-stale-entry-stw-clears)). The report looks at the branch
 of HEAD, the local `main` and `master` and their upstreams. A branch that was never born is not reported.
 `stw change start` (from HEAD), `commit`, `save`, `prepare`, `land` and `sync` (not `--plan`) refuse with the same
 text (`ref-unreadable` for `change`). Refs in the reftable format are not checked. What to do is in
