@@ -55,7 +55,7 @@ stw review start change:<ID> -C <SCRATCH>/copy --reviewer <reviewer>
 
    The result of each earlier failing command goes into the request to the owner.
 
-   In a copy, `stw review start` can fail with `incomplete: review changed during all eight append attempts`, also when the data is intact (seen in a copy with 12-character IDs; the cause is not established). To test a repaired copy, use another command that failed before, for example `stw review carry`.
+   In a copy, `stw review start` can fail with `incomplete: review changed during all eight append attempts`, also when the data is intact (seen in a copy with 12-character IDs; the cause is not established). To check the original data error in a repaired copy, any other result than `head occurs at conflicting patch-set positions` shows that this specific conflict no longer blocks the command. A separate refusal still needs its own assessment.
 
 4. Ask the owner for approval. The approval names the exact command, for example `git update-ref -d refs/stw/recovery/<ID>/meta <old hash>`. A command name alone is not an approval. A `stw` command that does not exist is not an approval either: `stw change purge <ID>` does not exist, and `stw change purge` (options `--older-than`, `--max-size`, `--apply`, `--plan-sum`) only deletes entries of the trash of closed worktrees, see [the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
 
