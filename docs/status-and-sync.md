@@ -174,7 +174,7 @@ Deviations from Go in these flags:
     also one on a detached HEAD or without upstream and a pinned submodule (Go skips these); a repository without `origin` is `no-remote`,
     not an error; (e) a failed fetch is result `error` with `fetch: failed|unsupported|unsupported-remote`, exit 1 (Go: `failed`, exit 1);
     (f) the refspec check of Go's plan (`sync-refspec-unsafe`) is typed `refused-refspec` (`git_error`) and applies with and without a
-    prune flag; (g) `--plan --offline` fetches nothing (Go has no `--offline`); (h) `remote_moved` is always null in a plan (the dry run asked
+    prune flag; (g) `--plan --offline` fetches nothing (Go sync has no `--offline` flag); (h) `remote_moved` is always null in a plan (the dry run asked
     GitHub before; the plan has the fetched state); (i) timeout: the runner cuts a git fetch after 120 s (Go: 5 minutes); the gix path for
     https has no bound (not changed); (j) `--rules --plan` fetches too, see "agent-rules".
 15. The run of `sync --rules` refuses a configured fetch refspec of `origin` that writes outside `refs/remotes/origin/` before it fetches
