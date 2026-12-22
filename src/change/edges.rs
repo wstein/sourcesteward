@@ -798,6 +798,10 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
             // written with the head, in this one update
             if let Some(own) = super::trailer::own_base(ctx, &change.id, head)? {
                 next.add_fact("base", json!({"v": own.to_string(), "why": "rewrite"}));
+                // the first commit of the record stands below the old base: it is the lowest commit above the new one
+                if let Some(first) = range_commits(&ctx.repo, head, own)?.last() {
+                    next.add_fact("first", json!({"v": first.to_string()}));
+                }
             }
         }
         next.head = head;

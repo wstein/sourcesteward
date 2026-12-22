@@ -308,6 +308,14 @@ fn a_head_without_the_trailer_is_stamped_and_gets_the_base() {
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     assert_eq!(base_of(&fx, &child), amended);
     assert!(is_ancestor(&fx, &amended, &head_of(&fx, &child)));
+    // two own commits above the base: the first one is the lower
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("{}^", first_of(&fx, &child))]
+        ),
+        amended
+    );
 }
 
 #[test]
@@ -490,4 +498,36 @@ fn a_head_that_main_has_is_no_own_work() {
         "{doc}"
     );
     assert_eq!(base_of(&fx, &child), first);
+}
+
+fn first_of(fx: &crate::common::Fx, id: &str) -> String {
+    let shown = json(&fx.path, &["show", id], 0);
+    shown["change"]["first_commit"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn the_first_commit_follows_the_base_that_a_rewrite_records() {
+    let (fx, child, cws, first, amended) = stacked_on_an_amended_parent();
+    let before = first_of(&fx, &child);
+    rewrite(&cws, &child, "c", "c, changed\n", "child");
+    json(&fx.path, &["save", &child], 0);
+    let head = head_of(&fx, &child);
+    let now = first_of(&fx, &child);
+    assert_ne!(
+        now, before,
+        "the first commit is still the one below the old base"
+    );
+    assert!(
+        is_ancestor(&fx, &amended, &now),
+        "{now} does not stand on the new base"
+    );
+    assert!(
+        is_ancestor(&fx, &now, &head),
+        "{now} is no ancestor of {head}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &format!("{now}^")]), amended);
+    assert_ne!(first, amended);
 }
