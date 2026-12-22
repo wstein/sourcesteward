@@ -1606,6 +1606,9 @@ fn submittable(
     if !failures.is_empty() {
         return Err(Issue::new(1, code, failures.join("\n")));
     }
+    if overview.assessment.verdict == "clear-carried" {
+        carried_chain_clean(&review, &subject, ps)?;
+    }
     Ok((
         subject.change.id.clone(),
         ps.head,

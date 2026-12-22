@@ -81,7 +81,7 @@ Change touches or depends on (a neighbouring function, a renamed API, a differen
 equal; the CLEAR then carries, as the rule `agent-workflow` section 4 says for an equal patch ID. The proof does not
 show that the result builds or behaves as before; the checks of the repository do. A moved line inside the context
 of a hunk changes the patch ID and ends the carry. `stw change land --reviewed`, `stw change publish` and
-`stw review check` accept `clear-carried`: the landing needs the verdict `clear` or `clear-carried` on the exact head,
+`stw review check` accept `clear-carried`, and all three follow the chain as described here: the landing needs the verdict `clear` or `clear-carried` on the exact head,
 an open request and no blocking finding. For a carried CLEAR the landing follows the chain from the direct CLEAR to
 the head: a link or a patch set in between with `FINDINGS` or an open blocker, or a chain that does not lead to a direct
 CLEAR (for example a record that an older stw wrote), refuses the landing (`review-required`). `FINDINGS`, an open

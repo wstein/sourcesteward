@@ -689,3 +689,57 @@ fn save_does_not_carry_a_clear_over_a_changed_tree() {
     assert_ne!(ps["verdict"], "clear-carried");
     review(&fx.path, "terra-1", &["check", &id], 1);
 }
+
+/// `review check` and `change publish` refuse the carried CLEAR of `id` as `land --reviewed` does, and nothing is
+/// sent.
+fn assert_check_and_publish_refuse_the_chain(fx: &Fx, id: &str) {
+    let bare = fx.path.join(".git/remote.git");
+    git(&fx.path, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    fx.set_origin_url(bare.to_str().unwrap());
+    let refused = review(&fx.path, "terra-1", &["check", id], 1);
+    assert_eq!(refused["code"], "review-required", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("FINDINGS"), "{refused}");
+    let refused = run(
+        &fx.path,
+        "terra-1",
+        &["change", "publish", id, "--branch", "topic"],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("FINDINGS"), "{refused}");
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+}
+
+#[test]
+fn check_and_publish_follow_the_whole_chain_of_a_carried_clear() {
+    let fx = lines_fixture();
+    let (id, first, last, tip) = findings_in_the_middle(&fx);
+    forge_skipping_carry(&fx, &id, &first, &last, &tip);
+    assert_eq!(version(&fx, &id, 2)["verdict"], "clear-carried");
+    assert_check_and_publish_refuse_the_chain(&fx, &id);
+}
+
+#[test]
+fn a_clean_carried_clear_is_published() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    let first = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &first);
+    let middle = report["head"].as_str().unwrap().to_owned();
+    let second = advance(&fx, "upstream2", "two\n");
+    let report = prepare(&fx, "terra-1", &id, &middle, &second);
+    assert_carried(&fx, &id, &report, &middle, 2);
+    let new = report["head"].as_str().unwrap();
+    let bare = fx.path.join(".git/remote.git");
+    git(&fx.path, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    fx.set_origin_url(bare.to_str().unwrap());
+    run(
+        &fx.path,
+        "terra-1",
+        &["change", "publish", &id, "--branch", "topic"],
+        0,
+    );
+    assert_eq!(git(&bare, &["rev-parse", "topic"]), new);
+}
