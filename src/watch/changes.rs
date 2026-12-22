@@ -15,7 +15,7 @@ use super::command::{Pace, EXIT_TIMEOUT};
 use super::event::{event_id, format_utc, ChangeEvent, Details, Event, Kind};
 use super::state::State;
 use super::{Core, Output, WatchError};
-use crate::change::local_review::watch::{self as source, Entry, Observed, Request};
+use crate::change::local_review::watch::{self as source, Entry, Observed, Request, LABELS_MARK};
 
 /// `--interval` of `--changes` when the flag is omitted, and its lower bound.
 pub const DEFAULT_INTERVAL_SECS: u64 = 2;
@@ -234,6 +234,43 @@ fn claim_id(observed: &Observed) -> String {
         .unwrap_or_default()
 }
 
+/// The labels a fingerprint holds; `None` for one written before labels were watched.
+fn labels_in(fingerprint: &str) -> Option<BTreeSet<&str>> {
+    let (_, labels) = fingerprint.split_once(LABELS_MARK)?;
+    Some(
+        labels
+            .split(',')
+            .filter(|label| !label.is_empty())
+            .collect(),
+    )
+}
+
+/// The detail and the actor of `labels-changed`, `None` when the set is the same. The actor is the one agent that every
+/// added and removed label names, else empty.
+fn label_change(before: &BTreeSet<&str>, observed: &Observed) -> Option<(Value, String)> {
+    let now: BTreeSet<&str> = observed.labels.iter().map(String::as_str).collect();
+    if now == *before {
+        return None;
+    }
+    let added: Vec<&str> = now.difference(before).copied().collect();
+    let removed: Vec<&str> = before.difference(&now).copied().collect();
+    let authors: BTreeSet<Option<&String>> = added
+        .iter()
+        .chain(&removed)
+        .map(|label| observed.label_authors.get(*label))
+        .collect();
+    let actor = match authors.iter().next() {
+        Some(Some(agent)) if authors.len() == 1 => (*agent).clone(),
+        _ => String::new(),
+    };
+    let shown = |labels: &mut dyn Iterator<Item = &str>| labels.map(clean).collect::<Vec<_>>();
+    Some((
+        json!({"old": shown(&mut before.iter().copied()), "new": shown(&mut now.iter().copied()),
+            "added": shown(&mut added.iter().copied()), "removed": shown(&mut removed.iter().copied())}),
+        actor,
+    ))
+}
+
 fn text_field(detail: &Value, key: &str) -> String {
     detail[key].as_str().unwrap_or("").to_owned()
 }
@@ -285,6 +322,17 @@ impl State {
             }
             Kind::TopicChanged => cursor.topic = text_field(detail, "new"),
             Kind::WorkItemChanged => cursor.work_item = text_field(detail, "new"),
+            Kind::LabelsChanged => {
+                if let Some((rest, _)) = cursor.fingerprint.split_once(LABELS_MARK) {
+                    let new: Vec<&str> = detail["new"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    cursor.fingerprint = format!("{rest}{LABELS_MARK}{}", new.join(","));
+                }
+            }
             Kind::Landed | Kind::Abandoned if detail["scope"] == "change" => {
                 cursor.status = text_field(detail, "status");
             }
@@ -546,6 +594,19 @@ fn change_events(
             "",
             phase,
             json!({"old": old.work_item, "new": work_item}),
+        ));
+    }
+    if let Some((detail, actor)) =
+        labels_in(&old.fingerprint).and_then(|before| label_change(&before, observed))
+    {
+        events.push(build.event(
+            Kind::LabelsChanged,
+            &format!("{secs}"),
+            id,
+            head,
+            &actor,
+            phase,
+            detail,
         ));
     }
     if head != old.head {
@@ -884,6 +945,24 @@ mod tests {
             );
         }
         state
+    }
+
+    // The replay after a crash applies the journalled event to the old state: the cursor then holds the new labels.
+    #[test]
+    fn a_replayed_labels_changed_moves_the_labels_of_the_cursor() {
+        let mut state = state(&[("K7M39QW2X4TB", "")]);
+        let cursor = state.changes.get_mut("K7M39QW2X4TB").unwrap();
+        cursor.fingerprint = format!("h|m||{LABELS_MARK}old");
+        let event = ChangeEvent {
+            kind: Kind::LabelsChanged,
+            change: "K7M39QW2X4TB".into(),
+            detail: json!({"new": ["a", "b"]}),
+            ..ChangeEvent::default()
+        };
+        state.apply_change(&event);
+        state.apply_change(&event);
+        let cursor = &state.changes["K7M39QW2X4TB"];
+        assert_eq!(cursor.fingerprint, format!("h|m||{LABELS_MARK}a,b"));
     }
 
     #[test]

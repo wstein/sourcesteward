@@ -19,6 +19,10 @@ use super::{
 };
 use crate::change::store::Ctx;
 
+/// Starts the last part of a fingerprint: the labels, comma separated. A state written before labels were watched has a
+/// fingerprint without it, and an older stw only compares the whole text.
+pub(crate) const LABELS_MARK: &str = "|labels:";
+
 /// At most this many Changes are observed per cycle; more are reported, never dropped silently.
 pub(crate) const MAX_CHANGES: usize = 500;
 
@@ -55,6 +59,10 @@ pub(crate) struct Observed {
     pub head: String,
     pub topic: String,
     pub work_item: String,
+    /// The labels of an open Change, sorted.
+    pub labels: Vec<String>,
+    /// Who added or removed a label, where the facts name it.
+    pub label_authors: BTreeMap<String, String>,
     pub review_tip: String,
     pub fingerprint: String,
     pub claim: Option<Claim>,
@@ -123,8 +131,10 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
         }
         let tip = refs.get(&change.id).copied();
         let claim = claim_of(&ctx, &change.id, request.now);
+        let label_state = change.labels();
+        let labels = label_state.labels();
         let fingerprint = format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}|{}{LABELS_MARK}{}",
             change.head,
             change.meta_oid.map(|id| id.to_string()).unwrap_or_default(),
             tip.map(|id| id.to_string()).unwrap_or_default(),
@@ -132,6 +142,7 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
                 .as_ref()
                 .map(|claim| format!("{}@{}", claim.agent, claim.epoch))
                 .unwrap_or_default(),
+            labels.join(","),
         );
         let known = (request.known)(&change.id);
         let heavy = match &known {
@@ -153,6 +164,16 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             head: change.head.to_string(),
             topic,
             work_item,
+            label_authors: known
+                .as_ref()
+                .and_then(|known| known.fingerprint.split_once(LABELS_MARK))
+                .map(|(_, before)| before.split(',').filter(|label| !label.is_empty()))
+                .into_iter()
+                .flatten()
+                .chain(labels.iter().map(String::as_str))
+                .filter_map(|label| Some((label.to_owned(), label_state.author(label)?.to_owned())))
+                .collect(),
+            labels,
             review_tip: tip.map(|id| id.to_string()).unwrap_or_default(),
             fingerprint,
             claim,
@@ -174,6 +195,8 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             head: change.head.to_string(),
             topic: change.topic().unwrap_or("").to_owned(),
             work_item: change.work_item().unwrap_or("").to_owned(),
+            labels: Vec::new(),
+            label_authors: BTreeMap::new(),
             review_tip: String::new(),
             fingerprint: String::new(),
             claim: None,

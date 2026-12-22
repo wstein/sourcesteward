@@ -828,3 +828,180 @@ fn a_hostile_change_name_is_escaped_in_json_and_in_text() {
     );
     assert!(shown.chars().count() <= 201, "{}", shown.chars().count());
 }
+
+/// `stw change label ID add|rm LABEL` as `agent` (the owner of a `saved` Change is `author-1`).
+fn label(repo: &Path, agent: &str, id: &str, verb: &str, name: &str) {
+    let output = stw(repo)
+        .env("STW_AGENT", agent)
+        .args(["change", "label", id, verb, name])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn label_events(repo: &Path, dir: &Path) -> Vec<Value> {
+    let (code, events, _) = once(repo, dir, &[]);
+    assert_eq!(code, 0);
+    events
+}
+
+// D-20261222-12: set, remove and swap are one event with old, new, added, removed and the author of the label facts.
+#[test]
+fn label_changes_are_events_with_old_new_added_and_removed() {
+    let (fx, id, _, head) = saved();
+    let dir = state_dir("labels", &fx);
+    once(&fx.path, &dir, &[]);
+    let one = |events: Vec<Value>| -> Value {
+        assert_eq!(kinds(&events), ["labels-changed"], "{events:?}");
+        events[0]["details"].clone()
+    };
+    // Set.
+    label(&fx.path, "author-1", &id, "add", "spike");
+    let details = one(label_events(&fx.path, &dir));
+    assert_eq!(details["change"], id.as_str());
+    assert_eq!(details["head"], head.as_str());
+    assert_eq!(details["actor"], "author-1");
+    assert_eq!(
+        details["detail"],
+        json!({"old": [], "new": ["spike"], "added": ["spike"], "removed": []})
+    );
+    assert_eq!(label_events(&fx.path, &dir), Vec::<Value>::new());
+    // Swap: the two authors differ, so none is named.
+    label(&fx.path, "author-1", &id, "rm", "spike");
+    label(&fx.path, "human", &id, "add", "docs");
+    let details = one(label_events(&fx.path, &dir));
+    assert_eq!(details["actor"], "");
+    assert_eq!(
+        details["detail"],
+        json!({"old": ["spike"], "new": ["docs"], "added": ["docs"], "removed": ["spike"]})
+    );
+    // Remove: the author is the one of the removal, not of the earlier add.
+    label(&fx.path, "author-1", &id, "rm", "docs");
+    let details = one(label_events(&fx.path, &dir));
+    assert_eq!(details["actor"], "author-1");
+    assert_eq!(
+        details["detail"],
+        json!({"old": ["docs"], "new": [], "added": [], "removed": ["docs"]})
+    );
+    assert_eq!(label_events(&fx.path, &dir), Vec::<Value>::new());
+}
+
+// The same set in another order of the facts is no change.
+#[test]
+fn the_order_of_the_label_facts_is_no_change() {
+    let (fx, id, _, _) = saved();
+    label(&fx.path, "human", &id, "add", "alpha");
+    label(&fx.path, "human", &id, "add", "beta");
+    let dir = state_dir("order", &fx);
+    once(&fx.path, &dir, &[]);
+    label(&fx.path, "human", &id, "rm", "alpha");
+    label(&fx.path, "human", &id, "add", "alpha");
+    assert_eq!(label_events(&fx.path, &dir), Vec::<Value>::new());
+}
+
+// A state written before labels were watched: no event for what is there, then the next change is one.
+#[test]
+fn a_state_without_labels_is_adopted_silently() {
+    let (fx, id, _, _) = saved();
+    label(&fx.path, "human", &id, "add", "spike");
+    let dir = state_dir("old-state", &fx);
+    once(&fx.path, &dir, &[]);
+    let path = dir.join("state.json");
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let cursor = &mut old["changes"][id.as_str()];
+    let fingerprint = cursor["fingerprint"].as_str().unwrap();
+    let cut = fingerprint.split("|labels:").next().unwrap().to_owned();
+    cursor["fingerprint"] = json!(cut);
+    // No key is new: an older stw, which refuses unknown keys, still reads the state.
+    let keys: Vec<&String> = cursor.as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 12, "{keys:?}");
+    fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(label_events(&fx.path, &dir), Vec::<Value>::new());
+    label(&fx.path, "human", &id, "add", "docs");
+    let events = label_events(&fx.path, &dir);
+    assert_eq!(kinds(&events), ["labels-changed"], "{events:?}");
+    assert_eq!(events[0]["details"]["detail"]["old"], json!(["spike"]));
+    assert_eq!(events[0]["details"]["detail"]["added"], json!(["docs"]));
+}
+
+// A closed Change reports its end only, as for topic and work item; two Changes report each their own labels.
+#[test]
+fn labels_of_closed_changes_and_of_two_changes() {
+    let (fx, id, _, _) = saved();
+    let second = change(&fx.path, &["start", "--name", "second"], 0)["change"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dir = state_dir("two", &fx);
+    once(&fx.path, &dir, &[]);
+    label(&fx.path, "human", &id, "add", "one");
+    label(&fx.path, "human", &second, "add", "two");
+    let events = label_events(&fx.path, &dir);
+    assert_eq!(kinds(&events), ["labels-changed", "labels-changed"]);
+    let mut got: Vec<(&str, &Value)> = events
+        .iter()
+        .map(|e| {
+            (
+                e["details"]["change"].as_str().unwrap(),
+                &e["details"]["detail"]["new"],
+            )
+        })
+        .collect();
+    got.sort_by_key(|(change, _)| *change);
+    let (one, two) = (json!(["one"]), json!(["two"]));
+    let mut want = vec![(id.as_str(), &one), (second.as_str(), &two)];
+    want.sort_by_key(|(change, _)| *change);
+    assert_eq!(got, want);
+    label(&fx.path, "human", &second, "add", "late");
+    change(&fx.path, &["abandon", &second], 0);
+    let events = label_events(&fx.path, &dir);
+    assert_eq!(kinds(&events), ["abandoned"], "{events:?}");
+    assert_eq!(label_events(&fx.path, &dir), Vec::<Value>::new());
+}
+
+// --until-event, --for and --human.
+#[test]
+fn labels_changed_in_until_event_for_and_human() {
+    let (fx, id, _, _) = saved();
+    let dir = state_dir("until", &fx);
+    let reviewer = state_dir("until-rev", &fx);
+    let human = state_dir("until-human", &fx);
+    once(&fx.path, &dir, &[]);
+    once(&fx.path, &reviewer, &["--for", "rev-1"]);
+    once(&fx.path, &human, &[]);
+    label(&fx.path, "human", &id, "add", "spike");
+    // A label alone puts nothing before an agent.
+    assert_eq!(
+        once(&fx.path, &reviewer, &["--for", "rev-1"]).1,
+        Vec::<Value>::new()
+    );
+    let (code, events, stderr) =
+        watch_until(&fx.path, &dir, &format!("labels-changed:{id}"), "30s");
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(kinds(&events), ["labels-changed"], "{events:?}");
+    let text = stw(&fx.path)
+        .args(["watch", "--changes", "--once", "--human", "--state-dir"])
+        .arg(&human)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("labels-changed"), "{text}");
+    assert!(
+        text.contains("by human") && text.contains(r#"added=["spike"]"#),
+        "{text}"
+    );
+    // Together with something that needs the agent, it is shown, as the neighbour events are.
+    request(&fx.path, &id, &["rev-1"]);
+    label(&fx.path, "human", &id, "add", "docs");
+    let (_, events, _) = once(&fx.path, &reviewer, &["--for", "rev-1"]);
+    let shown = of_kind(&events, "labels-changed");
+    assert_eq!(shown.len(), 1, "{events:?}");
+    assert_eq!(
+        shown[0]["details"]["detail"]["attention"],
+        "review-requested"
+    );
+    let (code, _, _) = watch_until(&fx.path, &dir, "labels-changed", "30s");
+    assert_eq!(code, 0);
+    let (code, _, _) = watch_until(&fx.path, &dir, "labels-changed", "2s");
+    assert_eq!(code, 4);
+}

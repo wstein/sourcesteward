@@ -58,6 +58,8 @@ pub(super) fn validate(label: &str) -> Result<()> {
 #[derive(Default)]
 pub(super) struct State {
     active: BTreeMap<String, Value>,
+    /// The removal of each label that is not active again.
+    removed: BTreeMap<String, Value>,
     pub accepted: BTreeSet<usize>,
     pub invalid: usize,
 }
@@ -65,6 +67,11 @@ pub(super) struct State {
 impl State {
     pub fn labels(&self) -> Vec<String> {
         self.active.keys().cloned().collect()
+    }
+
+    /// The agent of the fact that added an active label or removed an inactive one; none after that fact was compacted.
+    pub fn author(&self, label: &str) -> Option<&str> {
+        self.active.get(label).or_else(|| self.removed.get(label))?["by"].as_str()
     }
 
     pub fn warnings(&self) -> Vec<Value> {
@@ -100,10 +107,12 @@ pub(super) fn derive(facts: &[Value]) -> State {
         };
         match op {
             "add" if state.active.contains_key(label) || state.active.len() < MAX_LABELS => {
+                state.removed.remove(label);
                 state.active.insert(label.to_owned(), fact.clone());
             }
             "rm" => {
                 state.active.remove(label);
+                state.removed.insert(label.to_owned(), fact.clone());
             }
             _ => {
                 state.invalid += 1;

@@ -18,7 +18,7 @@ Event kinds emitted by the watcher:
 With .stw/watch.toml, start configured repositories with stw watch --stream --all.
 
 stw watch --changes watches the local Changes instead of GitHub (no network, no gh, read-only):
-  Changes: change-started, new-patch-set, topic-changed, work-item-changed, landed, abandoned, reopened, phase-changed
+  Changes: change-started, new-patch-set, topic-changed, work-item-changed, labels-changed, landed, abandoned, reopened, phase-changed
   Reviews: review-requested, vote-posted, finding-opened, finding-resolved, carried
   Claims: claim-taken, claim-released, claim-stale
   Other: snapshot (the first run), unreadable (a review chain that cannot be followed)
@@ -30,7 +30,7 @@ See https://github.com/wstein/sourcesteward/blob/main/docs/review-and-watch.md";
 
 #[derive(Args)]
 pub(super) struct WatchArgs {
-    /// Watch the local Changes: new patch sets, reviews, votes, findings, phase, topic, work item, claims and landing. No network and no gh.
+    /// Watch the local Changes: new patch sets, reviews, votes, findings, phase, topic, work item, labels, claims and landing. No network and no gh.
     #[arg(long, conflicts_with_all = ["all", "status", "prs", "workflows", "issues", "reviews", "discussions", "wiki", "branch", "all_branches", "repo", "workspace", "config", "ignore_author", "ignore_label", "max_open_prs", "detail_every"])]
     pub(super) changes: bool,
     /// With --changes: only what needs the attention of this agent (the kinds of `stw review inbox`; `human` for decisions).

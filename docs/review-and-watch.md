@@ -657,8 +657,8 @@ identical actions do not write another fact.
 ## Local Change events: `stw watch --changes`
 
 `stw watch --changes` reports what happens to the local Changes of the
-current repository: new patch sets, review actions, the phase, the topic and
-the work item, claims and the end of a Change. It runs without network, token
+current repository: new patch sets, review actions, the phase, the topic, the
+work item, the labels, claims and the end of a Change. It runs without network, token
 and `gh`, and it is read-only: it writes no ref, review or claim, only its own
 state directory (outside the work tree, as for the GitHub modes). `--all` does
 not include it; the GitHub category flags, `--repo`, `--workspace` and
@@ -689,13 +689,14 @@ stw watch --changes --once --topic stack-1 --human
 | `finding-resolved` | a resolve action | `target`, `state`, `by_head` |
 | `phase-changed` | the phase of `stw review status` changed | `old`, `new`, `verdict` |
 | `topic-changed`, `work-item-changed` | `stw change set` | `old`, `new` (`""` is none) |
+| `labels-changed` | `stw change label` | `old`, `new`, `added`, `removed` (sorted lists); `actor` when every added and removed label names the same agent |
 | `claim-taken`, `claim-released`, `claim-stale` | the claim of the Change | `agent`, `epoch` |
 | `landed`, `abandoned`, `reopened` | the Change closed or came back (`scope: "change"`), or the review was abandoned or reopened (`scope: "review"`) | `status` |
 | `unreadable` | a review chain cannot be followed, or more than 500 Changes exist | `reason`, `entry` |
 
 **Cursor.** One cursor per Change, kept in `state.json`: the last review action
-reported, the saved head, the phase, the topic, the work item, the claim and the
-status. New review actions are the commits of `refs/stw/review/<id>/meta` after
+reported, the saved head, the phase, the topic, the work item, the labels, the
+claim and the status. New review actions are the commits of `refs/stw/review/<id>/meta` after
 the cursor, in chain order. A Change whose refs, record and claim did not move
 is not read again. The first run prints one `snapshot` and no history. If the
 cursor commit is no longer on the chain (prune, repair) the watcher prints
@@ -706,6 +707,11 @@ them open; a Change that started and ended between two polls is not reported.
 The phase is the `phase` of `stw review status`, taken from the same code, not
 computed again. Work that is only in the worktree (`unsaved`) changes no ref
 and is seen when the next ref moves.
+The labels are kept at the end of the fingerprint: a state written before
+labels were watched takes them over without an event, and the state keeps the
+keys an older stw knows. A label set that only changed its order, or was
+changed back between two polls, is no event; labels changed just before a
+Change closes are not reported.
 
 **`--for AGENT`.** Only what needs that agent: the events of a Change whose
 inbox kind for the agent (`stw review inbox --as AGENT`: `review-requested`,

@@ -54,6 +54,7 @@ pub enum Kind {
     Carried,
     TopicChanged,
     WorkItemChanged,
+    LabelsChanged,
     ClaimTaken,
     ClaimReleased,
     ClaimStale,
@@ -65,7 +66,7 @@ pub enum Kind {
 
 impl Kind {
     /// The kinds of `stw watch --changes`. They are not in `ALL`, which is the GitHub set of schema v1.
-    pub const CHANGES: [Kind; 18] = [
+    pub const CHANGES: [Kind; 19] = [
         Kind::Snapshot,
         Kind::ChangeStarted,
         Kind::NewPatchSet,
@@ -77,6 +78,7 @@ impl Kind {
         Kind::Carried,
         Kind::TopicChanged,
         Kind::WorkItemChanged,
+        Kind::LabelsChanged,
         Kind::ClaimTaken,
         Kind::ClaimReleased,
         Kind::ClaimStale,
@@ -152,6 +154,7 @@ impl Kind {
             Kind::Carried => "carried",
             Kind::TopicChanged => "topic-changed",
             Kind::WorkItemChanged => "work-item-changed",
+            Kind::LabelsChanged => "labels-changed",
             Kind::ClaimTaken => "claim-taken",
             Kind::ClaimReleased => "claim-released",
             Kind::ClaimStale => "claim-stale",
