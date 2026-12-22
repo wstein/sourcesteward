@@ -586,13 +586,24 @@ fn require_reviewed(tips: &[ObjectId], reviewed: Option<ObjectId>, cid: &str) ->
     if let Some(reviewed) = reviewed {
         if tips != [reviewed] {
             let heads: Vec<String> = tips.iter().map(ToString::to_string).collect();
+            // several work heads: the way on is to drop the one that was not reviewed
+            let next = if tips.len() > 1 {
+                let stray = match tips {
+                    [a, b] if *a == reviewed => b.to_string(),
+                    [a, b] if *b == reviewed => a.to_string(),
+                    _ => "SHA".to_string(),
+                };
+                format!("stw change repair {cid} --discard-head {stray} --dry-run")
+            } else {
+                format!("stw change show {cid}")
+            };
             return Err(Refusal::new(
                 "review-outdated",
                 format!(
                     "the work of {cid} is {}, reviewed was {reviewed}",
                     heads.join(" and ")
                 ),
-                format!("stw change show {cid}"),
+                next,
             ));
         }
     }

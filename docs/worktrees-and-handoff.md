@@ -376,6 +376,8 @@ uncommitted tracked work and no ignored file that the other head tracks (`ignore
 two work heads). The other head then is the newest patch set: review it as such; a CLEAR of the discarded head does not
 count for it. The worktree must be at the saved head (`save` first). A recorded base that stays below the parent of the
 first own commit is named in `warnings[]` (`base-older-than-first-parent`, with the `stw change save ID --base` command).
+With two work heads, `land --reviewed` with `--expect-head` answers `review-outdated` and names this command as the
+next step.
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
 (`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored

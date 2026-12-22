@@ -804,3 +804,31 @@ fn a_discard_that_keeps_an_older_base_names_the_base() {
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["change"]["base"], old.as_str(), "{shown}");
 }
+
+#[test]
+fn review_outdated_for_two_work_heads_names_the_discard() {
+    let (fx, id, _ws, first, second) = two_beside();
+    git(&fx.path, &["branch", "target", "main"]);
+    let base = git(&fx.path, &["rev-parse", "main"]);
+    let refused = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/target",
+            "--expect-head",
+            &second,
+            "--expect-target",
+            &base,
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-outdated", "{refused}");
+    assert_eq!(
+        refused["error"]["next"],
+        format!("stw change repair {id} --discard-head {first} --dry-run"),
+        "{refused}"
+    );
+}
