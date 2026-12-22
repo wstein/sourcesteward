@@ -915,3 +915,33 @@ fn abandon_with_discard_moves_unsaved_work_to_the_trash_and_reopen_brings_it_bac
     assert_eq!(git(&ws, &["status", "--porcelain"]), status);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
+
+#[test]
+fn only_the_owner_abandons_with_discard_and_the_output_names_one_period() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "untracked", "u\n");
+    let run = |agent: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_AGENT", agent)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run("alpha", &["claim", "--steal", &id]).status.success());
+    let before = snapshot(&fx, &ws);
+    let out = run("beta", &["change", "abandon", &id, "--discard", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "claimed-by-other", "{doc}");
+    assert_eq!(snapshot(&fx, &ws), before);
+    let out = run("alpha", &["change", "abandon", &id, "--discard"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("30 days") && text.contains("purge --apply"),
+        "{text}"
+    );
+    assert!(!text.contains("14 days"), "{text}");
+}

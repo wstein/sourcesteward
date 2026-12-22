@@ -127,7 +127,7 @@ pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
 }
 
 /// The owner of the work according to the claim is the one who may discard; a change nobody claims is free.
-fn require_owner(ctx: &Ctx, cid: &str) -> Result<()> {
+pub(super) fn require_owner(ctx: &Ctx, cid: &str, action: &str) -> Result<()> {
     let Some(owner) = claim::work_owner_of(ctx, cid) else {
         return Ok(());
     };
@@ -137,7 +137,7 @@ fn require_owner(ctx: &Ctx, cid: &str) -> Result<()> {
     }
     Err(Refusal::new(
         "claimed-by-other",
-        format!("only the owner {owner} of {cid} discards a work head; you are {caller}"),
+        format!("only the owner {owner} of {cid} {action}; you are {caller}"),
         format!("stw claim --steal {cid}"),
     ))
 }
@@ -153,7 +153,7 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
     let change = ctx.load(&cid)?;
     let look = format!("stw change show {cid}");
     super::require_open(&change)?;
-    require_owner(ctx, &cid)?;
+    require_owner(ctx, &cid, "discards a work head")?;
     let refuse = |code, message: String| Refusal::new(code, message, look.clone());
     let place = close::place(ctx, &change)?;
     let Some((ws, admin)) = place.here() else {

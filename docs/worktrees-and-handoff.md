@@ -365,7 +365,7 @@ a pure rebase). The result starts with one line, `auto-save: ID OLD -> NEW (kind
 changed, staged, untracked and ignored files move to the trash with the worktree, commits that were not saved are
 recorded in the Change, and the output names the paths, the trash folder and the way back (`stw change reopen ID`).
 The trash entry stays until `stw change purge --apply` deletes it (30 days after the closing, or beyond the size
-limit). The other refusals (an operation in progress, a lock, a process in the worktree) stay.
+limit). Only the owner of the work (the claim) uses `--discard`. The other refusals (an operation in progress, a lock, a process in the worktree) stay.
 
 A Change with two work heads (`several-work-heads`) that are both real edits cannot land. `stw change repair ID
 --discard-head SHA` drops the stray one; `--dry-run` names every commit that would be discarded. Only the owner of the

@@ -14,6 +14,9 @@ pub(super) fn abandon(
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
+    if discard {
+        repair::require_owner(ctx, &cid, "abandons it with --discard")?;
+    }
     let place = close::place(ctx, &change)?;
     // the edge to the worktree head would repeat an earlier head in the record: the same refusal as `save`
     if let Some((_, admin)) = place.here() {
