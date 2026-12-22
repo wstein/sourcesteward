@@ -1,9 +1,10 @@
 //! `stw watch --changes`: the local events of the Changes (spec 9c). Every test runs the real binary against a throwaway
 //! repository and a state directory outside of it. No GitHub, no network: a `gh` stub that records its calls proves it.
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -311,7 +312,8 @@ fn until_clear_meets_the_present_state_a_later_event_and_times_out() {
         "2s",
     );
     assert_eq!(code, 4, "no CLEAR yet: the timeout");
-    // A later event: the watcher runs while the vote is posted.
+    // A later event: the watcher runs while the vote is posted. Its first line says that it has read the state
+    // without the vote; it ends itself (exit 4) if it never sees the vote.
     let dir = state_dir("later", &fx);
     let mut child = stw(&fx.path)
         .args([
@@ -322,38 +324,40 @@ fn until_clear_meets_the_present_state_a_later_event_and_times_out() {
             "--interval",
             "1s",
             "--timeout",
-            "60s",
+            "600s",
             "--state-dir",
         ])
         .arg(&dir)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    output.read_line(&mut first).unwrap();
+    assert!(first.contains("snapshot"), "{first:?}");
     clear(&fx.path, "rev-1", &head);
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "the watcher did not end"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    assert_eq!(status.code(), Some(0));
-    // The present state: a new watcher with a new state directory ends in its first cycle.
-    let now = Instant::now();
-    let (code, events, _) = watch_until(
-        &fx.path,
-        &state_dir("present", &fx),
-        &format!("clear:{id}"),
-        "60s",
-    );
+    output.read_to_end(&mut Vec::new()).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    // The present state: a new watcher with a new state directory ends in its first cycle. The interval is the
+    // whole timeout, so a second cycle would end with exit 4.
+    let output = stw(&fx.path)
+        .args([
+            "watch",
+            "--changes",
+            "--until-event",
+            &format!("clear:{id}"),
+            "--interval",
+            "600s",
+            "--timeout",
+            "600s",
+            "--state-dir",
+        ])
+        .arg(state_dir("present", &fx))
+        .output()
+        .unwrap();
+    let (code, events, _) = parse(output);
     assert_eq!(code, 0);
     assert_eq!(kinds(&events), ["snapshot"]);
-    assert!(now.elapsed() < Duration::from_secs(20));
     // landed:ID and phase:ID=NAME are states too.
     let (code, _, _) = watch_until(
         &fx.path,

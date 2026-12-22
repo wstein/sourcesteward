@@ -640,31 +640,47 @@ fn with_a_terminal_git_status_stays_in_the_group_of_stw() {
     assert!(groups.iter().all(|g| *g == ours), "{ours} {log}");
 }
 
-/// Many untracked files: a walk that takes long enough to be interrupted while it runs.
-const MANY: usize = 20_000;
-
+/// A clean filter of the repository holds the walk in the middle of its work: it writes `running` when the walk
+/// has reached it, and keeps the walk there until well after the deadline.
+#[cfg(unix)]
 #[test]
 fn a_walk_interrupted_while_it_runs_never_returns_a_part_of_the_answer() {
     let fx = fixture();
-    for n in 0..MANY {
-        fs::write(fx.path.join(format!("f{n}")), "x").unwrap();
-    }
-    let repo = stw::repo::open(&fx.path).unwrap();
-    let started = std::time::Instant::now();
-    let full = stw::status::changes_until(&repo, true, started + Duration::from_secs(600))
-        .unwrap()
-        .unwrap();
-    assert_eq!(full.untracked, MANY);
-    let part = started.elapsed() / 4;
-    let stopped = (0..20).any(|_| {
-        let deadline = std::time::Instant::now() + part;
-        match stw::status::changes_until(&repo, true, deadline).unwrap() {
-            None => true,
-            Some(found) => {
-                assert_eq!(found.untracked, MANY, "a part of the answer");
-                false
-            }
-        }
-    });
-    assert!(stopped, "no walk was interrupted");
+    let dir = tempfile::tempdir().unwrap();
+    let running = dir.path().join("running");
+    commit(&fx.path, "held.txt", "aaaa\n", "Add held.txt");
+    fs::write(
+        fx.path.join(".git/info/attributes"),
+        "held.txt filter=held\n",
+    )
+    .unwrap();
+    let clean = format!("touch '{}'; sleep 12; cat", running.display());
+    git(&fx.path, &["config", "filter.held.clean", &clean]);
+    // the same size: only the content, read through the filter, can tell that it changed
+    fs::write(fx.path.join("held.txt"), "bbbb\n").unwrap();
+    // gix as it is: `stw::repo::open` drops the filter drivers, and this one is the hold
+    let repo = gix::open(&fx.path).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let found = stw::status::changes_until(&repo, true, deadline).unwrap();
+    assert!(running.exists(), "the walk never reached the filter");
+    assert!(found.is_none(), "a part of the answer: {found:?}");
+}
+
+#[test]
+fn an_unread_entry_of_the_worktree_list_alone_is_a_reason() {
+    let fx = fixture();
+    saved_change(&fx.path);
+    let repo = stw::repo::RepoRef {
+        name: "r".into(),
+        path: fx.path.clone(),
+    };
+    let opts = stw::status::StatusOpts {
+        worktrees: true,
+        ..Default::default()
+    };
+    let mut read = stw::status::collect_local(&repo, &fx.path, &opts, None);
+    let unknown = "changes-unknown".to_string();
+    assert!(!stw::status::reasons(&read).contains(&unknown));
+    read.worktree_list.as_mut().unwrap()[0].unread = true;
+    assert!(stw::status::reasons(&read).contains(&unknown));
 }
