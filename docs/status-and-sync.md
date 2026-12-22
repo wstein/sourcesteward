@@ -240,6 +240,8 @@ flagged_files, foreign_authors, updated}.
 
 Shared options: `--json`, `--offline` (no GitHub, no fetch), `--root PATH` (default: the repository or
 superproject of the current directory, else `$STW_ROOT`), `--repo NAME` (repeatable; an unknown or ambiguous name is a usage error).
+When the root and a submodule share a displayed name, select by checkout path with `stw status PATH`
+(which may include its nested submodules). For a single-repository command, run from the intended checkout without `--repo`.
 
 ## Exit codes
 
