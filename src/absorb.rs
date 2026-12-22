@@ -549,6 +549,12 @@ impl Planner<'_> {
     /// the whole index (`git ls-files -s -z`: mode, id, stage, path of every entry) is kept for the document.
     fn staged(&mut self) -> Result<Vec<Change>, Fail> {
         let index = self.rd("reading the index", self.repo.index_or_empty())?;
+        if index.is_sparse() {
+            return fail(
+                "sparse-index-unsupported",
+                "the sparse index is unsupported; expand the index before planning",
+            );
+        }
         let mut new: BTreeMap<Vec<u8>, Item> = BTreeMap::new();
         let mut listing: Vec<u8> = Vec::new();
         for e in index.entries() {

@@ -80,6 +80,23 @@ fn usage_errors_exit_2() {
 }
 
 #[test]
+fn sparse_index_is_refused_before_planning() {
+    let fx = Fx::new();
+    fx.commit1("a/file.txt", "first\nsecond\n", "feat: a");
+    fx.commit1("b/file.txt", "other\n", "feat: b");
+    fx.g(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
+    fx.g(&["sparse-checkout", "set", "a"]);
+    fx.stage1("a/file.txt", "first\nchanged\n");
+    assert!(fx.g(&["ls-files", "--sparse"]).lines().any(|path| path == "b/"));
+    let index = fx.r.join(".git/index");
+    let before = std::fs::read(&index).unwrap();
+    let head = fx.g(&["rev-parse", "HEAD"]);
+    fx.error("sparse-index-unsupported", &[]);
+    assert_eq!(std::fs::read(index).unwrap(), before);
+    assert_eq!(fx.g(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
 fn unmerged_index_is_refused() {
     let fx = Fx::new();
     let t = l(6);
