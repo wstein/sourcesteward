@@ -92,8 +92,8 @@ m C4 "exit codes missing from --help" src/cli.rs \
 m C5 "schema_version changed in status" src/status.rs \
   '"schema_version": 2, "command": "status"' '"schema_version": 3, "command": "status"' \
   cli json_documents_carry_schema_version_and_command
-m G1 "gix pin text differs from the constant" src/output.rs \
-  "pub const GIX_VERSION: &str = \"0.90.0\";" "pub const GIX_VERSION: &str = \"0.89.0\";" \
+m G1 'gix pin text differs from the constant' src/output.rs \
+  'pub const GIX_VERSION: &str = "0.91.0";' 'pub const GIX_VERSION: &str = "0.90.0";' \
   cli engine_names_the_pinned_gix_version
 m N1 "a process is started in a nested module" src/repo/worktrees.rs \
   "pub fn scan(" "fn spawn() { let _ = std::process::Command::new(\"git\"); }
@@ -174,14 +174,16 @@ m Z6 "tidy apply accepts --yes" src/cli/tidy.rs \
     yes: bool,
     /// Act on this `stw tidy plan --json` output' \
   tidy_apply_cli bare_tidy_shows_usage_and_yes_is_not_a_flag
-m Z7 "a bare tidy shows the plan again" src/cli.rs \
-  '    let cli = match Cli::try_parse() {' '    let cli = match Cli::try_parse_from({
-        let mut v: Vec<String> = std::env::args().collect();
-        if v.get(1).map(String::as_str) == Some("tidy") && v.get(2).is_none_or(|a| a.starts_with('"'"'-'"'"')) {
-            v.insert(2, "plan".into());
-        }
-        v
-    }) {' \
+m Z7 'a bare tidy shows the plan again' src/cli.rs \
+  '    let cli = match cli_command()
+        .try_get_matches()' '    let cli = match cli_command()
+        .try_get_matches_from({
+            let mut v: Vec<String> = std::env::args().collect();
+            if v.get(1).map(String::as_str) == Some("tidy") && v.get(2).is_none_or(|a| a.starts_with('"'"'-'"'"')) {
+                v.insert(2, "plan".into());
+            }
+            v
+        })' \
   tidy_apply_cli bare_tidy_shows_usage_and_yes_is_not_a_flag
 m Z8 "tidy plan does not list the branches it would delete" src/tidy.rs \
   '"  {:<7} {}  [{}] {}{}\n",' '"  {:<8} {}  [{}] {}{}\n",' \
@@ -394,7 +396,7 @@ m WC2 'until-event never matches a kind' src/watch/command.rs \
   'kind == ev.kind().as_str()' 'kind == "never"' \
   watch_command until_event_exits_when_the_kind_is_printed
 m WC3 'watch.toml does not read ignore authors' src/watch/watch_toml.rs \
-  '("ignore", "authors")' '("ignore", "author")' \
+  '"authors" => file.ignore_authors = strings(value, "ignore.authors")?,' '"author" => file.ignore_authors = strings(value, "ignore.authors")?,' \
   watch_command watch_toml_names_repos_interval_and_ignores
 m WC4 'restack argv drops the updateRefs setting' src/watch/cycle.rs \
   '"rebase.updateRefs=false".into(),' '"rebase.updateRefs=true".into(),' \
@@ -1251,10 +1253,10 @@ m SF26 'the civil date of January and February is off' src/status_stats.rs \
 m SF27 'the thousands separator is placed every two digits' src/status_stats.rs \
   '(s.len() - i).is_multiple_of(3)' '(s.len() - i).is_multiple_of(2)' \
   status_flags stats_formatting_helpers_follow_the_go_ones
-m SF28 '--verbose is allowed with --offline' src/cli.rs \
+m SF28 '--verbose is allowed with --offline' src/cli/status.rs \
   '    #[arg(long, conflicts_with = "offline")]
-    verbose: bool,' '    #[arg(long)]
-    verbose: bool,' \
+    pub(super) verbose: bool,' '    #[arg(long)]
+    pub(super) verbose: bool,' \
   status_flags stats_and_verbose_are_usage_errors_with_offline
 m SF29 'the explanation of untracked paths is cut' src/status.rs \
   '"{} untracked: add them, ignore them or remove them",' '"{} untracked",' \
@@ -1340,10 +1342,10 @@ m SR14 'the evidence lines are never printed' src/status.rs \
 m SR15 'the notice of unread reviews is dropped' src/status_review.rs \
   'if let Some((p, why)) = bad.first() {' 'if let Some((p, why)) = bad.first().filter(|_| false) {' \
   status_review a_comment_read_that_is_denied_missing_or_broken_is_a_question_mark_and_a_notice_never_a_state
-m SR16 '--review is allowed with --offline' src/cli.rs \
+m SR16 '--review is allowed with --offline' src/cli/status.rs \
   '    #[arg(long, conflicts_with = "offline")]
-    review: bool,' '    #[arg(long)]
-    review: bool,' \
+    pub(super) review: bool,' '    #[arg(long)]
+    pub(super) review: bool,' \
   status_review review_is_a_usage_error_with_offline_and_nothing_is_read
 m SR17 'a read that hit its bound still decides' src/status_review.rs \
   'Read::Observed(o) => o.incomplete.clone(),' 'Read::Observed(_) => None,' \
@@ -1465,20 +1467,20 @@ m SD2 "--dry-run does not preview" src/cli.rs \
 m SD3 "--plan does not preview" src/cli.rs \
   'let execute = !(a.plan || a.dry_run);' 'let execute = !a.dry_run;' \
   sync_default every_flag_set_acts_by_default_and_changes_nothing_with_plan_or_dry_run
-m SD4 "--apply together with --plan is accepted" src/cli.rs \
+m SD4 '--apply together with --plan is accepted' src/cli/sync.rs \
   '#[arg(long, conflicts_with = "apply", overrides_with = "plan")]
-    plan: bool,' '#[arg(long, overrides_with = "plan")]
-    plan: bool,' \
+    pub(super) plan: bool,' '#[arg(long, overrides_with = "plan")]
+    pub(super) plan: bool,' \
   sync_default apply_together_with_plan_or_dry_run_is_a_usage_error_and_changes_nothing
-m SD5 "--apply together with --dry-run is accepted" src/cli.rs \
+m SD5 '--apply together with --dry-run is accepted' src/cli/sync.rs \
   '#[arg(long, conflicts_with = "apply", overrides_with = "dry_run")]
-    dry_run: bool,' '#[arg(long, overrides_with = "dry_run")]
-    dry_run: bool,' \
+    pub(super) dry_run: bool,' '#[arg(long, overrides_with = "dry_run")]
+    pub(super) dry_run: bool,' \
   sync_default apply_together_with_plan_or_dry_run_is_a_usage_error_and_changes_nothing
-m SD6 "--apply is shown in the help" src/cli.rs \
+m SD6 '--apply is shown in the help' src/cli/sync.rs \
   '#[arg(long, hide = true)]
-    apply: bool,' '#[arg(long)]
-    apply: bool,' \
+    pub(super) apply: bool,' '#[arg(long)]
+    pub(super) apply: bool,' \
   sync_default the_help_names_plan_and_dry_run_and_hides_apply
 m SD7 "the JSON options carry the wrong mode" src/sync/mod.rs \
   '"dry_run": !apply,' '"dry_run": apply,' \
@@ -2483,14 +2485,14 @@ m OL36 'oplog undo-plan: a refused plan is executable' src/oplog/undo_plan.rs \
 m OL37 'oplog undo-plan: a refused plan exits 0' src/cli/oplog.rs \
   'Ok(if plan.refused == 0 {' 'Ok(if true {' \
   oplog_read the_plan_refuses_what_undo_would_refuse
-m OL38 'oplog evolog: --limit 0 is accepted' src/cli.rs \
+m OL38 'oplog evolog: --limit 0 is accepted' src/cli/oplog.rs \
   'if limit == 0 {' 'if false {' \
   oplog_read evolog_usage_errors
 m OL39 'oplog undo-plan: --steps 0 is accepted' src/cli/oplog.rs \
   'if a.steps == Some(0) {' 'if false {' \
   oplog_read undo_plan_usage_errors
-m OL40 'oplog undo-plan: --to accepts upper case' src/cli.rs \
-  'if to.is_empty() || !to.bytes().all(|b| matches!(b, b'\''0'\''..=b'\''9'\'' | b'\''a'\''..=b'\''f'\'')) {' 'if false {' \
+m OL40 'oplog undo-plan: --to accepts upper case' src/cli/oplog.rs \
+  'if to.is_empty() || !to.bytes().all(|b| matches!(b, b'"'"'0'"'"'..=b'"'"'9'"'"' | b'"'"'a'"'"'..=b'"'"'f'"'"')) {' 'if false {' \
   oplog_read undo_plan_usage_errors
 
 m OL41 'oplog evolog: the JSON leaves out the unreadable logs' src/oplog/evolog.rs \
@@ -2973,7 +2975,7 @@ m OU15 'oplog undo: a ref that is no local branch is a refusal, not a usage erro
 m OU16 'oplog undo: an abbreviated --expect is accepted' src/oplog/undo.rs \
   '    if !is_full_hex(&req.expect, hex_len) {' '    if false && !is_full_hex(&req.expect, hex_len) {' \
   oplog_undo a_wrong_expect_changes_nothing
-m OU17 'oplog undo: undo runs without --yes' src/cli.rs \
+m OU17 'oplog undo: undo runs without --yes' src/cli/oplog.rs \
   '    if !a.yes {' '    if false && !a.yes {' \
   oplog_undo expect_and_yes_and_to_are_required_and_without_yes_nothing_is_written
 m OU18 'oplog undo: the backup ref holds the new value, not the current one' src/oplog/undo.rs \
@@ -4392,14 +4394,14 @@ m TX8 'the flag adds a key to the JSON' src/cli.rs \
             } else {
                 if a.explain' \
   tidy_explain the_flag_does_not_change_the_json
-m TX9 'tidy apply takes --explain' src/cli.rs \
-  'struct ApplyArgs {
+m TX9 'tidy apply takes --explain' src/cli/tidy.rs \
+  'pub(super) struct ApplyArgs {
     #[command(flatten)]
-    common: Common,' 'struct ApplyArgs {
+    pub(super) common: Common,' 'pub(super) struct ApplyArgs {
     #[command(flatten)]
-    common: Common,
+    pub(super) common: Common,
     #[arg(long)]
-    explain: bool,' \
+    pub(super) explain: bool,' \
   tidy_explain apply_has_no_such_flag
 m TX10 'the commit lines are not cut' src/tidy_explain.rs \
   'if rows == MAX_ROWS {' 'if false {' \
