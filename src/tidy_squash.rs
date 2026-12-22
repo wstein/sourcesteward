@@ -233,6 +233,8 @@ pub struct BranchCommits {
     pub subjects: Vec<Vec<u8>>,
     /// The oldest author time over all commits of `base..tip` (merges included).
     pub oldest_author_secs: Option<i64>,
+    /// The youngest author time over the same commits.
+    pub youngest_author_secs: Option<i64>,
 }
 
 pub fn branch_commits(
@@ -247,6 +249,7 @@ pub fn branch_commits(
             out.oldest_author_secs
                 .map_or(h.key.secs, |o| o.min(h.key.secs)),
         );
+        out.youngest_author_secs = out.youngest_author_secs.max(Some(h.key.secs));
         if h.parents <= 1 {
             out.subjects.push(h.key.subject);
         }
@@ -320,8 +323,10 @@ fn trailer_number(line: &[u8]) -> Option<u64> {
 /// The subject evidence of a branch. A candidate is a non-merge commit on the first-parent chain of the base whose
 /// author time is at most `window_secs` older than the oldest commit of the branch (newer is fine). In this order:
 /// the merge commit of the pull request (`pr.merge_commit`); a commit whose subject ends on `(#N)` with the number
-/// of the pull request; a commit whose title equals the title of a commit of the branch. Of several the oldest counts
-/// (ties by commit ID). This is no proof that the content landed.
+/// of the pull request; a commit whose title equals the title of a commit of the branch. Of several, a commit younger
+/// than the youngest commit of the branch ranks first, one of the same author time next and an older one last; within a
+/// rank the oldest counts (ties by commit ID). Clocks can be wrong, so no rank excludes. This is no proof that the
+/// content landed.
 pub fn evaluate_subject(
     repo: &gix::Repository,
     idx: &SquashIndex,
@@ -340,7 +345,11 @@ pub fn evaluate_subject(
         let best = list
             .into_iter()
             .filter_map(|p| idx.chain.head(p))
-            .min_by_key(|h| (h.key.secs, h.id))
+            .min_by_key(|h| {
+                // Less sorts first: younger than the branch, then the same time, then older
+                let rank = bc.youngest_author_secs.map(|y| y.cmp(&h.key.secs));
+                (rank, h.key.secs, h.id)
+            })
             .map(|h| h.id);
         (best, n)
     };

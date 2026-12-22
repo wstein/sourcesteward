@@ -551,3 +551,27 @@ fn text_of_a_candidate_is_masked_and_the_window_of_the_walk_is_reported() {
     assert!(e.window_cut);
     assert_eq!(e.window_commits, 1);
 }
+
+#[test]
+fn a_candidate_older_than_the_youngest_branch_commit_ranks_behind_and_stays_a_candidate() {
+    // the branch has author times T0, T0 + 100 and T0 + 200; a commit of the same title was made before it
+    let youngest = T0 + 200;
+    let mut w = world();
+    let ids = w.branch("feat", &cs(0, 3));
+    let pick = |w: &W| {
+        let e = subject_of_branch(w, ids[2], None, None);
+        (e.candidate, e.candidates)
+    };
+    let older = on_main(&mut w, "step 0", "", T0 - 2 * 86_400, "old");
+    assert_eq!(pick(&w), (Some(older), 1), "alone it is still found");
+    // equal time ranks above an older one, a newer one above both
+    let equal = on_main(&mut w, "step 1", "", youngest, "equal");
+    assert_eq!(pick(&w), (Some(equal), 2));
+    let newer = on_main(&mut w, "step 2", "", youngest + 1, "newer");
+    on_main(&mut w, "step 2", "", youngest + 2, "newest");
+    assert_eq!(
+        pick(&w),
+        (Some(newer), 4),
+        "of the newer ones the oldest counts"
+    );
+}
