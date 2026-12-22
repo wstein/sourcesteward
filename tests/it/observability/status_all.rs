@@ -946,6 +946,19 @@ fn the_class_of_a_failed_read_comes_from_the_start_of_the_message() {
 }
 
 #[test]
+fn stack_links_count_configured_local_parents_even_when_a_branch_has_no_tip() {
+    let s = setup();
+    let c = &s.c;
+    s.w.git(
+        c,
+        &["symbolic-ref", "refs/heads/pending", "refs/heads/not-created"],
+    );
+    set_parent(&s, c, "pending", "main");
+    let repo = stw::repo::open(c).unwrap();
+    assert_eq!(stw::status_all::stack_of(&repo, "main").links, 1);
+}
+
+#[test]
 fn a_cycle_that_does_not_pass_the_current_branch_ends_the_chain_at_the_repeated_branch() {
     let s = setup();
     let c = &s.c;

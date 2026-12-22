@@ -256,8 +256,7 @@ pub struct StackFacts {
 const CHAIN_LIMIT: usize = 64;
 
 /// The local parent of `branch`, if it has one.
-fn local_parent(repo: &gix::Repository, branch: &str) -> Option<String> {
-    let cfg = repo.config_snapshot();
+fn local_parent(cfg: &gix::config::Snapshot<'_>, branch: &str) -> Option<String> {
     let remote = cfg.string(format!("branch.{branch}.remote").as_str())?;
     if remote.as_slice() != b"." {
         return None;
@@ -271,19 +270,26 @@ fn local_parent(repo: &gix::Repository, branch: &str) -> Option<String> {
 }
 
 pub fn stack_of(repo: &gix::Repository, branch: &str) -> StackFacts {
-    let links = repo::local_branches(repo)
-        .map(|b| {
-            b.iter()
-                .filter(|(n, _)| local_parent(repo, n).is_some())
-                .count()
-        })
-        .unwrap_or(0);
+    let cfg = repo.config_snapshot();
+    let configured_links = || -> Result<usize> {
+        let references = repo.references()?;
+        let mut count = 0;
+        for reference in references.local_branches()? {
+            let reference = reference?;
+            let name = reference.name().as_bstr().to_string();
+            if let Some(branch) = name.strip_prefix("refs/heads/") {
+                count += usize::from(local_parent(&cfg, branch).is_some());
+            }
+        }
+        Ok(count)
+    };
+    let links = configured_links().unwrap_or(0);
     let mut chain = vec![branch.to_string()];
     let mut seen = vec![branch.to_string()];
     let mut cur = branch.to_string();
     let mut cycle_at = None;
     for _ in 0..CHAIN_LIMIT {
-        let Some(parent) = local_parent(repo, &cur) else {
+        let Some(parent) = local_parent(&cfg, &cur) else {
             break;
         };
         chain.insert(0, parent.clone());
