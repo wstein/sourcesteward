@@ -120,9 +120,11 @@ impl Walker<'_> {
     }
 }
 
-/// A reflog entry the post-rewrite hook should have seen: an amend or the end of a rebase.
+/// A reflog entry the post-rewrite hook should have seen: an amend, the end of a rebase, or a side branch moved by --update-refs.
 fn is_rewrite(msg: &str) -> bool {
-    msg.starts_with("commit (amend)") || (msg.contains("rebase") && msg.contains("(finish)"))
+    msg.starts_with("commit (amend)")
+        || (msg.contains("rebase") && msg.contains("(finish)"))
+        || msg == "rewritten during rebase"
 }
 
 pub fn evolog(ctx: &Ctx, arg: &str, limit: usize) -> Result<Evolog> {
