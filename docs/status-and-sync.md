@@ -182,7 +182,7 @@ Deviations from Go in these flags:
     text "sync --rules must not write a local ref; nothing was fetched"): exit 1, fetch `failed`, nothing written. Differences from Go, one by one:
     (a) Go does not fetch then and goes on with the state "as of last fetch" (`as_of_last_fetch`) and can still fast-forward to the last fetched
     `origin/<default>`; Rust refuses the whole run, as it does for a plan (and as for a failed fetch); (b) with `--offline` nothing is
-    fetched and no refspec is checked. Go has an internal `noFetch` path, but no `--offline` flag and does not set `noFetch` for `--rules`; (c) the refspec is shown escaped and cut at 200 characters.
+    fetched and no refspec is checked. Go sync has an internal `noFetch` path, but no `--offline` flag and does not set `noFetch` for `--rules`; (c) the refspec is shown escaped and cut at 200 characters.
 16. Similar patches in `tidy plan` (new, Go has no percentage measure; README "Similar patches in `tidy plan`"): the evidence class `similar-patches` (decision `review`, never
     `delete`) with `--similarity`, `--similarity-low` and `--no-similarity`, the JSON object `similarity` and `summary.similar`. Limits of the measure: reformatting counts as a
     difference (only the white space at the ends of a line is ignored); a rename shows only in `similarity_no_path`, not in the class; a squash or a split commit is not recognised (class
