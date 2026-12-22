@@ -742,6 +742,22 @@ fn carry_over_after_findings_does_not_reuse_an_earlier_check() {
     assert!(why(4).starts_with("from is not a CLEAR"), "{}", why(4));
 }
 
+#[test]
+fn foreign_pr_findings_after_a_carry_invalidate_the_chain_member() {
+    let x = hex('b');
+    let mut findings = rev(3, 3, "FINDINGS", &x, P);
+    findings.body = findings.body.replace("pr=7", "pr=8");
+    let st = state(&[rev(1, -30, "CLEAR", &x, P), carry(2, 1, &x, H, P), findings]);
+    assert_eq!(st.status, Status::NoReview, "{st:?}");
+    assert_eq!(kinds(&st, FindingKind::WrongPr), 1, "{st:?}");
+    let invalid = st
+        .findings
+        .iter()
+        .find(|f| f.kind == FindingKind::InvalidCarryChain && f.comment_id == 2)
+        .unwrap();
+    assert!(invalid.detail.starts_with("member-findings"), "{invalid:?}");
+}
+
 // ---- state_test.go: authors ----
 
 #[test]
