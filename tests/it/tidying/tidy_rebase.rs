@@ -2011,3 +2011,33 @@ fn one_commit_with_an_equal_patch_and_no_identity_is_a_hint_for_a_squash() {
     let r = run_hits(&fx, last(&l), last(&br));
     assert_eq!(landed_via(false, Some(&r), None).basis, Basis::None);
 }
+
+#[test]
+fn similarity_filled_below_high_threshold_is_displayed_below_95_percent() {
+    let fx = Fx::new();
+    let b = base(&fx);
+    let mut list = cs(3);
+    list[1].body = lines("c1", 2000);
+    let br = branch(&fx, b, &list);
+    let one = land(&fx, b, &list[..1], MERGE_SECS);
+    let mut other = list[1].clone();
+    other.name = "Other";
+    other.mail = "other@example.invalid";
+    other.subject = b"different identity".to_vec();
+    other.body = (0..2000)
+        .map(|i| {
+            let prefix = if i < 101 { "changed" } else { "c1" };
+            format!("{prefix} line {i}\n")
+        })
+        .collect();
+    let middle = land(&fx, last(&one), &[other], MERGE_SECS + 10);
+    let last = land(&fx, last(&middle), &list[2..], MERGE_SECS + 20);
+    let report = run(
+        &fx,
+        last.last().copied().unwrap(),
+        br.last().copied().unwrap(),
+    );
+    assert_eq!(report.mapping[1].method, Method::Similarity);
+    assert!(report.modified && !report.content_ok);
+    assert_eq!(report.mapping[1].value, Some(949));
+}
