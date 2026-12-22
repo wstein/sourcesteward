@@ -2,8 +2,9 @@
 //! side deleted the loose file: `lstat` of `refs/heads/main` still succeeds, `open` says "no such file". Git takes
 //! the value of `packed-refs` only when `lstat` says ENOENT (`refs/files-backend.c`), so for Git the branch looks
 //! unborn (every file new, a commit would have no parent), while gix opens at once and resolves. The check therefore
-//! asks what Git would get, not what gix gets. Read-only: stw never repairs a ref, it names the command for the
-//! person. Refs in the reftable format are not looked at.
+//! asks what Git would get, not what gix gets. That one state is cleared first (`stale`): the entry goes, no ref
+//! value is written. Everything else is left as it is: stw writes no ref here, it names the command for the person.
+//! Refs in the reftable format are not looked at.
 //!
 //! A ref is reported only with evidence that it exists: `lstat` finds its loose file and it cannot be read or holds
 //! no value, or it has neither a loose file nor a `packed-refs` entry while its reflog names a value. A branch that
@@ -16,6 +17,10 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 use crate::github::reads::escape_untrusted;
+
+mod stale;
+
+use stale::{Kind, RealFs, RefFs};
 
 /// How long to wait before a finding is looked at a second time.
 const RECHECK: std::time::Duration = std::time::Duration::from_millis(50);
@@ -90,11 +95,32 @@ fn escape(s: &str) -> String {
     escape_untrusted(s, 4096).0
 }
 
-/// Look at the branch of HEAD and at `refs`, each with its upstream.
-pub(crate) fn inspect(repo: &gix::Repository, refs: &[&str]) -> Vec<Broken> {
+/// What one look found.
+#[derive(Debug, Default)]
+pub(crate) struct Inspection {
+    pub broken: Vec<Broken>,
+    /// Refs whose stale entry was cleared by this call.
+    pub cleared: Vec<String>,
+}
+
+/// Clear the stale entries of packed refs, then look at the branch of HEAD and at `refs`, each with its upstream.
+/// What was cleared or could not be is one line on stderr.
+pub(crate) fn inspect(repo: &gix::Repository, refs: &[&str]) -> Inspection {
+    let (found, line) = inspect_with(&RealFs, repo, refs);
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
+    found
+}
+
+fn inspect_with(
+    fs: &dyn RefFs,
+    repo: &gix::Repository,
+    refs: &[&str],
+) -> (Inspection, Option<String>) {
     let format = repo.config_snapshot().string("extensions.refStorage");
     if format.is_some_and(|f| f.eq_ignore_ascii_case(b"reftable")) {
-        return Vec::new();
+        return (Inspection::default(), None);
     }
     let head = std::fs::read_to_string(repo.git_dir().join("HEAD")).ok();
     let head = head.as_deref().and_then(|t| symref_target(t.as_bytes()));
@@ -105,8 +131,13 @@ pub(crate) fn inspect(repo: &gix::Repository, refs: &[&str]) -> Vec<Broken> {
             wanted.push((upstream, false));
         }
     }
+    let cleared = stale::clear(
+        fs,
+        repo,
+        &wanted.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+    );
     let mut seen = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
+    let mut out: Vec<Broken> = Vec::new();
     for (name, is_head) in wanted {
         // a symbolic ref leads on to the ref that holds the value
         let mut at = name;
@@ -114,28 +145,43 @@ pub(crate) fn inspect(repo: &gix::Repository, refs: &[&str]) -> Vec<Broken> {
             if !seen.insert(at.clone()) {
                 break;
             }
-            match loose(repo.common_dir(), &at) {
+            match loose(fs, repo.common_dir(), &at) {
                 Loose::Symref(next) => at = next,
                 Loose::Value => break,
                 _ => {
-                    out.extend(confirm(repo, &at, is_head, || std::thread::sleep(RECHECK)));
+                    out.extend(confirm(fs, repo, &at, is_head, || {
+                        std::thread::sleep(RECHECK)
+                    }));
                     break;
                 }
             }
         }
     }
-    out
+    for broken in &mut out {
+        if let Some((_, why)) = cleared.left.iter().find(|(n, _)| *n == broken.refname) {
+            broken.note += &format!("; stw did not clear the stale entry: {why}");
+        }
+    }
+    let line = cleared.line();
+    (
+        Inspection {
+            broken: out,
+            cleared: cleared.cleared,
+        },
+        line,
+    )
 }
 
 /// A finding counts when it is there twice: Git writes the reflog of a new branch before it renames the ref
 /// into place, so one look can fall between the two.
 fn confirm(
+    fs: &dyn RefFs,
     repo: &gix::Repository,
     refname: &str,
     head: bool,
     pause: impl FnOnce(),
 ) -> Option<Broken> {
-    let look = || match loose(repo.common_dir(), refname) {
+    let look = || match loose(fs, repo.common_dir(), refname) {
         Loose::Value | Loose::Symref(_) => None,
         state => judge(repo, refname.to_string(), head, state),
     };
@@ -187,22 +233,22 @@ fn read_start(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-fn loose(common: &Path, refname: &str) -> Loose {
+fn loose(fs: &dyn RefFs, common: &Path, refname: &str) -> Loose {
     let path = common.join(refname);
     // the order of Git: `lstat` first; only its ENOENT leads to `packed-refs`
-    let meta = match std::fs::symlink_metadata(&path) {
-        Ok(meta) => meta,
+    let kind = match fs.lstat(&path) {
+        Ok(kind) => kind,
         // a part of the name is a file: the ref does not exist
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             return Loose::Absent
         }
         Err(e) => return Loose::Hidden(format!("stat on its file fails ({e})")),
     };
-    if meta.is_dir() {
+    if kind == Kind::Dir {
         return Loose::Absent;
     }
     // Git reads a link into `refs/` as a symbolic ref
-    if meta.is_symlink() {
+    if kind == Kind::Link {
         if let Some(target) = std::fs::read_link(&path)
             .ok()
             .and_then(|t| symref_target(format!("ref: {}", t.to_str()?).as_bytes()))
@@ -211,7 +257,7 @@ fn loose(common: &Path, refname: &str) -> Loose {
         }
     }
     let defect = |reason: String, in_the_way| Loose::Defect { reason, in_the_way };
-    match read_start(&path, 1024) {
+    match fs.read(&path) {
         Ok(content) if content.starts_with(b"ref:") => match symref_target(&content) {
             Some(target) => Loose::Symref(target),
             None => defect("its file names no valid ref".into(), true),
@@ -222,9 +268,7 @@ fn loose(common: &Path, refname: &str) -> Loose {
             _ => defect("its file holds no object name".into(), true),
         },
         // removed while we looked (`git pack-refs`): `lstat` says so now
-        Err(e) if e.kind() == ErrorKind::NotFound && std::fs::symlink_metadata(&path).is_err() => {
-            Loose::Absent
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound && fs.lstat(&path).is_err() => Loose::Absent,
         Err(e) => defect(
             format!("stat finds its file, but it cannot be opened ({e})"),
             e.kind() != ErrorKind::NotFound,
@@ -422,10 +466,10 @@ mod tests {
         std::fs::create_dir_all(log.parent().unwrap()).unwrap();
         let id = "0123456789012345678901234567890123456789";
         std::fs::write(&log, format!("{id} {id} T <t@e> 1 +0000\tx\n")).unwrap();
-        assert!(confirm(&repo, name, true, || {}).is_some());
+        assert!(confirm(&RealFs, &repo, name, true, || {}).is_some());
         // the branch is being made: the reflog is there, the file follows
         let file = repo.common_dir().join(name);
-        let late = confirm(&repo, name, true, || {
+        let late = confirm(&RealFs, &repo, name, true, || {
             std::fs::write(&file, format!("{id}\n")).unwrap()
         });
         assert!(late.is_none(), "{late:?}");

@@ -599,6 +599,8 @@ pub struct RepoStatus {
     pub changes_unknown: bool,
     /// Refs that exist and cannot be read (`ref_health`).
     pub(crate) broken_refs: Vec<ref_health::Broken>,
+    /// Refs whose stale entry this run cleared (`ref_health`).
+    pub(crate) cleared_refs: Vec<String>,
     pub open_changes: Value,
     /// Every worktree of the repository with its kind and whether it is shown (null when not read).
     pub worktrees_report: Value,
@@ -679,6 +681,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         changes: Changes::default(),
         changes_unknown: false,
         broken_refs: Vec::new(),
+        cleared_refs: Vec::new(),
         open_changes: Value::Null,
         worktrees_report: Value::Null,
         hotspots: Vec::new(),
@@ -729,7 +732,8 @@ pub fn collect_local(
     let mut run = || -> Result<()> {
         let repo = repo::open(&r.path)?;
         // first: a later read may fail on the same ref, and the reason must still be told
-        s.broken_refs = ref_health::inspect(&repo, &ref_health::MAIN_LINES);
+        let refs = ref_health::inspect(&repo, &ref_health::MAIN_LINES);
+        (s.broken_refs, s.cleared_refs) = (refs.broken, refs.cleared);
         s.facts = head_facts(&repo)?;
         // read before the open Changes: they are basic facts, and the Changes can use up the time of the run.
         // A failure is reported after them, as before.
@@ -1376,6 +1380,9 @@ pub fn to_json(
             // additive: only when a ref cannot be read
             if !s.broken_refs.is_empty() {
                 row["broken_refs"] = s.broken_refs.iter().map(ref_health::Broken::json).collect();
+            }
+            if !s.cleared_refs.is_empty() {
+                row["cleared_refs"] = json!(s.cleared_refs);
             }
             row
         })
