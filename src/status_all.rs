@@ -219,7 +219,10 @@ pub fn resolve(
         let s = repo::scan_repos(&a.real, depth);
         if s.found.is_empty() && !s.beyond {
             let bare = a.real.join("HEAD").is_file() && a.real.join("objects").is_dir();
-            out.empty.push((key_of(&a.real, &cwd, a.absolute), bare));
+            let entry = (key_of(&a.real, &cwd, a.absolute), bare);
+            if !out.empty.contains(&entry) {
+                out.empty.push(entry);
+            }
         }
         if s.beyond {
             let k = key_of(&a.real, &cwd, a.absolute);

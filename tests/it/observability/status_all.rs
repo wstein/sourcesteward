@@ -1443,6 +1443,15 @@ fn a_scanned_directory_without_a_repository_is_a_notice_and_exit_0() {
         "{}",
         r.out
     );
+    let duplicate = at(&s, b, &["grp/empty", "grp/empty"], &["--json"]).json();
+    let notices = duplicate["notices"].as_array().unwrap();
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|n| n["code"] == "no-repositories")
+            .count(),
+        1
+    );
     // a directory with repositories, or whose repositories lie below the bound, has no such notice
     assert!(note(&one("grp")).is_none());
     let v = at(&s, b, &["grp"], &["--json", "--depth", "0"]).json();
