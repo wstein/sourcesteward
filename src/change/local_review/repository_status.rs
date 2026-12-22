@@ -23,6 +23,15 @@ const BUDGET: Duration = Duration::from_secs(3);
 /// exclusive record ownership on every commit prevent a stale base from
 /// accidentally counting inherited or competing work. The error is the reason
 /// that the count is unknown (`stats_reason`).
+/// Why a walk that ended in an error left the count unknown.
+fn walk_error(deadline: Instant) -> &'static str {
+    if Instant::now() >= deadline {
+        "time-budget"
+    } else {
+        "unreadable"
+    }
+}
+
 fn owned_count(
     ctx: &Ctx,
     change: &Change,
@@ -54,7 +63,7 @@ fn owned_count(
                 return Err("time-budget");
             }
             if lookup::lists_before(ctx, record, current, Some(deadline), memo)
-                .map_err(|_| "unreadable")?
+                .map_err(|_| walk_error(deadline))?
             {
                 if owner.is_some() {
                     return Err("foreign-commit");
@@ -226,6 +235,17 @@ fn action_rank(row: &Value) -> u8 {
     }
 }
 
+fn row_order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    action_rank(a)
+        .cmp(&action_rank(b))
+        .then_with(|| {
+            b["activity_epoch"]
+                .as_i64()
+                .cmp(&a["activity_epoch"].as_i64())
+        })
+        .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+}
+
 /// Only report landed work whose retained proof is an exact ancestor and
 /// whose saved head is reachable from the checked-out branch but not its
 /// local tracking tip. Patch-equivalent landings cannot determine this count.
@@ -281,8 +301,8 @@ fn landed_unpushed(
     (Some(count), complete)
 }
 
-fn unknown_projection(truncated: bool) -> Value {
-    json!({"state":"unknown","count":null,"phases":{},"items":[],"truncated":truncated,"landed_unpushed":null,"landed_unpushed_complete":false})
+fn unknown_projection() -> Value {
+    json!({"state":"unknown","count":null,"phases":{},"items":[],"truncated":false,"landed_unpushed":null,"landed_unpushed_complete":false})
 }
 
 pub(crate) fn open_changes(
@@ -293,24 +313,20 @@ pub(crate) fn open_changes(
 ) -> (Value, Vec<Value>) {
     let deadline =
         (Instant::now() + BUDGET).min(shared_deadline.unwrap_or_else(|| Instant::now() + BUDGET));
-    if Instant::now() >= deadline {
-        return (unknown_projection(true), Vec::new());
-    }
     let Ok(ctx) = Ctx::open_for_status(path) else {
-        return (unknown_projection(false), Vec::new());
+        return (unknown_projection(), Vec::new());
     };
     let Ok(ids) = ctx.ids(LIVE) else {
-        return (unknown_projection(false), Vec::new());
+        return (unknown_projection(), Vec::new());
     };
     let count = ids.len();
     let mut items = Vec::new();
     let mut phases = BTreeMap::<String, usize>::new();
     let mut subjects = Vec::new();
     let mut unavailable = Vec::new();
+    // Claim and basic facts of every open Change come first and do not depend on the time budget: they are
+    // bounded by MAX_ITEMS and the record sizes, and a row without its claim would read as nobody's work.
     for id in ids.into_iter().take(MAX_ITEMS) {
-        if Instant::now() >= deadline {
-            break;
-        }
         match ctx
             .load_for_status(&id)
             .ok()
@@ -326,6 +342,25 @@ pub(crate) fn open_changes(
         }
     }
     let complete_subjects = (subjects.len() == count).then_some(subjects.as_slice());
+    let mut rows = subjects
+        .iter()
+        .enumerate()
+        .map(|(index, subject)| {
+            let mut row = commands::status_row(&ctx, subject, complete_subjects)
+                .unwrap_or_else(|_| unknown_row(&ctx, &subject.change.id));
+            row["base"] = json!(subject.change.base().ok().map(|base| base.to_string()));
+            row["worktree"] = json!(ctx
+                .worktree_of(&subject.change)
+                .map(|path| path.display().to_string()));
+            (index, row)
+        })
+        .collect::<Vec<_>>();
+    // The statistics follow in the order of the list, so the rows at the top get them first.
+    rows.sort_by(|a, b| row_order(&a.1, &b.1));
+    for (index, row) in &mut rows {
+        row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subjects[*index].change, deadline);
+        row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
+    }
     let mut closed = Vec::new();
     let mut closed_complete = false;
     if let Ok(ids) = ctx.ids(CLOSED) {
@@ -349,21 +384,20 @@ pub(crate) fn open_changes(
         (complete_subjects.is_some() && closed_complete).then_some(all_records.as_slice());
     let mut memo = lookup::WalkMemo::default();
     let mut touched = BTreeMap::<Vec<u8>, u128>::new();
-    for (index, subject) in subjects.iter().enumerate() {
-        if Instant::now() >= deadline {
-            break;
-        }
-        let mut row = commands::status_row(&ctx, subject, complete_subjects)
-            .unwrap_or_else(|_| unknown_row(&ctx, &subject.change.id));
+    for (index, mut row) in rows {
+        let subject = &subjects[index];
         let owned = owned_count(&ctx, &subject.change, records, deadline, &mut memo);
         row["commit_count"] = json!(owned.as_ref().ok());
-        row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subject.change, deadline);
-        row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
-        row["net_diff"] = match owned
-            .ok()
-            .filter(|_| Instant::now() < deadline)
-            .and_then(|count| net_diff(&ctx, &subject.change, count))
-        {
+        // No commit means no diff to run: that costs nothing, also after the deadline.
+        let (diff, no_diff) = match owned {
+            Ok(count) if count > 0 && Instant::now() >= deadline => (None, "time-budget"),
+            Ok(count) => (net_diff(&ctx, &subject.change, count), "diff-unavailable"),
+            Err(reason) => (None, reason),
+        };
+        if diff.is_none() {
+            row["stats_reason"] = json!(no_diff);
+        }
+        row["net_diff"] = match diff {
             Some(diff) => {
                 if subject.change.status() == "open" {
                     for path in diff.paths {
@@ -374,15 +408,6 @@ pub(crate) fn open_changes(
             }
             None => Value::Null,
         };
-        row["base"] = json!(subject.change.base().ok().map(|base| base.to_string()));
-        row["worktree"] = json!(ctx
-            .worktree_of(&subject.change)
-            .map(|path| path.display().to_string()));
-        if let Err(reason) = owned {
-            row["stats_reason"] = json!(reason);
-        } else if row["net_diff"].is_null() {
-            row["stats_reason"] = json!("diff-unavailable");
-        }
         *phases
             .entry(row["phase"].as_str().unwrap_or("unknown").to_owned())
             .or_default() += 1;
@@ -392,24 +417,31 @@ pub(crate) fn open_changes(
         *phases.entry("unknown".to_owned()).or_default() += unavailable.len();
         items.extend(unavailable.iter().map(|id| unknown_row(&ctx, id)));
     }
-    items.sort_by(|a, b| {
-        action_rank(a)
-            .cmp(&action_rank(b))
-            .then_with(|| {
-                b["activity_epoch"]
-                    .as_i64()
-                    .cmp(&a["activity_epoch"].as_i64())
-            })
-            .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
-    });
+    items.sort_by(row_order);
     let truncated = items.len() < count;
     let partial = truncated
         || phases.contains_key("unknown")
-        || items.iter().any(|row| row["net_diff"].is_null());
+        || items.iter().any(|row| {
+            row["net_diff"].is_null()
+                || row["dirty_files"]["state"]
+                    .as_str()
+                    .is_some_and(|state| state != "ok")
+        });
     let (landed, complete) =
         landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
     (
         json!({"state":if partial {"partial"} else {"ok"}, "count":count,"phases":phases,"truncated":truncated,"items":items,"landed_unpushed":landed,"landed_unpushed_complete":complete}),
         predictions(touched, partial),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walk_that_ran_out_of_time_is_not_reported_as_unreadable() {
+        assert_eq!(walk_error(Instant::now()), "time-budget");
+        assert_eq!(walk_error(Instant::now() + BUDGET * 100), "unreadable");
+    }
 }

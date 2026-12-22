@@ -411,6 +411,12 @@ set has a CLEAR; the reason names that head and the saved head). The fields are 
 `foreign-commit`, `merge-commit`, `limit`, `time-budget`, `records-incomplete`, `diff-unavailable`, `unreadable`); the text row
 ends with `counts unknown: CODE`.
 
+The time budget (3 s for each repository, shared across the run) never removes a row: every open Change (at most 100) is read
+first with its claim, phase and basic facts, and only then the changed files, the closed records, the commit counts and the net
+diffs, row by row in the order of the list. What the budget does not reach is null: `commit_count` and `net_diff` with
+`stats_reason` `time-budget`, `dirty_files` with `state` `partial`; the repository `state` is then `partial`. `truncated` only
+says that rows are missing (more than 100 open Changes). Nothing is cached on disk: `status` never writes.
+
 The `reasons` of a repository (and with it the `N of M need attention` line) also contain, once each and in this order,
 `unsaved` (an open Change has unsaved work), `changes-requested`, `awaiting-clear`, `ready-to-land` (also for
 `ready-to-publish`), `blocked` and `change-unknown` (a phase `unknown`). A Change that only waits for a review

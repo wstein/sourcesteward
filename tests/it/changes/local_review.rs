@@ -3465,6 +3465,80 @@ fn repository_status_counts_retained_landed_ancestry_ahead_of_tracking_tip() {
 }
 
 #[test]
+fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_out() {
+    let fx = fixture();
+    let (worked, worktree) = start(&fx.path);
+    commit(
+        &worktree,
+        "notes.txt",
+        "first\n",
+        &format!("Work one\n\nStw-Id: {worked}"),
+    );
+    change(&worktree, &["save", &worked], 0);
+    fs::write(worktree.join("dirty.txt"), "uncommitted\n").unwrap();
+    let (empty, _) = start(&fx.path);
+    let claimed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &worked, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(claimed.status.success(), "{claimed:?}");
+    let read = |change_deadline| {
+        let repo = stw::repo::RepoRef {
+            name: "r".into(),
+            path: fx.path.clone(),
+        };
+        let opts = stw::status::StatusOpts {
+            change_deadline,
+            ..Default::default()
+        };
+        stw::status::collect_local(&repo, &fx.path, &opts, None).open_changes
+    };
+    let row = |projection: &Value, id: &str| {
+        projection["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("no row of {id}: {projection}"))
+            .clone()
+    };
+
+    let full = read(None);
+    assert_eq!(full["state"], "ok", "{full}");
+    assert_eq!(row(&full, &worked)["commit_count"], 1);
+
+    let late = read(Some(std::time::Instant::now()));
+    assert_eq!(late["count"], 2, "{late}");
+    assert_eq!(late["items"].as_array().unwrap().len(), 2, "{late}");
+    assert_eq!(late["truncated"], false);
+    assert_eq!(late["state"], "partial");
+    assert_eq!(late["landed_unpushed_complete"], false);
+    let slow = row(&late, &worked);
+    assert_eq!(slow["claim"]["agent"], "terra-1", "{slow}");
+    for field in ["title", "head", "base", "phase", "worktree"] {
+        assert_eq!(slow[field], row(&full, &worked)[field], "{field}: {slow}");
+    }
+    assert!(slow["commit_count"].is_null(), "{slow}");
+    assert!(slow["net_diff"].is_null(), "{slow}");
+    assert_eq!(slow["stats_reason"], "time-budget", "{slow}");
+    assert_eq!(slow["dirty_files"]["state"], "partial", "{slow}");
+    assert!(slow["dirty_files"]["count"].is_null(), "{slow}");
+    // Nothing to read: a Change without commits keeps its zeros.
+    let free = row(&late, &empty);
+    assert_eq!(free["commit_count"], 0, "{free}");
+    assert_eq!(free["net_diff"]["files"], 0, "{free}");
+    assert!(free["stats_reason"].is_null(), "{free}");
+    // With every count there, the unread changed files alone still make the answer partial.
+    fs::remove_file(worktree.join("dirty.txt")).unwrap();
+    change(&fx.path, &["abandon", &worked], 0);
+    let idle = read(Some(std::time::Instant::now()));
+    assert_eq!(idle["count"], 1, "{idle}");
+    assert_eq!(row(&idle, &empty)["net_diff"]["files"], 0, "{idle}");
+    assert_eq!(idle["state"], "partial", "{idle}");
+}
+
+#[test]
 fn repository_status_count_survives_bounded_rows() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
