@@ -4,6 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::common::FixtureCommand as _;
 use serde_json::Value;
 
 struct Repo {
@@ -36,20 +37,24 @@ impl Repo {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+fn fixture_command(program: &str, dir: &Path) -> Command {
+    assert!(!dir.as_os_str().is_empty());
+    let mut cmd = Command::new(program);
+    cmd.fixture_env_clear()
+        .current_dir(dir)
+        .env("PATH", std::env::var_os("PATH").expect("fixture PATH"))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Spike Tester")
         .env("GIT_AUTHOR_EMAIL", "spike@example.invalid")
         .env("GIT_COMMITTER_NAME", "Spike Tester")
         .env("GIT_COMMITTER_EMAIL", "spike@example.invalid")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .unwrap();
+        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = fixture_command("git", dir).args(args).output().unwrap();
     assert!(
         out.status.success(),
         "git {args:?} failed: {}",
@@ -63,18 +68,8 @@ fn stw(dir: &Path, args: &[&str]) -> (u8, Value, String) {
 }
 
 fn stw_home(dir: &Path, args: &[&str], home: Option<&Path>) -> (u8, Value, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
-    cmd.args(args)
-        .arg("--repo")
-        .arg(dir)
-        .arg("--json")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "Spike Tester")
-        .env("GIT_AUTHOR_EMAIL", "spike@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Spike Tester")
-        .env("GIT_COMMITTER_EMAIL", "spike@example.invalid")
-        .env("GIT_TERMINAL_PROMPT", "0");
+    let mut cmd = fixture_command(env!("CARGO_BIN_EXE_stw"), dir);
+    cmd.args(args).arg("--repo").arg(dir).arg("--json");
     if let Some(home) = home {
         cmd.env("HOME", home);
         cmd.env("XDG_CONFIG_HOME", home.join("xdg"));
@@ -363,9 +358,8 @@ fn commit_two_of_three_and_skip_middle() {
     );
     assert_eq!(code, 0, "{raw}");
     let expected = body.replace("L02\n", "A02\n").replace("L08\n", "A08\n");
-    let blob = Command::new("git")
+    let blob = fixture_command("git", repo.path())
         .args(["hash-object", "--stdin"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -462,9 +456,8 @@ fn pure_insertions_skip_unselected() {
         ],
     );
     assert_eq!(code, 0, "{raw}");
-    let shown = Command::new("git")
-        .args(["-C", repo.path().to_str().unwrap(), "show", "HEAD:f.txt"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    let shown = fixture_command("git", repo.path())
+        .args(["show", "HEAD:f.txt"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&shown.stdout);
@@ -1131,19 +1124,7 @@ fn set_mtime(path: &Path, mtime: std::time::SystemTime) {
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "Spike Tester")
-        .env("GIT_AUTHOR_EMAIL", "spike@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Spike Tester")
-        .env("GIT_COMMITTER_EMAIL", "spike@example.invalid")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .unwrap();
+    let out = fixture_command("git", dir).args(args).output().unwrap();
     assert!(
         out.status.success(),
         "git {args:?} failed: {}",
@@ -1488,7 +1469,7 @@ fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
 fn path_plan_still_rejects_a_missing_path_argument() {
     let repo = Repo::new();
     seed(&repo);
-    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+    let out = fixture_command(env!("CARGO_BIN_EXE_stw"), repo.path())
         .args(["worktree", "commit-plan", "--source", "worktree", "--repo"])
         .arg(repo.path())
         .output()
@@ -1506,14 +1487,7 @@ fn listed_hunks(doc: &Value) -> Vec<Value> {
 }
 
 fn git_bytes(dir: &Path, args: &[&str]) -> Vec<u8> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .output()
-        .unwrap();
+    let out = fixture_command("git", dir).args(args).output().unwrap();
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -1682,11 +1656,8 @@ fn a_path_with_a_space_stays_that_file() {
         git_bytes(repo.path(), &["show", "HEAD:plain.txt"]),
         b"old\n"
     );
-    let missing = Command::new("git")
-        .arg("-C")
-        .arg(repo.path())
+    let missing = fixture_command("git", repo.path())
         .args(["cat-file", "-e", "HEAD:de l.txt"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
         .unwrap();
     assert!(!missing.status.success(), "deleted path was committed back");
@@ -2090,6 +2061,95 @@ fn list(repo: &Repo) -> Value {
     );
     assert_eq!(code, 0, "{raw}");
     doc
+}
+
+#[test]
+fn fixture_commands_ignore_ambient_repository_selection() {
+    const PROBE: &str = "STW_HUNK_FIXTURE_PROBE";
+    if let Some(probe) = std::env::var_os(PROBE) {
+        let path = PathBuf::from(std::env::var_os("STW_HUNK_FIXTURE_ROOT").unwrap());
+        if probe == "git" {
+            let root = git(&path, &["rev-parse", "--show-toplevel"]);
+            assert_eq!(
+                fs::canonicalize(root).unwrap(),
+                fs::canonicalize(&path).unwrap()
+            );
+            assert_eq!(git(&path, &["config", "--get", "fixture.probe"]), "local");
+        } else {
+            let (code, doc, raw) = stw(
+                &path,
+                &[
+                    "worktree",
+                    "commit-plan",
+                    "--list-hunks",
+                    "--source",
+                    "worktree",
+                ],
+            );
+            assert_eq!(code, 0, "{raw}");
+            assert_eq!(doc["head"], std::env::var("STW_HUNK_FIXTURE_HEAD").unwrap());
+        }
+        return;
+    }
+
+    // Setup uses the gix-only fixture. The subprocess probes are read-only even on failure.
+    let fixture = crate::common::Fx::new();
+    let head = fixture.commit(None, &[], "fixture");
+    fixture.branch("main", head);
+    fixture.set_head("main");
+    fixture.checkout_head();
+    use std::io::Write;
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(fixture.path.join(".git/config"))
+            .unwrap(),
+        "[fixture]\n\tprobe = local"
+    )
+    .unwrap();
+    let sentinel = crate::common::Fx::new();
+    let sentinel_head = sentinel.commit(None, &[], "sentinel");
+    sentinel.branch("main", sentinel_head);
+    sentinel.set_head("main");
+    sentinel.checkout_head();
+    let files = ["HEAD", "config", "index", "refs/heads/main"];
+    let before: Vec<_> = files
+        .iter()
+        .map(|name| fs::read(sentinel.path.join(".git").join(name)).unwrap())
+        .collect();
+    let mut failures = Vec::new();
+    for probe in ["git", "stw"] {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "absorption::hunk_select::fixture_commands_ignore_ambient_repository_selection",
+            ])
+            .env(PROBE, probe)
+            .env("STW_HUNK_FIXTURE_ROOT", &fixture.path)
+            .env("STW_HUNK_FIXTURE_HEAD", head.to_string())
+            .env("GIT_DIR", sentinel.path.join(".git"))
+            .env("GIT_WORK_TREE", &sentinel.path)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "fixture.probe")
+            .env("GIT_CONFIG_VALUE_0", "ambient")
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            failures.push(format!(
+                "{probe}: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    for (name, old) in files.iter().zip(before) {
+        assert_eq!(
+            fs::read(sentinel.path.join(".git").join(name)).unwrap(),
+            old,
+            "sentinel {name} changed"
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
