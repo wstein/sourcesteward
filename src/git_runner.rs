@@ -1728,9 +1728,14 @@ pub struct Runner {
     env: Vec<(OsString, OsString)>,
     limits: Limits,
     secrets: Vec<String>,
-    version: OnceLock<std::result::Result<Version, VersionFailure>>,
+    version: OnceLock<std::result::Result<DetectedVersion, VersionFailure>>,
     /// The `stw` command of this process, named in a version error. Set once by the command layer.
     command: OnceLock<String>,
+}
+
+struct DetectedVersion {
+    numeric: Version,
+    label: String,
 }
 
 #[derive(Clone, Debug)]
@@ -1809,6 +1814,10 @@ impl Runner {
 
     /// Installed Git version, asked once per runner.
     pub fn version(&self) -> std::result::Result<Version, GitError> {
+        self.detected_version().map(|version| version.numeric)
+    }
+
+    fn detected_version(&self) -> std::result::Result<&DetectedVersion, GitError> {
         let cached = self.version.get_or_init(|| {
             let Some(exe) = self.find_git() else {
                 return Err(VersionFailure::NotFound);
@@ -1827,7 +1836,17 @@ impl Runner {
             ) {
                 Ok((st, out, _)) if st.success() => {
                     let text = String::from_utf8_lossy(&out).into_owned();
-                    parse_version(&text).ok_or(VersionFailure::Found(short(&text)))
+                    parse_version(&text)
+                        .map(|numeric| DetectedVersion {
+                            numeric,
+                            label: short(
+                                text.trim()
+                                    .strip_prefix("git version ")
+                                    .and_then(|rest| rest.split_whitespace().next())
+                                    .unwrap_or(&text),
+                            ),
+                        })
+                        .ok_or(VersionFailure::Found(short(&text)))
                 }
                 Ok((_, out, err)) => Err(VersionFailure::Found(short(&format!(
                     "{}{}",
@@ -1838,7 +1857,7 @@ impl Runner {
             }
         });
         match cached {
-            Ok(v) => Ok(*v),
+            Ok(v) => Ok(v),
             Err(VersionFailure::NotFound) => Err(GitError::NotFound),
             Err(VersionFailure::Found(f)) => Err(GitError::Version {
                 found: f.clone(),
@@ -1981,7 +2000,7 @@ impl Runner {
     /// Check the installed Git version before an operation writes recovery state.
     pub(crate) fn require_version(&self, op: &Op) -> std::result::Result<(), GitError> {
         let command = self.command.get().map_or("this step", String::as_str);
-        let found = self.version().map_err(|e| match e {
+        let found = self.detected_version().map_err(|e| match e {
             GitError::Version { found, .. } => GitError::Version {
                 found,
                 required: op.min_version(),
@@ -1989,9 +2008,9 @@ impl Runner {
             },
             other => other,
         })?;
-        if found < op.min_version() {
+        if found.numeric < op.min_version() {
             return Err(GitError::Version {
-                found: found.to_string(),
+                found: found.label.clone(),
                 required: op.min_version(),
                 command: command.to_string(),
             });

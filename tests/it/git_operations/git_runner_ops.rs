@@ -282,6 +282,20 @@ fn fake_git_runner(t: &Path, version: &str) -> Runner {
 }
 
 #[test]
+fn a_version_restriction_reports_the_installed_version_label() {
+    let t = tmp();
+    let repo = t.path().join("repo");
+    gix::init(&repo).unwrap();
+    let r = fake_git_runner(t.path(), "2.40.GIT");
+    r.set_command("review carry-over");
+    let e = r.run(&repo, range_diff()).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "stw needs Git 2.41 or newer for review carry-over (found 2.40.GIT)"
+    );
+}
+
+#[test]
 fn range_diff_needs_git_2_41() {
     // GIT_ATTR_SOURCE exists since Git 2.41; 2.40 ignores it silently, so a `-diff` attribute could hide a change
     assert_eq!(range_diff().min_version(), Version(2, 41, 0));
