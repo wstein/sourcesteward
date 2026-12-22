@@ -2514,7 +2514,7 @@ m OL29 'oplog evolog: a missing commit has no subject text' src/oplog/evolog.rs 
   'Err(_) => gone(),' 'Err(_) => String::new(),' \
   oplog_read a_predecessor_that_is_gone_says_so
 m OL30 'oplog evolog: an amend in the reflog is not compared' src/oplog/evolog.rs \
-  'msg.starts_with("commit (amend)") ||' 'false ||' \
+  'msg.starts_with("commit (amend)")' 'false' \
   oplog_read a_reflog_rewrite_without_a_hook_pair_is_uncovered
 m OL31 'oplog undo-plan: a branch checked out is not refused' src/oplog/undo_plan.rs \
   'if format!("refs/heads/{b}") != reference {' 'if true {' \
