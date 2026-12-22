@@ -193,7 +193,7 @@ pub fn resolve(
                 }
             }
             let top_key = key(top);
-            for (p, why) in repo::rejected_paths(top) {
+            for (p, why) in l.rejected {
                 let shown = if top_key == "." {
                     p
                 } else {
@@ -234,7 +234,7 @@ pub fn resolve(
             if canon(&dir) == *rules {
                 continue;
             }
-            add(&dir, depth - level, a.absolute, &mut out)?;
+            add(&dir, depth.saturating_sub(level), a.absolute, &mut out)?;
         }
     }
     Ok(out)

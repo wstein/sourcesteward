@@ -1359,6 +1359,11 @@ fn a_refused_gitlink_path_is_reported_below_the_key_of_its_repository() {
             &format!("160000,{n1},bad name"),
         ],
     );
+    let bounded = at(&s, &s.w.base, &["grp"], &["--json", "--depth", "1"]).json();
+    assert!(
+        bounded["rejected_paths"].as_array().is_none_or(|paths| paths.is_empty()),
+        "{bounded}"
+    );
     let v = at(&s, &s.w.base, &["grp/ws"], &["--json"]).json();
     assert_eq!(v["rejected_paths"][0]["path"], "grp/ws/c/bad name", "{v}");
     assert_eq!(v["summary"]["total"], 3, "no row for the refused path");

@@ -2824,7 +2824,7 @@ m AL44 'a scan looks one level too deep' src/repo/mod.rs \
   '        if level + 1 > max_level {' '        if level + 1 > max_level + 1 {' \
   status_all the_depth_bounds_the_scan_and_a_cut_is_a_notice
 m AL45 'the submodules of a found repository ignore the level it was found at' src/status_all.rs \
-  '            add(&dir, depth - level, a.absolute, &mut out)?;' '            add(&dir, depth, a.absolute, &mut out)?;' \
+  '            add(&dir, depth.saturating_sub(level), a.absolute, &mut out)?;' '            add(&dir, depth, a.absolute, &mut out)?;' \
   status_all the_depth_bounds_the_scan_and_a_cut_is_a_notice
 m AL46 '--repo is accepted with a PATH' src/cli.rs \
   '    if !c.repos.is_empty() {

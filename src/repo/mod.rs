@@ -178,8 +178,10 @@ struct Walk {
 fn walk(dir: &Path, prefix: &str, depth: usize, w: &mut Walk) {
     let subs = submodule_paths(dir);
     // only a gitlink with a checkout is left out by the bound (an unchecked-out one is never listed)
-    if depth >= w.max_depth && subs.iter().any(|p| dir.join(p).join(".git").exists()) {
-        w.cut.push(prefix.to_string());
+    if depth >= w.max_depth {
+        if subs.iter().any(|p| dir.join(p).join(".git").exists()) {
+            w.cut.push(prefix.to_string());
+        }
         return;
     }
     for p in subs {
@@ -253,6 +255,8 @@ pub struct Listing {
     /// Names (the path below the root, `outer/inner`; `""` is the root itself) of the repositories with gitlinks below
     /// the depth bound.
     pub cut: Vec<String>,
+    /// Refused gitlinks encountered within this same walk and bound.
+    pub rejected: Vec<(String, String)>,
     /// More than `limit` repositories (`repos` holds at most `limit` + 1).
     pub exceeded: bool,
 }
@@ -265,6 +269,7 @@ pub fn list_repos_depth(root: &Path, limit: usize, max_depth: usize) -> Listing 
         repos: w.repos,
         depths: w.depths,
         cut: w.cut,
+        rejected: w.rejected,
         exceeded: w.exceeded,
     }
 }
