@@ -372,7 +372,9 @@ A Change with two work heads (`several-work-heads`) that are both real edits can
 work (the claim) does it; `stw claim --steal ID` takes a Change over. The commits stay below `pred/` of the Change and
 in a backup ref `refs/stw/backup/<run>/1`; the output prints the `git cherry-pick` that brings them back. When the
 discarded head is the saved one, the saved head and the worktree move to the other head (the worktree must hold no
-uncommitted tracked work, and there must be just two work heads). The worktree must be at the saved head (`save` first).
+uncommitted tracked work and no ignored file that the other head tracks (`ignored-in-the-way`), and there must be just
+two work heads). The other head then is the newest patch set: review it as such; a CLEAR of the discarded head does not
+count for it. The worktree must be at the saved head (`save` first).
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
 (`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored

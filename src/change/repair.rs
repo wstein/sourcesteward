@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use super::edges::{self, Healed};
 use super::proof::work_heads;
 use super::store::{Change, Ctx, LIVE, Worktree};
-use super::{Refusal, Report, Result, claim, close, current_id, describe, write_update};
+use super::{
+    claim, close, current_id, describe, trailer, write_update, Refusal, Report, Result,
+};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::short;
 use crate::repo::{is_ancestor, range_commits};
@@ -293,7 +295,21 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
         let mut next = update.change.clone();
         let mut preds = update.preds.clone();
         preds.push((edges::next_pred(&next), gone));
-        next.add_fact("discarded", json!({"v": gone.to_string()}));
+        if moves {
+            // `to`: the saved sequence goes on from the head that stayed
+            next.add_fact(
+                "discarded",
+                json!({"v": gone.to_string(), "to": keep.to_string()}),
+            );
+            // the recorded base may be that of the discarded head
+            if !is_ancestor(&ctx.repo, next.base()?, keep)? {
+                if let Some(own) = trailer::own_base(ctx, &cid, keep)? {
+                    next.add_fact("base", json!({"v": own.to_string(), "why": "discard"}));
+                }
+            }
+        } else {
+            next.add_fact("discarded", json!({"v": gone.to_string()}));
+        }
         next.head = keep;
         stored = write_update(
             ctx,

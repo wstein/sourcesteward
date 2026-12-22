@@ -451,3 +451,185 @@ fn discarding_names_only_the_commits_that_no_other_head_holds() {
     assert_eq!(gone.len(), 1, "{plan}");
     assert_eq!(gone[0]["commit"], first.as_str(), "{plan}");
 }
+
+/// `stw ...` as the named agent; the JSON of a `change` or `review` command.
+fn by(fx: &crate::common::Fx, agent: &str, args: &[&str], exit: i32) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_AGENT", agent)
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn clear(fx: &crate::common::Fx, id: &str, head: &str) {
+    by(fx, "author-1", &["review", "start", id], 0);
+    let reason = fx.path.parent().unwrap().join("reason.txt");
+    std::fs::write(&reason, "checked the range\n").unwrap();
+    by(
+        fx,
+        "rev-1",
+        &[
+            "review",
+            "post",
+            id,
+            "--head",
+            head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+}
+
+/// Two work heads beside each other on a main line that did not move: (first, saved).
+fn two_beside() -> (
+    crate::common::Fx,
+    String,
+    std::path::PathBuf,
+    String,
+    String,
+) {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "first", "1\n", "first work");
+    json(&fx.path, &["save", &id], 0);
+    let first = reference(&fx, &id, "head");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    own(&ws, "second", "2\n", "second work");
+    json(&fx.path, &["save", &id], 0);
+    let second = reference(&fx, &id, "head");
+    (fx, id, ws, first, second)
+}
+
+fn preds(fx: &crate::common::Fx, id: &str) -> String {
+    git(
+        &fx.path,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            &format!("refs/stw/changes/{id}/pred/"),
+        ],
+    )
+}
+
+#[test]
+fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_landed() {
+    let (fx, id, ws, first, second) = two_beside();
+    // a CLEAR of the head that will be discarded must not count for the one that stays
+    clear(&fx, &id, &second);
+    assert!(!preds(&fx, &id).contains(&second));
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    assert!(
+        preds(&fx, &id).contains(&second),
+        "the discarded head is pinned"
+    );
+
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    assert_eq!(
+        status["subjects"][0]["phase_head"],
+        first.as_str(),
+        "{status}"
+    );
+    let versions = status["subjects"][0]["versions"].as_array().unwrap();
+    let newest = versions.last().unwrap();
+    assert_eq!(newest["head"], first.as_str(), "{status}");
+    assert_ne!(newest["verdict"], "clear", "{status}");
+    // `main` is checked out, so the reviewed landing goes into a branch beside it
+    let base = git(&fx.path, &["rev-parse", "main"]);
+    git(&fx.path, &["branch", "target", "main"]);
+    let land = |head: &str, exit| {
+        json(
+            &fx.path,
+            &[
+                "land",
+                &id,
+                "--reviewed",
+                "--into",
+                "refs/heads/target",
+                "--expect-head",
+                head,
+                "--expect-target",
+                &base,
+            ],
+            exit,
+        )
+    };
+    let refused = land(&first, 1);
+    assert_eq!(refused["outcome"], "refused", "{refused}");
+
+    // review start and post on the head that stayed, then a further save, review and both ways out
+    clear(&fx, &id, &first);
+    own(&ws, "more", "3\n", "more work");
+    json(&fx.path, &["save", &id], 0);
+    let head = reference(&fx, &id, "head");
+    clear(&fx, &id, &head);
+    let bare = fx.path.parent().unwrap().join("remote.git");
+    git(&fx.path, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    fx.set_origin_url(bare.to_str().unwrap());
+    json(&fx.path, &["publish", &id, "--branch", "work"], 0);
+    assert_eq!(git(&bare, &["rev-parse", "work"]), head);
+    let landed = land(&head, 0);
+    assert_eq!(landed["outcome"], "done", "{landed}");
+    assert_eq!(git(&fx.path, &["rev-parse", "target"]), head);
+}
+
+#[test]
+fn moving_to_the_other_head_never_writes_over_an_ignored_file() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "ig", "tracked\n", "tracks ig");
+    json(&fx.path, &["save", &id], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    own(&ws, "other", "2\n", "other work");
+    json(&fx.path, &["save", &id], 0);
+    let second = reference(&fx, &id, "head");
+    std::fs::write(fx.path.join(".git/info/exclude"), "ig\n.worktrees/\n").unwrap();
+    std::fs::write(ws.join("ig"), "precious\n").unwrap();
+    let before = state(&fx);
+    for extra in [&["--dry-run"][..], &[]] {
+        let mut args = vec!["repair", &id, "--discard-head", &second];
+        args.extend_from_slice(extra);
+        let refused = json(&fx.path, &args, 1);
+        assert_eq!(refused["error"]["code"], "ignored-in-the-way", "{refused}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(ws.join("ig")).unwrap(),
+        "precious\n"
+    );
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn a_discard_waits_for_a_save_and_for_an_open_operation() {
+    let (fx, id, ws, first, second) = two_beside();
+    let admin = git(&ws, &["rev-parse", "--absolute-git-dir"]);
+    let marker = std::path::Path::new(&admin).join("MERGE_HEAD");
+    std::fs::write(&marker, format!("{first}\n")).unwrap();
+    let refused = json(&fx.path, &["repair", &id, "--discard-head", &second], 1);
+    assert_eq!(
+        refused["error"]["code"], "operation-in-progress",
+        "{refused}"
+    );
+    std::fs::remove_file(marker).unwrap();
+    own(&ws, "unsaved", "u\n", "not saved");
+    let refused = json(&fx.path, &["repair", &id, "--discard-head", &first], 1);
+    assert_eq!(refused["error"]["code"], "unsaved", "{refused}");
+}
+
+#[test]
+fn discarding_a_head_takes_the_heads_below_it_along() {
+    let (fx, id, ws, first, second) = two_beside();
+    // a third edit on top of the first one: `first` is below it and no head of its own
+    git(&ws, &["checkout", "-q", "--detach", &first]);
+    own(&ws, "third", "3\n", "on top of first");
+    json(&fx.path, &["save", &id], 0);
+    let third = reference(&fx, &id, "head");
+    json(&fx.path, &["repair", &id, "--discard-head", &third], 0);
+    assert_eq!(tips(&fx, &id), vec![second]);
+}

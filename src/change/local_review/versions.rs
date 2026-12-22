@@ -41,6 +41,30 @@ impl Subject {
                         last.base = base;
                     }
                 }
+                // `repair --discard-head` of the saved head: the sequence goes on from the head that stayed, which becomes
+                // the newest patch set. Reviews are bound to their head, so a CLEAR of the discarded one stays on it.
+                "discarded" if edge.is_some() => {
+                    let Some(to) = oid(text(fact, "to")) else {
+                        continue;
+                    };
+                    edge = Some(to);
+                    let stayed = match versions.iter().position(|version| version.head == to) {
+                        Some(at) => versions.remove(at),
+                        None => {
+                            seen.insert(to);
+                            PatchSet {
+                                head: to,
+                                base,
+                                number: 0,
+                            }
+                        }
+                    };
+                    base = stayed.base;
+                    versions.push(stayed);
+                    for (at, version) in versions.iter_mut().enumerate() {
+                        version.number = at + 1;
+                    }
+                }
                 "edge" => {
                     let old = oid(text(fact, "old"))
                         .ok_or_else(|| Issue::incomplete("invalid prior Change head"))?;
