@@ -692,7 +692,7 @@ fn discarding_across_two_bases_leaves_the_base_of_the_head_that_stayed() {
         assert_eq!(newest["head"], first.as_str(), "{newest}");
         assert_eq!(newest["base"], stays.as_str(), "{newest}");
 
-        if !stays_on_newer {
+        if !stays_on_newer && !named {
             // a record without the base fact (the discard writes none when the kept line holds a merge):
             // the later patch sets still go on from the base of the head that stayed
             let mut doc = record(&fx, &id);
@@ -701,17 +701,43 @@ fn discarding_across_two_bases_leaves_the_base_of_the_head_that_stayed() {
                 .unwrap()
                 .retain(|f| f["why"] != "discard");
             write_record(&fx, &id, &doc);
+            own(&ws, "more", "3\n", "more work");
+            json(&fx.path, &["save", &id], 0);
+        } else {
+            // the predecessor of a rewrite right after the discard takes a number of its own
+            git(
+                &ws,
+                &["commit", "-q", "--amend", "-m", "first work, reworded"],
+            );
+            json(&fx.path, &["save", &id], 0);
+            assert!(preds(&fx, &id).contains(&second), "still pinned");
         }
-        // the predecessor of a rewrite right after the discard takes a number of its own
-        git(
-            &ws,
-            &["commit", "-q", "--amend", "-m", "first work, reworded"],
-        );
-        json(&fx.path, &["save", &id], 0);
-        assert!(preds(&fx, &id).contains(&second), "still pinned");
         let newest = newest_patch_set(&fx, &id);
         assert_eq!(newest["base"], stays.as_str(), "{newest}");
     }
+}
+
+#[test]
+fn a_discard_keeps_the_base_when_moving_it_would_drop_work() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let old = git(&fx.path, &["rev-parse", "main"]);
+    // a commit without a `Stw-Id` on a branch that is not `main`: it can be work of the change
+    git(&fx.path, &["checkout", "-q", "-b", "beside"]);
+    std::fs::write(fx.path.join("beside"), "b\n").unwrap();
+    git(&fx.path, &["add", "beside"]);
+    git(&fx.path, &["commit", "-qm", "on a branch"]);
+    git(&fx.path, &["checkout", "-q", "main"]);
+    git(&ws, &["checkout", "-q", "--detach", "beside"]);
+    own(&ws, "first", "1\n", "first work");
+    json(&fx.path, &["save", &id], 0);
+    git(&ws, &["checkout", "-q", "--detach", &old]);
+    own(&ws, "second", "2\n", "second work");
+    json(&fx.path, &["save", &id], 0);
+    let second = reference(&fx, &id, "head");
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["base"], old.as_str(), "{shown}");
 }
 
 #[test]

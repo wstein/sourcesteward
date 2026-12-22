@@ -312,11 +312,13 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
                 json!({"v": gone.to_string(), "to": keep.to_string()}),
             );
             // the recorded base may be that of the discarded head: the head that stayed can stand on another one,
-            // also on a later one. A base above its own (as `save --base` names it) stays.
+            // also on a later one. As after a save, it stays when moving it could take work out of the change.
             if let Some(own) = trailer::own_base(ctx, &cid, keep)? {
                 let base = next.base()?;
+                let on_head = is_ancestor(&ctx.repo, base, keep)?;
                 if own != base
-                    && (is_ancestor(&ctx.repo, base, own)? || !is_ancestor(&ctx.repo, base, keep)?)
+                    && (!on_head || is_ancestor(&ctx.repo, base, own)?)
+                    && !trailer::drops_work(ctx, &cid, base, own, on_head)?
                 {
                     next.add_fact("base", json!({"v": own.to_string(), "why": "discard"}));
                 }
@@ -333,6 +335,7 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
                 kind: None,
                 preds,
                 changed: true,
+                held: None,
             },
         )
         .map_err(|mut refusal| {
