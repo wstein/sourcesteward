@@ -2139,6 +2139,26 @@ fn non_utf8_and_tab_paths_are_refused_at_list_time() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn tracked_non_utf8_paths_are_refused_at_list_time() {
+    let repo = Repo::new();
+    let paths = [b"a\xffb", b"a\xfeb"];
+    for path in paths {
+        fs::write(repo.path().join(std::ffi::OsStr::from_bytes(path)), b"old\n").unwrap();
+    }
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    for path in paths {
+        fs::write(repo.path().join(std::ffi::OsStr::from_bytes(path)), b"new\n").unwrap();
+    }
+    let doc = list(&repo);
+    let refused = refused_reasons(&doc);
+    assert!(refused.contains(&("\"a\\377b\"".into(), "non-utf8-path".into())), "{doc}");
+    assert!(refused.contains(&("\"a\\376b\"".into(), "non-utf8-path".into())), "{doc}");
+    assert!(listed_hunks(&doc).is_empty(), "{doc}");
+}
+
 #[test]
 fn untracked_non_utf8_text_is_refused_at_list_time() {
     let repo = Repo::new();
