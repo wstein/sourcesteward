@@ -75,12 +75,12 @@ m D5 "index is not written after the file changes" src/sync/fast_forward.rs \
 m R1 "a failed non-https fetch is reported as a plain failure" src/sync/fetch.rs \
   '        Some(u) if u.scheme != Scheme::Https => Fetch::Unsupported(format!(' '        Some(u) if false && u.scheme != Scheme::Https => Fetch::Unsupported(format!(' \
   remote_kinds network_remotes_of_gix_fail_typed_without_any_program
-m C1 "an unreadable repository does not change the exit code" src/cli.rs \
+m C1 "an unreadable repository does not change the exit code" src/cli/status.rs \
   '    Ok(if list.iter().any(|s| s.error.is_some()) {
         exit::FAILED' '    Ok(if false {
         exit::FAILED' \
   cli a_repository_that_cannot_be_read_exits_1_in_every_command
-m C2 "unknown --repo names are ignored" src/cli.rs \
+m C2 "unknown --repo names are ignored" src/cli/common.rs \
   "if let Some(bad) = c.repos.iter().find(|n| !known.contains(n)) {" "if let Some(bad) = c.repos.iter().find(|n| false && !known.contains(n)) {" \
   cli unknown_repository_lists_the_known_names
 m C3 "usage errors exit 1" src/error.rs \
@@ -169,7 +169,7 @@ m Z4 "tidy plan text prints a command" src/tidy.rs \
 m Z5 "sync text prints a command" src/sync/mod.rs \
   '"{} fast-forwarded, {} skipped, {} failed",' '"next: git -C x pull\n{} fast-forwarded, {} skipped, {} failed",' \
   cli no_output_contains_a_command_or_next_steps
-m Z6 "tidy apply accepts --yes" src/cli.rs \
+m Z6 "tidy apply accepts --yes" src/cli/tidy.rs \
   '    /// Act on this `stw tidy plan --json` output' '    #[arg(long)]
     yes: bool,
     /// Act on this `stw tidy plan --json` output' \
@@ -405,7 +405,7 @@ m WC5 'a fork child still gets restack argv' src/watch/cycle.rs \
 m WC6 'failing names are not capped at 20' src/watch/cycle.rs \
   'names.truncate(20);' 'names.truncate(21);' \
   watch_command a_red_class_is_announced_on_the_second_sighting_with_twenty_names
-m WC8 'status with a state directory still requires a repository' src/cli.rs \
+m WC8 'status with a state directory still requires a repository' src/cli/watch.rs \
   'a.state_dir.as_ref().filter(|dir| dir.is_absolute())' 'a.state_dir.as_ref().filter(|dir| false && dir.is_absolute())' \
   watch_command status_with_an_absolute_state_dir_does_not_need_a_repository
 m WC9 'an early run-wide failure counts as success' src/watch/command.rs \
@@ -693,7 +693,7 @@ m SA8 'stw add: the local steps may use a transport' src/git_runner.rs \
   '_ => "none",' '_ => "file:ssh:git:http:https",' \
   git_runner 'the_add_vectors_are_fixed_unsigned_filterless_and_without_a_transport'
 
-m SA11 'stw add: STW_ROOT wins over the repository of the current directory' src/cli.rs \
+m SA11 'stw add: STW_ROOT wins over the repository of the current directory' src/cli/add.rs \
   'repo::add_root(&cwd))' 'repo::default_root(&cwd)).or_else(|| repo::top_level(&cwd))' \
   cli 'add_prefers_the_repository_of_the_current_directory_over_stw_root'
 m SA13 'stw add: the token is not masked in clone errors' src/add.rs \
@@ -1014,7 +1014,7 @@ m SP6 "the deleted refs are not reported" src/sync/mod.rs \
 m SP7 "the dry run does not count the refs a prune could reach" src/sync/mod.rs \
   'let n = tracking_refs(&r.path).map(|s| s.len())?;' 'let n = 0;' \
   sync_flags the_offline_dry_run_prunes_nothing_fetches_nothing_and_says_what_prune_would_do
-m SP8 "--prune and --no-prune do not exclude each other" src/cli.rs \
+m SP8 "--prune and --no-prune do not exclude each other" src/cli/sync.rs \
   '#[arg(long, conflicts_with = "no_prune")]' '#[arg(long)]' \
   sync_flags prune_and_no_prune_exclude_each_other
 m SP9 "the fetch of the prune ops allows ext transports in the child" src/git_runner.rs \
@@ -1120,7 +1120,7 @@ m SH4 "the real path may leave or equal the workspace root" src/repo/mod.rs \
 m SH5 "refused paths are not reported by sync" src/sync/submodules.rs \
   "    for (p, why) in rejected {" "    for (p, why) in rejected.iter().take(0) {" \
   submodule_paths sync_dry_run_reports_refused_paths_and_touches_nothing
-m SH6 "refused paths are not a notice of status" src/cli.rs \
+m SH6 "refused paths are not a notice of status" src/cli/status.rs \
   "status::collect_notices(&ws.github, &rejected_status_notices(&ws.rejected), &list);" "status::collect_notices(&ws.github, &[], &list);" \
   submodule_paths status_notes_refused_paths_without_a_repository_entry
 m SH7 "refused paths are not a notice of tidy plan" src/cli.rs \
@@ -1129,11 +1129,11 @@ m SH7 "refused paths are not a notice of tidy plan" src/cli.rs \
 m SH8 "a refused path in a dry run with --submodules counts as an error" src/sync/submodules.rs \
   "    let (result, reason) = if o.apply {" "    let (result, reason) = if o.apply || why.contains(\"not accepted\") {" \
   submodule_paths sync_submodules_dry_run_predicts_unreachable_as_a_skip
-m SH9 "refused paths are not a notice of tidy apply" src/cli.rs \
+m SH9 "refused paths are not a notice of tidy apply" src/cli/tidy.rs \
   "print!(\"{}\", tidy_apply::apply_render_human(&aopts.run_id, &list));
         print_notices(&ws.rejected);" "print!(\"{}\", tidy_apply::apply_render_human(&aopts.run_id, &list));" \
   submodule_paths tidy_apply_notes_refused_paths_and_does_not_touch_them
-m SH10 "a refused path makes status exit 1" src/cli.rs \
+m SH10 "a refused path makes status exit 1" src/cli/status.rs \
   '    Ok(if list.iter().any(|s| s.error.is_some()) {
         exit::FAILED' '    Ok(if list.iter().any(|s| s.error.is_some()) || !ws.rejected.is_empty() {
         exit::FAILED' \
@@ -1143,7 +1143,7 @@ m SH11 "sync --apply without --submodules fails on a refused path" src/sync/subm
             unreachable_rec" "        if o.submodules || o.apply {
             unreachable_rec" \
   submodule_paths sync_apply_hints_at_refused_paths_and_leaves_their_repositories_alone
-m SH12 "status JSON has no rejected_paths" src/cli.rs \
+m SH12 "status JSON has no rejected_paths" src/cli/status.rs \
   '            m.insert("rejected_paths".into(), rejected_json(&ws.rejected));
         }
         print_json(&v);
@@ -1161,7 +1161,7 @@ m SH16 "sync skips a refused path whose name is already in the list" src/sync/su
             continue;
         }" \
   submodule_paths a_submodule_named_like_the_root_is_listed_and_a_refused_one_is_reported
-m SH17 "refused paths are reported although --repo names repositories" src/cli.rs \
+m SH17 "refused paths are reported although --repo names repositories" src/cli/common.rs \
   "    let rejected = if c.repos.is_empty() {" "    let rejected = if true {" \
   submodule_paths repo_names_decide_whether_refused_paths_are_reported
 m SH18 "the uninitialized pass visits refused paths too" src/sync/submodules.rs \
@@ -1218,16 +1218,16 @@ m SF15 'a failed fetch is not a notice' src/status.rs \
 m SF16 'the error of a failed fetch is printed unescaped' src/status.rs \
   'out += &format!("    fetch failed: {}\n", esc(e));' 'out += &format!("    fetch failed: {}\n", e);' \
   status_flags a_failed_fetch_is_a_detail_line_and_a_notice_and_exit_0
-m SF17 'the deadline of --timeout is never armed' src/cli.rs \
+m SF17 'the deadline of --timeout is never armed' src/cli/status.rs \
   '        cl.arm_deadline(a.timeout);' '        let _ = cl;' \
   status_flags timeout_cuts_the_github_reads_with_notices_and_question_marks
-m SF18 '--timeout accepts values below 1s' src/cli.rs \
+m SF18 '--timeout accepts values below 1s' src/cli/status.rs \
   'pub const MIN_TIMEOUT: Duration = Duration::from_secs(1);' 'pub const MIN_TIMEOUT: Duration = Duration::from_millis(1);' \
   status_flags timeout_values_are_go_durations_within_1s_to_10m
-m SF19 '--timeout accepts more than 10m' src/cli.rs \
+m SF19 '--timeout accepts more than 10m' src/cli/status.rs \
   'pub const MAX_TIMEOUT: Duration = Duration::from_secs(600);' 'pub const MAX_TIMEOUT: Duration = Duration::from_secs(3600);' \
   status_flags timeout_values_are_go_durations_within_1s_to_10m
-m SF20 '--timeout is allowed with --offline' src/cli.rs \
+m SF20 '--timeout is allowed with --offline' src/cli/status.rs \
   'value_parser = parse_timeout, conflicts_with = "offline")]' 'value_parser = parse_timeout)]' \
   status_flags timeout_out_of_range_or_with_offline_is_a_usage_error_and_nothing_runs
 m SF21 'the requests are not counted' src/github.rs \
@@ -1236,10 +1236,10 @@ m SF21 'the requests are not counted' src/github.rs \
 m SF22 'the rate limit reported is the largest remaining count' src/github.rs \
   'r.remaining <= old.remaining' 'r.remaining > old.remaining' \
   status_flags stats_json_adds_the_stats_member_and_stays_one_document
-m SF23 '--verbose with --json prints the stats line to stdout' src/cli.rs \
+m SF23 '--verbose with --json prints the stats line to stdout' src/cli/status.rs \
   'eprintln!("{}", status_stats::stats_line(&stats, &timings));' 'println!("{}", status_stats::stats_line(&stats, &timings));' \
   status_flags verbose_with_json_keeps_stdout_a_document_and_writes_the_breakdown_to_stderr
-m SF24 '--verbose does not imply --stats' src/cli.rs \
+m SF24 '--verbose does not imply --stats' src/cli/status.rs \
   'let diag = a.stats || a.verbose;' 'let diag = a.stats;' \
   status_flags verbose_with_json_keeps_stdout_a_document_and_writes_the_breakdown_to_stderr
 m SF25 'the reset time shows the wrong minutes' src/status_stats.rs \
@@ -1326,7 +1326,7 @@ m SR10 'the text label of an unknown state is not a question mark' src/status_re
 m SR11 'options.review is always false' src/status.rs \
   '"icons": null, "review": opts.review}' '"icons": null, "review": false}' \
   status_review a_clear_at_the_head_is_shown_in_the_text_and_in_the_json
-m SR12 'comments are read without --review' src/cli.rs \
+m SR12 'comments are read without --review' src/cli/status.rs \
   'if let (true, Some(cl)) = (a.review, ws.github.client()) {' \
   'if let (true, Some(cl)) = (true, ws.github.client()) {' \
   status_review each_pull_request_costs_one_comment_read_and_the_counts_do_not_change
@@ -1520,10 +1520,10 @@ m SD16 "a diverged skip does not name the ignored rebase setting" src/sync/mod.r
 m SD17 "the rebase note is always added" src/sync/mod.rs \
   '            if rebase_configured(&repo, b) {' '            if rebase_configured(&repo, b) || true {' \
   sync_default rebase_merge_and_autostash_settings_are_not_followed_and_a_diverged_skip_says_so
-m SD18 "a repeated --plan is a usage error" src/cli.rs \
+m SD18 "a repeated --plan is a usage error" src/cli/sync.rs \
   '#[arg(long, conflicts_with = "apply", overrides_with = "plan")]' '#[arg(long, conflicts_with = "apply")]' \
   sync_default a_repeated_plan_or_dry_run_flag_is_accepted
-m SD19 "a repeated --dry-run is a usage error" src/cli.rs \
+m SD19 "a repeated --dry-run is a usage error" src/cli/sync.rs \
   '#[arg(long, conflicts_with = "apply", overrides_with = "dry_run")]' '#[arg(long, conflicts_with = "apply")]' \
   sync_default a_repeated_plan_or_dry_run_flag_is_accepted
 
@@ -1550,7 +1550,7 @@ m NO6 "the fetch error is not escaped in the notice" src/status.rs \
 m NO7 "the rejected paths come first" src/status.rs \
   '    notices.extend(extra.iter().cloned());' '    notices.splice(0..0, extra.iter().cloned());' \
   submodule_paths refused_paths_are_notices_in_the_json_too_with_hostile_characters_escaped
-m NO8 "a rejected path is not escaped in the notice" src/cli.rs \
+m NO8 "a rejected path is not escaped in the notice" src/cli/common.rs \
   'format!("submodule path not accepted: {}: {why}", escape_name(p))' 'format!("submodule path not accepted: {}: {why}", p)' \
   submodule_paths refused_paths_are_notices_in_the_json_too_with_hostile_characters_escaped
 m NO9 "review-not-read counts one" src/status_review.rs \
@@ -1650,7 +1650,7 @@ m XR7 'a branch checked out in another worktree is moved' src/sync/restore.rs \
 m XR8 'an unusable tip in the record is not refused' src/sync/restore.rs \
   '    if matches!(expected, Some(None)) {' '    if false {' \
   sync_restore a_manipulated_record_fails_before_git_sees_it
-m XR9 'a sync option together with restore is accepted' src/cli.rs \
+m XR9 'a sync option together with restore is accepted' src/cli/sync.rs \
   '        .find(|(_, on)| *on)' '        .find(|_| false)' \
   sync_restore a_sync_option_with_restore_is_a_usage_error
 m XR10 'an unusable journal directory is skipped silently' src/sync/restore.rs \
@@ -1666,7 +1666,7 @@ m XR12 'the expected tip is not part of the compare and swap' src/git_runner.rs 
 m XR13 'an old tip that is gone is not noticed' src/sync/restore.rs \
   '    if repo.find_commit(old_id).is_err() {' '    if false {' \
   sync_restore an_old_tip_that_is_gone_fails_and_nothing_moves
-m XR14 'a malformed run ID is accepted by the command line' src/cli.rs \
+m XR14 'a malformed run ID is accepted by the command line' src/cli/sync.rs \
   '        if git_runner::RunId::parse(id).is_none() {' '        if false {' \
   sync_restore an_unknown_run_and_a_workspace_without_a_journal_are_refused_and_nothing_changes
 m TH1 'the history runs oldest first' src/tidy_history.rs \
@@ -1709,7 +1709,7 @@ m TH11 'the time bound is ignored' src/tidy_history.rs \
 m TH12 'an unreadable manifest is complete' src/tidy_history.rs \
   '            Err(_) => row.entry.status = "unreadable",' '            Err(_) => row.entry.status = "complete",' \
   tidy_history an_unreadable_manifest_is_listed_and_foreign_files_are_not
-m TH13 'a limit of 0 is accepted' src/cli.rs \
+m TH13 'a limit of 0 is accepted' src/cli/tidy.rs \
   'range(1..=tidy_history::MAX_LIMIT as i64)' 'range(0..=tidy_history::MAX_LIMIT as i64)' \
   tidy_history a_bad_limit_or_a_repeated_flag_is_a_usage_error
 m JR14 'retention deletes a recovery ref that is not the record'\''s own' src/sync/journal.rs \
@@ -1805,7 +1805,7 @@ m LF22 'lint pr-text: the first non-blank line is taken for the last' src/lint_f
 m LF23 'lint pr-text: an empty text has no missing attribution line' src/lint_files.rs \
   'None => out.push(finding(PR_GENERATED_LINE, 0, "the text is empty")),' 'None => {}' \
   lint_files the_last_non_blank_line_is_the_attribution_line
-m LF24 'lint files: an error finding exits 0' src/cli.rs \
+m LF24 'lint files: an error finding exits 0' src/cli/lint.rs \
   '    if r.passed() {
         exit::OK
     } else {
@@ -1816,10 +1816,10 @@ m LF24 'lint files: an error finding exits 0' src/cli.rs \
         lint_pr_cmd::EXIT_FINDINGS
     }' \
   lint_files human_output_lists_each_finding
-m LF25 'lint review: --json and --human are combined' src/cli.rs \
+m LF25 'lint review: --json and --human are combined' src/cli/lint.rs \
   'if a.human && a.json {' 'if false && a.human && a.json {' \
   lint_files usage_errors_exit_two
-m LF26 'lint review: --checkout without --base and --head is accepted' src/cli.rs \
+m LF26 'lint review: --checkout without --base and --head is accepted' src/cli/lint.rs \
   '(None, None) if a.checkout.is_none() => None,' '(None, None) => None,' \
   lint_files usage_errors_exit_two
 
@@ -1904,7 +1904,7 @@ m PV12 'prove: --base is ignored for the new base' src/prove.rs \
 m PV13 'prove: the pull request defaults to number 1' src/prove.rs \
   '        None => PrRef::None,' '        None => PrRef::Number(1),' \
   prove a_pure_rebase_is_proved_and_ends_with_the_line
-m PV14 'prove: a repository outside the workspace is used' src/cli.rs \
+m PV14 'prove: a repository outside the workspace is used' src/cli/common.rs \
   '.find(|r| real(&r.path) == top)' '.next()' \
   prove the_repository_comes_from_the_workspace_only
 m PV15 'prove: a range is accepted as a revision' src/prove.rs \
@@ -1989,7 +1989,7 @@ m RK14 'restack plan: branches above the starting point are not noted' src/resta
 m RK15 'restack plan: a level that became empty is clean' src/restack_plan.rs \
   '} else if l.dropped == steps.len() {' '} else if false {' \
   restack_plan a_level_whose_change_main_made_differently_is_became_empty
-m RK16 'restack plan: the exit code is 0 for a conflict' src/cli.rs \
+m RK16 'restack plan: the exit code is 0 for a conflict' src/cli/restack.rs \
   'Ok(if plan.is_clean() {' 'Ok(if true || plan.is_clean() {' \
   restack_plan a_conflict_at_level_two_is_inherited_by_level_three_like_git_rebase
 
@@ -2248,10 +2248,10 @@ m SY48 'the plan text claims a fetch after a failed one' src/sync/mod.rs \
 m SY49 'the rules plan text says nothing was fetched after a fetch' src/sync/rules.rs \
   '            out += if r.fetch == "ok" {' '            out += if false {' \
   sync_rules the_rules_plan_fetches_a_local_origin_like_go_and_writes_only_the_tracking_ref
-m SY50 'the help of --plan says that it fetches nothing' src/cli.rs \
+m SY50 'the help of --plan says that it fetches nothing' src/cli/sync.rs \
   '/// Fetch the remote-tracking refs of origin (not with --offline) and print what a run would do; change nothing else' '/// Print what a run would do and change nothing: no fetch, no write' \
   sync_default the_help_names_plan_and_dry_run_and_hides_apply
-m SY51 'the help of --prune says that a plan only says what it would do' src/cli.rs \
+m SY51 'the help of --prune says that a plan only says what it would do' src/cli/sync.rs \
   'With --plan it prunes as a run does' 'With --plan it only says what it would do' \
   sync_default the_help_names_plan_and_dry_run_and_hides_apply
 m SY52 'the run of --rules fetches with a refspec outside the namespace' src/sync/rules.rs \
@@ -2346,10 +2346,10 @@ m NS9 'a workspace above the limit is not an error' src/repo/mod.rs \
         return Err(crate::error::Error::usage(format!(
             "the workspace has more than {limit} repositories"' \
   nested the_walk_stops_above_the_repository_limit
-m NS10 'status and sync list the workspace without the repository limit' src/cli.rs \
+m NS10 'status and sync list the workspace without the repository limit' src/cli/common.rs \
   '    let mut repos = repo::list_repos_checked(&root)?;' '    let mut repos = repo::list_repos(&root);' \
   nested a_workspace_of_more_than_256_repositories_is_refused
-m NS11 'prove and restack plan pick their repository without the repository limit' src/cli.rs \
+m NS11 'prove and restack plan pick their repository without the repository limit' src/cli/common.rs \
   '    let repos = repo::list_repos_checked(&root)?;' '    let repos = repo::list_repos(&root);' \
   nested a_workspace_of_more_than_256_repositories_is_refused
 
@@ -2480,13 +2480,13 @@ m OL35 'oplog undo-plan: a symbolic ref is not refused' src/oplog/undo_plan.rs \
 m OL36 'oplog undo-plan: a refused plan is executable' src/oplog/undo_plan.rs \
   'self.refused == 0 && self.branch' 'self.branch' \
   oplog_read the_plan_refuses_what_undo_would_refuse
-m OL37 'oplog undo-plan: a refused plan exits 0' src/cli.rs \
+m OL37 'oplog undo-plan: a refused plan exits 0' src/cli/oplog.rs \
   'Ok(if plan.refused == 0 {' 'Ok(if true {' \
   oplog_read the_plan_refuses_what_undo_would_refuse
 m OL38 'oplog evolog: --limit 0 is accepted' src/cli.rs \
   'if limit == 0 {' 'if false {' \
   oplog_read evolog_usage_errors
-m OL39 'oplog undo-plan: --steps 0 is accepted' src/cli.rs \
+m OL39 'oplog undo-plan: --steps 0 is accepted' src/cli/oplog.rs \
   'if a.steps == Some(0) {' 'if false {' \
   oplog_read undo_plan_usage_errors
 m OL40 'oplog undo-plan: --to accepts upper case' src/cli.rs \
@@ -2589,13 +2589,13 @@ m AL21 'the root has the kind submodule' src/status_all.rs \
 m AL22 'options.timeout is not the deadline' src/status_all.rs \
   '        o.insert("timeout".into(), json!(scan.timeout_secs));' '        o.insert("timeout".into(), json!(0));' \
   status_all the_json_is_the_status_document_plus_the_additive_fields
-m AL23 '--all conflicts with --worktrees no more' src/cli.rs \
+m AL23 '--all conflicts with --worktrees no more' src/cli/status.rs \
   'conflicts_with_all = ["long", "icons", "worktrees", "review", "stats", "verbose"])]' 'conflicts_with_all = ["long", "icons", "review", "stats", "verbose"])]' \
   status_all flags_that_do_not_fit_are_usage_errors
 m AL24 '--depth is accepted when every PATH is a repository' src/status_all.rs \
   '    if !scanned && (depth.is_some() || limit.is_some()) {' '    if false && !scanned && (depth.is_some() || limit.is_some()) {' \
   status_all depth_and_limit_need_a_directory_that_is_scanned
-m AL25 'the stack is not read with a PATH' src/cli.rs \
+m AL25 'the stack is not read with a PATH' src/cli/status.rs \
   '        stack: res.is_some(),' '        stack: false,' \
   status_all the_stack_is_the_chain_of_local_upstreams_of_the_current_branch
 m AL26 'a stack cycle notice has another text' src/status_all.rs \
@@ -2772,7 +2772,7 @@ m OW45 'oplog write: lock_within reports a lock it did not get as taken' src/opl
             return true;
         }' \
   lib oplog::write::tests::lock_within_gives_up_when_the_budget_is_used_up
-m AL28 'the depth of a repository is not the one of its target' src/cli.rs \
+m AL28 'the depth of a repository is not the one of its target' src/cli/status.rs \
   '            s.depth = t.depth;' '            s.depth = 0;' \
   status_all a_submodule_named_like_the_root_directory_has_its_own_key
 m AL29 'the class of a failed read is found anywhere in the message' src/status_all.rs \
@@ -2787,7 +2787,7 @@ m AL31 'the reason of the run is not named in the row' src/status_all.rs \
 m AL32 'the reason of a failed issue read is not named in the row' src/status_all.rs \
   '(_, Source::Failed) => s.issue_error.as_deref().map(classify),' '(_, Source::Failed) => None,' \
   status_all the_row_names_why_github_was_not_read_and_which_read_failed
-m AL33 'a PATH is allowed with --stats' src/cli.rs \
+m AL33 'a PATH is allowed with --stats' src/cli/status.rs \
   '"review", "stats", "verbose"])]' '"review", "verbose"])]' \
   status_all stats_verbose_and_review_are_usage_errors_with_a_path
 m AL34 'the key of a repository below the current directory is not relative' src/status_all.rs \
@@ -2826,12 +2826,12 @@ m AL44 'a scan looks one level too deep' src/repo/mod.rs \
 m AL45 'the submodules of a found repository ignore the level it was found at' src/status_all.rs \
   '            add(&dir, depth.saturating_sub(level), a.absolute, &mut out)?;' '            add(&dir, depth, a.absolute, &mut out)?;' \
   status_all the_depth_bounds_the_scan_and_a_cut_is_a_notice
-m AL46 '--repo is accepted with a PATH' src/cli.rs \
+m AL46 '--repo is accepted with a PATH' src/cli/status.rs \
   '    if !c.repos.is_empty() {
         return Err(Error::usage("--repo does not apply with a PATH"));' '    if false && !c.repos.is_empty() {
         return Err(Error::usage("--repo does not apply with a PATH"));' \
   status_all flags_that_do_not_fit_are_usage_errors
-m AL47 '--depth is accepted without a PATH' src/cli.rs \
+m AL47 '--depth is accepted without a PATH' src/cli/status.rs \
   '    if a.paths.is_empty() && (a.depth.is_some() || a.limit.is_some()) {' '    if false && a.paths.is_empty() && (a.depth.is_some() || a.limit.is_some()) {' \
   status_all depth_and_limit_need_a_directory_that_is_scanned
 m AL48 'a PATH that does not exist is taken for a missing directory' src/status_all.rs \
@@ -2843,7 +2843,7 @@ m AL49 'a PATH that is a file is not refused as such' src/status_all.rs \
 m AL50 'a directory that cannot be read is not refused' src/status_all.rs \
   '        if let Err(e) = std::fs::read_dir(&real) {' '        if let Err(e) = Ok::<(), std::io::Error>(()) {' \
   status_all a_path_that_does_not_exist_or_cannot_be_read_is_a_usage_error_and_prints_nothing
-m AL51 'options.paths is missing' src/cli.rs \
+m AL51 'options.paths is missing' src/cli/status.rs \
   '            o.insert("paths".into(), json!(paths));' '            let _ = paths;' \
   status_all the_json_is_the_status_document_plus_the_additive_fields
 m AL52 'the text has no depth bound of a scan in its header' src/status_all.rs \
@@ -3456,12 +3456,12 @@ m OK28 'oplog undo --keep: the plan JSON has keep false' src/oplog/undo_plan.rs 
 m OK29 'oplog undo --keep: the plain refusal does not name --keep' src/oplog/undo_plan.rs \
   'add --keep (clean index and work tree only) or use' 'use' \
   oplog_undo_keep without_keep_a_checked_out_branch_is_still_refused_and_the_text_names_keep
-m OK30 'oplog undo --keep: undo-plan ignores --keep' src/cli.rs \
+m OK30 'oplog undo --keep: undo-plan ignores --keep' src/cli/oplog.rs \
   '            steps: a.steps,
             keep: a.keep,' '            steps: a.steps,
             keep: false,' \
   oplog_undo_keep without_yes_keep_is_a_usage_error_and_undo_plan_keep_names_the_apply_command
-m OK31 'oplog undo --keep: undo ignores --keep' src/cli.rs \
+m OK31 'oplog undo --keep: undo ignores --keep' src/cli/oplog.rs \
   '            expect: a.expect,
             keep: a.keep,' '            expect: a.expect,
             keep: false,' \
@@ -4116,7 +4116,7 @@ m TP17 'a low threshold above the high one is accepted' src/cli.rs \
 m TP18 '--no-similarity has no effect' src/cli.rs \
   'similarity: (!a.no_similarity).then(|| tidy::Similarity {' 'similarity: Some(()).map(|_| tidy::Similarity {' \
   tidy_similarity_plan no_similarity_gives_the_plan_of_before
-m TP19 'the range of the low threshold starts at 0' src/cli.rs \
+m TP19 'the range of the low threshold starts at 0' src/cli/tidy.rs \
   'default_value_t = tidy_similarity::LOW_PCT as u8,
           value_parser = clap::value_parser!(u8).range(1..=100)' 'default_value_t = tidy_similarity::LOW_PCT as u8,
           value_parser = clap::value_parser!(u8).range(0..=100)' \
@@ -4328,7 +4328,7 @@ m TR47 'offline is reported as no-token' src/tidy.rs \
         ApiReason::Offline' '    } else if offline {
         ApiReason::NoToken' \
   tidy_rebase_plan without_a_client_the_reason_says_offline_or_no_token
-m TR48 'apply plans with the rebase stage' src/cli.rs \
+m TR48 'apply plans with the rebase stage' src/cli/tidy.rs \
   '        similarity: None,
         rebase: false,' '        similarity: None,
         rebase: true,' \
@@ -5595,10 +5595,10 @@ m AB96 'an empty blame range is not refused' src/git_runner.rs \
 m AB97 'a blame path may hold a line break' src/git_runner.rs \
   '!s.contains(['\''\0'\'', '\''\n'\'', '\''\r'\''])' '!s.contains(['\''\0'\''])' \
   git_runner_blame the_path_must_be_text_without_line_breaks
-m AB98 'the error of a refused run is not printed' src/cli.rs \
+m AB98 'the error of a refused run is not printed' src/cli/absorb.rs \
   '        eprintln!("stw absorb: {}: {}", f.code, f.message);' '        let _ = (&f.code, &f.message);' \
   absorb_guards the_error_document_is_written_for_json_only
-m AB99 'the error document is printed without --json' src/cli.rs \
+m AB99 'the error document is printed without --json' src/cli/absorb.rs \
   '        if a.json {
             print_json(&f.to_json());' '        if true {
             print_json(&f.to_json());' \
