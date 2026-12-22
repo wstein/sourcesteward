@@ -165,9 +165,10 @@ keeps its entire history. These records assume cooperating local agents and carr
 ## GitHub reads for review and readiness (internal API)
 
 `stw::github::reads` (`stw status --review` uses `issue_comments`): `Client::issue_comments`, `pr_reviews`, `check_runs`, `commit_statuses`. Every request is counted in the stats (`stw status --stats`) and none starts after the `--timeout`.
-REST GET, 100 per page, under a `Budget` (10 pages, 500 items, 16 KiB text per body, 60 s). A list that hit a bound, lost a
-page or had a malformed entry is `Observed` with `incomplete: Some(reason)`; `Read::is_complete()` is true only for a fully
-read list, so partial or unreadable evidence cannot make a pull request Ready. 401, 403 (no permission, for example Checks)
+REST GET, 100 per page, under a `Budget` (10 pages, 500 items, 16 KiB text per body, 60 s).
+Numbered comment pages, as in Go, are not a fixed snapshot when the conversation changes during a read.
+A list that hit a bound, lost a page or had a malformed entry is `Observed` with `incomplete: Some(reason)`;
+`Read::is_complete()` is true only for a fully read list, so partial or unreadable evidence cannot make a pull request Ready. 401, 403 (no permission, for example Checks)
 and 429/exhausted rate limit are `Read::Denied`, 404 is `NotFound`, other failures `Failed`; none is a crash. GitHub text is
 untrusted: cut, then escaped reversibly (`\\`, `\n`, `\r`, `\t`, `\u{hex}` for control, zero-width and direction
 characters). Slug and SHA are validated before they enter a path. Tests: `tests/it/hosting/github_reads.rs` with the fixtures in
