@@ -1254,10 +1254,10 @@ fn read_body(path: PathBuf) -> Result<String> {
             .map_err(read_error)?;
         bytes
     } else {
-        let file = crate::git_runner::open_review_body_file(&path).map_err(|error| {
+        let file = crate::review_body::open_review_body_file(&path).map_err(|error| {
             Issue::new(2, "usage", format!("cannot open review body file: {error}"))
         })?;
-        crate::git_runner::read_review_body_file(file, 16_385).map_err(read_error)?
+        crate::review_body::read_review_body_file(file, 16_385).map_err(read_error)?
     };
     let body = String::from_utf8(bytes)
         .map_err(|error| Issue::new(2, "usage", format!("cannot read review body: {error}")))?;

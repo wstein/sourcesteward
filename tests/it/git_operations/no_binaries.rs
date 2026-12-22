@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 const RUNNER: &str = "git_runner.rs";
 /// Runs the user's own `--check` command; it may start a process and may not use libc.
 const CHECKS: &str = "check_runner.rs";
+/// Reads the review body file; it may use libc (`poll`) and may not start a process.
+const REVIEW_BODY: &str = "review_body.rs";
 /// Signals may name libc (D-20261119-04). They may not start a process.
 const SIGNALS: &str = "signals.rs";
 
@@ -250,6 +252,8 @@ fn only_the_runner_spawns_a_process() {
             // it starts `/bin/sh` and nothing else
             assert_eq!(text.matches("Command::new(").count(), 1, "{CHECKS}");
             assert!(text.contains("Command::new(\"/bin/sh\")"), "{CHECKS}");
+        } else if f.file_name().is_some_and(|n| n == REVIEW_BODY) {
+            assert_eq!(spawn_marker(&text), None, "{REVIEW_BODY}");
         } else if is_signals {
             saw_signals = true;
             if let Some(m) = spawn_marker(&text) {

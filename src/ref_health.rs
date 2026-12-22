@@ -178,7 +178,7 @@ enum Loose {
 
 /// The first `limit` bytes of a file; a FIFO does not block.
 fn read_start(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    let file = crate::git_runner::open_review_body_file(path)?;
+    let file = crate::review_body::open_review_body_file(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
@@ -264,7 +264,7 @@ fn reflog(common: &Path, refname: &str) -> Source {
         return Source::Nothing;
     }
     let tail = || -> std::io::Result<Vec<u8>> {
-        let mut file = crate::git_runner::open_review_body_file(&path)?;
+        let mut file = crate::review_body::open_review_body_file(&path)?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(std::io::Error::other("not a regular file"));
