@@ -301,6 +301,9 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "topic",
     ]));
 
+    let discarded: Vec<Value> = change.facts("discarded").map(|f| f["v"].clone()).collect();
+    doc["discarded"] = json!(discarded);
+
     let mut report = Report::new("shown");
     let text = &mut report.text;
     if let Some(found) = &found {
@@ -385,12 +388,16 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             label_state.invalid
         );
     }
-    let predecessors: Vec<&str> = doc["predecessors"]
+    let predecessors: Vec<String> = doc["predecessors"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(short)
+        .map(|sha| {
+            let gone = discarded.iter().any(|d| d == sha);
+            let mark = if gone { " (discarded)" } else { "" };
+            format!("{}{mark}", short(sha))
+        })
         .collect();
     if !predecessors.is_empty() {
         let _ = writeln!(text, "  {:<15} {}", "predecessors", predecessors.join(" "));

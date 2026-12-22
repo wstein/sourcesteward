@@ -832,3 +832,22 @@ fn review_outdated_for_two_work_heads_names_the_discard() {
         "{refused}"
     );
 }
+
+#[test]
+fn show_marks_the_discarded_head() {
+    let (fx, id, _ws, _first, second) = two_beside();
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["discarded"],
+        serde_json::json!([second]),
+        "{shown}"
+    );
+    let text = String::from_utf8(stw(&fx.path, &["show", &id]).stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("predecessors"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let mark = format!("{} (discarded)", &second[..12]);
+    assert!(line.contains(&mark), "{text}");
+}

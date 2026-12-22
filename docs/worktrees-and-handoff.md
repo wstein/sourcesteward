@@ -377,7 +377,7 @@ two work heads). The other head then is the newest patch set: review it as such;
 count for it. The worktree must be at the saved head (`save` first). A recorded base that stays below the parent of the
 first own commit is named in `warnings[]` (`base-older-than-first-parent`, with the `stw change save ID --base` command).
 With two work heads, `land --reviewed` with `--expect-head` answers `review-outdated` and names this command as the
-next step.
+next step. `stw change show` marks a discarded head in its predecessors (JSON `discarded`).
 
 `stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
 (`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored
