@@ -28,6 +28,7 @@ fn owned_count(
     change: &Change,
     records: Option<&[&Change]>,
     deadline: Instant,
+    memo: &mut lookup::WalkMemo,
 ) -> std::result::Result<usize, &'static str> {
     let base = change.base().map_err(|_| "unreadable")?;
     let mut current = change.head;
@@ -52,7 +53,7 @@ fn owned_count(
             if Instant::now() >= deadline {
                 return Err("time-budget");
             }
-            if lookup::lists_before(ctx, record, current, Some(deadline))
+            if lookup::lists_before(ctx, record, current, Some(deadline), memo)
                 .map_err(|_| "unreadable")?
             {
                 if owner.is_some() {
@@ -346,6 +347,7 @@ pub(crate) fn open_changes(
         .collect::<Vec<_>>();
     let records =
         (complete_subjects.is_some() && closed_complete).then_some(all_records.as_slice());
+    let mut memo = lookup::WalkMemo::default();
     let mut touched = BTreeMap::<Vec<u8>, u128>::new();
     for (index, subject) in subjects.iter().enumerate() {
         if Instant::now() >= deadline {
@@ -353,7 +355,7 @@ pub(crate) fn open_changes(
         }
         let mut row = commands::status_row(&ctx, subject, complete_subjects)
             .unwrap_or_else(|_| unknown_row(&ctx, &subject.change.id));
-        let owned = owned_count(&ctx, &subject.change, records, deadline);
+        let owned = owned_count(&ctx, &subject.change, records, deadline, &mut memo);
         row["commit_count"] = json!(owned.as_ref().ok());
         row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subject.change, deadline);
         row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);

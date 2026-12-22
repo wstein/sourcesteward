@@ -5,7 +5,7 @@
 //! the proof. A trailer `Stw-Id: ID` in the last paragraph of the message is a claim that anyone can
 //! write: it names a change only for a commit that no record lists, and it is shown beside the record
 //! in every case.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gix::bstr::ByteSlice;
 use gix::ObjectId;
@@ -170,7 +170,16 @@ fn find_commit(ctx: &Ctx, hex: &str) -> Result<Commit> {
 /// base the record ever had ends a walk: after a rebase the old line runs into the old base, and what
 /// lies below it belongs to the target.
 fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
-    lists_before(ctx, change, wanted, None)
+    lists_before(ctx, change, wanted, None, &mut WalkMemo::default())
+}
+
+/// What one run has already read for the walks: the predecessor tips of a record and the first parent of a
+/// commit. The overview asks every record about every commit of every open change, so without it the same
+/// refs and objects are read again and again. It lives as long as the run and is never stored.
+#[derive(Default)]
+pub(super) struct WalkMemo {
+    tips: HashMap<String, Vec<ObjectId>>,
+    parents: HashMap<ObjectId, Option<ObjectId>>,
 }
 
 /// The overview must distinguish absence from an incomplete competing walk.
@@ -179,6 +188,7 @@ pub(super) fn lists_before(
     change: &Change,
     wanted: ObjectId,
     deadline: Option<std::time::Instant>,
+    memo: &mut WalkMemo,
 ) -> Result<bool> {
     let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
     let valid_base = if deadline.is_some() {
@@ -194,9 +204,15 @@ pub(super) fn lists_before(
         .collect();
     let namespace = if change.closed { CLOSED } else { LIVE };
     let mut tips = vec![change.head];
-    for (_, tip) in ctx.refs_below(&format!("{namespace}{}/pred/", change.id))? {
-        tips.push(tip);
+    let prefix = format!("{namespace}{}/pred/", change.id);
+    if !memo.tips.contains_key(&prefix) {
+        let read = ctx.refs_below(&prefix)?;
+        memo.tips.insert(
+            prefix.clone(),
+            read.into_iter().map(|(_, tip)| tip).collect(),
+        );
     }
+    tips.extend(memo.tips.get(&prefix).into_iter().flatten().copied());
     for fact in change.facts("edge").filter(|e| e["kind"] != "commit") {
         tips.extend(
             fact["old"]
@@ -234,13 +250,21 @@ pub(super) fn lists_before(
                 }
                 return Ok(true);
             }
-            let Ok(commit) = ctx.repo.find_commit(current) else {
-                if deadline.is_some() {
-                    return Err(incomplete());
+            let parent = match memo.parents.get(&current) {
+                Some(parent) => *parent,
+                None => {
+                    // an unreadable commit is not remembered
+                    let Ok(commit) = ctx.repo.find_commit(current) else {
+                        if deadline.is_some() {
+                            return Err(incomplete());
+                        }
+                        break;
+                    };
+                    let parent = commit.parent_ids().next().map(|p| p.detach());
+                    memo.parents.insert(current, parent);
+                    parent
                 }
-                break;
             };
-            let parent = commit.parent_ids().next().map(|p| p.detach());
             match parent {
                 Some(parent) => current = parent,
                 None => {
