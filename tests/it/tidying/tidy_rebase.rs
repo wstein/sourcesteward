@@ -1326,11 +1326,38 @@ fn an_amend_after_landing_keeps_the_author_time_and_is_at_most_a_hint() {
     // the committer time equal to the one on main is not later
     let (r, _) = amended(1, MERGE_SECS + 2, false);
     assert!(!r.mapping[2].later);
+    let (r, _) = amended(1, MERGE_SECS + 3, false);
+    assert!(r.mapping[2].later, "one second after the target is later");
+    assert_eq!(r.strength, Strength::Hint);
     // an equal patch is the landed version whatever the committer time says (rebased again after landing)
     let (r, _) = amended(0, MERGE_SECS + 3600, true);
     assert_eq!(r.mapping[2].method, Method::PatchId);
     assert!(!r.mapping[2].later);
     assert_eq!(r.strength, Strength::Strong);
+}
+
+#[test]
+fn a_modified_identity_mapping_does_not_display_the_high_threshold() {
+    let fx = Fx::new();
+    let base = base(&fx);
+    let source = C {
+        body: lines("original", 2000),
+        ..c(0)
+    };
+    let edited = C {
+        body: (0..2000)
+            .map(|i| {
+                let tag = if i < 101 { "changed" } else { "original" };
+                format!("{tag} line {i}\n")
+            })
+            .collect(),
+        ..source.clone()
+    };
+    let branch = branch(&fx, base, &[source]);
+    let landed = land(&fx, base, &[edited], MERGE_SECS);
+    let report = run(&fx, last(&landed), last(&branch));
+    assert!(report.modified && !report.content_ok);
+    assert_eq!(report.mapping[0].value, Some(949));
 }
 
 #[test]
@@ -1359,6 +1386,10 @@ fn a_commit_too_large_to_compare_is_not_vouched_for() {
     assert_eq!(r.mapped, 1);
     assert_eq!(r.mapping[0].value, None);
     assert!(!r.content_ok);
+    assert!(
+        !r.modified,
+        "unknown content cannot establish a modified mapping"
+    );
     assert_eq!(r.strength, Strength::Hint);
 }
 

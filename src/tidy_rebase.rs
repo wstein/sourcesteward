@@ -633,7 +633,7 @@ fn refine(
             if sim.ge_pct(LOW_PCT) {
                 a.pos[i] = Some(q);
                 a.method[i] = Method::Similarity;
-                value[i] = Some(sim.shown(LOW_PCT));
+                value[i] = Some(sim.shown_in(RB_CONTENT_HIGH, LOW_PCT));
                 high &= sim.ge_pct(RB_CONTENT_HIGH);
             }
         }
@@ -656,7 +656,7 @@ fn refine(
         };
         match content {
             Content::Value(sim) => {
-                value[i] = Some(sim.permille());
+                value[i] = Some(sim.shown_in(RB_CONTENT_HIGH, LOW_PCT));
                 high &= sim.ge_pct(RB_CONTENT_HIGH);
                 low &= sim.ge_pct(LOW_PCT);
             }
