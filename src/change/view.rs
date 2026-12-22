@@ -43,11 +43,19 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
     }))
 }
 
-/// A name from a record can come from another tool: no control character reaches the terminal.
+/// A record can come from another tool: no control or invisible format character reaches the terminal.
 pub(super) fn printable(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.push('?');
+        } else if crate::github::reads::is_invisible(c) {
+            let _ = write!(out, "\\u{{{:x}}}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub(super) fn overview(

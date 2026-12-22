@@ -803,6 +803,29 @@ fn abandon_refuses_a_reason_that_is_too_long_or_has_a_control_character() {
 }
 
 #[test]
+fn change_display_escapes_invisible_name_and_reason_characters() {
+    let fx = repo();
+    let named = json(&fx.path, &["start", "--name", "work\u{2066} title"], 0);
+    let id = named["change"]["id"].as_str().unwrap();
+    let reason = "closed\u{2069} reason";
+    json(&fx.path, &["abandon", id, "--reason", reason], 0);
+    let doc = json(&fx.path, &["show", id], 0);
+    assert_eq!(doc["change"]["name"], "work\u{2066} title");
+    assert_eq!(doc["change"]["reason"], reason);
+    let out = stw(&fx.path, &["show", id]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("work\\u{2066} title"), "{text}");
+    assert!(text.contains("closed\\u{2069} reason"), "{text}");
+    assert!(!text.contains(['\u{2066}', '\u{2069}']), "{text:?}");
+    let out = stw(&fx.path, &["--all"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("work\\u{2066} title"), "{text}");
+    assert!(!text.contains('\u{2066}'), "{text:?}");
+}
+
+#[test]
 fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
     let fx = repo();
     let (id, _ws) = start(&fx.path);
