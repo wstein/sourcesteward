@@ -1197,13 +1197,18 @@ m SF8 'the lock reason is dropped from the worktree list' src/status.rs \
   'locked: l.locked.then(|| l.lock_reason.clone().unwrap_or_default()),' 'locked: None,' \
   status_flags worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout
 m SF9 'a worktree is never dirty' src/status.rs \
-  '.map(|c| c.staged + c.unstaged + c.untracked + c.conflicts > 0)' '.map(|c| c.staged + c.unstaged + c.untracked + c.conflicts > 1000)' \
+  'Some(Ok(Some(c))) => c.staged + c.unstaged + c.untracked + c.conflicts > 0,' 'Some(Ok(Some(c))) => c.staged + c.unstaged + c.untracked + c.conflicts > 1000,' \
   status_flags worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout
 m SF10 'the worktree path is printed unescaped' src/status.rs \
   '                esc(&wt.path),' '                wt.path,' \
   status_flags worktree_text_from_the_repository_is_escaped
 m SF11 'relative worktree links are not listed' src/status.rs \
-  'for l in w.linked.iter().chain(&w.relative) {' 'for l in w.linked.iter() {' \
+  '        .linked
+        .iter()
+        .chain(&w.relative)
+        .filter(|l| !in_trash(&l.dir))' '        .linked
+        .iter()
+        .filter(|l| !in_trash(&l.dir))' \
   status_flags worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout
 m SF12 '--fetch uses fetch.prune of the configuration' src/status.rs \
   'fetch_origin_with(&repo, gh, Prune::Off)' 'fetch_origin_with(&repo, gh, Prune::Unset)' \
@@ -1215,10 +1220,12 @@ m SF14 '--fetch fetches nothing' src/status.rs \
   '    if opts.fetch {' '    if false && opts.fetch {' \
   status_flags fetch_updates_the_remote_tracking_refs_and_nothing_else
 m SF15 'a failed fetch is not a notice' src/status.rs \
-  'format!("{name}: fetch failed ({})", esc(e))' 'format!("{name}: fetch ({})", esc(e))' \
+  'format!("{name}: fetch failed ({e})")' 'format!("{name}: fetch ({e})")' \
   status_flags a_failed_fetch_is_a_detail_line_and_a_notice_and_exit_0
 m SF16 'the error of a failed fetch is printed unescaped' src/status.rs \
-  'out += &format!("    fetch failed: {}\n", esc(e));' 'out += &format!("    fetch failed: {}\n", e);' \
+  '        if let Some(e) = s.fetch.error_text() {
+            out += &format!("    fetch failed: {e}\n");' '        if let Some(e) = s.fetch.error.as_deref() {
+            out += &format!("    fetch failed: {e}\n");' \
   status_flags a_failed_fetch_is_a_detail_line_and_a_notice_and_exit_0
 m SF17 'the deadline of --timeout is never armed' src/cli/status.rs \
   '        cl.arm_deadline(a.timeout);' '        let _ = cl;' \
@@ -1546,8 +1553,12 @@ m NO4 "a pull request notice has the code of the issues notice" src/status.rs \
 m NO5 "a repository notice names no repository" src/status.rs \
   '            repos: vec![name.clone()],' '            repos: Vec::new(),' \
   status_notices a_failed_pull_request_or_issue_read_is_one_notice_per_source_and_the_old_fields_stay
-m NO6 "the fetch error is not escaped in the notice" src/status.rs \
-  'format!("{name}: fetch failed ({})", esc(e)),' 'format!("{name}: fetch failed ({})", e),' \
+m NO6 'the fetch error is not escaped in the notice' src/status.rs \
+  '        if let Some(e) = s.fetch.error_text() {
+            notices.push(one(
+                "fetch-failed",' '        if let Some(e) = s.fetch.error.as_deref() {
+            notices.push(one(
+                "fetch-failed",' \
   status_notices a_failed_fetch_is_a_notice_and_hostile_characters_stay_escaped
 m NO7 "the rejected paths come first" src/status.rs \
   '    notices.extend(extra.iter().cloned());' '    notices.splice(0..0, extra.iter().cloned());' \
@@ -2548,12 +2559,14 @@ m AL8 'a cycle of local upstreams is not noticed' src/status_all.rs \
   '        if seen.contains(&parent) {' '        if false && seen.contains(&parent) {' \
   status_all a_cycle_of_local_upstreams_ends_the_chain_with_a_notice
 m AL9 'the status of a parent does not count its changed submodules' src/status.rs \
-  '    for item in platform.into_iter(Vec::<BString>::new())? {' '    let platform = platform.index_worktree_submodules(None);
-    for item in platform.into_iter(Vec::<BString>::new())? {' \
+  '    if ignore_submodule_changes {
+        // `--ignore-submodules=all`: a submodule is not looked into, so one that cannot be read does not make its parent unreadable' '    if true {
+        // `--ignore-submodules=all`: a submodule is not looked into, so one that cannot be read does not make its parent unreadable' \
   status_all counts_sync_forms_and_attention_follow_the_status_rules
 m AL10 'a submodule is not looked into by the status of its parent' src/status.rs \
-  '    for item in platform.into_iter(Vec::<BString>::new())? {' '    let platform = platform.index_worktree_submodules(None);
-    for item in platform.into_iter(Vec::<BString>::new())? {' \
+  '    if ignore_submodule_changes {
+        // `--ignore-submodules=all`: a submodule is not looked into, so one that cannot be read does not make its parent unreadable' '    if true {
+        // `--ignore-submodules=all`: a submodule is not looked into, so one that cannot be read does not make its parent unreadable' \
   status_all a_repository_that_cannot_be_read_is_an_error_row_and_exits_1
 m AL11 'an unborn branch has a stack' src/status.rs \
   '        if let (true, Some(b), Some(_)) = (opts.stack, &s.facts.branch, &s.facts.head) {' '        if let (true, Some(b), _) = (opts.stack, &s.facts.branch, &s.facts.head) {' \
@@ -2799,7 +2812,11 @@ m AL35 'the key of an absolute path outside the current directory is relative' s
   '    if absolute {' '    if false && absolute {' \
   status_all the_key_of_a_repository_is_its_path_and_the_name_is_only_display
 m AL36 'the key of a relative path outside the current directory has no .. components' src/status_all.rs \
-  '    let mut parts: Vec<String> = vec!["..".into(); b.len() - common];' '    let mut parts: Vec<String> = vec![];' \
+  '    for _ in common..b.len() {
+        relative.push("..");
+    }' '    for _ in common..b.len() {
+        let _ = &relative;
+    }' \
   status_all the_key_of_a_repository_is_its_path_and_the_name_is_only_display
 m AL37 'a repository named twice is listed twice' src/status_all.rs \
   '            if seen.contains(&real) {' '            if false && seen.contains(&real) {' \
@@ -3545,7 +3562,7 @@ m HH5 'status hint: both hooks ours are reported as missing' src/oplog/hooks.rs 
   '(None, true) => "installed",' '(None, true) => "missing",' \
   status_hook_hint both_hooks_ours_show_nothing
 m HH6 'status hint: a blocked repository gets the install advice' src/status.rs \
-  '"op log hooks: not active, install is refused here ({why}); see: stw oplog hooks status"' '"op log hooks: not active, install is refused here ({why}); install with: stw oplog hooks install"' \
+  '"op log hooks: not active, install is refused here ({why}); see: stw oplog hooks status{repo}"' '"op log hooks: not active, install is refused here ({why}); install with: stw oplog hooks install{repo}"' \
   status_hook_hint a_foreign_hook_gives_no_install_advice
 m HH7 'status hint: the text line is never printed' src/status.rs \
   'if let Some(l) = s.oplog_hooks.as_ref().and_then(hooks_line) {' 'if let Some(l) = s.oplog_hooks.as_ref().and_then(hooks_line).filter(|_| false) {' \
