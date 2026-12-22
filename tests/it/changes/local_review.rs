@@ -4126,6 +4126,17 @@ fn hotspot_prediction_counts_distinct_open_changes_and_qualifying_directories() 
 }
 
 #[test]
+fn a_single_shared_file_does_not_make_its_directory_a_hotspot() {
+    let fx = fixture();
+    hotspot_change(&fx.path, &["one/shared.txt"]);
+    hotspot_change(&fx.path, &["one/shared.txt"]);
+    assert_eq!(
+        predicted(&fx.path),
+        json!([{"path":"one/shared.txt","count":2,"kind":"predicted"}])
+    );
+}
+
+#[test]
 fn hotspot_prediction_ignores_unique_closed_unsaved_and_cancelled_paths() {
     let fx = fixture();
     let (id, worktree) = hotspot_change(&fx.path, &["one", "cancelled"]);

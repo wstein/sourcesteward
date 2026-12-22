@@ -1017,7 +1017,7 @@ fn hints_are_explained_in_the_long_text_and_absent_without_review() {
     let plain = stw(Some(&api.url), &["status", "--root", &r, "--long"]);
     let pt = out(&plain);
     assert!(
-        !pt.contains("hint") && !pt.contains("base-not-default"),
+        !pt.lines().any(|line| line.trim_start().starts_with("hint ")),
         "{pt}"
     );
     for l in pt.lines().filter(|l| l.trim_start().starts_with('#')) {
@@ -1499,6 +1499,28 @@ fn a_review_author_is_escaped_once_in_the_evidence() {
         "{text}"
     );
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+}
+
+#[test]
+fn long_base_names_are_cut_in_hints_and_json() {
+    let base = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    let default = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy";
+    let api = forge_hints(vec![(1, false, base, default)], vec![(1, clear_for(1))]);
+    let text = out(&run_review(&api, &["--long"]));
+    assert!(
+        text.contains(&format!(
+            "the base is {}…, the default branch is {}…",
+            "x".repeat(100),
+            "y".repeat(100)
+        )),
+        "{text}"
+    );
+    let json = prs_json(&run_review(&api, &["--json"]));
+    assert_eq!(json[0]["base"], json!(format!("{}…", "x".repeat(200))));
+    assert_eq!(
+        json[0]["default_branch"],
+        json!(format!("{}…", "y".repeat(200)))
+    );
 }
 
 #[test]
