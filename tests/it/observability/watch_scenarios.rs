@@ -906,6 +906,33 @@ fn the_check_rejects_broken_order_names_and_counts() {
 }
 
 #[test]
+fn the_validator_rejects_an_event_outside_an_otherwise_gapless_journal() {
+    let (name, mut scenario) = sample("watch-cycles");
+    let journal = scenario["expected_journal_ordinals"].clone();
+    assert!(!arr(&scenario, "expected_journal_ordinals").is_empty());
+    let event = scenario["expected_events"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|step| step["events"].as_array_mut().unwrap().first_mut())
+        .unwrap();
+    event["ordinal"] = Value::from(0);
+    assert_eq!(scenario["expected_journal_ordinals"], journal);
+    assert!(check_scenario(&scenario, &name).iter().any(|problem| {
+        problem.contains("event ordinals must be gapless and equal")
+    }));
+}
+
+#[test]
+fn the_validator_rejects_an_empty_vector_case_name() {
+    let (name, mut scenario) = sample("vectors");
+    scenario["cases"][0]["name"] = Value::from("");
+    assert!(check_scenario(&scenario, &name).iter().any(|problem| {
+        problem.contains("case name `` is empty or repeated")
+    }));
+}
+
+#[test]
 fn the_watch_guide_names_the_number_of_scenarios() {
     let n = scenarios().len();
     let readme = fs::read_to_string(
