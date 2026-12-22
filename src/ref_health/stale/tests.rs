@@ -19,6 +19,9 @@ type Hook = Box<dyn Fn(&Path, &Path)>;
 struct Stale {
     names: RefCell<BTreeSet<PathBuf>>,
     listed: bool,
+    /// What `read` and `listed` of a stale name fail with instead.
+    read_error: Option<ErrorKind>,
+    list_error: Option<ErrorKind>,
     /// Gone as soon as the lock of the ref exists.
     until_locked: bool,
     /// Runs at a read while the lock exists.
@@ -52,7 +55,7 @@ impl RefFs for Stale {
             hook();
         }
         if self.is(path) {
-            Err(ErrorKind::NotFound.into())
+            Err(self.read_error.unwrap_or(ErrorKind::NotFound).into())
         } else {
             RealFs.read(path)
         }
@@ -60,6 +63,9 @@ impl RefFs for Stale {
 
     fn listed(&self, path: &Path) -> io::Result<bool> {
         if self.is(path) {
+            if let Some(error) = self.list_error {
+                return Err(error.into());
+            }
             Ok(self.listed)
         } else {
             RealFs.listed(path)
@@ -354,12 +360,99 @@ fn a_taken_name_is_not_used() {
 fn cleared_counts_only_when_git_reads_the_packed_value() {
     let r = Repo::new(&[MAIN]);
     let mut fake = r.stale(&[MAIN]);
-    let value = format!("{}\n", r.other);
-    fake.rename = Some(Box::new(move |from, _| fs::write(from, &value).unwrap()));
+    fake.rename = Some(Box::new(|from, _| fs::write(from, "no value\n").unwrap()));
     let (cleared, _, line) = r.run(&fake);
     assert!(cleared.is_empty(), "{line}");
     assert!(line.contains("does not read the packed value"), "{line}");
     assert_ne!(r.head, r.other);
+}
+
+#[test]
+fn a_ref_that_can_be_read_after_a_failure_is_not_reported() {
+    // `pack-refs` or a commit on the other side: another value than the one stw looked at
+    let r = Repo::new(&[MAIN]);
+    let mut fake = r.stale(&[MAIN]);
+    let value = format!("{}\n", r.other);
+    fake.rename = Some(Box::new(move |from, _| fs::write(from, &value).unwrap()));
+    let (cleared, broken, line) = r.run(&fake);
+    assert!(cleared.is_empty() && broken.is_empty(), "{broken:?}");
+    assert!(line.is_empty(), "{line}");
+    assert_ne!(r.head, r.other);
+}
+
+#[test]
+fn a_file_or_a_directory_that_may_not_be_read_is_not_touched() {
+    for in_listing in [false, true] {
+        let r = Repo::new(&[MAIN]);
+        let mut fake = r.stale(&[MAIN]);
+        let denied = Some(ErrorKind::PermissionDenied);
+        if in_listing {
+            fake.list_error = denied;
+        } else {
+            fake.read_error = denied;
+        }
+        let (cleared, _, line) = r.run(&fake);
+        assert!(
+            cleared.is_empty() && line.is_empty(),
+            "{in_listing}: {line}"
+        );
+        assert!(fake.renamed.borrow().is_empty());
+        assert!(!lock_of(&r.git.join(MAIN)).exists());
+    }
+}
+
+/// The state an interrupted run leaves: the file is moved, the lock is still there.
+fn interrupted(r: &Repo, name: &str) -> (PathBuf, PathBuf) {
+    let dir = r.git.join("stw/stale-refs");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{}.7.0", name.replace('/', "%2F")));
+    fs::write(&file, format!("{}\n", r.other)).unwrap();
+    let lock = lock_of(&r.git.join(name));
+    fs::write(&lock, "").unwrap();
+    (file, lock)
+}
+
+#[test]
+fn a_moved_file_that_was_not_put_back_is_reported_with_the_way_back() {
+    let r = Repo::new(&[MAIN]);
+    let (file, lock) = interrupted(&r, MAIN);
+    let (found, _) = inspect_with(&RealFs, &r.repo, &[]);
+    assert_eq!(found.broken.len(), 1);
+    assert!(found.aside.is_empty());
+    let report = found.broken[0].json();
+    assert_eq!(report["ref"], MAIN);
+    assert_eq!(report["head"], true);
+    let message = report["message"].as_str().unwrap();
+    for part in [
+        "did not put it back",
+        &r.other.to_string(),
+        "do not delete",
+        lock.to_str().unwrap(),
+        file.to_str().unwrap(),
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    // nothing is repaired by itself
+    assert!(file.exists() && lock.exists() && !r.git.join(MAIN).exists());
+    let repair = report["repair"].as_str().unwrap();
+    assert!(repair.contains(" && ln ") && message.contains(repair));
+}
+
+#[test]
+fn a_moved_file_next_to_a_newer_one_or_of_another_ref_is_for_status_only() {
+    let r = Repo::new(&[MAIN, "refs/tags/v1"]);
+    let (file, _) = interrupted(&r, "refs/tags/v1");
+    let (found, _) = inspect_with(&RealFs, &r.repo, &[]);
+    assert!(found.broken.is_empty());
+    assert_eq!(found.aside.len(), 1);
+    assert!(found.aside[0].text().contains("did not put it back"));
+
+    fs::write(r.git.join("refs/tags/v1"), format!("{}\n", r.head)).unwrap();
+    let (found, _) = inspect_with(&RealFs, &r.repo, &[]);
+    let text = found.aside[0].text();
+    assert!(text.contains("has a file again"), "{text}");
+    assert_eq!(found.aside[0].json()["repair"], serde_json::Value::Null);
+    assert!(file.exists());
 }
 
 #[test]

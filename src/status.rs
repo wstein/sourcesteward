@@ -734,6 +734,7 @@ pub fn collect_local(
         // first: a later read may fail on the same ref, and the reason must still be told
         let refs = ref_health::inspect(&repo, &ref_health::MAIN_LINES);
         (s.broken_refs, s.cleared_refs) = (refs.broken, refs.cleared);
+        s.broken_refs.extend(refs.aside);
         s.facts = head_facts(&repo)?;
         // read before the open Changes: they are basic facts, and the Changes can use up the time of the run.
         // A failure is reported after them, as before.

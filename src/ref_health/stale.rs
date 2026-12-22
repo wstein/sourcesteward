@@ -213,6 +213,41 @@ impl Drop for RefLock {
     }
 }
 
+/// Where a name is moved to, below the common directory.
+fn aside(common: &Path) -> PathBuf {
+    common.join("stw").join("stale-refs")
+}
+
+/// A file that a rename moved and that was not put back: the run was interrupted, or a newer file took its place.
+pub(super) struct Moved {
+    pub refname: String,
+    pub file: PathBuf,
+}
+
+/// The files below `stale-refs/`, each with the ref its name stands for.
+pub(super) fn moved(common: &Path) -> Vec<Moved> {
+    let Ok(entries) = std::fs::read_dir(aside(common)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Moved> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            // `<leaf>.<pid>.<i>`, see `free_name`
+            let leaf = name.to_str()?.rsplitn(3, '.').nth(2)?;
+            let refname = leaf.replace("%2F", "/").replace("%25", "%");
+            gix::refs::FullName::try_from(refname.as_str()).ok()?;
+            refname.starts_with("refs/").then(|| Moved {
+                refname,
+                file: entry.path(),
+            })
+        })
+        .take(MAX_STALE)
+        .collect();
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    out
+}
+
 /// A name in `dir` that nothing has.
 fn free_name(dir: &Path, refname: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
@@ -276,10 +311,37 @@ fn confirmed(fs: &dyn RefFs, repo: &gix::Repository, name: &str, id: ObjectId) -
     let dir = repo.workdir().unwrap_or_else(|| repo.git_dir());
     let ask = Op::Worktree(WorktreeOp::ResolveCommit(name.to_string()));
     match git_runner::shared().run(dir, ask) {
-        // success without output: the runner stopped reading before the output arrived (seen under load)
-        Ok(out) if !out.stdout.is_empty() => out.stdout.trim() == commit.to_string().as_bytes(),
+        Ok(out) => out.stdout.trim() == commit.to_string().as_bytes(),
         Err(GitError::Exit { .. }) => false,
-        Ok(_) | Err(_) => gone(),
+        Err(_) => gone(),
+    }
+}
+
+/// After a failure: whether there is nothing left to report, because the entry is gone and Git reads the ref (or
+/// the ref was deleted). A `git pack-refs` on the other side can change both values while stw looks.
+fn settled(fs: &dyn RefFs, repo: &gix::Repository, name: &str) -> bool {
+    let path = repo.common_dir().join(name);
+    if stale(fs, &path) {
+        return false;
+    }
+    let gone = || matches!(fs.lstat(&path), Err(e) if e.kind() == ErrorKind::NotFound);
+    let dir = repo.workdir().unwrap_or_else(|| repo.git_dir());
+    let ask = Op::Worktree(WorktreeOp::ResolveCommit(name.to_string()));
+    match git_runner::shared().run(dir, ask) {
+        Ok(_) => true,
+        // no commit for Git: a ref on a blob or tree, or a deleted one; either way no loose name is in the way
+        Err(GitError::Exit { .. }) => {
+            gone()
+                && match packed(repo.common_dir(), name) {
+                    Source::Value(id) => repo
+                        .find_object(id)
+                        .ok()
+                        .is_some_and(|o| o.peel_to_kind(gix::object::Kind::Commit).is_err()),
+                    Source::Nothing => true,
+                    Source::Unreadable => false,
+                }
+        }
+        Err(_) => gone(),
     }
 }
 
@@ -287,7 +349,10 @@ enum Outcome {
     /// Not stale (any more).
     Nothing,
     Cleared,
+    /// Not cleared; not reported when the ref can be read by now.
     Left(String),
+    /// The rename moved a file: always reported.
+    Moved(String),
 }
 
 fn clear_one(fs: &dyn RefFs, repo: &gix::Repository, name: &str) -> Outcome {
@@ -313,22 +378,21 @@ fn clear_one(fs: &dyn RefFs, repo: &gix::Repository, name: &str) -> Outcome {
         Ok(id) => id,
         Err(why) => return Outcome::Left(why.into()),
     };
-    let aside = repo.common_dir().join("stw").join("stale-refs");
+    let aside = aside(repo.common_dir());
     let to = match free_name(&aside, name) {
         Ok(to) => to,
         Err(e) => return Outcome::Left(format!("there is no place to move it to ({e})")),
     };
-    let moved = fs.rename(&path, &to);
-    let outcome = match moved {
+    let outcome = match fs.rename(&path, &to) {
         Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => Some(format!("renaming it fails ({e})")),
-        Ok(()) => Some(put_back(&to, &path)),
+        Err(e) => Some(Outcome::Left(format!("renaming it fails ({e})"))),
+        Ok(()) => Some(Outcome::Moved(put_back(&to, &path))),
     };
     // only when empty
     let _ = std::fs::remove_dir(&aside);
     drop(lock);
     match outcome {
-        Some(why) => Outcome::Left(why),
+        Some(outcome) => outcome,
         None if confirmed(fs, repo, name, id) => Outcome::Cleared,
         None => Outcome::Left("Git still does not read the packed value".into()),
     }
@@ -344,7 +408,9 @@ pub(super) fn clear(fs: &dyn RefFs, repo: &gix::Repository, wanted: &[&str]) -> 
         match clear_one(fs, repo, &name) {
             Outcome::Nothing => {}
             Outcome::Cleared => out.cleared.push(name),
-            Outcome::Left(why) => out.left.push((name, why)),
+            Outcome::Left(why) if !settled(fs, repo, &name) => out.left.push((name, why)),
+            Outcome::Left(_) => {}
+            Outcome::Moved(why) => out.left.push((name, why)),
         }
     }
     out

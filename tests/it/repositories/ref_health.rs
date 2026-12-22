@@ -553,3 +553,30 @@ fn an_unreadable_packed_refs_is_named_as_the_reason() {
     assert!(!reason.contains("no packed-refs entry"), "{r}");
     assert_eq!(found["repair"], Value::Null, "{r}");
 }
+
+#[test]
+fn a_file_that_an_interrupted_run_moved_away_is_reported_and_the_command_puts_it_back() {
+    let (fx, old) = packed_repo();
+    fs::write(fx.path.join("b"), "b\n").unwrap();
+    git(&fx.path, &["add", "b"]);
+    git(&fx.path, &["commit", "-qm", "b"]);
+    let new = git(&fx.path, &["rev-parse", MAIN]);
+    let aside = fx.path.join(".git/stw/stale-refs");
+    fs::create_dir_all(&aside).unwrap();
+    fs::rename(
+        fx.path.join(".git").join(MAIN),
+        aside.join("refs%2Fheads%2Fmain.7.0"),
+    )
+    .unwrap();
+    fs::write(fx.path.join(".git/refs/heads/main.lock"), "").unwrap();
+    assert_eq!(git(&fx.path, &["rev-parse", MAIN]), old);
+    let r = row(&fx.path);
+    assert!(r["reasons"]
+        .as_array()
+        .unwrap()
+        .contains(&"ref-unreadable".into()));
+    sh(r["broken_refs"][0]["repair"].as_str().unwrap());
+    assert_eq!(git(&fx.path, &["rev-parse", MAIN]), new);
+    assert!(!fx.path.join(".git/refs/heads/main.lock").exists());
+    assert_eq!(row(&fx.path)["broken_refs"], Value::Null);
+}

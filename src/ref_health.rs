@@ -46,11 +46,16 @@ pub(crate) struct Broken {
     note: String,
     /// The command that reads the ref again; None when a word of it cannot be written.
     read_again: Option<String>,
+    /// The text of a finding that is not about an unreadable file.
+    message: Option<String>,
 }
 
 impl Broken {
     /// The one text of every place that reports or refuses; all text from outside is escaped.
     pub fn text(&self) -> String {
+        if let Some(message) = &self.message {
+            return message.clone();
+        }
         let name = escape(&self.refname);
         let read = self
             .read_again
@@ -101,6 +106,8 @@ pub(crate) struct Inspection {
     pub broken: Vec<Broken>,
     /// Refs whose stale entry was cleared by this call.
     pub cleared: Vec<String>,
+    /// Moved files of refs that were not asked for, or that have a newer file: for `status` only.
+    pub aside: Vec<Broken>,
 }
 
 /// Clear the stale entries of packed refs, then look at the branch of HEAD and at `refs`, each with its upstream.
@@ -163,13 +170,122 @@ fn inspect_with(
         }
     }
     let line = cleared.line();
+    let mut aside = Vec::new();
+    for (found, missing) in moved_files(fs, repo, head.as_deref(), || std::thread::sleep(RECHECK)) {
+        // without its file the ref reads as the older value of `packed-refs`: nothing may build on it
+        if missing && seen.contains(&found.refname) {
+            out.retain(|b| b.refname != found.refname);
+            out.push(found);
+        } else {
+            aside.push(found);
+        }
+    }
     (
         Inspection {
             broken: out,
             cleared: cleared.cleared,
+            aside,
         },
         line,
     )
+}
+
+/// The files that were moved out of `refs/` and are still there, each with whether its ref has no file now. Looked
+/// at twice: another stw run may be between its rename and the way back.
+fn moved_files(
+    fs: &dyn RefFs,
+    repo: &gix::Repository,
+    head: Option<&str>,
+    pause: impl FnOnce(),
+) -> Vec<(Broken, bool)> {
+    let found = stale::moved(repo.common_dir());
+    if found.is_empty() {
+        return Vec::new();
+    }
+    pause();
+    found
+        .into_iter()
+        .filter(|m| m.file.symlink_metadata().is_ok())
+        .map(|m| moved_finding(fs, repo, head, m))
+        .collect()
+}
+
+/// The report of one moved file, with the way back for the person. stw does not take it itself.
+fn moved_finding(
+    fs: &dyn RefFs,
+    repo: &gix::Repository,
+    head: Option<&str>,
+    moved: stale::Moved,
+) -> (Broken, bool) {
+    let stale::Moved { refname, file } = moved;
+    let common =
+        std::path::absolute(repo.common_dir()).unwrap_or_else(|_| repo.common_dir().into());
+    let path = common.join(&refname);
+    let lock = common.join(format!("{refname}.lock"));
+    let missing = matches!(fs.lstat(&path), Err(e) if e.kind() == ErrorKind::NotFound);
+    let locked = lock.symlink_metadata().is_ok();
+    let file = std::path::absolute(&file).unwrap_or(file);
+    let value = read_start(&file, 1024)
+        .ok()
+        .and_then(|c| c.fields().next().and_then(|id| ObjectId::from_hex(id).ok()));
+    let held = value.map_or_else(String::new, |id| format!(" (value {id})"));
+    let shown = |p: &Path| escape(&p.display().to_string());
+    let name = escape(&refname);
+    let repair = missing
+        .then(|| {
+            let quoted = |p: &Path| word(p.to_str()?);
+            // `ln` never writes over a file
+            let mut command = format!(
+                "mkdir -p {} && ln {} {} && rm {}",
+                quoted(path.parent()?)?,
+                quoted(&file)?,
+                quoted(&path)?,
+                quoted(&file)?
+            );
+            if locked {
+                command += &format!(" {}", quoted(&lock)?);
+            }
+            Some(command)
+        })
+        .flatten();
+    let message = if missing {
+        let mut text = format!(
+            "{name} may read as an older value: stw moved its file to {} and did not put it back{held}. Do not \
+             commit until it is back",
+            shown(&file)
+        );
+        if locked {
+            text += &format!(
+                "; do not delete {} by itself, Git would then take the value of packed-refs",
+                shown(&lock)
+            );
+        }
+        match &repair {
+            Some(command) => text + &format!("; to put it back yourself: {command}"),
+            None => text + &format!("; move it back to {} yourself", shown(&path)),
+        }
+    } else {
+        let mut text = format!(
+            "{name} has a file again, and stw still holds one it had moved away: {}{held}. Compare the two values, \
+             then delete the moved file",
+            shown(&file)
+        );
+        if locked {
+            text += &format!("; the lock {} is there too", shown(&lock));
+        }
+        text
+    };
+    let broken = Broken {
+        head: head == Some(refname.as_str()),
+        refname,
+        reason: "its file was moved away by stw and is still there".into(),
+        known: value.map(|id| ("moved file", id)).into_iter().collect(),
+        repair,
+        note: String::new(),
+        read_again: None,
+        message: Some(message),
+    };
+    (broken, missing)
 }
 
 /// A finding counts when it is there twice: Git writes the reflog of a new branch before it renames the ref
@@ -405,6 +521,7 @@ fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> O
         repair,
         note,
         read_again,
+        message: None,
     })
 }
 
