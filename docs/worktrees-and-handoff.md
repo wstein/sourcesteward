@@ -567,7 +567,7 @@ detection runs no blame. External diff, textconv, hooks, the repository's diff s
 not built). The attributes `-diff`, `binary` and textconv are not consulted (a file git would show as "Binary files differ"
 because of an attribute is planned as text; NUL in the first 8000 bytes still means binary, as in git). Commit messages are
 read as stored (`i18n.commitEncoding` is not applied, no mailmap), the subject is the first paragraph on one line (`%s`). A
-remote-tracking ref that is no commit is ignored (`git log --remotes` would fail). A repository with `skip-worktree`, sparse or
+remote-tracking ref that is no commit is ignored (`git log --remotes` would fail). A repository with `skip-worktree` or
 intent-to-add entries, linked work trees and bare repositories are not specially treated. A path that is not UTF-8 text has no
 blame: a hunk that removes lines there is `blame-failed`; pure insertions there are planned. The set of commits a remote-tracking
 ref contains is computed in full for every plan (cost grows with the history).
