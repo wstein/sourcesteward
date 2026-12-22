@@ -453,7 +453,9 @@ fn github_cell(s: &RepoStatus, note_code: Option<&str>) -> String {
 
 fn sync_cell(s: &RepoStatus) -> String {
     let f = &s.facts;
-    if f.upstream.gone {
+    if s.head_unreadable() {
+        "(ref unreadable)".into()
+    } else if f.upstream.gone {
         "upstream gone".into()
     } else if f.head.is_none() {
         "(unborn)".into()
@@ -472,6 +474,9 @@ fn sync_cell(s: &RepoStatus) -> String {
 }
 
 fn dirty_cell(s: &RepoStatus) -> String {
+    if s.head_unreadable() {
+        return "do not commit".into();
+    }
     let c = &s.changes;
     let parts: Vec<String> = [
         (c.conflicts, "conflicts"),
@@ -531,6 +536,10 @@ pub fn render(
         let name = status::escape_for_text(s.label());
         if let Some(e) = &s.error {
             out += &format!("{mark} {name:<28} ({})\n", status::escape_for_text(e));
+            // the unreadable ref is why the repository could not be read
+            for broken in &s.broken_refs {
+                out += &format!("    {}\n", broken.text());
+            }
             continue;
         }
         ahead += s.facts.ahead.unwrap_or(0);
@@ -562,6 +571,9 @@ pub fn render(
             dirty_cell(s),
             github_cell(s, note_code)
         );
+        for broken in &s.broken_refs {
+            out += &format!("    {}\n", broken.text());
+        }
         if s.open_changes["count"] != 0
             || s.open_changes["landed_unpushed"]
                 .as_u64()

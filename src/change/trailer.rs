@@ -294,6 +294,7 @@ pub(super) fn require_all(
 }
 
 pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool) -> Result<Report> {
+    super::require_readable_refs(ctx, &[])?;
     let cid = selected_id(ctx, typed, shortid::Access::Write)?;
     let _lock = ctx.lock(&cid)?;
     crate::signals::arm_stop().map_err(Refusal::failed)?;

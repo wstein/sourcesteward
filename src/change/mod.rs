@@ -93,6 +93,20 @@ pub(crate) fn run(
     render_report(command, json, execute(args, repository))
 }
 
+/// Refuse a command that would read or build on a ref that exists and cannot be read; `refs` are the refs it needs
+/// besides the branch of HEAD.
+fn require_readable_refs(ctx: &Ctx, refs: &[&str]) -> Result<()> {
+    let found = crate::ref_health::inspect(&ctx.repo, refs);
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "ref-unreadable",
+        crate::ref_health::text(&found),
+        "stw status",
+    ))
+}
+
 fn open_place(
     place: Place,
     command: &str,

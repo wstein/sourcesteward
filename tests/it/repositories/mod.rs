@@ -8,3 +8,4 @@ pub(crate) mod working_model_doc;
 pub(crate) mod worktree;
 pub(crate) mod worktree_naming;
 pub(crate) mod worktrees;
+pub(crate) mod ref_health;

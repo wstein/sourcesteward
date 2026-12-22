@@ -266,6 +266,15 @@ fn dirty_with_submodules(repo: &gix::Repository, gate_dirty: usize) -> usize {
 
 fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> Result<()> {
     let repo = repo::open(&r.path)?;
+    if o.apply {
+        let found = crate::ref_health::inspect(&repo, &[]);
+        if !found.is_empty() {
+            rec.result = "error".into();
+            // the text is escaped already
+            rec.reason = crate::ref_health::text(&found).replace('\n', "; ");
+            return Ok(());
+        }
+    }
     let mut facts = status::head_facts(&repo)?;
     // the gate of --rebase and --merge ignores a changed submodule, as Go does (`--ignore-submodules=all`)
     let mut gate_dirty = status::changes_opts(&repo, false, true)?.dirty_paths;

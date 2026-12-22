@@ -102,6 +102,8 @@ pub(super) fn save(
     base: Option<&str>,
     dry_run: bool,
 ) -> Result<Report> {
+    // the own commits are bounded by the main line: without it, save would stamp commits of others
+    require_readable_refs(ctx, &crate::ref_health::MAIN_LINES)?;
     let cid = match typed {
         Some(typed) => ctx.resolve_for_write(typed)?,
         None => current_id(ctx)?,

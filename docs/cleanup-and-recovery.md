@@ -2,6 +2,19 @@
 
 [SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
 
+## A ref that cannot be read
+
+Do not commit while `stw status` says `ref unreadable`: the commit could have no parent. Read the ref again first
+(`git rev-parse REF`); a stale cache of a shared volume may pass. stw never repairs a ref. It prints a command only
+when `packed-refs` and the reflog know one value (or only one of them knows it) and the object is there:
+`git -C DIR update-ref REF SHA`, with `mv` of the broken file out of `refs/` in front when Git refuses to update over
+it (empty, no object name, no permission, link loop). `packed-refs` alone may hold an older value: check the SHA
+against what you know. When the two differ, no command is printed.
+
+Git itself takes the value of `packed-refs` only when `stat` of the loose file says "no such file". When `stat`
+succeeds and opening fails, Git retries and gives up without that fallback
+([`refs/files-backend.c`, v2.47.3](https://github.com/git/git/blob/v2.47.3/refs/files-backend.c)).
+
 ## `stw undo`
 
 `sync`, `tidy apply`, `absorb --apply` and `restack apply` write an operation record before they change a ref

@@ -105,6 +105,17 @@ pub(super) fn target(ctx: &Ctx, into: Option<&str>) -> Result<Target> {
     ))
 }
 
+/// `target` looks the branch up by name and would pass over one that cannot be read.
+fn require_readable_target(ctx: &Ctx, into: Option<&str>) -> Result<()> {
+    let named: Vec<String> = match into {
+        None => crate::ref_health::MAIN_LINES.map(String::from).into(),
+        Some(full) if full.starts_with("refs/") => vec![full.into()],
+        Some(name) => vec![format!("refs/heads/{name}"), format!("refs/remotes/{name}")],
+    };
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    super::require_readable_refs(ctx, &named)
+}
+
 /// The work trees that have `refname` checked out.
 fn checkouts(ctx: &Ctx, refname: &str) -> Vec<PathBuf> {
     let wanted = format!("ref: {refname}");
@@ -687,6 +698,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             format!("stw change abandon {cid}"),
         ));
     }
+    require_readable_target(ctx, options.into.as_deref())?;
     let target = target(ctx, options.into.as_deref())?;
     let current = ctx.reference(&target.refname)?;
     if let Some(expected) = lease {
@@ -1265,6 +1277,7 @@ pub fn prepare(
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     require_reviewed(&[change.head], Some(expected_head), cid)?;
+    require_readable_target(ctx, Some(into))?;
     let target = target(ctx, Some(into))?;
     target_lease(&target, old, ctx.reference(&target.refname)?)?;
     super::trailer::require_all(ctx, cid, change.base()?, change.head, Some(old))?;

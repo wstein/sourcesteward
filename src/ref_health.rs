@@ -1,0 +1,344 @@
+//! A ref that exists but cannot be read by Git. Seen on a shared virtiofs volume after `git pack-refs` on the other
+//! side deleted the loose file: `lstat` of `refs/heads/main` still succeeds, `open` says "no such file". Git takes
+//! the value of `packed-refs` only when `lstat` says ENOENT (`refs/files-backend.c`), so for Git the branch looks
+//! unborn (every file new, a commit would have no parent), while gix opens at once and resolves. The check therefore
+//! asks what Git would get, not what gix gets. Read-only: stw never repairs a ref, it names the command for the
+//! person. Refs in the reftable format are not looked at.
+//!
+//! A ref is reported only with evidence that it exists: `lstat` finds its loose file and it cannot be read or holds
+//! no value, or it has neither a loose file nor a `packed-refs` entry while its reflog names a value. A branch that
+//! was never born has none of these.
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use gix::bstr::ByteSlice;
+use gix::ObjectId;
+use serde_json::{json, Value};
+
+use crate::github::reads::escape_untrusted;
+
+/// The local default branches: what `land` moves and `save` bounds the own commits with.
+pub(crate) const MAIN_LINES: [&str; 2] = ["refs/heads/main", "refs/heads/master"];
+
+const PACKED: &str = "packed-refs";
+const REFLOG: &str = "reflog";
+
+/// One ref that exists and cannot be read.
+#[derive(Clone, Debug)]
+pub(crate) struct Broken {
+    /// The full ref name.
+    pub refname: String,
+    /// HEAD of this work tree stands on it.
+    pub head: bool,
+    reason: String,
+    /// The values other places know, with the place.
+    known: Vec<(&'static str, ObjectId)>,
+    /// The command for the person; only for one known value whose object is there.
+    repair: Option<String>,
+    note: String,
+}
+
+impl Broken {
+    /// The one text of every place that reports or refuses; all text from outside is escaped.
+    pub fn text(&self) -> String {
+        let name = escape(&self.refname);
+        let mut out = format!(
+            "{name} exists but cannot be read: {}; {}. Do not commit: a commit made now could have no parent or a \
+             stale one. Read it again first (`git rev-parse {name}`; a shared or network file system may answer \
+             from a stale cache)",
+            escape(&self.reason),
+            self.note
+        );
+        match &self.repair {
+            Some(command) => out += &format!("; to repair it yourself: {command}"),
+            None => out += "; no repair command is proposed",
+        }
+        out
+    }
+
+    pub fn json(&self) -> Value {
+        json!({
+            "ref": self.refname,
+            "head": self.head,
+            "reason": self.reason,
+            "known": self.known.iter().map(|(source, id)| json!({"source": source, "value": id.to_string()}))
+                .collect::<Vec<_>>(),
+            "repair": self.repair,
+            "message": self.text(),
+        })
+    }
+}
+
+/// All findings as one text.
+pub(crate) fn text(found: &[Broken]) -> String {
+    found
+        .iter()
+        .map(Broken::text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn escape(s: &str) -> String {
+    escape_untrusted(s, 4096).0
+}
+
+/// Look at the branch of HEAD and at `refs`, each with its upstream.
+pub(crate) fn inspect(repo: &gix::Repository, refs: &[&str]) -> Vec<Broken> {
+    let format = repo.config_snapshot().string("extensions.refStorage");
+    if format.is_some_and(|f| f.eq_ignore_ascii_case(b"reftable")) {
+        return Vec::new();
+    }
+    let head = std::fs::read_to_string(repo.git_dir().join("HEAD")).ok();
+    let head = head.as_deref().and_then(|t| symref_target(t.as_bytes()));
+    let mut wanted: Vec<(String, bool)> = head.iter().map(|h| (h.clone(), true)).collect();
+    wanted.extend(refs.iter().map(|r| (r.to_string(), false)));
+    for (name, _) in wanted.clone() {
+        if let Some(upstream) = upstream(repo, &name) {
+            wanted.push((upstream, false));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for (name, is_head) in wanted {
+        // a symbolic ref leads on to the ref that holds the value
+        let mut at = name;
+        for _ in 0..5 {
+            if !seen.insert(at.clone()) {
+                break;
+            }
+            match loose(repo.common_dir(), &at) {
+                Loose::Symref(next) => at = next,
+                Loose::Value => break,
+                state => {
+                    out.extend(judge(repo, at, is_head, state));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn upstream(repo: &gix::Repository, refname: &str) -> Option<String> {
+    refname.strip_prefix("refs/heads/")?;
+    let name = gix::refs::FullName::try_from(refname).ok()?;
+    let tracking = repo
+        .branch_remote_tracking_ref_name(name.as_ref(), gix::remote::Direction::Fetch)?
+        .ok()?;
+    Some(tracking.as_bstr().to_str_lossy().into_owned())
+}
+
+/// The target of `ref: <name>`, if it is a well-formed ref name.
+fn symref_target(content: &[u8]) -> Option<String> {
+    let target = content.strip_prefix(b"ref:")?.trim();
+    let name = gix::refs::FullName::try_from(target.as_bstr()).ok()?;
+    let name = name.as_bstr().to_str().ok()?;
+    name.starts_with("refs/").then(|| name.to_string())
+}
+
+/// What the loose file of a ref says.
+enum Loose {
+    Value,
+    Symref(String),
+    /// `lstat` finds no file (or a directory in its place): `packed-refs` answers for it, for Git too.
+    Absent,
+    /// `lstat` finds the file, but it gives no value. `in_the_way`: Git refuses to update the ref while the file is there.
+    Defect {
+        reason: String,
+        in_the_way: bool,
+    },
+}
+
+/// The first `limit` bytes of a file; a FIFO does not block.
+fn read_start(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    let file = crate::git_runner::open_review_body_file(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut out = Vec::new();
+    file.take(limit).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+fn loose(common: &Path, refname: &str) -> Loose {
+    let path = common.join(refname);
+    // the order of Git: `lstat` first; only its ENOENT leads to `packed-refs`
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return Loose::Absent;
+    };
+    if meta.is_dir() {
+        return Loose::Absent;
+    }
+    // Git reads a link into `refs/` as a symbolic ref
+    if meta.is_symlink() {
+        if let Some(target) = std::fs::read_link(&path)
+            .ok()
+            .and_then(|t| symref_target(format!("ref: {}", t.to_str()?).as_bytes()))
+        {
+            return Loose::Symref(target);
+        }
+    }
+    let defect = |reason: String, in_the_way| Loose::Defect { reason, in_the_way };
+    match read_start(&path, 1024) {
+        Ok(content) if content.starts_with(b"ref:") => match symref_target(&content) {
+            Some(target) => Loose::Symref(target),
+            None => defect("its file names no valid ref".into(), true),
+        },
+        Ok(content) if content.trim().is_empty() => defect("its file is empty".into(), true),
+        Ok(content) => match content.fields().next().map(ObjectId::from_hex) {
+            Some(Ok(id)) if !id.is_null() => Loose::Value,
+            _ => defect("its file holds no object name".into(), true),
+        },
+        // removed while we looked (`git pack-refs`): `lstat` says so now
+        Err(e) if e.kind() == ErrorKind::NotFound && std::fs::symlink_metadata(&path).is_err() => {
+            Loose::Absent
+        }
+        Err(e) => defect(
+            format!("stat finds its file, but it cannot be opened ({e})"),
+            e.kind() != ErrorKind::NotFound,
+        ),
+    }
+}
+
+/// What one of the other places knows.
+enum Source {
+    Nothing,
+    Value(ObjectId),
+    Unreadable,
+}
+
+fn packed(common: &Path, refname: &str) -> Source {
+    let content = match read_start(&common.join(PACKED), 64 << 20) {
+        Ok(content) => content,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Source::Nothing,
+        Err(_) => return Source::Unreadable,
+    };
+    content
+        .lines()
+        .find_map(|line| {
+            let (id, name) = line.split_once_str(" ")?;
+            (name == refname.as_bytes()).then(|| ObjectId::from_hex(id).ok())?
+        })
+        .map_or(Source::Nothing, Source::Value)
+}
+
+/// The new value of the last reflog entry.
+fn reflog(common: &Path, refname: &str) -> Source {
+    let path = common.join("logs").join(refname);
+    if path.is_dir() {
+        return Source::Nothing;
+    }
+    let tail = || -> std::io::Result<Vec<u8>> {
+        let mut file = crate::git_runner::open_review_body_file(&path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
+        }
+        file.seek(SeekFrom::Start(meta.len().saturating_sub(64 << 10)))?;
+        let mut out = Vec::new();
+        file.take(64 << 10).read_to_end(&mut out)?;
+        Ok(out)
+    };
+    let content = match tail() {
+        Ok(content) => content,
+        // no reflog; a link that leads nowhere is one that cannot be read
+        Err(e) if e.kind() == ErrorKind::NotFound && path.symlink_metadata().is_err() => {
+            return Source::Nothing
+        }
+        Err(_) => return Source::Unreadable,
+    };
+    let last = content.lines().rev().find(|l| !l.trim().is_empty());
+    match last.and_then(|l| l.fields().nth(1)).map(ObjectId::from_hex) {
+        Some(Ok(id)) if !id.is_null() => Source::Value(id),
+        Some(Ok(_)) | None => Source::Nothing,
+        Some(Err(_)) => Source::Unreadable,
+    }
+}
+
+/// A shell word; None for text that must not reach a command line of a person (control or invisible characters).
+fn word(s: &str) -> Option<String> {
+    (escape_untrusted(s, usize::MAX).0 == s).then(|| crate::oplog::undo_plan::shell_word(s))
+}
+
+fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> Option<Broken> {
+    let common = repo.common_dir();
+    let sources = [
+        (PACKED, packed(common, &refname)),
+        (REFLOG, reflog(common, &refname)),
+    ];
+    let mut known = Vec::new();
+    let mut unreadable = Vec::new();
+    for (source, found) in sources {
+        match found {
+            Source::Value(id) => known.push((source, id)),
+            Source::Unreadable => unreadable.push(source),
+            Source::Nothing => {}
+        }
+    }
+    let (reason, in_the_way) = match state {
+        Loose::Defect { reason, in_the_way } => (reason, in_the_way),
+        // `packed-refs` holds it: the ref resolves
+        _ if known.iter().any(|(source, _)| *source == PACKED) => return None,
+        _ if known.is_empty() => return None,
+        _ => (
+            "there is no file for it and no packed-refs entry, but it has a reflog".to_string(),
+            false,
+        ),
+    };
+    let mut values: Vec<ObjectId> = known.iter().map(|(_, id)| *id).collect();
+    values.dedup();
+    let listing = known
+        .iter()
+        .map(|(source, id)| format!("{id} ({source})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut note = match values.len() {
+        0 => "no value is known from packed-refs or the reflog".to_string(),
+        1 => format!("known value {listing}"),
+        _ => format!("the known values differ: {listing}; check which one is right"),
+    };
+    for source in &unreadable {
+        note += &format!("; {source} cannot be read either");
+    }
+    let mut value = (values.len() == 1 && unreadable.is_empty()).then(|| values[0]);
+    if value.is_some_and(|id| !repo.has_object(id)) {
+        note += "; the object of that value is missing";
+        value = None;
+    }
+    let repair = value.and_then(|id| command(repo, &refname, id, in_the_way));
+    Some(Broken {
+        refname,
+        head,
+        reason,
+        known,
+        repair,
+        note,
+    })
+}
+
+fn command(
+    repo: &gix::Repository,
+    refname: &str,
+    id: ObjectId,
+    in_the_way: bool,
+) -> Option<String> {
+    let dir: PathBuf = repo.workdir().unwrap_or_else(|| repo.git_dir()).into();
+    let dir = std::path::absolute(dir).ok()?;
+    let update = format!(
+        "git -C {} update-ref {} {id}",
+        word(dir.to_str()?)?,
+        word(refname)?
+    );
+    if !in_the_way {
+        return Some(update);
+    }
+    // Git refuses to update a ref whose file it cannot use: move the file out of `refs/` first
+    let common = std::path::absolute(repo.common_dir()).ok()?;
+    let common = std::fs::canonicalize(&common).unwrap_or(common);
+    let leaf = refname.replace('/', "-");
+    Some(format!(
+        "mv -n {} {} && {update}",
+        word(common.join(refname).to_str()?)?,
+        word(common.join(format!("stw-broken-{leaf}")).to_str()?)?
+    ))
+}

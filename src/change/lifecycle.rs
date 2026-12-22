@@ -202,6 +202,9 @@ pub(super) fn start(
     let name = clean_name(name)?;
     meta::validate(wi, topic)?;
     let rev = rev.unwrap_or("HEAD");
+    if rev == "HEAD" {
+        require_readable_refs(ctx, &[])?;
+    }
     let base = ctx
         .repo
         .rev_parse_single(rev)

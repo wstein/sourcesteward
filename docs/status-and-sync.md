@@ -338,6 +338,17 @@ The [live acceptance recipe](../acceptance/rezept-stw-status-issues.sh) checks t
 issue list across a main repository and two submodules. It requires a built
 `stw` binary and a GitHub token with read access to the fixture repositories.
 
+### A ref that exists but cannot be read
+
+On a shared or network file system `stat` can still find `.git/refs/heads/main` after `git pack-refs` on the other side
+deleted it, while opening it says "no such file". Git then looks at an unborn branch with every file new, although
+`packed-refs` holds the value (and gitoxide reads it). `stw status` reports such a ref instead (text below the repository; JSON `repos[].broken_refs`, only
+when there is one: `ref`, `head`, `reason`, `known`, `repair`, `message`; reason `ref-unreadable`). It looks at the branch
+of HEAD, the local `main` and `master` and their upstreams. A branch that was never born is not reported.
+`stw change start` (from HEAD), `commit`, `save`, `prepare`, `land` and `sync` (not `--plan`) refuse with the same
+text (`ref-unreadable` for `change`). Refs in the reftable format are not checked. What to do is in
+[cleanup and recovery](cleanup-and-recovery.md#a-ref-that-cannot-be-read).
+
 ## Status flags
 
 Ports of the flags of the Go `stw status` (`internal/cli/status.go` in `wstein/sourcesteward-go`, archived, commit `66010318`). Without a flag nothing changes, and

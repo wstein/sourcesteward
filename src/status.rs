@@ -10,6 +10,7 @@ use crate::error::Result;
 use crate::github::{Client, GithubState, IssueCounts, OpenPr, PAGE};
 use crate::oplog::hooks::{hint_of, Blocked, HookHint};
 use crate::output::*;
+use crate::ref_health;
 use crate::repo::{self, RepoRef, Upstream};
 use crate::status_ci::{self, CiMain};
 use crate::status_review;
@@ -519,6 +520,8 @@ pub struct RepoStatus {
     pub error: Option<String>,
     pub facts: HeadFacts,
     pub changes: Changes,
+    /// Refs that exist and cannot be read (`ref_health`).
+    pub(crate) broken_refs: Vec<ref_health::Broken>,
     pub open_changes: Value,
     /// Every worktree of the repository with its kind and whether it is shown (null when not read).
     pub worktrees_report: Value,
@@ -560,6 +563,11 @@ pub struct RepoStatus {
 }
 
 impl RepoStatus {
+    /// HEAD stands on a ref that cannot be read: branch, commit and changed files mean nothing then.
+    pub(crate) fn head_unreadable(&self) -> bool {
+        self.broken_refs.iter().any(|b| b.head)
+    }
+
     /// What text and notices call the repository: the key with a PATH, else the name.
     pub fn label(&self) -> &str {
         if self.key.is_empty() {
@@ -592,6 +600,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         error: None,
         facts: HeadFacts::default(),
         changes: Changes::default(),
+        broken_refs: Vec::new(),
         open_changes: Value::Null,
         worktrees_report: Value::Null,
         hotspots: Vec::new(),
@@ -641,6 +650,8 @@ pub fn collect_local(
     }
     let mut run = || -> Result<()> {
         let repo = repo::open(&r.path)?;
+        // first: a later read may fail on the same ref, and the reason must still be told
+        s.broken_refs = ref_health::inspect(&repo, &ref_health::MAIN_LINES);
         s.facts = head_facts(&repo)?;
         (s.open_changes, s.hotspots) = crate::change::local_review::open_changes(
             &r.path,
@@ -1018,6 +1029,9 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     if let Some(op) = s.op {
         v.push(format!("operation:{op}"));
     }
+    if !s.broken_refs.is_empty() {
+        v.push("ref-unreadable".into());
+    }
     if s.changes.conflicts > 0 {
         v.push("conflicts".into());
     }
@@ -1196,7 +1210,7 @@ pub fn to_json(
                            "merge_state": jopt(p.merge_state.as_deref())})
                 })
                 .collect();
-            json!({
+            let mut row = json!({
                 "name": s.name, "path": s.path,
                 "state": if s.error.is_some() { "error" } else { "ok" },
                 "branch": jopt(s.facts.branch.as_deref()),
@@ -1226,7 +1240,12 @@ pub fn to_json(
                                   "review": if s.review_read { status_review::tally(&s.prs).json() } else { Value::Null }},
                 "open_issues": s.issue_list.as_ref().map(crate::issue_list::json_of).unwrap_or(Value::Null),
                 "error": jopt(s.error.as_deref()),
-            })
+            });
+            // additive: only when a ref cannot be read
+            if !s.broken_refs.is_empty() {
+                row["broken_refs"] = s.broken_refs.iter().map(ref_health::Broken::json).collect();
+            }
+            row
         })
         .collect();
     let mut doc = json!({
@@ -1399,6 +1418,10 @@ pub fn explain(s: &RepoStatus, reason: &str) -> String {
             "a {} is in progress: finish or abort it before anything else changes this checkout",
             &r["operation:".len()..]
         ),
+        "ref-unreadable" => {
+            "a ref exists but cannot be read: do not commit; the line below the repository says which and what to do"
+                .to_string()
+        }
         "conflicts" => format!(
             "{} with merge conflicts: resolve them and stage the result",
             paths(c.conflicts)
@@ -1464,6 +1487,10 @@ fn card(s: &RepoStatus) -> Vec<String> {
         return vec![format!("path: {}", esc(&s.path))];
     }
     let mut v = vec![format!("path: {}", esc(&s.path))];
+    if s.head_unreadable() {
+        // what follows would be read against a HEAD that is not there
+        return v;
+    }
     v.push(format!(
         "remote: {}",
         s.slug.as_deref().map_or("none".to_string(), esc)
@@ -1561,6 +1588,8 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
         };
         let line = if let Some(e) = &s.error {
             format!("error: {}", esc(e))
+        } else if s.head_unreadable() {
+            "ref unreadable, not unborn: do not commit".to_string()
         } else {
             let (ahead, behind) = (s.facts.ahead.unwrap_or(0), s.facts.behind.unwrap_or(0));
             let mut l = if let Some(u) = &s.facts.upstream.short {
@@ -1600,6 +1629,9 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             l
         };
         out += &format!("{mark}{:<18} {:<30} {line}\n", table_name(&s.name, 18), esc(&where_));
+        for broken in &s.broken_refs {
+            out += &format!("    {}\n", broken.text());
+        }
         if view.long {
             for l in card(s) {
                 out += &format!("    {l}\n");
