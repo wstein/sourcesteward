@@ -3538,22 +3538,10 @@ fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_ou
     assert_eq!(idle["state"], "partial", "{idle}");
 }
 
+/// A `git` on a PATH of its own whose `status` alone outlasts the time budget of the projection.
 #[cfg(unix)]
-#[test]
-fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
+fn slow_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
     use std::os::unix::fs::PermissionsExt;
-    let fx = fixture();
-    for text in ["first\n", "second\n"] {
-        let (id, worktree) = start(&fx.path);
-        commit(
-            &worktree,
-            "shared.txt",
-            text,
-            &format!("Work\n\nStw-Id: {id}"),
-        );
-        change(&worktree, &["save", &id], 0);
-    }
-    // A `git status` that alone outlasts the time budget of the projection.
     let path = std::env::var_os("PATH").unwrap();
     let real = std::env::split_paths(&path)
         .map(|dir| dir.join("git"))
@@ -3571,9 +3559,80 @@ fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
     .unwrap();
     fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
     let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let joined = std::env::join_paths(dirs).unwrap();
+    (shim, joined)
+}
+
+#[cfg(unix)]
+fn status_with_path(repo: &Path, path: &std::ffi::OsStr) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env("PATH", path)
+        .args([
+            "status",
+            "--root",
+            repo.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0].clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn repository_status_reads_the_changed_files_before_the_landed_work() {
+    let fx = super::change_close::repo();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["update-ref", "refs/remotes/origin/main", &base]);
+    git(
+        &fx.path,
+        &["branch", "--set-upstream-to", "origin/main", "main"],
+    );
+    let (landed, worktree) = start(&fx.path);
+    commit(
+        &worktree,
+        "landed",
+        "one\n",
+        &format!("Land work\n\nStw-Id: {landed}"),
+    );
+    change(&worktree, &["save", &landed], 0);
+    change(&fx.path, &["land", &landed], 0);
+    let (_, open) = start(&fx.path);
+    fs::write(open.join("dirty.txt"), "uncommitted\n").unwrap();
+    let (_shim, path) = slow_git_status();
+    let repo = status_with_path(&fx.path, &path);
+    let projection = &repo["open_changes"];
+    assert_eq!(projection["items"][0]["dirty_files"]["count"], 1, "{repo}");
+    assert!(
+        repo["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("dirty")),
+        "{repo}"
+    );
+    assert_eq!(projection["landed_unpushed_complete"], false, "{repo}");
+}
+
+#[cfg(unix)]
+#[test]
+fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
+    let fx = fixture();
+    for text in ["first\n", "second\n"] {
+        let (id, worktree) = start(&fx.path);
+        commit(
+            &worktree,
+            "shared.txt",
+            text,
+            &format!("Work\n\nStw-Id: {id}"),
+        );
+        change(&worktree, &["save", &id], 0);
+    }
+    let (_shim, path) = slow_git_status();
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
-        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .env("PATH", path)
         .args([
             "status",
             "--root",

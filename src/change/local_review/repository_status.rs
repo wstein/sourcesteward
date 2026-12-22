@@ -356,7 +356,7 @@ pub(crate) fn open_changes(
         })
         .collect::<Vec<_>>();
     // The statistics follow in the order of the list, so the rows at the top get them first: the counts of every
-    // row, then the changed files. `git status` of one worktree can use up the budget alone.
+    // row, then the changed files, then the landed work. `git status` of one worktree can use up the budget alone.
     rows.sort_by(|a, b| row_order(&a.1, &b.1));
     let mut closed = Vec::new();
     let mut closed_complete = false;
@@ -407,12 +407,13 @@ pub(crate) fn open_changes(
             None => Value::Null,
         };
     }
-    let (landed, complete) =
-        landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
     for (index, row) in &mut rows {
         row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subjects[*index].change, deadline);
         row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
     }
+    // Last: the landed work is only a number, the changed files are a reason for attention.
+    let (landed, complete) =
+        landed_unpushed(&ctx, &closed, closed_complete, head, upstream, deadline);
     for (_, row) in rows {
         *phases
             .entry(row["phase"].as_str().unwrap_or("unknown").to_owned())
