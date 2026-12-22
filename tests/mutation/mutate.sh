@@ -3968,8 +3968,10 @@ m RB45 'the content threshold is 90 percent (RB_CONTENT_HIGH)' src/tidy_rebase.r
   'pub const RB_CONTENT_HIGH: u32 = 95;' 'pub const RB_CONTENT_HIGH: u32 = 90;' \
   tidy_rebase a_proof_needs_95_percent_per_commit_70_to_94_is_modified_below_is_no_proof
 m RB46 'a commit filled by similarity is not held to 95 percent' src/tidy_rebase.rs \
-  '                value[i] = Some(sim.shown(LOW_PCT));
-                high &= sim.ge_pct(RB_CONTENT_HIGH);' '                value[i] = Some(sim.shown(LOW_PCT));' \
+  '                a.method[i] = Method::Similarity;
+                value[i] = Some(sim.shown_in(RB_CONTENT_HIGH, LOW_PCT));
+                high &= sim.ge_pct(RB_CONTENT_HIGH);' '                a.method[i] = Method::Similarity;
+                value[i] = Some(sim.shown_in(RB_CONTENT_HIGH, LOW_PCT));' \
   tidy_rebase a_gap_of_one_between_two_mapped_commits_is_filled_by_similarity
 m RB47 'modified needs no 70 percent' src/tidy_rebase.rs \
   'modified: !high && low,' 'modified: !high,' \
