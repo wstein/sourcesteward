@@ -224,8 +224,10 @@ fn serde_cardinality_and_path_validation() {
     assert!(stage(&fx.ctx, &[bad]).is_err());
     let mut missing = record.clone();
     missing.total_paths = 2;
-    missing.truncated = true;
     assert!(stage(&fx.ctx, &[missing]).is_err());
+    let mut truncated = record.clone();
+    truncated.truncated = true;
+    assert!(stage(&fx.ctx, &[truncated]).is_err());
     assert_eq!(
         decode_path(&record.paths[0].path),
         Some(b"dir/a\xff\t%".to_vec())
@@ -274,7 +276,10 @@ fn per_block_object_pins_and_mapping_validation() {
     let pin = ok(fx.ctx.reference(&format!("{PINS}{}", record.change))).unwrap();
     let tree = fx.ctx.repo.find_commit(pin).unwrap().tree().unwrap();
     assert!(tree.iter().any(|entry| entry.unwrap().id().detach() == gap));
-    record.paths[0].blocks.as_mut().unwrap().terms[0].source_indices = vec![0, 1, 0];
+    let mut duplicate = record.clone();
+    duplicate.paths[0].blocks.as_mut().unwrap().terms[0].source_indices = vec![0, 1, 0];
+    assert!(stage(&fx.ctx, &[duplicate]).is_err());
+    record.paths[0].blocks.as_mut().unwrap().terms[0].source_indices = vec![1, 0, 2];
     assert!(stage(&fx.ctx, &[record]).is_err());
 }
 
@@ -317,4 +322,34 @@ fn missing_old_pins_and_noncontiguous_event_tree_are_refused() {
         .update_refs(&[(name.clone(), Some(prior), Some(bad))]));
     assert!(stage(&fx.ctx, &[record]).is_err());
     assert_eq!(ok(fx.ctx.reference(&name)), Some(bad));
+}
+
+#[test]
+fn a_noncanonical_prior_event_is_refused_without_replacing_it() {
+    let fx = Fixture::new();
+    let record = fx.record();
+    let name = format!("{RECORDS}{}", record.change);
+    ok(fx.ctx.update_refs(&ok(stage(&fx.ctx, &[record.clone()]))));
+    let prior = ok(fx.ctx.reference(&name)).unwrap();
+    let bytes = serde_json::to_vec_pretty(&record).unwrap();
+    assert_ne!(bytes, ok(canonical(&record)));
+    let blob = fx.ctx.repo.write_blob(bytes).unwrap().detach();
+    let tree = fx
+        .ctx
+        .repo
+        .write_object(&Tree {
+            entries: vec![Entry {
+                mode: EntryKind::Blob.into(),
+                filename: "000001.json".into(),
+                oid: blob,
+            }],
+        })
+        .unwrap()
+        .detach();
+    let bad = ok(commit(&fx.ctx.repo, tree, vec![prior], "noncanonical event\n"));
+    ok(fx.ctx.update_refs(&[(name.clone(), Some(prior), Some(bad))]));
+    let before = ok(fx.ctx.reference(&name));
+    let refusal = stage(&fx.ctx, &[record]).unwrap_err();
+    assert!(refusal.message.contains("noncanonical prior conflict event"));
+    assert_eq!(ok(fx.ctx.reference(&name)), before);
 }
