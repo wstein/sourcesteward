@@ -15,6 +15,8 @@ struct Pr {
     draft: bool,
     base: String,
     checks: Vec<(String, String, u64)>,
+    /// commit statuses: (context, state, id)
+    statuses: Vec<(String, String, u64)>,
     auto_merge: bool,
 }
 
@@ -88,6 +90,7 @@ fn world(clear: bool) -> W {
             ("ubuntu".into(), "success".into(), 111),
             ("macos".into(), "success".into(), 222),
         ],
+        statuses: vec![],
         auto_merge: true,
     }));
     let api = fake_api(pr.clone(), bare.clone());
@@ -133,12 +136,26 @@ fn fake_api(pr: Arc<Mutex<Pr>>, bare: PathBuf) -> FakeRoutes {
             let runs: Vec<Value> = pr
                 .checks
                 .iter()
-                .map(|(n, c, id)| json!({"id": id, "name": n, "status": "completed", "conclusion": c}))
+                .map(|(n, c, id)| match c.as_str() {
+                    "in_progress" | "queued" => {
+                        json!({"id": id, "name": n, "status": c, "conclusion": null})
+                    }
+                    _ => json!({"id": id, "name": n, "status": "completed", "conclusion": c}),
+                })
                 .collect();
             json!({"total_count": runs.len(), "check_runs": runs})
         } else if path.ends_with("/statuses") {
-            json!([])
+            let rows: Vec<Value> = pr
+                .statuses
+                .iter()
+                .map(|(c, st, id)| {
+                    json!({"id": id, "state": st, "context": c, "description": "", "creator": null,
+                        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"})
+                })
+                .collect();
+            json!(rows)
         } else if let Some(branch) = path.strip_prefix("/repos/o/n/git/ref/heads/") {
+            let branch = &percent_decode(branch);
             let sha = ref_sha(&format!("refs/heads/{branch}"));
             if sha.is_empty() {
                 return (404, vec![], "{}".into());
@@ -149,6 +166,23 @@ fn fake_api(pr: Arc<Mutex<Pr>>, bare: PathBuf) -> FakeRoutes {
         };
         (200, vec![], body.to_string())
     })
+}
+
+/// What a GitHub server does with a path: `%XX` become bytes. A `#` that is not encoded never arrives here.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && b.len() >= i + 3 {
+            out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
 }
 
 impl W {
@@ -442,6 +476,59 @@ fn plan_blocks_red_missing_and_pending_checks() {
 }
 
 #[test]
+fn plan_counts_only_success_as_green() {
+    let w = world(true);
+    for (conclusion, shown) in [
+        ("skipped", "SKIPPED"),
+        ("neutral", "NEUTRAL"),
+        ("in_progress", "IN_PROGRESS"),
+        ("queued", "QUEUED"),
+        ("cancelled", "CANCELLED"),
+        ("timed_out", "TIMED_OUT"),
+        ("action_required", "ACTION_REQUIRED"),
+    ] {
+        w.set_pr(|p| p.checks.push(("extra".into(), conclusion.into(), 9)));
+        w.blocked(&format!("check extra: {shown}"));
+        w.set_pr(|p| drop(p.checks.pop()));
+    }
+    for (state, shown) in [
+        ("failure", "FAILURE"),
+        ("error", "ERROR"),
+        ("pending", "PENDING"),
+    ] {
+        w.set_pr(|p| p.statuses.push(("ci/status".into(), state.into(), 5)));
+        w.blocked(&format!("check ci/status: {shown}"));
+        w.set_pr(|p| p.statuses.clear());
+    }
+    // a green status next to green runs does not block
+    w.set_pr(|p| p.statuses.push(("ci/status".into(), "success".into(), 5)));
+    w.plan();
+    // only the newest status of a context counts
+    w.set_pr(|p| {
+        p.statuses.clear();
+        p.statuses.push(("ci/status".into(), "success".into(), 6));
+        p.statuses.push(("ci/status".into(), "failure".into(), 5));
+    });
+    w.plan();
+}
+
+#[test]
+fn plan_follows_a_branch_name_with_url_characters() {
+    let w = world(true);
+    let name = "fix#12%41&x+\u{e9}";
+    git(&w.fx.path, &["branch", name, &w.two]);
+    git(&w.fx.path, &["push", "-q", "origin", name]);
+    w.plan_for(name, 0);
+    let p = w.plan_doc();
+    assert_eq!(p["blocked"], false, "{p}");
+    assert_eq!(p["state"]["topic_head_remote"], w.two);
+    assert_eq!(
+        stw::github::encode_ref_path("a/b#c?d%e f&g+\u{e9}"),
+        "a/b%23c%3Fd%25e%20f%26g%2B%C3%A9"
+    );
+}
+
+#[test]
 fn plan_blocks_a_change_without_clear() {
     let w = world(false);
     let p = w.blocked("no CLEAR");
@@ -726,6 +813,85 @@ fn apply_json_lists_the_steps() {
 
 fn logging_git(dir: &Path, log: &Path, extra: &str) -> String {
     fake_git(dir, &format!("echo \"$*\" >> '{}'\n{extra}", log.display()))
+}
+
+#[test]
+fn apply_refuses_blockers_that_the_plan_did_not_have_and_pushes_nothing() {
+    let w = world(true);
+    let green = |w: &W| {
+        rewrite(
+            w,
+            |p| {
+                p["blocked"] = json!(false);
+                p["blocked_reasons"] = json!([]);
+            },
+            true,
+        )
+    };
+    for (what, conclusion, needle) in [
+        ("skipped", "skipped", "check x: SKIPPED"),
+        ("neutral", "neutral", "check x: NEUTRAL"),
+        ("running", "in_progress", "check x: IN_PROGRESS"),
+    ] {
+        w.set_pr(|p| p.checks.push(("x".into(), conclusion.into(), 9)));
+        w.plan_for("topic/x", 1);
+        // a plan that claims to be green although its own state holds the blocker
+        green(&w);
+        let refs = w.remote_refs();
+        let o = w.apply(&[]);
+        assert_eq!(o.status.code(), Some(2), "{what}: {o:?}");
+        let t = s(&o);
+        assert!(
+            t.contains("state-deviates") && t.contains(needle),
+            "{what}: {t}"
+        );
+        assert!(!t.contains("plan="), "{what}: {t}");
+        assert_eq!(refs, w.remote_refs(), "{what}");
+        assert!(!w.local("refs/heads/topic/x").is_empty(), "{what}");
+        w.set_pr(|p| drop(p.checks.pop()));
+    }
+    w.set_pr(|p| p.statuses.push(("ci/status".into(), "failure".into(), 5)));
+    w.plan_for("topic/x", 1);
+    green(&w);
+    let o = w.apply(&[]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(s(&o).contains("check ci/status: FAILURE"), "{o:?}");
+    assert!(w.remote("refs/heads/main") != w.two);
+}
+
+#[test]
+fn apply_stops_when_origin_main_is_not_the_plan_head_after_the_fetch() {
+    let w = world(true);
+    w.plan();
+    // somebody builds on the plan head and pushes it right after our push
+    let other = w.dir.path().join("other");
+    git(
+        w.dir.path(),
+        &[
+            "clone",
+            "-q",
+            w.bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    git(&other, &["fetch", "-q", "origin", "topic/x"]);
+    git(&other, &["checkout", "-q", "-b", "later", &w.two]);
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    let bin = w.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let log = w.dir.path().join("git.log");
+    let race = format!(
+        "case \"$*\" in *fetch*) if git --git-dir '{}' rev-parse -q --verify refs/heads/main | grep -q {}; then git -C '{}' push -q origin HEAD:main; fi;; esac",
+        w.bare.display(),
+        w.two,
+        other.display()
+    );
+    let path = logging_git(&bin, &log, &race);
+    let o = w.apply_with(&[], Some(&path), &[]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(s(&o).contains("origin/main is not the plan head"), "{o:?}");
+    assert!(!w.remote("refs/heads/topic/x").is_empty());
+    assert!(!w.local("refs/heads/topic/x").is_empty());
 }
 
 #[test]
