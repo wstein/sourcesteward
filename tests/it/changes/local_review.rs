@@ -4521,6 +4521,10 @@ fn hotspot_prediction_excludes_inherited_paths_and_caps_the_status_view() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("(partial)"),
+        "complete prediction: {output:?}"
+    );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout)
             .lines()
