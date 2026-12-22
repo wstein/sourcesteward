@@ -392,3 +392,30 @@ fn the_install_command_under_a_submodule_names_its_repository() {
     assert_eq!(t.matches("op log hooks").count(), 1, "{t}");
     assert!(t.contains(MISSING_BOTH), "{t}");
 }
+
+#[test]
+fn a_blocked_hint_under_a_submodule_names_its_repository() {
+    let inner = fixture();
+    let fx = fixture();
+    crate::changes::change::git(
+        &fx.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &path_str(&inner.path),
+            "sub",
+        ],
+    );
+    let hooks = fx.path.join(".git/modules/sub/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join(REF), "#!/bin/sh\nexit 0\n").unwrap();
+    let (code, t) = status(&fx);
+    assert_eq!(code, 0, "{t}");
+    assert!(
+        t.contains("(another hook is in place); see: stw oplog hooks status --repo sub\n"),
+        "{t}"
+    );
+}

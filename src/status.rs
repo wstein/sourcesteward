@@ -1430,12 +1430,13 @@ fn hooks_json(h: &HookHint) -> Value {
 /// The hint line of the text, none when both hooks are ours. A repository where `install` would refuse gets no
 /// install advice, only the pointer to `stw oplog hooks status` (which names the reason in detail).
 fn hooks_line(h: &HookHint) -> Option<String> {
+    // under a repository below the root every command names it, else it would act on the root
+    let repo = h.repo.as_deref().map_or_else(String::new, |name| {
+        format!(" --repo {}", esc(&shell_word(name)))
+    });
     let why = match h.reason {
         None if h.missing.is_empty() => return None,
         None => {
-            let repo = h.repo.as_deref().map_or_else(String::new, |name| {
-                format!(" --repo {}", esc(&shell_word(name)))
-            });
             return Some(format!(
                 "op log hooks: not installed ({}); install with: stw oplog hooks install{repo}",
                 h.missing.join(", ")
@@ -1446,13 +1447,14 @@ fn hooks_line(h: &HookHint) -> Option<String> {
         Some(Blocked::HooksDirSymlink) => "the hooks directory is a symbolic link",
         Some(Blocked::HooksDirUnusable) => "the hooks directory is not readable",
         Some(Blocked::HooksDirNotDirectory) => "the hooks path is not a directory",
-        Some(Blocked::HookNotExecutable) => return Some(
-            "op log hooks: not active, an own hook is not executable; see: stw oplog hooks status"
-                .into(),
-        ),
+        Some(Blocked::HookNotExecutable) => {
+            return Some(format!(
+                "op log hooks: not active, an own hook is not executable; see: stw oplog hooks status{repo}"
+            ))
+        }
     };
     Some(format!(
-        "op log hooks: not active, install is refused here ({why}); see: stw oplog hooks status"
+        "op log hooks: not active, install is refused here ({why}); see: stw oplog hooks status{repo}"
     ))
 }
 
