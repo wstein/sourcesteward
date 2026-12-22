@@ -49,6 +49,17 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
                 }
                 _ => {}
             }
+        } else if fact["k"] == "discarded" {
+            // `repair --discard-head`: that head and what lies below it is no work any more
+            if let Some(gone) = oid(&fact["v"]) {
+                let mut left = Vec::new();
+                for c in live {
+                    if c != gone && !is_ancestor(&ctx.repo, c, gone)? {
+                        left.push(c);
+                    }
+                }
+                live = left;
+            }
         } else if fact["k"] == "kept" {
             live.extend(oid(&fact["v"]));
             kept.extend(oid(&fact["v"]));

@@ -17,6 +17,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         .map(|e| e["old"].clone())
         .collect();
     predecessors.extend(change.facts("kept").map(|f| f["v"].clone()));
+    predecessors.extend(change.facts("discarded").map(|f| f["v"].clone()));
     let labels = change.labels();
     Ok(json!({
         "id": change.id,

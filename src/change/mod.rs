@@ -188,7 +188,14 @@ fn execute(
             base.as_deref(),
             dry_run,
         ),
-        Some(ChangeCommand::Repair { id, dry_run }) => repair::run(&ctx, id.as_deref(), dry_run),
+        Some(ChangeCommand::Repair {
+            id,
+            discard_head,
+            dry_run,
+        }) => match discard_head {
+            Some(head) => repair::discard(&ctx, id.as_deref(), &head, dry_run),
+            None => repair::run(&ctx, id.as_deref(), dry_run),
+        },
         Some(ChangeCommand::Commit { id, message, amend }) => {
             trailer::commit(&ctx, id.as_deref(), &message, amend)
         }

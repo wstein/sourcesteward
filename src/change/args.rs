@@ -81,6 +81,9 @@ pub(super) enum ChangeCommand {
     Repair {
         /// Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
         id: Option<String>,
+        /// Discard this stray work head (full or short commit id); only the owner of the change. Its commits stay in a backup ref
+        #[arg(long, value_name = "SHA")]
+        discard_head: Option<String>,
         /// Show what would be recorded and write nothing
         #[arg(long)]
         dry_run: bool,

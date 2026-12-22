@@ -788,10 +788,18 @@ fn moved_base(ctx: &Ctx, cid: &str, base: ObjectId, old: ObjectId, head: ObjectI
     })
 }
 
+/// The first free number of `pred/<n>`: every ref so far came with a fact of one of these kinds.
+pub fn next_pred(change: &Change) -> usize {
+    ["edge", "kept", "discarded"]
+        .iter()
+        .map(|kind| change.facts(kind).count())
+        .sum()
+}
+
 /// The facts that `head` adds to the change. Writes nothing.
 pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Result<Update> {
     let mut next = change.clone();
-    let mut number = change.facts("edge").count() + change.facts("kept").count();
+    let mut number = next_pred(change);
     let mut preds = Vec::new();
     let kept = kept_commits(ctx, change, log, head)?;
     let old = change.head;

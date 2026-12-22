@@ -3,6 +3,7 @@
 //! after it) left the old head as a second work head for good; no earlier edge is looked at again by `save`.
 //! The command takes no claim of a person: only an edge that the record, the commits and the reflog of the
 //! worktree prove to be a replacement turns to `supersedes: true`.
+//! `--discard-head` is the way out where nothing proves it: the owner names one stray work head to drop.
 use std::fmt::Write as _;
 
 use gix::ObjectId;
@@ -11,8 +12,11 @@ use serde_json::{Value, json};
 use super::edges::{self, Healed};
 use super::proof::work_heads;
 use super::store::{Change, Ctx, LIVE, Worktree};
-use super::{Refusal, Report, Result, current_id, describe};
+use super::{Refusal, Report, Result, claim, close, current_id, describe, write_update};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::output::short;
+use crate::repo::{is_ancestor, range_commits};
+use crate::tidy_similarity::mask_bytes;
 
 fn heads_text(ctx: &Ctx, change: &Change) -> Vec<String> {
     work_heads(ctx, change)
@@ -97,12 +101,236 @@ pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
         });
         text
     };
+    if after.len() > 1 {
+        let _ = writeln!(
+            report.text,
+            "{} work heads stay: {}; discard a stray one with: stw change repair {cid} --discard-head SHA --dry-run",
+            after.len(),
+            after
+                .iter()
+                .map(|h| h[..h.len().min(12)].to_string())
+                .collect::<Vec<_>>()
+                .join(" and ")
+        );
+    }
     if !healed.is_empty() {
         report.next(
             format!("stw change land {cid} --dry-run"),
             "check the landing",
         );
     }
+    report.next(look, "the change and its history");
+    report.field("change", describe(ctx, &stored)?);
+    Ok(report)
+}
+
+/// The owner of the work according to the claim is the one who may discard; a change nobody claims is free.
+fn require_owner(ctx: &Ctx, cid: &str) -> Result<()> {
+    let Some(owner) = claim::work_owner_of(ctx, cid) else {
+        return Ok(());
+    };
+    let caller = claim::claim_agent(None).map_err(|e| Refusal::failed(e.to_string()))?;
+    if caller == owner {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "claimed-by-other",
+        format!("only the owner {owner} of {cid} discards a work head; you are {caller}"),
+        format!("stw claim --steal {cid}"),
+    ))
+}
+
+/// `repair --discard-head SHA`: one stray work head is no work of the change any more. The commits that only it holds
+/// are named, stay below `pred/` of the change and in a backup ref, and can be picked again.
+pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) -> Result<Report> {
+    let cid = match typed {
+        Some(typed) => ctx.resolve_for_write(typed)?,
+        None => current_id(ctx)?,
+    };
+    let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
+    let change = ctx.load(&cid)?;
+    let look = format!("stw change show {cid}");
+    super::require_open(&change)?;
+    require_owner(ctx, &cid)?;
+    let refuse = |code, message: String| Refusal::new(code, message, look.clone());
+    let place = close::place(ctx, &change)?;
+    let Some((ws, admin)) = place.here() else {
+        return Err(refuse("worktree-missing", format!("{cid} has no worktree")));
+    };
+    let update = close::unsaved(ctx, &change, &place)?;
+    if update.change.head != change.head {
+        return Err(Refusal::new(
+            "unsaved",
+            format!("the worktree of {cid} is not at the saved head"),
+            format!("stw change save {cid}"),
+        ));
+    }
+    let tips = work_heads(ctx, &update.change)?;
+    let list = tips
+        .iter()
+        .map(|t| t.to_string()[..12].to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let wanted = typed_head.to_ascii_lowercase();
+    let found: Vec<ObjectId> = tips
+        .iter()
+        .copied()
+        .filter(|t| wanted.len() >= 4 && t.to_string().starts_with(&wanted))
+        .collect();
+    let [gone] = found[..] else {
+        return Err(refuse(
+            "not-a-work-head",
+            format!("{typed_head:?} does not name one work head of {cid} (work heads: {list})"),
+        ));
+    };
+    let others: Vec<ObjectId> = tips.iter().copied().filter(|t| *t != gone).collect();
+    if others.is_empty() {
+        return Err(refuse(
+            "one-work-head",
+            format!("{cid} has one work head; there is nothing stray to discard"),
+        ));
+    }
+    // the saved head goes: the one that stays takes its place, in the record and in the worktree
+    let moves = gone == change.head;
+    let keep = match (moves, &others[..]) {
+        (false, _) => change.head,
+        (true, [only]) => *only,
+        (true, _) => {
+            return Err(refuse(
+                "several-work-heads",
+                format!(
+                    "{cid} has more than two work heads; discard one that is not the saved head first"
+                ),
+            ));
+        }
+    };
+    if moves {
+        if let Some(marker) = close::OPERATION_MARKERS
+            .iter()
+            .find(|m| admin.join(m).exists())
+        {
+            return Err(refuse(
+                "operation-in-progress",
+                format!(
+                    "{marker} is present in {}; finish or abort it",
+                    ws.display()
+                ),
+            ));
+        }
+        let state = crate::status::changes(&crate::repo::open(ws)?, false)?;
+        if state.staged + state.unstaged + state.conflicts > 0 {
+            return Err(refuse(
+                "uncommitted-work",
+                format!(
+                    "{} holds uncommitted work; commit or remove it first",
+                    ws.display()
+                ),
+            ));
+        }
+    }
+    // `ctx.repo` is the worktree of the caller: the main line is that of the main work tree
+    let head_of_main = crate::repo::open(&ctx.main)?
+        .head_id()
+        .ok()
+        .map(|id| id.detach());
+    let mut lost = Vec::new();
+    'commits: for commit in range_commits(&ctx.repo, gone, change.base()?)? {
+        for other in others.iter().chain([&keep]).chain(head_of_main.iter()) {
+            if commit == *other || is_ancestor(&ctx.repo, commit, *other)? {
+                continue 'commits;
+            }
+        }
+        let subject = ctx
+            .repo
+            .find_commit(commit)?
+            .message_raw_sloppy()
+            .split(|b| *b == b'\n')
+            .next()
+            .map(|line| mask_bytes(line, 100))
+            .unwrap_or_default();
+        lost.push((commit, subject));
+    }
+    let mut report = Report::new(if dry_run { "planned" } else { "done" });
+    let mut text = format!(
+        "{} {} commit(s) of work head {} from {cid}:\n",
+        if dry_run {
+            "would discard"
+        } else {
+            "discarded"
+        },
+        lost.len(),
+        short(&gone.to_string())
+    );
+    for (commit, subject) in &lost {
+        let _ = writeln!(text, "  {}  {subject}", short(&commit.to_string()));
+    }
+    let _ = writeln!(text, "kept head: {}", short(&keep.to_string()));
+    if moves {
+        let _ = writeln!(
+            text,
+            "the worktree {} to the kept head",
+            if dry_run { "would move" } else { "moved" }
+        );
+    }
+    let mut stored = change.clone();
+    let mut backup = None;
+    if dry_run {
+        text.push_str("nothing was written\n");
+    } else {
+        let reference = crate::absorb_apply::snapshot(&ctx.repo, gone)
+            .map_err(|f| Refusal::failed(format!("{}; nothing was discarded", f.message)))?;
+        if moves {
+            let target = Hex40::parse(&keep.to_string())
+                .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+            git_runner::shared()
+                .run(ws, Op::Worktree(WorktreeOp::MoveHead { target }))
+                .map_err(|e| {
+                    Refusal::failed(format!(
+                        "the worktree was not moved, nothing was discarded: {e}"
+                    ))
+                })?;
+        }
+        let mut next = update.change.clone();
+        let mut preds = update.preds.clone();
+        preds.push((edges::next_pred(&next), gone));
+        next.add_fact("discarded", json!({"v": gone.to_string()}));
+        next.head = keep;
+        stored = write_update(
+            ctx,
+            &change,
+            &edges::Update {
+                change: next,
+                kind: None,
+                preds,
+                changed: true,
+            },
+        )?;
+        report.writes = if moves {
+            vec!["local-ref", "worktree-head", "file"]
+        } else {
+            vec!["local-ref", "file"]
+        };
+        let _ = writeln!(text, "backup: {reference}");
+        if let Some((oldest, _)) = lost.last() {
+            let _ = writeln!(
+                text,
+                "way back: in the worktree: git cherry-pick {}^..{reference} && stw change save {cid}",
+                short(&oldest.to_string())
+            );
+        }
+        backup = Some(reference);
+    }
+    report.text = text;
+    report.field(
+        "discarded",
+        json!(
+            lost.iter()
+                .map(|(c, s)| json!({"commit": c.to_string(), "subject": s}))
+                .collect::<Vec<_>>()
+        ),
+    );
+    report.field("kept_head", json!(keep.to_string()));
+    report.field("backup_ref", json!(backup));
     report.next(look, "the change and its history");
     report.field("change", describe(ctx, &stored)?);
     Ok(report)

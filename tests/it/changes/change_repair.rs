@@ -320,3 +320,111 @@ fn the_second_head_warning_is_one_entry_of_the_warnings_array() {
     assert_eq!(warnings.len(), 1, "{doc}");
     assert_eq!(warnings[0]["code"], "previous-head-not-replaced", "{doc}");
 }
+
+fn tips(fx: &crate::common::Fx, id: &str) -> Vec<String> {
+    json(&fx.path, &["repair", id, "--dry-run"], 0)["work_heads_after"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// `second_tip`, saved: the saved head is "another work", the stray one is the first commit of the change.
+fn stray() -> (
+    crate::common::Fx,
+    String,
+    std::path::PathBuf,
+    String,
+    String,
+) {
+    let (fx, id, ws) = second_tip();
+    json(&fx.path, &["save", &id], 0);
+    let saved = reference(&fx, &id, "head");
+    let other = tips(&fx, &id).into_iter().find(|t| *t != saved).unwrap();
+    (fx, id, ws, saved, other)
+}
+
+#[test]
+fn repair_discards_a_stray_work_head_after_a_dry_run_and_keeps_it_in_a_backup() {
+    let (fx, id, _ws, saved, other) = stray();
+    let before = state(&fx);
+    let plan = json(
+        &fx.path,
+        &["repair", &id, "--discard-head", &other[..10], "--dry-run"],
+        0,
+    );
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+    assert_eq!(plan["discarded"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["discarded"][0]["commit"], other.as_str(), "{plan}");
+    assert_eq!(plan["discarded"][0]["subject"], "own edit", "{plan}");
+    assert_eq!(plan["kept_head"], saved.as_str(), "{plan}");
+    assert_eq!(state(&fx), before, "a dry run writes nothing");
+
+    let done = json(&_ws, &["repair", &id, "--discard-head", &other], 0);
+    assert_eq!(done["outcome"], "done", "{done}");
+    assert_eq!(done["discarded"].as_array().unwrap().len(), 1, "{done}");
+    let backup = done["backup_ref"].as_str().unwrap();
+    assert_eq!(git(&fx.path, &["rev-parse", backup]), other);
+    assert_eq!(reference(&fx, &id, "head"), saved);
+    assert_eq!(tips(&fx, &id), vec![saved.clone()]);
+    let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(landed["outcome"], "planned", "{landed}");
+    // the old head is still found through the change, and a later save adds nothing back
+    let shown = json(&fx.path, &["show", &other], 0);
+    assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
+    json(&fx.path, &["save", &id], 0);
+    assert_eq!(tips(&fx, &id), vec![saved]);
+}
+
+#[test]
+fn repair_discards_the_saved_head_and_moves_the_worktree_to_the_other_one() {
+    let (fx, id, ws, saved, other) = stray();
+    std::fs::write(ws.join("other"), "edited\n").unwrap();
+    let refused = json(&fx.path, &["repair", &id, "--discard-head", &saved], 1);
+    assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
+    git(&ws, &["checkout", "-q", "--", "other"]);
+
+    let done = json(&fx.path, &["repair", &id, "--discard-head", &saved], 0);
+    assert_eq!(done["kept_head"], other.as_str(), "{done}");
+    assert_eq!(reference(&fx, &id, "head"), other);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), other);
+    assert_eq!(tips(&fx, &id), vec![other.clone()]);
+    // new work on the kept head saves and leaves one work head
+    own(&ws, "more", "more\n", "more work");
+    json(&fx.path, &["save", &id], 0);
+    assert_eq!(tips(&fx, &id), vec![reference(&fx, &id, "head")]);
+}
+
+#[test]
+fn only_the_owner_discards_and_only_a_work_head() {
+    let (fx, id, _ws, _saved, other) = stray();
+    let claim = |agent: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(["claim", "--steal", &id, "--as", agent])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let run = |agent: &str, head: &str, exit: i32| -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_AGENT", agent)
+            .args(["change", "repair", &id, "--discard-head", head, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    claim("alpha");
+    let before = state(&fx);
+    let refused = run("beta", &other, 1);
+    assert_eq!(refused["error"]["code"], "claimed-by-other", "{refused}");
+    let refused = run("alpha", "0000", 1);
+    assert_eq!(refused["error"]["code"], "not-a-work-head", "{refused}");
+    assert_eq!(state(&fx), before);
+    assert_eq!(run("alpha", &other, 0)["outcome"], "done");
+    let refused = run("alpha", &reference(&fx, &id, "head"), 1);
+    assert_eq!(refused["error"]["code"], "one-work-head", "{refused}");
+}
