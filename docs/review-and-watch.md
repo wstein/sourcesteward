@@ -98,7 +98,14 @@ each call, including a preview. It sends a single work head to the named
 branch of a configured remote. Names in the `refs/` or `stw/` namespace,
 including a recorded publication branch, are refused. Repository-local
 mirror or push refspec configuration is refused before saving or sending
-anything. Before a push or preview, an open Change must have its commits
+anything.
+
+`publish` never writes a default or integration branch (`default-branch`, exit 1), with or without `--expect`
+and also as a preview: `main`, `master`, and the branch that `refs/remotes/origin/HEAD` or the `HEAD` of the
+chosen remote names, compared without regard to case. Only what this repository records is read; a default
+branch with another name is unknown while `<remote>/HEAD` is not set (`git remote set-head <remote> --auto`).
+
+Before a push or preview, an open Change must have its commits
 saved (`unsaved-commits`) and an independent CLEAR of its exact saved head
 (`review-required`). Successful publication records the `published` fact
 without changing the Change status.

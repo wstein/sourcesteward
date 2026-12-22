@@ -89,6 +89,55 @@ fn select_branch(change: &super::Change, branch: Option<&str>) -> Result<BranchR
     Ok(reference)
 }
 
+/// The remote to publish to: `--remote`, else the one this change published to last, else `origin`.
+fn remote_name(change: &Change, options: &Options) -> String {
+    options
+        .remote
+        .clone()
+        .or_else(|| {
+            change
+                .published()
+                .as_ref()
+                .and_then(|p| p["remote"].as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "origin".to_string())
+}
+
+/// The branch that `refs/remotes/<remote>/HEAD` names, as recorded in this repository.
+fn head_branch(ctx: &Ctx, remote: &str) -> Option<String> {
+    let prefix = format!("refs/remotes/{remote}/");
+    let head = ctx
+        .repo
+        .try_find_reference(&format!("{prefix}HEAD"))
+        .ok()??;
+    let gix::refs::TargetRef::Symbolic(name) = head.target() else {
+        return None;
+    };
+    let full = name.as_bstr().to_string();
+    full.strip_prefix(&prefix).map(str::to_string)
+}
+
+/// `publish` never writes the default or an integration branch, whatever the lease says: `main` and `master`
+/// (the targets of `land`), and what the HEAD of `origin` or of the chosen remote names. Case is ignored, as a
+/// remote may ignore it.
+fn check_destination(ctx: &Ctx, cid: &str, branch: &str, remote: &str) -> Result<()> {
+    let mut protected = vec!["main".to_string(), "master".to_string()];
+    protected.extend(head_branch(ctx, "origin"));
+    protected.extend(head_branch(ctx, remote));
+    if protected.iter().any(|p| p.eq_ignore_ascii_case(branch)) {
+        return Err(Refusal::new(
+            "default-branch",
+            format!(
+                "{} is a default or integration branch; publish never writes it, with or without --expect",
+                printable(branch)
+            ),
+            format!("stw change publish {cid} --branch NAME"),
+        ));
+    }
+    Ok(())
+}
+
 fn check_config(ctx: &Ctx, cid: &str) -> Result<()> {
     git_runner::check_config_for_publish(&ctx.main).map_err(|e| {
         Refusal::new(
@@ -120,6 +169,8 @@ pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
     let change = ctx.load(cid)?;
     require_publishable(&change)?;
     select_branch(&change, options.branch.as_deref())?;
+    let branch = options.branch.as_deref().unwrap_or_default();
+    check_destination(ctx, cid, branch, &remote_name(&change, options))?;
     checked_expect(cid, options.expect.as_deref())?;
     check_config(ctx, cid)
 }
@@ -140,6 +191,9 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let look = format!("stw change show {cid}");
     let reference = select_branch(&change, options.branch.as_deref())?;
     let explicit = checked_expect(cid, options.expect.as_deref())?;
+    let remote = remote_name(&change, &options);
+    let asked = options.branch.as_deref().unwrap_or_default();
+    check_destination(ctx, cid, asked, &remote)?;
     check_config(ctx, cid)?;
     // a landed change has no worktree: its stored head is the head to publish
     let (update, tip) = if change.closed {
@@ -192,10 +246,6 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             .and_then(|p| p[key].as_str())
             .map(str::to_string)
     };
-    let remote = options
-        .remote
-        .or_else(|| last_of("remote"))
-        .unwrap_or_else(|| "origin".to_string());
     let name = RemoteName::parse(&remote)
         .filter(|_| {
             ctx.repo

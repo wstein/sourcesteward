@@ -894,3 +894,53 @@ fn an_abandoned_change_is_not_published() {
     );
     assert_eq!(git(&bare, &["for-each-ref"]), "");
 }
+
+#[test]
+fn publish_refuses_the_default_and_integration_branches_before_anything_is_sent() {
+    let (fx, dir, bare) = published_repo();
+    let fork = dir.path().join("fork.git");
+    git(&fx.path, &["init", "-q", "--bare", fork.to_str().unwrap()]);
+    git(&fx.path, &["remote", "add", "fork", fork.to_str().unwrap()]);
+    git(&fx.path, &["push", "-q", "origin", "main"]);
+    let old = git(&bare, &["rev-parse", "main"]);
+    let (id, ws) = named(&fx, "x");
+    let head = commit(&ws, "one", "1\n", "one");
+    cleared(&fx, &id, &ws, &head, true);
+    let refused = |branch: &str, more: &[&str]| {
+        for dry_run in [false, true] {
+            let mut args = vec!["publish", &id, "--branch", branch];
+            args.extend(more);
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let doc = assert_publish_refused(&fx, &bare, &args, "default-branch", 1);
+            let message = doc["error"]["message"].as_str().unwrap();
+            assert!(message.contains("never writes"), "{doc}");
+        }
+    };
+    // the lease that names the remote main would let the push replace it
+    refused("main", &["--expect", &old]);
+    for branch in ["main", "master", "Main", "MASTER"] {
+        refused(branch, &[]);
+    }
+    // what origin/HEAD names, and what the HEAD of the chosen remote names
+    git(
+        &fx.path,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+    );
+    git(
+        &fx.path,
+        &["symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/release/next"],
+    );
+    refused("trunk", &[]);
+    refused("Trunk", &[]);
+    refused("trunk", &["--remote", "fork"]);
+    refused("release/next", &["--remote", "fork"]);
+    assert_eq!(git(&fork, &["for-each-ref"]), "");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), old);
+    // the default of another remote and a name that only contains one are ordinary branches
+    for branch in ["release/next", "main-fix", "topic/main"] {
+        json(&fx.path, &["publish", &id, "--branch", branch], 0);
+        assert_eq!(git(&bare, &["rev-parse", branch]), head);
+    }
+}
