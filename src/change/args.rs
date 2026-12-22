@@ -232,7 +232,7 @@ pub(super) enum ChangeCommand {
         /// Why the change is given up (optional; at most 240 characters, no control character; blank means none)
         #[arg(long, value_name = "TEXT")]
         reason: Option<String>,
-        /// Also close over changed, staged and untracked files (only the owner of the change): they move to the trash with the worktree (`reopen` is the way back)
+        /// Also close over changed, staged and untracked files (only the owner of the change): they move to the trash with the worktree. `reopen` is the way back until `stw change purge --apply` deletes the trash entry
         #[arg(long)]
         discard: bool,
         /// Show what would happen and write nothing

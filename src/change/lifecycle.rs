@@ -79,7 +79,12 @@ pub(super) fn abandon(
     report
         .text
         .push_str(&uncommitted_text(&uncommitted, "went"));
-    let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
+    // over unsaved work the one period that counts is that of the trash, named above
+    if uncommitted.is_empty() {
+        let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
+    } else {
+        let _ = writeln!(report.text, "way back: {way_back}");
+    }
     report.next(way_back, "bring the change and its worktree back");
     claim::forget(ctx, &cid, &mut report);
     report.field("id", json!(cid));
@@ -101,7 +106,7 @@ fn uncommitted_text(paths: &[String], verb: &str) -> String {
     let more = paths.len() - shown.len();
     format!(
         "uncommitted work {verb} to the trash with the worktree, staged state and ignored files included ({} path(s)): {}{}\n\
-         `reopen` brings it back until `stw change purge --apply` deletes the trash entry (after {} days, or beyond the size limit)\n",
+         `reopen` brings it back until `stw change purge --apply` deletes the trash entry ({} days after the closing, or earlier beyond the size limit)\n",
         paths.len(),
         shown.join(", "),
         if more > 0 {

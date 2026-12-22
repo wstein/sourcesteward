@@ -2781,7 +2781,7 @@ Options:
           Why the change is given up (optional; at most 240 characters, no control character; blank means none)
 
       --discard
-          Also close over changed, staged and untracked files (only the owner of the change): they move to the trash with the worktree (`reopen` is the way back)
+          Also close over changed, staged and untracked files (only the owner of the change): they move to the trash with the worktree. `reopen` is the way back until `stw change purge --apply` deletes the trash entry
 
       --dry-run
           Show what would happen and write nothing
