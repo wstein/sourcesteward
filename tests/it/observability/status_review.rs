@@ -1516,16 +1516,16 @@ fn long_base_names_are_cut_in_hints_and_json() {
         "{text}"
     );
     let json = prs_json(&run_review(&api, &["--json"]));
-    assert_eq!(json[0]["base"], json!(format!("{}…", "x".repeat(200))));
+    assert_eq!(json[0]["base"], json!("x".repeat(200)));
     assert_eq!(
         json[0]["default_branch"],
-        json!(format!("{}…", "y".repeat(200)))
+        json!("y".repeat(200))
     );
 }
 
 #[test]
-fn truncated_review_branch_json_marks_the_truncation() {
+fn truncated_review_branch_json_keeps_no_display_marker() {
     let head = format!("{}\u{202e}suffix", "x".repeat(199));
     let value = stw::status_review::esc_opt_cut(&head, 200);
-    assert_eq!(value, json!(format!("{}\\u{{202e}}…", "x".repeat(199))));
+    assert_eq!(value, json!(format!("{}\\u{{202e}}", "x".repeat(199))));
 }

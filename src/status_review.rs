@@ -334,12 +334,12 @@ fn esc_cut(s: &str, max: usize) -> String {
     text
 }
 
-/// A branch name for the JSON: escaped and cut, null when empty.
+/// A branch name for the JSON: escaped and cut without a display marker, null when empty.
 pub fn esc_opt_cut(s: &str, max: usize) -> Value {
     if s.is_empty() {
         Value::Null
     } else {
-        Value::String(esc_cut(s, max))
+        Value::String(escape_untrusted(s, max).0)
     }
 }
 
