@@ -979,6 +979,36 @@ impl Op {
         }
     }
 
+    /// The git subcommand of the fixed vector, for messages (the leading `-c <value>` pairs are skipped).
+    fn subcommand(&self) -> String {
+        let mut args = self.args().into_iter();
+        while let Some(arg) = args.next() {
+            if arg != "-c" {
+                return arg;
+            }
+            args.next();
+        }
+        String::new()
+    }
+
+    /// Whether a successful call may return although stdout was not closed: only fetches, clones and pushes whose
+    /// stdout nothing reads after success, because a helper of the transport may keep the pipe open. A failed call
+    /// is not covered (`push --porcelain` says why on stdout). `DataPush` reads the sent records from stdout.
+    fn stdout_may_stay_open(&self) -> bool {
+        matches!(
+            self,
+            Op::FetchOrigin
+                | Op::FetchOriginPrune { .. }
+                | Op::FetchOriginNoPruneTags
+                | Op::FetchPullHead { .. }
+                | Op::DataFetch { .. }
+                | Op::Clone { .. }
+                | Op::PublishBranch { .. }
+                | Op::PushFastForward { .. }
+                | Op::DeleteRemoteBranch { .. }
+        )
+    }
+
     /// A variable part out of range (a pull request number of 0).
     fn validate(&self) -> std::result::Result<(), GitError> {
         match self {
@@ -1566,6 +1596,15 @@ impl Default for Limits {
     }
 }
 
+/// Why stdout was not read to its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// The pipe was still open at the time limit: a process git started holds it.
+    StillOpen { secs: u64 },
+    /// Reading the pipe failed.
+    ReadFailed(String),
+}
+
 /// Typed failures. `is_unsupported` ones mean "this machine cannot do the step" (exit 1, result `unsupported`).
 #[derive(Debug)]
 pub enum GitError {
@@ -1591,6 +1630,13 @@ pub enum GitError {
     Exit {
         code: Option<i32>,
         stderr: String,
+    },
+    /// The standard output of git was not read to its end; what was read is not used. `code` is the exit status
+    /// of git, `None` after a signal.
+    IncompleteOutput {
+        command: String,
+        code: Option<i32>,
+        cause: Unread,
     },
     /// The process could not be started.
     Spawn(String),
@@ -1620,6 +1666,7 @@ impl GitError {
             GitError::Timeout { .. } => "timeout",
             GitError::OutputLimit { .. } => "output-limit",
             GitError::Exit { .. } => "exit",
+            GitError::IncompleteOutput { .. } => "incomplete-output",
             GitError::Spawn(_) => "spawn",
             GitError::Repo(_) => "repository",
             GitError::Refused { .. } => "refused-config",
@@ -1675,6 +1722,27 @@ impl std::fmt::Display for GitError {
                 Some(c) => write!(f, "git exited with status {c}: {stderr}"),
                 None => write!(f, "git was terminated by a signal: {stderr}"),
             },
+            GitError::IncompleteOutput {
+                command,
+                code,
+                cause,
+            } => {
+                let exit = match code {
+                    Some(c) => format!("git exited with status {c}"),
+                    None => "git was terminated by a signal".to_string(),
+                };
+                let cause = match cause {
+                    Unread::StillOpen { secs } => format!(
+                        "another process still held it open after {secs} seconds; end that process"
+                    ),
+                    Unread::ReadFailed(m) => format!("reading it failed: {m}"),
+                };
+                write!(
+                    f,
+                    "the standard output of git {command} was not read to its end, so it is not used ({exit}; \
+                     {cause}). The step may have taken effect: check `git status`, then run stw again"
+                )
+            }
             GitError::Spawn(m) => write!(f, "git could not be started: {m}"),
             GitError::Repo(m) => write!(f, "repository path refused: {m}"),
             GitError::Argument(m) => write!(f, "invalid argument: {m}"),
@@ -1742,6 +1810,17 @@ struct DetectedVersion {
 enum VersionFailure {
     NotFound,
     Found(String),
+    Unread(Option<i32>, Unread),
+}
+
+impl From<GitError> for VersionFailure {
+    /// A `git --version` call that failed: an unread answer stays that, everything else is what was found.
+    fn from(error: GitError) -> VersionFailure {
+        match error {
+            GitError::IncompleteOutput { code, cause, .. } => VersionFailure::Unread(code, cause),
+            other => VersionFailure::Found(other.to_string()),
+        }
+    }
 }
 
 static SHARED: OnceLock<Runner> = OnceLock::new();
@@ -1833,6 +1912,8 @@ impl Runner {
                     timeout: Duration::from_secs(10),
                 },
                 None,
+                "--version",
+                false,
             ) {
                 Ok((st, out, _)) if st.success() => {
                     let text = String::from_utf8_lossy(&out).into_owned();
@@ -1853,12 +1934,17 @@ impl Runner {
                     String::from_utf8_lossy(&out),
                     String::from_utf8_lossy(&err)
                 )))),
-                Err(e) => Err(VersionFailure::Found(e.to_string())),
+                Err(e) => Err(VersionFailure::from(e)),
             }
         });
         match cached {
             Ok(v) => Ok(v),
             Err(VersionFailure::NotFound) => Err(GitError::NotFound),
+            Err(VersionFailure::Unread(code, cause)) => Err(GitError::IncompleteOutput {
+                command: "--version".to_string(),
+                code: *code,
+                cause: cause.clone(),
+            }),
             Err(VersionFailure::Found(f)) => Err(GitError::Version {
                 found: f.clone(),
                 // the real requirement is attached by `run`; version() alone reports the lowest
@@ -2102,7 +2188,14 @@ impl Runner {
             | Op::LandFastForward { .. } => GroupMode::Own,
             _ => self.group,
         };
-        let (status, stdout, stderr) = self.exec_in(cmd, &limits, input, group)?;
+        let (status, stdout, stderr) = self.exec_in(
+            cmd,
+            &limits,
+            input,
+            group,
+            &op.subcommand(),
+            op.stdout_may_stay_open(),
+        )?;
         let mut text = String::from_utf8_lossy(&stderr).into_owned();
         // `push --porcelain` says why a ref was rejected on stdout
         if matches!(
@@ -2141,8 +2234,10 @@ impl Runner {
         cmd: Command,
         limits: &Limits,
         input: Option<&[u8]>,
+        command: &str,
+        may_stay_open: bool,
     ) -> std::result::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), GitError> {
-        self.exec_in(cmd, limits, input, self.group)
+        self.exec_in(cmd, limits, input, self.group, command, may_stay_open)
     }
 
     fn exec_in(
@@ -2151,6 +2246,8 @@ impl Runner {
         limits: &Limits,
         input: Option<&[u8]>,
         group: GroupMode,
+        command: &str,
+        may_stay_open: bool,
     ) -> std::result::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), GitError> {
         // Without a terminal git gets its own process group: a timeout or output limit then kills it together
         // with the helpers it started (ssh, upload-pack) that still hold the pipes. With a terminal it stays
@@ -2198,7 +2295,7 @@ impl Runner {
                 let _ = stdin.write_all(&bytes);
             });
         }
-        let (tx, rx) = mpsc::channel::<(bool, Option<Vec<u8>>)>();
+        let (tx, rx) = mpsc::channel::<(bool, Chunk)>();
         let streams: [(bool, Option<Box<dyn Read + Send>>); 2] = [
             (false, child.stdout.take().map(|s| Box::new(s) as _)),
             (true, child.stderr.take().map(|s| Box::new(s) as _)),
@@ -2206,36 +2303,27 @@ impl Runner {
         for (is_err, stream) in streams {
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let Some(mut r) = stream else {
-                    let _ = tx.send((is_err, None));
+                let Some(r) = stream else {
+                    let _ = tx.send((is_err, Chunk::End));
                     return;
                 };
-                let mut buf = [0u8; 8192];
-                loop {
-                    match r.read(&mut buf) {
-                        Ok(0) | Err(_) => {
-                            let _ = tx.send((is_err, None));
-                            return;
-                        }
-                        Ok(n) => {
-                            if tx.send((is_err, Some(buf[..n].to_vec()))).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                }
+                pump(r, |chunk| tx.send((is_err, chunk)).is_ok());
             });
         }
         drop(tx);
         let deadline = Instant::now() + limits.timeout;
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let mut open = 2;
+        let mut stdout = Stdout::Open;
+        let mut stderr_done = false;
         let mut exited: Option<(std::process::ExitStatus, Instant)> = None;
-        // After git exited, a background helper (an ssh control master) may keep the pipes open: wait briefly.
+        // After git exited, a background helper (an ssh control master) may keep a pipe open. stderr is only
+        // message text next to the exit status: wait for it briefly. stdout is data: wait to its end, within the
+        // time limit (see `Op::stdout_may_stay_open` for the exception).
         const GRACE: Duration = Duration::from_millis(300);
         loop {
+            let mut idle = false;
             match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok((is_err, Some(chunk))) => {
+                Ok((is_err, Chunk::Data(chunk))) => {
                     let (buf, max, name) = if is_err {
                         (&mut err, limits.max_stderr, "stderr")
                     } else {
@@ -2251,9 +2339,19 @@ impl Runner {
                         });
                     }
                 }
-                Ok((_, None)) => open -= 1,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => open = 0,
+                Ok((false, Chunk::End)) => stdout = Stdout::Complete,
+                Ok((false, Chunk::Failed(m))) => stdout = Stdout::Broken(m),
+                Ok((true, _)) => stderr_done = true,
+                Err(mpsc::RecvTimeoutError::Timeout) => idle = true,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    idle = true;
+                    stderr_done = true;
+                    if matches!(stdout, Stdout::Open) {
+                        stdout = Stdout::Broken("the reader stopped".into());
+                    }
+                    // both pipes are often closed just before the exit status is there
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
             if exited.is_none() {
                 if let Ok(Some(st)) = child.try_wait() {
@@ -2261,8 +2359,28 @@ impl Runner {
                 }
             }
             match exited {
-                Some((st, at)) if open == 0 || at.elapsed() > GRACE => return Ok((st, out, err)),
-                Some(_) => {}
+                Some((st, at)) => {
+                    let late = at.elapsed() > GRACE;
+                    let end = Ending {
+                        stderr_done,
+                        success: st.success(),
+                        late,
+                        idle,
+                        expired: late && Instant::now() >= deadline,
+                        may_stay_open,
+                    };
+                    match end.verdict(&stdout, limits.timeout.as_secs().max(1)) {
+                        None => {}
+                        Some(Ok(())) => return Ok((st, out, err)),
+                        Some(Err(cause)) => {
+                            return Err(GitError::IncompleteOutput {
+                                command: command.to_string(),
+                                code: st.code(),
+                                cause,
+                            })
+                        }
+                    }
+                }
                 None if Instant::now() >= deadline => {
                     kill_child(&mut child, own_group);
                     let _ = child.wait();
@@ -2272,6 +2390,67 @@ impl Runner {
                 }
                 None => {}
             }
+        }
+    }
+}
+
+/// One message of a pipe reader.
+#[derive(Debug, PartialEq, Eq)]
+enum Chunk {
+    Data(Vec<u8>),
+    /// End of file.
+    End,
+    /// A read error: this is not the end of the output.
+    Failed(String),
+}
+
+/// Read `r` to its end and hand every chunk to `send`, until that returns false.
+fn pump(mut r: impl Read, mut send: impl FnMut(Chunk) -> bool) {
+    let mut buf = [0u8; 8192];
+    loop {
+        let chunk = match r.read(&mut buf) {
+            Ok(0) => Chunk::End,
+            Ok(n) => Chunk::Data(buf[..n].to_vec()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => Chunk::Failed(e.to_string()),
+        };
+        let last = !matches!(chunk, Chunk::Data(_));
+        if !send(chunk) || last {
+            return;
+        }
+    }
+}
+
+/// What is known about stdout.
+enum Stdout {
+    Open,
+    Complete,
+    Broken(String),
+}
+
+/// The state after git exited.
+#[derive(Clone, Copy)]
+struct Ending {
+    stderr_done: bool,
+    success: bool,
+    /// The grace time after the exit is over.
+    late: bool,
+    /// No chunk was waiting.
+    idle: bool,
+    /// The time limit of the call is over (and the grace time).
+    expired: bool,
+    may_stay_open: bool,
+}
+
+impl Ending {
+    /// `None`: keep reading. `Ok`: the output can be returned. `Err`: stdout is incomplete.
+    fn verdict(self, stdout: &Stdout, secs: u64) -> Option<std::result::Result<(), Unread>> {
+        let give_up = self.late && (self.idle || self.expired);
+        match stdout {
+            Stdout::Broken(m) => Some(Err(Unread::ReadFailed(m.clone()))),
+            Stdout::Complete => (self.stderr_done || give_up).then_some(Ok(())),
+            Stdout::Open if self.may_stay_open && self.success && give_up => Some(Ok(())),
+            Stdout::Open => self.expired.then_some(Err(Unread::StillOpen { secs })),
         }
     }
 }
@@ -2588,5 +2767,120 @@ mod move_branch_args {
             .position(|arg| arg == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
             .unwrap();
         assert!(new_at + 1 == expected_at);
+    }
+}
+
+#[cfg(test)]
+mod incomplete_output {
+    use super::{
+        pump, Chunk, Ending, GitError, Op, RemoteName, Runner, Stdout, Unread, VersionFailure,
+    };
+    use std::io::{Error, ErrorKind, Read};
+
+    struct Script(Vec<std::io::Result<&'static [u8]>>);
+
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let bytes = self.0.remove(0)?;
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Ok(bytes.len())
+        }
+    }
+
+    #[test]
+    fn a_read_error_is_not_the_end_of_the_output_and_an_interrupted_read_is_repeated() {
+        let mut seen = Vec::new();
+        pump(
+            Script(vec![
+                Err(Error::from(ErrorKind::Interrupted)),
+                Ok(b"a"),
+                Err(Error::other("boom")),
+            ]),
+            |chunk| {
+                seen.push(chunk);
+                true
+            },
+        );
+        assert_eq!(
+            seen,
+            [Chunk::Data(b"a".to_vec()), Chunk::Failed("boom".into())]
+        );
+    }
+
+    #[test]
+    fn only_transport_operations_with_unread_stdout_accept_a_held_pipe() {
+        let remote = RemoteName::parse("origin").unwrap();
+        assert!(Op::FetchOrigin.stdout_may_stay_open());
+        assert!(Op::DataFetch {
+            remote: remote.clone()
+        }
+        .stdout_may_stay_open());
+        // `stw data push` reads the records it sent from stdout
+        assert!(!Op::DataPush {
+            remote,
+            refs: Vec::new()
+        }
+        .stdout_may_stay_open());
+        assert!(!Op::CheckoutClone.stdout_may_stay_open());
+    }
+
+    #[test]
+    fn an_incomplete_version_answer_is_not_turned_into_a_found_version() {
+        let cause = Unread::StillOpen { secs: 10 };
+        let failure = VersionFailure::from(GitError::IncompleteOutput {
+            command: "--version".into(),
+            code: Some(0),
+            cause: cause.clone(),
+        });
+        assert!(
+            matches!(&failure, VersionFailure::Unread(Some(0), c) if *c == cause),
+            "{failure:?}"
+        );
+        let other = VersionFailure::from(GitError::Timeout { secs: 10 });
+        assert!(matches!(other, VersionFailure::Found(_)), "{other:?}");
+    }
+
+    #[test]
+    fn an_unread_version_is_its_own_error_not_a_version() {
+        let runner = Runner::from_env(Vec::new());
+        let cause = Unread::StillOpen { secs: 10 };
+        assert!(runner
+            .version
+            .set(Err(VersionFailure::Unread(Some(0), cause)))
+            .is_ok());
+        let error = runner.version().unwrap_err();
+        assert_eq!(error.kind(), "incomplete-output", "{error:?}");
+        assert!(error.to_string().contains("git --version"), "{error}");
+    }
+
+    #[test]
+    fn a_broken_stdout_is_an_error_even_where_an_open_one_is_accepted() {
+        let end = Ending {
+            stderr_done: true,
+            success: true,
+            late: true,
+            idle: true,
+            expired: false,
+            may_stay_open: true,
+        };
+        assert_eq!(
+            end.verdict(&Stdout::Broken("boom".into()), 1),
+            Some(Err(Unread::ReadFailed("boom".into())))
+        );
+        assert_eq!(end.verdict(&Stdout::Open, 1), Some(Ok(())));
+        // the exception covers a successful call only
+        let failed = Ending {
+            success: false,
+            ..end
+        };
+        assert_eq!(failed.verdict(&Stdout::Open, 1), None);
+        let expired = Ending {
+            expired: true,
+            ..failed
+        };
+        assert_eq!(
+            expired.verdict(&Stdout::Open, 1),
+            Some(Err(Unread::StillOpen { secs: 1 }))
+        );
     }
 }

@@ -551,6 +551,7 @@ fn reset_failure(error: GitError, backup_ref: &str, expect: ObjectId) -> Error {
     match error {
         GitError::Timeout { .. }
         | GitError::OutputLimit { .. }
+        | GitError::IncompleteOutput { .. }
         | GitError::Exit { code: None, .. } => Error::repository(format!(
             "git reset --keep did not finish ({text}): the branch and the work tree may be changed in part; look at `git status` and `git reflog`. The backup {backup_ref} stays ({expect})"
         )),
@@ -576,6 +577,14 @@ mod reset_failure_tests {
         assert!(message.contains("may be changed in part"), "{message}");
         assert!(!message.contains("branch was not changed"), "{message}");
         assert!(message.contains("refs/stw/backup/1/1"), "{message}");
+
+        let unread = GitError::IncompleteOutput {
+            command: "reset".into(),
+            code: Some(0),
+            cause: crate::git_runner::Unread::StillOpen { secs: 120 },
+        };
+        let message = reset_failure(unread, "refs/stw/backup/1/1", expect).to_string();
+        assert!(message.contains("may be changed in part"), "{message}");
     }
 }
 

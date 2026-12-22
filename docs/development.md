@@ -68,7 +68,7 @@ detection, no warning, no test).
 
 gix would start `ssh` or `git-upload-pack` itself for the first row; stw never hands such a URL to gix
 (`tests/it/git_operations/remote_kinds.rs` puts fake `ssh`, `git-upload-pack` and `git` first on `PATH` and checks that only the runner
-starts `git`). `via`, and `git_error` (`not-found`, `version`, `unknown-option`, `timeout`, `output-limit`, `exit`,
+starts `git`). `via`, and `git_error` (`not-found`, `version`, `unknown-option`, `timeout`, `output-limit`, `incomplete-output`, `exit`,
 `spawn`, `repository`, `refused-config`) appear in the repository entry of `sync` and in `agent_rules` only when a fetch ran. Credentials in a remote URL
 and GitHub tokens are never printed. `status` without `--fetch`, `tidy plan` and `sync --plan --offline` never fetch; `sync --plan` fetches like a run. `git://` was not exercised
 against a server (UNKNOWN beyond the error path).
@@ -93,7 +93,9 @@ Runner rules (`src/git_runner.rs`):
   `PAGER`, `LANG*`, `LC_*`, `GH_TOKEN`, `GITHUB_TOKEN`. Fixed: `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`,
   `GIT_PAGER=cat`, `GIT_EDITOR=true`, `GIT_ALLOW_PROTOCOL=file:ssh:git:http:https`, `GIT_CEILING_DIRECTORIES` = parent of
   the repository. The user's Git configuration and identity stay in effect; stw sets no author or committer.
-- Time (120 s) and output (1 MiB per stream) are bounded; the process group depends on the terminal. Without a terminal on stdin or stderr (agents, CI) git runs in its own process group, and a timeout or output limit kills the whole group, helpers holding the pipes included. With a terminal git stays in stw's foreground group, as plain git: prompts (ssh host key, passphrase) and Ctrl-C work, and a timeout or output limit kills git only, so a helper it started can outlive it. ssh options are the user's (`BatchMode` is not forced): without a terminal a host-key prompt cannot be answered and blocks until the time limit. `git --version` is read once
+- Time (120 s) and output (1 MiB per stream) are bounded; the process group depends on the terminal. Without a terminal on stdin or stderr (agents, CI) git runs in its own process group, and a timeout or output limit kills the whole group, helpers holding the pipes included. With a terminal git stays in stw's foreground group, as plain git: prompts (ssh host key, passphrase) and Ctrl-C work, and a timeout or output limit kills git only, so a helper it started can outlive it. ssh options are the user's (`BatchMode` is not forced): without a terminal a host-key prompt cannot be answered and blocks until the time limit.
+  A result counts only when git's standard output was read to its end: after git exited, stw waits for it within the time limit and otherwise fails with `incomplete-output` (also when reading fails). Exception: a successful fetch, clone or branch push, whose standard output stw does not read, returns after 300 ms although a transport helper still holds the pipe; a failed one and the push of the data store do not. An open or cut standard error is no error: it is message text next to the exit status.
+- `git --version` is read once
   per run; the minimum per command is in "Git versions" below. A spawn that fails with ETXTBSY is retried.
 - Errors are typed (`GitError`) and redacted: URL user info, GitHub token shapes, `Authorization:` values and the values of
   `GH_TOKEN`/`GITHUB_TOKEN` never reach output.

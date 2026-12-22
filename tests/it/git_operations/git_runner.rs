@@ -1434,3 +1434,130 @@ fn the_add_config_check_refuses_program_keys_in_workspace_and_clone() {
         Err(GitError::Refused { .. })
     ));
 }
+
+// ---- output that was not read to its end ------------------------------------------------------
+
+/// A runner over a fake git in `t/bin` and an empty repository `t/repo`.
+fn pipe_fixture(script_body: &str, timeout: Duration) -> (tempfile::TempDir, Runner, PathBuf) {
+    let t = tmp();
+    let bin = t.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let repo = t.path().join("repo");
+    gix::init(&repo).unwrap();
+    fake_git(&bin, "2.47.3", script_body);
+    let r = runner_with(&bin, &[]).limits(Limits {
+        timeout,
+        ..Limits::default()
+    });
+    (t, r, repo)
+}
+
+#[test]
+fn a_version_that_arrives_after_git_exited_is_still_read() {
+    let t = tmp();
+    let bin = t.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    script(
+        &bin,
+        "git",
+        "(sleep 1; echo 'git version 2.47.3') &\nexit 0",
+    );
+    assert_eq!(runner_with(&bin, &[]).version().unwrap(), Version(2, 47, 3));
+}
+
+#[test]
+fn output_that_arrives_after_git_exited_is_still_read() {
+    let (_t, r, repo) = pipe_fixture("(sleep 1; echo late) &\nexit 0", Duration::from_secs(30));
+    let out = r
+        .run(
+            &repo,
+            Op::SubmoduleSync {
+                path: stw::add::SubPath::parse("sub").unwrap(),
+            },
+        )
+        .unwrap();
+    assert_eq!(out.stdout, b"late\n");
+}
+
+#[test]
+fn stdout_still_open_at_the_time_limit_is_an_error_not_a_success() {
+    let (_t, r, repo) = pipe_fixture("echo part\nsleep 2 &\nexit 0", Duration::from_millis(600));
+    let e = r.run(&repo, Op::CheckoutClone).unwrap_err();
+    assert_eq!(e.kind(), "incomplete-output", "{e:?}");
+    let shown = e.to_string();
+    for part in ["git reset", "standard output", "status 0", "git status"] {
+        assert!(shown.contains(part), "{part} missing in {shown}");
+    }
+}
+
+#[test]
+fn a_helper_holding_stdout_does_not_fail_a_successful_fetch() {
+    let (_t, r, repo) = pipe_fixture("sleep 2 &\nexit 0", Duration::from_secs(30));
+    let start = std::time::Instant::now();
+    r.run(&repo, Op::FetchOrigin).unwrap();
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_failed_push_needs_the_whole_porcelain_output() {
+    // the reason of a rejected ref is on stdout: the exception for a held pipe is for successful calls only
+    let (_t, r, repo) = pipe_fixture(
+        "(sleep 1; echo '! [rejected]') &\nexit 1",
+        Duration::from_secs(30),
+    );
+    let e = r.run(&repo, push_fast_forward()).unwrap_err();
+    assert!(e.to_string().contains("[rejected]"), "{e}");
+}
+
+#[test]
+fn a_helper_holding_stderr_only_is_not_an_error() {
+    let (_t, r, repo) = pipe_fixture(
+        "echo data\nsleep 2 >/dev/null &\nexit 0",
+        Duration::from_secs(30),
+    );
+    let start = std::time::Instant::now();
+    let out = r.run(&repo, Op::CheckoutClone).unwrap();
+    assert_eq!(out.stdout, b"data\n");
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+fn push_fast_forward() -> Op {
+    let id = stw::git_runner::Hex40::parse(&"a".repeat(40)).unwrap();
+    Op::PushFastForward {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        branch: stw::git_runner::BranchRef::parse("refs/heads/topic").unwrap(),
+        new: id,
+    }
+}
+
+#[test]
+fn a_late_diff_and_patch_id_are_not_read_as_empty() {
+    // an empty diff or patch-id is the refusal `empty-review-range` of the review commands
+    let (_t, r, repo) = pipe_fixture(
+        "exec 3<&0\n(sleep 1; cat <&3; echo answer) &\nexit 0",
+        Duration::from_secs(30),
+    );
+    let id = stw::git_runner::Hex40::parse(&"a".repeat(40)).unwrap();
+    let diff = r
+        .run(
+            &repo,
+            Op::DiffRange {
+                base: id.clone(),
+                head: id,
+            },
+        )
+        .unwrap();
+    assert_eq!(diff.stdout, b"answer\n");
+    let patch_id = r
+        .run_with_stdin(&repo, Op::PatchIdStable, Some(b"diff\n"))
+        .unwrap();
+    assert_eq!(patch_id.stdout, b"diff\nanswer\n");
+}
