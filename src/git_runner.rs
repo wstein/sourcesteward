@@ -1370,9 +1370,7 @@ impl Op {
             | Op::DeleteRemoteBranch { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
-            | Op::DataPush { .. } => {
-                "file:ssh:git:http:https"
-            }
+            | Op::DataPush { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
             Op::FetchPullHead { .. } => "file:ssh",
             _ => "none",
