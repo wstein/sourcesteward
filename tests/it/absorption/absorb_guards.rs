@@ -114,6 +114,16 @@ fn unmerged_index_is_refused() {
 }
 
 #[test]
+fn an_index_entry_at_only_stage_one_is_refused() {
+    let fx = Fx::new();
+    fx.commit1("a.txt", "base\n", "feat: base");
+    let blob = fx.g(&["rev-parse", "HEAD:a.txt"]);
+    fx.index_info(format!("0 {}\ta.txt\n100644 {blob} 1\ta.txt\n", "0".repeat(40)).as_bytes());
+    assert_eq!(fx.g(&["ls-files", "--stage"]), format!("100644 {blob} 1\ta.txt"));
+    fx.error("unmerged-index", &[]);
+}
+
+#[test]
 fn git_environment_overrides_are_refused() {
     let fx = Fx::new();
     let (_c1, _c2, _c3, t3) = fx.base10(false);

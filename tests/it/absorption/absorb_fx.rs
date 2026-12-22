@@ -152,6 +152,22 @@ impl Fx {
         }
     }
 
+    /// Populate test-owned index entries using Git's index-info input format.
+    pub fn index_info(&self, entries: &[u8]) {
+        use std::{io::Write, process::Stdio};
+        let mut child = self
+            .base_command(&which_git(), &self.r)
+            .args(["update-index", "--index-info"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(entries).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
     pub fn g_ok(&self, args: &[&str]) -> Out {
         self.g_in(&self.r, args, &[])
     }

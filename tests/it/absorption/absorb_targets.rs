@@ -406,6 +406,35 @@ fn a_subject_that_is_not_unique_in_the_stack_uses_the_full_sha() {
 }
 
 #[test]
+fn two_targets_with_the_same_subject_get_separate_fixups() {
+    let fx = Fx::new();
+    let text = l(6);
+    let first = fx.commit1("a.txt", &text, "fix: same");
+    let second = fx.commit1("b.txt", &text, "fix: same");
+    fx.stage1("a.txt", &replace_line(&text, 2, "fixed a"));
+    fx.stage1("b.txt", &replace_line(&text, 2, "fixed b"));
+    let plan = fx.plan(&[]);
+    let fixups = plan["fixups"].as_array().unwrap();
+    assert_eq!(fixups.len(), 2, "{plan}");
+    for id in [first, second] {
+        let fixup = fixups.iter().find(|row| row["target"] == id).unwrap();
+        assert_eq!(fixup["subject"], format!("fixup! {id}"));
+        assert_eq!(fixup["hunks"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn the_fixup_subject_trims_each_line_of_the_first_paragraph() {
+    let fx = Fx::new();
+    let text = l(6);
+    fx.stage1("a.txt", &text);
+    fx.g(&["commit", "-q", "--cleanup=verbatim", "-m", "feat: first  \ncontinued\t  \n\nbody"]);
+    fx.stage1("a.txt", &replace_line(&text, 2, "fixed"));
+    let plan = fx.plan(&[]);
+    assert_eq!(plan["fixups"][0]["subject"], "fixup! feat: first continued");
+}
+
+#[test]
 fn rewrite_counts_the_target_and_its_descendants() {
     let fx = Fx::new();
     let (_c1, c2, c3, t3) = fx.base10(false);
