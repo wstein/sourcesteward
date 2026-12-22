@@ -432,7 +432,7 @@ fn fetch_first(path: &Path, gh: Option<&Client>) -> FetchFact {
         state: f.label(),
         via: f.via,
         error,
-        error_escaped: f.git_error == Some("refused-refspec"),
+        error_escaped: false,
     }
 }
 
@@ -1279,6 +1279,7 @@ fn hooks_line(h: &HookHint) -> Option<String> {
         Some(Blocked::ForeignHook) => "another hook is in place",
         Some(Blocked::HooksDirSymlink) => "the hooks directory is a symbolic link",
         Some(Blocked::HooksDirUnusable) => "the hooks directory is not readable",
+        Some(Blocked::HooksDirNotDirectory) => "the hooks path is not a directory",
         Some(Blocked::HookNotExecutable) => return Some(
             "op log hooks: not active, an own hook is not executable; see: stw oplog hooks status"
                 .into(),

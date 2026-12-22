@@ -97,6 +97,17 @@ fn both_hooks_ours_show_nothing() {
 }
 
 #[test]
+fn a_linked_worktree_reports_hooks_installed_in_the_common_directory() {
+    let fx = fixture();
+    install(&fx);
+    let wt = add_worktree(&fx, "hook-hint", "main", true, false);
+    let repo = stw::repo::open(&wt).unwrap();
+    let hint = stw::oplog::hooks::hint_of(&repo);
+    assert_eq!(hint.state, "installed");
+    assert!(hint.missing.is_empty());
+}
+
+#[test]
 fn a_non_executable_own_hook_gives_status_advice() {
     use std::os::unix::fs::PermissionsExt;
     let fx = fixture();
@@ -182,7 +193,7 @@ fn a_hooks_path_that_is_a_regular_file_gives_no_install_advice() {
     }
     std::fs::write(&dir, "not a directory").unwrap();
     let (_, text) = status(&fx);
-    assert!(text.contains("hooks directory"), "{text}");
+    assert!(text.contains("the hooks path is not a directory"), "{text}");
     assert!(!text.contains("install with"), "{text}");
     assert_eq!(
         hooks(&status_json(&fx)),
@@ -215,7 +226,7 @@ fn an_unreadable_hooks_directory_gives_no_install_advice() {
         eprintln!("directory modes do not prevent reads here: not run");
         return;
     }
-    assert!(text.contains("hooks directory"), "{text}");
+    assert!(text.contains("the hooks directory is not readable"), "{text}");
     assert!(!text.contains("install with"), "{text}");
     let fields = hooks(&serde_json::from_slice(&json_output.stdout).unwrap());
     assert_eq!(
@@ -283,6 +294,7 @@ fn a_hooks_directory_that_is_a_link_is_blocked() {
     let fx = fixture();
     let target = fx.path.join("elsewhere");
     std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join(POST), "a preexisting file\n").unwrap();
     std::fs::remove_dir_all(hooks_dir(&fx)).unwrap();
     std::os::unix::fs::symlink(&target, hooks_dir(&fx)).unwrap();
     let (_, t) = status(&fx);

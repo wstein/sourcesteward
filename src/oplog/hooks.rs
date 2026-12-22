@@ -286,6 +286,7 @@ pub enum Blocked {
     ForeignHook,
     HooksDirSymlink,
     HooksDirUnusable,
+    HooksDirNotDirectory,
     HookNotExecutable,
 }
 
@@ -295,7 +296,7 @@ impl Blocked {
             Blocked::HooksPath => "hooks-path",
             Blocked::ForeignHook => "foreign-hook",
             Blocked::HooksDirSymlink => "hooks-dir-symlink",
-            Blocked::HooksDirUnusable => "hooks-dir-unusable",
+            Blocked::HooksDirUnusable | Blocked::HooksDirNotDirectory => "hooks-dir-unusable",
             Blocked::HookNotExecutable => "hook-not-executable",
         }
     }
@@ -333,6 +334,8 @@ pub fn hint_of(repo: &gix::Repository) -> HookHint {
         Some(Blocked::HooksPath)
     } else if link {
         Some(Blocked::HooksDirSymlink)
+    } else if fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+        Some(Blocked::HooksDirNotDirectory)
     } else if hooks_dir_unusable(&dir) {
         Some(Blocked::HooksDirUnusable)
     } else if states.contains(&State::Foreign) {
