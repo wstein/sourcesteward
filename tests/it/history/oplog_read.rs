@@ -963,6 +963,14 @@ fn merges_splits_cycles_and_repeated_commits_are_flagged() {
         .iter()
         .map(|x| x["flags"].as_str().unwrap().to_string())
         .collect();
+    let commits: Vec<_> = n
+        .iter()
+        .map(|node| node["commit"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        commits,
+        [c.as_str(), a.as_str(), c.as_str(), b.as_str(), a.as_str()]
+    );
     assert!(flags[0].contains("merge=2"), "{flags:?}");
     assert!(flags.iter().any(|f| f.contains("split=2")), "{flags:?}");
     assert!(flags.iter().any(|f| f == "cycle"), "{flags:?}");
