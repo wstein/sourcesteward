@@ -162,7 +162,7 @@ and `status_now_offset_seconds`.
 
 ## What is not exported
 
-The corpus leaves 33 top-level Go tests unexported (files, locks, signals, processes and Go sources); they are listed in the README of the crate
-and are written by hand in W1 and W4 (journal truncation and corruption, state directory modes, lock, heartbeat file,
+The corpus leaves 33 top-level Go tests unexported (files, locks, signals, processes and Go sources); they are listed in
+[Watch scenarios (port corpus)](../../../docs/review-and-watch.md#watch-scenarios-port-corpus) and are written by hand in W1 and W4 (journal truncation and corruption, state directory modes, lock, heartbeat file,
 signals, a second watcher, platform builds, import and verb source checks, token and `gh` handling, per-request
 deadlines).
