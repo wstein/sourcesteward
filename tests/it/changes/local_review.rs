@@ -3540,7 +3540,7 @@ fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_ou
 
 /// A `git` on a PATH of its own whose `status` alone outlasts the time budget of the projection.
 #[cfg(unix)]
-fn slow_git_status(fast: &str) -> (tempfile::TempDir, std::ffi::OsString) {
+fn stuck_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap();
     let real = std::env::split_paths(&path)
@@ -3552,7 +3552,7 @@ fn slow_git_status(fast: &str) -> (tempfile::TempDir, std::ffi::OsString) {
     fs::write(
         &slow,
         format!(
-            "#!/bin/sh\ncase \"$(pwd -P)\" in */{fast}) ;; *) for a in \"$@\"; do [ \"$a\" = status ] && sleep 30; done ;; esac\nexec \"{}\" \"$@\"\n",
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && sleep 30; done\nexec \"{}\" \"$@\"\n",
             real.display()
         ),
     )
@@ -3602,7 +3602,7 @@ fn repository_status_reads_the_changed_files_before_the_landed_work() {
     let (_, open) = start(&fx.path);
     fs::write(open.join("dirty.txt"), "uncommitted\n").unwrap();
     // `git status` never ends in time: it was asked first and left no time for the landed work
-    let (_shim, path) = slow_git_status("none");
+    let (_shim, path) = stuck_git_status();
     let repo = status_with_path(&fx.path, &path);
     let projection = &repo["open_changes"];
     assert_eq!(
@@ -3633,13 +3633,40 @@ fn repository_status_gives_the_top_row_its_statistics_first() {
         "one\n",
         &format!("Work\n\nStw-Id: {top}"),
     );
-    // only the worktree of the top row answers in time: any other one asked first leaves no time for it
-    let (_shim, path) = slow_git_status(top);
+    // The order of the `git status` calls shows the order of the rows, whatever the load.
+    let shim = tempfile::tempdir().unwrap();
+    let log = shim.path().join("log");
+    let path = logging_git_status(shim.path(), &log);
     let repo = status_with_path(&fx.path, &path);
     let rows = &repo["open_changes"]["items"];
     assert_eq!(rows[0]["id"], *top, "{repo}");
-    assert_eq!(rows[0]["dirty_files"]["state"], "ok", "{repo}");
-    assert_eq!(rows[1]["dirty_files"]["state"], "partial", "{repo}");
+    let calls = fs::read_to_string(log).unwrap();
+    let first = calls.lines().next().unwrap_or_default();
+    assert!(first.ends_with(top.as_str()), "{calls} {repo}");
+}
+
+/// A `PATH` whose `git status` appends its directory to `log`.
+#[cfg(unix)]
+fn logging_git_status(shim: &Path, log: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let logged = shim.join("git");
+    fs::write(
+        &logged,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && pwd -P >> \"{}\"; done\nexec \"{}\" \"$@\"\n",
+            log.display(),
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&logged, fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(shim.to_owned()).chain(std::env::split_paths(&path));
+    std::env::join_paths(dirs).unwrap()
 }
 
 /// Two open changes with one saved commit each.
@@ -3745,7 +3772,7 @@ fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
         );
         change(&worktree, &["save", &id], 0);
     }
-    let (_shim, path) = slow_git_status("none");
+    let (_shim, path) = stuck_git_status();
     let output = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env("PATH", path)

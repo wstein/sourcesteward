@@ -33,14 +33,9 @@ pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
     if remaining.is_zero() {
         return dirty_unknown("partial");
     }
-    // a group of its own: the timeout also stops the `git status` that git runs in a submodule
-    let runner = git_runner::Runner::from_process()
-        .group_mode(git_runner::GroupMode::Own)
-        .limits(git_runner::Limits {
-            timeout: remaining,
-            ..git_runner::Limits::default()
-        });
-    let out = match runner.run(dir, Op::Worktree(WorktreeOp::StatusAll)) {
+    // the shared runner: git stays in the group that Ctrl-C reaches, and its version is read once
+    let op = Op::Worktree(WorktreeOp::StatusAll);
+    let out = match git_runner::shared().run_within(dir, op, remaining) {
         Ok(out) => out,
         Err(git_runner::GitError::Timeout { .. }) => return dirty_unknown("partial"),
         Err(_) => return dirty_unknown("unknown"),

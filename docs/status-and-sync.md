@@ -503,7 +503,8 @@ dirty_count, unsaved, age_days, shown}`:
 | `missing` | registered, but the folder is gone | always |
 
 `dirty_count` is read for `change` (from the item), `integration` and
-`unknown`; else null (an unreadable count counts as shown). `age_days` is the
+`unknown`; else null (an unreadable count counts as shown; for `integration` and `unknown` the text then says
+`changed files: unknown` and the repository has the reason `changes-unknown`). `age_days` is the
 whole days since the newer modification time of the worktree's `logs/HEAD` and
 `HEAD` in its administrative directory (written by commit, checkout and
 rebase, not by reading); the folder when both are absent. Text prints a

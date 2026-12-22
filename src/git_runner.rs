@@ -2023,6 +2023,27 @@ impl Runner {
         op: Op,
         input: Option<&[u8]>,
     ) -> std::result::Result<Output, GitError> {
+        self.run_limited(repo, op, input, None)
+    }
+
+    /// `run` that stops git after `timeout` when that is shorter than the limit of the operation. The group
+    /// of the child and the cached version of git stay those of this runner.
+    pub fn run_within(
+        &self,
+        repo: &Path,
+        op: Op,
+        timeout: Duration,
+    ) -> std::result::Result<Output, GitError> {
+        self.run_limited(repo, op, None, Some(timeout))
+    }
+
+    fn run_limited(
+        &self,
+        repo: &Path,
+        op: Op,
+        input: Option<&[u8]>,
+        within: Option<Duration>,
+    ) -> std::result::Result<Output, GitError> {
         let argv = self.argv(repo, op.clone())?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
         self.require_version(&op)?;
@@ -2083,6 +2104,10 @@ impl Runner {
                 ..self.limits
             },
             _ => self.limits,
+        };
+        let limits = Limits {
+            timeout: within.map_or(limits.timeout, |within| within.min(limits.timeout)),
+            ..limits
         };
         // a step that changes files must not be stopped halfway by the Ctrl-C that stw handles itself
         let group = match op {

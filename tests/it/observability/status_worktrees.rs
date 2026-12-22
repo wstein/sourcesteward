@@ -513,3 +513,158 @@ fn a_walk_that_has_no_time_left_gives_no_counts_at_all() {
     let found = stw::status::changes_until(&repo, true, enough).unwrap();
     assert_eq!(found.unwrap().untracked, 1);
 }
+
+/// A detached worktree without a Change, holding one new file.
+fn side_worktree(fx: &Path, name: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let side = dir.path().join(name);
+    git(fx, &["worktree", "add", "--detach", side.to_str().unwrap()]);
+    fs::write(side.join("new.txt"), "n\n").unwrap();
+    (dir, side)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worktree_without_a_change_that_was_not_read_is_not_shown_like_a_clean_one() {
+    let fx = fixture();
+    let (_dir, _side) = side_worktree(&fx.path, "side");
+    let (_shim, path) = stuck_git_status();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("PATH", &path)
+            .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let text = String::from_utf8(run(&[]).stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("/side "))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(line.contains("changed files: unknown"), "{text}");
+    assert!(text.contains("changes-unknown"), "{text}");
+    let json: Value = serde_json::from_slice(&run(&["--json"]).stdout).unwrap();
+    let reasons = json["repos"][0]["reasons"].as_array().unwrap();
+    assert!(reasons.iter().any(|r| r == "changes-unknown"), "{json}");
+}
+
+/// A `PATH` whose `git` appends one line, `<directory> <arguments>`, to the log before it runs git, and on
+/// `status` also writes `pgrp <group>`.
+#[cfg(unix)]
+fn logged_git() -> (tempfile::TempDir, std::ffi::OsString, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let shim = tempfile::tempdir().unwrap();
+    let log = shim.path().join("log");
+    let logged = shim.path().join("git");
+    fs::write(
+        &logged,
+        format!(
+            "#!/bin/sh\necho \"$(pwd -P) $*\" >> \"{log}\"\nfor a in \"$@\"; do [ \"$a\" = status ] && echo \"pgrp $(ps -o pgid= -p $$)\" >> \"{log}\"; done\nexec \"{real}\" \"$@\"\n",
+            log = log.display(),
+            real = real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&logged, fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let joined = std::env::join_paths(dirs).unwrap();
+    (shim, joined, log)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_git_version_is_read_once_for_all_worktrees() {
+    let fx = fixture();
+    let (_a, _) = side_worktree(&fx.path, "one");
+    let (_b, _) = side_worktree(&fx.path, "two");
+    let (_shim, path, log) = logged_git();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("PATH", &path)
+        .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let log = fs::read_to_string(log).unwrap();
+    let versions = log.lines().filter(|l| l.ends_with(" --version")).count();
+    assert_eq!(versions, 1, "{log}");
+}
+
+/// Ctrl-C reaches the foreground group of the terminal: with a terminal, `git status` must stay in the group
+/// of `stw`.
+#[cfg(unix)]
+#[test]
+fn with_a_terminal_git_status_stays_in_the_group_of_stw() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let fx = fixture();
+    let (_dir, _) = side_worktree(&fx.path, "side");
+    let (_shim, path, log) = logged_git();
+    let (mut main, mut sub) = (0, 0);
+    // SAFETY: openpty writes two new descriptors; the other arguments may be null.
+    let opened = unsafe {
+        libc::openpty(
+            &mut main,
+            &mut sub,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0);
+    // SAFETY: both descriptors are new and owned by nothing else.
+    let (_main, sub) = unsafe { (OwnedFd::from_raw_fd(main), OwnedFd::from_raw_fd(sub)) };
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("PATH", &path)
+        .stdin(std::process::Stdio::from(sub))
+        .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let log = fs::read_to_string(log).unwrap();
+    let groups: Vec<i32> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("pgrp "))
+        .map(|g| g.trim().parse().unwrap())
+        .collect();
+    // SAFETY: getpgrp has no preconditions.
+    let ours = unsafe { libc::getpgrp() };
+    assert!(!groups.is_empty(), "{log}");
+    assert!(groups.iter().all(|g| *g == ours), "{ours} {log}");
+}
+
+/// Many untracked files: a walk that takes long enough to be interrupted while it runs.
+const MANY: usize = 20_000;
+
+#[test]
+fn a_walk_interrupted_while_it_runs_never_returns_a_part_of_the_answer() {
+    let fx = fixture();
+    for n in 0..MANY {
+        fs::write(fx.path.join(format!("f{n}")), "x").unwrap();
+    }
+    let repo = stw::repo::open(&fx.path).unwrap();
+    let started = std::time::Instant::now();
+    let full = stw::status::changes_until(&repo, true, started + Duration::from_secs(600))
+        .unwrap()
+        .unwrap();
+    assert_eq!(full.untracked, MANY);
+    let part = started.elapsed() / 4;
+    let stopped = (0..20).any(|_| {
+        let deadline = std::time::Instant::now() + part;
+        match stw::status::changes_until(&repo, true, deadline).unwrap() {
+            None => true,
+            Some(found) => {
+                assert_eq!(found.untracked, MANY, "a part of the answer");
+                false
+            }
+        }
+    });
+    assert!(stopped, "no walk was interrupted");
+}

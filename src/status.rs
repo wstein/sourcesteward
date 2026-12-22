@@ -1120,6 +1120,11 @@ fn counts_block(list: &[RepoStatus]) -> String {
     out
 }
 
+/// A worktree without a Change whose changed files were to be read and were not (`worktrees`).
+fn unread_worktree(row: &Value) -> bool {
+    matches!(row["kind"].as_str(), Some("integration" | "unknown")) && row["dirty_count"].is_null()
+}
+
 /// Some open Change has a worktree whose changed files were not read.
 fn has_unread_dirty_files(open_changes: &Value) -> bool {
     open_changes["items"].as_array().is_some_and(|rows| {
@@ -1157,6 +1162,9 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     if s.changes_unknown
         || s.worktree_list.iter().flatten().any(|w| w.unread)
         || has_unread_dirty_files(&s.open_changes)
+        || s.worktrees_report
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(unread_worktree))
     {
         v.push("changes-unknown".into());
     }
@@ -1965,6 +1973,7 @@ pub(crate) fn render_worktrees(out: &mut String, worktrees: &Value) {
         match w["dirty_count"].as_u64() {
             Some(1) => out.push_str(" · 1 changed file"),
             Some(n) if n > 1 => out.push_str(&format!(" · {n} changed files")),
+            None if unread_worktree(w) => out.push_str(" · changed files: unknown"),
             _ => {}
         }
         if let Some(d) = w["age_days"].as_u64() {
