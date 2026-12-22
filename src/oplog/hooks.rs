@@ -315,8 +315,9 @@ pub struct HookHint {
 }
 
 /// The state of the two hooks of the repository `repo`, from the same reads as `hooks status`: `<common>/hooks/<name>`
-/// (no program, nothing written) and `core.hooksPath`. A set `core.hooksPath` or a link as the hooks directory means
-/// git does not run our files there, so it counts as `blocked` even when both are ours.
+/// (no program, nothing written) and `core.hooksPath`. The hint is `blocked` for a set `core.hooksPath`,
+/// a hooks directory that is a link, not a directory or unusable, a foreign hook, or an own hook that is not
+/// executable. A directory or configuration blocker applies even when both hooks are ours.
 pub fn hint_of(repo: &gix::Repository) -> HookHint {
     let common =
         fs::canonicalize(repo.common_dir()).unwrap_or_else(|_| repo.common_dir().to_path_buf());
