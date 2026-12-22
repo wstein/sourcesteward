@@ -65,31 +65,48 @@ pub fn parse_timeout(text: &str) -> std::result::Result<Duration, String> {
     if rest.is_empty() {
         return Err(bad("empty"));
     }
-    let mut total_ns: f64 = 0.0;
+    let mut total_ns: u64 = 0;
     while !rest.is_empty() {
         let n_end = rest
             .find(|c: char| !(c.is_ascii_digit() || c == '.'))
             .unwrap_or(rest.len());
         let (num, tail) = rest.split_at(n_end);
-        let n: f64 = num.parse().map_err(|_| bad("a number is missing"))?;
+        let (whole, fraction) = num.split_once('.').unwrap_or((num, ""));
+        if (whole.is_empty() && fraction.is_empty()) || fraction.contains('.') {
+            return Err(bad("a number is missing"));
+        }
+        let whole: u64 = if whole.is_empty() {
+            0
+        } else {
+            whole.parse().map_err(|_| bad("invalid number"))?
+        };
         let u_end = tail
             .find(|c: char| c.is_ascii_digit() || c == '.')
             .unwrap_or(tail.len());
         let (unit, next) = tail.split_at(u_end);
         let ns = match unit {
-            "ns" => 1.0,
-            "us" | "\u{b5}s" | "\u{3bc}s" => 1e3,
-            "ms" => 1e6,
-            "s" => 1e9,
-            "m" => 60e9,
-            "h" => 3600e9,
+            "ns" => 1,
+            "us" | "\u{b5}s" | "\u{3bc}s" => 1_000,
+            "ms" => 1_000_000,
+            "s" => 1_000_000_000,
+            "m" => 60_000_000_000,
+            "h" => 3_600_000_000_000,
             "" => return Err(bad("the unit is missing")),
             _ => return Err(bad("unknown unit")),
         };
-        total_ns += n * ns;
+        // Multiplication by the unit, working from the final decimal digit
+        // to the first, gives the fractional nanoseconds without rounding.
+        let fractional_ns = fraction.bytes().rev().fold(0, |carry, digit| {
+            (u64::from(digit - b'0') * ns + carry) / 10
+        });
+        total_ns = whole
+            .checked_mul(ns)
+            .and_then(|n| n.checked_add(fractional_ns))
+            .and_then(|n| n.checked_add(total_ns))
+            .ok_or_else(|| bad("duration overflow"))?;
         rest = next;
     }
-    let d = Duration::from_nanos(total_ns.round() as u64);
+    let d = Duration::from_nanos(total_ns);
     if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&d) {
         return Err(format!(
             "{text} is outside {}s to {}m",

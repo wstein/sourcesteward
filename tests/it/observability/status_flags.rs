@@ -253,7 +253,9 @@ fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_list
     );
     // the list of `--worktrees` and the counts hide it; `repos[].worktrees` shows it as kind `trash`
     assert!(
-        !v["repos"][0]["worktree_list"].to_string().contains(".trash"),
+        !v["repos"][0]["worktree_list"]
+            .to_string()
+            .contains(".trash"),
         "{v}"
     );
     // only `.worktrees/.trash` is the trash: a `.trash` folder anywhere else is a worktree in use
@@ -758,6 +760,8 @@ fn timeout_values_are_go_durations_within_1s_to_10m() {
     assert_eq!(ok("1000ms"), Ok(D::from_secs(1)));
     assert_eq!(ok("10m"), Ok(D::from_secs(600)));
     assert_eq!(ok("600s"), Ok(D::from_secs(600)));
+    assert_eq!(ok("1.0000000009s"), Ok(D::from_secs(1)));
+    assert!(ok("0.9999999996s").is_err());
     for bad in [
         "0s", "999ms", "10m1s", "11m", "1h", "", "90", "s", "1s2", "soon", "-1m", "1x", "1.2.3s",
     ] {
