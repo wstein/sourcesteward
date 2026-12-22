@@ -23,8 +23,9 @@ succeeds and opening fails, Git retries and gives up without that fallback
 On a volume shared between macOS and a Linux machine, deleting a loose ref on the Mac (`git pack-refs`) can leave a
 stale entry in Linux: `lstat` finds a regular file, `open` says "no such file", the directory does not list the name.
 Renaming that name fails with "no such file" and drops the entry. `stw status`, `sync` (not `--plan`) and the
-`stw change` commands that check refs (`start` from HEAD, `commit`, `save`, `prepare`, `land`) do this for every ref
-of `packed-refs` (at most 4096 per run), when all of this holds:
+`stw change` commands that check refs (`start` from HEAD, also with `--dry-run`, `commit`, `save`, `prepare`, `land`,
+also `land --dry-run`) do this for the refs of `packed-refs` (at most 20 000 looked at and 4096 stale ones handled per
+run), when all of this holds:
 
 - the refs are files (not reftable), and `packed-refs` has a value for the name whose object is there;
 - the reflog of the ref, if it has entries, ends at that value;
@@ -34,7 +35,13 @@ The name is renamed to a free name below `<git dir>/stw/stale-refs/`, never unli
 was real: it is put back without writing over anything (or stays below `stale-refs/` when a newer file took its
 place). No ref value is written and `packed-refs` is not changed. Afterwards `git rev-parse --verify` must give the
 packed value (a ref on a blob or tree: the name must be gone). One line on stderr names the refs; `status --json` adds
-`repos[].cleared_refs`. A ref that fails a condition is left as it is and the line says why. A stale entry whose
+`repos[].cleared_refs`. A ref that fails a condition is left as it is and the line says why, unless Git can read it
+by then.
+
+A run that is interrupted between the rename and the way back leaves the file below `stale-refs/` and the lock. Git
+then reads the older value of `packed-refs` once the lock is gone, so do not delete the lock by itself. `stw status`
+reports such a file with the command that puts it back; the commands above refuse when it belongs to a ref they need.
+stw does not put it back itself. A stale entry whose
 folder the Mac removed as well has not been tried on a real volume.
 
 ## One repository on a shared volume
