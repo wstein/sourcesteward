@@ -838,8 +838,9 @@ every Change, the pull request (state, draft, head, base) and its checks, and th
 the topic is a linear fast-forward of `origin/main` with at least one commit, local and remote topic are equal, every
 commit has one `Stw-Id` and the identity of the Git configuration, every Change has a CLEAR on the last topic commit
 of that Change, the pull request is open, targets `main` and has the topic head, and every check is `SUCCESS` (skipped
-and neutral checks block, as do running checks and failing or pending commit statuses; the code does not look at the `on:`
-filter of a workflow, so a check that was never started counts as missing, not as passed).
+and neutral checks block, as do running checks and failing or pending commit statuses; so does an empty list of checks).
+The plan does not know which checks are expected: a check that was never started is not detected, and one green check is
+enough. The owner checks that every expected check has run.
 
 `stw topic apply FILE [--dry-run] [--resume]` is for the owner and refuses when `STW_AGENT` is set (also empty). It reads
 the whole state again and compares it field by field with the plan; any deviation refuses (exit 2; no push, no delete; the fetch updates remote-tracking refs).
