@@ -1,4 +1,4 @@
-//! SHA-256 (FIPS 180-4), the checksum of the plan of `stw absorb`. Own code, no dependency: the lock file has no sha2 crate
+//! SHA-256 (FIPS 180-4), used for absorb plan checksums and watch workspace identifiers. Own code: the lock file has no sha2 crate
 //! and gix is built with SHA-1 only.
 
 const K: [u32; 64] = [
@@ -55,8 +55,8 @@ fn block(h: &mut [u32; 8], chunk: &[u8; 64]) {
     }
 }
 
-/// Lowercase hex digest of `data`.
-pub fn hex(data: &[u8]) -> String {
+/// SHA-256 digest of `data`.
+pub fn digest(data: &[u8]) -> [u8; 32] {
     let mut h = INIT;
     let (blocks, rest) = data.as_chunks::<64>();
     for c in blocks {
@@ -72,5 +72,14 @@ pub fn hex(data: &[u8]) -> String {
     for c in tail.as_chunks::<64>().0 {
         block(&mut h, c);
     }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    let mut digest = [0; 32];
+    for (bytes, word) in digest.chunks_exact_mut(4).zip(h) {
+        bytes.copy_from_slice(&word.to_be_bytes());
+    }
+    digest
+}
+
+/// Lowercase hex digest of `data`.
+pub fn hex(data: &[u8]) -> String {
+    digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
 }
