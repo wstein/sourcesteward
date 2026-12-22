@@ -406,7 +406,7 @@ impl FetchFact {
 /// https): never prunes (`--no-prune` wins over `fetch.prune`), no tags, no submodules, no hooks. Refused before
 /// anything starts when a configured fetch refspec of `origin` would write outside `refs/remotes/origin/`.
 fn fetch_first(path: &Path, gh: Option<&Client>) -> FetchFact {
-    use crate::sync::fetch::{check_prune_scope, fetch_origin_with, Prune};
+    use crate::sync::fetch::{check_status_scope, fetch_origin_with, Prune};
     let repo = match repo::open(path) {
         Ok(r) => r,
         Err(e) => {
@@ -418,7 +418,7 @@ fn fetch_first(path: &Path, gh: Option<&Client>) -> FetchFact {
             }
         }
     };
-    if let Err(m) = check_prune_scope(&repo) {
+    if let Err(m) = check_status_scope(&repo) {
         return FetchFact {
             state: "failed",
             via: None,
@@ -839,6 +839,27 @@ fn esc(s: &str) -> String {
     out
 }
 
+/// Keep repository labels within their table column and preserve the truncation marker.
+fn table_name(name: &str, width: usize) -> String {
+    let (rendered, _) = crate::github::reads::escape_untrusted(name, width);
+    if rendered.chars().count() > width || name.chars().count() > width {
+        // Escape complete input characters, so a displayed escape is never split.
+        let mut text = String::new();
+        for c in name.chars() {
+            let (part, _) = crate::github::reads::escape_untrusted(&c.to_string(), 1);
+            if text.chars().count() + part.chars().count() >= width {
+                break;
+            }
+            text.push_str(&part);
+        }
+        text.push('…');
+        text
+    } else {
+        rendered
+    }
+}
+
+
 #[cfg(test)]
 mod esc_tests {
     use super::esc;
@@ -851,6 +872,27 @@ mod esc_tests {
         assert_eq!(cut.chars().count(), 301);
         assert!(cut.ends_with("a\u{2026}"), "{cut}");
         assert_eq!(esc("x\u{1b}y"), "x\\u{1b}y");
+    }
+    #[test]
+    fn long_repository_names_have_bounded_table_columns() {
+        let name = "n".repeat(200);
+        let mut row = super::blank(name.clone(), name.clone());
+        row.error = Some("unreadable".into());
+        let output = super::render_human(
+            &[],
+            &[row],
+            "",
+            &super::View {
+                icons: super::Icons::Ascii,
+                long: false,
+                diagnostics: "",
+            },
+        );
+        let count = output.lines().find(|line| line.starts_with("  n")).unwrap();
+        assert!(count.contains(&format!("{}…", "n".repeat(39))), "{count}");
+        assert!(!output.contains(&name), "{output}");
+        let needs = output.split("Needs action (").nth(1).unwrap();
+        assert!(needs.contains(&format!("{}…", "n".repeat(17))), "{needs}");
     }
 }
 
@@ -919,7 +961,7 @@ fn num(n: Option<usize>) -> String {
 /// The `Counts` block: one aligned line per repository, then `All`.
 fn counts_block(list: &[RepoStatus]) -> String {
     let mut rows: Vec<(String, Counts)> =
-        list.iter().map(|s| (esc(&s.name), counts_of(s))).collect();
+        list.iter().map(|s| (table_name(&s.name, 40), counts_of(s))).collect();
     rows.push(("All".into(), totals(list)));
     let cells: Vec<Vec<String>> = rows
         .iter()
@@ -1479,7 +1521,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
         let rs = reasons(s);
         if !rs.is_empty() {
             attention += 1;
-            todo += &format!("  {:<18} {}\n", esc(&s.name), rs.join(", "));
+            todo += &format!("  {:<18} {}\n", table_name(&s.name, 18), rs.join(", "));
             if view.long {
                 for r in &rs {
                     todo += &format!("    - {r}: {}\n", explain(s, r));
@@ -1556,7 +1598,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             l += &format!("  {ch}");
             l
         };
-        out += &format!("{mark}{:<18} {:<30} {line}\n", esc(&s.name), esc(&where_));
+        out += &format!("{mark}{:<18} {:<30} {line}\n", table_name(&s.name, 18), esc(&where_));
         if view.long {
             for l in card(s) {
                 out += &format!("    {l}\n");

@@ -94,6 +94,14 @@ pub fn check_prune_scope(repo: &gix::Repository) -> std::result::Result<(), Stri
     check_scope(repo, "--prune would delete refs there; nothing was fetched")
 }
 
+/// The same read-only scope check for `status --fetch`, where pruning is disabled.
+pub fn check_status_scope(repo: &gix::Repository) -> std::result::Result<(), String> {
+    check_scope(
+        repo,
+        "status --fetch must not write a local ref; nothing was fetched",
+    )
+}
+
 /// The same check for `--plan`, which fetches but must not move a local ref (Go: `checkRefspecs`).
 pub fn check_plan_scope(repo: &gix::Repository) -> std::result::Result<(), String> {
     check_scope(

@@ -681,6 +681,17 @@ fn a_fetch_refspec_that_writes_outside_the_remote_tracking_namespace_is_refused_
             .contains("refs/remotes/origin/"),
         "{r}"
     );
+    assert!(
+        r["fetch_error"]
+            .as_str()
+            .unwrap()
+            .contains("status --fetch must not write a local ref"),
+        "{r}"
+    );
+    assert!(
+        !r["fetch_error"].as_str().unwrap().contains("--prune"),
+        "{r}"
+    );
     assert_eq!(refs(&f), before, "no local branch was written");
     // the rest of the status is still there
     assert_eq!(r["branch"], "main");
