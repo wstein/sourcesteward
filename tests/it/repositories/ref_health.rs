@@ -283,6 +283,10 @@ fn a_branch_that_was_never_born_is_not_reported() {
     git(&fx.path, &["branch", "topic/x", "main"]);
     git(&fx.path, &["symbolic-ref", "HEAD", "refs/heads/topic"]);
     none(&fx.path);
+    // `leaf/x` cannot exist beside the branch `leaf`
+    git(&fx.path, &["branch", "leaf", "main"]);
+    git(&fx.path, &["symbolic-ref", "HEAD", "refs/heads/leaf/x"]);
+    none(&fx.path);
     // and a packed branch without a loose file resolves
     let fx = repo();
     git(&fx.path, &["pack-refs", "--all"]);
@@ -512,4 +516,40 @@ fn the_commands_repair_a_broken_ref_without_a_packed_entry() {
         sh(row(&fx.path)["broken_refs"][0]["repair"].as_str().unwrap());
         assert_eq!(git(&fx.path, &["rev-parse", MAIN]), head, "{kind}");
     }
+}
+
+#[test]
+fn a_directory_that_cannot_be_searched_is_not_a_missing_ref() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = repo();
+    let heads = fx.path.join(".git/refs/heads");
+    let mode = |m| fs::set_permissions(&heads, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if fs::symlink_metadata(heads.join("main")).is_ok() {
+        mode(0o755);
+        return; // root reads through the permissions
+    }
+    let r = row(&fx.path);
+    mode(0o755);
+    let found = &r["broken_refs"][0];
+    assert!(
+        found["reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("stat on its file fails")),
+        "{r}"
+    );
+    assert_eq!(found["repair"], Value::Null, "{r}");
+}
+
+#[test]
+fn an_unreadable_packed_refs_is_named_as_the_reason() {
+    let fx = repo();
+    break_ref(&fx.path.join(".git"), MAIN, "gone");
+    break_ref(&fx.path.join(".git"), "packed-refs", "dangling");
+    let r = row(&fx.path);
+    let found = &r["broken_refs"][0];
+    let reason = found["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("packed-refs cannot be read"), "{r}");
+    assert!(!reason.contains("no packed-refs entry"), "{r}");
+    assert_eq!(found["repair"], Value::Null, "{r}");
 }

@@ -152,6 +152,8 @@ enum Loose {
         reason: String,
         in_the_way: bool,
     },
+    /// `lstat` itself fails, not with "no such file": Git cannot read the ref, and no command would help.
+    Hidden(String),
 }
 
 /// The first `limit` bytes of a file; a FIFO does not block.
@@ -168,8 +170,13 @@ fn read_start(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
 fn loose(common: &Path, refname: &str) -> Loose {
     let path = common.join(refname);
     // the order of Git: `lstat` first; only its ENOENT leads to `packed-refs`
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return Loose::Absent;
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        // a part of the name is a file: the ref does not exist
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Loose::Absent
+        }
+        Err(e) => return Loose::Hidden(format!("stat on its file fails ({e})")),
     };
     if meta.is_dir() {
         return Loose::Absent;
@@ -213,9 +220,12 @@ enum Source {
 }
 
 fn packed(common: &Path, refname: &str) -> Source {
-    let content = match read_start(&common.join(PACKED), 64 << 20) {
+    let path = common.join(PACKED);
+    let content = match read_start(&path, 64 << 20) {
         Ok(content) => content,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Source::Nothing,
+        Err(e) if e.kind() == ErrorKind::NotFound && path.symlink_metadata().is_err() => {
+            return Source::Nothing
+        }
         Err(_) => return Source::Unreadable,
     };
     content
@@ -282,9 +292,18 @@ fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> O
     }
     let (reason, in_the_way) = match state {
         Loose::Defect { reason, in_the_way } => (reason, in_the_way),
+        Loose::Hidden(reason) => {
+            unreadable.push("its file");
+            (reason, false)
+        }
         // `packed-refs` holds it: the ref resolves
         _ if known.iter().any(|(source, _)| *source == PACKED) => return None,
         _ if known.is_empty() => return None,
+        _ if unreadable.contains(&PACKED) => (
+            "there is no file for it and packed-refs cannot be read, but it has a reflog"
+                .to_string(),
+            false,
+        ),
         _ => (
             "there is no file for it and no packed-refs entry, but it has a reflog".to_string(),
             false,
@@ -302,7 +321,7 @@ fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> O
         1 => format!("known value {listing}"),
         _ => format!("the known values differ: {listing}; check which one is right"),
     };
-    for source in &unreadable {
+    for source in unreadable.iter().filter(|s| **s != "its file") {
         note += &format!("; {source} cannot be read either");
     }
     let mut value = (values.len() == 1 && unreadable.is_empty()).then(|| values[0]);
