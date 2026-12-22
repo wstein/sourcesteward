@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-use super::change::{commit, fixture, git, start as start_change};
+use super::change::{commit, fixture, git};
 
 /// One `stw` call as `agent` (no `STW_AGENT` when `None`), always with `--json`.
 fn stw_as(repo: &Path, agent: Option<&str>, args: &[&str], exit: i32) -> Value {
