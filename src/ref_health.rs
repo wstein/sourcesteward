@@ -416,7 +416,7 @@ mod tests {
     fn a_ref_that_is_there_at_the_second_look_is_not_reported() {
         let tmp = tempfile::tempdir().unwrap();
         gix::init(tmp.path()).unwrap();
-        let repo = gix::open(tmp.path()).unwrap();
+        let repo = crate::repo::open(tmp.path()).unwrap();
         let name = "refs/heads/main";
         let log = repo.common_dir().join("logs").join(name);
         std::fs::create_dir_all(log.parent().unwrap()).unwrap();
