@@ -2104,7 +2104,7 @@ fn non_utf8_and_tab_paths_are_refused_at_list_time() {
         )
         .unwrap();
         fs::write(
-            repo.path().join(std::ffi::OsStr::from_bytes(b"c\xfed")),
+            repo.path().join(std::ffi::OsStr::from_bytes(b"a\xfeb")),
             b"y\n",
         )
         .unwrap();
@@ -2124,7 +2124,8 @@ fn non_utf8_and_tab_paths_are_refused_at_list_time() {
             .map(|(path, _)| path.clone())
             .collect();
         assert_eq!(utf8.len(), 2, "{refused:?}");
-        assert_ne!(utf8[0], utf8[1], "{refused:?}");
+        assert!(utf8.contains(&"\"a\\377b\"".to_string()), "{refused:?}");
+        assert!(utf8.contains(&"\"a\\376b\"".to_string()), "{refused:?}");
         assert!(
             listed_hunks(&doc)
                 .iter()
