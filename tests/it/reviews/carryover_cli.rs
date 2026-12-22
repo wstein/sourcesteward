@@ -126,6 +126,7 @@ fn assert_empty_range(old: bool) {
     );
     assert_eq!(out.status.code(), Some(1));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["range_diff"]["state"], "differs", "{v}");
     assert!(
         v["reasons"]
             .as_array()
