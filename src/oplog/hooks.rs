@@ -305,6 +305,8 @@ impl Blocked {
 /// What `stw status` says about the op log hooks of one repository.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct HookHint {
+    /// The name `--repo` needs for a repository below the workspace root (set by `stw status`).
+    pub repo: Option<String>,
     /// `installed` (both hooks are ours, nothing blocks them), `missing` (`install` would place them) or `blocked`.
     pub state: &'static str,
     pub reason: Option<Blocked>,
@@ -351,6 +353,7 @@ pub fn hint_of(repo: &gix::Repository) -> HookHint {
         (None, false) => "missing",
     };
     HookHint {
+        repo: None,
         state,
         reason,
         missing,

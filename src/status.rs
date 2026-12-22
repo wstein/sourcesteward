@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::error::Result;
 use crate::github::{Client, GithubState, IssueCounts, OpenPr, PAGE};
 use crate::oplog::hooks::{hint_of, Blocked, HookHint};
+use crate::oplog::undo_plan::shell_word;
 use crate::output::*;
 use crate::ref_health;
 use crate::repo::{self, RepoRef, Upstream};
@@ -781,6 +782,9 @@ pub fn collect_local(
         }
         s.op = operation(&repo);
         s.oplog_hooks = Some(hint_of(&repo));
+        if let (Some(hint), true) = (&mut s.oplog_hooks, r.path != root) {
+            hint.repo = Some(r.name.clone());
+        }
         if let (true, Some(b), Some(_)) = (opts.stack, &s.facts.branch, &s.facts.head) {
             s.stack = Some(crate::status_all::stack_of(&repo, b));
         }
@@ -1429,10 +1433,13 @@ fn hooks_line(h: &HookHint) -> Option<String> {
     let why = match h.reason {
         None if h.missing.is_empty() => return None,
         None => {
+            let repo = h.repo.as_deref().map_or_else(String::new, |name| {
+                format!(" --repo {}", esc(&shell_word(name)))
+            });
             return Some(format!(
-                "op log hooks: not installed ({}); install with: stw oplog hooks install",
+                "op log hooks: not installed ({}); install with: stw oplog hooks install{repo}",
                 h.missing.join(", ")
-            ))
+            ));
         }
         Some(Blocked::HooksPath) => "core.hooksPath is set",
         Some(Blocked::ForeignHook) => "another hook is in place",

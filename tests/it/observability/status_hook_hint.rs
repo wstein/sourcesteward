@@ -355,3 +355,40 @@ fn the_path_form_carries_the_json_field_and_prints_no_hint_line() {
         String::from_utf8_lossy(&o.stdout)
     );
 }
+
+#[test]
+fn the_install_command_under_a_submodule_names_its_repository() {
+    let inner = fixture();
+    let fx = fixture();
+    crate::changes::change::git(
+        &fx.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &path_str(&inner.path),
+            "sub",
+        ],
+    );
+    let (code, t) = status(&fx);
+    assert_eq!(code, 0, "{t}");
+    assert!(t.contains(MISSING_BOTH), "the root needs no --repo: {t}");
+    let named = MISSING_BOTH.replace("hooks install\n", "hooks install --repo sub\n");
+    assert!(t.contains(&named), "{t}");
+    // the printed command installs into the submodule, not into the root
+    let o = stw_in(
+        &fx,
+        &["oplog", "hooks", "install", "--repo", "sub", "--yes"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let (_, t) = status(&fx);
+    assert_eq!(t.matches("op log hooks").count(), 1, "{t}");
+    assert!(t.contains(MISSING_BOTH), "{t}");
+}
