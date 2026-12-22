@@ -124,6 +124,55 @@ fn get<'a>(p: &'a RepoPlan, branch: &str) -> &'a stw::tidy::BranchPlan {
 }
 
 #[test]
+fn tidy_text_escapes_repository_branch_and_worktree_fields() {
+    let mut repo = plan(&build(), false);
+    repo.name = "repo\nname".into();
+    repo.base = Some("base\nname".into());
+    repo.note = "note\ntext".into();
+    let branch = repo
+        .branches
+        .iter_mut()
+        .find(|row| row.branch == "unmerged")
+        .unwrap();
+    branch.branch = "branch\nname".into();
+    branch.detail = "detail\ntext".into();
+    let live = repo
+        .branches
+        .iter_mut()
+        .find(|row| row.branch == "wt-live")
+        .unwrap();
+    live.worktree.as_mut().unwrap().blocker = Some("blocker\nreason".into());
+    let stale = repo.stale.first_mut().unwrap();
+    stale.path = "stale\npath".into();
+    stale.locked = true;
+    stale.lock_reason = Some("locked\nreason".into());
+    let error = RepoPlan {
+        name: "other".into(),
+        error: Some("error\ntext".into()),
+        ..Default::default()
+    };
+    for output in [
+        stw::tidy::render_human(&[repo.clone(), error.clone()], true),
+        stw::tidy::render_explained(&[repo.clone(), error], true),
+    ] {
+        for (raw, escaped) in [
+            ("repo\nname", "repo\\nname"),
+            ("base\nname", "base\\nname"),
+            ("note\ntext", "note\\ntext"),
+            ("branch\nname", "branch\\nname"),
+            ("detail\ntext", "detail\\ntext"),
+            ("stale\npath", "stale\\npath"),
+            ("locked\nreason", "locked\\nreason"),
+            ("blocker\nreason", "blocker\\nreason"),
+            ("error\ntext", "error\\ntext"),
+        ] {
+            assert!(output.contains(escaped), "{escaped}: {output}");
+            assert!(!output.contains(raw), "{raw:?}: {output}");
+        }
+    }
+}
+
+#[test]
 fn classification_with_pull_request_proof() {
     let b = build();
     let p = plan(&b, true);

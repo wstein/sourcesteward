@@ -1216,17 +1216,19 @@ pub fn render_human(plans: &[RepoPlan], all: bool) -> String {
 }
 
 fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
+    use crate::status::escape_for_text as esc;
     let mut out = String::new();
     for p in plans {
+        let base = p.base.as_deref().map(esc);
         out += &format!(
             "{}  base {} {}  ({})\n",
-            p.name,
-            p.base.as_deref().unwrap_or("none"),
-            p.base_tip.as_deref().unwrap_or(""),
-            p.note
+            esc(&p.name),
+            base.as_deref().unwrap_or("none"),
+            esc(p.base_tip.as_deref().unwrap_or("")),
+            esc(&p.note)
         );
         if let Some(e) = &p.error {
-            out += &format!("  error: {e}\n");
+            out += &format!("  error: {}\n", esc(e));
             continue;
         }
         if p.base.is_none() {
@@ -1255,7 +1257,7 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
             if let Some(w) = &b.worktree {
                 match &w.blocker {
                     None => note += &format!("; removable with its branch (proof: {})", w.proof),
-                    Some(why) => note += &format!("; stays: {why}"),
+                    Some(why) => note += &format!("; stays: {}", esc(why)),
                 }
                 if w.outside {
                     note += "; outside .worktrees/";
@@ -1263,11 +1265,14 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
             }
             out += &format!(
                 "  {:<7} {}  [{}] {}{}\n",
-                b.decision, b.branch, b.proof, b.detail, note
+                b.decision,
+                esc(&b.branch),
+                b.proof,
+                esc(&b.detail),
+                note
             );
             if explain {
-                let base = p.base.as_deref().unwrap_or("");
-                for l in crate::tidy_explain::lines(b, base) {
+                for l in crate::tidy_explain::lines(b, base.as_deref().unwrap_or("")) {
                     out += &format!("    {l}\n");
                 }
             }
@@ -1280,7 +1285,7 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
                     s.lock_reason
                         .as_deref()
                         .filter(|r| !r.is_empty())
-                        .map(|r| format!(": {r}"))
+                        .map(|r| format!(": {}", esc(r)))
                         .unwrap_or_default()
                 )
             } else {
@@ -1288,7 +1293,7 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
             };
             out += &format!(
                 "  worktree registration without directory{locked}: {}\n",
-                s.path.display()
+                esc(&s.path.to_string_lossy())
             );
         }
         if !any {
