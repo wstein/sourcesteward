@@ -775,7 +775,7 @@ and writes no backup ref and no oplog entry. The branch reflog line is
 string, is refused with `plan_sum is missing or not a string`.
 
 Worked example, in a disposable repository. `ID1` and `ID2` are the first and
-the third hunk of `f.txt` from the list just above (the edits of `L02` and `L08`):
+the third hunk of `f.txt` from the `--list-hunks` command in the example below (the edits of `L02` and `L08`):
 
 ```text
 git init -b main
