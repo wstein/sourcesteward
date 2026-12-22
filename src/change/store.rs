@@ -11,7 +11,7 @@
 //! Refs and objects are written with gix; only the worktree itself is created by `git`.
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -517,31 +517,91 @@ pub struct Lock {
     _file: fs::File,
 }
 
+/// How often `Lock` tries again when the file vanishes or is replaced under it, and the pause between two tries:
+/// about 100 ms, far longer than the unlink of another holder takes.
+const LOCK_ATTEMPTS: u32 = 50;
+const LOCK_PAUSE: Duration = Duration::from_millis(2);
+
 impl Lock {
+    /// `None`: another process holds the lock, or others kept taking it during every try. An error: the file
+    /// cannot be opened or read, also after the retries.
     fn try_new(path: &Path) -> Result<Option<Lock>> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        loop {
-            let file = fs::OpenOptions::new()
+        Lock::try_with(path, |path| {
+            fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)
                 .write(true)
-                .open(path)?;
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(fs::TryLockError::WouldBlock) => return Ok(None),
-                Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+                .open(path)
+        })
+    }
+
+    /// `try_new` with the opening of the file passed in, for the tests.
+    fn try_with(
+        path: &Path,
+        mut open: impl FnMut(&Path) -> io::Result<fs::File>,
+    ) -> Result<Option<Lock>> {
+        // A shared mount (virtiofs) answers `open(O_CREAT)` with "not found" while another process removes the
+        // file, so that error, and a stale handle, are tried again.
+        let vanished = |e: &io::Error| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::StaleNetworkFileHandle
+            )
+        };
+        let mut gone = None;
+        for attempt in 0..LOCK_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(LOCK_PAUSE);
             }
-            let held = file.metadata()?.ino();
-            if fs::metadata(path).is_ok_and(|m| m.ino() == held) {
-                return Ok(Some(Lock {
-                    path: path.to_path_buf(),
-                    _file: file,
-                }));
+            let mut step = || -> io::Result<Try> {
+                if let Some(dir) = path.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                let file = open(path)?;
+                match file.try_lock() {
+                    Ok(()) => {}
+                    Err(fs::TryLockError::WouldBlock) => return Ok(Try::Busy),
+                    Err(fs::TryLockError::Error(e)) => return Err(e),
+                }
+                let held = file.metadata()?.ino();
+                // Removed and created again since the open: the lock is on the old file.
+                if fs::metadata(path)?.ino() != held {
+                    return Ok(Try::Replaced);
+                }
+                Ok(Try::Held(file))
+            };
+            match step() {
+                Ok(Try::Held(file)) => {
+                    return Ok(Some(Lock {
+                        path: path.to_path_buf(),
+                        _file: file,
+                    }))
+                }
+                Ok(Try::Busy) => return Ok(None),
+                Ok(Try::Replaced) => gone = None,
+                Err(e) if vanished(&e) => gone = Some(e),
+                Err(e) => return Err(lock_failed(path, &e)),
             }
         }
+        match gone {
+            Some(e) => Err(lock_failed(path, &e)),
+            None => Ok(None),
+        }
     }
+}
+
+/// What one try of `Lock::try_with` found.
+enum Try {
+    Held(fs::File),
+    Busy,
+    Replaced,
+}
+
+fn lock_failed(path: &Path, error: &io::Error) -> Refusal {
+    Refusal::failed(format!(
+        "cannot open the lock file {}: {error}",
+        path.display()
+    ))
 }
 
 impl Drop for Lock {
@@ -669,4 +729,146 @@ pub fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    fn real(path: &Path) -> io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+    }
+
+    fn scripted(
+        path: &Path,
+        mut open: impl FnMut(u32, &Path) -> io::Result<fs::File>,
+    ) -> (u32, Result<Option<Lock>>) {
+        let mut calls = 0;
+        let result = Lock::try_with(path, |path| {
+            calls += 1;
+            open(calls, path)
+        });
+        (calls, result)
+    }
+
+    fn taken(result: Result<Option<Lock>>) -> Option<Lock> {
+        result.unwrap_or_else(|refusal| panic!("{}", refusal.message))
+    }
+
+    fn message(result: Result<Option<Lock>>) -> String {
+        match result {
+            Err(refusal) => refusal.message,
+            Ok(lock) => panic!("expected an error, got held={}", lock.is_some()),
+        }
+    }
+
+    #[test]
+    fn a_file_that_vanished_at_open_is_opened_again() {
+        for kind in [
+            io::ErrorKind::NotFound,
+            io::ErrorKind::StaleNetworkFileHandle,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("x.flock");
+            let (calls, result) = scripted(&path, |call, path| match call {
+                1 => Err(kind.into()),
+                _ => real(path),
+            });
+            assert!(taken(result).is_some(), "{kind:?}");
+            assert_eq!(calls, 2, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_found_ends_in_an_error_after_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let (calls, result) = scripted(&path, |_, _| Err(io::ErrorKind::NotFound.into()));
+        let text = message(result);
+        assert!(text.contains("x.flock"), "{text}");
+        assert_eq!(calls, LOCK_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_file_that_is_removed_after_each_open_ends_in_an_error_after_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let (calls, result) = scripted(&path, |_, path| {
+            let file = real(path)?;
+            fs::remove_file(path)?;
+            Ok(file)
+        });
+        message(result);
+        assert_eq!(calls, LOCK_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_file_that_is_replaced_after_each_open_counts_as_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let other = dir.path().join("other");
+        let (calls, result) = scripted(&path, |_, path| {
+            let file = real(path)?;
+            real(&other)?;
+            fs::rename(&other, path)?;
+            Ok(file)
+        });
+        assert!(taken(result).is_none());
+        assert_eq!(calls, LOCK_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_held_lock_is_reported_after_a_vanished_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let _holder = taken(Lock::try_new(&path)).unwrap();
+        let (calls, result) = scripted(&path, |call, path| match call {
+            1 => Err(io::ErrorKind::NotFound.into()),
+            _ => real(path),
+        });
+        assert!(taken(result).is_none());
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn a_removed_parent_folder_is_created_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("local");
+        let path = parent.join("x.flock");
+        let (calls, result) = scripted(&path, |call, path| {
+            if call == 1 {
+                fs::remove_dir(&parent)?;
+            }
+            real(path)
+        });
+        assert!(taken(result).is_some());
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn another_open_error_is_not_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let (calls, result) = scripted(&path, |_, _| Err(io::ErrorKind::PermissionDenied.into()));
+        message(result);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_read_after_the_lock_is_an_error_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let (calls, result) = scripted(&path, |_, path| {
+            let file = real(path)?;
+            fs::remove_file(path)?;
+            std::os::unix::fs::symlink(path, path)?;
+            Ok(file)
+        });
+        message(result);
+        assert_eq!(calls, 1);
+    }
 }
