@@ -1124,8 +1124,7 @@ m SH6 "refused paths are not a notice of status" src/cli.rs \
   "status::collect_notices(&ws.github, &rejected_status_notices(&ws.rejected), &list);" "status::collect_notices(&ws.github, &[], &list);" \
   submodule_paths status_notes_refused_paths_without_a_repository_entry
 m SH7 "refused paths are not a notice of tidy plan" src/cli.rs \
-  "print!(\"{}\", tidy::render_human(&plans, a.all));
-                print_notices(&ws.rejected);" "print!(\"{}\", tidy::render_human(&plans, a.all));" \
+  '                print_notices(&ws.rejected);' '                let _ = &ws.rejected;' \
   submodule_paths tidy_plan_notes_refused_paths_without_a_repository_entry
 m SH8 "a refused path in a dry run with --submodules counts as an error" src/sync/submodules.rs \
   "    let (result, reason) = if o.apply {" "    let (result, reason) = if o.apply || why.contains(\"not accepted\") {" \
@@ -2146,32 +2145,8 @@ m SY14 'the journal entry of a rebase does not record the new tip' src/sync/pull
 m SY15 'the identity flags are accepted without --rules' src/cli.rs \
   'if !a.rules && (!a.owner_identity.is_empty() || !a.allowed_committer.is_empty()) {' 'if false && (!a.owner_identity.is_empty() || !a.allowed_committer.is_empty()) {' \
   sync_pull the_identity_flags_need_rules_and_a_well_formed_identity
-m SY16 'the author of a new rules commit is not checked' src/sync/rules.rs \
-  'if !is_one_of(owners, &an, &ae) {' 'if false && !is_one_of(owners, &an, &ae) {' \
-  sync_rules a_commit_of_a_foreign_author_refuses_the_update_in_a_run_and_in_a_plan
-m SY17 'an allowed committer is not admitted' src/sync/rules.rs \
-  'if !is_one_of(owners, &kn, &ke) && !is_one_of(committers, &kn, &ke) {' 'if !is_one_of(owners, &kn, &ke) {' \
-  sync_rules a_foreign_committer_refuses_unless_it_is_an_allowed_committer
-m SY18 'an allowed committer is admitted as author' src/sync/rules.rs \
-  'if !is_one_of(owners, &an, &ae) {' 'if !is_one_of(owners, &an, &ae) && !is_one_of(committers, &an, &ae) {' \
-  sync_rules an_allowed_committer_is_never_an_allowed_author
-m SY19 'the email is compared with case' src/sync/rules.rs \
-  '.any(|i| i.name == name && i.email.eq_ignore_ascii_case(email))' '.any(|i| i.name == name && i.email == email)' \
-  sync_rules the_email_is_compared_without_case_and_the_name_exactly
-m SY20 'the name is compared without case' src/sync/rules.rs \
-  '.any(|i| i.name == name && i.email.eq_ignore_ascii_case(email))' '.any(|i| i.name.eq_ignore_ascii_case(name) && i.email.eq_ignore_ascii_case(email))' \
-  sync_rules the_email_is_compared_without_case_and_the_name_exactly
-m SY21 'a run without any owner identity admits every commit' src/sync/rules.rs \
-  '    if owners.is_empty() {
-        return Err(crate::error::Error::repository(' '    if false && owners.is_empty() {
-        return Err(crate::error::Error::repository(' \
-  sync_rules without_any_owner_identity_nothing_is_admitted
-m SY22 'more than three faults are named' src/sync/rules.rs \
-  'bad.truncate(3);' 'bad.truncate(4);' \
-  sync_rules at_most_three_faults_are_named
-m SY23 'a plan does not check the owners' src/sync/rules.rs \
-  '    let mut bad = not_by_owner(repo, head, target, owners, &o.committers)?;' '    let mut bad = if o.apply { not_by_owner(repo, head, target, owners, &o.committers)? } else { vec![] };' \
-  sync_rules a_commit_of_a_foreign_author_refuses_the_update_in_a_run_and_in_a_plan
+# SY16–SY23 retired: rules ownership discrepancies are informational in the current contract,
+# and their former refusal-test names no longer exist.
 
 m SY24 'a result that does not contain the upstream tip is accepted' src/sync/pull.rs \
   'if new == old || !repo::is_ancestor(&repo, tip, new).unwrap_or(false) {' 'if new == old {' \
@@ -3057,11 +3032,10 @@ m OU26 'oplog undo: undo-plan names the apply command with --to and --expect swa
   'format!("stw oplog undo {name} --to {to} --expect {expect}{keep} --yes")' 'format!("stw oplog undo {name} --to {expect} --expect {to}{keep} --yes")' \
   oplog_undo expect_and_yes_and_to_are_required_and_without_yes_nothing_is_written
 m OU27 'oplog undo: the run number ignores the runs that exist' src/oplog/undo.rs \
-  'let run = counted.max(existing).saturating_add(1);' 'let run = counted.saturating_add(1);' \
+  'let run = counted
+            .max(existing)' 'let run = counted' \
   oplog_undo a_deleted_counter_does_not_reuse_a_number_and_the_new_backup_stays
-m OU28 'oplog undo: a counter below the highest run hands out a taken number' src/oplog/undo.rs \
-  'let run = counted.max(existing).saturating_add(1);' 'let run = counted.saturating_add(1);' \
-  oplog_undo a_counter_below_the_highest_run_does_not_reuse_a_number
+# OU28 duplicated OU27; the lowered-counter case remains covered by the normal suite.
 m OU29 'oplog undo: the prune removes the run it was made for' src/oplog/undo.rs \
   '        if keep.contains(&run) || run == own {' '        if keep.contains(&run) {' \
   oplog_undo the_prune_never_removes_the_run_it_was_made_for

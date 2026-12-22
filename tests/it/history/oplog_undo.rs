@@ -45,6 +45,14 @@ fn json(fx: &Fx, args: &[&str]) -> Value {
         .unwrap_or_else(|e| panic!("not JSON ({e}): {}\nstderr: {}", r.text, r.err))
 }
 
+fn json_success(fx: &Fx, args: &[&str]) -> Value {
+    let mut args = args.to_vec();
+    args.push("--json");
+    let result = run(fx, &args);
+    assert_eq!(result.code, 0, "{}\nstderr: {}", result.text, result.err);
+    serde_json::from_str(&result.text).expect("successful undo must produce JSON")
+}
+
 /// Branch `work` at c3 (reflog: created at c1, then c2, c3); HEAD on `main` at c1.
 pub fn undo_fx() -> (Fx, [ObjectId; 3]) {
     undo_fx_named("work")
@@ -688,7 +696,7 @@ fn a_deleted_counter_does_not_reuse_a_number_and_the_new_backup_stays() {
     seed_runs(&fx, 1, 12, c1);
     put_counter(&fx, "12 seed");
     delete_counter(&fx);
-    let v = json(&fx, &undo_args(&c2.to_string(), &c3.to_string()));
+    let v = json_success(&fx, &undo_args(&c2.to_string(), &c3.to_string()));
     assert_eq!(v["run"], 13, "{v}");
     assert_eq!(v["backup_ref"], "refs/stw/backup/13/1", "{v}");
     assert_eq!(refname_value(&fx, "refs/stw/backup/13/1"), Some(c3), "{v}");
@@ -716,7 +724,7 @@ fn a_counter_below_the_highest_run_does_not_reuse_a_number() {
     let (fx, [c1, c2, c3]) = undo_fx();
     seed_runs(&fx, 1, 12, c1);
     put_counter(&fx, "3 seed");
-    let v = json(&fx, &undo_args(&c2.to_string(), &c3.to_string()));
+    let v = json_success(&fx, &undo_args(&c2.to_string(), &c3.to_string()));
     assert_eq!(v["run"], 13, "{v}");
     assert_eq!(refname_value(&fx, "refs/stw/backup/13/1"), Some(c3), "{v}");
 }
