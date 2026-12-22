@@ -3617,6 +3617,117 @@ fn repository_status_reads_the_changed_files_before_the_landed_work() {
 
 #[cfg(unix)]
 #[test]
+fn repository_status_gives_the_top_row_its_statistics_first() {
+    let fx = fixture();
+    let mut changes = [start(&fx.path), start(&fx.path)];
+    changes.sort_by(|a, b| a.0.cmp(&b.0));
+    // Work that is not saved puts the change with the later ID at the top of the list.
+    let (top, worktree) = &changes[1];
+    commit(
+        worktree,
+        "notes.txt",
+        "one\n",
+        &format!("Work\n\nStw-Id: {top}"),
+    );
+    let (_shim, path) = slow_git_status();
+    let repo = status_with_path(&fx.path, &path);
+    let rows = &repo["open_changes"]["items"];
+    assert_eq!(rows[0]["id"], *top, "{repo}");
+    assert_eq!(rows[0]["dirty_files"]["state"], "ok", "{repo}");
+    assert_eq!(rows[1]["dirty_files"]["state"], "partial", "{repo}");
+}
+
+/// Two open changes with one saved commit each.
+fn two_worked(repo: &Path) -> [(String, String); 2] {
+    [(); 2].map(|()| {
+        let (id, worktree) = start(repo);
+        let head = commit(
+            &worktree,
+            &format!("{id}.txt"),
+            "one\n",
+            &format!("Work\n\nStw-Id: {id}"),
+        );
+        change(&worktree, &["save", &id], 0);
+        (id, head)
+    })
+}
+
+fn open_rows(repo: &Path) -> Vec<Value> {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .args([
+            "status",
+            "--root",
+            repo.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    doc["repos"][0]["open_changes"]["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn repository_status_asks_each_record_for_its_own_predecessors() {
+    let fx = fixture();
+    let [(a, a_head), (b, b_head)] = two_worked(&fx.path);
+    // Each record lists the commit of the other through a predecessor, so whichever is read first cannot
+    // stand in for the second.
+    for (id, other) in [(&a, &b_head), (&b, &a_head)] {
+        git(
+            &fx.path,
+            &["update-ref", &format!("refs/stw/changes/{id}/pred/9"), other],
+        );
+    }
+    let rows = open_rows(&fx.path);
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["stats_reason"], "foreign-commit", "{row}");
+    }
+}
+
+#[test]
+fn repository_status_does_not_remember_an_unreadable_commit_as_a_root() {
+    let fx = fixture();
+    let worked = two_worked(&fx.path);
+    let (other, _) = start(&fx.path);
+    // A predecessor of the third record whose parent is missing: what it lists cannot be known.
+    let tree = git(&fx.path, &["rev-parse", "HEAD^{tree}"]);
+    let broken = fx.path.join("broken-commit");
+    fs::write(
+        &broken,
+        format!(
+            "tree {tree}\nparent {}\nauthor t <t@t> 0 +0000\ncommitter t <t@t> 0 +0000\n\nbroken\n",
+            "1".repeat(40)
+        ),
+    )
+    .unwrap();
+    let commit = git(
+        &fx.path,
+        &["hash-object", "-t", "commit", "-w", broken.to_str().unwrap()],
+    );
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{other}/pred/9"),
+            &commit,
+        ],
+    );
+    let rows = open_rows(&fx.path);
+    for (id, _) in &worked {
+        let row = rows.iter().find(|row| row["id"] == *id).unwrap();
+        assert!(row["commit_count"].is_null(), "{row}");
+        assert_eq!(row["stats_reason"], "unreadable", "{row}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
     let fx = fixture();
     for text in ["first\n", "second\n"] {
