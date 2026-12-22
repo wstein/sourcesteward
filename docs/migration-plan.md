@@ -317,8 +317,8 @@ the owner resolves each deferred command as a port or a drop. The criteria
 cover all 34 inventory items, every flag row, and the two extra binaries. Then:
 1. Owner: archive the Go repository `wstein/sourcesteward-go` (GitHub setting). Done 2026-12-20 (Go repo archived; last Go commit `66010318`).
 2. Owner: remove the gitlink `legacy/sourcesteward` or freeze it at the last Go commit. Owner task, 2026-12-20: the owner removes the gitlink and the `.gitmodules` entry; not verified here.
-3. Agent: update the references in the workspace, AGENTS, Chartroom, skills and this repository (2026-12-20, in two Changes) (`grep -rn "legacy/sourcesteward"`); changes to
-   skills go by pull request in `wstein/dotagents`, on owner request.
+3. Agent: update references to `legacy/sourcesteward` in the workspace, AGENTS, Chartroom and this repository.
+   Changes to skills go by pull request in `wstein/dotagents`, on owner request.
 4. Go v0.2.1 was the last Go release. The [Homebrew formula](https://github.com/wstein/homebrew-tap/blob/main/Formula/stw.rb) now installs Rust v0.5.0. Track the remaining cutover evidence in [#12](https://github.com/wstein/sourcesteward/issues/12).
 
 ### CI and release
