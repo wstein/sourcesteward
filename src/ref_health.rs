@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 
 use crate::github::reads::escape_untrusted;
 
+/// How long to wait before a finding is looked at a second time.
+const RECHECK: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// The local default branches: what `land` moves and `save` bounds the own commits with.
 pub(crate) const MAIN_LINES: [&str; 2] = ["refs/heads/main", "refs/heads/master"];
 
@@ -114,14 +117,31 @@ pub(crate) fn inspect(repo: &gix::Repository, refs: &[&str]) -> Vec<Broken> {
             match loose(repo.common_dir(), &at) {
                 Loose::Symref(next) => at = next,
                 Loose::Value => break,
-                state => {
-                    out.extend(judge(repo, at, is_head, state));
+                _ => {
+                    out.extend(confirm(repo, &at, is_head, || std::thread::sleep(RECHECK)));
                     break;
                 }
             }
         }
     }
     out
+}
+
+/// A finding counts when it is there twice: Git writes the reflog of a new branch before it renames the ref
+/// into place, so one look can fall between the two.
+fn confirm(
+    repo: &gix::Repository,
+    refname: &str,
+    head: bool,
+    pause: impl FnOnce(),
+) -> Option<Broken> {
+    let look = || match loose(repo.common_dir(), refname) {
+        Loose::Value | Loose::Symref(_) => None,
+        state => judge(repo, refname.to_string(), head, state),
+    };
+    look()?;
+    pause();
+    look()
 }
 
 fn upstream(repo: &gix::Repository, refname: &str) -> Option<String> {
@@ -386,4 +406,28 @@ fn command(
         word(common.join(refname).to_str()?)?,
         word(common.join(format!("stw-broken-{leaf}")).to_str()?)?
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ref_that_is_there_at_the_second_look_is_not_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        gix::init(tmp.path()).unwrap();
+        let repo = gix::open(tmp.path()).unwrap();
+        let name = "refs/heads/main";
+        let log = repo.common_dir().join("logs").join(name);
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let id = "0123456789012345678901234567890123456789";
+        std::fs::write(&log, format!("{id} {id} T <t@e> 1 +0000\tx\n")).unwrap();
+        assert!(confirm(&repo, name, true, || {}).is_some());
+        // the branch is being made: the reflog is there, the file follows
+        let file = repo.common_dir().join(name);
+        let late = confirm(&repo, name, true, || {
+            std::fs::write(&file, format!("{id}\n")).unwrap()
+        });
+        assert!(late.is_none(), "{late:?}");
+    }
 }
