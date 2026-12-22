@@ -470,6 +470,8 @@ Order of a cycle, which W3 follows (as Go `Watcher.Cycle`): the cycle emits an e
 then does its own bookkeeping that is no event (`cycle`, `last_ok`, debounce candidates, `detail_due`, silent class changes), and
 `Core::commit` then journals each event (fsync), prints it and writes `state.json` with `applied_seq` = `printed_seq` = the last seq.
 `commit` does not apply: a second application would undo the bookkeeping (head-changed resets the checks and sets `detail_due`).
+The crash fixtures exercise replay and truncated writes. They do not model physical power loss or storage-device
+write ordering, so the effect of the fsync calls on such a failure is unverified.
 
 Crash model (the "Replay effects" table of Spec 035): an event is journalled exactly once. `Core::open` replays the lines past `applied_seq`
 into the state (`apply` is idempotent: counters are raised to the value in the event id and never lowered, every other effect sets or
