@@ -330,7 +330,17 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
                 preds,
                 changed: true,
             },
-        )?;
+        )
+        .map_err(|mut refusal| {
+            if moves {
+                // the record still names the old head, and `save` would refuse the one the worktree is at
+                refusal.message = format!(
+                    "{}; the worktree is already at the kept head: run `git reset --keep {}` in it, then repeat",
+                    refusal.message, change.head
+                );
+            }
+            refusal
+        })?;
         report.writes = if moves {
             vec!["local-ref", "worktree-head", "file"]
         } else {

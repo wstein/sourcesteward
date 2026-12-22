@@ -633,3 +633,27 @@ fn discarding_a_head_takes_the_heads_below_it_along() {
     json(&fx.path, &["repair", &id, "--discard-head", &third], 0);
     assert_eq!(tips(&fx, &id), vec![second]);
 }
+
+#[test]
+fn a_record_that_cannot_be_written_after_the_move_names_the_way_back() {
+    let (fx, id, ws, _first, second) = two_beside();
+    let lock = fx
+        .path
+        .join(format!(".git/refs/stw/changes/{id}/meta.lock"));
+    std::fs::write(&lock, "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["change", "repair", &id, "--discard-head", &second, "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let failed: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("`git reset --keep {second}`")),
+        "{failed}"
+    );
+    std::fs::remove_file(lock).unwrap();
+    git(&ws, &["reset", "-q", "--keep", &second]);
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+}
