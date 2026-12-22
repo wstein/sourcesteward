@@ -5,8 +5,8 @@
   "description": "With the stored state every page is requested conditionally; all 304 means unchanged with the stored items; the Link chain comes from the stored Link because GitHub's 304 has none; a changed middle page is replaced while the others stay 304.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPulls304ReusesStoredLinkAndItems",
-      "watch_pulls_test.go:TestListOpenPullsStoredLinkSurvivesLinklessNotModified"
+      "hosting/watch_pulls_test.go:TestListOpenPulls304ReusesStoredLinkAndItems",
+      "hosting/watch_pulls_test.go:TestListOpenPullsStoredLinkSurvivesLinklessNotModified"
     ]
   },
   "format_dependent": [],

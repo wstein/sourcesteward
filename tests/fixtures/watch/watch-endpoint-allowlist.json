@@ -5,8 +5,8 @@
   "description": "The GET endpoints the watch reader may call (pulls list with page bounds 80 at 25 and 167 at 12, pulls/N, its commits up to page 3, branches with an encoded segment, commits/SHA with check-runs and statuses, rate_limit) and what it refuses. Only GET exists (the Go guard refuses every write method on every endpoint; Rust must have no write path).",
   "source": {
     "go_tests": [
-      "watch_endpoint_test.go:TestWatchEndpointAllowlist",
-      "watch_ratelimit_test.go:TestWatchGuardRefusesEveryWriteMethodOnEveryWatchEndpoint"
+      "hosting/watch_endpoint_test.go:TestWatchEndpointAllowlist",
+      "hosting/watch_ratelimit_test.go:TestWatchGuardRefusesEveryWriteMethodOnEveryWatchEndpoint"
     ]
   },
   "format_dependent": [],

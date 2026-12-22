@@ -5,8 +5,8 @@
   "description": "A branch name as one URL path segment: `/` becomes %2F, non-ASCII is percent-encoded; names git cannot use (empty, `..`, leading `-`, control characters, `@{`, lock suffix, a `%` ...) and names over 255 bytes are refused (the PR is then observed without the base tip read).",
   "source": {
     "go_tests": [
-      "watch_branch_test.go:TestEncodeBranchSegment",
-      "watch_branch_test.go:TestEncodeBranchSegmentRefusesInvalidNames"
+      "hosting/watch_branch_test.go:TestEncodeBranchSegment",
+      "hosting/watch_branch_test.go:TestEncodeBranchSegmentRefusesInvalidNames"
     ]
   },
   "format_dependent": [],

@@ -5,7 +5,7 @@
   "description": "A 304 returns the validator that was sent, weak prefix included, even if the server repeats another form.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchNotModifiedKeepsSentValidator"
+      "hosting/watch_reader_test.go:TestWatchNotModifiedKeepsSentValidator"
     ]
   },
   "format_dependent": [],

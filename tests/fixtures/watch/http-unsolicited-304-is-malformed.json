@@ -5,7 +5,7 @@
   "description": "A 304 without a validator in the request is a malformed response.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchUnsolicited304IsMalformed"
+      "hosting/watch_reader_test.go:TestWatchUnsolicited304IsMalformed"
     ]
   },
   "format_dependent": [],

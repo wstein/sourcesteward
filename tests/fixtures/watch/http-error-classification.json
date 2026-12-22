@@ -5,7 +5,7 @@
   "description": "HTTP status and body to error code: 401 unauthorized; 403 forbidden (404 too, with its status kept); a 403 with rate-limit evidence (remaining 0, Retry-After, or the secondary-limit text) and 429 rate-limited; 5xx http-5xx; any other success status and a body over 1 MiB malformed. The error text never carries the response body or a token and is bounded.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchErrorClassification"
+      "hosting/watch_reader_test.go:TestWatchErrorClassification"
     ]
   },
   "format_dependent": [],

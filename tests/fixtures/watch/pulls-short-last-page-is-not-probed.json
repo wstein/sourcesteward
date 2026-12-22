@@ -5,7 +5,7 @@
   "description": "A short last page (24 of 25) is never probed on a 304.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
+      "hosting/watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
     ]
   },
   "format_dependent": [],

@@ -5,7 +5,7 @@
   "description": "The X-RateLimit-* headers: a negative remaining is not evidence (unknown); zero remaining is.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
+      "hosting/watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
     ]
   },
   "format_dependent": [],

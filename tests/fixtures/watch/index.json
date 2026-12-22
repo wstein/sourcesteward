@@ -25,8 +25,8 @@
       "file": "branch-segment-encode.json",
       "description": "A branch name as one URL path segment: `/` becomes %2F, non-ASCII is percent-encoded; names git cannot use (empty, `..`, leading `-`, control characters, `@{`, lock suffix, a `%` ...) and names over 255 bytes are refused (the PR is then observed without the base tip read).",
       "go_tests": [
-        "watch_branch_test.go:TestEncodeBranchSegment",
-        "watch_branch_test.go:TestEncodeBranchSegmentRefusesInvalidNames"
+        "hosting/watch_branch_test.go:TestEncodeBranchSegment",
+        "hosting/watch_branch_test.go:TestEncodeBranchSegmentRefusesInvalidNames"
       ],
       "size": 35
     },
@@ -36,7 +36,7 @@
       "file": "branch-segment-guard.json",
       "description": "The raw path segment the transport accepts for a branch: only what EncodeBranchSegment produces (an uppercase %2F, percent-encoded UTF-8); double encoding, dot segments, control characters, a literal slash and lowercase escapes are refused.",
       "go_tests": [
-        "watch_branch_test.go:TestBranchSegmentGuardRefusesAttackStrings"
+        "hosting/watch_branch_test.go:TestBranchSegmentGuardRefusesAttackStrings"
       ],
       "size": 25
     },
@@ -1709,7 +1709,7 @@
       "file": "http-conditional-round-trip.json",
       "description": "A GET with and without a validator: a 200 carries ETag, body and the rate-limit headers, a request without a validator sends no If-None-Match; a 304 is a typed result (not an error) with no body; the accounting counts 2 requests and 1 not modified.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchConditionalRoundTripAndNotModified"
+        "hosting/watch_reader_test.go:TestWatchConditionalRoundTripAndNotModified"
       ],
       "size": 2
     },
@@ -1719,7 +1719,7 @@
       "file": "http-credentials-never-in-errors.json",
       "description": "A server that echoes the Authorization header in an error body does not make the token reachable from the error.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchTokenNeverInErrorsOrBodies"
+        "hosting/watch_reader_test.go:TestWatchTokenNeverInErrorsOrBodies"
       ],
       "size": 1
     },
@@ -1729,7 +1729,7 @@
       "file": "http-error-classification.json",
       "description": "HTTP status and body to error code: 401 unauthorized; 403 forbidden (404 too, with its status kept); a 403 with rate-limit evidence (remaining 0, Retry-After, or the secondary-limit text) and 429 rate-limited; 5xx http-5xx; any other success status and a body over 1 MiB malformed. The error text never carries the response body or a token and is bounded.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchErrorClassification"
+        "hosting/watch_reader_test.go:TestWatchErrorClassification"
       ],
       "size": 11
     },
@@ -1739,7 +1739,7 @@
       "file": "http-negative-remaining-is-no-rate-limit-evidence.json",
       "description": "A 403 whose only rate evidence is a negative remaining is forbidden, not rate-limited.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
+        "hosting/watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
       ],
       "size": 1
     },
@@ -1749,7 +1749,7 @@
       "file": "http-not-modified-keeps-the-sent-validator.json",
       "description": "A 304 returns the validator that was sent, weak prefix included, even if the server repeats another form.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchNotModifiedKeepsSentValidator"
+        "hosting/watch_reader_test.go:TestWatchNotModifiedKeepsSentValidator"
       ],
       "size": 1
     },
@@ -1759,7 +1759,7 @@
       "file": "http-rate-limited-carries-reset-and-retry-after.json",
       "description": "A rate-limited error carries the Retry-After seconds and the reset time from the headers.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchRateLimitedCarriesResetAndRetryAfter"
+        "hosting/watch_reader_test.go:TestWatchRateLimitedCarriesResetAndRetryAfter"
       ],
       "size": 1
     },
@@ -1769,7 +1769,7 @@
       "file": "http-redirects-refused-and-repo-moved.json",
       "description": "A 301 is never followed: repo-moved, with the new owner/name from the Location only if it names the repository safely (a hostile name, another host, an id URL or no Location give no name); any other redirect is malformed; the body of the redirect never leaks.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchRedirectsRefusedAndRepoMoved"
+        "hosting/watch_reader_test.go:TestWatchRedirectsRefusedAndRepoMoved"
       ],
       "size": 6
     },
@@ -1779,7 +1779,7 @@
       "file": "http-typed-functions-and-refused-inputs.json",
       "description": "Every typed read (list page, pulls/N, its commits, branch tip with an encoded name, commit, check runs, statuses, rate_limit) sends exactly its allowlisted GET; invalid inputs (bad repo names, number 0, a header-injecting validator, page and page-size bounds, a raw or dot branch name, a non-SHA commit) are refused before any request.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchTypedFunctionsAndRefusedInputs"
+        "hosting/watch_reader_test.go:TestWatchTypedFunctionsAndRefusedInputs"
       ],
       "size": 22
     },
@@ -1789,7 +1789,7 @@
       "file": "http-unsolicited-304-is-malformed.json",
       "description": "A 304 without a validator in the request is a malformed response.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchUnsolicited304IsMalformed"
+        "hosting/watch_reader_test.go:TestWatchUnsolicited304IsMalformed"
       ],
       "size": 1
     },
@@ -1830,7 +1830,7 @@
       "file": "link-header-next-page.json",
       "description": "The page number of the `rel=\"next\"` entry of a Link header (rel with or without quotes); missing, malformed, zero and overflowing numbers give nothing.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchLinkHeaderParsing"
+        "hosting/watch_reader_test.go:TestWatchLinkHeaderParsing"
       ],
       "size": 10
     },
@@ -2180,8 +2180,8 @@
       "file": "pulls-304-reuses-stored-link-and-items.json",
       "description": "With the stored state every page is requested conditionally; all 304 means unchanged with the stored items; the Link chain comes from the stored Link because GitHub's 304 has none; a changed middle page is replaced while the others stay 304.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPulls304ReusesStoredLinkAndItems",
-        "watch_pulls_test.go:TestListOpenPullsStoredLinkSurvivesLinklessNotModified"
+        "hosting/watch_pulls_test.go:TestListOpenPulls304ReusesStoredLinkAndItems",
+        "hosting/watch_pulls_test.go:TestListOpenPullsStoredLinkSurvivesLinklessNotModified"
       ],
       "size": 3
     },
@@ -2191,7 +2191,7 @@
       "file": "pulls-errors-pass-through.json",
       "description": "A 301 on the list is repo-moved with the new name; a rate-limited list is not retried.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsErrorsPassThrough"
+        "hosting/watch_pulls_test.go:TestListOpenPullsErrorsPassThrough"
       ],
       "size": 2
     },
@@ -2201,7 +2201,7 @@
       "file": "pulls-halved-page-size-is-in-memory-only.json",
       "description": "The halved page size lives in the reader until restart (per repository); it is not read from the stored state: a new reader with the stored 12-sized state starts at 25 without validators.",
       "go_tests": [
-        "watch_pulls_test.go:TestHalvedPageSizeIsInMemoryOnly"
+        "hosting/watch_pulls_test.go:TestHalvedPageSizeIsInMemoryOnly"
       ],
       "size": 4
     },
@@ -2211,7 +2211,7 @@
       "file": "pulls-halves-page-size-and-restarts-at-page-one.json",
       "description": "A page over 1 MiB halves the page size to 12 and restarts at page 1; 12 is kept for the repository (conditional requests at 12 afterwards).",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsHalvesAndRestartsAtPageOne"
+        "hosting/watch_pulls_test.go:TestListOpenPullsHalvesAndRestartsAtPageOne"
       ],
       "size": 2
     },
@@ -2221,7 +2221,7 @@
       "file": "pulls-no-probe-beyond-the-allowlist-bound.json",
       "description": "At the page bound (80 full pages) a 304 listing does not probe a page beyond the allowlist: 80 requests.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsNoProbeBeyondAllowlistBound"
+        "hosting/watch_pulls_test.go:TestListOpenPullsNoProbeBeyondAllowlistBound"
       ],
       "size": 2
     },
@@ -2231,7 +2231,7 @@
       "file": "pulls-page-too-large-at-twelve.json",
       "description": "A page over 1 MiB at 12 per page (by body or by declared length) is page-too-large after exactly two requests.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
+        "hosting/watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
       ],
       "size": 1
     },
@@ -2241,7 +2241,7 @@
       "file": "pulls-page-too-large-by-declared-length.json",
       "description": "The declared Content-Length alone over 1 MiB gives page-too-large too.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
+        "hosting/watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
       ],
       "size": 1
     },
@@ -2251,7 +2251,7 @@
       "file": "pulls-paginate-with-link-across-three-pages.json",
       "description": "The open list is read page by page by the Link rel=next header (25 per page, the next page must be exactly the current plus one); the items are parsed to number, title, user, labels, draft, head sha and ref, base ref and sha; each page's ETag and Link are kept.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsPaginatesWithLinkAcrossThreePages"
+        "hosting/watch_pulls_test.go:TestListOpenPullsPaginatesWithLinkAcrossThreePages"
       ],
       "size": 1
     },
@@ -2261,7 +2261,7 @@
       "file": "pulls-probes-past-a-full-last-page-on-304.json",
       "description": "A 304 reuses the stored Link, so an exactly full last page could hide a reopened PR behind it: the next page is probed once (first time unconditionally, then conditionally); a 200 is authoritative and needs no probe; a short last page is never probed.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
+        "hosting/watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
       ],
       "size": 4
     },
@@ -2271,7 +2271,7 @@
       "file": "pulls-rejects-bad-bounds-links-and-items.json",
       "description": "max_open_prs outside 1..2000 is refused without a request; a Link that skips a page, goes backwards or has no number is never followed (malformed); malformed list bodies (not an array, number 0, short sha, non-objects, not JSON) are malformed.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsRejectsBadBoundsAndLinks"
+        "hosting/watch_pulls_test.go:TestListOpenPullsRejectsBadBoundsAndLinks"
       ],
       "size": 11
     },
@@ -2281,7 +2281,7 @@
       "file": "pulls-short-last-page-is-not-probed.json",
       "description": "A short last page (24 of 25) is never probed on a 304.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
+        "hosting/watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
       ],
       "size": 2
     },
@@ -2291,7 +2291,7 @@
       "file": "pulls-too-many-open-prs-12-per-page-max-2000.json",
       "description": "An endless list at 12 per page with max_open_prs 2000 stops with too-many-open-prs after exactly 167 pages.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+        "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
       ],
       "size": 1
     },
@@ -2301,7 +2301,7 @@
       "file": "pulls-too-many-open-prs-25-per-page-max-2000.json",
       "description": "An endless list at 25 per page with max_open_prs 2000 stops with too-many-open-prs after exactly 80 pages.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+        "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
       ],
       "size": 1
     },
@@ -2311,7 +2311,7 @@
       "file": "pulls-too-many-open-prs-25-per-page-max-25.json",
       "description": "An endless list at 25 per page with max_open_prs 25 stops with too-many-open-prs after exactly 1 pages.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+        "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
       ],
       "size": 1
     },
@@ -2321,7 +2321,7 @@
       "file": "pulls-too-many-open-prs-25-per-page-max-30.json",
       "description": "An endless list at 25 per page with max_open_prs 30 stops with too-many-open-prs after exactly 2 pages.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+        "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
       ],
       "size": 1
     },
@@ -2331,7 +2331,7 @@
       "file": "pulls-too-many-open-prs-on-the-last-page.json",
       "description": "More items than max_open_prs on the last page is too-many-open-prs.",
       "go_tests": [
-        "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+        "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
       ],
       "size": 1
     },
@@ -2341,7 +2341,7 @@
       "file": "rate-limit-assess.json",
       "description": "The slowdown policy: none; slow (remaining below 10 percent of the limit: double the interval); wait (remaining below 50 or exhausted: wait until reset + 5 s).",
       "go_tests": [
-        "watch_ratelimit_test.go:TestAssessRateLimit"
+        "hosting/watch_ratelimit_test.go:TestAssessRateLimit"
       ],
       "size": 8
     },
@@ -2351,7 +2351,7 @@
       "file": "rate-limit-headers.json",
       "description": "The X-RateLimit-* headers: a negative remaining is not evidence (unknown); zero remaining is.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
+        "hosting/watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
       ],
       "size": 3
     },
@@ -2361,7 +2361,7 @@
       "file": "rate-limited-wait-until.json",
       "description": "Until when a rate-limited answer holds the run: retry-after plus 5 s, else reset plus 5 s (only if in the future), else 65 s from now.",
       "go_tests": [
-        "watch_ratelimit_test.go:TestRateLimitedWaitUntil"
+        "hosting/watch_ratelimit_test.go:TestRateLimitedWaitUntil"
       ],
       "size": 4
     },
@@ -2448,7 +2448,7 @@
       "file": "retry-after-header.json",
       "description": "The Retry-After header in seconds: 0 to 86400 accepted, anything else (negative, over a day, garbage, empty) is no evidence.",
       "go_tests": [
-        "watch_reader_test.go:TestWatchRetryAfterUpperBound"
+        "hosting/watch_reader_test.go:TestWatchRetryAfterUpperBound"
       ],
       "size": 7
     },
@@ -2710,8 +2710,8 @@
       "file": "watch-endpoint-allowlist.json",
       "description": "The GET endpoints the watch reader may call (pulls list with page bounds 80 at 25 and 167 at 12, pulls/N, its commits up to page 3, branches with an encoded segment, commits/SHA with check-runs and statuses, rate_limit) and what it refuses. Only GET exists (the Go guard refuses every write method on every endpoint; Rust must have no write path).",
       "go_tests": [
-        "watch_endpoint_test.go:TestWatchEndpointAllowlist",
-        "watch_ratelimit_test.go:TestWatchGuardRefusesEveryWriteMethodOnEveryWatchEndpoint"
+        "hosting/watch_endpoint_test.go:TestWatchEndpointAllowlist",
+        "hosting/watch_ratelimit_test.go:TestWatchGuardRefusesEveryWriteMethodOnEveryWatchEndpoint"
       ],
       "size": 42
     },

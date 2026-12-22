@@ -5,7 +5,7 @@
   "description": "The Retry-After header in seconds: 0 to 86400 accepted, anything else (negative, over a day, garbage, empty) is no evidence.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchRetryAfterUpperBound"
+      "hosting/watch_reader_test.go:TestWatchRetryAfterUpperBound"
     ]
   },
   "format_dependent": [],

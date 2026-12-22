@@ -5,7 +5,7 @@
   "description": "A page over 1 MiB halves the page size to 12 and restarts at page 1; 12 is kept for the repository (conditional requests at 12 afterwards).",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsHalvesAndRestartsAtPageOne"
+      "hosting/watch_pulls_test.go:TestListOpenPullsHalvesAndRestartsAtPageOne"
     ]
   },
   "format_dependent": [],

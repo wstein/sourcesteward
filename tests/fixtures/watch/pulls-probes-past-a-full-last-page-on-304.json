@@ -5,7 +5,7 @@
   "description": "A 304 reuses the stored Link, so an exactly full last page could hide a reopened PR behind it: the next page is probed once (first time unconditionally, then conditionally); a 200 is authoritative and needs no probe; a short last page is never probed.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
+      "hosting/watch_pulls_test.go:TestListOpenPullsProbesPastAFullLastPageOnNotModified"
     ]
   },
   "format_dependent": [],

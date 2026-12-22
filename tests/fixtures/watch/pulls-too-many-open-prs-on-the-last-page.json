@@ -5,7 +5,7 @@
   "description": "More items than max_open_prs on the last page is too-many-open-prs.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+      "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
     ]
   },
   "format_dependent": [],

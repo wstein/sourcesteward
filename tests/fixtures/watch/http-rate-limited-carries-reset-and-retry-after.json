@@ -5,7 +5,7 @@
   "description": "A rate-limited error carries the Retry-After seconds and the reset time from the headers.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchRateLimitedCarriesResetAndRetryAfter"
+      "hosting/watch_reader_test.go:TestWatchRateLimitedCarriesResetAndRetryAfter"
     ]
   },
   "format_dependent": [],

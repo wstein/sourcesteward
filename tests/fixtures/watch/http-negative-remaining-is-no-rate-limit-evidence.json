@@ -5,7 +5,7 @@
   "description": "A 403 whose only rate evidence is a negative remaining is forbidden, not rate-limited.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
+      "hosting/watch_reader_test.go:TestWatchNegativeRateRemainingIsUnknown"
     ]
   },
   "format_dependent": [],

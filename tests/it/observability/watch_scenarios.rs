@@ -721,6 +721,39 @@ fn every_scenario_has_an_expected_event_sequence_or_state() {
 }
 
 #[test]
+fn watch_cycle_go_messages_are_format_dependent() {
+    for (name, scenario) in scenarios() {
+        if scenario["kind"] == "watch-cycles" {
+            assert!(
+                arr(&scenario, "format_dependent").iter().any(|field| field == "go_message"),
+                "{name}: go_message must be format-dependent"
+            );
+        }
+    }
+}
+
+#[test]
+fn hosting_scenarios_name_the_source_package() {
+    const HOSTING_FILES: &[&str] = &[
+        "watch_branch_test.go",
+        "watch_endpoint_test.go",
+        "watch_pulls_test.go",
+        "watch_ratelimit_test.go",
+        "watch_reader_test.go",
+    ];
+    for (name, scenario) in scenarios() {
+        for source in arr(&scenario["source"], "go_tests") {
+            let test = source.as_str().unwrap();
+            let file = test.split_once(':').unwrap().0;
+            assert!(
+                !HOSTING_FILES.contains(&file),
+                "{name}: hosting source must carry its package: {test}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_index_lists_every_file_with_its_name_and_kind() {
     let all = scenarios();
     let idx: Value = serde_json::from_str(
@@ -744,6 +777,7 @@ fn the_index_lists_every_file_with_its_name_and_kind() {
         );
         assert_eq!(entry["name"], v["name"]);
         assert_eq!(entry["kind"], v["kind"]);
+        assert_eq!(entry["go_tests"], v["source"]["go_tests"], "{file}: source");
         assert!(
             names.insert(v["name"].as_str().unwrap().to_string()),
             "{file}: the name repeats"

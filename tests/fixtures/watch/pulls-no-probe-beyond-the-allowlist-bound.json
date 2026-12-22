@@ -5,7 +5,7 @@
   "description": "At the page bound (80 full pages) a 304 listing does not probe a page beyond the allowlist: 80 requests.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsNoProbeBeyondAllowlistBound"
+      "hosting/watch_pulls_test.go:TestListOpenPullsNoProbeBeyondAllowlistBound"
     ]
   },
   "format_dependent": [],

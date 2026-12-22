@@ -5,7 +5,7 @@
   "description": "The slowdown policy: none; slow (remaining below 10 percent of the limit: double the interval); wait (remaining below 50 or exhausted: wait until reset + 5 s).",
   "source": {
     "go_tests": [
-      "watch_ratelimit_test.go:TestAssessRateLimit"
+      "hosting/watch_ratelimit_test.go:TestAssessRateLimit"
     ]
   },
   "format_dependent": [],

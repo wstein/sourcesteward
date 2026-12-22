@@ -5,7 +5,7 @@
   "description": "Every typed read (list page, pulls/N, its commits, branch tip with an encoded name, commit, check runs, statuses, rate_limit) sends exactly its allowlisted GET; invalid inputs (bad repo names, number 0, a header-injecting validator, page and page-size bounds, a raw or dot branch name, a non-SHA commit) are refused before any request.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchTypedFunctionsAndRefusedInputs"
+      "hosting/watch_reader_test.go:TestWatchTypedFunctionsAndRefusedInputs"
     ]
   },
   "format_dependent": [],

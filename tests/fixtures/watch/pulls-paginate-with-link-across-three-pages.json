@@ -5,7 +5,7 @@
   "description": "The open list is read page by page by the Link rel=next header (25 per page, the next page must be exactly the current plus one); the items are parsed to number, title, user, labels, draft, head sha and ref, base ref and sha; each page's ETag and Link are kept.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsPaginatesWithLinkAcrossThreePages"
+      "hosting/watch_pulls_test.go:TestListOpenPullsPaginatesWithLinkAcrossThreePages"
     ]
   },
   "format_dependent": [],

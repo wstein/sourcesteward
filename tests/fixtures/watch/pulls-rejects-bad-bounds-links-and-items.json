@@ -5,7 +5,7 @@
   "description": "max_open_prs outside 1..2000 is refused without a request; a Link that skips a page, goes backwards or has no number is never followed (malformed); malformed list bodies (not an array, number 0, short sha, non-objects, not JSON) are malformed.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsRejectsBadBoundsAndLinks"
+      "hosting/watch_pulls_test.go:TestListOpenPullsRejectsBadBoundsAndLinks"
     ]
   },
   "format_dependent": [],

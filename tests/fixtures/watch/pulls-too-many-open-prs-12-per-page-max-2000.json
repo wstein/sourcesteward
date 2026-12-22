@@ -5,7 +5,7 @@
   "description": "An endless list at 12 per page with max_open_prs 2000 stops with too-many-open-prs after exactly 167 pages.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
+      "hosting/watch_pulls_test.go:TestListOpenPullsTooManyOpenPRs"
     ]
   },
   "format_dependent": [],

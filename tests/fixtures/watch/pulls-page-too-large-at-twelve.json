@@ -5,7 +5,7 @@
   "description": "A page over 1 MiB at 12 per page (by body or by declared length) is page-too-large after exactly two requests.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
+      "hosting/watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
     ]
   },
   "format_dependent": [],

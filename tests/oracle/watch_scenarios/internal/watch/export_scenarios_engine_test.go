@@ -506,7 +506,7 @@ func (s *xsc) exec(t *testing.T) *xDoc {
 		return nil
 	}
 	doc := &xDoc{Common: watchexport.NewCommon(s.name, watchexport.KindCycles, s.desc, s.goTests...), ExpectUniqueEventIDs: true}
-	doc.Common.FormatDependent = []string{"go"}
+	doc.Common.FormatDependent = []string{"go", "go_message"}
 	doc.ExpectedEvents = []xexpect{}
 	doc.Cycles = []xcycleRec{}
 	doc.StateViewIgnore = append([]string{}, s.ignoreView...)

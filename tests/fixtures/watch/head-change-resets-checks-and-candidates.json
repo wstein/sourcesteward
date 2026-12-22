@@ -9,7 +9,8 @@
     ]
   },
   "format_dependent": [
-    "go"
+    "go",
+    "go_message"
   ],
   "config": {
     "repos": [

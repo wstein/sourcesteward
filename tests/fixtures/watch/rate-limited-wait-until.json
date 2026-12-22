@@ -5,7 +5,7 @@
   "description": "Until when a rate-limited answer holds the run: retry-after plus 5 s, else reset plus 5 s (only if in the future), else 65 s from now.",
   "source": {
     "go_tests": [
-      "watch_ratelimit_test.go:TestRateLimitedWaitUntil"
+      "hosting/watch_ratelimit_test.go:TestRateLimitedWaitUntil"
     ]
   },
   "format_dependent": [],

@@ -5,7 +5,7 @@
   "description": "A 301 on the list is repo-moved with the new name; a rate-limited list is not retried.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsErrorsPassThrough"
+      "hosting/watch_pulls_test.go:TestListOpenPullsErrorsPassThrough"
     ]
   },
   "format_dependent": [],

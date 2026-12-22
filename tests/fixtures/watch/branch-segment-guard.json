@@ -5,7 +5,7 @@
   "description": "The raw path segment the transport accepts for a branch: only what EncodeBranchSegment produces (an uppercase %2F, percent-encoded UTF-8); double encoding, dot segments, control characters, a literal slash and lowercase escapes are refused.",
   "source": {
     "go_tests": [
-      "watch_branch_test.go:TestBranchSegmentGuardRefusesAttackStrings"
+      "hosting/watch_branch_test.go:TestBranchSegmentGuardRefusesAttackStrings"
     ]
   },
   "format_dependent": [],

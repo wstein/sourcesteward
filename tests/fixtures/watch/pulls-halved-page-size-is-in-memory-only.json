@@ -5,7 +5,7 @@
   "description": "The halved page size lives in the reader until restart (per repository); it is not read from the stored state: a new reader with the stored 12-sized state starts at 25 without validators.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestHalvedPageSizeIsInMemoryOnly"
+      "hosting/watch_pulls_test.go:TestHalvedPageSizeIsInMemoryOnly"
     ]
   },
   "format_dependent": [],

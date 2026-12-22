@@ -5,7 +5,7 @@
   "description": "A 301 is never followed: repo-moved, with the new owner/name from the Location only if it names the repository safely (a hostile name, another host, an id URL or no Location give no name); any other redirect is malformed; the body of the redirect never leaks.",
   "source": {
     "go_tests": [
-      "watch_reader_test.go:TestWatchRedirectsRefusedAndRepoMoved"
+      "hosting/watch_reader_test.go:TestWatchRedirectsRefusedAndRepoMoved"
     ]
   },
   "format_dependent": [],

@@ -5,7 +5,7 @@
   "description": "The declared Content-Length alone over 1 MiB gives page-too-large too.",
   "source": {
     "go_tests": [
-      "watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
+      "hosting/watch_pulls_test.go:TestListOpenPullsPageTooLargeAtTwelve"
     ]
   },
   "format_dependent": [],
