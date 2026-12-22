@@ -62,11 +62,12 @@ pub enum Kind {
     Abandoned,
     Reopened,
     Unreadable,
+    MessagePosted,
 }
 
 impl Kind {
     /// The kinds of `stw watch --changes`. They are not in `ALL`, which is the GitHub set of schema v1.
-    pub const CHANGES: [Kind; 19] = [
+    pub const CHANGES: [Kind; 20] = [
         Kind::Snapshot,
         Kind::ChangeStarted,
         Kind::NewPatchSet,
@@ -86,6 +87,7 @@ impl Kind {
         Kind::Abandoned,
         Kind::Reopened,
         Kind::Unreadable,
+        Kind::MessagePosted,
     ];
 
     /// Whether the kind belongs to `stw watch --changes`.
@@ -162,6 +164,7 @@ impl Kind {
             Kind::Abandoned => "abandoned",
             Kind::Reopened => "reopened",
             Kind::Unreadable => "unreadable",
+            Kind::MessagePosted => "message-posted",
         }
     }
 

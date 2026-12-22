@@ -179,6 +179,9 @@ pub struct State {
     /// More Changes exist than one run reads; `unreadable` was printed once for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) changes_overflow: bool,
+    /// The messages (`stw message`) that `--changes` has seen.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(super) messages: std::collections::BTreeSet<String>,
     pub format: String,
     pub schema_version: u32,
     pub applied_seq: u64,
@@ -213,6 +216,7 @@ impl State {
             changes: BTreeMap::new(),
             changes_baselined: false,
             changes_overflow: false,
+            messages: Default::default(),
             format: STATE_FORMAT.to_string(),
             schema_version: STATE_SCHEMA_VERSION,
             applied_seq: 0,

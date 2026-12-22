@@ -290,7 +290,15 @@ impl State {
                 };
                 self.changes.insert(id.to_owned(), cursor);
             }
+            let messages = detail["messages"].as_array().into_iter().flatten();
+            self.messages
+                .extend(messages.filter_map(Value::as_str).map(str::to_owned));
             self.changes_baselined = true;
+            return;
+        }
+        // a message is no action of a Change: it moves no cursor, also when it names one
+        if event.kind == Kind::MessagePosted {
+            self.messages.insert(text_field(detail, "message"));
             return;
         }
         if event.kind == Kind::Unreadable && event.change.is_empty() {
@@ -362,7 +370,7 @@ pub(super) fn summary(d: &ChangeEvent) -> String {
     }
     if let Some(fields) = d.detail.as_object() {
         for (key, value) in fields {
-            if matches!(key.as_str(), "entry" | "changes" | "claim") {
+            if matches!(key.as_str(), "entry" | "changes" | "claim" | "messages") {
                 continue;
             }
             let text = match value {
@@ -415,6 +423,7 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
         now,
     };
     let mut events = Vec::new();
+    let messages = message_news(&build, config, &core.state.messages, &observation)?;
     if !core.state.changes_baselined {
         let items: Vec<Value> = observation
             .changes
@@ -430,18 +439,27 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
             })
             .collect();
         let count = items.len();
-        let event = build.event(
-            Kind::Snapshot,
-            &format!("s{now}"),
-            "",
-            "",
-            "",
-            "",
-            json!({"count": count, "changes": items}),
-        );
+        // what is there is the baseline; with `--for`, the unread messages of the agent are reported all the same
+        let reported = if config.agent.is_some() {
+            messages.shown
+        } else {
+            Vec::new()
+        };
+        let mut seen = messages.other;
+        if config.agent.is_none() {
+            seen.extend(messages.shown_ids);
+        }
+        let mut detail = json!({"count": count, "changes": items});
+        if !seen.is_empty() {
+            detail["messages"] = json!(seen);
+        }
+        let event = build.event(Kind::Snapshot, &format!("s{now}"), "", "", "", "", detail);
         core.state.apply(&event);
         core.state.changes_overflow = observation.overflow;
-        return Ok(vec![event]);
+        for event in &reported {
+            core.state.apply(event);
+        }
+        return Ok(std::iter::once(event).chain(reported).collect());
     }
     if observation.overflow != core.state.changes_overflow {
         if observation.overflow {
@@ -480,7 +498,60 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
         }
         events.extend(produced.shown);
     }
+    // a message that this watcher does not report is seen all the same, so it is read once only
+    core.state.messages.extend(messages.other);
+    for event in &messages.shown {
+        core.state.apply(event);
+    }
+    events.extend(messages.shown);
     Ok(events)
+}
+
+/// The messages that are new since the last cycle: the events of those to report, and the ids of the others.
+struct MessageNews {
+    shown: Vec<Event>,
+    shown_ids: Vec<String>,
+    other: Vec<String>,
+}
+
+/// `--for` and `--change` select in `watch_messages`; with `--topic` or `--wi` a message must name an observed Change.
+fn message_news(
+    build: &Builder,
+    config: &Config,
+    known: &BTreeSet<String>,
+    observation: &source::Observation,
+) -> Result<MessageNews, String> {
+    let agent = config.agent.as_deref();
+    let filtered = config.topic.is_some() || config.work_item.is_some();
+    let mut news = MessageNews {
+        shown: Vec::new(),
+        shown_ids: Vec::new(),
+        other: Vec::new(),
+    };
+    for message in crate::change::watch_messages(&config.repo, known, agent, &config.only)? {
+        let change = message.change.unwrap_or_default();
+        let selected = !filtered || observation.changes.iter().any(|o| o.id == change);
+        if !(message.wanted && selected) {
+            news.other.push(message.id);
+            continue;
+        }
+        let mut detail = json!({"message": message.id, "to": clean(&message.to),
+            "reply_to": message.reply_to.unwrap_or_default(), "text": clean(&message.text)});
+        if agent.is_some() {
+            detail["attention"] = json!("message");
+        }
+        news.shown.push(build.event(
+            Kind::MessagePosted,
+            &message.id,
+            &change,
+            "",
+            &message.from,
+            "",
+            detail,
+        ));
+        news.shown_ids.push(message.id);
+    }
+    Ok(news)
 }
 
 struct Produced {
@@ -855,6 +926,7 @@ pub fn run(
         core.state.changes.clear();
         core.state.changes_baselined = false;
         core.state.changes_overflow = false;
+        core.state.messages.clear();
         core.baseline = false;
     }
     let started = pace.now_secs();
