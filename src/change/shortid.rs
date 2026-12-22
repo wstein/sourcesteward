@@ -80,7 +80,6 @@ impl Index {
         cid
     }
 
-    /// The change that `wanted` (normalized, a prefix or a full id) names. A full id names itself.
     /// The shortest prefix of `open`, longer than the typed one, that no closed change fits.
     pub(super) fn clear_of_closed<'a>(&self, open: &'a str, typed_len: usize) -> Option<&'a str> {
         (typed_len + 1..open.len())
@@ -88,6 +87,7 @@ impl Index {
             .find(|prefix| !self.closed.iter().any(|c| c.starts_with(prefix)))
     }
 
+    /// The change that `wanted` (normalized, a prefix or a full id) names. A full id names itself.
     pub(super) fn find(&self, wanted: &str) -> Found {
         if self.open.contains(wanted) || self.closed.contains(wanted) {
             return Found::One(wanted.to_string());
