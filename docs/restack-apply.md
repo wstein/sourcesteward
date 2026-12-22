@@ -9,7 +9,8 @@ configuration, so a user config is enough. `author.*` and `committer.*` in that 
 
 Apply runs no hooks. Prepare and undo do not either. The replay is the in-process engine, and the ref update is a
 gix transaction: the commands do not call `git commit`, `git rebase` or `git update-ref`. The replay does not use
-`diff.*`, `rebase.*`, `core.hooksPath`, `commit.gpgsign`, `rerere.*` or `apply.whitespace`. The only `git`
+`diff.*`, `rebase.*`, `core.hooksPath`, `commit.gpgsign`, `rerere.*` or `apply.whitespace`. Its history traversal also ignores
+`.git/info/grafts`. The only `git`
 program is `range-diff` for the plan text, through the existing runner, without a patch (`--no-patch`). An empty
 replay skips that call. A range-diff failure writes no plan file and no prepared ref. The demonstration below
 sets no repository identity: the configured user identity is the committer.
