@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use stw::git_runner::{parse_version, redact, GitError, Limits, Op, Runner, Version, VIA};
+use stw::git_runner::{parse_version, redact, GitError, Limits, Op, Runner, Version, WorktreeOp, VIA};
 
 fn osv(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     pairs
@@ -1450,6 +1450,38 @@ fn pipe_fixture(script_body: &str, timeout: Duration) -> (tempfile::TempDir, Run
         ..Limits::default()
     });
     (t, r, repo)
+}
+
+#[test]
+fn a_worktree_diff_accepts_exit_zero_and_one() {
+    for code in [0, 1] {
+        let (_t, runner, repo) = pipe_fixture(
+            &format!("printf 'fixture diff\\n'; exit {code}"),
+            Duration::from_secs(5),
+        );
+        let out = runner
+            .run(&repo, Op::Worktree(WorktreeOp::DiffWorktreeU0))
+            .unwrap();
+        assert_eq!(out.stdout, b"fixture diff\n", "exit {code}");
+    }
+}
+
+#[test]
+fn a_worktree_diff_refuses_exit_two() {
+    let (_t, runner, repo) = pipe_fixture("exit 2", Duration::from_secs(5));
+    let err = runner
+        .run(&repo, Op::Worktree(WorktreeOp::DiffWorktreeU0))
+        .unwrap_err();
+    assert!(matches!(err, GitError::Exit { code: Some(2), .. }), "{err:?}");
+}
+
+#[test]
+fn a_non_diff_worktree_operation_refuses_exit_one() {
+    let (_t, runner, repo) = pipe_fixture("exit 1", Duration::from_secs(5));
+    let err = runner
+        .run(&repo, Op::Worktree(WorktreeOp::RevParseHead))
+        .unwrap_err();
+    assert!(matches!(err, GitError::Exit { code: Some(1), .. }), "{err:?}");
 }
 
 #[test]
