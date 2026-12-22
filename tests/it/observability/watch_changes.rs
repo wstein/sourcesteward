@@ -1009,3 +1009,20 @@ fn labels_changed_in_until_event_for_and_human() {
     let (code, _, _) = watch_until(&fx.path, &dir, "labels-changed", "2s");
     assert_eq!(code, 4);
 }
+
+#[test]
+fn a_work_item_filter_with_leading_zeros_selects_the_change() {
+    let (fx, id, _, _) = saved();
+    let output = stw(&fx.path)
+        .args(["change", "set", &id, "--wi", "WI-7"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let seen = |name: &str, wi: &str| {
+        let (code, events, err) = once(&fx.path, &state_dir(name, &fx), &["--wi", wi]);
+        assert_eq!(code, 0, "{err}");
+        events.iter().any(|e| e.to_string().contains(&id))
+    };
+    assert!(seen("zeros", "WI-0007"));
+    assert!(!seen("other", "WI-0008"));
+}
