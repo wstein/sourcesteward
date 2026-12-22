@@ -28,6 +28,13 @@ A Change that is no longer wanted is closed without landing: `stw change abandon
 [Close and reopen a Change](worktrees-and-handoff.md#close-and-reopen-a-change). Rework after a review is a new commit
 and a new `stw change save`; the saved head is the next patch set.
 
+## Work-head takeover detection
+
+A kept commit can stop counting as a separate work head when another tip appears to have taken it over.
+The check can accept matching author information and commit message even when the patch differs; it can also
+match patches or the final contents of the changed paths. This is a work-head bookkeeping heuristic, not proof
+of identical history or an independent review. Inspect and review the current saved head.
+
 ## Review
 
 Review is local and works on saved patch sets. The reviewer is another agent or person than the author.
