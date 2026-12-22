@@ -36,16 +36,21 @@ pub(crate) struct Broken {
     /// The command for the person; only for one known value whose object is there.
     repair: Option<String>,
     note: String,
+    /// The command that reads the ref again; None when a word of it cannot be written.
+    read_again: Option<String>,
 }
 
 impl Broken {
     /// The one text of every place that reports or refuses; all text from outside is escaped.
     pub fn text(&self) -> String {
         let name = escape(&self.refname);
+        let read = self
+            .read_again
+            .as_ref()
+            .map_or_else(String::new, |command| format!("`{command}`; "));
         let mut out = format!(
             "{name} exists but cannot be read: {}; {}. Do not commit: a commit made now could have no parent or a \
-             stale one. Read it again first (`git rev-parse {name}`; a shared or network file system may answer \
-             from a stale cache)",
+             stale one. Read it again first ({read}a shared or network file system may answer from a stale cache)",
             escape(&self.reason),
             self.note
         );
@@ -306,6 +311,7 @@ fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> O
         value = None;
     }
     let repair = value.and_then(|id| command(repo, &refname, id, in_the_way));
+    let read_again = git_line(repo, &["rev-parse", "--verify", &refname]);
     Some(Broken {
         refname,
         head,
@@ -313,7 +319,20 @@ fn judge(repo: &gix::Repository, refname: String, head: bool, state: Loose) -> O
         known,
         repair,
         note,
+        read_again,
     })
+}
+
+/// The one way to write a `git` command that the person pastes: `git -C DIR ARGS`, every word quoted.
+fn git_line(repo: &gix::Repository, args: &[&str]) -> Option<String> {
+    let dir: PathBuf = repo.workdir().unwrap_or_else(|| repo.git_dir()).into();
+    let dir = std::path::absolute(dir).ok()?;
+    let mut line = format!("git -C {}", word(dir.to_str()?)?);
+    for arg in args {
+        line.push(' ');
+        line += &word(arg)?;
+    }
+    Some(line)
 }
 
 fn command(
@@ -322,13 +341,7 @@ fn command(
     id: ObjectId,
     in_the_way: bool,
 ) -> Option<String> {
-    let dir: PathBuf = repo.workdir().unwrap_or_else(|| repo.git_dir()).into();
-    let dir = std::path::absolute(dir).ok()?;
-    let update = format!(
-        "git -C {} update-ref {} {id}",
-        word(dir.to_str()?)?,
-        word(refname)?
-    );
+    let update = git_line(repo, &["update-ref", refname, &id.to_string()])?;
     if !in_the_way {
         return Some(update);
     }

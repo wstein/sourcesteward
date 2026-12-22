@@ -424,3 +424,42 @@ fn the_writing_change_commands_refuse_with_the_same_text() {
     // a commit needs the branch HEAD stands on, and a change worktree is detached
     refused(&fx.path, &["commit", "-m", "x"]);
 }
+
+#[test]
+fn the_commands_to_paste_quote_the_path_and_the_branch() {
+    let tmp = crate::common::tempdir();
+    let base = tmp.path().canonicalize().unwrap();
+    let dir = base.join("sp ace'q\" $(touch pwned-dir)");
+    let elsewhere = base.join("elsewhere");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    let branch = "x;id>pwned;$(touch${IFS}pwned)";
+    let name = format!("refs/heads/{branch}");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["commit", "-qm", "a", "--allow-empty"]);
+    git(&dir, &["checkout", "-q", "-b", branch]);
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    break_ref(&dir.join(".git"), &name, "empty");
+    let r = row(&dir);
+    let found = &r["broken_refs"][0];
+    let message = found["message"].as_str().unwrap();
+    let start = message.find("(`git -C ").expect("a command with -C") + 2;
+    let read = &message[start..start + message[start..].find("`;").unwrap()];
+    // pasted elsewhere, both commands ask the repository and run nothing of the names
+    let paste = |command: &str| {
+        Command::new("sh")
+            .current_dir(&elsewhere)
+            .arg("-c")
+            .arg(command)
+            .output()
+            .unwrap()
+    };
+    let out = paste(read);
+    assert!(!out.status.success(), "{read}: {out:?}");
+    let out = paste(found["repair"].as_str().unwrap());
+    assert!(out.status.success(), "{out:?}");
+    let out = paste(read);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), head, "{out:?}");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert!(!dir.join("pwned").exists() && !base.join("pwned-dir").exists());
+}
