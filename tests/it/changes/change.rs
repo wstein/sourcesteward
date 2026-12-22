@@ -370,16 +370,35 @@ fn start_refuses_a_missing_or_blank_name_and_writes_nothing() {
     assert_eq!(doc["error"]["code"], "bad-name", "{doc}");
     assert_eq!(state(&fx), before);
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
-    // every `next` of a refused start names --name, so the suggestion is a valid call
+    let doc = json(&fx.path, &["start", "--name", "  fix it  "], 0);
+    assert_eq!(doc["change"]["name"], "fix it", "{doc}");
+}
+
+#[test]
+fn a_refused_start_next_command_can_be_executed_without_writing() {
+    let fx = fixture();
+    let before = state(&fx);
+    // Substitute the documented placeholders and invoke the parsed argv directly.
     for args in [
         vec!["start", "--name", "work", "--base", "nope"],
         vec!["start"],
     ] {
         let doc = json(&fx.path, &args, if args.len() == 1 { 2 } else { 1 });
-        assert!(text(&doc["error"]["next"]).contains("--name"), "{doc}");
+        let next = text(&doc["error"]["next"]);
+        let suffix = next
+            .strip_prefix("stw change start --name \"<what the change does>\"")
+            .unwrap_or_else(|| panic!("unexpected start suggestion: {next}"));
+        let mut suggested = vec!["start", "--name", "checked suggestion"];
+        match suffix {
+            "" => (),
+            " --base REV" => suggested.extend(["--base", "HEAD"]),
+            other => panic!("unexpected suggestion suffix: {other}"),
+        }
+        suggested.push("--dry-run");
+        let plan = json(&fx.path, &suggested, 0);
+        assert_eq!(plan["outcome"], "planned", "{plan}");
     }
-    let doc = json(&fx.path, &["start", "--name", "  fix it  "], 0);
-    assert_eq!(doc["change"]["name"], "fix it", "{doc}");
+    assert_eq!(state(&fx), before);
 }
 
 #[test]
