@@ -1179,7 +1179,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         if older_heads_left {
             report
                 .text
-                .push_str("older saved heads stay in refs/stw/recovery\n");
+                .push_str("other saved heads stay in refs/stw/recovery\n");
         }
     }
     for r in &rebased {
@@ -1214,6 +1214,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     report.field("target_ref", json!(target.refname));
     report.field("expect_target", json!(options.expect_target));
     report.field("moved", json!(moved));
+    report.field("other_heads_kept", json!(older_heads_left));
     report.field("moved_from", json!(old.to_string()));
     report.field(
         "moved_to",

@@ -1717,7 +1717,7 @@ fn a_head_that_the_target_has_closes_despite_older_saved_heads() {
         let text = String::from_utf8(out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(0), "{text}");
         assert!(
-            text.contains("older saved heads stay in refs/stw/recovery"),
+            text.contains("other saved heads stay in refs/stw/recovery"),
             "{text}"
         );
         assert_eq!(main_head(&fx), new);
@@ -1725,6 +1725,15 @@ fn a_head_that_the_target_has_closes_despite_older_saved_heads() {
         // the older head stays reachable
         assert_eq!(git(&fx.path, &["cat-file", "-t", &old]), "commit");
     }
+}
+
+#[test]
+fn a_closing_names_the_saved_heads_that_stay_in_json_too() {
+    let fx = repo();
+    let (id, _ws, _old, new) = rewritten_change(&fx, &AB, &AB, 0);
+    git(&fx.path, &["merge", "-q", "--ff-only", &new]);
+    let done = json(&fx.path, &["land", &id, "--expect-head", &new], 0);
+    assert_eq!(done["other_heads_kept"], true, "{done}");
 }
 
 #[test]
