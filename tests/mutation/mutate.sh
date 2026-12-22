@@ -1207,7 +1207,7 @@ m SF12 '--fetch uses fetch.prune of the configuration' src/status.rs \
   'fetch_origin_with(&repo, gh, Prune::Off)' 'fetch_origin_with(&repo, gh, Prune::Unset)' \
   status_flags fetch_never_prunes_not_even_with_fetch_prune_configured
 m SF13 '--fetch does not check the fetch refspecs' src/status.rs \
-  'if let Err(m) = check_prune_scope(&repo) {' 'if let Err(m) = check_prune_scope(&repo).or(Ok::<(), String>(())) {' \
+  'if let Err(m) = check_status_scope(&repo) {' 'if let Err(m) = check_status_scope(&repo).or(Ok::<(), String>(())) {' \
   status_flags a_fetch_refspec_that_writes_outside_the_remote_tracking_namespace_is_refused_before_any_fetch
 m SF14 '--fetch fetches nothing' src/status.rs \
   '    if opts.fetch {' '    if false && opts.fetch {' \
@@ -2522,7 +2522,7 @@ m OL49 'oplog: an empty line is a bad line in the gaps section of the timeline' 
   oplog_read empty_lines_are_not_bad_lines
 # `stw status PATH..` (prefix AL: SA is taken by `stw add`)
 m AL1 'the depth bound does not cut the walk of the submodules' src/repo/mod.rs \
-  '    if depth >= w.max_depth && subs.iter()' '    if false && depth >= w.max_depth && subs.iter()' \
+  '    if depth >= w.max_depth {' '    if false && depth >= w.max_depth {' \
   status_all the_depth_bounds_the_scan_and_a_cut_is_a_notice
 m AL2 'a nested repository has the depth of its holder' src/repo/mod.rs \
   '        w.depths.push(depth + 1);' '        w.depths.push(depth);' \
@@ -2540,7 +2540,7 @@ m AL6 'the chain has the current branch first' src/status_all.rs \
   '        chain.insert(0, parent.clone());' '        chain.push(parent.clone());' \
   status_all the_stack_is_the_chain_of_local_upstreams_of_the_current_branch
 m AL7 'the links count every branch' src/status_all.rs \
-  '.filter(|(n, _)| local_parent(repo, n).is_some())' '.filter(|(_, _)| true)' \
+  'count += usize::from(local_parent(&cfg, branch).is_some());' 'count += 1;' \
   status_all the_stack_is_the_chain_of_local_upstreams_of_the_current_branch
 m AL8 'a cycle of local upstreams is not noticed' src/status_all.rs \
   '        if seen.contains(&parent) {' '        if false && seen.contains(&parent) {' \
