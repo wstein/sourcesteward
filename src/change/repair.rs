@@ -311,9 +311,13 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
                 "discarded",
                 json!({"v": gone.to_string(), "to": keep.to_string()}),
             );
-            // the recorded base may be that of the discarded head
-            if !is_ancestor(&ctx.repo, next.base()?, keep)? {
-                if let Some(own) = trailer::own_base(ctx, &cid, keep)? {
+            // the recorded base may be that of the discarded head: the head that stayed can stand on another one,
+            // also on a later one. A base above its own (as `save --base` names it) stays.
+            if let Some(own) = trailer::own_base(ctx, &cid, keep)? {
+                let base = next.base()?;
+                if own != base
+                    && (is_ancestor(&ctx.repo, base, own)? || !is_ancestor(&ctx.repo, base, keep)?)
+                {
                     next.add_fact("base", json!({"v": own.to_string(), "why": "discard"}));
                 }
             }

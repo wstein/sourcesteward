@@ -17,6 +17,10 @@ fn as_the_old_save_left_it(fx: &crate::common::Fx, id: &str) {
             fact["supersedes"] = Value::Bool(false);
         }
     }
+    write_record(fx, id, &doc);
+}
+
+fn write_record(fx: &crate::common::Fx, id: &str, doc: &Value) {
     let mut child = Command::new("git")
         .current_dir(&fx.path)
         .args(["hash-object", "-w", "--stdin"])
@@ -24,7 +28,7 @@ fn as_the_old_save_left_it(fx: &crate::common::Fx, id: &str) {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut body = serde_json::to_vec_pretty(&doc).unwrap();
+    let mut body = serde_json::to_vec_pretty(doc).unwrap();
     body.push(b'\n');
     child.stdin.take().unwrap().write_all(&body).unwrap();
     let out = child.wait_with_output().unwrap();
@@ -632,6 +636,82 @@ fn discarding_a_head_takes_the_heads_below_it_along() {
     let third = reference(&fx, &id, "head");
     json(&fx.path, &["repair", &id, "--discard-head", &third], 0);
     assert_eq!(tips(&fx, &id), vec![second]);
+}
+
+/// The newest patch set as `review status` shows it, after its numbers were found in order.
+fn newest_patch_set(fx: &crate::common::Fx, id: &str) -> Value {
+    let status = by(fx, "author-1", &["review", "status", id], 0);
+    let versions = status["subjects"][0]["versions"].as_array().unwrap();
+    for (at, version) in versions.iter().enumerate() {
+        assert_eq!(version["ps"], at + 1, "{status}");
+    }
+    versions.last().unwrap().clone()
+}
+
+#[test]
+fn discarding_across_two_bases_leaves_the_base_of_the_head_that_stayed() {
+    // `named`: the discarded head was saved with `--base` on the newer main, so the record names a base above the kept one
+    for (stays_on_newer, named) in [(false, false), (true, false), (false, true)] {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        let old = git(&fx.path, &["rev-parse", "main"]);
+        std::fs::write(fx.path.join("main-on"), "m\n").unwrap();
+        git(&fx.path, &["add", "main-on"]);
+        git(&fx.path, &["commit", "-qm", "main goes on"]);
+        let newer = git(&fx.path, &["rev-parse", "main"]);
+        let (stays, goes) = if stays_on_newer {
+            (&newer, &old)
+        } else {
+            (&old, &newer)
+        };
+        git(&ws, &["checkout", "-q", "--detach", stays]);
+        own(&ws, "first", "1\n", "first work");
+        json(&fx.path, &["save", &id], 0);
+        let first = reference(&fx, &id, "head");
+        git(&ws, &["checkout", "-q", "--detach", goes]);
+        own(&ws, "second", "2\n", "second work");
+        if named {
+            json(&fx.path, &["save", &id, "--base", &newer], 0);
+        } else {
+            json(&fx.path, &["save", &id], 0);
+        }
+        let second = reference(&fx, &id, "head");
+
+        let number = record(&fx, &id)["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["k"] == "edge" || f["k"] == "kept")
+            .count();
+        json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+        let pin = format!("refs/stw/changes/{id}/pred/{number}");
+        assert_eq!(git(&fx.path, &["rev-parse", &pin]), second);
+        let shown = json(&fx.path, &["show", &id], 0);
+        assert_eq!(shown["change"]["base"], stays.as_str(), "{shown}");
+        let newest = newest_patch_set(&fx, &id);
+        assert_eq!(newest["head"], first.as_str(), "{newest}");
+        assert_eq!(newest["base"], stays.as_str(), "{newest}");
+
+        if !stays_on_newer {
+            // a record without the base fact (the discard writes none when the kept line holds a merge):
+            // the later patch sets still go on from the base of the head that stayed
+            let mut doc = record(&fx, &id);
+            doc["facts"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|f| f["why"] != "discard");
+            write_record(&fx, &id, &doc);
+        }
+        // the predecessor of a rewrite right after the discard takes a number of its own
+        git(
+            &ws,
+            &["commit", "-q", "--amend", "-m", "first work, reworded"],
+        );
+        json(&fx.path, &["save", &id], 0);
+        assert!(preds(&fx, &id).contains(&second), "still pinned");
+        let newest = newest_patch_set(&fx, &id);
+        assert_eq!(newest["base"], stays.as_str(), "{newest}");
+    }
 }
 
 #[test]
