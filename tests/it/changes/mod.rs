@@ -14,6 +14,7 @@ pub(crate) mod change_purge;
 pub(crate) mod change_reconcile;
 pub(crate) mod data_store;
 pub(crate) mod data_sync;
+pub(crate) mod message;
 pub(crate) mod change_repair;
 pub(crate) mod change_rewrite_tree;
 pub(crate) mod change_save_base;
