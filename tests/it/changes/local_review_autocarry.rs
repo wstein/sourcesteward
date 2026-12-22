@@ -331,7 +331,7 @@ fn the_reviewer_cannot_be_the_one_who_carries() {
 #[test]
 fn findings_and_a_clear_of_an_older_head_are_not_carried() {
     let fx = lines_fixture();
-    let (id, ws, first) = cleared(&fx);
+    let (id, _ws, first) = cleared(&fx);
     review(
         &fx.path,
         "sol-2",
@@ -347,7 +347,6 @@ fn findings_and_a_clear_of_an_older_head_are_not_carried() {
     // a CLEAR of the head before the previous one: the message is amended, the diff stays the same
     let fx = lines_fixture();
     let (id, ws2, first) = cleared(&fx);
-    let _ = ws;
     git(&ws2, &["commit", "-q", "--amend", "-m", "Work one, reworded"]);
     change(&ws2, &["save", &id], 0);
     let second = git(&ws2, &["rev-parse", "HEAD"]);
