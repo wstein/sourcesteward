@@ -284,6 +284,21 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
             if dry_run { "would move" } else { "moved" }
         );
     }
+    // the recorded base may be that of the discarded head: the head that stayed can stand on another one, also on a
+    // later one. As after a save, it stays when moving it could take work out of the change, and a base that stays
+    // below the parent of the first own commit is named.
+    let base = update.change.base()?;
+    let (mut moved_base, mut warning) = (None, None);
+    if let Some(own) = trailer::own_base(ctx, &cid, keep)?.filter(|own| *own != base) {
+        let on_head = is_ancestor(&ctx.repo, base, keep)?;
+        let older = is_ancestor(&ctx.repo, base, own)?;
+        let held = trailer::drops_work(ctx, &cid, base, own, on_head)?;
+        if moves && (!on_head || older) && !held {
+            moved_base = Some(own);
+        } else if on_head && older {
+            warning = Some(super::save::older_base_warning(&cid, base, own, held));
+        }
+    }
     let mut stored = change.clone();
     let mut backup = None;
     if dry_run {
@@ -311,17 +326,8 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
                 "discarded",
                 json!({"v": gone.to_string(), "to": keep.to_string()}),
             );
-            // the recorded base may be that of the discarded head: the head that stayed can stand on another one,
-            // also on a later one. As after a save, it stays when moving it could take work out of the change.
-            if let Some(own) = trailer::own_base(ctx, &cid, keep)? {
-                let base = next.base()?;
-                let on_head = is_ancestor(&ctx.repo, base, keep)?;
-                if own != base
-                    && (!on_head || is_ancestor(&ctx.repo, base, own)?)
-                    && !trailer::drops_work(ctx, &cid, base, own, on_head)?
-                {
-                    next.add_fact("base", json!({"v": own.to_string(), "why": "discard"}));
-                }
+            if let Some(own) = moved_base {
+                next.add_fact("base", json!({"v": own.to_string(), "why": "discard"}));
             }
         } else {
             next.add_fact("discarded", json!({"v": gone.to_string()}));
@@ -363,6 +369,16 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
         }
         backup = Some(reference);
     }
+    if let Some((_, warned)) = &warning {
+        let _ = writeln!(text, "warning: {warned}");
+    }
+    report.field(
+        "warnings",
+        json!(warning
+            .iter()
+            .map(|(doc, _)| doc.clone())
+            .collect::<Vec<_>>()),
+    );
     report.text = text;
     report.field(
         "discarded",

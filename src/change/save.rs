@@ -332,30 +332,43 @@ pub(super) fn stale_base_warning(
         return None;
     }
     if let Some(own) = update.held {
-        let text = format!(
-            "the recorded base {} stays: moving it to {} would take commits out of the change that are not on main; \
-             if they are not part of it: stw change save {cid} --base {own}",
-            short(&base.to_string()),
-            short(&own.to_string())
-        );
-        let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
-            "suggested_base": own.to_string(), "message": text});
-        return Some((doc, text));
+        return Some(older_base_warning(cid, base, own, true));
     }
     let suggested = edges::stale_base(ctx, base, before.head, head).ok()??;
     // a base that is a commit of this change is no base
     if carries_id(ctx, cid, suggested).ok()? {
         return None;
     }
-    let text = format!(
-        "the recorded base {} is older than the parent {} of your first commit; name it with: \
-         stw change save {cid} --base {suggested}",
-        short(&base.to_string()),
-        short(&suggested.to_string())
-    );
-    let doc = json!({"code": "base-older-than-first-parent", "base": base.to_string(),
-        "suggested_base": suggested.to_string(), "message": text});
-    Some((doc, text))
+    Some(older_base_warning(cid, base, suggested, false))
+}
+
+/// The recorded base stays although `suggested` fits the own commits better; `held`: moving it there would take commits
+/// out of the change. Also the warning of `repair --discard-head`.
+pub(super) fn older_base_warning(
+    cid: &str,
+    base: ObjectId,
+    suggested: ObjectId,
+    held: bool,
+) -> (Value, String) {
+    let (from, to) = (base.to_string(), suggested.to_string());
+    let text = if held {
+        format!(
+            "the recorded base {} stays: moving it to {} would take commits out of the change that are not on main; \
+             if they are not part of it: stw change save {cid} --base {suggested}",
+            short(&from),
+            short(&to)
+        )
+    } else {
+        format!(
+            "the recorded base {} is older than the parent {} of your first commit; name it with: \
+             stw change save {cid} --base {suggested}",
+            short(&from),
+            short(&to)
+        )
+    };
+    let doc = json!({"code": "base-older-than-first-parent", "base": from,
+        "suggested_base": to, "message": text});
+    (doc, text)
 }
 
 /// The recorded base is no ancestor of the saved head and the save found no base to write (no own commit, a merge or a

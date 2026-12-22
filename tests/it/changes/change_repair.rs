@@ -735,7 +735,13 @@ fn a_discard_keeps_the_base_when_moving_it_would_drop_work() {
     own(&ws, "second", "2\n", "second work");
     json(&fx.path, &["save", &id], 0);
     let second = reference(&fx, &id, "head");
-    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    let beside = git(&fx.path, &["rev-parse", "beside"]);
+    let done = json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    assert_eq!(
+        done["warnings"][0]["suggested_base"],
+        beside.as_str(),
+        "{done}"
+    );
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["change"]["base"], old.as_str(), "{shown}");
 }
@@ -762,4 +768,39 @@ fn a_record_that_cannot_be_written_after_the_move_names_the_way_back() {
     std::fs::remove_file(lock).unwrap();
     git(&ws, &["reset", "-q", "--keep", &second]);
     json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+}
+
+#[test]
+fn a_discard_that_keeps_an_older_base_names_the_base() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "first", "1\n", "first work");
+    json(&fx.path, &["save", &id], 0);
+    let first = reference(&fx, &id, "head");
+    let old = git(&fx.path, &["rev-parse", "main"]);
+    // the other head stands on a branch that is not `main`: its commit there can be work of the change
+    git(&fx.path, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(fx.path.join("side"), "s\n").unwrap();
+    git(&fx.path, &["add", "side"]);
+    git(&fx.path, &["commit", "-qm", "on a side branch"]);
+    let side = git(&fx.path, &["rev-parse", "side"]);
+    git(&fx.path, &["checkout", "-q", "main"]);
+    git(&ws, &["checkout", "-q", "--detach", &side]);
+    own(&ws, "second", "2\n", "second work");
+    json(&fx.path, &["save", &id], 0);
+
+    for args in [
+        &["repair", &id, "--discard-head", &first, "--dry-run"][..],
+        &["repair", &id, "--discard-head", &first],
+    ] {
+        let done = json(&fx.path, args, 0);
+        let warning = &done["warnings"][0];
+        assert_eq!(warning["code"], "base-older-than-first-parent", "{done}");
+        assert_eq!(warning["suggested_base"], side.as_str(), "{done}");
+        let command = format!("stw change save {id} --base {side}");
+        let message = warning["message"].as_str().unwrap();
+        assert!(message.contains(&command), "{done}");
+    }
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["base"], old.as_str(), "{shown}");
 }
