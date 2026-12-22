@@ -1849,6 +1849,22 @@ fn a_second_handle_in_the_same_process_is_locked_out_and_sees_the_pid() {
 }
 
 #[test]
+fn the_refused_second_watcher_does_not_change_the_lock_mode() {
+    let t = tmp();
+    let path = t.path().join(LOCK_NAME);
+    let first = acquire_with(t.path(), 1, NO_WAIT).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        acquire_with(t.path(), 1, NO_WAIT).unwrap_err(),
+        WatchError::Locked(Some(std::process::id()))
+    );
+    assert_eq!(mode(&path), 0o644);
+    first.release();
+    let _next = acquire_with(t.path(), 1, NO_WAIT).unwrap();
+    assert_eq!(mode(&path), 0o600);
+}
+
+#[test]
 fn an_existing_lock_file_is_tightened_to_mode_0600() {
     let t = tmp();
     let path = t.path().join(LOCK_NAME);

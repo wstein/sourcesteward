@@ -44,11 +44,11 @@ pub fn acquire_with(dir: &Path, attempts: u32, pause: Duration) -> Result<DirLoc
         .mode(0o600)
         .open(&path)
         .map_err(|e| WatchError::Io(format!("cannot open {}: {e}", path.display())))?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| WatchError::Io(format!("cannot set the mode of {}: {e}", path.display())))?;
     for i in 0..attempts.max(1) {
         match file.try_lock() {
             Ok(()) => {
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| WatchError::Io(format!("cannot set the mode of {}: {e}", path.display())))?;
                 file.set_len(0)
                     .and_then(|()| {
                         file.write_all_at(format!("{}\n", std::process::id()).as_bytes(), 0)
