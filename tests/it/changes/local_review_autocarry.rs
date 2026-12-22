@@ -743,3 +743,20 @@ fn a_clean_carried_clear_is_published() {
     );
     assert_eq!(git(&bare, &["rev-parse", "topic"]), new);
 }
+
+#[test]
+fn a_reviewer_who_owns_the_work_by_now_does_not_carry() {
+    let fx = lines_fixture();
+    let (id, _ws, old) = cleared(&fx);
+    // the CLEAR was independent when it was posted; then its reviewer takes the claim over
+    run(
+        &fx.path,
+        "sol-1",
+        &["claim", &format!("change:{id}"), "--steal"],
+        0,
+    );
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+    let tip = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["carry"]["reason"], "reviewer-not-independent", "{report}");
+}
