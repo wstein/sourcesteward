@@ -93,7 +93,7 @@ order of the index (earlier: the order of `.gitmodules`). Go counts a gitlink at
 The workspace root of a checkout is found by repeating the nearest-superproject step up to 16 times (Go: `git rev-parse
 --show-superproject-working-tree`, `sync.go:215`); the two agree on a plain nested checkout. They differ for a
 superproject that is a linked worktree: Go resolves the main worktree at every level (`mainWorktree`), Rust takes the
-linked worktree itself (also without nesting; checked by the reviewer, not covered by a test). An unreadable index gives an empty list (Go: the run fails with `cannot list the submodules`, `sync.go:265`).
+linked worktree itself (covered by `a_submodule_of_a_linked_worktree_uses_that_checkout_as_superproject`). An unreadable index gives an empty list (Go: the run fails with `cannot list the submodules`, `sync.go:265`).
 Not nested-aware: `stw add` (target: the nearest superproject). `tidy plan` and `tidy apply` name repositories through
 `list_repos` and therefore accept a nested one (`--repo outer/inner`); how `tidy apply` treats a repository that contains
 a checked-out submodule is unchanged (`tidy_apply.rs`), and its behavior on a nested repository is UNKNOWN (not tested). `lint-pr` counts the GitHub slugs of all repositories of
