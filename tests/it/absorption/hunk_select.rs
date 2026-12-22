@@ -2705,6 +2705,21 @@ fn a_mode_change_of_a_path_with_a_double_quote_commits() {
 }
 
 #[test]
+fn a_mode_change_of_a_path_containing_the_diff_separator_commits() {
+    let repo = Repo::new();
+    let name = "x b/y.txt";
+    fs::create_dir(repo.path().join("x b")).unwrap();
+    repo.write(name, b"w\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "seed"]);
+    chmod_exec(&repo, name);
+    let doc = list(&repo);
+    commit_listed(&repo, &doc, "mode", name, "chmod");
+    assert!(git(repo.path(), &["ls-tree", "HEAD", "--", name]).starts_with("100755"));
+    assert_eq!(git(repo.path(), &["status", "--porcelain"]), "");
+}
+
+#[test]
 fn a_path_that_looks_like_ls_files_flags_is_not_intent_to_add() {
     let repo = Repo::new();
     let name = "x flags: 20000000";
