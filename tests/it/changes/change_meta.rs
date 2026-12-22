@@ -80,9 +80,15 @@ fn the_metadata_is_a_record_fact_and_never_a_commit_trailer() {
 fn both_forms_of_a_work_item_are_accepted() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
-    for value in ["WI-1", "WI-0042", ISSUE, "a/b#1", "A-1x/r_e-po.git#987654"] {
+    for (value, stored) in [
+        ("WI-1", "WI-1"),
+        ("WI-0042", "WI-42"),
+        (ISSUE, ISSUE),
+        ("a/b#1", "a/b#1"),
+        ("A-1x/r_e-po.git#987654", "A-1x/r_e-po.git#987654"),
+    ] {
         let doc = set(&fx.path, &id, &[&format!("--wi={value}")], 0);
-        assert_eq!(doc["change"]["work_item"], value, "{value}: {doc}");
+        assert_eq!(doc["change"]["work_item"], stored, "{value}: {doc}");
     }
 }
 
@@ -269,4 +275,51 @@ fn status_and_review_status_carry_the_fields() {
     change(&fx.path, &["set", &id, "--wi", "", "--topic", ""], 0);
     let row = status_row(&fx.path, &id);
     assert_eq!((&row["work_item"], &row["topic"]), (&Value::Null, &Value::Null));
+}
+
+#[test]
+fn leading_zeros_of_a_work_item_are_removed_when_it_is_recorded() {
+    let fx = fixture();
+    let first = started(&fx.path, &["--wi", "WI-0007"]);
+    assert_eq!(first["change"]["work_item"], "WI-7", "{first}");
+    let id = first["change"]["id"].as_str().unwrap();
+    for same in ["WI-7", "WI-007"] {
+        assert_eq!(
+            set(&fx.path, id, &["--wi", same], 0)["outcome"],
+            "unchanged",
+            "{same}"
+        );
+        let listed = change(&fx.path, &["list", "--wi", same], 0);
+        assert_eq!(
+            listed["changes"].as_array().unwrap().len(),
+            1,
+            "{same}: {listed}"
+        );
+    }
+    // zeros only stay one zero, and zeros inside a number stay
+    for (typed, stored) in [("WI-000", "WI-0"), ("WI-0", "WI-0"), ("WI-0100", "WI-100")] {
+        set(&fx.path, id, &["--wi", typed], 0);
+        assert_eq!(shown(&fx.path, id)["work_item"], stored, "{typed}");
+    }
+}
+
+#[test]
+fn a_work_item_recorded_with_leading_zeros_reads_and_filters_like_the_short_form() {
+    let fx = fixture();
+    let first = started(&fx.path, &["--wi", "WI-7"]);
+    let id = first["change"]["id"].as_str().unwrap();
+    // a record as an earlier stw wrote it
+    let name = format!("refs/stw/changes/{id}/meta");
+    let old = git(&fx.path, &["cat-file", "blob", &name]).replace("\"WI-7\"", "\"WI-0007\"");
+    assert!(old.contains("WI-0007"), "{old}");
+    std::fs::write(fx.path.join("old-record"), old).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", "old-record"]);
+    git(&fx.path, &["update-ref", &name, blob.trim()]);
+    assert_eq!(shown(&fx.path, id)["work_item"], "WI-7");
+    assert_eq!(
+        set(&fx.path, id, &["--wi", "WI-7"], 0)["outcome"],
+        "unchanged"
+    );
+    let listed = change(&fx.path, &["list", "--wi", "WI-7"], 0);
+    assert_eq!(listed["changes"].as_array().unwrap().len(), 1, "{listed}");
 }

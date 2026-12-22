@@ -33,6 +33,9 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
     }
     crate::change::meta::validate_filters(a.wi.as_deref(), a.topic.as_deref())
         .map_err(Error::usage)?;
+    let wi =
+        a.wi.as_deref()
+            .map(crate::change::meta::canonical_work_item);
     let mut only = Vec::new();
     for typed in &a.change {
         only.push(crate::change::meta::normalize_id(typed).ok_or_else(|| {
@@ -90,7 +93,7 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
                 a.for_agent.as_deref().unwrap_or(""),
                 only.join(","),
                 a.topic.as_deref().unwrap_or(""),
-                a.wi.as_deref().unwrap_or("")
+                wi.as_deref().unwrap_or("")
             );
             command::state_dir_for_changes(&git_dir.to_string_lossy(), &selection)
         }
@@ -100,7 +103,7 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
         agent: a.for_agent.clone(),
         only,
         topic: a.topic.clone(),
-        work_item: a.wi.clone(),
+        work_item: wi,
     };
     let limits = changes::Limits {
         baseline: a.baseline,

@@ -121,7 +121,7 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
         let change = &subject.change;
         live.insert(change.id.clone());
         let topic = change.topic().unwrap_or("").to_owned();
-        let work_item = change.work_item().unwrap_or("").to_owned();
+        let work_item = change.work_item().unwrap_or_default();
         if !selected(request, &only, &change.id, &topic, &work_item) {
             continue;
         }
@@ -194,7 +194,7 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             status: change.status().to_owned(),
             head: change.head.to_string(),
             topic: change.topic().unwrap_or("").to_owned(),
-            work_item: change.work_item().unwrap_or("").to_owned(),
+            work_item: change.work_item().unwrap_or_default(),
             labels: Vec::new(),
             label_authors: BTreeMap::new(),
             review_tip: String::new(),

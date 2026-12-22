@@ -174,7 +174,8 @@ stw change list --topic stack-1              # filter; --wi ID filters by work i
 ```
 
 `--wi` takes exactly `WI-<digits>` (1 to 9 digits) or `<owner>/<repo>#<n>` (a GitHub owner, a repository name, a number
-without leading zero). Anything else is refused with `bad-work-item` (exit 2). `--topic` takes 1 to 40 lowercase ASCII
+without leading zero). Leading zeros of `WI-<digits>` are removed (`WI-0007` is `WI-7`, `WI-000` is `WI-0`), when a value is
+recorded, when an older record is read and in `--wi` filters. Anything else is refused with `bad-work-item` (exit 2). `--topic` takes 1 to 40 lowercase ASCII
 letters, digits and single inner hyphens; anything else is refused with `bad-topic` (exit 2). A refused `start` creates
 no Change. `set` works on open Changes (`change-closed` otherwise), takes `--dry-run`, and reports `unchanged` when the
 value is already set. The record keeps the last 16 values of each kind.

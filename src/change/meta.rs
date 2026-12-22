@@ -45,6 +45,18 @@ pub(super) fn validate_work_item(value: &str) -> Result<()> {
     ))
 }
 
+/// The one spelling of a work item: `WI-0007` is `WI-7` (all zeros: `WI-0`). Anything else is returned as given. Used for
+/// what is recorded, for records written before, and for the value of a filter.
+pub(crate) fn canonical_work_item(value: &str) -> String {
+    match value.strip_prefix("WI-") {
+        Some(number) if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
+            let short = number.trim_start_matches('0');
+            format!("WI-{}", if short.is_empty() { "0" } else { short })
+        }
+        _ => value.to_string(),
+    }
+}
+
 /// A topic is a short slug: 1-40 lowercase ASCII letters, digits and single inner hyphens.
 pub(super) fn validate_topic(value: &str) -> Result<()> {
     if !(1..=TOPIC_LIMIT).contains(&value.len())
@@ -90,8 +102,8 @@ impl Change {
         self.value(kind).filter(|value| !value.is_empty())
     }
 
-    pub fn work_item(&self) -> Option<&str> {
-        self.current(WI_KIND)
+    pub fn work_item(&self) -> Option<String> {
+        self.current(WI_KIND).map(canonical_work_item)
     }
 
     pub fn topic(&self) -> Option<&str> {
@@ -122,14 +134,16 @@ pub(crate) fn tag(work_item: &Value, topic: &Value) -> String {
 
 /// Whether a Change passes the filters of `list` (all given values must match).
 pub(super) fn matches(doc: &Value, wi: Option<&str>, topic: Option<&str>) -> bool {
-    wi.is_none_or(|wi| doc["work_item"] == wi) && topic.is_none_or(|topic| doc["topic"] == topic)
+    wi.is_none_or(|wi| doc["work_item"] == canonical_work_item(wi).as_str())
+        && topic.is_none_or(|topic| doc["topic"] == topic)
 }
 
 /// Record a value: no fact when nothing changes. Returns whether a fact was appended.
 pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>) -> bool {
     let mut changed = false;
+    let wi = wi.map(canonical_work_item);
     for (kind, value, current) in [
-        (WI_KIND, wi, change.work_item().map(str::to_owned)),
+        (WI_KIND, wi.as_deref(), change.work_item()),
         (TOPIC_KIND, topic, change.topic().map(str::to_owned)),
     ] {
         let Some(value) = value else { continue };
