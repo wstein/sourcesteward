@@ -55,7 +55,8 @@ does not check it.
 ## `stw undo`
 
 `sync`, `tidy apply`, `absorb --apply` and `restack apply` write an operation record before they change a ref
-(`<git dir>/stw/journal/<id>.json`) and hold the old and the new value of every ref below `refs/stw/op/<id>/`.
+(`<git dir>/stw/journal/<id>.json`). For each ref, `refs/stw/op/<id>/<n>` holds the old value and
+`refs/stw/op/<id>/<n>-after` holds the new one; `<n>` is the ref entry number.
 `stw undo` takes back the newest operation of the current worktree, `stw undo ID` a named one; `stw oplog operations`
 lists them. Records older than 30 days go, but the newest 50 stay.
 
