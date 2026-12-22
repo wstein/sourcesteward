@@ -411,11 +411,14 @@ set has a CLEAR; the reason names that head and the saved head). The fields are 
 `foreign-commit`, `merge-commit`, `limit`, `time-budget`, `records-incomplete`, `diff-unavailable`, `unreadable`); the text row
 ends with `counts unknown: CODE`.
 
-The time budget (3 s for each repository, shared across the run) never removes a row: every open Change (at most 100) is read
-first with its claim, phase and basic facts, then the closed records, the commit counts and the net diffs, row by row in the
-order of the list, and the changed files of the worktrees last. What the budget does not reach is null: `commit_count` and `net_diff` with
-`stats_reason` `time-budget`, `dirty_files` with `state` `partial`; the repository `state` is then `partial`. `truncated` only
-says that rows are missing (more than 100 open Changes). Nothing is cached on disk: `status` never writes.
+The time budget never removes a row: every open Change (at most 100) is read first with its claim, phase and basic facts.
+The statistics follow within 3 s for each repository and 8 s for the whole run, in this order: the closed records with the
+commit counts and net diffs (row by row in the order of the list), the changed files of the worktrees, the landed work.
+A call that has started runs to its own limit. What the budget does not reach is null or marked: `commit_count` and
+`net_diff` with `stats_reason` `time-budget`, `dirty_files` with `state` `partial`, `landed_unpushed_complete` false.
+`dirty_files` has `state` `unknown` when git failed. The repository `state` is `partial` when a row is missing, has no
+phase or no `net_diff`, or has a `dirty_files` `state` other than `ok`. `truncated` only says that rows are missing (more
+than 100 open Changes). Nothing is cached on disk: `status` never writes.
 
 The `reasons` of a repository (and with it the `N of M need attention` line) also contain, once each and in this order,
 `unsaved` (an open Change has unsaved work), `changes-requested`, `awaiting-clear`, `ready-to-land` (also for
@@ -441,16 +444,15 @@ paths of a rename participate, and a containing directory is eligible only
 when at least two of its immediate files qualify. Directory counts are the
 union of the Changes touching those files. Each item has `path` (directories
 end in `/`), `count`, and `kind: "predicted"`. Unavailable ranges contribute
-nothing; a partial open-Change projection can therefore omit overlaps.
-Each prediction from such a projection carries `partial: true` and its text
-line ends in `(partial)`. Text shows at most three prediction lines across
+nothing. When rows or net diffs are missing (not: only changed files unread),
+overlaps can be omitted; each prediction then carries `partial: true` and its
+text line ends in `(partial)`. Text shows at most three prediction lines across
 the repositories of the status call. These predictions do not claim that a conflict has occurred.
 
 The local projection reads at most 100 Change rows per repository and 200
 commits per verified range. Change metadata blobs beyond 1 MiB and local
-state files beyond 64 KiB, symlinks or special files are unreadable. New projection work starts within an eight-second
-shared status budget and a three-second per-repository budget; individual
-numstat calls have a two-second timeout. A completed count is distinguished
+state files beyond 64 KiB, symlinks or special files are unreadable. New statistics work starts only within the budget
+above; individual numstat calls have a two-second timeout. A completed count is distinguished
 from partial rows. Landed work is counted only where a retained ancestor
 proof establishes the saved head on the checked-out branch and outside its
 local upstream tip. The `landed_unpushed_complete` flag is false for
