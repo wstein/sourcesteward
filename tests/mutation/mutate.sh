@@ -2005,7 +2005,12 @@ m RK5 'restack plan: a differing rename setting does not make the result unknown
   'if !defaults.contains(&v.as_str()) {' 'if false {' \
   restack_plan a_rename_setting_that_differs_from_the_replay_makes_a_clean_result_unknown
 m RK6 'restack plan: a merge attribute in a .gitattributes file is not seen' src/restack_plan.rs \
-  'Ok(b) => found |= mentions_merge(&b.data),' 'Ok(b) => found |= { let _ = b; false },' \
+  'found |= mentions_merge(
+                            &b.data,
+                            attr_directory(e.filepath.as_ref()),
+                            paths,
+                            case,
+                        )' 'found |= { let _ = b; false }' \
   restack_plan a_merge_attribute_makes_a_clean_result_unknown
 m RK7 'restack plan: an added submodule is not seen' src/restack_plan.rs \
   '{
@@ -2064,7 +2069,7 @@ m RK20 'replay: the rename limit is 1000, not the 7000 of git' src/replay.rs \
   '("renameLimit", "7000"),' '("renameLimit", "1000"),' \
   restack_plan the_rename_limit_is_the_one_of_git_for_a_merge
 m RK21 'restack plan: a .gitattributes added inside the range is not scanned' src/restack_plan.rs \
-  'Ok(blob) if mentions_merge(&blob.data) => why.push(format!(' 'Ok(blob) if false && mentions_merge(&blob.data) => why.push(format!(' \
+  'Ok(blob) if mentions_merge(&blob.data, attr_directory(location.as_ref()), &paths, case) => why.push(format!(' 'Ok(blob) if false && mentions_merge(&blob.data, attr_directory(location.as_ref()), &paths, case) => why.push(format!(' \
   restack_plan a_commit_in_the_range_that_adds_a_merge_attribute_makes_a_clean_result_unknown
 m RK22 'restack plan: the singular of commit is not used' src/restack_plan.rs \
   'if l.commits == Some(1) {' 'if false {' \
@@ -2077,7 +2082,7 @@ m RK24 'restack plan: the binary macro is not a merge attribute' src/restack_pla
   ' | b"binary" | b"-binary" | b"!binary"' '' \
   restack_plan the_binary_macro_makes_a_clean_result_unknown_like_a_merge_attribute
 m RK25 'restack plan: a macro definition that sets binary or merge is not seen' src/restack_plan.rs \
-  'l.fields().skip(1).any(|t| {' 'l.fields().skip(2).any(|t| {' \
+  'Kind::Macro(_) => return true,' 'Kind::Macro(_) => {},' \
   restack_plan a_macro_that_sets_binary_or_merge_makes_a_clean_result_unknown
 
 m GF1 'range-diff accepts Git 2.40 (GIT_ATTR_SOURCE is 2.41)' src/git_runner.rs \
@@ -2087,7 +2092,7 @@ m GF2 'an index-reading op accepts Git below 2.36' src/git_runner.rs \
   '            | Op::ResetKeep { .. } => Version(2, 36, 0),' '            | Op::ResetKeep { .. } => Version(2, 30, 0),' \
   git_runner_ops the_floor_of_every_op_is_declared_and_enforced
 m GF3 'the version message prints the found text raw' src/git_runner.rs \
-  'escape_untrusted(found, 80).0' 'found' \
+  'escaped_version_field(found)' found \
   git_runner_ops the_version_message_names_the_command_and_escapes_the_found_text
 
 m GF4 'the command layer does not name the command in the version error' src/cli.rs \
@@ -2170,9 +2175,9 @@ m SY8 'a merge driver in the repository config does not refuse a merge or rebase
   '|| (merges && section == "merge" && sub.is_some() && key == "driver")' '|| (false && merges && section == "merge" && sub.is_some() && key == "driver")' \
   sync_pull a_merge_driver_in_the_repository_config_refuses_the_run
 m SY9 'a filter driver does not refuse a merge or rebase' src/git_runner.rs \
-  '            Op::ResetKeep { .. } | Op::SyncMerge { .. } | Op::SyncRebase { .. }
-        ) {' '            Op::ResetKeep { .. }
-        ) {' \
+  'Op::ResetKeep { .. }
+                | Op::SyncMerge { .. }
+                | Op::SyncRebase { .. }' 'Op::ResetKeep { .. }' \
   sync_pull a_filter_driver_in_the_repository_config_refuses_the_run
 m SY10 'rebase accepts Git below 2.38' src/git_runner.rs \
   'Op::SyncRebase { .. } => Version(2, 38, 0),' 'Op::SyncRebase { .. } => Version(2, 30, 0),' \
@@ -3203,7 +3208,7 @@ m OH9 'oplog hooks: the temporary file stays next to the hook' src/oplog/hooks.r
     let _ = fs::remove_file(&tmp);' '    let linked = fs::hard_link(&tmp, &target);' \
   oplog_hooks install_yes_writes_both_hooks_executable_with_their_header_and_an_install_event
 m OH10 'oplog hooks: the hook is not executable' src/oplog/hooks.rs \
-  'fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))' 'fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))' \
+  'f.set_permissions(fs::Permissions::from_mode(0o755))' 'f.set_permissions(fs::Permissions::from_mode(0o644))' \
   oplog_hooks install_yes_writes_both_hooks_executable_with_their_header_and_an_install_event
 m OH11 'oplog hooks: a foreign hook is not refused' src/oplog/hooks.rs \
   '        if i.states[n] == State::Foreign {
@@ -3217,8 +3222,8 @@ m OH13 'oplog hooks: the install record has another word' src/oplog/hooks.rs \
   'append_event(&dir, HOOKS[n].events, "install")' 'append_event(&dir, HOOKS[n].events, "installed")' \
   oplog_hooks install_yes_writes_both_hooks_executable_with_their_header_and_an_install_event
 m OH14 'oplog hooks: only the first hook gets an install record' src/oplog/hooks.rs \
-  '            for &n in &done {
-                if let Err(why) = append_event(' '            for &n in done.iter().take(1) {
+  'for &(n, _) in &done {
+                if let Err(why) = append_event(' 'for &(n, _) in done.iter().take(1) {
                 if let Err(why) = append_event(' \
   oplog_hooks install_yes_writes_both_hooks_executable_with_their_header_and_an_install_event
 m OH15 'oplog hooks: the log directory is not private' src/oplog/hooks.rs \
