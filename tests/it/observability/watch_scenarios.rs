@@ -933,7 +933,7 @@ fn run_driver(args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     cmd.arg(driver())
         .args(args)
         .env_remove("TMPDIR")
-        .env_remove("GO")
+        .env("GO", "/usr/bin/false")
         .env_remove("WATCH_SCENARIOS_KEEP")
         .env_remove("WATCH_SCENARIOS_WRITE_FIXTURES");
     for (k, v) in env {
@@ -1084,6 +1084,54 @@ fn the_driver_replaces_only_the_json_of_an_earlier_export_and_refuses_other_dire
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("the export failed"), "{err}");
     assert!(earlier.join("old.json").exists() && earlier.join("index.json").exists());
+}
+
+#[test]
+fn the_driver_refuses_a_source_file_that_would_be_overwritten_by_the_exporter() {
+    let t = crate::common::tempdir();
+    let source = stub_module(t.path());
+    let existing = source.join("internal/watch/export_scenarios_engine_test.go");
+    fs::write(&existing, "existing source\n").unwrap();
+    let tmp = crate::common::tempdir();
+    let out = t.path().join("out");
+    let (code, err) = run_driver(
+        &[source.to_str().unwrap(), out.to_str().unwrap()],
+        &[("TMPDIR", tmp.path().to_str().unwrap())],
+    );
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("exporter file already exists"), "{err}");
+    assert_eq!(fs::read_to_string(existing).unwrap(), "existing source\n");
+    assert!(!out.exists());
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_driver_installs_successful_stub_output_only_after_export() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = crate::common::tempdir();
+    let m = stub_module(t.path());
+    let tmp = crate::common::tempdir();
+    let go = t.path().join("fake-go");
+    fs::write(
+        &go,
+        "#!/bin/sh\nprintf '{}\\n' > \"$STW_EXPORT_DIR/index.json\"\nprintf '{}\\n' > \"$STW_EXPORT_DIR/new.json\"\n",
+    ).unwrap();
+    fs::set_permissions(&go, fs::Permissions::from_mode(0o700)).unwrap();
+    let out = t.path().join("earlier");
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join("index.json"), "{}").unwrap();
+    fs::write(out.join("old.json"), "{}").unwrap();
+    fs::write(out.join("notes.txt"), "keep").unwrap();
+    let (code, err) = run_driver(
+        &[m.to_str().unwrap(), out.to_str().unwrap()],
+        &[("TMPDIR", tmp.path().to_str().unwrap()), ("GO", go.to_str().unwrap())],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.join("old.json").exists());
+    assert!(out.join("index.json").is_file());
+    assert!(out.join("new.json").is_file());
+    assert_eq!(fs::read_to_string(out.join("notes.txt")).unwrap(), "keep");
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
 
 #[test]

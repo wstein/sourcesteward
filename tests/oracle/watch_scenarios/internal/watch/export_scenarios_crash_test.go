@@ -3,7 +3,6 @@ package watch
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -103,14 +102,7 @@ func exportCrashMatrix(t *testing.T, dir string) {
 				}
 				s := crashScenario(c, v.name, v.steps, p.name, p.n)
 				doc := s.exec(t)
-				count := 0
-				for _, e := range doc.ExpectedEvents {
-					_ = e
-				}
 				// the journal holds the wanted event exactly once
-				for _, ord := range doc.ExpectedJournal {
-					_ = ord
-				}
 				found := 0
 				for _, ex := range doc.ExpectedEvents {
 					for _, e := range ex.Events {
@@ -122,7 +114,6 @@ func exportCrashMatrix(t *testing.T, dir string) {
 				if found != 1 {
 					t.Fatalf("%s: %d journal lines for %s", s.name, found, c.wantID)
 				}
-				_ = count
 				if err := watchexport.Write(dir, s.name, doc); err != nil {
 					t.Fatal(err)
 				}
@@ -135,7 +126,6 @@ func exportCrashMatrix(t *testing.T, dir string) {
 
 func crashExtraScenarios() []*xsc {
 	var out []*xsc
-	h := sha
 	// partial batch
 	first := ok(mk(1), mk(2), mk(3))
 	second := ok(mk(1, head("aa")), mk(2, draft()), mk(3, base("dev")), mk(4))
@@ -188,8 +178,6 @@ func crashExtraScenarios() []*xsc {
 		s.total = map[string]int{KindHeadChanged: 3}
 		out = append(out, s)
 	}
-	_ = h
-	_ = strings.Join
 	return out
 }
 

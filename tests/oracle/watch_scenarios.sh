@@ -11,7 +11,7 @@
 #            OUTDIR must be empty or hold an index.json of an earlier export; its *.json files are then replaced.
 # Variables: TMPDIR (absolute, default /tmp; the work directory is created below it and removed at the end, also on failure;
 #            it must allow running binaries), WATCH_SCENARIOS_KEEP=1 keeps the work directory, GO (the go binary).
-# Needs: go (1.27), tar. Nothing outside the work directory and OUTDIR is written; nothing is deleted outside them.
+# Needs: go (1.27), tar. The driver writes and deletes within WORK and OUTDIR. Go may also populate its configured caches and temporary directories.
 set -u
 die() { echo "watch_scenarios.sh: $*" >&2; exit 2; }
 [ $# -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] || die "usage: watch_scenarios.sh GO_SRC OUTDIR (absolute paths)"
@@ -78,7 +78,14 @@ GOBIN=${GO:-}
 
 mkdir "$WORK/go" "$WORK/out"
 (cd "$GO_SRC" && tar --exclude=./.git --exclude=./.worktrees -cf - .) | (cd "$WORK/go" && tar -xf -) || die "copy of GO_SRC failed"
-cp -R "$HERE/watch_scenarios/internal/." "$WORK/go/internal/" || die "cannot lay the exporter into the copy"
+exporter=$HERE/watch_scenarios/internal
+while IFS= read -r -d '' file; do
+  rel=${file#"$exporter/"}
+  if [ -e "$WORK/go/internal/$rel" ] || [ -L "$WORK/go/internal/$rel" ]; then
+    die "exporter file already exists in source copy: $rel"
+  fi
+done < <(find "$exporter" -type f -print0)
+cp -R "$exporter/." "$WORK/go/internal/" || die "cannot lay the exporter into the copy"
 
 cd "$WORK/go" || die "no copy"
 export STW_EXPORT_DIR="$WORK/out"
@@ -89,4 +96,8 @@ export STW_EXPORT_DIR="$WORK/out"
 mkdir -p "$OUT" || die "cannot create $OUT"
 rm -f "$OUT"/*.json
 cp "$WORK/out"/*.json "$OUT"/ || die "cannot write to $OUT"
-echo "exported $(ls "$OUT"/*.json | grep -vc '/index.json$') scenarios to $OUT"
+count=0
+for scenario in "$WORK/out"/*.json; do
+  [ "${scenario##*/}" = index.json ] || count=$((count + 1))
+done
+echo "exported $count scenarios to $OUT"
