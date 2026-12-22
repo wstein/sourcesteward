@@ -53,8 +53,12 @@ m T1 "equal-patches proof accepts any branch" src/tidy.rs \
 m T2 "merged PR proof ignores the head SHA" src/tidy.rs \
   "if pr.head_sha == tipstr {" "if true {" \
   tidy classification_with_pull_request_proof
-m D1 "overlap check removed (dirty working tree)" src/sync/fast_forward.rs \
-  "if !overlap.is_empty() {" "if false && !overlap.is_empty() {" \
+m D1 'overlap check removed (dirty working tree)' src/sync/fast_forward.rs \
+  'if !overlap.is_empty() {
+        return Err(FfError::Overlap(overlap));
+    }' 'if false && !overlap.is_empty() {
+        return Err(FfError::Overlap(overlap));
+    }' \
   sync unstaged_change_on_a_touched_file_is_an_error_without_any_change
 m D2 "staged changes not seen by the dirty check" src/status.rs \
   "staged.insert(loc);" "let _ = loc;" \
@@ -146,10 +150,10 @@ m O8 "a URL password is printed" src/sync/fetch.rs \
 m F3 "a new submodule leaves no directory" src/sync/fast_forward.rs \
   '        std::fs::create_dir_all(&dir)' '        Ok::<(), std::io::Error>(())' \
   sync a_new_submodule_leaves_its_empty_directory_like_git_does
-m F4 "a file replaced by a directory is called untracked" src/sync/fast_forward.rs \
-  '                        .is_some()
-                    {' '                        .is_none()
-                    {' \
+m F4 'a file replaced by a directory is called untracked' src/sync/fast_forward.rs \
+  '.entry_by_path(BString::from(a.to_string_lossy().as_ref()).as_ref())
+                        .is_some()' '.entry_by_path(BString::from(a.to_string_lossy().as_ref()).as_ref())
+                        .is_none()' \
   sync a_tracked_file_that_becomes_a_directory_is_reported_as_that
 m F5 "no hint when the fetch fails without a token" src/sync/mod.rs \
   '            if rec.fetch == "failed"
@@ -1033,8 +1037,8 @@ m SM1 "the submodule pass is never run" src/cli.rs \
                 let root' 'if false && a.submodules {
                 let root' \
   sync_flags a_pinned_submodule_moves_to_the_recorded_commit_and_nothing_else_changes
-m SM2 "local changes in the submodule are ignored" src/sync/submodules.rs \
-  'if status::changes(&sub, false).map_or(true, |c| c.dirty_paths > 0) {' 'if false {' \
+m SM2 'local changes in the submodule are ignored' src/sync/submodules.rs \
+  'if status::changes_opts(&sub, false, true).map_or(true, |c| c.dirty_paths > 0) {' 'if false {' \
   sync_flags local_changes_in_the_submodule_keep_it_where_it_is
 m SM3 "a recorded commit that is not a fast-forward is moved to" src/sync/submodules.rs \
   '    let ff = sub
@@ -1057,8 +1061,8 @@ m SM7 "a --repo filter still adds uninitialized submodules" src/sync/submodules.
 m SM8 "an uninitialized submodule is not reported" src/sync/submodules.rs \
   '        for p in repo::submodule_paths(&holder) {' '        for p in Vec::<String>::new() {' \
   sync_flags an_uninitialized_submodule_is_unreachable_and_never_cloned
-m SM9 "repository hooks run during git (core.hooksPath override dropped)" src/git_runner.rs \
-  '    "core.hooksPath=/dev/null",' '    "core.pager=cat",' \
+m SM9 'repository hooks run during git (core.hooksPath override dropped)' src/git_runner.rs \
+  'v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));' 'v.extend(["-c", "core.pager=cat"].map(OsString::from));' \
   sync_flags hooks_of_the_submodule_do_not_run_during_the_move
 m SM10 "a filter driver in the submodule config is accepted" src/git_runner.rs \
   '            let sub = repo.join(path.as_str());
@@ -1089,8 +1093,8 @@ m SM16 "a submodule path with spaces is accepted" src/add.rs \
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))" \
   sync_flags a_submodule_path_that_is_not_a_plain_path_is_unreachable
-m SM19 "the repository name is printed unescaped in the text output" src/sync/mod.rs \
-  '            escape_untrusted(&s.name, 200).0,' '            s.name,' \
+m SM19 'the repository name is printed unescaped in the text output' src/sync/mod.rs \
+  'escape_sync_text(&s.name, 200)' s.name \
   sync_flags hostile_submodule_paths_are_reported_escaped_and_never_touched
 m SM20 "the pass recognizes a pinned submodule by the reason text" src/sync/submodules.rs \
   'if !is_root && rec.pinned && rec.result == "skip" {' 'if !is_root && rec.reason.starts_with("detached HEAD") && rec.result == "skip" {' \
@@ -1400,7 +1404,11 @@ m SR28 'a failed read still gives clear-not-ready' src/status_review.rs \
   status_review a_clear_that_could_not_be_read_gives_no_clear_not_ready
 
 m SR29 'comment reads start after a rate limit' src/status_review.rs \
-  'if gh.rate_limited() {' 'if false {' \
+  'if gh.rate_limited() {
+        return skipped(j.number, &j.head);
+    }' 'if false {
+        return skipped(j.number, &j.head);
+    }' \
   status_review after_a_rate_limit_no_further_comment_read_starts_and_the_rest_is_unknown
 m SR30 'a rate limit answer does not set the stop' src/github/reads.rs \
   'if limited {
@@ -1421,7 +1429,11 @@ m SR32 'every 403 counts as a rate limit' src/github.rs \
         .get("x-ratelimit-remaining")' \
   status_review a_forbidden_answer_without_a_rate_limit_does_not_stop_the_reads
 m SR33 'the stop covers only the first repository' src/status_review.rs \
-  'if gh.rate_limited() {' 'if gh.rate_limited() && j.repo == 0 {' \
+  'if gh.rate_limited() {
+        return skipped(j.number, &j.head);
+    }' 'if gh.rate_limited() && j.repo == 0 {
+        return skipped(j.number, &j.head);
+    }' \
   status_review the_rate_limit_stop_covers_every_repository_of_the_run
 m SR34 'the notice of skipped reads is dropped' src/status_review.rs \
   '(n > 0).then(|| Notice {' '(n > 100_000).then(|| Notice {' \
@@ -1440,7 +1452,15 @@ m SR38 'a limited read does not say rate limit reached' src/github/reads.rs \
   'rate limit reached; retry later' 'retry later' \
   status_review after_a_rate_limit_no_further_comment_read_starts_and_the_rest_is_unknown
 m SR39 'a rate limit on another read does not set the stop' src/github.rs \
-  'if is_rate_limit(&mut resp) {' 'if false {' \
+  'let mut resp = sent?;
+        if is_rate_limit(&mut resp) {
+            self.note_rate_limit();
+        }
+        match resp.status().as_u16() {' 'let mut resp = sent?;
+        if false {
+            self.note_rate_limit();
+        }
+        match resp.status().as_u16() {' \
   status_review a_rate_limit_on_another_read_stops_the_comment_reads
 m SR40 'base-not-default without a base branch' src/status_review.rs \
   '!p.base.is_empty() && ' '' \
