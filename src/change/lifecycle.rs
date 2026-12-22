@@ -7,6 +7,7 @@ pub(super) fn abandon(
     typed: &str,
     days: u64,
     reason: Option<&str>,
+    discard: bool,
     dry_run: bool,
 ) -> Result<Report> {
     let reason = clean_reason(reason)?;
@@ -23,7 +24,8 @@ pub(super) fn abandon(
         }
     }
     let update = close::unsaved(ctx, &change, &place)?;
-    let removal = close::preflight(ctx, &update.change, &place)?;
+    let removal = close::preflight(ctx, &update.change, &place, discard)?;
+    let uncommitted = removal.uncommitted.clone();
     let way_back = format!("stw change reopen {cid}");
     let kept: Vec<String> = update
         .change
@@ -37,16 +39,15 @@ pub(super) fn abandon(
             .map(|_| trash::fresh_path(ctx, &cid))
             .transpose()?;
         report.field("trash", json!(to.as_deref().map(p2s)));
+        report.field("uncommitted", json!(uncommitted));
         report.text = format!(
-            "would abandon {cid} at {}
-{}nothing was written
-",
+            "would abandon {cid} at {}\n{}{}nothing was written\n",
             short(&update.change.head.to_string()),
             to.map_or_else(String::new, |to| format!(
-                "worktree would move to {}
-",
+                "worktree would move to {}\n",
                 to.display()
             )),
+            uncommitted_text(&uncommitted, "would go"),
         );
         return Ok(report);
     }
@@ -72,16 +73,41 @@ pub(super) fn abandon(
         short(&head.to_string()),
         closed.text()
     );
+    report
+        .text
+        .push_str(&uncommitted_text(&uncommitted, "went"));
     let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");
     report.next(way_back, "bring the change and its worktree back");
     claim::forget(ctx, &cid, &mut report);
     report.field("id", json!(cid));
     report.field("reason", json!(reason));
     report.field("kept_commits", json!(kept));
+    report.field("uncommitted", json!(uncommitted));
     for (key, value) in closed.to_json().as_object().into_iter().flatten() {
         report.field(key, value.clone());
     }
     Ok(report)
+}
+
+/// What `--discard` takes along: the paths, and how to get them back.
+fn uncommitted_text(paths: &[String], verb: &str) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<&str> = paths.iter().take(10).map(String::as_str).collect();
+    let more = paths.len() - shown.len();
+    format!(
+        "uncommitted work {verb} to the trash with the worktree, staged state and ignored files included ({} path(s)): {}{}\n\
+         `reopen` brings it back until `stw change purge --apply` deletes the trash entry (after {} days, or beyond the size limit)\n",
+        paths.len(),
+        shown.join(", "),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        },
+        trash::KEEP_ABANDONED_DAYS
+    )
 }
 
 pub(super) fn reopen(ctx: &Ctx, typed: &str, dry_run: bool, fresh: bool) -> Result<Report> {

@@ -138,13 +138,16 @@ pub fn unsaved(ctx: &Ctx, change: &Change, place: &Place) -> Result<edges::Updat
 #[derive(Default)]
 pub struct Removal {
     pub process_check: &'static str,
+    /// What `git status` shows and goes to the trash with the worktree (only with `abandon --discard`).
+    pub uncommitted: Vec<String>,
 }
 
 /// Every refusal of closing that can be known before anything changes.
-pub fn preflight(ctx: &Ctx, change: &Change, place: &Place) -> Result<Removal> {
+pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, discard: bool) -> Result<Removal> {
     let Some((ws, admin)) = place.here() else {
         return Ok(Removal {
             process_check: "no worktree",
+            uncommitted: Vec::new(),
         });
     };
     let cid = &change.id;
@@ -217,7 +220,7 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place) -> Result<Removal> {
         );
     }
     let dirty = names(ws, WorktreeOp::StatusAll)?;
-    if !dirty.is_empty() {
+    if !dirty.is_empty() && !discard {
         let shown: Vec<String> = dirty.iter().take(10).map(|p| p2s(p)).collect();
         return refuse(
             "uncommitted-work",
@@ -237,7 +240,10 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place) -> Result<Removal> {
         );
     }
 
-    Ok(Removal { process_check })
+    Ok(Removal {
+        process_check,
+        uncommitted: dirty.iter().map(|p| p2s(p)).collect(),
+    })
 }
 
 /// A copy of an older version, read without following a link.

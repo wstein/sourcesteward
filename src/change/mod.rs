@@ -211,8 +211,9 @@ fn execute(
             id,
             expires_days,
             reason,
+            discard,
             dry_run,
-        }) => abandon(&ctx, &id, expires_days, reason.as_deref(), dry_run),
+        }) => abandon(&ctx, &id, expires_days, reason.as_deref(), discard, dry_run),
         Some(ChangeCommand::Reopen { id, fresh, dry_run }) => reopen(&ctx, &id, dry_run, fresh),
         Some(ChangeCommand::Purge {
             older_than,

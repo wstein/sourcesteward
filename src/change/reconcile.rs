@@ -287,7 +287,7 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
         return Ok(row);
     };
     // what closing would refuse (uncommitted files, a process in the worktree) is known before anything moves
-    let removal = close::preflight(ctx, &change, &place)?;
+    let removal = close::preflight(ctx, &change, &place, false)?;
     let mut row = Row::new(
         cid,
         if dry_run {

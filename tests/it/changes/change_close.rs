@@ -864,3 +864,54 @@ fn a_record_closed_before_reasons_existed_stays_readable() {
     assert_eq!(shown["change"]["reason"], Value::Null);
     assert_eq!(json(&fx.path, &["--all"], 0)["findings"], j!([]));
 }
+
+#[test]
+fn abandon_with_discard_moves_unsaved_work_to_the_trash_and_reopen_brings_it_back() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "committed", "c\n");
+    git(&ws, &["add", "committed"]);
+    git(&ws, &["commit", "-qm", "never saved"]);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    put(&ws, "a", "changed\n");
+    put(&ws, "staged", "s\n");
+    git(&ws, &["add", "staged"]);
+    put(&ws, "untracked", "u\n");
+    put(&fx.path, ".git/info/exclude", "ignored\n.worktrees/\n");
+    put(&ws, "ignored", "i\n");
+    let status = git(&ws, &["status", "--porcelain"]);
+
+    refused(&fx, &ws, &id, "uncommitted-work");
+
+    let before = snapshot(&fx, &ws);
+    let plan = json(&fx.path, &["abandon", &id, "--discard", "--dry-run"], 0);
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+    assert_eq!(plan["uncommitted"].as_array().unwrap().len(), 3, "{plan}");
+    assert_eq!(snapshot(&fx, &ws), before, "a dry run writes nothing");
+
+    let out = stw(&fx.path, &["abandon", &id, "--discard"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let trash = trashed(&fx, &id);
+    assert_eq!(trash.len(), 1, "{text}");
+    for part in ["untracked", "staged", "reopen", trash[0].to_str().unwrap()] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!ws.exists() && !live(&fx, &id));
+    for (file, body) in [
+        ("a", "changed\n"),
+        ("staged", "s\n"),
+        ("untracked", "u\n"),
+        ("ignored", "i\n"),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(trash[0].join(file)).unwrap(),
+            body,
+            "{file}"
+        );
+    }
+
+    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(git(&ws, &["status", "--porcelain"]), status);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}

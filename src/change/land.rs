@@ -845,7 +845,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         }
     }
     // what closing would refuse is refused before anything moves
-    let removal = close::preflight(ctx, &update.change, &place)?;
+    let removal = close::preflight(ctx, &update.change, &place, false)?;
     if !contained && !is_ancestor(&ctx.repo, old, head)? {
         plan = Some(plan_rebase(
             ctx,
@@ -978,7 +978,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 let checks = if upstream_ff.is_some() { &[][..] } else { &options.checks[..] };
                 ran = run_checks(ctx, cid, ws, admin, head, checks)?;
             }
-            removal = Some(close::preflight(ctx, &change, &place)?);
+            removal = Some(close::preflight(ctx, &change, &place, false)?);
             let _repository = ctx.repo_lock()?;
             if crate::signals::stopped() {
                 return Err(Refusal::interrupted());
@@ -1091,7 +1091,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         })?;
         let removal = match removal.take() {
             Some(removal) if !update.changed => removal,
-            _ => close::preflight(ctx, &change, &place)?,
+            _ => close::preflight(ctx, &change, &place, false)?,
         };
         let closed = close::close(
             ctx,

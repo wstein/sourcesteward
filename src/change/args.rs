@@ -232,6 +232,9 @@ pub(super) enum ChangeCommand {
         /// Why the change is given up (optional; at most 240 characters, no control character; blank means none)
         #[arg(long, value_name = "TEXT")]
         reason: Option<String>,
+        /// Also close over changed, staged and untracked files: they move to the trash with the worktree (`reopen` is the way back)
+        #[arg(long)]
+        discard: bool,
         /// Show what would happen and write nothing
         #[arg(long)]
         dry_run: bool,
