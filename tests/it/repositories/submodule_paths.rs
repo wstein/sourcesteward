@@ -412,6 +412,46 @@ fn tidy_apply_notes_refused_paths_and_does_not_touch_them() {
 }
 
 #[test]
+fn tidy_plan_and_apply_select_the_nested_checkout_by_its_name() {
+    let t = setup();
+    write_gitmodules(&t.ws, &["a/b"]);
+    let nested = t.ws.join("a/b");
+    t.w.git(&t.ws, &["branch", "root-keep"]);
+    t.w.git(&nested, &["branch", "merged"]);
+    let (code, text, plan) = stw(&t, &["tidy", "plan", "--offline", "--repo", "a/b"]);
+    assert_eq!(code, 0, "{text}");
+    let repos = plan["repos"].as_array().unwrap();
+    assert_eq!(repos.len(), 1, "{plan}");
+    assert_eq!(repos[0]["name"], "a/b");
+    let merged = repos[0]["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["branch"] == "merged")
+        .unwrap();
+    assert_eq!(merged["decision"], "delete", "{merged}");
+    let manifest = t.w.p("nested-tidy-manifests");
+    let (code, text, _) = stw(
+        &t,
+        &[
+            "tidy",
+            "apply",
+            "--offline",
+            "--repo",
+            "a/b",
+            "--manifest-dir",
+            manifest.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(t.w.git(&nested, &["branch", "--list", "merged"]).is_empty());
+    assert!(!t
+        .w
+        .git(&t.ws, &["branch", "--list", "root-keep"])
+        .is_empty());
+}
+
+#[test]
 fn repo_names_decide_whether_refused_paths_are_reported() {
     let (t, _) = setup_hostile();
     let (code, text, v) = stw(&t, &["status", "--offline", "--repo", "a/b"]);
