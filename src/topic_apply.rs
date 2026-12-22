@@ -1,8 +1,9 @@
 //! `stw topic apply FILE`: carry out a plan of `stw topic plan`.
 //!
-//! The state is read again and compared field by field with the plan; any deviation refuses the run and writes
-//! nothing. When the state is equal: push `topic:main` (fast-forward only, never forced, no tags), then delete the
-//! topic branch on the remote and locally. Only the owner runs it: a set `STW_AGENT` refuses.
+//! The state is read again and compared field by field with the plan; any deviation refuses the run with no push and no
+//! delete (the fetch has updated remote-tracking refs). When the state is equal: push `topic:main` (fast-forward only,
+//! never forced, no tags), then delete the topic branch on the remote and locally. Only the owner runs it: a set
+//! `STW_AGENT` refuses.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

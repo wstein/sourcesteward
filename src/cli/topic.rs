@@ -8,7 +8,7 @@ pub(super) const TOPIC_HELP: &str = "\
 `plan` reads (git, the GitHub API and the local reviews) and writes one plan file: the state of the world and the steps
 `apply` would take. The read starts with `git fetch origin`, which writes the remote-tracking refs; nothing else is
 written. `apply` is for the owner and refuses when STW_AGENT is set (also when it is empty). It reads the whole state
-again and compares it field by field with the plan; any deviation refuses with exit 2 and writes nothing. Only when
+again and compares it field by field with the plan; any deviation refuses with exit 2, with no push and no delete (the fetch has updated remote-tracking refs). Only when
 everything is equal it pushes the topic to main (fast-forward only, no force, no tags), waits for GitHub to report the
 pull request as merged, then deletes the topic branch on the remote (only while it is still at the planned head) and
 locally. A plan has no expiry; a plan that is blocked is never applied.
