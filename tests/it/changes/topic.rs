@@ -897,7 +897,8 @@ fn apply_stops_when_origin_main_is_not_the_plan_head_after_the_fetch() {
 #[test]
 fn apply_pushes_without_force_without_tags_and_deletes_with_a_lease_and_the_full_name() {
     let w = world(true);
-    git(&w.fx.path, &["tag", "v1"]);
+    // not signed whatever the host configures (tag.gpgsign needs a message and a key)
+    git(&w.fx.path, &["-c", "tag.gpgSign=false", "tag", "v1"]);
     w.plan();
     let bin = w.dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
