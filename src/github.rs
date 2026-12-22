@@ -736,7 +736,23 @@ impl Client {
     /// SHA of `refs/heads/<branch>` on the remote (read-only replacement of `git ls-remote`).
     pub fn remote_branch_sha(&self, slug: &str, branch: &str) -> Result<Option<String>> {
         let api = &self.base;
+        let branch = encode_ref_path(branch);
         let v = self.get_optional(&format!("{api}/repos/{slug}/git/ref/heads/{branch}"))?;
         Ok(v.and_then(|v| v["object"]["sha"].as_str().map(str::to_string)))
     }
+}
+
+/// A ref name as a URL path: every byte except the unreserved characters and the `/` between its segments is
+/// percent-encoded (`#`, `%`, `?`, `&`, `+` and non-ASCII bytes would otherwise end or change the path).
+pub fn encode_ref_path(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for b in name.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
