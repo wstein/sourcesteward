@@ -594,6 +594,8 @@ fn change_commands_refuse_while_a_packed_branch_has_a_file_moved_aside() {
     git(&fx.path, &["pack-refs", "--all"]);
     let head = git(&fx.path, &["rev-parse", MAIN]);
     assert!(!fx.path.join(".git").join(MAIN).exists());
+    // A directory at the loose ref path still falls back to the packed value; exercise that case while
+    // the moved-aside file exists.
     fs::create_dir_all(fx.path.join(".git").join(MAIN)).unwrap();
     let aside = fx.path.join(".git/stw/stale-refs");
     fs::create_dir_all(&aside).unwrap();
