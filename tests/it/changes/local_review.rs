@@ -3640,6 +3640,47 @@ fn repository_status_gives_each_row_the_files_of_its_own_worktree() {
 
 #[cfg(unix)]
 #[test]
+fn repository_status_runs_four_reads_of_changed_files_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    for _ in 0..6 {
+        start(&fx.path);
+    }
+    let shim = tempfile::tempdir().unwrap();
+    let log = shim.path().join("log");
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let git = shim.path().join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && {{ echo start >> \"{log}\"; sleep 0.8; echo end >> \"{log}\"; }}; done\nexec \"{real}\" \"$@\"\n",
+            log = log.display(),
+            real = real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let repo = status_with_path(&fx.path, &std::env::join_paths(dirs).unwrap());
+    let calls = fs::read_to_string(log).unwrap();
+    let (mut running, mut most) = (0usize, 0usize);
+    for call in calls.lines() {
+        if call == "start" {
+            running += 1;
+            most = most.max(running);
+        } else {
+            running -= 1;
+        }
+    }
+    assert_eq!(most, 4, "{calls} {repo}");
+}
+
+#[cfg(unix)]
+#[test]
 fn repository_status_reads_the_changed_files_before_the_landed_work() {
     let fx = super::change_close::repo();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
