@@ -87,8 +87,9 @@ ref of it is still where the operation left it. `--dry-run` shows what would hap
 
 In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
 stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
-head. It is refused when the change is landed or published, a review is open, or files are changed. Another worktree is
-refused with `foreign-operation` also with `--force`.
+head. It is refused when the change is landed or published, a review is open, or files are changed (a stand with the
+same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
+`foreign-operation` also with `--force`.
 
 A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
@@ -697,7 +698,7 @@ fn plan_for(
                     None => Some(back.wanted.to_string()),
                 };
                 let head = Some(back.head.to_string());
-                (head != to).then(|| (back.worktree.clone(), head, to))
+                (head != to && !back.same_files()).then(|| (back.worktree.clone(), head, to))
             }
             Kind::RefOnly => None,
         };
@@ -853,6 +854,9 @@ fn describe(plan: &Plan, verb: &str) -> String {
     for s in &plan.steps {
         let (from, to) = values(plan, s);
         let files = match (&s.kind, s.entry.moved) {
+            (Kind::Stand(back), _) if back.same_files() => {
+                "as a new commit; index and files stay".into()
+            }
             (Kind::Stand(back), _) => format!(
                 "as a new commit; index and files of {} move with it",
                 worktrees::show(&back.worktree)

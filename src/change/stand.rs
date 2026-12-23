@@ -66,7 +66,9 @@ pub(super) fn journaled(
             &worktree,
         )
         .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was saved")))?;
+    journal::kill_point("save-after-journal");
     let written = write();
+    journal::kill_point("save-after-write");
     let (state, now) = match &written {
         Ok(_) => (journal::STATE_COMPLETED, Some(after)),
         Err(_) => (journal::STATE_FAILED, None),
@@ -286,6 +288,12 @@ fn check(
 }
 
 impl StandReturn {
+    /// Do both stands hold the same files (a reword)? Then only HEAD moves: index and files stay, changed or not.
+    pub(crate) fn same_files(&self) -> bool {
+        let tree = |id| Some(self.ctx.repo.find_commit(id).ok()?.tree_id().ok()?.detach());
+        tree(self.head).is_some_and(|now| tree(self.wanted) == Some(now))
+    }
+
     /// The new commit that holds the content of `wanted`: one that was never a head of the change.
     pub(crate) fn copy(&self) -> std::result::Result<ObjectId, Failure> {
         self.write_copy().map_err(failure)
@@ -351,7 +359,7 @@ impl StandReturn {
         let cid = &self.cid;
         let change = ctx.load(cid)?;
         // before anything is written: `reset --keep` takes a new time stamp for a change
-        if self.head != to {
+        if self.head != to && !self.same_files() {
             self.refresh_index()?;
         }
         if change.head != to {
@@ -385,7 +393,21 @@ impl StandReturn {
             ctx.save_local(cid, &local)?;
         }
         journal::kill_point("stand-between");
-        if self.head != to {
+        if self.head != to && self.same_files() {
+            let repo = crate::repo::open_for_commit(&self.worktree)
+                .map_err(|e| Refusal::failed(format!("opening the worktree: {e}")))?;
+            // the reflog text of `git reset`, which readers of the reflog know
+            super::stamp::move_head(&repo, self.head, to, &format!("reset: moving to {to}"))
+                .map_err(|e| Refusal::failed(format!("the worktree did not move: {e}")))?;
+            crate::oplog::write::log_ref_update(
+                &repo,
+                &crate::oplog::write::RefUpdate {
+                    refname: "HEAD",
+                    old: Some(self.head),
+                    new: Some(to),
+                },
+            );
+        } else if self.head != to {
             let target = Hex40::parse(&to.to_string())
                 .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
             // not `MoveHead`: its refresh refuses a submodule that moved, after the saved head moved
