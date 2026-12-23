@@ -291,6 +291,30 @@ fn a_cherry_pick_with_a_conflict_resolution_is_similar_patches_and_review() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn similarity_includes_a_branch_with_a_non_utf8_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let w = scenarios();
+    let path =
+        w.fx.path
+            .join(".git/refs/heads")
+            .join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
+    std::fs::write(path, format!("{}\n", w.fx.tip("sim"))).unwrap();
+    let p = plan(&w);
+    assert!(p.error.is_none(), "{:?}", p.error);
+    let branch = get(&p, "non-utf8-\u{fffd}");
+    assert_eq!(
+        (branch.decision, branch.proof),
+        ("review", "similar-patches")
+    );
+    assert_eq!(
+        branch.similarity.as_ref().unwrap().report.class,
+        Class::Landed
+    );
+    assert_eq!(class_of(&p, "sim"), Some(Class::Landed));
+}
+
+#[test]
 fn similarity_detail_distinguishes_the_minimum_and_median() {
     let mut w = world();
     let first = text("n", &[]);
