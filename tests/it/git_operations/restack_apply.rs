@@ -1215,7 +1215,8 @@ fn a_late_prepare_ref_failure_removes_the_plan_file() {
     let prefix = "refs/stw/restack-prepared";
     repo.git(&["update-ref", prefix, "main"]);
     let before = repo.git(&["for-each-ref", prefix]);
-    let err = stw::restack_apply::prepare(repo.path(), "topic", "main", &repo.plan_file()).unwrap_err();
+    let err =
+        stw::restack_apply::prepare(repo.path(), "topic", "main", &repo.plan_file()).unwrap_err();
     assert_eq!(err.code, "prepared-ref", "{err:?}");
     assert!(
         !repo.plan_file().exists(),
