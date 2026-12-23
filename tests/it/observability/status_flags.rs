@@ -1532,3 +1532,29 @@ fn timeout_counts_the_local_half_against_the_github_reads() {
         "{notices}"
     );
 }
+
+/// `git --version` is read once, inside the time of the run: a git that hangs there does not add its own 10 s.
+#[cfg(unix)]
+#[test]
+fn timeout_covers_the_version_read_of_git() {
+    let fx = status_fixture();
+    let (_, worktree) = crate::changes::change::start(&fx.path);
+    std::fs::write(worktree.join("dirty.txt"), "uncommitted\n").unwrap();
+    let (_shim, path) = slow_git("--version", "30");
+    let t0 = std::time::Instant::now();
+    let o = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .env("PATH", path)
+        .args(["status", "--json", "--timeout", "1s", "--root"])
+        .arg(&fx.path)
+        .output()
+        .unwrap();
+    let took = t0.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(7),
+        "the deadline was not enforced: {took:?}"
+    );
+    let row = json_of(&o)["repos"][0]["open_changes"]["items"][0].clone();
+    assert_eq!(row["dirty_files"]["state"], "partial", "{row}");
+    assert_eq!(row["dirty_files"]["reason"], "time-budget", "{row}");
+    assert!(row["dirty_files"]["count"].is_null(), "{row}");
+}

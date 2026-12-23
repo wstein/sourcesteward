@@ -22,7 +22,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::github::reads::escape_untrusted;
@@ -1703,6 +1703,8 @@ pub struct Runner {
     limits: Limits,
     secrets: Vec<String>,
     version: OnceLock<std::result::Result<DetectedVersion, VersionFailure>>,
+    /// Held while `git --version` runs: one thread reads it, the others take its answer.
+    version_read: Mutex<()>,
     /// The `stw` command of this process, named in a version error. Set once by the command layer.
     command: OnceLock<String>,
 }
@@ -1755,6 +1757,7 @@ impl Runner {
             limits: Limits::default(),
             secrets,
             version: OnceLock::new(),
+            version_read: Mutex::new(()),
             command: OnceLock::new(),
         }
     }
@@ -1802,20 +1805,32 @@ impl Runner {
         self.detected_version().map(|version| version.numeric)
     }
 
-    fn detected_version(&self) -> std::result::Result<&DetectedVersion, GitError> {
-        let cached = self.version.get_or_init(|| {
-            let Some(exe) = self.find_git() else {
-                return Err(VersionFailure::NotFound);
-            };
-            let mut cmd = Command::new(exe);
-            cmd.arg("--version").current_dir("/");
-            self.apply_env(&mut cmd, None, &Op::FetchOrigin);
+    /// `git --version`, at most 10 s and not beyond `end`. `Err` only when `end` cut it short.
+    fn read_version(
+        &self,
+        end: Option<Instant>,
+    ) -> std::result::Result<std::result::Result<DetectedVersion, VersionFailure>, GitError> {
+        const LIMIT: Duration = Duration::from_secs(10);
+        let within = end.map_or(LIMIT, |end| {
+            end.saturating_duration_since(Instant::now()).min(LIMIT)
+        });
+        let cut = |secs: u64| GitError::Timeout { secs: secs.max(1) };
+        if within.is_zero() {
+            return Err(cut(0));
+        }
+        let Some(exe) = self.find_git() else {
+            return Ok(Err(VersionFailure::NotFound));
+        };
+        let mut cmd = Command::new(exe);
+        cmd.arg("--version").current_dir("/");
+        self.apply_env(&mut cmd, None, &Op::FetchOrigin);
+        Ok(
             match self.exec(
                 cmd,
                 &Limits {
                     max_stdout: 4096,
                     max_stderr: 4096,
-                    timeout: Duration::from_secs(10),
+                    timeout: within,
                 },
                 None,
                 "--version",
@@ -1840,9 +1855,39 @@ impl Runner {
                     String::from_utf8_lossy(&out),
                     String::from_utf8_lossy(&err)
                 )))),
+                Err(GitError::Timeout { .. }) if within < LIMIT => {
+                    return Err(cut(within.as_secs()))
+                }
                 Err(e) => Err(VersionFailure::from(e)),
+            },
+        )
+    }
+
+    fn detected_version(&self) -> std::result::Result<&DetectedVersion, GitError> {
+        self.detected_version_by(None)
+    }
+
+    /// `end`: the caller's deadline. A read that it cuts short says nothing about git and is not remembered.
+    fn detected_version_by(
+        &self,
+        end: Option<Instant>,
+    ) -> std::result::Result<&DetectedVersion, GitError> {
+        let cached = match self.version.get() {
+            Some(cached) => cached,
+            None => {
+                let _one = self
+                    .version_read
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                match self.version.get() {
+                    Some(cached) => cached,
+                    None => {
+                        let found = self.read_version(end)?;
+                        self.version.get_or_init(|| found)
+                    }
+                }
             }
-        });
+        };
         match cached {
             Ok(v) => Ok(v),
             Err(VersionFailure::NotFound) => Err(GitError::NotFound),
@@ -1991,8 +2036,16 @@ impl Runner {
 
     /// Check the installed Git version before an operation writes recovery state.
     pub(crate) fn require_version(&self, op: &Op) -> std::result::Result<(), GitError> {
+        self.require_version_by(op, None)
+    }
+
+    fn require_version_by(
+        &self,
+        op: &Op,
+        end: Option<Instant>,
+    ) -> std::result::Result<(), GitError> {
         let command = self.command.get().map_or("this step", String::as_str);
-        let found = self.detected_version().map_err(|e| match e {
+        let found = self.detected_version_by(end).map_err(|e| match e {
             GitError::Version { found, .. } => GitError::Version {
                 found,
                 required: op.min_version(),
@@ -2046,7 +2099,9 @@ impl Runner {
     ) -> std::result::Result<Output, GitError> {
         let argv = self.argv(repo, op.clone())?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
-        self.require_version(&op)?;
+        // `within` covers the version read too
+        let end = within.and_then(|within| Instant::now().checked_add(within));
+        self.require_version_by(&op, end)?;
         if matches!(op, Op::FetchPullHead { .. }) {
             check_fetch_transport(repo)?;
         }
@@ -2106,7 +2161,10 @@ impl Runner {
             _ => self.limits,
         };
         let limits = Limits {
-            timeout: within.map_or(limits.timeout, |within| within.min(limits.timeout)),
+            timeout: end.map_or(limits.timeout, |end| {
+                end.saturating_duration_since(Instant::now())
+                    .min(limits.timeout)
+            }),
             ..limits
         };
         // a step that changes files must not be stopped halfway by the Ctrl-C that stw handles itself
