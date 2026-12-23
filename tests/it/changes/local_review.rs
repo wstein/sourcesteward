@@ -4585,7 +4585,12 @@ fn a_carry_proof_is_accepted_only_as_written_and_only_on_a_carry() {
     );
     // where a proof stands in an entry, so that only the rule about it can refuse the entry
     refuses_newest_entry(&fx.path, &id, |entry| {
-        let later = ["Stw-Body", "Stw-Protocol-Line", "Stw-Independent", "Code-Review"];
+        let later = [
+            "Stw-Body",
+            "Stw-Protocol-Line",
+            "Stw-Independent",
+            "Code-Review",
+        ];
         let at = entry
             .lines()
             .position(|line| later.iter().any(|label| line.starts_with(label)));
