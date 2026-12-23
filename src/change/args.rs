@@ -164,7 +164,7 @@ pub(super) enum ChangeCommand {
         /// Run this shell command in the worktree on the exact head before the move (repeatable)
         #[arg(long, value_name = "CMD")]
         check: Vec<String>,
-        /// The reviewed head in full; refuses any other and never rebases; a head that the target has closes the change, older saved heads stay in refs/stw/recovery
+        /// The reviewed head in full; refuses any other and never rebases; a head that the target has closes the change, other saved heads stay in refs/stw/recovery
         #[arg(long, value_name = "SHA")]
         expect_head: Option<String>,
         /// The target commit in full; requires --expect-head and --into with a full ref name
