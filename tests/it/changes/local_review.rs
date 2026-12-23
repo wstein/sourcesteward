@@ -452,7 +452,7 @@ fn invalid_review_body_files_are_usage_errors_without_writes() {
     symlink(&missing, &dangling).unwrap();
     let denied = fx.path.join("denied-body");
     fs::write(&denied, "fixture").unwrap();
-    fs::set_permissions(&denied, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
     let mut cases = vec![
         (missing, "cannot open review body file:"),
         (invalid, "cannot read review body:"),
