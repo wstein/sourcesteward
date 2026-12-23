@@ -5307,7 +5307,7 @@ m WK59 'an existing lock file keeps its mode' src/watch/lock.rs \
   'file.set_permissions(std::fs::Permissions::from_mode(0o600))' 'file.set_permissions(std::fs::Permissions::from_mode(0o644))' \
   watch_core an_existing_lock_file_is_tightened_to_mode_0600
 
-# stw absorb plan (src/absorb.rs, src/absorb_commute.rs, src/sha256.rs, Op::BlameLines in src/git_runner.rs, the command in src/cli.rs;
+# stw change absorb, the plan (src/absorb.rs, src/absorb_commute.rs, src/sha256.rs, Op::BlameLines in src/git_runner.rs, src/change/absorb.rs;
 # tests/it/absorb_*.rs, sha256.rs, git_runner_blame.rs): AB1 to AB99, one mutation per check of the new areas
 m AB1 'the SHA-256 length is written in bytes, not bits' src/sha256.rs \
   '(data.len() as u64).wrapping_mul(8)' '(data.len() as u64)' \
@@ -5466,11 +5466,9 @@ m AB40 'the current branch hides its own commits' src/absorb.rs \
   'self.tips("refs/heads/", Some(&self.ref_name))?' 'self.tips("refs/heads/", None)?' \
   absorb_targets single_hunk_goes_to_the_owner_commit
 m AB41 '--base hides the commits of other local branches' src/absorb.rs \
-  'Some(b) => self.closure(vec![b])?,' 'Some(b) => {
-                let mut t = self.tips("refs/heads/", Some(&self.ref_name))?;
-                t.push(b);
-                self.closure(t)?
-            }' \
+  'let mut hidden = self.closure(vec![b])?;' 'let mut tips = self.tips("refs/heads/", Some(&self.ref_name))?;
+                tips.push(b);
+                let mut hidden = self.closure(tips)?;' \
   absorb_stack explicit_base_does_not_hide_other_local_branches
 m AB42 'a published commit is not named as the reason' src/absorb.rs \
   'if outside.iter().any(|s| self.remote.contains(s)) {' 'if false {' \
@@ -5663,14 +5661,42 @@ m AB96 'an empty blame range is not refused' src/git_runner.rs \
 m AB97 'a blame path may hold a line break' src/git_runner.rs \
   '!s.contains(['\''\0'\'', '\''\n'\'', '\''\r'\''])' '!s.contains(['\''\0'\''])' \
   git_runner_blame the_path_must_be_text_without_line_breaks
-m AB98 'the error of a refused run is not printed' src/cli/absorb.rs \
-  '        eprintln!("stw absorb: {}: {}", f.code, f.message);' '        let _ = (&f.code, &f.message);' \
-  absorb_guards the_error_document_is_written_for_json_only
-m AB99 'the error document is printed without --json' src/cli/absorb.rs \
-  '        if a.json {
-            print_json(&f.to_json());' '        if true {
-            print_json(&f.to_json());' \
-  absorb_guards the_error_document_is_written_for_json_only
+m AB98 'the removed stw absorb exits 0' src/cli/absorb.rs \
+  'Ok(exit::USAGE)' 'Ok(exit::OK)' \
+  change_absorb the_top_level_command_is_removed_and_changes_nothing
+m AB99 'the error document of the removed command is printed without --json' src/cli/absorb.rs \
+  'a.args.iter().any(|arg| arg == "--json")' 'true' \
+  change_absorb the_top_level_command_is_removed_and_changes_nothing
+# stw change absorb on a topic branch and its refusals (src/change/absorb.rs, the protected commits in src/absorb.rs)
+m CA1 'change absorb writes the default branch' src/change/absorb.rs \
+  'if publish::integration_destination(ctx, &name, "origin") {' 'if false {' \
+  change_absorb on_the_default_branch_it_refuses
+m CA2 'only main and master are protected, not the branch origin names' src/change/absorb.rs \
+  'if publish::integration_destination(ctx, &name, "origin") {' 'if matches!(name.as_str(), "main" | "master") {' \
+  change_absorb on_the_branch_that_origin_names_as_default_it_refuses
+m CA3 'an alias of the default branch is not followed' src/change/absorb.rs \
+  'gix::refs::TargetRef::Symbolic(next) => name = next.to_owned(),' 'gix::refs::TargetRef::Symbolic(_) => return Ok(out),' \
+  change_absorb a_branch_that_is_an_alias_of_the_default_branch_is_refused
+m CA4 'a detached HEAD is left to the planner' src/change/absorb.rs \
+  'let mut name = head.referent_name().ok_or_else(detached)?.to_owned();' 'let Some(mut name) = head.referent_name().map(ToOwned::to_owned) else {
+        return Ok(Vec::new());
+    };' \
+  change_absorb a_detached_head_outside_a_change_is_refused
+m CA5 'a change takes --base and --max-stack' src/change/absorb.rs \
+  'if request.base.is_some() || request.max_stack.is_some() {' 'if false {' \
+  change_absorb base_and_max_stack_are_refused_in_the_worktree_of_a_change
+m CA6 'a closed change is folded' src/change/absorb.rs \
+  'let admin = trailer::worktree(ctx, cid)?;' 'let admin = ctx.admin_dir(&ctx.top).unwrap_or_default();' \
+  change_absorb a_closed_change_is_refused
+m CA7 'with --base the commits of the default branch are targets' src/absorb.rs \
+  'hidden.extend(&protected);' 'let _ = &protected;' \
+  change_absorb a_base_below_the_default_branch_does_not_make_its_commits_targets
+m CA8 'the end at the default branch is named as the base' src/absorb.rs \
+  'Some(next) if protected.contains(&next) => "branch",' 'Some(next) if protected.contains(&next) => "base",' \
+  change_absorb a_base_below_the_default_branch_does_not_make_its_commits_targets
+m CA9 'the next command forgets --base' src/change/absorb.rs \
+  'command += &format!(" --base {}", quoted(base));' 'let _ = base;' \
+  change_absorb a_base_below_the_default_branch_does_not_make_its_commits_targets
 m WR1 'no If-None-Match is sent' src/watch_reader/http.rs \
   'req = req.header("If-None-Match", etag);' 'let _ = etag;' \
   watch_reader http_reader_scenarios_are_replayed
