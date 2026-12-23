@@ -3,7 +3,7 @@
 //!
 //! Harness confinement: every test that starts a program works in a tempdir it created. The runner is given
 //! that directory (an empty path is refused), real git runs only `init`, `add`, `commit`, `branch` and the
-//! runner's own `fetch` inside it, with `GIT_CEILING_DIRECTORIES` set to the tempdir's parent. Nothing here
+//! runner's own `fetch` and index metadata refresh inside it, with `GIT_CEILING_DIRECTORIES` set to the tempdir's parent. Nothing here
 //! runs gc, reflog expire, reset, update-ref or branch deletion.
 use crate::common::FixtureCommand as _;
 use std::ffi::OsString;
@@ -686,6 +686,47 @@ fn fetch_fixture(t: &Path, url: impl Fn(&Path) -> String) -> (PathBuf, PathBuf) 
     git(&clone, &["init", "-q", "-b", "main"]);
     git(&clone, &["remote", "add", "origin", &url(&up)]);
     (up, clone)
+}
+
+#[test]
+fn change_move_real_git_refreshes_cached_metadata_and_refuses_changed_content() {
+    if !real_git_available() {
+        eprintln!("git not installed: not run");
+        return;
+    }
+    let t = tmp();
+    let repo = t.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let file = repo.join("file.txt");
+    std::fs::write(&file, "original\n").unwrap();
+    git(&repo, &["add", "file.txt"]);
+    git(&repo, &["commit", "-qm", "base"]);
+    let head = rev(&repo, "HEAD");
+    let index = repo.join(".git/index");
+    let before = std::fs::read(&index).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let runner = real_runner(t.path());
+    let refresh = Op::Worktree(WorktreeOp::RefreshIndex);
+    runner.run(&repo, refresh.clone()).unwrap();
+    assert_ne!(std::fs::read(&index).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "original\n");
+    assert_eq!(rev(&repo, "HEAD"), head);
+
+    std::fs::write(&file, "ordinary edited content\n").unwrap();
+    let err = runner.run(&repo, refresh).unwrap_err();
+    assert!(err.to_string().contains("file.txt"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "ordinary edited content\n"
+    );
+    assert_eq!(rev(&repo, "HEAD"), head);
 }
 
 #[test]
