@@ -5674,16 +5674,17 @@ m CA1 'change absorb writes the default branch' src/change/absorb.rs \
   'if named(&names, &name) {' 'if false {' \
   change_absorb on_the_default_branch_it_refuses
 m CA2 'only main and master are protected, not the branch a remote HEAD names' src/change/absorb.rs \
-  'out.push(name);
-            continue;' 'let _ = name;
-            continue;' \
+  'out.extend(publish::head_branch(ctx, &remote.to_string()));' 'let _ = remote;' \
   change_absorb on_the_branch_that_origin_names_as_default_it_refuses
 m CA10 'only origin is asked for its default branch' src/change/absorb.rs \
-  'publish::head_branch(ctx, &remote)' 'publish::head_branch(ctx, "origin")' \
-  change_absorb the_default_branch_of_a_remote_that_is_not_origin_is_refused
-m CA11 'a remote without HEAD has no default branch' src/change/absorb.rs \
-  'if tracked.len() == 1 {' 'if false {' \
-  change_absorb the_default_branch_of_a_remote_that_is_not_origin_is_refused
+  'publish::head_branch(ctx, &remote.to_string())' 'publish::head_branch(ctx, &remote.to_string()).filter(|_| remote.to_string() == "origin")' \
+  change_absorb the_default_branch_of_a_clone_with_another_remote_name_is_refused
+m CA11 'init.defaultBranch is no default branch' src/change/absorb.rs \
+  'out.extend(configured.map(|name| name.to_string()));' 'let _ = configured;' \
+  change_absorb the_configured_default_branch_is_refused
+m CA16 'a reopened change folds its landed commits' src/change/absorb.rs \
+  'protected: Landed::read(ctx)?.tips,' 'protected: Vec::new(),' \
+  change_absorb a_reopened_change_keeps_its_landed_commits
 m CA12 'a branch that changes land in is written' src/change/absorb.rs \
   'if landed.targets.contains(&format!("refs/heads/{name}")) {' 'if false {' \
   change_absorb a_branch_that_changes_land_in_is_refused
