@@ -3620,6 +3620,26 @@ fn repository_status_reads_the_changed_files_of_several_changes_at_once() {
 
 #[cfg(unix)]
 #[test]
+fn repository_status_gives_each_row_the_files_of_its_own_worktree() {
+    let fx = fixture();
+    let expected = (1..=5)
+        .map(|files| {
+            let (id, worktree) = start(&fx.path);
+            for number in 0..files {
+                fs::write(worktree.join(format!("{number}.txt")), "uncommitted\n").unwrap();
+            }
+            (id, files)
+        })
+        .collect::<Vec<_>>();
+    let rows = open_rows(&fx.path);
+    for (id, files) in expected {
+        let row = rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(row["dirty_files"]["count"], files, "{rows:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn repository_status_reads_the_changed_files_before_the_landed_work() {
     let fx = super::change_close::repo();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
