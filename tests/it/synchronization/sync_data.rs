@@ -136,3 +136,58 @@ fn a_diverged_record_is_named_and_does_not_fail_the_sync() {
         before
     );
 }
+
+#[test]
+fn a_submodule_move_keeps_the_data_and_prune_notes() {
+    let (w, origin, _, other) = world();
+    let holder = w.p("holder");
+    std::fs::create_dir(&holder).unwrap();
+    w.git(&holder, &["init", "-q"]);
+    w.commit(&holder, "holder.txt", "holder\n");
+    w.git(
+        &holder,
+        &["submodule", "add", "-q", origin.to_str().unwrap(), "child"],
+    );
+    w.git(&holder, &["commit", "-q", "-m", "add child"]);
+    let child = holder.join("child");
+    let first = w.git(&child, &["rev-parse", "HEAD"]);
+    w.git(&child, &["checkout", "-q", "--detach", &first]);
+    w.git(&child, &["update-ref", "refs/remotes/origin/old", &first]);
+    let next = w.commit(&other, "b.txt", "b\n");
+    w.git(&other, &["push", "-q", "origin", "main"]);
+    data(
+        &w,
+        &other,
+        &["append", "backlog", "K7M39QW2X4TB0"],
+        r#"{"state":"landed"}"#,
+    );
+    data(&w, &other, &["push"], "");
+    w.git(&child, &["fetch", "-q", "origin"]);
+    w.git(
+        &holder,
+        &[
+            "update-index",
+            "--cacheinfo",
+            &format!("160000,{next},child"),
+        ],
+    );
+    let (code, v, err) = w.stw(&holder, &["--submodules", "--prune"]);
+    assert_eq!(code, 0, "{err}: {v}");
+    let child_record = v["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "child")
+        .unwrap();
+    assert_eq!(
+        child_record["submodule"]["state"], "moved",
+        "{child_record}"
+    );
+    let note = child_record["data"].as_str().expect("data fetched");
+    assert!(note.contains("K7M39QW2X4TB0"), "{note}");
+    let reason = child_record["reason"].as_str().unwrap();
+    assert_eq!(reason.matches(note).count(), 1, "{reason}");
+    assert_eq!(reason.matches("pruned").count(), 1, "{reason}");
+    assert!(reason.contains("origin/old"), "{reason}");
+    assert_eq!(w.git(&child, &["rev-parse", "HEAD"]), next);
+}
