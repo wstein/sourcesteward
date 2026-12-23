@@ -903,8 +903,10 @@ No way to a branch takes a conflict with it. `stw change land` (also with `--dry
 that would arrive there, whichever Change it belongs to, so also at the commits of a Change below in a stack. While one
 of them is a commit with an open conflict, they refuse with the code `conflicted`; the message names the files and the
 commit. `stw review check` refuses too, and `stw review status` shows the Change as blocked. The branch is the target of
-the command (`--into`, `origin/main` for `stw topic`), else the main and master branches of the remote, else the local
-ones. No `stw` command records a conflict yet.
+the command (`--into`, `origin/main` for `stw topic`). A command without a target takes every default branch, local and
+of each remote: `main`, `master`, `init.defaultBranch` and the branch that the HEAD of a remote names. What one of them
+has already is not new. Without any such branch, what the landed Changes brought is not new; with none of those either,
+every commit of the work is looked at. No `stw` command records a conflict yet.
 
 They also refuse with `conflict-markers` when those commits bring a new whole marker line of `stw`, with or without a
 record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven characters and nothing after

@@ -379,6 +379,29 @@ fn without_a_known_target_every_commit_of_the_work_is_looked_at() {
     assert_eq!(code(&report), "conflicted", "{report}");
 }
 
+/// No branch has a default name, but a Change was landed: what it brought is not new.
+#[test]
+fn without_a_default_branch_a_landed_change_says_what_has_arrived() {
+    let fx = lines_fixture();
+    git(&fx.path, &["branch", "-M", "trunk"]);
+    commit(
+        &fx.path,
+        "left.txt",
+        "<<<<<<< STW conflict 1 of 1\n",
+        "Left",
+    );
+    for (file, land) in [("first.txt", true), ("second.txt", false)] {
+        let (id, ws) = start(&fx.path);
+        commit(&ws, file, "work\n", file);
+        change(&ws, &["save", &id], 0);
+        if land {
+            change(&fx.path, &["land", &id, "--into", "trunk"], 0);
+        } else {
+            review(&fx.path, "terra-1", &["start", &id], 0);
+        }
+    }
+}
+
 /// Local `main` and `origin/main` differ: the closer one says what is new, whichever of the two it is.
 #[test]
 fn only_what_no_default_branch_has_is_new() {

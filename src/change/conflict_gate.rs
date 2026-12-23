@@ -4,6 +4,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
+use gix::bstr::ByteSlice;
 use gix::ObjectId;
 
 use super::defaults::{default_names, default_tips, named, Landed};
@@ -227,6 +228,23 @@ fn is_marker(line: &[u8]) -> bool {
         }
 }
 
+/// The marker lines of a file, without their line ends.
+fn marker_lines(ctx: &Ctx, blob: ObjectId) -> Result<Vec<Vec<u8>>> {
+    let blob = ctx.repo.find_blob(blob)?;
+    // most files have no line to look at: one search instead of a walk through the lines
+    if blob.data.find(b" STW ").is_none() || crate::patch_id::is_binary(&blob.data) {
+        return Ok(Vec::new());
+    }
+    let lines = blob.data.split_inclusive(|b| *b == b'\n');
+    Ok(lines
+        .filter(|line| is_marker(line))
+        .map(|line| {
+            let line = line.strip_suffix(b"\n").unwrap_or(line);
+            line.strip_suffix(b"\r").unwrap_or(line).to_vec()
+        })
+        .collect())
+}
+
 /// The files that `tip` has and `base` lacks a marker line in; a moved line is not new, nor one whose line end changed.
 fn new_markers(ctx: &Ctx, base: Option<ObjectId>, tip: ObjectId) -> Result<Vec<String>> {
     use gix::diff::tree_with_rewrites::Change;
@@ -236,59 +254,58 @@ fn new_markers(ctx: &Ctx, base: Option<ObjectId>, tip: ObjectId) -> Result<Vec<S
     };
     let new = ctx.repo.find_commit(tip)?.tree()?;
     let options = gix::diff::Options::default().with_rewrites(None);
-    let mut seen: BTreeMap<Vec<u8>, i64> = BTreeMap::new();
-    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut before = Vec::new();
+    let mut after = Vec::new();
     for change in ctx.repo.diff_tree_to_tree(&old, &new, options)? {
         // the blobs come with the difference: no tree is read again per file
-        let (path, before, after) = match change {
+        match change {
             Change::Addition {
                 location,
                 entry_mode,
                 id,
                 ..
-            } => (location, None, entry_mode.is_blob().then_some(id)),
-            Change::Deletion {
-                location,
-                entry_mode,
-                id,
-                ..
-            } => (location, entry_mode.is_blob().then_some(id), None),
+            } => after.extend(entry_mode.is_blob().then_some((location, id))),
+            Change::Deletion { entry_mode, id, .. } => {
+                before.extend(entry_mode.is_blob().then_some(id));
+            }
             Change::Modification {
                 location,
                 previous_entry_mode,
                 previous_id,
                 entry_mode,
                 id,
-            } => (
-                location,
-                previous_entry_mode.is_blob().then_some(previous_id),
-                entry_mode.is_blob().then_some(id),
-            ),
-            Change::Rewrite { .. } => continue,
-        };
-        for (id, step) in [(before, -1), (after, 1)] {
-            let Some(id) = id else { continue };
-            let blob = ctx.repo.find_blob(id)?;
-            if crate::patch_id::is_binary(&blob.data) {
-                continue;
+            } => {
+                before.extend(previous_entry_mode.is_blob().then_some(previous_id));
+                after.extend(entry_mode.is_blob().then_some((location, id)));
             }
-            for line in blob.data.split_inclusive(|b| *b == b'\n') {
-                if !is_marker(line) {
-                    continue;
-                }
-                let line = line.strip_suffix(b"\n").unwrap_or(line);
-                let line = line.strip_suffix(b"\r").unwrap_or(line);
-                *seen.entry(line.to_vec()).or_default() += step;
-                if step > 0 {
-                    found.push((String::from_utf8_lossy(&path).into_owned(), line.to_vec()));
-                }
+            Change::Rewrite { .. } => {}
+        }
+    }
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    for (path, id) in after {
+        for line in marker_lines(ctx, id)? {
+            found.push((String::from_utf8_lossy(&path).into_owned(), line));
+        }
+    }
+    // most of the time nothing is found, and then what was there before does not matter
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen: BTreeMap<&[u8], i64> = BTreeMap::new();
+    for (_, line) in &found {
+        *seen.entry(line.as_slice()).or_default() += 1;
+    }
+    for id in before {
+        for line in marker_lines(ctx, id)? {
+            if let Some(count) = seen.get_mut(line.as_slice()) {
+                *count -= 1;
             }
         }
     }
     let mut files: Vec<String> = found
-        .into_iter()
-        .filter(|(_, line)| seen.get(line).is_some_and(|count| *count > 0))
-        .map(|(path, _)| path)
+        .iter()
+        .filter(|(_, line)| seen.get(line.as_slice()).is_some_and(|count| *count > 0))
+        .map(|(path, _)| path.clone())
         .collect();
     files.dedup();
     files.truncate(20);

@@ -1931,6 +1931,10 @@ fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static st
         Err(_) => Some("work-heads-unknown"),
     };
     blocker.or(unsaved.then_some("unsaved")).or_else(|| {
+        // a closed Change goes nowhere
+        if change.closed {
+            return None;
+        }
         require_no_conflict(ctx, change, Vec::new(), change.head)
             .err()
             .map(|refusal| refusal.code)
