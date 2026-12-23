@@ -948,6 +948,57 @@ fn unavailable_initialized_submodule_metadata_keeps_the_parent_row() {
     }
 }
 
+/// Read the parent through the command while its initialized child checkout cannot be traversed.
+/// The test harness may run with privileges that make mode 000 readable; report that case as skipped.
+fn status_with_an_inaccessible_submodule(s: &S) -> Option<Run> {
+    use std::os::unix::fs::PermissionsExt;
+    let permissions = std::fs::metadata(&s.n).unwrap().permissions();
+    std::fs::set_permissions(&s.n, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = if s.n.join(".git").try_exists().is_err() {
+        Some(run(
+            &s.w,
+            &s.ws,
+            None,
+            &["status", "--repo", "c", "--offline", "--json"],
+        ))
+    } else {
+        eprintln!("mode 000 does not prevent reading this checkout: not run");
+        None
+    };
+    std::fs::set_permissions(&s.n, permissions).unwrap();
+    result
+}
+
+#[test]
+fn an_inaccessible_submodule_is_reported_by_the_command() {
+    let s = setup();
+    let Some(report) = status_with_an_inaccessible_submodule(&s) else {
+        return;
+    };
+    assert_eq!(report.code, 1, "{}{}", report.out, report.err);
+    let doc = report.json();
+    let parent = &doc["repos"][0];
+    assert_eq!(parent["state"], "ok", "{doc}");
+    assert!(
+        parent["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("changes-unknown")),
+        "{doc}"
+    );
+    let notices: Vec<_> = doc["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|notice| notice["code"] == "submodule-unreadable")
+        .collect();
+    assert_eq!(notices.len(), 1, "{doc}");
+    assert!(
+        notices[0]["message"].as_str().unwrap().contains("c/n"),
+        "{doc}"
+    );
+}
+
 #[test]
 fn an_uninitialized_submodule_is_not_an_unreadable_checkout() {
     let s = setup();
