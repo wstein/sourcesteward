@@ -1,7 +1,8 @@
 #!/bin/bash
 # Mutation proofs: each mutation breaks one rule in a COPY of the crate; the named test must then fail
 # at its assertion. Usage: mutate.sh SCRATCH_DIR [ID...]   (cargo on PATH). The crate itself is never modified.
-# Exit 0 only if every mutation was killed. Use --check-selectors for the registry preflight alone.
+# Exit 0 only if every mutation was killed; exit 2 for invalid usage or mutation IDs.
+# Use --check-selectors for the registry preflight alone.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/../.." && pwd)
