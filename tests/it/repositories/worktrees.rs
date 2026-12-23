@@ -129,6 +129,69 @@ fn tidy_recognizes_the_worktrees_directory_of_a_submodule() {
     }
 }
 
+/// The paths of a linked worktree written through a symbolic link, as a caller below a linked temporary
+/// directory has them (macOS: /var -> /private/var): the main checkout is spelled the same way.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_path_keeps_its_spelling_for_the_main_checkout() {
+    let fx = Fx::new();
+    let c0 = fx.commit(None, &[("a.txt", Some("a\n"))], "c0");
+    fx.branch("main", c0);
+    fx.branch("owner", c0);
+    fx.set_head("owner");
+    fx.checkout_head();
+    let tmp = tempdir();
+    let alias = tmp.path().join("alias");
+    std::os::unix::fs::symlink(fx.path.parent().unwrap(), &alias).unwrap();
+    let main = alias.join(fx.path.file_name().unwrap());
+    let wt = real_worktree(&fx, "linked", "main");
+    let via = alias.join(wt.file_name().unwrap());
+    respell(&main.join(".git/worktrees/linked"), &via);
+
+    let repo = stw::repo::open(&via).unwrap();
+    let w = worktrees::scan(&repo).unwrap();
+    assert_eq!(w.main_dir.as_ref(), Some(&main), "{w:?}");
+    assert_eq!(w.branch_dir("owner"), Some(&main), "{w:?}");
+    assert_eq!(w.branch_dir("main"), Some(&via), "{w:?}");
+    assert!(stw::tidy::outside_worktrees_dir(&repo, &main));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_path_keeps_its_spelling_for_the_main_checkout_of_a_submodule() {
+    for relative in ["sub", "projects/sub"] {
+        let (_inner, outer, sub, linked) = linked_submodule(relative);
+        let root = outer.path.canonicalize().unwrap();
+        let tmp = tempdir();
+        let alias = tmp.path().join("alias");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let through = |path: &std::path::Path| alias.join(path.strip_prefix(&root).unwrap());
+        let (main, via) = (through(&sub), through(&linked));
+        let registration = root
+            .join(".git/modules")
+            .join(relative)
+            .join("worktrees/linked");
+        respell(&through(&registration), &via);
+
+        let repo = stw::repo::open(&via).unwrap();
+        let w = worktrees::scan(&repo).unwrap();
+        assert_eq!(w.main_dir.as_ref(), Some(&main), "{relative}: {w:?}");
+        assert_eq!(w.branch_dir("main"), Some(&main), "{relative}: {w:?}");
+        assert_eq!(w.branch_dir("linked"), Some(&via), "{relative}: {w:?}");
+        assert!(!stw::tidy::outside_worktrees_dir(&repo, &via), "{relative}");
+        assert!(stw::tidy::outside_worktrees_dir(&repo, &main), "{relative}");
+    }
+}
+
+/// Write both links between a worktree and its registration in the spelling of the two arguments.
+#[cfg(unix)]
+fn respell(registration: &std::path::Path, worktree: &std::path::Path) {
+    let gitdir = format!("{}\n", worktree.join(".git").display());
+    std::fs::write(registration.join("gitdir"), gitdir).unwrap();
+    let link = format!("gitdir: {}\n", registration.display());
+    std::fs::write(worktree.join(".git"), link).unwrap();
+}
+
 #[test]
 fn a_non_bare_main_checkout_with_unknown_location_is_not_treated_as_absent() {
     use crate::changes::change::git;

@@ -116,6 +116,9 @@ fn local_config(path: PathBuf, source: gix::config::Source) -> Result<gix::confi
 
 /// A bare repository has no main work tree. In a non-bare repository an unreadable or unknown main
 /// checkout is an error, since assuming it is absent would leave its checked-out branch unprotected.
+///
+/// The path is spelled as the common dir is, like the paths of the linked worktrees: symbolic links of the
+/// way there stay, so that both compare with each other and with paths of the caller.
 fn checked_main_work_tree(repo: &gix::Repository) -> Result<Option<PathBuf>> {
     let common = repo.common_dir().canonicalize()?;
     let config = local_config(common.join("config"), gix::config::Source::Local)?;
@@ -146,16 +149,22 @@ fn checked_main_work_tree(repo: &gix::Repository) -> Result<Option<PathBuf>> {
     let unknown =
         || Error::repository("could not locate the main worktree of a non-bare repository");
     let dir = if let Some(named) = named {
-        let path = common.join(named.to_string());
-        path.canonicalize().map_err(|e| {
+        let path = repo.common_dir().join(named.to_string());
+        let real = path.canonicalize().map_err(|e| {
             Error::repository(format!(
                 "could not locate the main worktree named by core.worktree ({}): {e}",
                 path.display()
             ))
-        })?
+        })?;
+        // without the `..` pairs, unless a symbolic link makes that another directory
+        let spelled = normalize(&path);
+        match spelled.canonicalize() {
+            Ok(found) if found == real => spelled,
+            _ => real,
+        }
     } else {
         let main = repo.main_repo()?;
-        main.workdir().ok_or_else(unknown)?.canonicalize()?
+        main.workdir().ok_or_else(unknown)?.to_path_buf()
     };
     if !dir.is_dir() {
         return Err(unknown());
@@ -163,7 +172,13 @@ fn checked_main_work_tree(repo: &gix::Repository) -> Result<Option<PathBuf>> {
     Ok(Some(dir))
 }
 
+/// The main work tree with symbolic links resolved.
 pub(crate) fn main_work_tree(repo: &gix::Repository) -> Option<PathBuf> {
+    spelled_main_work_tree(repo)?.canonicalize().ok()
+}
+
+/// The main work tree, spelled as `scan` reports it.
+pub(crate) fn spelled_main_work_tree(repo: &gix::Repository) -> Option<PathBuf> {
     checked_main_work_tree(repo).ok().flatten()
 }
 

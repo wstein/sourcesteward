@@ -1030,7 +1030,8 @@ impl RebaseStage<'_> {
 /// True when `dir` is not below `<work tree>/.worktrees/` (compared as written and with symbolic links resolved).
 pub fn outside_worktrees_dir(repo: &gix::Repository, dir: &std::path::Path) -> bool {
     // `.worktrees/` of the main checkout, also when `repo` was opened at a linked worktree
-    let Some(root) = crate::repo::worktrees::main_work_tree(repo).map(|w| w.join(".worktrees"))
+    let Some(root) =
+        crate::repo::worktrees::spelled_main_work_tree(repo).map(|w| w.join(".worktrees"))
     else {
         return true;
     };
