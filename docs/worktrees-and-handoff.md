@@ -146,7 +146,12 @@ it writes; no Git configuration, no hook, no `user.*`, `credential.*` or `safe.d
 Passed through to `git clone`: `--depth`, `--shallow-since`, `--shallow-exclude`, `--single-branch`,
 `--no-single-branch`, `-b/--branch`, `-o/--origin`, `--filter`, `--no-tags`. Other options are a usage error (exit 2).
 `--depth` and `--shallow-*` print a warning (`warnings` in `--json`): the data records may be incomplete.
-`-C PATH` runs as if started in PATH; `--json` prints one object (`dir`, `remote`, `updated`, `warnings`).
+`-C PATH` runs as if started in PATH; `--json` prints one object (`dir`, `remote`, `updated`, `oversized`, `warnings`).
+
+Data records each have a limit of 1 MiB (1,048,576 bytes), the sum of canonical event blob sizes in the record.
+`stw data append` refuses an event that would exceed this limit before writing the record. `stw data fetch` skips
+incoming records over the limit that it would otherwise take over, names them in text and in `oversized` in JSON,
+and takes over the other records. A clone reports the same skipped names. Records already present locally stay.
 
 - A target directory that exists and is not empty is an error as with git; nothing is written to it.
 - A remote without records is no error: `no stw data on the remote`.
