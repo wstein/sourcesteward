@@ -34,6 +34,8 @@ pub struct OpenPr {
     pub base_sha: String,
     /// Advisory proposed target from a merged stack parent, only read by status --review.
     pub retarget: Option<crate::status_review::Retarget>,
+    /// Explanation when a merged parent does not match the child base commit.
+    pub retarget_reason: Option<String>,
     /// The default branch of the target repository (`base.repo.default_branch`); empty when the answer had none.
     pub default_branch: String,
     pub draft: bool,
@@ -613,6 +615,7 @@ impl Client {
                 base: p["base"]["ref"].as_str().unwrap_or("").to_string(),
                 base_sha: p["base"]["sha"].as_str().unwrap_or("").to_string(),
                 retarget: None,
+                retarget_reason: None,
                 default_branch: p["base"]["repo"]["default_branch"]
                     .as_str()
                     .unwrap_or("")

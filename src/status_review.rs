@@ -8,10 +8,12 @@
 //! the comments of other authors are findings and never decide.
 //!
 //! Hints: `clear-not-ready` and `base-not-default` use the open pull request list.
-//! `parent-merged-retarget` uses a bounded closed pull request list for repositories with stacked PRs.
+//! `parent-merged-retarget` reads bounded closed pull requests for each stack parent branch.
 //!
 //! Text from the forge (logins, the cut line of a variant) is escaped before it is printed or put into JSON.
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use crate::github::reads::{escape_untrusted, Budget, ClosedParent, Comment, Observed, Read};
 use crate::github::{Client, OpenPr};
@@ -41,63 +43,150 @@ fn candidate(p: &OpenPr, prs: &[OpenPr]) -> bool {
     stacked(p) && !prs.iter().any(|other| other.head == p.base)
 }
 
-fn proposed_target(p: &OpenPr, slug: &str, closed: &[ClosedParent]) -> Option<Retarget> {
-    let mut matching = closed.iter().filter(|parent| {
-        parent.head_ref == p.base
-            && parent.head_repo.eq_ignore_ascii_case(slug)
-            && (p.base_sha.is_empty() || parent.head_sha == p.base_sha)
-    });
-    let parent = matching.next()?;
-    if matching.next().is_some()
-        || !parent.merged
-        || parent.base_ref.is_empty()
-        || parent.base_ref == p.base
-        || parent.base_ref == p.head
-    {
-        return None;
+/// Bound both the depth of a stack and the number of distinct closed-branch lists per repository.
+const RETARGET_DEPTH: usize = 8;
+const RETARGET_READ_LIMIT: usize = 32;
+
+fn proposed_target(
+    p: &OpenPr,
+    slug: &str,
+    prs: &[OpenPr],
+    mut read: impl FnMut(&str) -> Read<ClosedParent>,
+) -> Result<Option<Retarget>, String> {
+    let mut branch = p.base.clone();
+    let mut sha = p.base_sha.clone();
+    let mut first_parent = None;
+    let mut seen = BTreeSet::new();
+    for _ in 0..RETARGET_DEPTH {
+        if branch.is_empty() || branch == p.head || !seen.insert(branch.clone()) {
+            return Ok(None);
+        }
+        if branch == p.default_branch || prs.iter().any(|other| other.head == branch) {
+            return Ok(first_parent.map(|parent| Retarget {
+                parent,
+                target: branch,
+            }));
+        }
+        let Read::Observed(observed) = read(&branch) else {
+            return Ok(None);
+        };
+        // Partial history can support an exact commit match, but not a branch-only match.
+        if !observed.is_complete() && !is_hex40(&sha) {
+            return Ok(None);
+        }
+        let same_branch = |parent: &&ClosedParent| {
+            parent.head_ref == branch && parent.head_repo.eq_ignore_ascii_case(slug)
+        };
+        let mut matching = observed
+            .items
+            .iter()
+            .filter(same_branch)
+            .filter(|parent| sha.is_empty() || parent.head_sha == sha);
+        let Some(parent) = matching.next() else {
+            let mut merged = observed
+                .items
+                .iter()
+                .filter(same_branch)
+                .filter(|parent| parent.merged);
+            if let Some(parent) = merged.next() {
+                if merged.next().is_none() {
+                    return Err(format!(
+                        "merged parent #{} does not match the base commit",
+                        parent.number
+                    ));
+                }
+                return Ok(None);
+            }
+            // An unmerged ancestor or a branch with no closed parent can be the target
+            // only after a merged parent was found and this branch history is complete.
+            return Ok(if observed.is_complete() {
+                first_parent.map(|parent| Retarget {
+                    parent,
+                    target: branch,
+                })
+            } else {
+                None
+            });
+        };
+        if matching.next().is_some() {
+            return Ok(None);
+        }
+        if !parent.merged {
+            return Ok(if observed.is_complete() {
+                first_parent.map(|parent| Retarget {
+                    parent,
+                    target: branch,
+                })
+            } else {
+                None
+            });
+        }
+        if first_parent.is_none() {
+            first_parent = Some(parent.number);
+        }
+        branch = parent.base_ref.clone();
+        sha = parent.base_sha.clone();
+        // The last permitted parent may point at an already known live target.
+        if branch == p.default_branch && branch != p.head {
+            return Ok(first_parent.map(|parent| Retarget {
+                parent,
+                target: branch,
+            }));
+        }
     }
-    Some(Retarget {
-        parent: parent.number,
-        target: parent.base_ref.clone(),
-    })
+    Ok(None)
 }
 
-fn read_retargets(s: &RepoStatus, gh: &Client) -> (Vec<(usize, Retarget)>, Option<String>) {
+type RetargetOutcome = Result<Option<Retarget>, String>;
+
+fn read_retargets(s: &RepoStatus, gh: &Client) -> (Vec<(usize, RetargetOutcome)>, Option<String>) {
     let Some(slug) = s.slug.as_deref().filter(|_| s.review_read) else {
         return (vec![], None);
     };
-    let candidates: Vec<usize> = s
+    let mut reads = BTreeMap::<String, Read<ClosedParent>>::new();
+    let started = Instant::now();
+    let budget = Budget::default();
+    let mut problem = None;
+    let mut targets = Vec::new();
+    for (i, p) in s
         .prs
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| candidate(p, &s.prs).then_some(i))
-        .collect();
-    if candidates.is_empty() {
-        return (vec![], None);
-    }
-    let read = if gh.rate_limited() {
-        Read::Failed("rate limit reached".into())
-    } else {
-        match gh.closed_parents(slug, &Budget::default()) {
-            Ok(read) => read,
-            Err(error) => Read::Failed(error.to_string()),
-        }
-    };
-    let problem = match &read {
-        Read::NotFound => Some("closed pull requests not found (HTTP 404)".into()),
-        other => read_problem(other),
-    };
-    let mut targets = Vec::new();
-    if let Read::Observed(observed) = read {
-        for i in candidates {
-            let p = &s.prs[i];
-            // Partial history can support an exact commit match, but not a branch-only match.
-            if observed.is_complete() || is_hex40(&p.base_sha) {
-                if let Some(target) = proposed_target(p, slug, &observed.items) {
-                    targets.push((i, target));
-                }
+        .filter(|(_, p)| candidate(p, &s.prs))
+    {
+        let target = proposed_target(p, slug, &s.prs, |branch| {
+            if let Some(read) = reads.get(branch) {
+                return read.clone();
             }
-        }
+            let remaining = budget.time.saturating_sub(started.elapsed());
+            let read = if remaining.is_zero() {
+                Read::Failed("closed parent branch time budget reached".into())
+            } else if reads.len() >= RETARGET_READ_LIMIT {
+                Read::Failed("closed parent branch read limit reached".into())
+            } else if gh.rate_limited() {
+                Read::Failed("rate limit reached".into())
+            } else {
+                let branch_budget = Budget {
+                    time: remaining,
+                    ..budget.clone()
+                };
+                match gh.closed_parents(slug, branch, &branch_budget) {
+                    Ok(read) => read,
+                    Err(error) => Read::Failed(error.to_string()),
+                }
+            };
+            if problem.is_none() {
+                problem = match &read {
+                    Read::NotFound => Some("closed pull requests not found (HTTP 404)".into()),
+                    other => read_problem(other),
+                };
+            }
+            if reads.len() < RETARGET_READ_LIMIT {
+                reads.insert(branch.into(), read.clone());
+            }
+            read
+        });
+        targets.push((i, target));
     }
     (targets, problem)
 }
@@ -111,13 +200,20 @@ pub fn retarget_json(p: &OpenPr) -> Value {
 }
 
 pub fn retarget_text(p: &OpenPr) -> Option<String> {
-    p.retarget.as_ref().map(|r| {
-        format!(
-            "hint {HINT_PARENT_MERGED_RETARGET}: parent #{} merged; proposed target {}",
-            r.parent,
-            esc_cut(&r.target, 200)
-        )
-    })
+    p.retarget
+        .as_ref()
+        .map(|r| {
+            format!(
+                "hint {HINT_PARENT_MERGED_RETARGET}: parent #{} merged; proposed target {}",
+                r.parent,
+                esc_cut(&r.target, 200)
+            )
+        })
+        .or_else(|| {
+            p.retarget_reason
+                .as_ref()
+                .map(|reason| format!("retarget unavailable: {reason}"))
+        })
 }
 
 /// Pull requests whose comments are read in one run (Go: `--limit` of the pulls cycle, default 200).
@@ -275,7 +371,10 @@ pub fn read_reviews(list: Vec<RepoStatus>, gh: &Client) -> Vec<RepoStatus> {
     for (s, (targets, problem)) in list.iter_mut().zip(targets) {
         s.retarget_error = problem;
         for (i, target) in targets {
-            s.prs[i].retarget = Some(target);
+            match target {
+                Ok(target) => s.prs[i].retarget = target,
+                Err(reason) => s.prs[i].retarget_reason = Some(reason),
+            }
         }
     }
     list

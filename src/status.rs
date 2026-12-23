@@ -1683,6 +1683,7 @@ pub fn to_json(
                            "review_state": p.review.as_ref().map_or(Value::Null, status_review::state_json),
                            "hints": status_review::hints_json(p, s.review_read),
                            "retarget": status_review::retarget_json(p),
+                           "retarget_reason": p.retarget_reason,
                            "base": status_review::esc_opt_cut(&p.base, 200),
                            "default_branch": status_review::esc_opt_cut(&p.default_branch, 200),
                            "merge_state": jopt(p.merge_state.as_deref())})

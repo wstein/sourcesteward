@@ -1084,15 +1084,23 @@ pub struct ClosedParent {
     pub head_sha: String,
     pub head_repo: String,
     pub base_ref: String,
+    pub base_sha: String,
     pub merged: bool,
 }
 
 impl Client {
-    /// Recent closed pull requests, using the same bounded GET reader as the review sources.
-    pub fn closed_parents(&self, slug: &str, budget: &Budget) -> Result<Read<ClosedParent>> {
+    /// Closed pull requests for one exact owner and head branch, with bounded pagination.
+    pub fn closed_parents(
+        &self,
+        slug: &str,
+        branch: &str,
+        budget: &Budget,
+    ) -> Result<Read<ClosedParent>> {
         Self::check_slug(slug)?;
+        let owner = slug.split_once('/').expect("validated slug").0;
+        let head = encode_segment(&format!("{owner}:{branch}"));
         Ok(self.list(
-            &format!("/repos/{slug}/pulls?state=closed&sort=updated&direction=desc"),
+            &format!("/repos/{slug}/pulls?state=closed&head={head}&sort=updated&direction=desc"),
             budget,
             Value::as_array,
             |v, _| {
@@ -1102,6 +1110,7 @@ impl Client {
                     head_sha: v["head"]["sha"].as_str()?.into(),
                     head_repo: v["head"]["repo"]["full_name"].as_str().unwrap_or("").into(),
                     base_ref: v["base"]["ref"].as_str()?.into(),
+                    base_sha: v["base"]["sha"].as_str().unwrap_or("").into(),
                     merged: v["state"].as_str() == Some("closed")
                         && v["merged_at"].as_str().and_then(super::parse_utc).is_some(),
                 })
