@@ -76,6 +76,29 @@ pack "$T/stub13" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x
 out=$("$SMOKE" "$T/out/stw_v${version}_darwin_arm64.tar.gz" 2>&1)
 chk "a change id of 13 characters passes" grep -qF "change GHJKMNPQRSTVW" <<<"$out"
 
+# Exercise both version formats even when the binary used by this test is a release build.
+pack_stub_version() {
+  local shown=$1 archive_version=$2
+  mkdir -p "$T/version-stub"
+  cat > "$T/version-stub/stw" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = --version ]; then
+  echo "$shown"
+else
+  exec "$T/stub13/stw" "\$@"
+fi
+STUB
+  chmod +x "$T/version-stub/stw"
+  cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/version-stub/"
+  pack "$T/version-stub" "stw_v${archive_version}_linux_x86_64.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3
+}
+pack_stub_version "stw 9.8.7" "9.8.7"
+chk "a release version without engine information passes" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+pack_stub_version "stw 9.8.7-dev+ab12cd34.dirty (gitoxide 0.91.0)" "9.8.7-dev+ab12cd34.dirty"
+chk "a dev version with build revision and engine information passes" "$SMOKE" "$T/out/stw_v9.8.7-dev+ab12cd34.dirty_linux_x86_64.tar.gz"
+cp "$T/out/stw_v9.8.7-dev+ab12cd34.dirty_linux_x86_64.tar.gz" "$T/out/stw_v9.8.7-dev+ab12cd34_linux_x86_64.tar.gz"
+EXPECT="the name says 9.8.7-dev+ab12cd34"; chk "a different build revision is refused" refuses "$SMOKE" "$T/out/stw_v9.8.7-dev+ab12cd34_linux_x86_64.tar.gz"
+
 [ -z "$(ls -d "${TMPDIR:-/tmp}"/stw-smoke.* 2>/dev/null)" ] || { FAILN=$((FAILN+1)); echo "FAIL: the smoke test left a temporary directory"; }
 echo "pass $PASS, fail $FAILN"
 [ "$FAILN" -eq 0 ]

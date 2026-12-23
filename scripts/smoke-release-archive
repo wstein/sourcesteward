@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# smoke-release-archive - smoke test of one release archive of stw (stw_vX.Y.Z_<platform>.tar.gz).
+# smoke-release-archive - smoke test of one archive of stw (stw_vVERSION_<platform>.tar.gz).
 # Usage: smoke-release-archive ARCHIVE [SHA256SUMS]
 # Checks the checksum (when SHA256SUMS is given), the content of the archive, the version against the file name, the
 # help, and one run of the change workflow (start, list, claim, abandon) in a throw-away repository.
@@ -12,7 +12,7 @@ die() { echo "smoke-release-archive: $*" >&2; exit 1; }
 archive=$1; sums=${2:-}
 [ -f "$archive" ] || die "no such archive: $archive"
 name=$(basename "$archive")
-[[ $name =~ ^stw_v([0-9]+\.[0-9]+\.[0-9]+)_(linux|darwin)_(x86_64|arm64)\.tar\.gz$ ]] || die "unexpected archive name: $name"
+[[ $name =~ ^stw_v([0-9]+\.[0-9]+\.[0-9]+(-dev)?(\+[0-9a-f]{1,40}(\.dirty)?)?)_(linux|darwin)_(x86_64|arm64)\.tar\.gz$ ]] || die "unexpected archive name: $name"
 version=${BASH_REMATCH[1]}
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -36,7 +36,8 @@ stw="$work/bin/stw"
 [ -x "$stw" ] || die "stw is not executable"
 
 shown=$("$stw" --version) || die "stw --version failed"
-[ "$shown" = "stw $version" ] || die "version is '$shown', the name says $version"
+# Current binaries name the bundled gitoxide version as well; the archive names the stw version.
+[[ $shown =~ ^stw\ ([^[:space:]]+)(\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+\))?$ ]] && [ "${BASH_REMATCH[1]}" = "$version" ] || die "version is '$shown', the name says $version"
 help=$("$stw" --help) || die "stw --help failed"
 for command in status change review claim undo redo worktree; do
   printf '%s\n' "$help" | grep -qE "^  $command  " || die "stw --help does not list '$command'"
