@@ -2147,15 +2147,7 @@ impl Runner {
         ) {
             // A clean worktree can have stale index stat data. Refresh it without staging content;
             // an actual change or a failed refresh must still stop the move.
-            let remaining = || {
-                let left = end.map(|end| end.saturating_duration_since(Instant::now()));
-                if left.is_some_and(|left| left.is_zero()) {
-                    return Err(GitError::Timeout {
-                        secs: within.unwrap_or_default().as_secs().max(1),
-                    });
-                }
-                Ok(left)
-            };
+            let remaining = || remaining_move_time(end, Instant::now(), within);
             self.run_limited(
                 repo,
                 Op::Worktree(WorktreeOp::RefreshIndex {
@@ -2769,6 +2761,54 @@ fn mask_authorization(s: &str) -> String {
             }
         })
         .collect()
+}
+
+fn remaining_move_time(
+    end: Option<Instant>,
+    now: Instant,
+    within: Option<Duration>,
+) -> std::result::Result<Option<Duration>, GitError> {
+    let left = end.map(|end| end.saturating_duration_since(now));
+    if left.is_some_and(|left| left.is_zero()) {
+        return Err(GitError::Timeout {
+            secs: within.unwrap_or_default().as_secs().max(1),
+        });
+    }
+    Ok(left)
+}
+
+#[cfg(test)]
+mod refresh_deadline {
+    use super::{remaining_move_time, Duration, GitError, Instant};
+
+    #[test]
+    fn change_move_remaining_budget_for_refresh() {
+        let start = Instant::now();
+        let budget = Duration::from_secs(5);
+        assert_eq!(
+            remaining_move_time(
+                Some(start + budget),
+                start + Duration::from_secs(2),
+                Some(budget)
+            )
+            .unwrap(),
+            Some(Duration::from_secs(3))
+        );
+        assert_eq!(remaining_move_time(None, start, None).unwrap(), None);
+    }
+
+    #[test]
+    fn change_move_deadline_after_refresh() {
+        let start = Instant::now();
+        let budget = Duration::from_secs(5);
+        let end = start + budget;
+        for now in [end, end + Duration::from_secs(1)] {
+            assert!(matches!(
+                remaining_move_time(Some(end), now, Some(budget)),
+                Err(GitError::Timeout { secs: 5 })
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

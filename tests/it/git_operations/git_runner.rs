@@ -1612,6 +1612,24 @@ fn change_move_spends_refresh_time_from_the_move_budget() {
 }
 
 #[test]
+fn change_move_refresh_uses_budget_remaining_after_version_read() {
+    let (t, runner, repo) = pipe_fixture("exit 0", Duration::from_secs(5));
+    let marker = t.path().join("refresh-completed");
+    let move_marker = t.path().join("move-started");
+    script(&t.path().join("bin"), "git", &format!(
+        "if [ \"$1\" = --version ]; then sleep 2; echo 'git version 2.47.3'; exit 0; fi\nfor arg; do case \"$arg\" in update-index) sleep 2; touch '{}'; exit 0;; reset) touch '{}'; exit 0;; esac; done\nexit 0", marker.display(), move_marker.display()));
+    let err = runner
+        .run_within(&repo, change_move(), Duration::from_secs(3))
+        .unwrap_err();
+    assert!(matches!(err, GitError::Timeout { .. }), "{err}");
+    assert!(
+        !marker.exists(),
+        "refresh used more than its remaining budget"
+    );
+    assert!(!move_marker.exists(), "move started after timeout");
+}
+
+#[test]
 fn a_worktree_diff_accepts_exit_zero_and_one() {
     for code in [0, 1] {
         let (_t, runner, repo) = pipe_fixture(
