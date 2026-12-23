@@ -691,9 +691,25 @@ fn the_comment_reads_are_counted_in_the_stats_as_pulls_requests() {
 
 #[test]
 fn the_timeout_cuts_the_comment_reads_to_question_marks_and_a_notice() {
-    let api = FakeRoutes::start(|path, _| {
+    // Hold the comment response until the command exits. A bounded fallback avoids
+    // hanging the test if the client waits for the response instead of honoring its deadline.
+    let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let route_gate = Arc::clone(&release);
+    let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let route_expired = Arc::clone(&expired);
+    let api = FakeRoutes::start(move |path, _| {
         if path.ends_with("/comments") {
-            std::thread::sleep(std::time::Duration::from_secs(4));
+            let (lock, ready) = &*route_gate;
+            let (_released, result) = ready
+                .wait_timeout_while(
+                    lock.lock().unwrap(),
+                    std::time::Duration::from_secs(10),
+                    |released| !*released,
+                )
+                .unwrap();
+            if result.timed_out() {
+                route_expired.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             return (200, vec![], "[]".into());
         }
         let body = match path {
@@ -707,12 +723,14 @@ fn the_timeout_cuts_the_comment_reads_to_question_marks_and_a_notice() {
         };
         (200, vec![], body.to_string())
     });
-    let t0 = std::time::Instant::now();
     let o = run_review(&api, &["--timeout", "1s"]);
+    let (lock, ready) = &*release;
+    *lock.lock().unwrap() = true;
+    ready.notify_all();
+    assert!(comment_hits(&api, 1) + comment_hits(&api, 2) > 0);
     assert!(
-        t0.elapsed() < std::time::Duration::from_secs(3),
-        "{:?}",
-        t0.elapsed()
+        !expired.load(std::sync::atomic::Ordering::SeqCst),
+        "client waited for the held comment response"
     );
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
     let t = out(&o);
@@ -1017,7 +1035,8 @@ fn hints_are_explained_in_the_long_text_and_absent_without_review() {
     let plain = stw(Some(&api.url), &["status", "--root", &r, "--long"]);
     let pt = out(&plain);
     assert!(
-        !pt.lines().any(|line| line.trim_start().starts_with("hint ")),
+        !pt.lines()
+            .any(|line| line.trim_start().starts_with("hint ")),
         "{pt}"
     );
     for l in pt.lines().filter(|l| l.trim_start().starts_with('#')) {
@@ -1517,10 +1536,7 @@ fn long_base_names_are_cut_in_hints_and_json() {
     );
     let json = prs_json(&run_review(&api, &["--json"]));
     assert_eq!(json[0]["base"], json!("x".repeat(200)));
-    assert_eq!(
-        json[0]["default_branch"],
-        json!("y".repeat(200))
-    );
+    assert_eq!(json[0]["default_branch"], json!("y".repeat(200)));
 }
 
 #[test]
