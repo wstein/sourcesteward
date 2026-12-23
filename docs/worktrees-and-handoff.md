@@ -185,6 +185,14 @@ letters, digits and single inner hyphens; anything else is refused with `bad-top
 no Change. `set` works on open Changes (`change-closed` otherwise), takes `--dry-run`, and reports `unchanged` when the
 value is already set. The record keeps the last 16 values of each kind.
 
+`stw change set ID --name "<text>"` renames an open Change. The name is checked like the one of `start` (below), but an
+empty value removes nothing: it is refused with `name-required`. `--name` can be combined with `--wi` and `--topic`; a
+refused value writes none of them. The head, the commits, a CLEAR and the votes stay. The commands that show the name of
+a Change show the new one; `show` also lists the earlier ones (`earlier name` lines; `history` in `--json`), up to the
+last 16 names.
+`stw undo` does not take back a rename (nor any other `set`): right after one it takes back the newest operation before
+it, and names that operation. To go back, set the earlier name.
+
 The fields `work_item` and `topic` (`null` when not set) appear in `stw change list --json` and `show --json`
 (`changes[]`, `change`), in `stw status --json` (`open_changes.items[]`) and in `stw review status --json`
 (`subjects[]`). Text output adds them in short form: `[WI-142 · topic stack-1]` in `list` and `review status`,

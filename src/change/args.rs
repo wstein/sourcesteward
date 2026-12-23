@@ -72,10 +72,13 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes a change: set or remove its work item and its topic (an empty value removes)
+    /// Changes a change: set its name, or set or remove its work item and topic (an empty value removes these two)
     Set {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
+        /// New name: what the change is for (not blank); head, commits and reviews stay
+        #[arg(long, value_name = "TEXT")]
+        name: Option<String>,
         /// Work item: WI-<digits> or <owner>/<repo>#<n>; one per change
         #[arg(long, value_name = "ID")]
         wi: Option<String>,

@@ -188,10 +188,18 @@ fn execute(
         }) => label::run(&ctx, &id, action, agent.as_deref(), dry_run),
         Some(ChangeCommand::Set {
             id,
+            name,
             wi,
             topic,
             dry_run,
-        }) => meta::run(&ctx, &id, wi.as_deref(), topic.as_deref(), dry_run),
+        }) => meta::run(
+            &ctx,
+            &id,
+            name.as_deref(),
+            wi.as_deref(),
+            topic.as_deref(),
+            dry_run,
+        ),
         Some(ChangeCommand::Start {
             name,
             base,

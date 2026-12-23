@@ -83,7 +83,8 @@ No command refuses because of a claim beyond `--check`. See
 
 A Change can name the planned work it belongs to (`--wi WI-142` or `--wi OWNER/REPO#26`) and a topic that groups several
 Changes (`--topic stack-1`). Both are optional, set with `stw change start` or `stw change set ID`, and filter
-`stw change list`. See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
+`stw change list`. `stw change set ID --name TEXT` renames an open Change. See
+[Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 
 ## Short ids
 

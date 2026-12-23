@@ -1,13 +1,18 @@
 //! The work item and the topic of a Change (D-20261220-52..54): two optional facts of the record, never a trailer.
 //! A fact `{"k":"wi"|"topic","v":VALUE}`; the last one counts and an empty value removes. One work item per Change.
+//! `set --name` appends the fact `name` that `start` writes; a name is never removed.
 use serde_json::{json, Value};
 
 use super::view::display_text;
-use super::{open_change, require_open, Change, Ctx, Refusal, Report, Result, LIVE};
+use super::{clean_name, open_change, require_open, Change, Ctx, Refusal, Report, Result, LIVE};
 
 const WI_KIND: &str = "wi";
 const TOPIC_KIND: &str = "topic";
+const NAME_KIND: &str = "name";
 const TOPIC_LIMIT: usize = 40;
+/// `set` writes no journal record, so `stw undo` would take back the operation before it.
+const RENAME_NOTE: &str =
+    "note: stw undo does not take back a rename; to go back, set the earlier name (stw change show lists it)\n";
 const NUMBER_DIGITS: usize = 9;
 /// A record keeps at most this many facts of one kind; the oldest go first.
 const MAX_FACTS: usize = 16;
@@ -145,6 +150,31 @@ pub(super) fn matches(doc: &Value, wi: Option<&str>, topic: Option<&str>) -> boo
         && topic.is_none_or(|topic| doc["topic"] == topic)
 }
 
+/// Append a fact and drop the oldest of its kind beyond `MAX_FACTS`.
+fn add_capped(change: &mut Change, kind: &str, value: &str) {
+    if let Some(facts) = change.meta["facts"].as_array_mut() {
+        let same = facts.iter().filter(|fact| fact["k"] == kind).count();
+        let mut drop = (same + 1).saturating_sub(MAX_FACTS);
+        facts.retain(|fact| {
+            let old = fact["k"] == kind && drop > 0;
+            if old {
+                drop -= 1;
+            }
+            !old
+        });
+    }
+    change.add_fact(kind, json!({"v": value}));
+}
+
+/// Record a new name: no fact when it is the current one. Returns whether a fact was appended.
+fn rename(change: &mut Change, name: Option<&str>) -> bool {
+    let Some(name) = name.filter(|name| *name != change.name()) else {
+        return false;
+    };
+    add_capped(change, NAME_KIND, name);
+    true
+}
+
 /// Record a value: no fact when nothing changes. Returns whether a fact was appended.
 pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>) -> bool {
     let mut changed = false;
@@ -157,18 +187,7 @@ pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>)
         if current.as_deref().unwrap_or("") == value {
             continue;
         }
-        if let Some(facts) = change.meta["facts"].as_array_mut() {
-            let same = facts.iter().filter(|fact| fact["k"] == kind).count();
-            let mut drop = (same + 1).saturating_sub(MAX_FACTS);
-            facts.retain(|fact| {
-                let old = fact["k"] == kind && drop > 0;
-                if old {
-                    drop -= 1;
-                }
-                !old
-            });
-        }
-        change.add_fact(kind, json!({"v": value}));
+        add_capped(change, kind, value);
         changed = true;
     }
     changed
@@ -177,23 +196,33 @@ pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>)
 pub(super) fn run(
     ctx: &Ctx,
     typed: &str,
+    name: Option<&str>,
     wi: Option<&str>,
     topic: Option<&str>,
     dry_run: bool,
 ) -> Result<Report> {
-    if wi.is_none() && topic.is_none() {
+    if name.is_none() && wi.is_none() && topic.is_none() {
         return Err(Refusal::usage(
             "usage",
-            "name --wi ID, --topic NAME or both (an empty value removes)",
+            "name --name TEXT, --wi ID or --topic NAME (an empty value removes a work item or topic)",
             "stw change set --help",
         ));
     }
+    // the check of `start`; only the way on differs
+    let name = name
+        .map(|name| clean_name(Some(name)))
+        .transpose()
+        .map_err(|mut refusal| {
+            refusal.next = "stw change set ID --name TEXT".into();
+            refusal
+        })?;
     validate(wi, topic)?;
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
     let mut updated = change.clone();
-    let changed = record(&mut updated, wi, topic);
+    let renamed = rename(&mut updated, name.as_deref());
+    let changed = record(&mut updated, wi, topic) || renamed;
     let outcome = if !changed {
         "unchanged"
     } else if dry_run {
@@ -210,8 +239,9 @@ pub(super) fn run(
         report.writes = vec!["local-ref"];
     }
     let doc = super::describe(ctx, &updated)?;
+    let shown_name = name.map_or_else(String::new, |name| format!(" \"{}\"", display_text(&name)));
     report.text = format!(
-        "{} {cid}{}\n",
+        "{} {cid}{shown_name}{}\n",
         match outcome {
             "planned" => "would set",
             "unchanged" => "nothing to change on",
@@ -219,6 +249,9 @@ pub(super) fn run(
         },
         tag(&doc["work_item"], &doc["topic"])
     );
+    if renamed && !dry_run {
+        report.text.push_str(RENAME_NOTE);
+    }
     report.field("id", json!(cid));
     report.field("change", doc);
     Ok(report)

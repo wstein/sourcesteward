@@ -24,6 +24,9 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
+`set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
+stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,
+which it names. Set the earlier name to go back.
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change

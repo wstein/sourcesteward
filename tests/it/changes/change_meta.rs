@@ -410,3 +410,204 @@ fn stored_values_are_escaped_in_every_text_output() {
     safe(&["review", "status", &id]);
     safe(&["change", "set", &id, "--wi", "WI-2"]);
 }
+
+fn names(doc: &Value) -> Vec<&str> {
+    let history = doc["history"].as_array().unwrap();
+    let facts = history.iter().filter(|fact| fact["k"] == "name");
+    facts.map(|fact| fact["v"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn set_renames_a_change_and_every_view_shows_the_new_name() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "f\n", "Add f");
+    change(&ws, &["save", &id], 0);
+    let review = |args: &[&str]| -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env_remove("STW_MODEL")
+            .arg("review")
+            .args(args)
+            .args(["--as", "terra-1", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    review(&["start", &id]);
+    let subject = |name: &str| {
+        let doc = review(&["status", &id]);
+        let mut subject = doc["subjects"][0].clone();
+        assert_eq!(subject["title"], name, "{doc}");
+        let fields = subject.as_object_mut().unwrap();
+        fields.remove("title");
+        fields.remove("activity_epoch");
+        subject
+    };
+    let reviewed = subject("work");
+    let before = shown(&fx.path, &id);
+
+    let done = set(&fx.path, &id, &["--name", "  Rename me  "], 0);
+    assert_eq!(
+        (&done["outcome"], &done["writes"]),
+        (&json!("done"), &json!(["local-ref"]))
+    );
+    assert_eq!(done["change"]["name"], "Rename me", "{done}");
+
+    let after = shown(&fx.path, &id);
+    assert_eq!(after["name"], "Rename me");
+    for key in [
+        "head",
+        "base",
+        "predecessors",
+        "status",
+        "published",
+        "unsaved_head",
+    ] {
+        assert_eq!(after[key], before[key], "{key}");
+    }
+    assert_eq!(names(&after), ["work", "Rename me"]);
+    // the shape that start writes, so an older stw reads the record
+    let fact = after["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|f| f["k"] == "name")
+        .unwrap();
+    let mut keys: Vec<&String> = fact.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["at", "k", "v"]);
+    assert_eq!(
+        change(&fx.path, &["list"], 0)["changes"][0]["name"],
+        "Rename me"
+    );
+    assert_eq!(status_row(&fx.path, &id)["title"], "Rename me");
+    assert_eq!(subject("Rename me"), reviewed, "head, votes and phase stay");
+    let text = String::from_utf8(change_cmd(&fx.path, &["show", &id]).stdout).unwrap();
+    assert!(text.contains("name            Rename me\n"), "{text}");
+    assert!(text.contains("earlier name    work\n"), "{text}");
+    let text = String::from_utf8(change_cmd(&fx.path, &["list"]).stdout).unwrap();
+    assert!(
+        text.contains("Rename me") && !text.contains("work\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn set_takes_a_name_with_the_other_fields_in_one_call() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let before = shown(&fx.path, &id);
+    let args = ["--name", "two", "--wi", "WI-3", "--topic", "t"];
+    let planned = set(&fx.path, &id, &[&args[..], &["--dry-run"]].concat(), 0);
+    assert_eq!(
+        (&planned["outcome"], &planned["change"]["name"]),
+        (&json!("planned"), &json!("two"))
+    );
+    assert_eq!(shown(&fx.path, &id), before);
+    let done = set(&fx.path, &id, &args, 0);
+    let doc = &done["change"];
+    assert_eq!(
+        (&doc["name"], &doc["work_item"], &doc["topic"]),
+        (&json!("two"), &json!("WI-3"), &json!("t"))
+    );
+    assert_eq!(
+        set(&fx.path, &id, &["--name", " two "], 0)["outcome"],
+        "unchanged"
+    );
+    let doc = shown(&fx.path, &id);
+    assert_eq!(names(&doc), ["work", "two"], "no fact when nothing changes");
+    let text = change_cmd(&fx.path, &["set", &id, "--name", "three"]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    let (line, note) = text.split_once('\n').unwrap();
+    assert_eq!(line, format!("set {id} \"three\" [WI-3 · topic t]"));
+    assert!(note.starts_with("note: stw undo does not take back a rename"), "{text}");
+}
+
+#[test]
+fn set_checks_a_name_as_start_does_and_an_empty_one_removes_nothing() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let before = shown(&fx.path, &id);
+    let long = "x".repeat(10_000);
+    for (value, code) in [
+        ("", "name-required"),
+        ("   ", "name-required"),
+        ("\u{200b}\u{202e}", "name-required"),
+        ("a\nb", "bad-name"),
+        ("a\u{1b}b", "bad-name"),
+        (long.as_str(), "bad-name"),
+    ] {
+        let value = format!("--name={value}");
+        let refused = set(&fx.path, &id, &[&value, "--topic", "t"], 2);
+        assert_eq!(refused["error"]["code"], code, "{value:?}: {refused}");
+        let started = change(&fx.path, &["start", &value, "--dry-run"], 2);
+        assert_eq!(started["error"]["message"], refused["error"]["message"]);
+        assert!(
+            refused["next"].to_string().contains("stw change set"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        shown(&fx.path, &id),
+        before,
+        "nothing is written, the topic neither"
+    );
+}
+
+#[test]
+fn set_refuses_to_rename_a_closed_change() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    change(&fx.path, &["abandon", &id], 0);
+    let refused = set(&fx.path, &id, &["--name", "late"], 1);
+    assert_eq!(refused["error"]["code"], "change-closed", "{refused}");
+    assert_eq!(shown(&fx.path, &id)["name"], "work");
+}
+
+#[test]
+fn a_name_keeps_the_latest_sixteen_values_and_earlier_ones_are_escaped() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    set(&fx.path, &id, &["--name", "odd\u{202e}"], 0);
+    set(&fx.path, &id, &["--name", "new"], 0);
+    let text = String::from_utf8(change_cmd(&fx.path, &["show", &id]).stdout).unwrap();
+    assert!(text.contains(r"earlier name    odd\u{202e}"), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text}");
+    for number in 1..=17 {
+        set(&fx.path, &id, &["--name", &format!("n{number}")], 0);
+    }
+    let doc = shown(&fx.path, &id);
+    let expected: Vec<String> = (2..=17).map(|number| format!("n{number}")).collect();
+    assert_eq!(names(&doc), expected);
+}
+
+#[test]
+fn undo_right_after_a_rename_names_the_older_operation_it_takes_and_keeps_the_name() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "f\n", "Add f");
+    commit(&ws, "g", "g\n", "Add g");
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    set(&ws, &id, &["--name", "renamed"], 0);
+    let undo = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&ws)
+            .env_remove("STW_MODEL")
+            .arg("undo")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let planned = undo(&["--dry-run"]);
+    assert!(planned.contains("would undo commit-") && planned.contains("(commit, "), "{planned}");
+    assert!(!planned.contains("name"), "{planned}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    let done = undo(&[]);
+    assert!(done.contains("(commit, "), "{done}");
+    assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head, "{done}");
+    assert_eq!(shown(&fx.path, &id)["name"], "renamed", "{done}");
+}

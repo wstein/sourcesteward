@@ -377,6 +377,16 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
             let _ = writeln!(text, "  {key:<15} {}", display_text(value));
         }
+        if key == "name" {
+            let mut names: Vec<&str> = change
+                .facts("name")
+                .filter_map(|f| f["v"].as_str())
+                .collect();
+            names.pop();
+            for name in names {
+                let _ = writeln!(text, "  {:<15} {}", "earlier name", display_text(name));
+            }
+        }
         if key == "status" {
             let values = label_state.labels();
             let _ = writeln!(text, "  {:<15} {}", "labels", values.join(" "));

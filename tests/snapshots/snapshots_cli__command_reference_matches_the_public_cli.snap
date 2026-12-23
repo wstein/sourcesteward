@@ -2037,7 +2037,7 @@ Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start      Changes the repository: a new change and its detached worktree in .worktrees/
-  set        Changes a change: set or remove its work item and its topic (an empty value removes)
+  set        Changes a change: set its name, or set or remove its work item and topic (an empty value removes these two)
   save       Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair     Changes a change: judge the stored edges again and mark those that replaced their old head
   commit     Changes the worktree: commit staged files with the Change's Stw-Id trailer
@@ -2100,6 +2100,9 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
+`set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
+stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,
+which it names. Set the earlier name to go back.
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
@@ -2169,7 +2172,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change set`
 
 ```text
-Changes a change: set or remove its work item and its topic (an empty value removes)
+Changes a change: set its name, or set or remove its work item and topic (an empty value removes these two)
 
 Usage: stw change set [OPTIONS] <ID>
 
@@ -2178,6 +2181,9 @@ Arguments:
           Change id or a unique prefix of at least 4 characters
 
 Options:
+      --name <TEXT>
+          New name: what the change is for (not blank); head, commits and reviews stay
+
       --wi <ID>
           Work item: WI-<digits> or <owner>/<repo>#<n>; one per change
 
