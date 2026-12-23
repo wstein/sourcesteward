@@ -631,3 +631,28 @@ fn a_rerun_with_a_changed_tracked_file_is_dirty() {
     fs::write(ws.join("g"), "changed\n").unwrap();
     refused(&ws, &["undo"], "dirty-worktree", &fx, &id, &ws);
 }
+
+#[test]
+fn a_moved_submodule_and_a_touched_file_stop_no_undo() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    // a gitlink to a repository inside the worktree
+    let sub = ws.join("sub");
+    fs::create_dir(&sub).unwrap();
+    git(&sub, &["init", "-q"]);
+    commit(&sub, "s", "one\n", "feat: s");
+    commit(&ws, "f", "one\n", "feat: f");
+    save(&fx, &id);
+    assert!(git(&ws, &["ls-tree", "HEAD", "sub"]).starts_with("160000"));
+    let first = head(&ws);
+    commit(&ws, "g", "g\n", "feat: g");
+    save(&fx, &id);
+    commit(&sub, "s", "two\n", "feat: s again");
+    let moved = head(&sub);
+    touch(&ws.join("g"));
+    run(&ws, &["undo"], 0);
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+    assert_eq!(reference(&fx, &id, "head"), head(&ws));
+    assert_eq!(head(&sub), moved);
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
+}
