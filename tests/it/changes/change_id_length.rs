@@ -17,7 +17,7 @@ fn long() -> String {
 }
 
 /// An open record with the refs and the id inside as the given id.
-fn record(fx: &Fx, id: &str) {
+pub(crate) fn record(fx: &Fx, id: &str) {
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let meta = json!({"schema": 1, "id": id, "facts": [
         {"k": "name", "at": 1, "v": "by id"},
@@ -160,6 +160,11 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
 
     let (id, ws) = start(&fx.path);
     assert_eq!(id.len(), 13, "{id}");
+    // a 12 character id that is a real prefix of the new one
+    let prefix = id[..12].to_string();
+    record(&fx, &prefix);
+    let shown = json(&fx.path, &["show", &prefix], 0);
+    assert_eq!(shown["change"]["id"], prefix.as_str(), "{shown}");
     put(&ws, "one", "one\n");
     git(&ws, &["add", "one"]);
     let out = stw(&ws, &["commit", "-m", "one"]);
@@ -247,7 +252,26 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
     assert_eq!(shown["change"]["status"], "open", "{shown}");
-    let mut expected = vec![TWELVE.to_string(), id];
+    let mut expected = vec![TWELVE.to_string(), prefix, id.clone()];
     expected.sort();
+    assert_eq!(ids(&fx), expected);
+
+    // purge takes the worktree of the 13 character change and nothing of its 12 character neighbours
+    json(&fx.path, &["land", &id], 0);
+    let plan = json(&fx.path, &["purge", "--older-than", "0d"], 0);
+    let deleted: Vec<&str> = plan["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["decision"] == "delete")
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        !deleted.is_empty() && deleted.iter().all(|d| *d == id),
+        "{plan}"
+    );
+    let sum = plan["plan_sum"].as_str().unwrap();
+    let applied = ["purge", "--older-than", "0d", "--apply", "--plan-sum", sum];
+    json(&fx.path, &applied, 0);
     assert_eq!(ids(&fx), expected);
 }
