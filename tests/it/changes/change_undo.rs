@@ -329,3 +329,25 @@ fn an_older_saved_stand_is_refused_too() {
     assert_eq!(no["error"]["code"], "saved-since", "{no}");
     assert_eq!(head(&ws), folded);
 }
+
+/// A commit that `save` kept beside the work head is a recorded stand as well: the operation that made it is not
+/// undone.
+#[test]
+fn a_head_that_save_kept_is_not_taken_back() {
+    let (fx, id, ws) = saved();
+    let done = fold(&ws);
+    let op = done["operation"].as_str().unwrap().to_string();
+    let kept = head(&ws);
+    // another line of work from below the folded commit becomes the work head, the folded one is kept
+    git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    commit(&ws, "h", "h\n", "feat: h");
+    json(&fx.path, &["save", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_ne!(shown["change"]["head"], kept.as_str(), "{shown}");
+    let predecessors = shown["change"]["predecessors"].to_string();
+    assert!(predecessors.contains(&kept), "{shown}");
+    git(&ws, &["checkout", "-q", "--detach", &kept]);
+    let no = run(&ws, &["undo", &op], 1);
+    assert_eq!(no["error"]["code"], "saved-since", "{no}");
+    assert_eq!(head(&ws), kept);
+}
