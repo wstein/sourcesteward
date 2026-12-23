@@ -11,7 +11,8 @@ if [ "${1:-}" = --check-selectors ]; then
   if [ "$#" != 1 ]; then echo "usage: mutate.sh --check-selectors" >&2; exit 2; fi
   CHECK_ONLY=1
 else
-  SCRATCH=${1:?usage: mutate.sh SCRATCH_DIR [ID...]}; shift
+  if [ -z "${1:-}" ]; then echo "usage: mutate.sh SCRATCH_DIR [ID...]" >&2; exit 2; fi
+  SCRATCH=$1; shift
   ONLY=" $* "
 fi
 
