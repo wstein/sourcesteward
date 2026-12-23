@@ -140,6 +140,26 @@ fn sync_plan_fetching_a_local_remote_starts_no_program_named_by_the_repository()
     );
 }
 
+/// The names a `gix::{..}` import takes from the crate itself, not from one of its modules.
+fn root_items(path: &str) -> Vec<&str> {
+    let Some(list) = path.strip_prefix("gix::{") else {
+        return vec![];
+    };
+    let (mut depth, mut start, mut items) = (0i32, 0, vec![]);
+    for (at, c) in list.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            ',' | '}' if depth == 0 => {
+                items.push(list[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    items
+}
+
 /// Imports that would let `gix::discover`, `gix::open`, `gix::open_opts` or `gix::ThreadSafeRepository` be called
 /// under a short or another name (`use gix::discover;`, `use gix::{open_opts as o}`, `use gix as g;`, a glob import or
 /// a type alias): the text search for the full path does not see those calls. Returns what is wrong in `code` (comments already removed).
@@ -155,7 +175,12 @@ fn import_bypasses(code: &str) -> Vec<String> {
             out.push(format!("`{stmt}` aliases ThreadSafeRepository"));
             continue;
         }
-        let stmt = stmt.strip_prefix("pub ").unwrap_or(stmt);
+        let mut stmt = stmt.strip_prefix("pub ").unwrap_or(stmt);
+        if stmt.starts_with("pub(") {
+            stmt = stmt
+                .split_once(')')
+                .map_or(stmt, |(_, rest)| rest.trim_start());
+        }
         let Some(rest) = stmt
             .strip_prefix("use ")
             .or(stmt.strip_prefix("extern crate "))
@@ -166,11 +191,15 @@ fn import_bypasses(code: &str) -> Vec<String> {
         if !(rest == "gix" || rest.starts_with("gix ") || rest.starts_with("gix::")) {
             continue;
         }
-        if rest.starts_with("gix as ") || rest == "gix" || rest.contains("self as ") {
+        let items = root_items(rest);
+        if rest.starts_with("gix as ")
+            || rest == "gix"
+            || items.iter().any(|item| item.starts_with("self as "))
+        {
             out.push(format!("`{stmt}` renames the crate"));
             continue;
         }
-        if rest.starts_with("gix::*") || rest.starts_with("gix::{") && rest.contains(", *") {
+        if rest.starts_with("gix::*") || items.contains(&"*") {
             out.push(format!("`{stmt}` imports every name of the crate"));
             continue;
         }
@@ -207,6 +236,10 @@ fn the_import_check_sees_short_names_and_aliases_of_the_opening_functions() {
         "use gix::*;",
         "use gix::{self as g};",
         "use gix::{ObjectId, *};",
+        "use gix::{*, ObjectId};",
+        "use gix::{*};",
+        "pub(crate) use gix::open;",
+        "pub(in crate::repo) use gix::discover;",
         "type R = gix::ThreadSafeRepository;",
         "fn f() { type R = ::gix::ThreadSafeRepository; }",
         "pub(crate) type R<'a> = gix::ThreadSafeRepository;",
@@ -221,6 +254,8 @@ fn the_import_check_sees_short_names_and_aliases_of_the_opening_functions() {
         "use std::fs::open;",
         "let discover = 1;",
         "use gix::{bstr::ByteSlice, ObjectId};",
+        "use gix::{bstr::{self as b}, ObjectId};",
+        "use gix::{bstr::*, ObjectId};",
         "type Id = gix::ObjectId;",
         "fn f(repo: gix::ThreadSafeRepository) {}",
         "let kind: Type = Type::of(repo);",
