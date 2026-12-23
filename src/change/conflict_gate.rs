@@ -42,18 +42,8 @@ pub(super) fn known_targets(ctx: &Ctx) -> Result<Vec<ObjectId>> {
         }
     }
     if found.is_empty() {
-        let landed = Landed::read(ctx)?;
-        found = landed.tips;
-        for target in &landed.targets {
-            found.extend(ctx.reference(target)?);
-        }
-        let mut here = Vec::new();
-        for tip in found {
-            if ctx.repo.try_find_header(tip)?.is_some() {
-                here.push(tip);
-            }
-        }
-        found = here;
+        // the targets and their tips are in there, only of commits that exist
+        found = Landed::read(ctx)?.tips;
     }
     let mut seen = BTreeSet::new();
     found.retain(|tip| seen.insert(*tip));
