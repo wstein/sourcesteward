@@ -1065,6 +1065,40 @@ fn an_untracked_or_ignored_file_in_the_way_stops_the_redo_of_a_sync_before_it_is
     }
 }
 
+#[test]
+fn a_continued_undo_or_redo_of_a_sync_overwrites_no_ignored_file() {
+    for (cmd, file) in [("undo", "a.txt"), ("redo", "b.txt")] {
+        let (fx, old, _) = behind();
+        // upstream also removes `a.txt`: the undo writes it again, the redo writes `b.txt`
+        let other = fx.s.join("work/other");
+        fx.g_in(&other, &["rm", "-q", "a.txt"], &[]);
+        let c = fx.g_in(&other, &["commit", "-q", "-m", "feat: drop a"], &[]);
+        assert_eq!(c.rc, 0, "{}", c.err);
+        fx.g_in(&other, &["push", "-q", "origin", "main"], &[]);
+        fx.g(&["fetch", "-q", "origin"]);
+        let new = rev(&fx, "origin/main");
+        sync(&fx);
+        let (from, to) = if cmd == "redo" {
+            ok(&undo(&fx, &[]));
+            (old, new)
+        } else {
+            (new, old)
+        };
+        let o = fx.stw_at(&fx.r, &[cmd], &[("STW_UNDO_KILL_AT", "before-reset")]);
+        assert_eq!(o.rc, -1, "{}\n{}", o.out, o.err);
+        std::fs::write(fx.r.join(".git/info/exclude"), format!("{file}\n")).unwrap();
+        std::fs::write(fx.r.join(file), "mine\n").unwrap();
+        let o = fx.stw_at(&fx.r, &[cmd], &[]);
+        refused(&o, "file-in-the-way");
+        assert!(o.err.contains(file), "{}", o.err);
+        assert_eq!(rev(&fx, "HEAD"), from, "{cmd}");
+        assert_eq!(fs_read(&fx, file), "mine\n", "{cmd}: the file is kept");
+        std::fs::remove_file(fx.r.join(file)).unwrap();
+        ok(&fx.stw_at(&fx.r, &[cmd], &[]));
+        assert_eq!(rev(&fx, "HEAD"), to, "{cmd}");
+    }
+}
+
 fn fs_read(fx: &Fx, p: &str) -> String {
     std::fs::read_to_string(fx.r.join(p)).unwrap()
 }

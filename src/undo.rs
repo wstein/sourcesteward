@@ -618,54 +618,55 @@ fn plan_for(
         });
     }
     // a worktree that moves with `reset --keep` must be clean and free of an operation in progress
-    if resume.is_none() {
-        for s in &steps {
-            if let (Kind::Reset(dir), false) = (&s.kind, s.done) {
-                let r = crate::repo::open(dir).map_err(failed)?;
-                if let Some(op) = status::operation(&r) {
-                    return Err(refuse(
-                        "operation-in-progress",
-                        format!("a {op} is in progress in {}", worktrees::show(dir)),
-                        "stw status",
-                    ));
+    for s in &steps {
+        if let (Kind::Reset(dir), false) = (&s.kind, s.done) {
+            let want = match &resume {
+                Some(_) => &s.entry.after,
+                None => &s.entry.before,
+            };
+            let r = crate::repo::open(dir).map_err(failed)?;
+            if let Some(op) = status::operation(&r) {
+                return Err(refuse(
+                    "operation-in-progress",
+                    format!("a {op} is in progress in {}", worktrees::show(dir)),
+                    "stw status",
+                ));
+            }
+            let ch = status::changes_opts(&r, false, true).map_err(failed)?;
+            if ch.dirty_paths > 0 || ch.conflicts > 0 {
+                return Err(refuse(
+                    "dirty-worktree",
+                    format!(
+                        "{} tracked file(s) in {} are changed and the {} moves the branch and its files there; commit or stash them, then run the same command again",
+                        ch.dirty_paths + ch.conflicts,
+                        worktrees::show(dir),
+                        cmd.name(),
+                    ),
+                    "stw status",
+                ));
+            }
+            let blocked = files_in_the_way(repo, dir, s.current.as_deref(), want.as_deref())
+                .map_err(failed)?;
+            if !blocked.is_empty() {
+                let more = blocked.len().saturating_sub(3);
+                let mut shown = blocked
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if more > 0 {
+                    let _ = write!(shown, " and {more} more");
                 }
-                let ch = status::changes_opts(&r, false, true).map_err(failed)?;
-                if ch.dirty_paths > 0 || ch.conflicts > 0 {
-                    return Err(refuse(
-                        "dirty-worktree",
-                        format!(
-                            "{} tracked file(s) in {} are changed and the {} moves the branch and its files there; commit or stash them, then run the same command again",
-                            ch.dirty_paths + ch.conflicts,
-                            worktrees::show(dir),
-                            cmd.name(),
-                        ),
-                        "stw status",
-                    ));
-                }
-                let blocked =
-                    files_in_the_way(repo, dir, s.current.as_deref(), s.entry.before.as_deref())
-                        .map_err(failed)?;
-                if !blocked.is_empty() {
-                    let more = blocked.len().saturating_sub(3);
-                    let mut shown = blocked
-                        .iter()
-                        .take(3)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    if more > 0 {
-                        let _ = write!(shown, " and {more} more");
-                    }
-                    return Err(refuse(
-                        "file-in-the-way",
-                        format!(
-                            "{shown} would be overwritten by the {} in {}: an untracked or ignored file or directory stands there; move it away, then run the same command again",
-                            cmd.name(),
-                            worktrees::show(dir)
-                        ),
-                        "stw status",
-                    ));
-                }
+                return Err(refuse(
+                    "file-in-the-way",
+                    format!(
+                        "{shown} would be overwritten by the {} in {}: an untracked or ignored file or directory stands there; move it away, then run the same command again",
+                        cmd.name(),
+                        worktrees::show(dir)
+                    ),
+                    "stw status",
+                ));
             }
         }
     }
