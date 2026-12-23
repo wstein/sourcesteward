@@ -113,6 +113,14 @@ The open-first rule is for commands that read (`stw change show`, `list`, `check
 `needs-full-id` (exit 2). The message names the open Change and the closed ones that fit and asks for the full id or a
 longer prefix that no closed Change fits. A full id and a prefix with no closed match work as before. `stw review` takes a prefix with `change:`, for example `change:GGGG`.
 
+## Closed output
+
+`stw … | head -1` ends quietly: when the reader of standard output or standard error has gone, `stw` drops the rest of
+the output, finishes its work and exits with the code of its own result (not 141 as after SIGPIPE), so a write is never
+left half done. Two commands whose work is the delivery exit 1 instead and give the same again on the next run:
+[`stw watch`](review-and-watch.md) with an event that could not be written, and `stw message read`, which also says
+which output failed. Any other failure to write, such as a full disk, is still an error.
+
 ## Take it back
 
 `stw undo` takes back the newest operation of `sync`, `tidy`, `absorb` or `restack` in the current worktree, or the one

@@ -476,6 +476,8 @@ journal always retains full SHAs in JSON Lines, including in human mode.
 `--status` returns a JSON report and refuses `--human`. Exit codes are
 0 for a successful poll or normal stop, 1 for failure, 2 for usage,
 3 for a held watcher lock, 4 for an event timeout, and 5 for a stale heartbeat.
+A reader of the output that has gone ends `watch` with 1 and no message, at the next event it cannot write; the event
+stays pending and is printed again. `--status` keeps the code of its answer.
 
 The scenarios are generated from the Go tests of
 `wstein/sourcesteward-go` (archived, commit `66010318`) and are independent of the Go file formats: each gives the inputs (observations per cycle, answers of a
