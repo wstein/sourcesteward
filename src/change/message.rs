@@ -247,6 +247,10 @@ fn load(ctx: &Ctx, skip: &BTreeSet<String>) -> Result<(Vec<Message>, Vec<String>
 /// The message that `typed` (an id or a unique prefix) names.
 fn find<'a>(messages: &'a [Message], typed: &str) -> Result<&'a Message> {
     let wanted = id::normalize(typed).unwrap_or_default();
+    // a whole id names its message, also when a longer id starts with it
+    if let Some(exact) = messages.iter().find(|message| message.id == wanted) {
+        return Ok(exact);
+    }
     let found: Vec<&Message> = messages
         .iter()
         .filter(|message| !wanted.is_empty() && message.id.starts_with(&wanted))
@@ -664,4 +668,31 @@ pub(crate) fn watch_messages(
             }
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: &str) -> Message {
+        Message {
+            id: id.to_owned(),
+            from: "a".into(),
+            to: "b".into(),
+            at: 0,
+            text: String::new(),
+            change: None,
+            reply_to: None,
+            readers: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn a_whole_id_goes_before_a_longer_id_that_starts_with_it() {
+        let messages = [message("K7M39QW2X4TB0"), message("K7M39QW2X4TB")];
+        let named = |typed: &str| find(&messages, typed).map(|m| m.id.clone()).ok();
+        assert_eq!(named("K7M39QW2X4TB").as_deref(), Some("K7M39QW2X4TB"));
+        assert_eq!(named("k7m39qw2x4tb0").as_deref(), Some("K7M39QW2X4TB0"));
+        assert_eq!(named("K7M39"), None, "a shared prefix stays ambiguous");
+    }
 }
