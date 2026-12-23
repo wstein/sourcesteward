@@ -517,8 +517,9 @@ after), no hook is installed and no `git` program runs. `--root PATH` and `--rep
   `entries[]`, `other_lines[]` (a well-formed line with an unknown context: kept, not in the timeline), `gaps[]`.
 - `stw oplog evolog REV [--limit N]`: the chain of recorded rewrites (`rewrites.log`, both generations) from a commit
   back, with the semantics of the spike: first of equal pairs wins, self pairs ignored, `merge=N`, `split=N`, `cycle`,
-  `seen-above`, `limit`; an unknown kind is shown. The reflog of the branch is compared with the pairs (`commit (amend)`
-  and `rebase ... (finish)` entries): `uncovered-rewrite`, `pre-install`, `hook-absent`, `unknown-window`.
+  `seen-above`, `limit`; an unknown kind is shown. The reflog of the branch is compared with the pairs (`commit (amend)`,
+  `rebase ... (finish)` and `rewritten during rebase` entries): `uncovered-rewrite`, `pre-install`,
+  `hook-absent`, `unknown-window`.
 - `stw oplog undo-plan REF [--to OLD | --steps N] [--keep]`: the checks of the spike: the ref exists and is no symbolic ref, a local
   branch (other refs are previewed and marked not undoable), not checked out in any worktree (hint `--keep` or `git reset --keep`; with `--keep` see the section on `stw oplog undo`),
   no registration without a readable git dir, no running operation (`rebase-merge`, `rebase-apply`, `MERGE_HEAD`,
