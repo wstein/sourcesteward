@@ -141,8 +141,6 @@ fn a_rewrite_onto_a_merge_of_no_branch_keeps_the_base_and_names_the_command() {
 
 #[test]
 fn a_backdated_change_keeps_its_ancestor_base_on_save() {
-    use crate::common::Stamp;
-
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let base_time = git(&fx.path, &["log", "-1", "--format=%ct", &base])
@@ -152,21 +150,24 @@ fn a_backdated_change_keeps_its_ancestor_base_on_save() {
     own(&ws, &id, "one", "1\n", "initial work");
     json(&fx.path, &["save", &id], 0);
     // Rewrite the Change into a long line whose timestamps are all three years older than its base.
-    let mut parent = gix::ObjectId::from_hex(base.as_bytes()).unwrap();
+    git(&ws, &["reset", "-q", "--hard", &base]);
     for n in 0..100 {
-        let stamp = Stamp::new("T", "t@example.com", base_time - 3 * 365 * 86_400 + n);
-        parent = fx.commit_at(
-            Some(parent),
-            &[("one", Some(&format!("work {n}\n")))],
-            format!("work {n}\n\nStw-Id: {id}"),
-            stamp,
-            stamp,
-        );
+        fs::write(ws.join("one"), format!("work {n}\n")).unwrap();
+        git(&ws, &["add", "one"]);
+        let date = format!("@{} +0000", base_time - 3 * 365 * 86_400 + n);
+        let out = std::process::Command::new("git")
+            .current_dir(&ws)
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .args(["commit", "-qm", &format!("work {n}\n\nStw-Id: {id}")])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
     }
-    let head = parent.to_string();
-    git(&ws, &["checkout", "-q", "--detach", &head]);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
     git(&ws, &["merge-base", "--is-ancestor", &base, &head]);
-    let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
     assert!(
         !codes(&doc).contains(&"base-off-the-head".to_string()),
         "{doc}"
