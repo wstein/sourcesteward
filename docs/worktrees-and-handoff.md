@@ -136,7 +136,13 @@ branches are kept. Nothing prunes while reading.
 (`repos[].open_changes.items[]`) carry `claim`: `null` when nobody holds the
 Change, else `{agent, model, role, since, git_name?, previous?}` (`model` is `null`
 without a label; `git_name` only for the agent `human`; `previous` only after a take-over or hand-over).
-
+The `UNSAVED` column of `stw change list` shows the number of unsaved commits
+and changed files separately, or `no` if both counts are zero and HEAD is
+unchanged. Commits reachable from the saved head or a local default branch
+are excluded. A changed HEAD with no additional commits shows `head moved`,
+alongside any changed files. Unavailable counts show `unknown`. The list's
+JSON rows carry `unsaved_commits` and `unsaved_files` (numbers, or `null` when
+unknown); `unsaved_head` remains the changed HEAD's SHA, or `null`.
 
 ## Clone with the data records: `stw clone`
 
@@ -159,14 +165,6 @@ and takes over the other records. A clone reports the same skipped names. Record
 - When the fetch of the records fails, the clone stays and the exit code is 1 (`data-fetch-failed`); run
   `stw data fetch` in the clone to catch up.
 
-
-The `UNSAVED` column of `stw change list` shows the number of unsaved commits
-and changed files separately, or `no` if both counts are zero and HEAD is
-unchanged. Commits reachable from the saved head or a local default branch
-are excluded. A changed HEAD with no additional commits shows `head moved`,
-alongside any changed files. Unavailable counts show `unknown`. The list's
-JSON rows carry `unsaved_commits` and `unsaved_files` (numbers, or `null` when
-unknown); `unsaved_head` remains the changed HEAD's SHA, or `null`.
 
 ## Glossary
 
