@@ -2100,10 +2100,10 @@ m GF4 'the command layer does not name the command in the version error' src/cli
 
 # discovery: ceiling and owner check (unit tests in src/repo/discover.rs, target `lib`)
 m DC1 'a repository at or above a ceiling is still returned' src/repo/discover.rs \
-  'start.starts_with(&c) && start != c && c.starts_with(&tree)' 'false' \
+  'start.starts_with(&c) && start != c && c.starts_with(discovered_at)' 'false' \
   lib repo::discover::tests::a_ceiling_hides_a_repository_above_it
 m DC2 'a ceiling equal to the start hides the repository' src/repo/discover.rs \
-  'start.starts_with(&c) && start != c && c.starts_with(&tree)' 'start.starts_with(&c) && c.starts_with(&tree)' \
+  'start.starts_with(&c) && start != c && c.starts_with(discovered_at)' 'start.starts_with(&c) && c.starts_with(discovered_at)' \
   lib repo::discover::tests::a_ceiling_hides_a_repository_above_it
 m DC3 'GIT_CEILING_DIRECTORIES entries are dropped' src/repo/discover.rs \
   '.filter(|p| p.is_absolute())' '.filter(|_| false)' \
