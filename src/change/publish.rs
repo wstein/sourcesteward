@@ -121,11 +121,15 @@ fn head_branch(ctx: &Ctx, remote: &str) -> Option<String> {
 /// `publish` never writes the default or an integration branch, whatever the lease says: `main` and `master`
 /// (the targets of `land`), and what the HEAD of `origin` or of the chosen remote names. Case is ignored, as a
 /// remote may ignore it.
-fn check_destination(ctx: &Ctx, cid: &str, branch: &str, remote: &str) -> Result<()> {
+fn integration_destination(ctx: &Ctx, branch: &str, remote: &str) -> bool {
     let mut protected = vec!["main".to_string(), "master".to_string()];
     protected.extend(head_branch(ctx, "origin"));
     protected.extend(head_branch(ctx, remote));
-    if protected.iter().any(|p| p.eq_ignore_ascii_case(branch)) {
+    protected.iter().any(|p| p.eq_ignore_ascii_case(branch))
+}
+
+fn check_destination(ctx: &Ctx, cid: &str, branch: &str, remote: &str) -> Result<()> {
+    if integration_destination(ctx, branch, remote) {
         return Err(Refusal::new(
             "default-branch",
             format!(
@@ -183,7 +187,14 @@ pub(super) fn check_destination_before_save(
     if change.closed || change.moved_outside() {
         return Ok(());
     }
-    check_destination(ctx, &cid, branch, &remote_name(&change, options))
+    let remote = remote_name(&change, options);
+    if let Some(short) = branch.strip_prefix("refs/heads/") {
+        if integration_destination(ctx, short, &remote) {
+            // A full ref is still an invalid branch argument, even here.
+            checked_branch(&cid, branch)?;
+        }
+    }
+    check_destination(ctx, &cid, branch, &remote)
 }
 
 /// Check pure input and local configuration before taking the Change lock.
