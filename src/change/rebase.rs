@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use gix::bstr::BString;
 use gix::objs::Write as _;
 use gix::ObjectId;
 use serde_json::{json, Value};
@@ -103,7 +104,7 @@ fn require_base_there(
 }
 
 /// What one file in conflict means for the person: where each version is.
-fn note(open: &Open, onto: &str) -> (String, Value) {
+fn note(open: &Open, onto: &str, elsewhere: Option<&str>) -> (String, Value) {
     let raw = open.path.to_string();
     let was: Vec<String> = former_names(&open.terms)
         .iter()
@@ -155,7 +156,9 @@ fn note(open: &Open, onto: &str) -> (String, Value) {
     } else if open.in_tree {
         format!("  {path}: {kind}. Both files are in the worktree: yours here, the one of {onto} under its name")
     } else {
-        let there = if base_deleted {
+        let there = if let Some(name) = elsewhere {
+            format!("The file of {onto} is at {}", display_text(name))
+        } else if base_deleted {
             format!("{onto} has no such file")
         } else {
             format!("The file is the version of {onto}")
@@ -272,6 +275,24 @@ fn plan(
     })
 }
 
+/// The other name that the new head has the file of the new base under, when it is not at the path of the row.
+fn place_of_the_base(plan: &Plan, open: &Open) -> Option<String> {
+    let side = open.terms.terms().first()?.side?;
+    let tree = plan.mem.find_commit(plan.head).ok()?.tree().ok()?;
+    let holds = |name: &BString| {
+        let found = tree.lookup_entry(name.split(|b| *b == b'/')).ok().flatten();
+        found.is_some_and(|entry| entry.object_id() == side.oid)
+    };
+    if holds(&open.path) {
+        return None;
+    }
+    let names = former_names(&open.terms);
+    names
+        .iter()
+        .find(|name| holds(name))
+        .map(ToString::to_string)
+}
+
 /// The report of a plan, or of the rebase that was made from it.
 fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: bool) {
     // the newest commit says what is open at the end; the earlier ones are named where they differ
@@ -304,7 +325,8 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
     let _ = writeln!(report.text, "head: {}", plan.head);
     let mut rows = Vec::new();
     for open in seen.values() {
-        let (text, row) = note(open, &target.name);
+        let elsewhere = place_of_the_base(plan, open);
+        let (text, row) = note(open, &target.name, elsewhere.as_deref());
         let _ = writeln!(report.text, "{text}");
         rows.push(row);
     }

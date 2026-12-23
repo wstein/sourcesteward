@@ -616,3 +616,23 @@ fn a_conflicted_file_that_a_later_commit_renames_is_listed_once() {
         "{shown}"
     );
 }
+
+#[test]
+fn a_row_names_the_path_where_the_file_of_the_target_is() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    std::fs::write(ws.join("kept"), "kept\n").unwrap();
+    std::fs::write(ws.join("f"), FILE.replace("two", "mine")).unwrap();
+    git(&ws, &["mv", "f", "fm"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", &format!("Rename\n\nStw-Id: {id}")]);
+    git(&ws, &["rm", "-q", "fm"]);
+    git(&ws, &["commit", "-qm", &format!("Delete\n\nStw-Id: {id}")]);
+    change(&ws, &["save", &id], 0);
+    git(&fx.path, &["mv", "f", "fu"]);
+    let theirs = FILE.replace("two", "upstream");
+    std::fs::write(fx.path.join("fu"), theirs).unwrap();
+    git(&fx.path, &["commit", "-qam", "Upstream"]);
+    let out = text(&stw(&fx.path, &["rebase", &id]));
+    assert!(out.contains("The file of main is at fu"), "{out}");
+}

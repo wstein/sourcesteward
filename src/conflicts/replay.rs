@@ -334,6 +334,30 @@ fn restore(
     put(editor, path, raw_entry(repo, parent, path)?)
 }
 
+/// The files that two trees have differently, without pairing names: an equal folder is not read.
+fn changed(
+    repo: &gix::Repository,
+    from: ObjectId,
+    to: ObjectId,
+) -> Result<BTreeSet<BString>, ReplayError> {
+    use gix::diff::tree_with_rewrites::Change;
+    let from = repo.find_tree(from).map_err(git_err)?;
+    let to = repo.find_tree(to).map_err(git_err)?;
+    let options = gix::diff::Options::default().with_rewrites(None);
+    let found = repo
+        .diff_tree_to_tree(&from, &to, options)
+        .map_err(git_err)?;
+    Ok(found
+        .into_iter()
+        .map(|change| match change {
+            Change::Addition { location, .. }
+            | Change::Deletion { location, .. }
+            | Change::Modification { location, .. }
+            | Change::Rewrite { location, .. } => location,
+        })
+        .collect())
+}
+
 /// Whether one path is the other, or lies in it.
 fn related(a: &[u8], b: &[u8]) -> bool {
     let inside = |a: &[u8], b: &[u8]| a.starts_with(b) && a.get(b.len()) == Some(&b'/');
@@ -437,6 +461,14 @@ fn moved_folder(renames: &BTreeMap<BString, BString>, path: &BString) -> Option<
     Some(moved)
 }
 
+/// What the merge engine gave for a commit: its tree, the paths it reported as conflicts, and the names whose outcome
+/// was decided here instead.
+struct Engine<'a> {
+    tree: ObjectId,
+    conflicts: BTreeSet<&'a BString>,
+    handled: &'a BTreeSet<BString>,
+}
+
 /// The trees of one commit and what the two sides did to the old parent.
 struct Step<'a> {
     repo: &'a gix::Repository,
@@ -483,8 +515,9 @@ impl Step<'_> {
     }
 
     /// What the step would lose. Every version that the commit or the new parent has changed, created or renamed
-    /// is in `tree` as it is, or is an input of a clean merge at its path, or is a side of an open conflict that names
-    /// it; a deletion is not undone; and what a conflict says about the files is so. The paths that break this.
+    /// is in `tree` as it is, or went into a clean merge at its path (of the engine, or of a formula here), or is a side
+    /// of an open conflict that names it; a deletion is not undone; and what a conflict says about the files is so.
+    /// The paths that break this.
     fn lost(
         &self,
         tree: ObjectId,
@@ -492,6 +525,7 @@ impl Step<'_> {
         theirs: &Difference,
         before: &BTreeSet<BString>,
         open: &BTreeMap<BString, Open>,
+        engine: &Engine<'_>,
     ) -> Result<BTreeSet<BString>, ReplayError> {
         let repo = self.repo;
         let mut lost = BTreeSet::new();
@@ -501,7 +535,10 @@ impl Step<'_> {
         ] {
             let sources: BTreeMap<&BString, &BString> =
                 side.renames.iter().map(|(from, to)| (to, from)).collect();
-            for path in &side.files {
+            // a file that the new tree has as the side has it is kept: only the others need a look, which are few
+            // also when the new base changed a great many
+            let differ = changed(repo, side_tree, tree)?;
+            for path in side.files.intersection(&differ) {
                 let there = entry(repo, other_tree, path)?;
                 let was = entry(repo, self.base, path)?;
                 let now = entry(repo, tree, path)?;
@@ -542,7 +579,22 @@ impl Step<'_> {
                 let there_name = other.renames.get(source).unwrap_or(source);
                 let other_side = entry(repo, other_tree, there_name)?;
                 let source_side = entry(repo, self.base, source)?;
-                let mut merged = false;
+                // the engine had both versions of the file, reported no conflict, and its result stands: as with
+                // `git rebase`, whatever it made of them (a `merge=union` attribute, repeated lines)
+                let at = if there_name == source {
+                    path
+                } else {
+                    there_name
+                };
+                let decided = [path, source, at]
+                    .into_iter()
+                    .any(|name| engine.handled.contains(name) || engine.conflicts.contains(name));
+                let found = entry(repo, tree, at)?;
+                let mut merged = other_side.is_some()
+                    && !decided
+                    && !before.contains(source)
+                    && found.is_some()
+                    && found == entry(repo, engine.tree, at)?;
                 for at in [path, there_name] {
                     let found = entry(repo, tree, at)?;
                     merged |= match (other_side, source_side) {
@@ -566,9 +618,12 @@ impl Step<'_> {
             }
         }
         for row in open.values() {
-            let file = entry(repo, tree, &row.path)?;
-            let holds_view =
-                !row.view || file.is_some_and(|side| matches!(side.mode, 0o100644 | 0o100755));
+            // a file that is said to hold marker blocks holds the view of this formula, byte for byte
+            let holds_view = !row.view
+                || matches!(
+                    settle(repo, &row.terms)?,
+                    Some((view, true)) if entry(repo, tree, &row.path)? == Some(view)
+                );
             let name = row.own.as_ref().unwrap_or(&row.path);
             let last = row.terms.terms().last().and_then(|term| term.side);
             if !holds_view || (row.in_tree && entry(repo, tree, name)? != last) {
@@ -683,8 +738,6 @@ fn one(
     let mut editor = repo.edit_tree(merged).map_err(git_err)?;
     let mut fresh: BTreeMap<BString, Open> = BTreeMap::new();
     let mut checked = None;
-    let own = differences(repo, base_tree, own_tree)?;
-    let theirs = differences(repo, base_tree, parent_tree)?;
     let files = Step {
         repo,
         base: base_tree,
@@ -703,6 +756,8 @@ fn one(
         .flatten()
         .collect();
     if conflicted || !carried.is_empty() {
+        let own = differences(repo, base_tree, own_tree)?;
+        let theirs = differences(repo, base_tree, parent_tree)?;
         for side in [&own, &theirs] {
             if side.aborted {
                 let first = side.files.first().map(ToString::to_string);
@@ -816,20 +871,26 @@ fn one(
                 put(&mut editor, &extra, None)?;
             }
         }
-        checked = Some(handled);
+        checked = Some((own, theirs, handled));
     }
     let found = fresh.len() + carried.len();
     carried.extend(fresh);
     let tree = editor.write().map_err(git_err)?.detach();
-    let lost = files.lost(tree, &own, &theirs, &before, carried)?;
-    if !lost.is_empty() {
-        let paths: Vec<String> = lost.iter().map(ToString::to_string).collect();
-        return Err(ReplayError::Unsupported(
-            paths.join(", "),
-            "a version would be gone, in no file and named by no conflict",
-        ));
-    }
-    if let Some(handled) = checked {
+    // without a conflict, here or from before, the tree is the merge itself: what it gives is the measure
+    if let Some((own, theirs, handled)) = checked {
+        let engine = Engine {
+            tree: merged,
+            conflicts: step.conflicts.iter().map(|c| &c.path).collect(),
+            handled: &handled,
+        };
+        let lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
+        if !lost.is_empty() {
+            let paths: Vec<String> = lost.iter().map(ToString::to_string).collect();
+            return Err(ReplayError::Unsupported(
+                paths.join(", "),
+                "a version would be gone, in no file and named by no conflict",
+            ));
+        }
         if conflicted && found == 0 && step.conflicts.iter().all(|c| !handled.contains(&c.path)) {
             let path = step.conflicts.first().map(|c| c.path.to_string());
             return Err(ReplayError::Unsupported(
@@ -1147,6 +1208,10 @@ fn new_in_renamed_folders(
     ] {
         let targets: BTreeSet<&BString> = side.renames.values().collect();
         for path in &side.files {
+            // only a file of a folder that the other side renamed
+            let Some(suggested) = moved_folder(&other.renames, path) else {
+                continue;
+            };
             let added = entry(repo, tree, path)?;
             if added.is_none()
                 || handled.contains(path)
@@ -1156,9 +1221,6 @@ fn new_in_renamed_folders(
             {
                 continue;
             }
-            let Some(suggested) = moved_folder(&other.renames, path) else {
-                continue;
-            };
             let own_side = tree == files.own;
             // what the merge moved along with the folder
             for name in [path, &suggested] {

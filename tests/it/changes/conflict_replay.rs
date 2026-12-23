@@ -998,3 +998,123 @@ fn random_names_never_lose_a_line() {
         "{clean} {kept_conflicts} {refusals}"
     );
 }
+
+/// The row would say that the file holds marker blocks, but the folder of the commit takes the place of the view.
+#[test]
+fn a_view_that_is_not_in_the_file_refuses_the_rebase() {
+    let (own, theirs) = (FILE.replace("one", "mine"), FILE.replace("one", "upstream"));
+    let (_, why) = refused(
+        &[("f", Some(FILE))],
+        &[&[("f", Some(&own)), ("n/i", Some("i\n"))]],
+        &[("f", None), ("n", Some(&theirs))],
+    );
+    assert_eq!(why, LOST);
+}
+
+/// Lines from a very small set, so that many repeat, and one that only this side wrote.
+fn repeated(random: &mut Random, from: &[String], token: &str) -> Vec<String> {
+    let mut lines = from.to_vec();
+    for step in 0..1 + random.below(3) {
+        let at = random.below(lines.len() as u64 + 1) as usize;
+        match random.below(3) {
+            0 if at < lines.len() => drop(lines.remove(at)),
+            1 if at < lines.len() => lines[at] = format!("{token}{step}"),
+            _ => lines.insert(at, ["a", "}", ""][random.below(3) as usize].to_string()),
+        }
+    }
+    lines
+}
+
+/// What merges without a conflict is never refused, and it comes out as the merge engine makes it, the same as the
+/// plain replay, also with a `merge=union` attribute, many equal lines, and another file of the commit that is in
+/// conflict. The cases are those that `git rebase` takes without a conflict in that file. The engine compares lines
+/// as `myers` does and Git as `histogram` does, so among many equal lines a few results differ from Git's.
+#[test]
+fn what_git_merges_cleanly_is_never_refused() {
+    let (mut clean, mut beside) = (0, 0);
+    let mut failures = Vec::new();
+    for seed in 0..150_u64 {
+        let mut random = Random(seed * 3571 + 11);
+        let start: Vec<String> = (0..4 + random.below(10))
+            .map(|_| ["a", "}", ""][random.below(3) as usize].to_string())
+            .collect();
+        let text = |lines: &[String]| lines.join("\n") + "\n";
+        // every second case has a second file, which is in conflict
+        let conflict = seed % 2 == 0;
+        let attributes = if seed % 3 == 0 {
+            "cl merge=union\n"
+        } else {
+            ""
+        };
+        let (fx, base) = Fx::new(&[
+            (".gitattributes", Some(attributes)),
+            ("cl", Some(&text(&start))),
+            ("x", Some(FILE)),
+        ]);
+        let mine = text(&repeated(&mut random, &start, "mine"));
+        let theirs = text(&repeated(&mut random, &start, "theirs"));
+        let (own_x, their_x) = (FILE.replace("two", "mine"), FILE.replace("two", "upstream"));
+        let mut work: Vec<(&str, Option<&str>)> = vec![("cl", Some(&mine))];
+        let mut upstream: Vec<(&str, Option<&str>)> = vec![("cl", Some(&theirs))];
+        if conflict {
+            work.push(("x", Some(&own_x)));
+            upstream.push(("x", Some(&their_x)));
+        }
+        // the same change of `cl` with nothing beside it
+        let alone = fx.commit("alone", &[("cl", Some(&mine))]);
+        git(fx.dir.path(), &["checkout", "-q", &base.to_string()]);
+        let own = fx.commit("work", &work);
+        git(fx.dir.path(), &["checkout", "-q", &base.to_string()]);
+        let onto = fx.commit("upstream", &upstream);
+        let dir = fx.dir.path();
+        let merge = Command::new("git")
+            .current_dir(dir)
+            .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+            .arg(format!("--merge-base={base}"))
+            .args([onto.to_string(), own.to_string()])
+            .output()
+            .unwrap();
+        let merge = String::from_utf8_lossy(&merge.stdout).into_owned();
+        let mut merge = merge.lines().skip(1);
+        if merge.any(|path| path == "cl") {
+            continue;
+        }
+        let repo = gix::open(dir).unwrap();
+        let mem = sandbox(&repo).unwrap();
+        let committer = Signature {
+            name: "C".into(),
+            email: "c@example.com".into(),
+            time: gix::date::Time::new(1_700_000_000, 0),
+        };
+        // the engine may see a conflict where Git sees none; it is then kept, never refused
+        let (_, tip) = match replay_keeping(&mem, onto, base, own, &committer) {
+            Ok(done) => done,
+            Err(error) => {
+                failures.push(format!("{seed}: {error}"));
+                continue;
+            }
+        };
+        let plain = replay_range(&mem, onto, base, alone, &committer).unwrap();
+        // the engine sees a conflict of its own here
+        if plain.tip == onto {
+            continue;
+        }
+        let tree = tree_of(&mem, tip);
+        let (mode, oid) = entry(&tree, "cl").unwrap();
+        if entry(&tree_of(&plain.repo, plain.tip), "cl") != Some((mode, oid)) {
+            failures.push(format!("{seed}: not what the plain replay makes"));
+        }
+        if conflict {
+            beside += 1;
+        } else {
+            clean += 1;
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} cases: {:#?}",
+        failures.len(),
+        &failures[..failures.len().min(8)]
+    );
+    assert!(clean > 30 && beside > 30, "{clean} {beside}");
+}
