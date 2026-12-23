@@ -56,6 +56,19 @@ use store::{Change, Ctx, Worktree, CLOSED, LIVE};
 
 pub(crate) use help::HELP;
 
+/// The Change of the worktree `top` when a `change rebase` was stopped there after the worktree moved.
+pub(crate) fn unfinished_rebase(top: &std::path::Path) -> Option<String> {
+    let ctx = Ctx::open(top).ok()?;
+    let cid = current_id(&ctx).ok()?;
+    let change = ctx.load(&cid).ok()?;
+    let store::Worktree::Ok { admin, .. } = ctx.worktree_state(&change) else {
+        return None;
+    };
+    let head = ctx.head_of(&admin).ok()?.0?;
+    let note = change.local.get(edges::REBASE_NOTE)?;
+    (head != change.head && note["head"] == head.to_string()).then_some(cid)
+}
+
 pub(crate) use args::ChangeArgs;
 use args::{ChangeCommand, Place};
 

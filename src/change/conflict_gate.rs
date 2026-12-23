@@ -59,8 +59,9 @@ pub(super) fn known_targets(ctx: &Ctx) -> Result<Vec<ObjectId>> {
     Ok(ctx.conflicts.known.get_or_init(|| found).clone())
 }
 
-/// A record with the commits that stand for the ones it names: `stw undo` and `stw redo` bring a saved stand back as
-/// a new commit of the same tree and parents (the `restores` of an edge), and the conflict is in that one too.
+/// A record with the commits that hold its conflict: its own one, and every saved head that came from such a head.
+/// The conflict belongs to the Change, not to a SHA: an amend, a squash, an absorb or a `git rebase` moves it along,
+/// and only a resolution or a return to a stand from before it (`stw undo`) leaves it behind.
 struct Known {
     record: Record,
     commits: Vec<ObjectId>,
@@ -86,42 +87,175 @@ fn copies(pairs: &[(ObjectId, ObjectId)], commit: ObjectId) -> Vec<ObjectId> {
     found
 }
 
-fn restored(ctx: &Ctx, cid: &str) -> Result<Vec<(ObjectId, ObjectId)>> {
-    let mut recorded = false;
+fn oid(value: &serde_json::Value) -> Option<ObjectId> {
+    ObjectId::from_hex(value.as_str()?.as_bytes()).ok()
+}
+
+/// The saved heads of one Change in order, each with the records (indexes into `records`) whose conflict it holds.
+/// `start` is what its base brought.
+fn walk(
+    ctx: &Ctx,
+    change: &Change,
+    records: &[Record],
+    holders: &[BTreeSet<ObjectId>],
+    start: &BTreeSet<usize>,
+) -> Result<BTreeMap<ObjectId, BTreeSet<usize>>> {
+    // the records that a head has by its history
+    let by_history = |head: ObjectId| -> Result<BTreeSet<usize>> {
+        let mut found = BTreeSet::new();
+        if ctx.repo.try_find_header(head)?.is_none() {
+            return Ok(found);
+        }
+        for (index, record) in records.iter().enumerate() {
+            if record.change == change.id
+                && ctx.repo.try_find_header(record.commit)?.is_some()
+                && is_ancestor(&ctx.repo, record.commit, head)?
+            {
+                found.insert(index);
+            }
+        }
+        Ok(found)
+    };
+    let mut heads: BTreeMap<ObjectId, BTreeSet<usize>> = BTreeMap::new();
+    let mut now = start.clone();
+    for fact in change.meta["facts"].as_array().into_iter().flatten() {
+        match fact["k"].as_str() {
+            // a rebase that was stopped after it moved the worktree, and more was done before the next save
+            Some("conflicted-head") => {
+                if let Some(seen) = oid(&fact["v"]) {
+                    now.extend(by_history(seen)?);
+                    for (index, commits) in holders.iter().enumerate() {
+                        if commits.contains(&seen) {
+                            now.insert(index);
+                        }
+                    }
+                }
+            }
+            Some("edge") => {
+                let (Some(old), Some(new)) = (oid(&fact["old"]), oid(&fact["new"])) else {
+                    continue;
+                };
+                heads.entry(old).or_insert_with(|| now.clone());
+                // a head that the Change had before, or the copy that `undo` or `redo` made of one, is that stand
+                let stand = oid(&fact["restores"]).unwrap_or(new);
+                if let Some(known) = heads.get(&stand) {
+                    now = known.clone();
+                }
+                now.extend(by_history(new)?);
+                heads.insert(new, now.clone());
+            }
+            _ => {}
+        }
+    }
+    heads.entry(change.head).or_default().extend(now);
+    Ok(heads)
+}
+
+/// Every Change that has a record, live or closed.
+fn recorded(ctx: &Ctx, cid: &str) -> Result<bool> {
+    let mut found = false;
     for namespace in [LIVE, CLOSED] {
-        recorded |= ctx.reference(&format!("{namespace}{cid}/meta"))?.is_some();
+        found |= ctx.reference(&format!("{namespace}{cid}/meta"))?.is_some();
     }
-    if !recorded {
-        return Ok(Vec::new());
-    }
-    let oid = |v: &serde_json::Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
-    let change = ctx.load(cid)?;
-    Ok(change
-        .facts("edge")
-        .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
-        .collect())
+    Ok(found)
 }
 
 fn records(ctx: &Ctx) -> Result<&[Known]> {
     if let Some(records) = ctx.conflicts.records.get() {
         return Ok(records);
     }
-    let mut changes: BTreeMap<String, Vec<(ObjectId, ObjectId)>> = BTreeMap::new();
-    let mut known = Vec::new();
-    for record in conflict_records::all(ctx)? {
-        if !changes.contains_key(&record.change) {
-            changes.insert(record.change.clone(), restored(ctx, &record.change)?);
+    let records = conflict_records::all(ctx)?;
+    let mut holders: Vec<BTreeSet<ObjectId>> = records.iter().map(|r| [r.commit].into()).collect();
+    let mut pairs: BTreeMap<String, Vec<(ObjectId, ObjectId)>> = BTreeMap::new();
+    // a commit that a target has is no conflict that could still arrive
+    let targets = if records.is_empty() {
+        Vec::new()
+    } else {
+        known_targets(ctx)?
+    };
+    let arrived = |commit: ObjectId| -> Result<bool> {
+        for target in &targets {
+            if ctx.repo.try_find_header(*target)?.is_some()
+                && ctx.repo.try_find_header(commit)?.is_some()
+                && is_ancestor(&ctx.repo, commit, *target)?
+            {
+                return Ok(true);
+            }
         }
-        let pairs = &changes[&record.change];
-        known.push(Known {
-            commits: copies(pairs, record.commit),
-            sources: copies(pairs, record.source),
-            resolutions: record
-                .resolved_by
-                .map_or_else(Vec::new, |by| copies(pairs, by)),
-            record,
-        });
+        Ok(false)
+    };
+    let add = |holders: &mut Vec<BTreeSet<ObjectId>>,
+               heads: BTreeMap<ObjectId, BTreeSet<usize>>|
+     -> Result<()> {
+        for (head, found) in heads {
+            if !found.is_empty() && !arrived(head)? {
+                for index in found {
+                    holders[index].insert(head);
+                }
+            }
+        }
+        Ok(())
+    };
+    let mut own = BTreeSet::new();
+    for record in &records {
+        if !own.insert(record.change.clone()) || !recorded(ctx, &record.change)? {
+            continue;
+        }
+        let change = ctx.load(&record.change)?;
+        let restores = change
+            .facts("edge")
+            .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
+            .collect();
+        pairs.insert(record.change.clone(), restores);
+        let heads = walk(ctx, &change, &records, &holders, &BTreeSet::new())?;
+        add(&mut holders, heads)?;
     }
+    // a Change that was started on a head with a conflict has it too, whatever it does to the commits below
+    if !records.is_empty() {
+        for cid in ctx.ids(LIVE)? {
+            if own.contains(&cid) {
+                continue;
+            }
+            let change = ctx.load(&cid)?;
+            let Some(base) = change.facts("base").next().and_then(|f| oid(&f["v"])) else {
+                continue;
+            };
+            if ctx.repo.try_find_header(base)?.is_none() || arrived(base)? {
+                continue;
+            }
+            let mut start = BTreeSet::new();
+            for (index, commits) in holders.iter().enumerate() {
+                for commit in commits {
+                    if ctx.repo.try_find_header(*commit)?.is_some()
+                        && is_ancestor(&ctx.repo, *commit, base)?
+                    {
+                        start.insert(index);
+                        break;
+                    }
+                }
+            }
+            if !start.is_empty() {
+                let heads = walk(ctx, &change, &records, &holders, &start)?;
+                add(&mut holders, heads)?;
+            }
+        }
+    }
+    let none = Vec::new();
+    let known = records
+        .into_iter()
+        .zip(holders)
+        .map(|(record, commits)| {
+            let pairs = pairs.get(&record.change).unwrap_or(&none);
+            Known {
+                commits: commits.into_iter().collect(),
+                sources: copies(pairs, record.source),
+                resolutions: record
+                    .resolved_by
+                    .map_or_else(Vec::new, |by| copies(pairs, by)),
+                record,
+            }
+        })
+        .collect();
     Ok(ctx.conflicts.records.get_or_init(|| known))
 }
 
@@ -246,7 +380,10 @@ fn look(
     if let Some(commit) = first {
         return Ok(Some((
             "conflicted",
-            format!("has an open conflict: {}", open.join("; ")),
+            format!(
+                "has an open conflict: {}. Until a conflict can be resolved, only `stw undo` of the rebase lifts this",
+                open.join("; ")
+            ),
             format!("git show {commit}"),
         )));
     }
@@ -288,7 +425,9 @@ pub(super) fn between(ctx: &Ctx, from: ObjectId, to: ObjectId) -> Result<bool> {
             && held(ctx, &known.resolutions, from)?.is_none();
         let replayed =
             held(ctx, &known.sources, from)?.is_some() && held(ctx, &known.sources, to)?.is_none();
-        if resolved_since || replayed {
+        let taken_on =
+            held(ctx, &known.commits, to)?.is_some() && held(ctx, &known.commits, from)?.is_none();
+        if resolved_since || replayed || taken_on {
             return Ok(true);
         }
     }

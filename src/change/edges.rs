@@ -643,12 +643,22 @@ impl Update {
 
     /// `change rebase` notes what it is about to do before it moves the worktree. When it was stopped after the move,
     /// the command that records the new head finds the note and records the rebase as the finished one would have.
-    fn finish_rebase(&mut self, head: ObjectId) {
+    fn finish_rebase(&mut self, head: ObjectId, log: &[Entry]) {
         let oid = |v: &serde_json::Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
         let Some(note) = self.change.local.get(REBASE_NOTE).cloned() else {
             return;
         };
-        if self.kind.is_none() || oid(&note["head"]) != Some(head) {
+        if self.kind.is_none() {
+            return;
+        }
+        if oid(&note["head"]) != Some(head) {
+            // the worktree was at the rebased head and went on from there: the conflicts of that head go along
+            if let Some(seen) = oid(&note["head"]).filter(|seen| log.iter().any(|e| e.new == *seen))
+            {
+                self.change
+                    .add_fact("conflicted-head", serde_json::json!({"v": seen.to_string()}));
+                self.change.local.remove(REBASE_NOTE);
+            }
             return;
         }
         let replaced: Vec<ObjectId> = note["replaced"]
@@ -954,7 +964,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         preds,
         held,
     };
-    update.finish_rebase(head);
+    update.finish_rebase(head, log);
     update.confirm_base(ctx, &[])?;
     Ok(update)
 }

@@ -80,8 +80,8 @@ impl Cmd {
 
 pub(crate) const HELP: &str = "\
 Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and a `change commit`,
-`change absorb`, `change save` or `change rebase` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
-undoes the newest operation of this
+`change absorb`, `change save` or `change rebase` (the journal in <git dir>/stw/journal, 30 days and at least 50
+operations are kept). Without an ID it undoes the newest operation of this
 worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
 ref of it is still where the operation left it. `--dry-run` shows what would happen and writes nothing.
 
@@ -1248,6 +1248,15 @@ fn execute(
     let top = canon(found.workdir().ok_or_else(not_a_repo)?);
     let repo = crate::repo::open(&top)?;
     let _lock = lock(&repo, cmd)?;
+    if cmd == Cmd::Undo {
+        if let Some(cid) = crate::change::unfinished_rebase(&top) {
+            return Err(refuse(
+                "unfinished-rebase",
+                format!("a rebase of {cid} was stopped after the worktree moved: record it first, then undo"),
+                format!("stw change save {cid}"),
+            ));
+        }
+    }
     decide(&repo, &top, args, cmd)
 }
 

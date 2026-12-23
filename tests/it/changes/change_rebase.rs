@@ -303,7 +303,12 @@ fn a_rebase_that_was_stopped_can_still_be_taken_back() {
             assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
             change(&fx.path, &["rebase", &id], 0);
         } else {
-            // the worktree moved: the next save records it, with the new base
+            // the worktree moved: undo names the save, which records it with the new base
+            let out = run_in(&ws, &["undo"], None);
+            assert!(
+                text(&out).contains(&format!("stw change save {id}")),
+                "{out:?}"
+            );
             change(&ws, &["save", &id], 0);
         }
         let shown = change(&fx.path, &["show", &id], 0);
@@ -322,4 +327,183 @@ fn a_rebase_that_was_stopped_can_still_be_taken_back() {
         undo(&ws, "redo");
         assert!(read(&ws, "f").contains("STW conflict"), "{step}");
     }
+}
+
+/// The ways a commit with a conflict stops being the commit that the record names.
+#[derive(Clone, Copy, Debug)]
+enum Rewrite {
+    Amend,
+    Absorb,
+    Squash,
+    Rebase,
+}
+
+fn rewrite(fx: &Fx, ws: &std::path::Path, how: Rewrite) {
+    match how {
+        Rewrite::Amend => {
+            std::fs::write(ws.join("added"), "added\n").unwrap();
+            git(ws, &["add", "-A"]);
+            change(ws, &["commit", "--amend", "-m", "Amended"], 0);
+        }
+        Rewrite::Absorb => {
+            std::fs::write(ws.join("note"), "one better\n").unwrap();
+            git(ws, &["add", "-A"]);
+            let plan = change(ws, &["absorb"], 0);
+            let sum = plan["plan_sum"].as_str().unwrap().to_string();
+            change(ws, &["absorb", "--apply", "--plan-sum", &sum], 0);
+        }
+        Rewrite::Squash => {
+            std::fs::write(ws.join("added"), "added\n").unwrap();
+            git(ws, &["add", "-A"]);
+            let message = git(ws, &["log", "-1", "--format=%B"]);
+            git(ws, &["reset", "-q", "--soft", "HEAD~1"]);
+            git(ws, &["commit", "-qm", &message]);
+        }
+        Rewrite::Rebase => {
+            upstream(fx, "later", "later\n");
+            git(ws, &["rebase", "-q", "main"]);
+        }
+    }
+}
+
+/// A conflicted Change whose only commit also holds a file that the conflict does not touch.
+fn conflicted(file: &str, mine: &str, theirs: Option<&str>) -> (Fx, String, PathBuf) {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    std::fs::write(ws.join("note"), "one\n").unwrap();
+    commit(&ws, file, mine, "Work");
+    change(&ws, &["save", &id], 0);
+    match theirs {
+        Some(content) => drop(upstream(&fx, file, content)),
+        None => {
+            git(&fx.path, &["rm", "-q", file]);
+            git(&fx.path, &["commit", "-qm", "Upstream"]);
+        }
+    }
+    change(&fx.path, &["rebase", &id], 0);
+    (fx, id, ws)
+}
+
+fn land_refused(fx: &Fx, id: &str, context: &str) {
+    let refused = change(&fx.path, &["land", id, "--into", "main"], 1);
+    assert_eq!(
+        refused["error"]["code"], "conflicted",
+        "{context}: {refused}"
+    );
+}
+
+/// A rewrite takes the conflict along, and only the return to the stand before the rebase leaves it.
+#[test]
+fn a_rewritten_conflict_commit_still_blocks_the_landing() {
+    let text_mine = FILE.replace("two", "mine");
+    let text_theirs = FILE.replace("two", "upstream");
+    let cases: [(&str, &str, Option<&str>); 3] = [
+        ("f", &text_mine, Some(&text_theirs)),
+        ("b", "\0mine", Some("\0upstream")),
+        ("f", &text_mine, None),
+    ];
+    for how in [
+        Rewrite::Amend,
+        Rewrite::Absorb,
+        Rewrite::Squash,
+        Rewrite::Rebase,
+    ] {
+        for (file, mine, theirs) in cases {
+            let context = format!("{how:?} {file} {theirs:?}");
+            let (fx, id, ws) = conflicted(file, mine, theirs);
+            rewrite(&fx, &ws, how);
+            // a person who takes the markers out by hand has not resolved it either
+            if file == "f" && theirs.is_some() && matches!(how, Rewrite::Amend) {
+                std::fs::write(ws.join("f"), "by hand\n").unwrap();
+                git(&ws, &["add", "-A"]);
+                change(&ws, &["commit", "--amend", "-m", "By hand"], 0);
+            }
+            change(&ws, &["save", &id], 0);
+            let shown = change(&fx.path, &["show", &id], 0);
+            assert_eq!(
+                shown["change"]["conflicts"],
+                serde_json::json!([file]),
+                "{context}: {shown}"
+            );
+            land_refused(&fx, &id, &context);
+        }
+    }
+}
+
+#[test]
+fn undo_leaves_a_rewritten_conflict_and_redo_brings_it_back() {
+    let (fx, id, ws) = conflicted("b", "\0mine", Some("\0upstream"));
+    rewrite(&fx, &ws, Rewrite::Amend);
+    change(&ws, &["save", &id], 0);
+    undo(&ws, "undo");
+    undo(&ws, "undo");
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!([]),
+        "{shown}"
+    );
+    assert_eq!(std::fs::read(ws.join("b")).unwrap(), b"\0mine");
+    undo(&ws, "redo");
+    land_refused(&fx, &id, "redo");
+}
+
+#[test]
+fn work_done_between_a_stopped_rebase_and_the_save_keeps_the_conflict() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "b", "\0mine");
+    upstream(&fx, "b", "\0upstream");
+    let out = run_in(
+        &fx.path,
+        &["change", "rebase", &id],
+        Some("rebase-after-reset"),
+    );
+    assert!(!out.status.success(), "{out:?}");
+    std::fs::write(ws.join("added"), "added\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "--amend", "--no-edit"]);
+    change(&ws, &["save", &id], 0);
+    land_refused(&fx, &id, "stopped");
+}
+
+#[test]
+fn a_change_started_on_a_conflict_keeps_it_when_it_squashes_the_commit_away() {
+    let (fx, _id, ws) = conflicted("b", "\0mine", Some("\0upstream"));
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let started = change(&fx.path, &["start", "--name", "above", "--base", &head], 0);
+    let above = started["change"]["id"].as_str().unwrap().to_string();
+    let top = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&top, "above", "above\n", "Above");
+    change(&top, &["save", &above], 0);
+    git(&top, &["reset", "-q", "--soft", "main"]);
+    git(&top, &["commit", "-qm", &format!("All\n\nStw-Id: {above}")]);
+    change(
+        &top,
+        &[
+            "save",
+            &above,
+            "--base",
+            &git(&fx.path, &["rev-parse", "main"]),
+        ],
+        0,
+    );
+    land_refused(&fx, &above, "stacked");
+}
+
+#[test]
+fn a_conflict_that_cannot_be_kept_changes_nothing() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    let before = tree_snapshot(&fx.path);
+    let refused = change(&fx.path, &["rebase", &id], 1);
+    assert_eq!(refused["error"]["code"], "conflict-not-kept", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("f:") || message.starts_with("g:"),
+        "{message}"
+    );
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(tree_snapshot(&fx.path), before);
 }
