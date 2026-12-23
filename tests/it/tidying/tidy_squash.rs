@@ -594,3 +594,86 @@ fn a_candidate_older_than_the_youngest_branch_commit_ranks_behind_and_stays_a_ca
     on_main(&mut w, "step 2", "", youngest + 2, "newest");
     assert_eq!(pick(&w), (Some(equal), 4));
 }
+
+#[test]
+fn branch_commit_window_includes_the_oldest_of_several_author_dates() {
+    let mut w = world();
+    let list = [
+        C {
+            secs: T0 + 300,
+            ..c(0)
+        },
+        C {
+            secs: T0 - 20,
+            ..c(1)
+        },
+        C {
+            secs: T0 + 70,
+            ..c(2)
+        },
+    ];
+    let tip = w.branch("feat", &list)[2];
+    on_main(&mut w, "unrelated", "", T0 + 400, "other");
+    let bc = branch_commits(&w.fx.repo(), w.main, tip).unwrap();
+    assert_eq!(bc.oldest_author_secs, Some(T0 - 20));
+    assert_eq!(bc.youngest_author_secs, Some(T0 + 300));
+    assert_eq!(bc.subjects.len(), 3);
+}
+
+#[test]
+fn equal_date_candidates_use_the_lower_commit_id() {
+    let mut w = world();
+    let ids = w.branch("feat", &cs(0, 1));
+    let date = T0 + 300;
+    let first = on_main(&mut w, "step 0", "", date, "first");
+    let stamp = Stamp::new("T", "t@example.com", date);
+    // Put the higher ID at the tip, so choosing the first indexed candidate would give the wrong answer.
+    let second = (0..100)
+        .find_map(|i| {
+            let id = w.fx.commit_at(
+                Some(first),
+                &[("tie.txt", Some(&format!("{i}\n")))],
+                "step 0",
+                stamp,
+                stamp,
+            );
+            (id > first).then_some(id)
+        })
+        .expect("one candidate with a higher commit ID");
+    w.set_main(second);
+    let e = subject_of_branch(&w, ids[0], None, None);
+    assert_eq!(e.candidates, 2);
+    assert_eq!(e.candidate, Some(first));
+}
+
+#[test]
+fn squash_body_ignores_surrounding_whitespace_but_requires_the_pull_path() {
+    let mut w = world();
+    let list = cs(0, 2);
+    let ids = w.branch("feat", &list);
+    let m = land_squash(
+        &mut w,
+        &list,
+        "step 0 (#7)",
+        "  *  step 0  \n\t* step 1\t\n  Pull-request: https://example.invalid/issues/7  ",
+    );
+    let pr = PrRef {
+        number: 7,
+        merge_commit: Some(m),
+    };
+    let e = subject_of_branch(&w, ids[1], Some(&pr), None);
+    assert_eq!(e.subjects_in_body, 2);
+    assert!(!e.pull_request_trailer);
+    let m = on_main(
+        &mut w,
+        "step 0 (#7)",
+        "  Pull-request: https://example.invalid/pull/7  ",
+        T0 + 500,
+        "valid",
+    );
+    let pr = PrRef {
+        number: 7,
+        merge_commit: Some(m),
+    };
+    assert!(subject_of_branch(&w, ids[1], Some(&pr), None).pull_request_trailer);
+}

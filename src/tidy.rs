@@ -1467,6 +1467,93 @@ mod tests {
     }
 
     #[test]
+    fn squash_read_failures_are_reported_on_affected_branches() {
+        use gix::objs::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let missing: ObjectId = "1111111111111111111111111111111111111111".parse().unwrap();
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::new(1, 0),
+        };
+        let tree = repo.empty_tree().id;
+        let commit = |parent: Option<ObjectId>, message: &str| {
+            repo.write_object(&gix::objs::Commit {
+                tree,
+                parents: parent.into_iter().collect(),
+                author: who.clone(),
+                committer: who.clone(),
+                encoding: None,
+                message: message.into(),
+                extra_headers: Vec::new(),
+            })
+            .unwrap()
+            .detach()
+        };
+        let base = commit(None, "base");
+        let healthy = commit(Some(base), "healthy");
+        let row = |id| Row {
+            bp: bare("original detail"),
+            tip: id,
+            unmatched: None,
+            pr_moved: None,
+            plus: None,
+        };
+        let mut rows = [row(missing), row(healthy)];
+        squash_stage(
+            &repo,
+            base,
+            "main",
+            None,
+            None,
+            PrApi::Off(ApiReason::Offline),
+            &mut rows,
+        );
+        assert!(
+            rows[0].bp.detail.contains("squash evidence not computed"),
+            "{}",
+            rows[0].bp.detail
+        );
+        assert!(rows[0].bp.squash.is_none());
+        assert!(rows[1].bp.squash.is_some());
+        assert_eq!(rows[1].bp.detail, "original detail");
+
+        // The commit graph remains readable, but the base author date cannot be decoded by the squash index.
+        let broken = format!("tree {tree}\nauthor T <t@example.com> invalid +0000\ncommitter T <t@example.com> 1 +0000\n\nbroken author date\n");
+        let broken = repo
+            .objects
+            .write_buf(gix::objs::Kind::Commit, broken.as_bytes())
+            .unwrap();
+        let healthy = commit(Some(broken), "readable branch");
+        // A shallow boundary is already excluded from the branch walk, while the index still reads its metadata.
+        std::fs::write(dir.path().join(".git/shallow"), format!("{broken}\n")).unwrap();
+        let repo = gix::open(dir.path()).unwrap();
+        assert!(crate::tidy_squash::branch_commits(&repo, broken, healthy).is_ok());
+        assert!(crate::tidy_squash::SquashIndex::build(&repo, broken, None, 100).is_err());
+        let mut rows = [row(healthy)];
+        squash_stage(
+            &repo,
+            broken,
+            "main",
+            None,
+            None,
+            PrApi::Off(ApiReason::Offline),
+            &mut rows,
+        );
+        assert!(
+            rows[0].bp.detail.contains("squash evidence not computed"),
+            "{}",
+            rows[0].bp.detail
+        );
+        assert!(rows[0].bp.squash.is_none());
+        assert_eq!(
+            (rows[0].bp.decision, rows[0].bp.proof),
+            ("keep", "unmerged")
+        );
+    }
+
+    #[test]
     fn a_failed_stage_is_named_in_the_detail_and_the_proof_stays() {
         let mut bp = bare("1 commit(s) not in base");
         stage_failed(&mut bp, &Error::repository("object missing"));

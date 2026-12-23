@@ -547,3 +547,31 @@ fn explain_masks_the_subject_of_the_candidate() {
     assert!(l.contains("candidate"), "{l}");
     assert!(!l.contains('\u{1b}') && !l.contains('\u{202e}'), "{l:?}");
 }
+
+#[test]
+fn the_squash_index_window_includes_the_oldest_branch() {
+    const DAY: i64 = 86_400;
+    for (old_name, young_name) in [("a-old", "z-young"), ("z-old", "a-young")] {
+        let mut w = world();
+        let old = C {
+            secs: T0 + 2 * DAY,
+            ..c(0)
+        };
+        let young = C {
+            secs: T0 + 12 * DAY,
+            ..c(1)
+        };
+        w.branch(young_name, &[young]);
+        w.branch(old_name, &[old]);
+        let hit = on_main(&mut w, "step 0", "", T0 + DAY, "old-hit");
+        // Enough commits to reach the window stop if the index starts at the younger branch's date.
+        for i in 0..stw::tidy_rebase::RB_STOP_RUN {
+            on_main(&mut w, "unrelated", "", T0 + 2 * DAY, &format!("middle{i}"));
+        }
+        on_main(&mut w, "unrelated", "", T0 + 13 * DAY, "new");
+        let plan = plan_off(&w, ApiReason::Offline);
+        let old = get(&plan, old_name).squash.as_ref().unwrap();
+        assert_eq!(old.subject.candidate, Some(hit));
+        assert!(get(&plan, young_name).squash.is_some());
+    }
+}
