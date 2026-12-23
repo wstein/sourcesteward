@@ -3,7 +3,7 @@
 //! that no side changed against the first removed side are context, every gap between them is reduced on its own, and
 //! a gap that stays open is one block that shows one side in full and every further step as a diff. Implemented from
 //! that description; no jj source is used. The view is never an input of a merge.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gix::diff::blob::{Algorithm, Diff, InternedInput};
 
@@ -136,6 +136,12 @@ fn aligned(input: &[Vec<&[u8]>], matches: &[Vec<Option<usize>>], strict: bool) -
     let mut segments = Vec::new();
     let count = input[1].len();
     let mut start = vec![0; input.len()];
+    // counted once for all anchors
+    let once = if strict {
+        once_in_every_side(input)
+    } else {
+        HashSet::new()
+    };
     for anchor in 0..=count {
         let end: Option<Vec<usize>> = if anchor == count {
             Some(input.iter().map(Vec::len).collect())
@@ -143,7 +149,7 @@ fn aligned(input: &[Vec<&[u8]>], matches: &[Vec<Option<usize>>], strict: bool) -
             matches.iter().map(|map| map[anchor]).collect()
         };
         let Some(end) = end else { continue };
-        if strict && anchor < count && !once_in_every_side(input, input[1][anchor]) {
+        if strict && anchor < count && !once.contains(input[1][anchor]) {
             continue;
         }
         // an unchanged line that follows another one closes an empty gap
@@ -163,10 +169,21 @@ fn aligned(input: &[Vec<&[u8]>], matches: &[Vec<Option<usize>>], strict: bool) -
     segments
 }
 
-fn once_in_every_side(input: &[Vec<&[u8]>], line: &[u8]) -> bool {
-    input
-        .iter()
-        .all(|side| side.iter().filter(|other| **other == line).count() == 1)
+/// The lines that every side has exactly once.
+fn once_in_every_side<'a>(input: &[Vec<&'a [u8]>]) -> HashSet<&'a [u8]> {
+    let mut once: Option<HashSet<&[u8]>> = None;
+    for side in input {
+        let mut counts: HashMap<&[u8], usize> = HashMap::new();
+        for line in side {
+            *counts.entry(*line).or_default() += 1;
+        }
+        let here = |line: &&[u8]| counts.get(line) == Some(&1);
+        match &mut once {
+            Some(once) => once.retain(|line| here(line)),
+            None => once = Some(side.iter().copied().filter(|line| here(line)).collect()),
+        }
+    }
+    once.unwrap_or_default()
 }
 
 /// The merge of one step onto `onto`, when it is clean.
