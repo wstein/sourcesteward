@@ -380,7 +380,7 @@ a pull request into another branch is named `stacked`) and the cost of `stw tidy
 
 ## tidy apply and tidy restore
 
-`tidy apply` acts on a fresh plan, or on `--plan FILE` (the output of `tidy plan --json`). With `--plan`, only the
+`tidy apply` acts on a fresh plan, or on a positional `FILE` (the output of `tidy plan --json`). The earlier `--plan FILE` spelling remains accepted, but the two forms cannot be combined. With a plan file, only the
 `delete` entries and the `keep`/`in-worktree` entries that name a removable `worktree` are candidates, and each
 one is verified again against a fresh plan before anything happens: the branch must still point at the planned
 commit and the proof must still hold (a proof that needs GitHub holds only without `--offline`); for a worktree
@@ -412,7 +412,7 @@ through the normalized path, because `..` after a symbolic link names another di
 Only the worktree directory and its registration are removed (ignored files in it go with the directory, as
 `status` does not count them as changes). Otherwise
 worktree and branch stay, with the reason. Unlocked registrations whose directory is gone are removed and locked ones are reported, but only when `apply`
-uses a live plan: a run with `--plan FILE` leaves registrations alone (the file has no field for them). A removed worktree is not recorded for `restore` (only the branch is); its path is in the manifest.
+uses a live plan: a run with `FILE` leaves registrations alone (the file has no field for them). A removed worktree is not recorded for `restore` (only the branch is); its path is in the manifest.
 
 `.worktrees/`: every `tidy apply` makes sure the repository's `info/exclude` (in the common git directory, found
 through gix) lists `.worktrees/`, so agent worktrees under `<repo>/.worktrees/` never show up as untracked. The

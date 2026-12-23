@@ -78,6 +78,91 @@ fn tidy_plan_shows_the_plan_and_changes_nothing() {
 }
 
 #[test]
+fn an_invalid_positional_tidy_plan_is_read_and_refused_without_writes() {
+    let fx = build();
+    let home = scratch();
+    let file = home.path().join("not-tidy.json");
+    std::fs::write(&file, r#"{"command":"status"}"#).unwrap();
+    let o = stw(
+        home.path(),
+        &[
+            "tidy",
+            "apply",
+            &path_str(&file),
+            "--offline",
+            "--root",
+            &path_str(&fx.path),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("is not the output of `stw tidy plan --json`")
+    );
+    assert!(has(&fx, "merged-a") && has(&fx, "merged-b"));
+    assert!(!fx.path.join(".git/stw").exists());
+}
+
+#[test]
+fn tidy_apply_refuses_positional_and_flag_plan_together() {
+    let fx = build();
+    let home = scratch();
+    let file = home.path().join("tidy.json");
+    let f = path_str(&file);
+    let o = stw(
+        home.path(),
+        &[
+            "tidy",
+            "apply",
+            &f,
+            "--plan",
+            &f,
+            "--offline",
+            "--root",
+            &path_str(&fx.path),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("cannot be used with"));
+    assert!(has(&fx, "merged-a") && has(&fx, "merged-b"));
+    assert!(!fx.path.join(".git/stw").exists());
+}
+
+#[test]
+fn tidy_apply_accepts_a_positional_plan_with_no_actions() {
+    let fx = Fx::new();
+    let c0 = fx.commit(None, &[("a.txt", Some("a\n"))], "c0");
+    fx.remote("main", c0);
+    fx.origin_head("main");
+    fx.branch("main", c0);
+    fx.set_head("main");
+    fx.checkout_head();
+    let home = scratch();
+    let r = path_str(&fx.path);
+    let file = home.path().join("tidy.json");
+    let plan = stw(
+        home.path(),
+        &["tidy", "plan", "--offline", "--json", "--root", &r],
+    );
+    assert_eq!(plan.status.code(), Some(0));
+    assert_eq!(json(&plan)["summary"]["delete"], 0);
+    std::fs::write(&file, &plan.stdout).unwrap();
+    let f = path_str(&file);
+    for plan_args in [&[f.as_str()][..], &["--plan", f.as_str()][..], &[][..]] {
+        let mut args = vec!["tidy", "apply", "--offline", "--json", "--root", &r];
+        args.extend_from_slice(plan_args);
+        let o = stw(home.path(), &args);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{plan_args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(json(&o)["summary"]["deleted"], 0);
+        assert_eq!(fx.tip("main"), c0);
+    }
+}
+
+#[test]
 fn tidy_apply_deletes_without_any_confirmation_flag() {
     let fx = build();
     let home = scratch();

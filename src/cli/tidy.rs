@@ -55,8 +55,16 @@ pub(super) struct ApplyArgs {
     #[command(flatten)]
     pub(super) common: Common,
     /// Act on this `stw tidy plan --json` output (each entry is verified again first) [default: a fresh plan]
-    #[arg(long, value_name = "FILE")]
+    #[arg(value_name = "FILE")]
     pub(super) plan: Option<PathBuf>,
+    /// Compatibility with earlier versions, which accepted only --plan FILE.
+    #[arg(
+        long = "plan",
+        value_name = "FILE",
+        hide = true,
+        conflicts_with = "plan"
+    )]
+    pub(super) legacy_plan: Option<PathBuf>,
     /// Where the manifest goes [default: the user's data directory, stw/manifests]
     #[arg(long, value_name = "DIR")]
     pub(super) manifest_dir: Option<PathBuf>,
@@ -98,7 +106,7 @@ pub(super) struct HistoryArgs {
 pub(super) fn run_apply(a: ApplyArgs) -> Result<u8> {
     let ws = workspace(&a.common, None)?;
     let dir = manifest_dir(a.manifest_dir.clone())?;
-    let wanted = match &a.plan {
+    let wanted = match a.plan.as_ref().or(a.legacy_plan.as_ref()) {
         Some(f) => Some(tidy_apply::read_plan_file(f)?),
         None => None,
     };

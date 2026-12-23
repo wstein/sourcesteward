@@ -230,7 +230,11 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```text
 Carry out the plan: delete the local branches it marks `delete`, manifest first; undo with `restore`
 
-Usage: stw tidy apply [OPTIONS]
+Usage: stw tidy apply [OPTIONS] [FILE]
+
+Arguments:
+  [FILE]
+          Act on this `stw tidy plan --json` output (each entry is verified again first) [default: a fresh plan]
 
 Options:
       --json
@@ -244,9 +248,6 @@ Options:
 
       --repo <NAME>
           Only this repository of the workspace (name as printed by stw); repeatable
-
-      --plan <FILE>
-          Act on this `stw tidy plan --json` output (each entry is verified again first) [default: a fresh plan]
 
       --manifest-dir <DIR>
           Where the manifest goes [default: the user's data directory, stw/manifests]
