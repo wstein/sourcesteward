@@ -57,9 +57,23 @@ impl Worktrees {
     }
 }
 
-fn head_branch(head_file: &std::path::Path) -> Option<String> {
-    let s = std::fs::read_to_string(head_file).ok()?;
-    head_branch_text(&s)
+fn reject_symbolic_link_head(head_file: &std::path::Path) -> Result<()> {
+    match std::fs::symlink_metadata(head_file) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(Error::repository(format!(
+            "cannot identify the checked-out branch from a symbolic link HEAD at {}",
+            head_file.display()
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn head_branch(head_file: &std::path::Path) -> Result<Option<String>> {
+    reject_symbolic_link_head(head_file)?;
+    Ok(std::fs::read_to_string(head_file)
+        .ok()
+        .and_then(|s| head_branch_text(&s)))
 }
 
 fn head_branch_text(s: &str) -> Option<String> {
@@ -132,18 +146,16 @@ fn checked_main_work_tree(repo: &gix::Repository) -> Result<Option<PathBuf>> {
     let unknown =
         || Error::repository("could not locate the main worktree of a non-bare repository");
     let dir = if let Some(named) = named {
-        common.join(named.to_string()).canonicalize()?
+        let path = common.join(named.to_string());
+        path.canonicalize().map_err(|e| {
+            Error::repository(format!(
+                "could not locate the main worktree named by core.worktree ({}): {e}",
+                path.display()
+            ))
+        })?
     } else {
         let main = repo.main_repo()?;
-        let dir = main.workdir().ok_or_else(unknown)?.canonicalize()?;
-        // When opened in a linked worktree, gix can infer the linked checkout instead of the main
-        // one. An implicit main checkout must be anchored by its own .git directory.
-        if repo.kind() == gix::repository::Kind::LinkedWorkTree
-            && dir.join(".git").canonicalize().ok().as_ref() != Some(&common)
-        {
-            return Err(unknown());
-        }
-        dir
+        main.workdir().ok_or_else(unknown)?.canonicalize()?
     };
     if !dir.is_dir() {
         return Err(unknown());
@@ -160,7 +172,9 @@ pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
     // main worktree: its own HEAD and directory, also when `repo` was opened at a linked worktree (there
     // `repo.workdir()` and `repo.head_name()` describe the linked checkout, which `worktrees()` lists)
     if let Some(dir) = checked_main_work_tree(repo)? {
-        let head = std::fs::read_to_string(repo.common_dir().join("HEAD"))?;
+        let head_file = repo.common_dir().join("HEAD");
+        reject_symbolic_link_head(&head_file)?;
+        let head = std::fs::read_to_string(head_file)?;
         if let Some(branch) = head_branch_text(&head) {
             w.in_use.push((branch, dir.clone()));
         }
@@ -169,11 +183,11 @@ pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
     for p in repo.worktrees()? {
         let id = p.id().map(|i| i.to_string()).unwrap_or_default();
         let base = p.base().ok();
+        let branch = head_branch(&p.git_dir().join("HEAD"))?;
         if let Some(b) = base.as_ref().filter(|b| {
             b.components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
         }) {
-            let branch = head_branch(&p.git_dir().join("HEAD"));
             if let (true, Some(br)) = (b.is_dir(), branch.clone()) {
                 w.in_use.push((br, b.clone()));
             }
@@ -189,7 +203,7 @@ pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
         }
         let dir_exists = base.as_ref().map(|b| b.is_dir()).unwrap_or(false);
         if dir_exists {
-            if let (Some(b), Some(base)) = (head_branch(&p.git_dir().join("HEAD")), base.clone()) {
+            if let (Some(b), Some(base)) = (branch.clone(), base.clone()) {
                 w.in_use.push((b, base));
             }
             if let Some(base) = base.clone() {
@@ -197,7 +211,7 @@ pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
                     id: id.clone(),
                     dir: base,
                     git_dir: p.git_dir().to_path_buf(),
-                    branch: head_branch(&p.git_dir().join("HEAD")),
+                    branch: branch.clone(),
                     locked: p.is_locked(),
                     lock_reason: p.lock_reason().map(|r| r.to_string()),
                 });
@@ -217,7 +231,7 @@ pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
                 path: base.unwrap_or_default(),
                 locked,
                 lock_reason: p.lock_reason().map(|r| r.to_string()),
-                branch: head_branch(&p.git_dir().join("HEAD")),
+                branch,
                 git_dir: p.git_dir().to_path_buf(),
             });
         }

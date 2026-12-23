@@ -195,6 +195,34 @@ fn main_checkout_named_in_worktree_config_is_resolved_or_reported_missing() {
     assert_eq!(scan.branch_dir("main"), Some(&sub));
 
     std::fs::write(&private, "[core]\n\tworktree = missing-directory\n").unwrap();
-    let scan = worktrees::scan(&stw::repo::open(&linked).unwrap());
-    assert!(scan.is_err(), "missing main checkout: {scan:?}");
+    let error = worktrees::scan(&stw::repo::open(&linked).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("core.worktree"), "{error}");
+    assert!(error.to_string().contains("missing-directory"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn scanning_a_symbolic_link_head_refuses_an_uncertain_checkout() {
+    for linked in [false, true] {
+        let fx = fixture();
+        let dir = if linked {
+            real_worktree(&fx, "linked", "live")
+        } else {
+            fx.path.clone()
+        };
+        let repo = stw::repo::open(&dir).unwrap();
+        let head = repo.git_dir().join("HEAD");
+        let saved = head.with_file_name("HEAD.saved");
+        std::fs::rename(&head, &saved).unwrap();
+        let branch = if linked { "live" } else { "main" };
+        let target = repo
+            .common_dir()
+            .canonicalize()
+            .unwrap()
+            .join("refs/heads")
+            .join(branch);
+        std::os::unix::fs::symlink(&target, &head).unwrap();
+        let error = worktrees::scan(&repo).unwrap_err();
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+    }
 }
