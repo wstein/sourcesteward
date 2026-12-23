@@ -451,6 +451,29 @@ fn plan_json_reports_fetch_even_if_the_file_cannot_be_written() {
 }
 
 #[test]
+fn plan_json_reports_fetch_even_if_the_later_read_fails() {
+    let w = world(true);
+    let tracking = "refs/remotes/origin/topic/x";
+    git(&w.fx.path, &["update-ref", tracking, &w.one]);
+    let before = w.remote_refs();
+    let api = FakeRoutes::start(|_, _| (500, vec![], "{}".into()));
+    let mut args = w.plan_args("topic/x");
+    args.push("--json".into());
+    let output = w.cmd(
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        None,
+        &[("STW_GITHUB_API_URL", &api.url)],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let d: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(d["error"]["code"], "read-failed");
+    assert_eq!(w.local(tracking), w.two);
+    assert_eq!(before, w.remote_refs());
+    assert!(!w.out().exists());
+    assert_eq!(d["writes"], json!(["local-ref"]));
+}
+
+#[test]
 fn plan_blocks_a_commit_without_stw_id() {
     let w = world(true);
     w.push_topic("c", "feat: plain", &[]);
