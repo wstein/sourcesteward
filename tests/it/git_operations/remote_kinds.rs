@@ -406,7 +406,9 @@ fn group_log_git(shim: &std::path::Path, log: &std::path::Path) {
     .unwrap();
 }
 
-fn groups_of_run(terminal: bool) -> (String, String) {
+fn groups_of_run(terminal: bool, controlling: bool) -> (String, String) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
     let (fx, log, shim) = setup();
     group_log_git(shim.path(), &log);
     fx.set_origin_url("ssh://git@127.0.0.1:1/x/y.git");
@@ -418,13 +420,40 @@ fn groups_of_run(terminal: bool) -> (String, String) {
         .args(["sync", "--json", "--root"])
         .arg(&fx.path)
         .stdout(std::process::Stdio::piped());
-    let _keep = if terminal {
+    let _keep = if terminal || controlling {
         let (master, slave) = pty();
-        cmd.stdin(slave.try_clone().unwrap()).stderr(slave);
+        if terminal {
+            cmd.stdin(slave.try_clone().unwrap())
+                .stderr(slave.try_clone().unwrap());
+        } else {
+            cmd.stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped());
+        }
+        // SAFETY: pre_exec uses only the session and tty syscalls, with an owned slave descriptor.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if controlling && libc::ioctl(slave.as_raw_fd(), libc::TIOCSCTTY, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         Some(master)
     } else {
         cmd.stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
+        // SAFETY: the child starts a new session before exec, independent of the test runner's tty.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         None
     };
     let o = cmd.output().unwrap();
@@ -441,8 +470,17 @@ fn groups_of_run(terminal: bool) -> (String, String) {
 
 #[test]
 fn with_a_terminal_git_stays_in_the_foreground_group_without_one_it_gets_its_own() {
-    let (git, stw) = groups_of_run(true);
+    let (git, stw) = groups_of_run(true, false);
     assert_eq!(git, stw, "terminal: git must share stw's process group");
-    let (git, stw) = groups_of_run(false);
+    let (git, stw) = groups_of_run(false, false);
     assert_ne!(git, stw, "no terminal: git must have its own process group");
+}
+
+#[test]
+fn a_controlling_terminal_keeps_the_group_with_redirected_streams() {
+    let (git, stw) = groups_of_run(false, true);
+    assert_eq!(
+        git, stw,
+        "controlling terminal: git must share stw's process group"
+    );
 }
