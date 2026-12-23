@@ -67,7 +67,8 @@ these hold; every other case writes nothing and the rewrite stays as it is:
    merge reads no configuration and no attributes and detects no rename: a conflict, a file that the target renamed
    or a binary file that both changed does not carry, nor does a commit without a patch ID (an empty one).
    `stw review carry-over` and `stw prove` still require `=` from the range-diff.
-   Both patch sets need a recorded base. A save after a rebase that changed the content records the new base and still carries nothing, because the patch IDs differ.
+   Both patch sets need a recorded base. A save after a rebase that changed the content records the new base and
+   still carries nothing, because the patch IDs differ.
 2. The preceding patch set has an open request, a CLEAR (direct, or carried within the chain limit) from an
    independent reviewer as its effective verdict, and no open blocking finding. An older CLEAR, a `FINDINGS` or an
    informational vote does not carry. The new head has no `FINDINGS`.
