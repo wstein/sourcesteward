@@ -378,12 +378,17 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     prepared.push(b'\n');
 
     require_same_head(ctx, &admin, before)?;
+    let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
         Op::Worktree(WorktreeOp::CommitChange { amend }),
         Some(&prepared),
     );
     let (after, branch) = ctx.head_of(&admin)?;
+    record.finish(
+        ctx,
+        after.filter(|after| branch.is_none() && *after != before),
+    );
     let writes = vec!["worktree-head", "index"];
     if let Err(error) = result {
         let mut failure = Refusal::failed(error.to_string());
@@ -409,11 +414,51 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     report.field("id", json!(cid));
     report.field("head", json!(head.to_string()));
     report.text = format!("{head}\n");
+    let undo = format!("stw undo {}", record.journal.id());
+    report.field("operation", json!(record.journal.id()));
+    report.field("undo", json!(undo));
     report.next.push((
         format!("stw change save {cid}"),
         "record the new worktree head".into(),
     ));
     Ok(report)
+}
+
+/// The journal record of a `change commit`: `stw undo` moves the HEAD back. It is written before git runs, so a
+/// killed command leaves a `prepared` record.
+struct CommitRecord {
+    journal: crate::journal::Journal,
+    entry: usize,
+}
+
+impl CommitRecord {
+    fn prepare(ctx: &Ctx, cid: &str, before: ObjectId) -> Result<CommitRecord> {
+        let id = crate::journal::new_id("commit");
+        let mut journal = crate::journal::Journal::begin(&ctx.repo, id, "commit", &ctx.top, "");
+        journal.rec.change = cid.to_string();
+        let worktree = crate::output::p2s(&ctx.top);
+        let entry = journal
+            .prepare_ref(&ctx.repo, "HEAD", Some(before), None, false, &worktree)
+            .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was committed")))?;
+        Ok(CommitRecord { journal, entry })
+    }
+
+    /// `after` is the new HEAD, `None` when git did not move it. The commit stands also when the record cannot be
+    /// finished, so that is only a note.
+    fn finish(&mut self, ctx: &Ctx, after: Option<ObjectId>) {
+        let state = match after {
+            Some(_) => crate::journal::STATE_COMPLETED,
+            None => crate::journal::STATE_FAILED,
+        };
+        let done = self
+            .journal
+            .finish_ref(&ctx.repo, self.entry, state, after)
+            .and_then(|()| self.journal.finish());
+        if let Err(e) = done {
+            eprintln!("warning: the journal record of this commit stays unfinished: {e}");
+        }
+        crate::journal::retain(&ctx.repo, crate::journal::now_secs());
+    }
 }
 
 /// `--amend` replaces a commit of this Change: above its base, never the base itself or a commit

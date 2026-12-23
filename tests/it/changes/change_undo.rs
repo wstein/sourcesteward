@@ -170,3 +170,70 @@ fn undo_of_an_absorb_returns_the_head_before_the_fold() {
     run(&ws, &["redo"], 0);
     assert_eq!(head(&ws), folded);
 }
+
+#[test]
+fn undo_of_a_commit_moves_only_head_and_redo_puts_it_back() {
+    let (_fx, _id, ws) = saved();
+    let before = head(&ws);
+    fs::write(ws.join("g"), "g\n").unwrap();
+    git(&ws, &["add", "g"]);
+    let done = json(&ws, &["commit", "-m", "feat: g"], 0);
+    let after = head(&ws);
+    let op = done["operation"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{done}"));
+    assert_eq!(done["undo"], format!("stw undo {op}"), "{done}");
+    fs::write(ws.join("staged"), "s\n").unwrap();
+    git(&ws, &["add", "staged"]);
+    fs::write(ws.join("f"), "edited\n").unwrap();
+    fs::write(ws.join("loose"), "l\n").unwrap();
+
+    run(&ws, &["undo"], 0);
+    assert_eq!(head(&ws), before);
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "g\nstaged");
+    assert_eq!(git(&ws, &["diff", "--name-only"]), "f");
+    assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "edited\n");
+
+    run(&ws, &["redo"], 0);
+    assert_eq!(head(&ws), after);
+    assert_eq!(fs::read_to_string(ws.join("loose")).unwrap(), "l\n");
+}
+
+#[test]
+fn undo_of_an_amend_returns_the_commit_before_it() {
+    let (_fx, _id, ws) = saved();
+    let first = commit(&ws, "g", "g\n", "feat: g");
+    fs::write(ws.join("g"), "g2\n").unwrap();
+    git(&ws, &["add", "g"]);
+    json(&ws, &["commit", "--amend", "-m", "feat: g2"], 0);
+    run(&ws, &["undo"], 0);
+    assert_eq!(head(&ws), first);
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "g");
+}
+
+#[test]
+fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_else() {
+    let (fx, _id, ws) = saved();
+    let dir = fx.path.join(".git/fake");
+    fs::create_dir_all(&dir).unwrap();
+    let path = fake_git(
+        &dir,
+        &format!(
+            "case \"$*\" in *' commit '*) '{}' \"$@\"; kill -9 $PPID; exit 1;; esac",
+            super::change::real_git().display()
+        ),
+    );
+    fs::write(ws.join("g"), "g\n").unwrap();
+    git(&ws, &["add", "g"]);
+    let out = run_with_path(&ws, &["commit", "-m", "feat: g"], &path);
+    assert!(!out.status.success(), "{out:?}");
+    let at = head(&ws);
+    let ops = run(&ws, &["oplog", "operations"], 0);
+    assert_eq!(
+        ops["operations"].as_array().unwrap().last().unwrap()["state"],
+        "prepared",
+        "{ops}"
+    );
+    run(&ws, &["undo"], 1);
+    assert_eq!(head(&ws), at);
+}
