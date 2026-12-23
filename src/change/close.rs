@@ -114,7 +114,7 @@ pub fn place(ctx: &Ctx, change: &Change) -> Result<Place> {
 
 /// A change as its worktree holds it: the recorded one plus what was never saved.
 pub fn unsaved(ctx: &Ctx, change: &Change, place: &Place) -> Result<edges::Update> {
-    super::resolve::require_closed(change)?;
+    super::resolve::require_closed(ctx, change)?;
     if change.moved_outside() {
         return Err(Refusal::new(
             "moved-since",

@@ -564,7 +564,7 @@ fn is_marker(line: &[u8]) -> bool {
 }
 
 /// The marker lines of a file, without their line ends.
-fn marker_lines(ctx: &Ctx, blob: ObjectId) -> Result<Vec<Vec<u8>>> {
+pub(super) fn marker_lines(ctx: &Ctx, blob: ObjectId) -> Result<Vec<Vec<u8>>> {
     let blob = ctx.repo.find_blob(blob)?;
     // most files have no line to look at: one search instead of a walk through the lines
     if blob.data.find(b" STW ").is_none() || crate::patch_id::is_binary(&blob.data) {

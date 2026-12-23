@@ -71,7 +71,7 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
     let admin = trailer::worktree(ctx, cid)?;
     trailer::detached_head(ctx, &admin)?;
     let change = ctx.load(cid)?;
-    super::resolve::require_closed(&change)?;
+    super::resolve::require_closed(ctx, &change)?;
     let opts = Options {
         base: Some(change.base()?.to_string()),
         max_stack: absorb::DEFAULT_MAX_STACK as usize,

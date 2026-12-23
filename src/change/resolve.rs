@@ -28,6 +28,7 @@ use crate::conflicts::text::{Document, Refused};
 use crate::conflicts::Merge;
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::journal;
+use crate::oplog::undo::RETAINED_RUNS;
 use crate::oplog::undo_plan::shell_word;
 use crate::output::{p2s, short};
 use crate::replay::{chain, ReplayError};
@@ -37,11 +38,14 @@ pub(super) const NOTE: &str = "resolve";
 const BACKUPS: &str = "refs/stw/resolve-backup/";
 
 /// Refuse what moves or records the head while a resolve is open.
-pub(super) fn require_closed(change: &Change) -> Result<()> {
+pub(super) fn require_closed(ctx: &Ctx, change: &Change) -> Result<()> {
     if !change.local.contains_key(NOTE) {
         return Ok(());
     }
     let cid = &change.id;
+    if ctx.worktree_of(change).is_some_and(|path| !path.is_dir()) {
+        return Err(folder_gone(cid));
+    }
     Err(Refusal::new(
         "resolve-open",
         format!(
@@ -49,6 +53,139 @@ pub(super) fn require_closed(change: &Change) -> Result<()> {
              `stw change resolve {cid} --abort`"
         ),
         format!("stw change resolve {cid} --done"),
+    ))
+}
+
+fn folder_gone(cid: &str) -> Refusal {
+    let abort = format!("stw change resolve {cid} --abort");
+    Refusal::new(
+        "no-worktree",
+        format!(
+            "{cid} has a resolve open and its worktree folder is gone: `{abort}` leaves it, the saved head stays"
+        ),
+        abort,
+    )
+}
+
+/// Keep what the git dir of a worktree without its folder holds beyond the conflict commit, and put its HEAD on `to`.
+/// Returns the commit that keeps it.
+fn leave_admin(
+    ctx: &Ctx,
+    change: &Change,
+    note: &Value,
+    admin: &Path,
+    to: ObjectId,
+) -> Result<Option<ObjectId>> {
+    let (Some(head), None) = ctx.head_of(admin)? else {
+        return Ok(None);
+    };
+    let Some(at) = oid(&note["commit"]) else {
+        return Err(unread_note());
+    };
+    let index = git_runner::shared()
+        .run(
+            &ctx.main,
+            Op::Worktree(WorktreeOp::WriteTree(admin.join("index"))),
+        )
+        .ok()
+        .and_then(|out| output_id(&out.stdout).ok());
+    let mut kept = None;
+    let own = ![at, change.head, to].contains(&head);
+    let staged = index.filter(|index| {
+        [at, change.head, to, head]
+            .iter()
+            .all(|c| tree_of(&ctx.repo, *c).ok() != Some(*index))
+    });
+    if own || staged.is_some() {
+        let tree = match staged {
+            Some(index) => index,
+            None => tree_of(&ctx.repo, head)?,
+        };
+        let commit = backup_commit(ctx, tree, vec![head], "stw: index of an open resolve\n")?;
+        keep_ref(ctx, &change.id, commit)?;
+        kept = Some(commit);
+    }
+    if head != to {
+        let new = admin.join("HEAD.stw-new");
+        std::fs::write(&new, format!("{to}\n"))?;
+        std::fs::rename(new, admin.join("HEAD"))?;
+    }
+    Ok(kept)
+}
+
+/// Close the resolve of a Change whose worktree folder is gone: a stopped `--done` is finished, an open one is left.
+/// Returns what was kept.
+pub(super) fn close_gone(ctx: &Ctx, mut change: Change) -> Result<Option<ObjectId>> {
+    let Some(note) = change.local.get(NOTE).cloned() else {
+        return Ok(None);
+    };
+    if note["done"].is_object() {
+        finish(ctx, change, &note)?;
+        return Ok(None);
+    }
+    let kept = match close::place(ctx, &change)? {
+        Place::Gone { admin: Some(admin) } => {
+            leave_admin(ctx, &change, &note, &admin, change.head)?
+        }
+        _ => None,
+    };
+    set_note(ctx, &mut change, None)?;
+    Ok(kept)
+}
+
+fn unread_note() -> Refusal {
+    Refusal::failed("the note of the open resolve cannot be read")
+}
+
+/// A refusal of an open resolve that ends at `stw undo`, which needs the resolve left first.
+fn leave_first(cid: &str, mut refusal: Refusal) -> Refusal {
+    if matches!(
+        refusal.code,
+        "resolve-later-commit" | "resolve-unsupported" | "resolve-rewritten"
+    ) {
+        let abort = format!("stw change resolve {cid} --abort");
+        refusal.message = refusal
+            .message
+            .replace("`stw undo`", &format!("`{abort}`, then `stw undo`"));
+        refusal.next = abort;
+    }
+    refusal
+}
+
+/// Staged content that is not what its file holds is lost by a move of HEAD: refuse, whatever file beside the
+/// conflict it is.
+fn require_staged_fits(worktree: &Worktree, known: &BTreeSet<String>) -> Result<()> {
+    let status = worktree.git(WorktreeOp::StatusAll)?;
+    let mut rows = status.split(|b| *b == 0);
+    let mut lost = Vec::new();
+    while let Some(row) = rows.next() {
+        let (Some([staged, unstaged]), Some(path)) = (row.get(..2), row.get(3..)) else {
+            continue;
+        };
+        if matches!(staged, b'R' | b'C') {
+            rows.next();
+        }
+        let path = String::from_utf8_lossy(path).into_owned();
+        if !matches!(staged, b' ' | b'?' | b'!') && *unstaged != b' ' && !known.contains(&path) {
+            lost.push(path);
+        }
+    }
+    if lost.is_empty() {
+        return Ok(());
+    }
+    let words: Vec<String> = lost.iter().map(|p| shell_word(p)).collect();
+    let command = format!(
+        "git -C {} add -A -- {}",
+        shell_word(&p2s(&worktree.path)),
+        words.join(" ")
+    );
+    Err(Refusal::new(
+        "resolve-staged",
+        format!(
+            "what is staged differs from the file and would be lost: {}; commit it or stage the file again",
+            lost.iter().map(|p| display_text(p)).collect::<Vec<_>>().join(", ")
+        ),
+        command,
     ))
 }
 
@@ -297,6 +434,27 @@ fn files(ctx: &Ctx, cid: &str, record: &Record, at: ObjectId) -> Result<Vec<File
     Ok(found)
 }
 
+fn require_no_submodule(files: &[File]) -> Result<()> {
+    let link = |file: &&File| {
+        file.record
+            .terms
+            .terms()
+            .iter()
+            .any(|t| t.side.is_some_and(|s| s.mode == 0o160000))
+    };
+    match files.iter().find(link) {
+        None => Ok(()),
+        Some(file) => Err(Refusal::new(
+            "resolve-unsupported",
+            format!(
+                "{}: a submodule conflict is not resolved by stw; `stw undo` takes the rebase back",
+                file.shown()
+            ),
+            "stw undo",
+        )),
+    }
+}
+
 /// Every name that a file of `files` has.
 fn names(files: &[File]) -> BTreeSet<String> {
     files
@@ -475,6 +633,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
         &format!("stw change show {cid}"),
     )?;
     let files = files(ctx, &cid, &target.record, at)?;
+    require_no_submodule(&files)?;
     let note = json!({"record": target.record.commit.to_string(), "commit": at.to_string(),
                       "head": change.head.to_string()});
     set_note(ctx, &mut change, Some(note))?;
@@ -487,8 +646,52 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     Ok(report)
 }
 
+fn backup_commit(
+    ctx: &Ctx,
+    tree: ObjectId,
+    parents: Vec<ObjectId>,
+    message: &str,
+) -> Result<ObjectId> {
+    let committer =
+        crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
+            .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
+    Ok(ctx
+        .repo
+        .write_object(&gix::objs::Commit {
+            tree,
+            parents: parents.into(),
+            author: committer.clone(),
+            committer,
+            encoding: None,
+            message: message.into(),
+            extra_headers: Vec::new(),
+        })?
+        .detach())
+}
+
+/// The next free backup number of the Change; as many stay as of the other backups.
+fn keep_ref(ctx: &Ctx, cid: &str, commit: ObjectId) -> Result<()> {
+    let prefix = format!("{BACKUPS}{cid}/");
+    let mut old: Vec<(u64, String, ObjectId)> = ctx
+        .refs_below(&prefix)?
+        .into_iter()
+        .filter_map(|(name, id)| Some((name.strip_prefix(&prefix)?.parse().ok()?, name, id)))
+        .collect();
+    old.sort();
+    let number = old.last().map_or(0, |last| last.0) + 1;
+    let gone = (old.len() + 1).saturating_sub(RETAINED_RUNS);
+    let mut updates = vec![(format!("{prefix}{number}"), None, Some(commit))];
+    updates.extend(
+        old.into_iter()
+            .take(gone)
+            .map(|(_, name, id)| (name, Some(id), None)),
+    );
+    ctx.update_refs(&updates)
+}
+
 /// Keep what the worktree and its index hold of the files of the conflict, and the head, when any of them is not the
-/// conflict commit `at`. Returns the commit that keeps it: its first parent is that head, its second one the index.
+/// conflict commit `at`. Returns the commit that keeps it, its first parent that head and its second one the index,
+/// and whether it holds more than the files and the conflict commit show.
 fn keep(
     ctx: &Ctx,
     cid: &str,
@@ -496,48 +699,41 @@ fn keep(
     head: ObjectId,
     at: ObjectId,
     paths: &BTreeSet<String>,
-) -> Result<Option<ObjectId>> {
+) -> Result<Option<(ObjectId, bool)>> {
     let clean = tree_of(&ctx.repo, at)?;
     let index = worktree.index_tree()?;
     let files = worktree.tree_with(ctx, index, paths)?;
     if head == at && index == clean && files == clean {
         return Ok(None);
     }
-    let committer =
-        crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
-            .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
-    let commit = |tree: ObjectId, parents: Vec<ObjectId>, message: &str| -> Result<ObjectId> {
-        Ok(ctx
-            .repo
-            .write_object(&gix::objs::Commit {
-                tree,
-                parents: parents.into(),
-                author: committer.clone(),
-                committer: committer.clone(),
-                encoding: None,
-                message: message.into(),
-                extra_headers: Vec::new(),
-            })?
-            .detach())
-    };
-    let staged = commit(index, vec![head], "stw: index of an open resolve\n")?;
-    let kept = commit(files, vec![head, staged], "stw: files of an open resolve\n")?;
-    let prefix = format!("{BACKUPS}{cid}/");
-    let number = ctx.refs_below(&prefix)?.len() + 1;
-    ctx.update_refs(&[(format!("{prefix}{number}"), None, Some(kept))])?;
-    Ok(Some(kept))
+    let staged = backup_commit(ctx, index, vec![head], "stw: index of an open resolve\n")?;
+    let kept = backup_commit(
+        ctx,
+        files,
+        vec![head, staged],
+        "stw: files of an open resolve\n",
+    )?;
+    keep_ref(ctx, cid, kept)?;
+    Ok(Some((
+        kept,
+        head != at || (index != clean && index != files),
+    )))
 }
 
 fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
     let cid = change.id.clone();
-    let worktree = Worktree::of(ctx, &change)?;
     let (Some(at), Some(record)) = (oid(&note["commit"]), oid(&note["record"])) else {
-        return Err(Refusal::failed(
-            "the note of the open resolve cannot be read",
-        ));
+        return Err(unread_note());
     };
     let mut report = Report::new("aborted");
     report.field("id", json!(cid));
+    if matches!(close::place(ctx, &change)?, Place::Gone { .. }) {
+        let saved = change.head;
+        let kept = close_gone(ctx, change)?;
+        left(&mut report, &cid, saved, kept);
+        return Ok(report);
+    }
+    let worktree = Worktree::of(ctx, &change)?;
     if oid(&note["done"]["head"]) == Some(change.head) {
         return Err(Refusal::new(
             "resolve-done",
@@ -553,7 +749,10 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             .find(|one| one.commit == record)
             .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
         let paths = names(&files(ctx, &cid, &record, at)?);
-        kept = keep(ctx, &cid, &worktree, head, at, &paths)?;
+        if head != change.head {
+            require_staged_fits(&worktree, &paths)?;
+        }
+        kept = keep(ctx, &cid, &worktree, head, at, &paths)?.map(|(kept, _)| kept);
         worktree.restore(ctx, head, &paths)?;
         journal::kill_point("resolve-abort-after-restore");
         if head != change.head {
@@ -567,6 +766,11 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         }
     }
     set_note(ctx, &mut change, None)?;
+    left(&mut report, &cid, change.head, kept);
+    Ok(report)
+}
+
+fn left(report: &mut Report, cid: &str, head: ObjectId, kept: Option<ObjectId>) {
     let _ = writeln!(
         report.text,
         "{cid}: resolve left; the conflict is open as before"
@@ -577,9 +781,8 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             "what was edited is kept in {kept}: git show {kept}"
         );
     }
-    report.field("head", json!(change.head.to_string()));
+    report.field("head", json!(head.to_string()));
     report.field("kept", json!(kept.map(|id| id.to_string())));
-    Ok(report)
 }
 
 /// The paths that `--done` names, as names of the conflict. A path is read from the current directory when that lies in
@@ -648,23 +851,8 @@ fn take(
     let mut taken = BTreeMap::new();
     let mut missing = Vec::new();
     let mut open = Vec::new();
+    require_no_submodule(files)?;
     for file in files {
-        if file
-            .record
-            .terms
-            .terms()
-            .iter()
-            .any(|t| t.side.is_some_and(|s| s.mode == 0o160000))
-        {
-            return Err(Refusal::new(
-                "resolve-unsupported",
-                format!(
-                    "{}: a submodule conflict is not resolved by stw",
-                    file.shown()
-                ),
-                "stw undo",
-            ));
-        }
         let now = entry(&ctx.repo, tree, &file.path)?;
         for also in file.also.iter().filter(|name| named.contains(*name)) {
             taken.insert(also.clone(), entry(&ctx.repo, tree, also)?);
@@ -697,6 +885,31 @@ fn take(
             _ => {}
         }
         taken.insert(file.path.clone(), now);
+    }
+    // a file without a view is taken as it is: it must not bring a marker line that no side has
+    let mut sides = BTreeSet::new();
+    for file in files {
+        for side in file.record.terms.terms().iter().filter_map(|t| t.side) {
+            if matches!(side.mode & 0o170000, 0o100000 | 0o120000) {
+                sides.extend(conflict_gate::marker_lines(ctx, side.oid)?);
+            }
+        }
+    }
+    let viewed: BTreeSet<&String> = files
+        .iter()
+        .filter(|f| f.view.is_some())
+        .map(|f| &f.path)
+        .collect();
+    for (path, now) in &taken {
+        let Some((mode, blob)) = now else { continue };
+        if !viewed.contains(path)
+            && matches!(u32::from(*mode) & 0o170000, 0o100000 | 0o120000)
+            && conflict_gate::marker_lines(ctx, *blob)?
+                .iter()
+                .any(|line| !sides.contains(line))
+        {
+            open.push(format!("{} (marker lines of stw)", display_text(path)));
+        }
     }
     if !open.is_empty() {
         return Err(Refusal::new(
@@ -885,6 +1098,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     let files = files(ctx, &cid, &target.record, at)?;
     let known = names(&files);
     require_own_commits_fit(ctx, &cid, head, at, &known)?;
+    require_staged_fits(&worktree, &known)?;
     let named = named_paths(&worktree, &cid, given, &known)?;
     let tree = worktree.tree_with(ctx, tree_of(&ctx.repo, at)?, &known)?;
     let taken = take(ctx, &cid, &files, &named, tree)?;
@@ -975,6 +1189,19 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         head,
         new_head,
     )?);
+    // a file at another name of a conflict file that is not taken is one's own
+    let conflict = tree_of(&ctx.repo, at)?;
+    for name in known.iter().filter(|name| !taken.contains_key(*name)) {
+        let there = worktree
+            .path
+            .join(name)
+            .symlink_metadata()
+            .is_ok_and(|m| !m.is_dir());
+        let before = entry(&ctx.repo, conflict, name)?;
+        if (there && before.is_none()) || entry(&ctx.repo, tree, name)? != before {
+            in_the_way.push(name.clone());
+        }
+    }
     if !in_the_way.is_empty() {
         return Err(Refusal::new(
             "resolve-in-the-way",
@@ -1060,18 +1287,27 @@ fn resolution(
 /// Move the worktree and the saved head to the result that the note holds. Every step that is done already is left.
 fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
     let cid = change.id.clone();
-    let worktree = Worktree::of(ctx, &change)?;
     let (Some(at), Some(record), Some(new)) = (
         oid(&note["commit"]),
         oid(&note["record"]),
         oid(&note["done"]["head"]),
     ) else {
-        return Err(Refusal::failed(
-            "the note of the open resolve cannot be read",
-        ));
+        return Err(unread_note());
     };
     let mut kept = None;
-    if change.head != new {
+    let place = close::place(ctx, &change)?;
+    if let (Place::Gone { admin }, true) = (&place, change.head != new) {
+        let mut log = Vec::new();
+        if let Some(admin) = admin {
+            kept = leave_admin(ctx, &change, note, admin, new)?;
+            log = edges::reflog(admin);
+        }
+        let mut update = edges::update(ctx, &change, new, &log)?;
+        update.mark_resolved(&note["done"]);
+        update.change.local.remove(NOTE);
+        write_update(ctx, &change, &update)?;
+    } else if change.head != new {
+        let worktree = Worktree::of(ctx, &change)?;
         let head = worktree.head(ctx, &cid)?;
         if head != new {
             let record = conflict_records::current(ctx, &cid)?
@@ -1079,8 +1315,26 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
                 .find(|one| one.commit == record)
                 .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
             let paths = names(&files(ctx, &cid, &record, at)?);
+            require_staged_fits(&worktree, &paths)?;
+            let (conflict, solved) = (tree_of(&ctx.repo, at)?, tree_of(&ctx.repo, new)?);
+            for name in &paths {
+                let file = worktree.path.join(name);
+                if file.symlink_metadata().is_ok_and(|m| !m.is_dir())
+                    && entry(&ctx.repo, conflict, name)?.is_none()
+                    && entry(&ctx.repo, solved, name)?.is_none()
+                {
+                    return Err(Refusal::new(
+                        "resolve-in-the-way",
+                        format!(
+                            "a file of one's own stands at {}; move it away first",
+                            display_text(name)
+                        ),
+                        format!("stw change resolve {cid}"),
+                    ));
+                }
+            }
             let backup = keep(ctx, &cid, &worktree, head, at, &paths)?;
-            kept = backup.filter(|_| head != at);
+            kept = backup.filter(|(_, more)| *more).map(|(kept, _)| kept);
             worktree.restore(ctx, head, &paths)?;
             journal::kill_point("resolve-after-restore");
         }
@@ -1151,19 +1405,28 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
 pub(super) fn run(ctx: &Ctx, cid: &str, given: Option<Vec<String>>, leave: bool) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
-    let note = change.local.get(NOTE).cloned();
-    match note {
-        Some(note) if leave => abort(ctx, change, &note),
-        Some(note) if note["done"].is_object() => finish(ctx, change, &note),
-        Some(note) => match given {
+    let Some(note) = change.local.get(NOTE).cloned() else {
+        if leave || given.is_some() {
+            return Err(Refusal::new(
+                "resolve-not-open",
+                format!("{cid} has no resolve open"),
+                format!("stw change resolve {cid}"),
+            ));
+        }
+        return open(ctx, change, None);
+    };
+    let gone = matches!(close::place(ctx, &change)?, Place::Gone { .. });
+    let out = if note["done"].is_object() && !leave {
+        finish(ctx, change, &note)
+    } else if leave {
+        abort(ctx, change, &note)
+    } else if gone {
+        Err(folder_gone(cid))
+    } else {
+        match given {
             Some(given) => done(ctx, change, &note, &given),
             None => open(ctx, change, Some(note)),
-        },
-        None if leave || given.is_some() => Err(Refusal::new(
-            "resolve-not-open",
-            format!("{cid} has no resolve open"),
-            format!("stw change resolve {cid}"),
-        )),
-        None => open(ctx, change, None),
-    }
+        }
+    };
+    out.map_err(|refusal| leave_first(cid, refusal))
 }

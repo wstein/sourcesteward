@@ -121,7 +121,7 @@ pub(super) fn save_reporting(
     };
     let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
     let change = ctx.load(&cid)?;
-    super::resolve::require_closed(&change)?;
+    super::resolve::require_closed(ctx, &change)?;
     let look = format!("stw change show {cid}");
     if change.closed {
         return Err(Refusal::new(

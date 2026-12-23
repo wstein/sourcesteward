@@ -1029,35 +1029,42 @@ worktree moved, `stw change save ID` records it, and `stw undo` works from there
 
 ### Resolving
 
-`stw change resolve ID` opens the oldest open conflict. It needs the worktree of the Change at its saved head and without
-uncommitted work, and moves it (detached) to the conflict commit. The saved head does not move.
+`stw change resolve ID` opens the oldest open conflict. It needs the worktree of the Change at its saved head and
+without uncommitted work, and moves it (detached) to the conflict commit. The saved head does not move.
 
-- Edit: replace every marker block by the wanted text, then run `stw change resolve ID --done`. The files are read from
-  the worktree and checked against the recorded sides: a block that is left is refused (`resolve-open-blocks`), and any
-  change outside the blocks or a damaged marker line too (`resolve-parse-mismatch`). Nothing is written then.
-- A file without marker blocks (binary, deleted on one side, mode, file against folder) has to be named: `--done PATH...`
-  takes each named file as it is now, or as deleted. A submodule conflict is not resolved.
-- `--done` writes the conflict commit again and computes the commits above it from the commits that the rebase replayed.
-  A conflict that remains is recorded and named as the next one; markers are never nested. After the last one the Change
-  can land again, after a review: an older CLEAR does not carry.
-- A commit or an amend made while the conflict is open is replaced by the solved commit, and kept: the output names it.
-  A commit that also changes other files is refused with the command that takes it apart.
-- Uncommitted work in other files stays and is no part of the resolution.
+- Edit: replace every marker block by the wanted text, then run `stw change resolve ID --done`. The files are read
+  from the worktree and checked against the recorded sides: a block that is left is refused (`resolve-open-blocks`),
+  and any change outside the blocks or a damaged marker line too (`resolve-parse-mismatch`). Nothing is written
+  then.
+- A file without marker blocks (binary, deleted on one side, mode, file against folder) has to be named: `--done
+  PATH...` takes each named file as it is now, or as deleted. A submodule conflict is not opened: `stw undo` takes
+  the rebase back. A named file with a marker line of `stw` that no side has is refused.
+- `--done` writes the conflict commit again and computes the commits above it from the commits that the rebase
+  replayed. A conflict that remains is recorded and named as the next one; markers are never nested. After the last
+  one the Change can land again, after a review: an older CLEAR does not carry.
+- A commit or an amend made while the conflict is open is replaced by the solved commit, and kept: the output names
+  it. A commit that also changes other files is refused with the command that takes it apart.
+- Uncommitted work in other files stays and is no part of the resolution. Refused, with nothing touched: a staged
+  change that differs from its file (`resolve-staged`), and a file of one's own where the commits or an old name of
+  a conflict file would be written (`resolve-in-the-way`).
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
-  `refs/stw/resolve-backup/`.
-- `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave only
-  `stw undo`.
-- While a resolve is open, `rewrite reword`, `save`, `commit`, `rebase`, `land`, `publish`, `abandon`, `absorb`, `stw undo` and `redo`
-  refuse the Change with `resolve-open`. A `--done` that was stopped is finished by the next call.
+  `refs/stw/resolve-backup/`; the ten newest of a Change stay.
+- `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave
+  only `stw undo`.
+- While a resolve is open, `rewrite reword`, `save`, `commit`, `rebase`, `land`, `publish`, `abandon`, `absorb`,
+  `stw undo` and `redo` refuse the Change with `resolve-open`. A `--done` that was stopped is finished by the next
+  call. When the worktree folder is gone, `--abort` leaves the resolve and `abandon` goes on as without it; the
+  saved head stays.
 - `stw undo` takes a `--done` back. Opening and `--abort` save nothing and are no journal step.
-- Refused: a conflict commit or a commit of the rebase that was rewritten since (`resolve-rewritten`), and a later commit
-  of your own that changes a file that is in conflict below it (`resolve-later-commit`). `stw undo` is the way out.
+- Refused: a conflict commit or a commit of the rebase that was rewritten since (`resolve-rewritten`), and a later
+  commit of your own that changes a file that is in conflict below it (`resolve-later-commit`). Leave with
+  `--abort`, then `stw undo`.
 
-They also refuse with `conflict-markers` when those commits bring a new whole marker line of `stw`, with or without a
-record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven characters and nothing after
-the numbers. Resolve the block. An example of such a line in documentation or a test passes when it is indented, or
-when anything else stands on the line. A line that the branch already had passes, also in another file or with another
-line end.
+The commands named above also refuse with `conflict-markers` when those commits bring a new whole marker line of
+`stw`, with or without a record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven
+characters and nothing after the numbers. Resolve the block. An example of such a line in documentation or a test
+passes when it is indented, or when anything else stands on the line. A line that the branch already had passes,
+also in another file or with another line end.
 
 An older `stw` does not know these refusals.
 

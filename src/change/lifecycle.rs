@@ -17,7 +17,19 @@ pub(super) fn abandon(
     if discard {
         repair::require_owner(ctx, &cid, "abandons it with --discard")?;
     }
-    let place = close::place(ctx, &change)?;
+    let mut change = change;
+    let mut place = close::place(ctx, &change)?;
+    // a resolve has no way on without its folder: it is left first, as `resolve --abort` does
+    if matches!(place, close::Place::Gone { .. }) && change.local.contains_key(resolve::NOTE) {
+        if dry_run {
+            change.local.remove(resolve::NOTE);
+            place = close::Place::Gone { admin: None };
+        } else {
+            resolve::close_gone(ctx, change)?;
+            change = ctx.load(&cid)?;
+            place = close::place(ctx, &change)?;
+        }
+    }
     // the edge to the worktree head would repeat an earlier head in the record: the same refusal as `save`
     if let Some((_, admin)) = place.here() {
         if !change.moved_outside() {
