@@ -160,7 +160,12 @@ impl Worktree {
         for path in paths {
             if entry(&ctx.repo, tree, path)?.is_some() || entry(&ctx.repo, index, path)?.is_some() {
                 known.push(path.clone());
-            } else if self.path.join(path).symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+            } else if self
+                .path
+                .join(path)
+                .symlink_metadata()
+                .is_ok_and(|m| !m.is_dir())
+            {
                 std::fs::remove_file(self.path.join(path))?;
             }
         }
@@ -172,19 +177,29 @@ impl Worktree {
 }
 
 fn hex(id: ObjectId) -> Result<Hex40> {
-    Hex40::parse(&id.to_string()).ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))
+    Hex40::parse(&id.to_string())
+        .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))
 }
 
 fn output_id(out: &[u8]) -> Result<ObjectId> {
-    ObjectId::from_hex(out.trim_ascii()).map_err(|e| Refusal::failed(format!("git write-tree: {e}")))
+    ObjectId::from_hex(out.trim_ascii())
+        .map_err(|e| Refusal::failed(format!("git write-tree: {e}")))
 }
 
 fn tree_of(repo: &gix::Repository, commit: ObjectId) -> Result<ObjectId> {
-    Ok(repo.find_commit(commit)?.tree_id().map_err(|e| Refusal::failed(e.to_string()))?.detach())
+    Ok(repo
+        .find_commit(commit)?
+        .tree_id()
+        .map_err(|e| Refusal::failed(e.to_string()))?
+        .detach())
 }
 
 fn parents(repo: &gix::Repository, commit: ObjectId) -> Result<Vec<ObjectId>> {
-    Ok(repo.find_commit(commit)?.parent_ids().map(|id| id.detach()).collect())
+    Ok(repo
+        .find_commit(commit)?
+        .parent_ids()
+        .map(|id| id.detach())
+        .collect())
 }
 
 /// The mode and id at `path`, a folder too.
@@ -213,7 +228,11 @@ impl File {
             .terms()
             .iter()
             .map(|term| {
-                let text = term.label.split(['\u{1e}', '\u{1f}']).next().unwrap_or_default();
+                let text = term
+                    .label
+                    .split(['\u{1e}', '\u{1f}'])
+                    .next()
+                    .unwrap_or_default();
                 (display_text(text), term.side.map(|side| side.oid))
             })
             .collect()
@@ -252,14 +271,19 @@ fn files(ctx: &Ctx, cid: &str, record: &Record, at: ObjectId) -> Result<Vec<File
             .ok_or_else(|| Refusal::failed("a conflict record names no valid path"))?;
         let path = text_path(&raw, cid)?;
         let mut also = Vec::new();
-        for name in former_names(&one.terms).into_iter().chain(suggested_name(&one.terms)) {
+        for name in former_names(&one.terms)
+            .into_iter()
+            .chain(suggested_name(&one.terms))
+        {
             also.push(text_path(&name, cid)?);
         }
         let there = entry(&mem, tree, &path)?;
         let view = match view(&mem, &one.terms)? {
             Some(document) if document.blocks().next().is_some() => {
                 let text = mem.write_blob(document.render())?.detach();
-                there.is_some_and(|(_, oid)| oid == text).then_some(document)
+                there
+                    .is_some_and(|(_, oid)| oid == text)
+                    .then_some(document)
             }
             _ => None,
         };
@@ -343,7 +367,11 @@ fn describe(report: &mut Report, ctx: &Ctx, cid: &str, at: ObjectId, files: &[Fi
     let mut rows = Vec::new();
     for file in files {
         if file.view.is_some() {
-            let _ = writeln!(report.text, "  {}: replace every marker block by the wanted text", file.shown());
+            let _ = writeln!(
+                report.text,
+                "  {}: replace every marker block by the wanted text",
+                file.shown()
+            );
         } else {
             named.push(shell_word(&file.path));
             let _ = writeln!(
@@ -373,7 +401,10 @@ fn describe(report: &mut Report, ctx: &Ctx, cid: &str, at: ObjectId, files: &[Fi
     report.field("commit", json!(at.to_string()));
     report.field("files", json!(rows));
     report.next(done, "take the solved files");
-    report.next(format!("stw change resolve {cid} --abort"), "leave the conflict open");
+    report.next(
+        format!("stw change resolve {cid} --abort"),
+        "leave the conflict open",
+    );
     Ok(())
 }
 
@@ -391,11 +422,19 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     let mut report = Report::new("opened");
     if let Some(note) = note {
         let (Some(at), Some(record)) = (oid(&note["commit"]), oid(&note["record"])) else {
-            return Err(Refusal::failed("the note of the open resolve cannot be read"));
+            return Err(Refusal::failed(
+                "the note of the open resolve cannot be read",
+            ));
         };
         // stopped before the worktree moved
         if at != change.head && worktree.head(ctx, &cid)? == change.head {
-            land::require_prepare_worktree(ctx, &worktree.path, &worktree.admin, change.head, "git status")?;
+            land::require_prepare_worktree(
+                ctx,
+                &worktree.path,
+                &worktree.admin,
+                change.head,
+                "git status",
+            )?;
             worktree.move_to(at)?;
         }
         let record = conflict_records::current(ctx, &cid)?
@@ -417,7 +456,10 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
         } else {
             Refusal::new(
                 "resolve-elsewhere",
-                format!("{cid} has its conflict from its base: {}", others.join(", ")),
+                format!(
+                    "{cid} has its conflict from its base: {}",
+                    others.join(", ")
+                ),
                 format!("stw change show {cid}"),
             )
         });
@@ -461,8 +503,9 @@ fn keep(
     if head == at && index == clean && files == clean {
         return Ok(None);
     }
-    let committer = crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
-        .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
+    let committer =
+        crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
+            .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
     let commit = |tree: ObjectId, parents: Vec<ObjectId>, message: &str| -> Result<ObjectId> {
         Ok(ctx
             .repo
@@ -489,7 +532,9 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
     let cid = change.id.clone();
     let worktree = Worktree::of(ctx, &change)?;
     let (Some(at), Some(record)) = (oid(&note["commit"]), oid(&note["record"])) else {
-        return Err(Refusal::failed("the note of the open resolve cannot be read"));
+        return Err(Refusal::failed(
+            "the note of the open resolve cannot be read",
+        ));
     };
     let mut report = Report::new("aborted");
     report.field("id", json!(cid));
@@ -513,18 +558,24 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         journal::kill_point("resolve-abort-after-restore");
         if head != change.head {
             worktree.move_beside(change.head).map_err(|refusal| {
-            Refusal::failed(format!(
-                "{}; what was edited is kept{}",
-                refusal.message,
-                kept.map_or_else(String::new, |kept| format!(" in {kept}"))
-            ))
+                Refusal::failed(format!(
+                    "{}; what was edited is kept{}",
+                    refusal.message,
+                    kept.map_or_else(String::new, |kept| format!(" in {kept}"))
+                ))
             })?;
         }
     }
     set_note(ctx, &mut change, None)?;
-    let _ = writeln!(report.text, "{cid}: resolve left; the conflict is open as before");
+    let _ = writeln!(
+        report.text,
+        "{cid}: resolve left; the conflict is open as before"
+    );
     if let Some(kept) = kept {
-        let _ = writeln!(report.text, "what was edited is kept in {kept}: git show {kept}");
+        let _ = writeln!(
+            report.text,
+            "what was edited is kept in {kept}: git show {kept}"
+        );
     }
     report.field("head", json!(change.head.to_string()));
     report.field("kept", json!(kept.map(|id| id.to_string())));
@@ -572,7 +623,11 @@ fn named_paths(
                 format!(
                     "{} is no file of the open conflict of {cid}: {}",
                     display_text(one),
-                    known.iter().map(|p| display_text(p)).collect::<Vec<_>>().join(", ")
+                    known
+                        .iter()
+                        .map(|p| display_text(p))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 format!("stw change resolve {cid}"),
             ));
@@ -594,10 +649,19 @@ fn take(
     let mut missing = Vec::new();
     let mut open = Vec::new();
     for file in files {
-        if file.record.terms.terms().iter().any(|t| t.side.is_some_and(|s| s.mode == 0o160000)) {
+        if file
+            .record
+            .terms
+            .terms()
+            .iter()
+            .any(|t| t.side.is_some_and(|s| s.mode == 0o160000))
+        {
             return Err(Refusal::new(
                 "resolve-unsupported",
-                format!("{}: a submodule conflict is not resolved by stw", file.shown()),
+                format!(
+                    "{}: a submodule conflict is not resolved by stw",
+                    file.shown()
+                ),
                 "stw undo",
             ));
         }
@@ -605,7 +669,8 @@ fn take(
         for also in file.also.iter().filter(|name| named.contains(*name)) {
             taken.insert(also.clone(), entry(&ctx.repo, tree, also)?);
         }
-        let chosen = named.contains(&file.path) || file.also.iter().any(|name| named.contains(name));
+        let chosen =
+            named.contains(&file.path) || file.also.iter().any(|name| named.contains(name));
         match (&file.view, now) {
             (Some(document), Some((mode, blob))) if mode & 0o170000 == 0o100000 => {
                 let edited = ctx.repo.find_blob(blob)?;
@@ -636,7 +701,10 @@ fn take(
     if !open.is_empty() {
         return Err(Refusal::new(
             "resolve-open-blocks",
-            format!("marker blocks are left in {}; nothing was written", open.join("; ")),
+            format!(
+                "marker blocks are left in {}; nothing was written",
+                open.join("; ")
+            ),
             format!("stw change resolve {cid} --done"),
         ));
     }
@@ -650,7 +718,11 @@ fn take(
             "resolve-confirm",
             format!(
                 "name what is to be taken as it is now, a missing file as deleted: {}. `{command}`",
-                missing.iter().map(|p| display_text(p)).collect::<Vec<_>>().join(", ")
+                missing
+                    .iter()
+                    .map(|p| display_text(p))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             command,
         ));
@@ -682,15 +754,18 @@ fn solved_commit(
                     0o040000 => EntryKind::Tree,
                     _ => EntryKind::Blob,
                 };
-                editor.upsert(path, kind, *id).map_err(|e| failed(e.to_string()))?;
+                editor
+                    .upsert(path, kind, *id)
+                    .map_err(|e| failed(e.to_string()))?;
             }
         }
     }
     let tree = editor.write().map_err(|e| failed(e.to_string()))?.detach();
     let decoded = commit.decode().map_err(|e| failed(e.to_string()))?;
     let author = decoded.author().map_err(|e| failed(e.to_string()))?;
-    let mut committer = crate::replay::configured_committer(repo, gix::date::Time::now_local_or_utc())
-        .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
+    let mut committer =
+        crate::replay::configured_committer(repo, gix::date::Time::now_local_or_utc())
+            .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
     loop {
         let new = repo
             .write_object(&gix::objs::Commit {
@@ -735,7 +810,13 @@ fn replayed<T>(cid: &str, result: std::result::Result<T, ReplayError>) -> Result
 }
 
 /// The head that the session stands on must still be the conflict commit, or commits on it that touch only its files.
-fn require_own_commits_fit(ctx: &Ctx, cid: &str, head: ObjectId, at: ObjectId, paths: &BTreeSet<String>) -> Result<()> {
+fn require_own_commits_fit(
+    ctx: &Ctx,
+    cid: &str,
+    head: ObjectId,
+    at: ObjectId,
+    paths: &BTreeSet<String>,
+) -> Result<()> {
     if head == at {
         return Ok(());
     }
@@ -769,15 +850,21 @@ fn require_own_commits_fit(ctx: &Ctx, cid: &str, head: ObjectId, at: ObjectId, p
 fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result<Report> {
     let cid = change.id.clone();
     let worktree = Worktree::of(ctx, &change)?;
-    let (Some(at), Some(record), Some(saved)) =
-        (oid(&note["commit"]), oid(&note["record"]), oid(&note["head"]))
-    else {
-        return Err(Refusal::failed("the note of the open resolve cannot be read"));
+    let (Some(at), Some(record), Some(saved)) = (
+        oid(&note["commit"]),
+        oid(&note["record"]),
+        oid(&note["head"]),
+    ) else {
+        return Err(Refusal::failed(
+            "the note of the open resolve cannot be read",
+        ));
     };
     if change.head != saved || change.moved_outside() {
         return Err(Refusal::new(
             "moved-since",
-            format!("{cid}: the saved head moved since the resolve was opened; leave it with --abort"),
+            format!(
+                "{cid}: the saved head moved since the resolve was opened; leave it with --abort"
+            ),
             format!("stw change resolve {cid} --abort"),
         ));
     }
@@ -810,21 +897,33 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
         .collect();
     let stands = copies(&restores, derived);
-    let from = range.iter().position(|c| *c == at).ok_or_else(|| rewritten(&cid))?;
+    let from = range
+        .iter()
+        .position(|c| *c == at)
+        .ok_or_else(|| rewritten(&cid))?;
     let to = range
         .iter()
         .rposition(|c| stands.contains(c))
         .filter(|to| *to >= from)
         .ok_or_else(|| rewritten(&cid))?;
-    let committer = crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
-        .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
+    let committer =
+        crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
+            .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
     let mem = crate::replay::sandbox(&ctx.repo)?;
-    let known_stands: Vec<ObjectId> = std::iter::once(at).chain(target.record.resolved_by).collect();
+    let known_stands: Vec<ObjectId> = std::iter::once(at)
+        .chain(target.record.resolved_by)
+        .collect();
     let solved = solved_commit(&mem, at, &taken, &known_stands)?;
     let origin = &target.record.origin;
     let (kept, computed) = replayed(
         &cid,
-        replay_keeping(&mem, solved, target.record.source, origin.old_head, &committer),
+        replay_keeping(
+            &mem,
+            solved,
+            target.record.source,
+            origin.old_head,
+            &committer,
+        ),
     )?;
     let mut open_paths = known.clone();
     for one in &pending {
@@ -837,7 +936,10 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     for commit in &range[to + 1..] {
         let parent = parents(&ctx.repo, *commit)?[0];
         let touched = changed_paths(ctx, parent, *commit)?;
-        if touched.iter().any(|p| open_paths.contains(String::from_utf8_lossy(p).as_ref())) {
+        if touched
+            .iter()
+            .any(|p| open_paths.contains(String::from_utf8_lossy(p).as_ref()))
+        {
             return Err(later_commit(&cid, *commit));
         }
     }
@@ -867,7 +969,12 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         .map(|path| String::from_utf8_lossy(path).into_owned())
         .filter(|path| !known.contains(path))
         .collect();
-    in_the_way.extend(land::ignored_in_the_way(&reading, &worktree.path, head, new_head)?);
+    in_the_way.extend(land::ignored_in_the_way(
+        &reading,
+        &worktree.path,
+        head,
+        new_head,
+    )?);
     if !in_the_way.is_empty() {
         return Err(Refusal::new(
             "resolve-in-the-way",
@@ -882,7 +989,14 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     let _repository = ctx.repo_lock()?;
     let now = u64::try_from(gix::date::Time::now_utc().seconds).unwrap_or_default();
     let mut events = vec![resolution(&target.record, &taken, solved, now)?];
-    let mut fresh = records(&kept, &cid, "change resolve", origin.onto, origin.old_head, now);
+    let mut fresh = records(
+        &kept,
+        &cid,
+        "change resolve",
+        origin.onto,
+        origin.old_head,
+        now,
+    );
     for record in &mut fresh {
         record.origin.kind = OriginKind::ResolvePropagate;
     }
@@ -952,7 +1066,9 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         oid(&note["record"]),
         oid(&note["done"]["head"]),
     ) else {
-        return Err(Refusal::failed("the note of the open resolve cannot be read"));
+        return Err(Refusal::failed(
+            "the note of the open resolve cannot be read",
+        ));
     };
     let mut kept = None;
     if change.head != new {
@@ -986,7 +1102,10 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
     let change = fresh.load(&cid)?;
     let _ = writeln!(report.text, "{cid}: resolved; head: {}", change.head);
     if let Some(kept) = kept {
-        let _ = writeln!(report.text, "your commit is replaced by the solved one and kept in {kept}: git show {kept}");
+        let _ = writeln!(
+            report.text,
+            "your commit is replaced by the solved one and kept in {kept}: git show {kept}"
+        );
     }
     report.field("id", json!(cid));
     report.field("head", json!(change.head.to_string()));
@@ -1003,14 +1122,24 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             let _ = writeln!(
                 report.text,
                 "next conflict: {} in commit {}",
-                files.iter().map(|p| display_text(p)).collect::<Vec<_>>().join(", "),
+                files
+                    .iter()
+                    .map(|p| display_text(p))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 short(&at.to_string())
             );
-            report.next(format!("stw change resolve {cid}"), "open the next conflict");
+            report.next(
+                format!("stw change resolve {cid}"),
+                "open the next conflict",
+            );
             json!({"commit": at.to_string(), "files": files})
         }
         None => {
-            let _ = writeln!(report.text, "no open conflict; a review is needed: an older CLEAR does not carry");
+            let _ = writeln!(
+                report.text,
+                "no open conflict; a review is needed: an older CLEAR does not carry"
+            );
             report.next(format!("stw change show {cid}"), "look at the result");
             Value::Null
         }

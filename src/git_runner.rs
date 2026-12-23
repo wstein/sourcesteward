@@ -749,7 +749,9 @@ impl WorktreeOp {
                 }
             }
             Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
-            Self::ResetBeside { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
+            Self::ResetBeside { target } => {
+                v(&["reset", "--keep", "--quiet", target.as_str(), "--"])
+            }
             Self::RestorePaths { paths } => {
                 let mut args = v(&["restore", "--source=HEAD", "--staged", "--worktree", "--"]);
                 args.extend(paths.iter().cloned());

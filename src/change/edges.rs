@@ -321,9 +321,9 @@ fn amend_evidence(log: &[Entry], new: ObjectId, old: ObjectId) -> bool {
 /// The head before the rebase that ended at `new`, if the reflog shows one: the entry before its `(start)`. A rebase that
 /// was aborted, or whose start is not in the log, shows none.
 fn rebase_start(log: &[Entry], new: ObjectId) -> Option<ObjectId> {
-    let at = log
-        .iter()
-        .position(|e| e.new == new && !moving(&e.subject) && action(&e.subject).contains("rebase"))?;
+    let at = log.iter().position(|e| {
+        e.new == new && !moving(&e.subject) && action(&e.subject).contains("rebase")
+    })?;
     for j in at + 1..log.len() {
         let kind = action(&log[j].subject);
         if kind.ends_with("(abort)") {
@@ -353,7 +353,11 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
     let mut seen = BTreeSet::new();
     while seen.insert(at) {
         if changed && (at == old || is_ancestor(&ctx.repo, old, at)?) {
-            let how = if remade { Taken::Remade } else { Taken::Rebased };
+            let how = if remade {
+                Taken::Remade
+            } else {
+                Taken::Rebased
+            };
             return Ok((!rebased && !remade) || all_taken_over(ctx, old, new, how)?);
         }
         // a reset or checkout right below commits of this worktree: they were made after it, on other ground. After a
@@ -685,8 +689,10 @@ impl Update {
             // the worktree was at the rebased head and went on from there: the conflicts of that head go along
             if let Some(seen) = oid(&note["head"]).filter(|seen| log.iter().any(|e| e.new == *seen))
             {
-                self.change
-                    .add_fact("conflicted-head", serde_json::json!({"v": seen.to_string()}));
+                self.change.add_fact(
+                    "conflicted-head",
+                    serde_json::json!({"v": seen.to_string()}),
+                );
                 self.change.local.remove(REBASE_NOTE);
             }
             return;
@@ -932,11 +938,13 @@ fn moved_base(ctx: &Ctx, cid: &str, base: ObjectId, old: ObjectId, head: ObjectI
     {
         return Ok(Base::Stays);
     }
-    Ok(if super::trailer::drops_work(ctx, cid, base, own, on_head)? {
-        Base::Held(own)
-    } else {
-        Base::Moved(own)
-    })
+    Ok(
+        if super::trailer::drops_work(ctx, cid, base, own, on_head)? {
+            Base::Held(own)
+        } else {
+            Base::Moved(own)
+        },
+    )
 }
 
 /// The first free number of `pred/<n>`: every ref so far came with a fact of one of these kinds.
