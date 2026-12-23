@@ -154,14 +154,15 @@ fn report_changes(
     with_untracked: bool,
     interrupt: &Arc<AtomicBool>,
 ) -> Result<Changes> {
-    let original = match collect_changes(repo, with_untracked, false, interrupt) {
-        Ok(changes) => return Ok(changes),
-        Err(err) => err,
-    };
+    let original = collect_changes(repo, with_untracked, false, interrupt);
     if interrupt.load(Ordering::SeqCst) {
-        return Err(original);
+        return original;
     }
-    let unreadable = Arc::new(Mutex::new(BTreeSet::new()));
+    let checked = unreadable_checkouts(repo, interrupt);
+    if checked.is_empty() && original.is_ok() {
+        return original;
+    }
+    let unreadable = Arc::new(Mutex::new(checked));
     let items = status_with_refused_module_paths(
         repo,
         with_untracked,
@@ -171,11 +172,30 @@ fn report_changes(
     )?;
     let unreadable = unreadable.lock().expect("submodule status lock").clone();
     if unreadable.is_empty() {
-        return Err(original);
+        return original;
     }
     let mut found = summarize_changes(repo, items.into_iter().map(Ok), false, interrupt)?;
     found.unreadable_submodules = unreadable;
     Ok(found)
+}
+
+/// A submodule walker can return no status for an unavailable checkout or stop at a changed HEAD before reading its
+/// objects and index. Check only the existing index-based inventory of initialized checkouts, for reporting alone.
+fn unreadable_checkouts(repo: &gix::Repository, interrupt: &AtomicBool) -> BTreeSet<PathBuf> {
+    let Some(root) = repo.workdir() else {
+        return BTreeSet::new();
+    };
+    repo::list_repos(root)
+        .into_iter()
+        .skip(1)
+        .take_while(|_| !interrupt.load(Ordering::SeqCst))
+        .filter_map(|r| {
+            let readable = repo::open(&r.path).is_ok_and(|child| {
+                child.head_tree_id_or_empty().is_ok() && child.index_or_empty().is_ok()
+            });
+            (!readable).then_some(r.path)
+        })
+        .collect()
 }
 
 fn summarize_changes(
@@ -331,6 +351,16 @@ impl gix::status::plumbing::index_as_worktree::traits::SubmoduleStatus for Accep
             return Ok(None);
         };
         if self.ignore || crate::repo::path_rejection(root, path_str).is_some() {
+            return Ok(None);
+        }
+        if self.unreadable.as_ref().is_some_and(|unreadable| {
+            let checkout = root.join(path_str);
+            unreadable
+                .lock()
+                .expect("submodule status lock")
+                .iter()
+                .any(|path| path.starts_with(&checkout))
+        }) {
             return Ok(None);
         }
         let modules = repo.submodules()?;
@@ -1329,6 +1359,7 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     }
     // what could not be read is never read as clean
     if s.changes_unknown
+        || !s.changes.unreadable_submodules.is_empty()
         || s.worktree_list.iter().flatten().any(|w| w.unread)
         || has_unread_dirty_files(&s.open_changes)
         || s.worktrees_report
@@ -1495,7 +1526,7 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
         notices.push(Notice {
             code: "submodule-unreadable",
             source: "submodules",
-            repos: vec![esc(&name)],
+            repos: Vec::new(),
             message: format!(
                 "{}: submodule status unreadable; inspect with stw status {}",
                 esc(&name),
@@ -1507,6 +1538,39 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
     notices.extend(status_review::rate_limit_notice(list));
     notices.extend(extra.iter().cloned());
     notices
+}
+
+#[cfg(test)]
+mod unreadable_notice_tests {
+    use super::*;
+
+    #[test]
+    fn notice_names_only_the_deepest_unreadable_checkout() {
+        let mut row = blank("root".into(), "workspace".into());
+        row.changes.unreadable_submodules.extend([
+            PathBuf::from("workspace/child"),
+            PathBuf::from("workspace/child/nested"),
+        ]);
+        let notices = collect_notices(&GithubState::discover(true), &[], &[row]);
+        let unreadable: Vec<_> = notices
+            .iter()
+            .filter(|n| n.code == "submodule-unreadable")
+            .collect();
+        assert_eq!(unreadable.len(), 1);
+        assert!(unreadable[0].message.contains("workspace/child/nested"));
+    }
+
+    #[test]
+    fn notice_omits_an_already_visible_error_row() {
+        let mut row = blank("root".into(), "workspace".into());
+        row.changes
+            .unreadable_submodules
+            .insert(PathBuf::from("workspace/child"));
+        let mut child = blank("child".into(), "workspace/child".into());
+        child.error = Some("unreadable".into());
+        let notices = collect_notices(&GithubState::discover(true), &[], &[row, child]);
+        assert!(notices.iter().all(|n| n.code != "submodule-unreadable"));
+    }
 }
 
 pub fn to_json(
@@ -1773,6 +1837,9 @@ pub fn explain(s: &RepoStatus, reason: &str) -> String {
                 if n == 1 { "" } else { "s" }
             )
         }
+        "changes-unknown" if !c.unreadable_submodules.is_empty() => {
+            "submodule changes are unknown; the readable parent counts are shown".to_string()
+        }
         "changes-unknown" => {
             "changed files could not be read in time (or git failed): nothing says that these work trees are clean"
                 .to_string()
@@ -1858,8 +1925,13 @@ fn card(s: &RepoStatus) -> Vec<String> {
     v.push(if s.changes_unknown {
         "changes: unknown (time-budget)".to_string()
     } else {
+        let unknown = if c.unreadable_submodules.is_empty() {
+            ""
+        } else {
+            "; submodule changes unknown"
+        };
         format!(
-            "changes: {} staged, {} unstaged, {} untracked, {} conflicts",
+            "changes: {} staged, {} unstaged, {} untracked, {} conflicts{unknown}",
             c.staged, c.unstaged, c.untracked, c.conflicts
         )
     });
@@ -1974,6 +2046,8 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             }
             if s.changes_unknown {
                 ch = " changes unknown".into();
+            } else if !c.unreadable_submodules.is_empty() {
+                ch += " submodule changes unknown";
             } else if ch.is_empty() {
                 ch = " clean".into();
             }

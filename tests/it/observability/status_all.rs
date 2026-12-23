@@ -744,6 +744,18 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
     assert_eq!(repo(&v, "c/n")["reasons"], json!(["error"]));
     assert_eq!(repo(&v, "c/n")["stack"], Value::Null);
     assert_eq!(repo(&v, "c/n")["kind"], "submodule");
+    assert!(v["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|n| n["code"] != "submodule-unreadable"));
+    assert!(repo(&v, "c")["reasons"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("changes-unknown")));
+    assert!(ls
+        .iter()
+        .any(|row| row.starts_with("! c ") && row.contains("unknown")));
     for key in [".", "c"] {
         assert_ne!(repo(&v, key)["state"], "error", "{key}");
         assert!(repo(&v, key)["error"].is_null(), "{key}");
@@ -796,6 +808,11 @@ fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
             .filter(|notice| notice["code"] == "submodule-unreadable")
             .collect();
         assert_eq!(notices.len(), 1, "{doc}");
+        assert_eq!(notices[0]["repos"], json!([]));
+        assert!(doc["repos"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("changes-unknown")));
         assert!(notices[0]["message"]
             .as_str()
             .unwrap()
@@ -809,6 +826,38 @@ fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
         text.out
     );
     assert!(text.out.contains("inspect with stw status"), "{}", text.out);
+    assert!(text.out.contains("unknown"), "{}", text.out);
+    assert!(
+        !text.out.contains("nothing needs attention"),
+        "{}",
+        text.out
+    );
+    let both = run(
+        &s.w,
+        &s.ws,
+        None,
+        &[
+            "status",
+            "--repo",
+            "ws",
+            "--repo",
+            "c",
+            "--offline",
+            "--json",
+        ],
+    );
+    assert_eq!(both.code, 1);
+    let both = both.json();
+    assert_eq!(
+        both["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["code"] == "submodule-unreadable")
+            .count(),
+        1,
+        "{both}"
+    );
     let report = run(
         &s.w,
         &s.ws,
@@ -817,6 +866,98 @@ fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
     );
     assert_eq!(report.code, 1, "{}{}", report.out, report.err);
     assert_eq!(report.json()["repos"][0]["state"], "error");
+}
+
+#[test]
+fn unavailable_initialized_submodule_metadata_keeps_the_parent_row() {
+    for problem in ["objects", "HEAD", "index", "module"] {
+        let s = setup();
+        let git_dir = stw::repo::open(&s.n).unwrap().git_dir().to_path_buf();
+        match problem {
+            "objects" => {
+                std::fs::rename(git_dir.join("objects"), git_dir.join("objects-held")).unwrap();
+                std::fs::create_dir(git_dir.join("objects")).unwrap();
+            }
+            "HEAD" => std::fs::rename(git_dir.join("HEAD"), git_dir.join("HEAD-held")).unwrap(),
+            "index" => std::fs::write(git_dir.join("index"), b"unreadable index").unwrap(),
+            "module" => std::fs::rename(&git_dir, git_dir.with_extension("held")).unwrap(),
+            _ => unreachable!(),
+        }
+        let full = all(&s, &["--json"]);
+        assert_eq!(full.code, 1, "{problem}: {}{}", full.out, full.err);
+        let full = full.json();
+        assert_eq!(repo(&full, "c")["state"], "ok", "{problem}: {full}");
+        assert!(
+            repo(&full, "c")["reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("changes-unknown")),
+            "{problem}: {full}"
+        );
+        assert_eq!(repo(&full, "c/n")["state"], "error", "{problem}: {full}");
+        assert!(
+            full["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|n| n["code"] != "submodule-unreadable"),
+            "{problem}: {full}"
+        );
+        let filtered = run(
+            &s.w,
+            &s.ws,
+            None,
+            &["status", "--repo", "c", "--offline", "--json"],
+        );
+        assert_eq!(
+            filtered.code, 1,
+            "{problem}: {}{}",
+            filtered.out, filtered.err
+        );
+        let filtered = filtered.json();
+        assert_eq!(filtered["repos"][0]["state"], "ok", "{problem}: {filtered}");
+        assert!(
+            filtered["repos"][0]["reasons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("changes-unknown")),
+            "{problem}: {filtered}"
+        );
+        assert_eq!(
+            filtered["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|n| n["code"] == "submodule-unreadable")
+                .count(),
+            1,
+            "{problem}: {filtered}"
+        );
+    }
+}
+
+#[test]
+fn an_uninitialized_submodule_is_not_an_unreadable_checkout() {
+    let s = setup();
+    s.w.git(&s.c, &["submodule", "deinit", "--", "n"]);
+    let filtered = run(
+        &s.w,
+        &s.ws,
+        None,
+        &["status", "--repo", "c", "--offline", "--json"],
+    );
+    assert_eq!(filtered.code, 0, "{}{}", filtered.out, filtered.err);
+    let doc = filtered.json();
+    assert_eq!(doc["repos"][0]["state"], "ok");
+    assert!(doc["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|n| n["code"] != "submodule-unreadable"));
+    assert!(!doc["repos"][0]["reasons"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("changes-unknown")));
 }
 
 #[test]
