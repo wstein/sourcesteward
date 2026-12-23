@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gix::ObjectId;
+use gix::objs::tree::EntryKind;
 use serde_json::{Value, json};
 
 use super::{
@@ -644,9 +645,86 @@ pub(super) fn compare_msg_only(
     Ok(new_id)
 }
 
+/// Does a three-way merge of `old` onto the parent of `new` give exactly the tree of `new`? Path by path, without the
+/// configuration and attributes of the repository and without rename detection; nothing is written. A conflict, a
+/// rename by the other side or a binary file that both changed is a no.
+fn replays_to(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
+    let trees = |id: ObjectId| -> Result<_> {
+        let commit = ctx.repo.find_commit(id)?;
+        let parent = commit.parent_ids().next().map(|p| p.detach());
+        let Some(parent) = parent else {
+            return Err(Issue::incomplete("a root commit cannot be replayed"));
+        };
+        Ok((ctx.repo.find_commit(parent)?.tree()?, commit.tree()?))
+    };
+    let ((old_parent, old_tree), (new_parent, new_tree)) = (trees(old)?, trees(new)?);
+    let mut paths = BTreeSet::new();
+    for (from, to) in [(&old_parent, &old_tree), (&new_parent, &new_tree)] {
+        let changed = crate::patch_id::changed_files(&ctx.repo, from, to)
+            .map_err(|error| Issue::incomplete(error.to_string()))?;
+        paths.extend(changed.into_iter().map(|file| file.path));
+    }
+    for path in paths {
+        let entry = |tree: &gix::Tree<'_>| -> Result<Option<(EntryKind, ObjectId)>> {
+            let found = tree.lookup_entry(path.split(|byte| *byte == b'/'))?;
+            Ok(found.map(|e| (e.mode().kind(), e.object_id())))
+        };
+        let (base, theirs) = (entry(&old_parent)?, entry(&old_tree)?);
+        let (ours, got) = (entry(&new_parent)?, entry(&new_tree)?);
+        let holds = if ours == base {
+            got == theirs
+        } else if theirs == base || theirs == ours {
+            got == ours
+        } else {
+            merges_to(ctx, [base, ours, theirs, got])?
+        };
+        if !holds {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `replays_to` for one file that both sides changed: regular text files only, with the histogram diff.
+fn merges_to(ctx: &Ctx, entries: [Option<(EntryKind, ObjectId)>; 4]) -> Result<bool> {
+    let [Some(base), Some(ours), Some(theirs), Some(got)] = entries else {
+        return Ok(false);
+    };
+    let regular = |kind| matches!(kind, EntryKind::Blob | EntryKind::BlobExecutable);
+    if ![base, ours, theirs, got].iter().all(|e| regular(e.0)) {
+        return Ok(false);
+    }
+    let mode = if ours.0 == base.0 { theirs.0 } else { ours.0 };
+    if got.0 != mode || (theirs.0 != base.0 && theirs.0 != mode) {
+        return Ok(false);
+    }
+    let data = |id: ObjectId| -> Result<Vec<u8>> { Ok(ctx.repo.find_blob(id)?.data.clone()) };
+    let (base, ours, theirs) = (data(base.1)?, data(ours.1)?, data(theirs.1)?);
+    if [&base, &ours, &theirs]
+        .iter()
+        .any(|content| crate::patch_id::is_binary(content))
+    {
+        return Ok(false);
+    }
+    let mut merged = Vec::new();
+    let resolution = gix::merge::blob::builtin_driver::text(
+        &mut merged,
+        &mut gix::diff::blob::InternedInput::default(),
+        Default::default(),
+        &ours,
+        &base,
+        &theirs,
+        gix::merge::blob::builtin_driver::text::Options {
+            diff_algorithm: gix::diff::blob::Algorithm::Histogram,
+            conflict: Default::default(),
+        },
+    );
+    Ok(resolution == gix::merge::blob::Resolution::Complete && merged == data(got.1)?)
+}
+
 /// The commits of two ranges, pair by pair: each has a patch ID, the same one, and the same message, author and
-/// changed lines. `git range-diff` also marks a pair that differs only in the context of its hunks (the heading line);
-/// this is what still carries then.
+/// changed lines, and the old one replays to the tree of the new one. `git range-diff` also marks a pair that differs
+/// only in the context of its hunks (the heading line); this is what still carries then.
 fn same_commits(ctx: &Ctx, old: &[ObjectId], new: &[ObjectId]) -> Result<bool> {
     if old.len() != new.len() {
         return Ok(false);
@@ -666,6 +744,7 @@ fn same_commits(ctx: &Ctx, old: &[ObjectId], new: &[ObjectId]) -> Result<bool> {
             || a.message_raw_sloppy() != b.message_raw_sloppy()
             || a_author.name != b_author.name
             || a_author.email != b_author.email
+            || !replays_to(ctx, before, after)?
         {
             return Ok(false);
         }
@@ -734,9 +813,10 @@ pub(super) fn compare(
     if !evidence.read_errors.is_empty() {
         return Err(Issue::incomplete("could not compare saved review ranges"));
     }
-    // only the range-diff said no: the patch ID of the whole range is equal and there is no merge
+    // only the range-diff said no: the patch ID of the whole range is equal and there is no merge. What cannot be
+    // read or replayed does not carry
     let context_only = evidence.reasons == [crate::carryover::Reason::RangeDiffNotEqual]
-        && same_commits(ctx, &ranges[0], &ranges[1])?;
+        && same_commits(ctx, &ranges[0], &ranges[1]).unwrap_or(false);
     if !evidence.carry_over && !context_only {
         let code = evidence
             .reasons

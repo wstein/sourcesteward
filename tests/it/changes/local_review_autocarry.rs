@@ -948,3 +948,66 @@ fn a_new_heading_does_not_carry_a_commit_without_a_patch_id() {
     });
     assert_no_carry(&fx, &id, &saved);
 }
+
+/// Two functions with equal bodies: a line that moves from one to the other keeps its patch ID, only the heading line
+/// of the hunk says where it went.
+const TWINS: &str =
+    "one() {\n  z\n  a\n  b\n  c\n  d\n  e\n  f\n}\ntwo() {\n  z\n  a\n  b\n  c\n  d\n  e\n  f\n}\n";
+
+fn twins(one: &str, two: &str) -> String {
+    let (first, second) = TWINS.split_once("two").unwrap();
+    format!(
+        "{}two{}",
+        first.replace("  c\n", one),
+        second.replace("  c\n", two)
+    )
+}
+
+/// A CLEAR on one commit that rewrites `  c` of `one()` to `changed`; the target then moves to `upstream`, and the
+/// commit is built again as `rewritten`, a content of the file.
+fn twins_rewritten(changed: &str, upstream: (&str, &str), rewritten: &str) -> (Fx, String, Value) {
+    let fx = fixture();
+    commit(&fx.path, "twins.txt", TWINS, "Add twins");
+    let (id, ws) = start(&fx.path);
+    let message = format!("Work\n\nStw-Id: {id}");
+    let old = commit(&ws, "twins.txt", &twins(changed, "  c\n"), &message);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", &old, "Code-Review=+2");
+    let tip = advance(&fx, upstream.0, upstream.1);
+    git(&ws, &["checkout", "-q", "--detach", &tip]);
+    commit(&ws, "twins.txt", rewritten, &message);
+    let saved = run(&ws, "terra-1", &["change", "save", &id, "--base", &tip], 0);
+    (fx, id, saved)
+}
+
+#[test]
+fn an_insertion_that_moved_to_equal_context_is_not_carried() {
+    let added = "  c\n  mine\n";
+    let (fx, id, saved) = twins_rewritten(added, ("upstream", "one\n"), &twins("  c\n", added));
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn a_change_whose_replay_conflicts_is_not_carried() {
+    // the target changed the line the commit changes; the rewrite changes the equal line of the other function
+    let upstream = twins("  theirs\n", "  c\n");
+    let rewritten = twins("  theirs\n", "  mine\n");
+    let (fx, id, saved) = twins_rewritten("  mine\n", ("twins.txt", &upstream), &rewritten);
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn a_new_heading_and_re_indented_context_away_from_the_change_are_carried() {
+    let fx = code_fixture();
+    let (id, ws) = start(&fx.path);
+    let old = one_code_commit(&ws, &id).remove(0);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", &old, "Code-Review=+2");
+    let upstream = CODE.replace("alpha\n", "beta\n").replace("  4\n", "\t4\n");
+    let tip = advance(&fx, "code.txt", &upstream);
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_eq!(report["disposition"], "rebased", "{report}");
+    assert_carried(&fx, &id, &report, &old, 1);
+}
