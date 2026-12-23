@@ -1412,7 +1412,7 @@ mod tests {
             pr_moved: None,
             plus: Some(vec![id]),
         };
-        let mut rows = [row(missing), row(valid), row(no_tree)];
+        let mut rows = [row(missing), row(valid), row(no_tree), row(valid)];
         let mut cache = tidy_similarity::SimCache::default();
         similarity_stage(
             &repo,
@@ -1446,6 +1446,11 @@ mod tests {
             rows[2].bp.detail
         );
         assert!(rows[2].bp.similarity.is_none());
+        assert_eq!(
+            (rows[2].bp.decision, rows[2].bp.proof),
+            ("keep", "unmerged")
+        );
+        assert!(rows[3].bp.similarity.is_some());
         let mut rows = [row(valid)];
         similarity_stage(
             &repo,
