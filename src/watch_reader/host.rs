@@ -379,6 +379,9 @@ fn run_of(v: &Value) -> Option<CheckRun> {
     })
 }
 
+/// How long a source a repository does not offer rests before the next look.
+const UNAVAILABLE_RECHECK_SECS: i64 = 3600;
+
 /// A watcher over one reader. Not shared between threads: it keeps the class of the last check read of each PR, a
 /// rate-limit hold and the diagnostics of its cycles.
 pub struct HostObserver<R: WatchRead> {
@@ -398,6 +401,12 @@ pub struct HostObserver<R: WatchRead> {
     workflows: bool,
     wiki: bool,
     wiki_retry_at: i64,
+    /// The sources whose absence is a notice, not an error.
+    quiet_unavailable: BTreeSet<&'static str>,
+    /// Sources a repository does not offer, with the time of the next look.
+    unavailable: BTreeMap<(String, &'static str), i64>,
+    not_watched: Vec<String>,
+    notices: Vec<String>,
     workflows_refused: BTreeSet<String>,
     workflows_retry_at: i64,
     active_workflow_ids: BTreeMap<String, BTreeSet<u64>>,
@@ -442,6 +451,10 @@ impl<R: WatchRead> HostObserver<R> {
             workflows: false,
             wiki: false,
             wiki_retry_at: 0,
+            quiet_unavailable: BTreeSet::new(),
+            unavailable: BTreeMap::new(),
+            not_watched: Vec::new(),
+            notices: Vec::new(),
             workflows_refused: BTreeSet::new(),
             workflows_retry_at: 0,
             active_workflow_ids: BTreeMap::new(),
@@ -481,6 +494,36 @@ impl<R: WatchRead> HostObserver<R> {
     pub fn with_wiki(mut self, enabled: bool) -> Self {
         self.wiki = enabled;
         self
+    }
+
+    /// For sources a watch of everything includes and the user did not ask for by name: discussions that are
+    /// switched off and a wiki that cannot be read are named once per repository (`take_notices`) instead of being
+    /// errors, and are looked at again after an hour.
+    pub fn with_unavailable_as_notice(mut self, discussions: bool, wiki: bool) -> Self {
+        self.quiet_unavailable = [("discussions", discussions), ("wiki", wiki)]
+            .into_iter()
+            .filter_map(|(source, quiet)| quiet.then_some(source))
+            .collect();
+        self
+    }
+
+    /// The lines for the user since the last call.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    fn resting(&self, key: &(String, &'static str)) -> bool {
+        self.unavailable
+            .get(key)
+            .is_some_and(|at| (self.now)() < *at)
+    }
+
+    fn not_offered(&mut self, repo: &str, source: &'static str, why: &str) {
+        let next = (self.now)().saturating_add(UNAVAILABLE_RECHECK_SECS);
+        self.unavailable.insert((repo.to_owned(), source), next);
+        if self.warned.insert(format!("{repo}\0not-watched\0{source}")) {
+            self.not_watched.push(format!("{source} ({why})"));
+        }
     }
 
     pub fn with_workflows(mut self, enabled: bool) -> Self {
@@ -616,6 +659,10 @@ impl<R: WatchRead> HostObserver<R> {
         }
         if let Some(result) = self.read_wiki(repo) {
             activity.push((super::obs::ActivityScope::Wiki, result));
+        }
+        if !self.not_watched.is_empty() {
+            let sources = std::mem::take(&mut self.not_watched).join(", ");
+            self.notices.push(format!("{repo}: not watched: {sources}"));
         }
         observation.branches = self.read_watched_branches(repo);
         observation.issues = issues;
@@ -945,10 +992,22 @@ impl<R: WatchRead> HostObserver<R> {
     ) -> Option<Result<Vec<crate::watch::event::Activity>, String>> {
         use crate::watch::event::{Activity, ActivityKind};
         let key = (repo.to_owned(), "wiki");
-        if !self.wiki || self.activity_refused.contains(&key) || (self.now)() < self.wiki_retry_at {
+        if !self.wiki
+            || self.activity_refused.contains(&key)
+            || self.resting(&key)
+            || (self.now)() < self.wiki_retry_at
+        {
             return None;
         }
-        match self.r.wiki_head(repo) {
+        let read = self.r.wiki_head(repo);
+        if read.is_ok() {
+            self.unavailable.remove(&key);
+        }
+        match read {
+            Err(e) if self.quiet_unavailable.contains("wiki") && e.code == Code::Forbidden => {
+                self.not_offered(repo, "wiki", "not readable");
+                None
+            }
             Ok(head) => Some(Ok(vec![Activity {
                 kind: ActivityKind::Wiki,
                 id: "HEAD".into(),
@@ -978,7 +1037,10 @@ impl<R: WatchRead> HostObserver<R> {
     ) -> Option<Result<Vec<crate::watch::event::Activity>, String>> {
         let client = self.graph.as_ref()?;
         let key = (repo.to_owned(), source);
-        if self.activity_refused.contains(&key) || (self.now)() < self.issue_retry_at {
+        if self.activity_refused.contains(&key)
+            || self.resting(&key)
+            || (self.now)() < self.issue_retry_at
+        {
             return None;
         }
         let (owner, name) = repo.split_once('/')?;
@@ -1008,6 +1070,10 @@ impl<R: WatchRead> HostObserver<R> {
                 v["data"]["repository"]["hasDiscussionsEnabled"].as_bool() == Some(false)
             })
         {
+            if self.quiet_unavailable.contains("discussions") {
+                self.not_offered(repo, "discussions", "disabled");
+                return None;
+            }
             self.activity_refused.insert(key);
             return Some(Err("discussions-disabled".into()));
         }
@@ -1020,6 +1086,9 @@ impl<R: WatchRead> HostObserver<R> {
             }
             parse(&v["data"]["repository"])
         });
+        if result.is_some() {
+            self.unavailable.remove(&key);
+        }
         Some(result.ok_or_else(|| format!("{source}-read-incomplete")))
     }
 

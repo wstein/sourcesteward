@@ -1187,6 +1187,14 @@ impl WatchRead for FakeReader {
         Ok(response)
     }
 
+    fn wiki_head(&self, _repo: &str) -> Result<String, WatchError> {
+        self.note("wiki".into(), "")?;
+        Err(WatchError::new(
+            stw::watch_reader::http::Code::Forbidden,
+            "wiki read unavailable",
+        ))
+    }
+
     fn recent_workflows(&self, _repo: &str) -> Result<Vec<WatchResponse>, WatchError> {
         self.note("workflows".into(), "")?;
         Ok(vec![
@@ -2687,4 +2695,121 @@ fn graph_check_rollup_reads_exact_head_and_falls_back_on_partial_data() {
     let result = observer().observe("o/r", &hints(1, vec![]), None, &cancel).unwrap();
     assert_eq!(result.prs[0].checks.as_ref().unwrap().via, stw::watch_reader::obs::ChecksVia::CheckRuns);
     assert!(forge.take_log().iter().any(|r| r.uri.contains("/check-runs?")));
+}
+
+#[test]
+fn a_watch_of_everything_names_what_a_repository_does_not_offer_once_and_looks_again_later() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use stw::watch::cycle::{advance_seen, Seen};
+    use stw::watch::state::State;
+
+    let discussions = |enabled: bool| {
+        let reply = serde_json::json!({"data":{"repository":{"hasDiscussionsEnabled":enabled,
+            "discussions":{"nodes":[]}}}});
+        route("graphql", 200, &reply.to_string(), "")
+    };
+    let forge = Forge::start(&[discussions(false)]);
+    let clock = Arc::new(AtomicI64::new(1_700_000_000));
+    let observer = |quiet| {
+        let clock = clock.clone();
+        HostObserver::new(
+            FakeReader::default(),
+            Box::new(move || clock.load(Ordering::SeqCst)),
+            2000,
+            vec![],
+            vec![],
+        )
+        .with_prs(false)
+        .with_wiki(true)
+        .with_graph_sources(
+            stw::github::Client::with_base(
+                TOKEN.into(),
+                stw::auth::TokenSource::Env,
+                forge.base.clone(),
+            ),
+            false,
+            false,
+            true,
+        )
+        .with_unavailable_as_notice(quiet, quiet)
+    };
+    let cancel = AtomicBool::new(false);
+    let mut quiet = observer(true);
+    let mut read = || {
+        let observation = quiet
+            .observe("o/r", &Hints::default(), None, &cancel)
+            .unwrap();
+        (observation, quiet.take_notices(), forge.take_log().len())
+    };
+    let mut state = State::new();
+    let (first, notices, requests) = read();
+    assert_eq!(
+        notices,
+        ["o/r: not watched: discussions (disabled), wiki (not readable)"]
+    );
+    assert_eq!((first.activity.len(), requests), (0, 1));
+    let events = advance_seen(
+        &mut state,
+        &[Seen {
+            repo: "o/r".into(),
+            result: Ok(first),
+        }],
+        1_700_000_000,
+        10,
+    );
+    assert!(events.is_empty(), "{events:?}");
+
+    clock.fetch_add(3599, Ordering::SeqCst);
+    let (_, notices, requests) = read();
+    assert_eq!((notices.len(), requests), (0, 0));
+    clock.fetch_add(1, Ordering::SeqCst);
+    let (_, notices, requests) = read();
+    assert_eq!((notices.len(), requests), (0, 1));
+    forge.set_routes(&[discussions(true)]);
+    clock.fetch_add(3600, Ordering::SeqCst);
+    let (again, _, _) = read();
+    assert!(
+        matches!(again.activity.as_slice(), [(_, Ok(_))]),
+        "{:?}",
+        again.activity
+    );
+
+    // asked for by name, they are errors
+    forge.set_routes(&[discussions(false)]);
+    let mut named = observer(false);
+    let observation = named
+        .observe("o/r", &Hints::default(), None, &cancel)
+        .unwrap();
+    let errors: Vec<_> = observation
+        .activity
+        .iter()
+        .map(|(_, result)| result.clone().unwrap_err())
+        .collect();
+    assert_eq!(errors, ["discussions-disabled", "wiki-forbidden"]);
+    assert!(named.take_notices().is_empty());
+
+    // a state that holds these errors from an earlier run gets no recovery it never had
+    let events = advance_seen(
+        &mut state,
+        &[Seen {
+            repo: "o/r".into(),
+            result: Ok(observation),
+        }],
+        1_700_000_000,
+        10,
+    );
+    assert_eq!(events.len(), 2);
+    let after = observer(true)
+        .observe("o/r", &Hints::default(), None, &cancel)
+        .unwrap();
+    let events = advance_seen(
+        &mut state,
+        &[Seen {
+            repo: "o/r".into(),
+            result: Ok(after),
+        }],
+        1_700_000_060,
+        10,
+    );
+    assert!(events.is_empty(), "{events:?}");
 }

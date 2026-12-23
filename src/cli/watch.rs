@@ -5,6 +5,7 @@ pub(super) const WATCH_HELP: &str =
     "Select --all or one or more categories when polling. --status reads saved state.
 A --stream or --until-event run that ends says on stderr why, what a next run still sees and how to start it again.
 A second Ctrl-C ends it at once.
+With --all, discussions that are switched off and a wiki that cannot be read are named once on stderr, not errors.
 
 Event kinds emitted by the watcher:
   --branch NAME / --all-branches: branch-head-changed
@@ -446,6 +447,7 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
             .with_prs(a.all || a.prs)
             .with_workflows(a.all || a.workflows)
             .with_wiki(a.all || a.wiki)
+            .with_unavailable_as_notice(a.all && !a.discussions, a.all && !a.wiki)
             .with_branches(a.all, a.all_branches, a.branch);
         if let Some(client) = graph_client {
             source = source.with_graph_sources(client, issues, reviews, discussions);

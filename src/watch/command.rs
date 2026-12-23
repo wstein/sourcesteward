@@ -320,6 +320,11 @@ pub trait WatchSource {
         cond: Option<&CondStore>,
     ) -> Result<RepoObservation, ObserveFailure>;
 
+    /// Lines for the user about what the observation left out.
+    fn notices(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The reader's rate-limit policy after a cycle. `true` means the next wait uses a doubled interval.
     fn after_cycle(&mut self) -> bool {
         false
@@ -334,6 +339,10 @@ impl<R: WatchRead> WatchSource for HostObserver<R> {
         cond: Option<&CondStore>,
     ) -> Result<RepoObservation, ObserveFailure> {
         self.observe(repo, hints, cond, &AtomicBool::new(false))
+    }
+
+    fn notices(&mut self) -> Vec<String> {
+        self.take_notices()
     }
 
     fn after_cycle(&mut self) -> bool {
@@ -654,6 +663,9 @@ fn poll_ready(
         let saved = saved_cond(state, repo);
         diagnostic(diagnostics, 2, format_args!("{repo} reading GitHub"));
         let result = source.observe_repo(repo, &hints, saved.as_ref());
+        for line in source.notices() {
+            diagnostic(diagnostics, 0, format_args!("{line}"));
+        }
         if let Some(obs) = result.as_ref().ok().filter(|obs| !obs.skip_pr_events) {
             let previous = state.repo.get(repo);
             if baseline || !previous.is_some_and(|repo| repo.baselined) {

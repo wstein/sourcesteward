@@ -456,6 +456,11 @@ A PR retarget emits `base-changed` even when the head SHA stays the same.
 Each optional source starts with a silent baseline. An API refusal emits
 `watch-error` for that source. Known access refusals stop further reads
 of the affected source for that repository until the watcher restarts.
+With `--all`, discussions that are switched off and a wiki that cannot be read (403 or 404) are no errors: stderr names
+them once per repository (`stw watch: OWNER/NAME: not watched: discussions (disabled), wiki (not readable)`), no
+`watch-error` is written, and each is looked at again once an hour (one request each). Asked for with `--discussions`
+or `--wiki`, they are errors as above. A network failure, a rate limit, a 5xx answer or an expired token stays
+`watch-error` in both cases.
 GitHub does not expose a reliable per-endpoint token permission probe, so
 the first read establishes access. Rate-limit responses pause reads
 without discarding the last accepted state.
