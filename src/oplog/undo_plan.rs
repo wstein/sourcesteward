@@ -315,10 +315,13 @@ pub fn keep_git_check(to: &str) -> std::result::Result<Hex40, String> {
         .map_err(|e| format!("--keep needs a usable git: {e}"))?;
     let needed = Op::ResetKeep { target }.min_version();
     if found < needed {
-        return Err(git_runner::shared()
+        let mut error = git_runner::shared()
             .require_version(&Op::ResetKeep { target })
-            .expect_err("the cached installed version is below the required version")
-            .to_string());
+            .expect_err("the cached installed version is below the required version");
+        if let git_runner::GitError::Version { command, .. } = &mut error {
+            *command = "oplog undo --keep".into();
+        }
+        return Err(error.to_string());
     }
     Ok(target)
 }

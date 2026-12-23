@@ -758,7 +758,9 @@ fn undo_plan_keep_checks_the_git_version_like_undo() {
     );
     assert_eq!(p.code, 1, "{}{}", p.text, p.err);
     assert!(
-        p.text.contains("2.36") && p.text.contains("2.30.0.windows.1"),
+        p.text.lines().any(|line| {
+            line.contains("2.36") && line.contains("2.30.0.windows.1") && line.contains("--keep")
+        }),
         "{}",
         p.text
     );
