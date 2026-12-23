@@ -174,6 +174,18 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
     if !trailer::names_only(ctx, &cid, target)? {
         return Err(outside());
     }
+    // every commit above it gets a new id too
+    for &above in &chain {
+        if !trailer::names_only(ctx, &cid, above)? {
+            return Err(Refusal::new(
+                "commit-not-in-change",
+                format!(
+                    "commit {above} above {target} has no Stw-Id: {cid} of its own: it is other work and is not rewritten"
+                ),
+                look,
+            ));
+        }
+    }
     let old_message = ctx.repo.find_commit(target)?.message_raw()?.to_vec();
     let given = stripspace(&request.message);
     if says_nothing(&given) {

@@ -754,3 +754,74 @@ fn a_reworded_commit_that_was_published_can_be_reworded_again() {
     );
     apply(&ws, "HEAD", "feat: after undo");
 }
+
+/// The published branch is merged into `main` of the remote and fetched; the record stays open.
+fn merge_into_origin_main(fx: &Fx) {
+    let remote = fx.path.parent().unwrap().join("remote.git");
+    git(
+        &remote,
+        &["update-ref", "refs/heads/main", "refs/heads/topic"],
+    );
+    git(&fx.path, &["fetch", "-q", "origin"]);
+}
+
+#[test]
+fn what_was_merged_after_a_publish_is_not_taken_back() {
+    let (fx, id, ws, [_, second, _]) = published();
+    apply(&ws, &second, "feat: reworded");
+    run(
+        &fx.path,
+        &["change", "publish", &id, "--branch", "topic"],
+        0,
+    );
+    merge_into_origin_main(&fx);
+    refused(&ws, &fx, &id, &ws, "HEAD", "x", "commit-landed");
+    let at = (head(&ws), reference(&fx, &id, "head"));
+    for args in [&["undo", "--dry-run"][..], &["undo"][..]] {
+        let no = run(&ws, args, 1);
+        assert_eq!(no["error"]["code"], "commit-landed", "{no}");
+    }
+    assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
+}
+
+#[test]
+fn a_redo_after_the_merge_is_refused() {
+    // the published commits of before the reword are merged: the undone state holds them, the redo would not
+    let (fx, id, ws, [_, second, _]) = published();
+    apply(&ws, &second, "feat: reworded");
+    run(&ws, &["undo"], 0);
+    merge_into_origin_main(&fx);
+    let at = (head(&ws), reference(&fx, &id, "head"));
+    let no = run(&ws, &["redo"], 1);
+    assert_eq!(no["error"]["code"], "commit-landed", "{no}");
+    assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
+}
+
+/// Work of somebody else without a `Stw-Id`, above the named commit: it would get a new id too.
+#[test]
+fn a_commit_of_other_work_above_the_named_one_is_refused() {
+    let (fx, id, ws, [_, second, third]) = three();
+    let tree = format!("{third}^{{tree}}");
+    let other = git(&ws, &["commit-tree", "-m", "theirs", "-p", &third, &tree]);
+    git(&ws, &["branch", "develop", &other]);
+    git(&ws, &["merge", "-q", "--ff-only", &other]);
+    save(&fx, &id);
+    refused(&ws, &fx, &id, &ws, &second, "x", "commit-not-in-change");
+    let no = run(&ws, &["change", "rewrite", "reword", &second, "-m", "x"], 1);
+    assert!(
+        no["error"]["message"].as_str().unwrap().contains(&other),
+        "{no}"
+    );
+}
+
+/// The saved head is landed, and the stand to bring back is built on top of it.
+#[test]
+fn a_landed_saved_head_takes_no_stand_back() {
+    let (fx, id, ws, [_, second, _]) = three();
+    git(&ws, &["reset", "-q", "--keep", &second]);
+    save(&fx, &id);
+    git(&fx.path, &["merge", "-q", "--ff-only", &second]);
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "commit-landed", "{no}");
+    assert_eq!(head(&ws), second);
+}

@@ -235,6 +235,35 @@ fn check(
     };
     let moved = |what: String| refuse("moved-since", format!("{what}; nothing was written"));
     let short = |c: ObjectId| c.to_string()[..8].to_string();
+    // what is landed never gets a new id: neither the saved head nor a commit of this change that only one of the two
+    // stands holds (a published branch that was merged into `origin/main` while the record is still open)
+    let landed = || -> Result<()> {
+        let mut own = Vec::new();
+        // a saved head without the trailer is no work of this change (the base, once every commit was dropped)
+        if super::trailer::names_only(&ctx, &cid, change.head)? {
+            own.push(change.head);
+        }
+        for (tip, other) in [(change.head, wanted), (wanted, change.head)] {
+            for info in ctx.repo.rev_walk([tip]).with_hidden([other]).all()? {
+                let id = info?.id;
+                if super::trailer::names_only(&ctx, &cid, id)? {
+                    own.push(id);
+                }
+            }
+        }
+        for commit in own {
+            if super::trailer::landed(&ctx, commit)? {
+                return Err(refuse(
+                    "commit-landed",
+                    format!(
+                        "{} is on a default branch or landed: a landed commit is never rewritten",
+                        short(commit)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    };
     let requested = || -> Result<()> {
         if !local_review::pending_request(&ctx, &cid)? {
             return Ok(());
@@ -264,6 +293,7 @@ fn check(
         }
         // the saved head did not move yet: a review may have been requested since
         if change.head == was {
+            landed()?;
             requested()?;
         }
     } else {
@@ -281,6 +311,7 @@ fn check(
                 short(change.head)
             )));
         }
+        landed()?;
         requested()?;
     }
     let worktree = ctx.top.clone();

@@ -393,11 +393,11 @@ detached HEAD and saves the new head like `change save`. A CLEAR carries over it
 [`review carry --msg-only`](review-and-watch.md), else the output says why not. `stw undo` in the worktree of the Change
 takes the reword back and `stw redo` brings it again. `stw` cannot sign: the commits written again carry no signature
 (as with `change absorb` and `restack`), the plan says how many lose one, and the carry ignores signatures. An
-interrupt (Ctrl-C) while apply writes is ignored, so that the reword is done as a whole. If a run was cut off after HEAD moved, `stw change save` finishes
+interrupt (Ctrl-C) or a closed terminal (SIGHUP) while apply writes is ignored, so that the reword is done as a whole. If a run was cut off after HEAD moved, `stw change save` finishes
 it.
 
 Refused, with nothing written: `empty-message`, `nothing-to-reword`, `invalid-change-trailer` (a `Stw-Id` of another
-Change), `commit-landed`, `commit-not-in-change` (not between the base and the head), `change-has-merge` (a merge at or
+Change), `commit-landed`, `commit-not-in-change` (not between the base and the head, or it or a commit above it has no `Stw-Id` of the Change), `change-has-merge` (a merge at or
 above the commit), `unsaved-commits` (the worktree is not at the saved head: save first), `plan-sum-required`,
 `plan-sum-mismatch`, `change-closed`.
 
