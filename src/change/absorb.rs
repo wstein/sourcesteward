@@ -142,7 +142,7 @@ fn on_topic(ctx: &Ctx, request: &Request) -> Result<Report> {
 }
 
 /// `word` as one shell argument.
-fn quoted(word: &str) -> String {
+pub(super) fn quoted(word: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./~^@".contains(c);
     if !word.is_empty() && word.chars().all(plain) {
         word.to_string()

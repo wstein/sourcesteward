@@ -102,6 +102,17 @@ pub(super) fn save(
     base: Option<&str>,
     dry_run: bool,
 ) -> Result<Report> {
+    Ok(save_reporting(ctx, typed, expect, base, dry_run)?.0)
+}
+
+/// `save`, and the operation that `stw undo` takes it back with (none for a first save or when nothing moved).
+pub(super) fn save_reporting(
+    ctx: &Ctx,
+    typed: Option<&str>,
+    expect: Option<&str>,
+    base: Option<&str>,
+    dry_run: bool,
+) -> Result<(Report, Option<String>)> {
     // the own commits are bounded by the main line: without it, save would stamp commits of others
     require_readable_refs(ctx, &crate::ref_health::MAIN_LINES)?;
     let cid = match typed {
@@ -329,7 +340,7 @@ pub(super) fn save(
     }
     report.next(look, "the change and its history");
     report.field("change", describe(ctx, &after)?);
-    Ok(report)
+    Ok((report, operation))
 }
 
 /// A save writes the new base itself when the head shows it (`edges::update`). Where it does not, the recorded base

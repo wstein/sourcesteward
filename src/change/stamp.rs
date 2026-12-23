@@ -142,7 +142,7 @@ pub(super) fn apply(
     .map_err(|e| fail(format!("could not lock the index: {e}")))?;
     let backup_ref = crate::absorb_apply::snapshot(&repo, old)
         .map_err(|f| fail(format!("{}; nothing was moved", f.message)))?;
-    if let Err(error) = move_head(&repo, old, new_head) {
+    if let Err(error) = move_head(&repo, old, new_head, MESSAGE) {
         return Err(Refusal::new(
             "worktree-head-moved",
             format!("the worktree HEAD is no longer {old} ({error}); nothing was moved, backup {backup_ref} stays"),
@@ -165,7 +165,12 @@ pub(super) fn apply(
 }
 
 /// The detached HEAD of `repo` from `old` to `new`; refused when it is not at `old` any more.
-fn move_head(repo: &gix::Repository, old: ObjectId, new: ObjectId) -> std::result::Result<(), String> {
+pub(super) fn move_head(
+    repo: &gix::Repository,
+    old: ObjectId,
+    new: ObjectId,
+    message: &str,
+) -> std::result::Result<(), String> {
     let mut store = repo.refs.clone();
     store.write_reflog = gix::refs::store::WriteReflog::Always;
     let edit = RefEdit {
@@ -173,7 +178,7 @@ fn move_head(repo: &gix::Repository, old: ObjectId, new: ObjectId) -> std::resul
             log: LogChange {
                 mode: RefLog::AndReference,
                 force_create_reflog: true,
-                message: MESSAGE.into(),
+                message: message.into(),
             },
             expected: PreviousValue::MustExistAndMatch(Target::Object(old)),
             new: Target::Object(new),
@@ -230,9 +235,9 @@ mod tests {
         let c = commit(&repo, None, "c");
         std::fs::write(dir.path().join(".git/HEAD"), format!("{a}\n")).unwrap();
         // HEAD moved to `a` by someone else while the stamp read `b`: nothing moves
-        assert!(move_head(&repo, b, c).is_err());
+        assert!(move_head(&repo, b, c, MESSAGE).is_err());
         assert_eq!(std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap().trim(), a.to_string());
-        move_head(&repo, a, c).unwrap();
+        move_head(&repo, a, c, MESSAGE).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap().trim(), c.to_string());
     }
 }
