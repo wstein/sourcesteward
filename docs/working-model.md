@@ -126,10 +126,11 @@ prints something dies of SIGPIPE, the check fails and `land` refuses.
 
 ## Take it back
 
-`stw undo` takes back the newest operation of `sync`, `tidy`, `absorb`, `restack`, `change commit` or `change absorb` in
+`stw undo` takes back the newest operation of `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb` or
+`change save` in
 the current worktree, or the one named by its ID; `stw redo` puts it back. A ref that moved since is refused. `--dry-run` shows the plan. `stw oplog
-operations` lists the journal. A stand of a Change that `save` recorded is not taken back. The closing of a Change is
-not in the journal: `stw change reopen ID` is its way back. See
+operations` lists the journal. A saved stand of a Change comes back as a new commit that needs its own review. The closing
+of a Change is not in the journal: `stw change reopen ID` is its way back. See
 [Branch cleanup and recovery](cleanup-and-recovery.md).
 
 ## Agents

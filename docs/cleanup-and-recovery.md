@@ -71,7 +71,8 @@ lists them. Records older than 30 days go, but the newest 50 stay.
 - An undo that was killed leaves a record that the next `stw undo` finishes; nothing is lost, both values stay held.
   When a ref moved and nothing of it was done, it is closed as failed; `stw undo --abort` closes it in any case.
 - Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
-  `change land`, `change abandon`, `change save` and plain `git commit` or `git rebase` are not covered.
+  `change land`, `change abandon` and plain `git commit` or `git rebase` are not covered. `change save` is covered; see
+  "A saved stand".
 
 ### The HEAD of a Change worktree
 
@@ -79,8 +80,8 @@ lists them. Records older than 30 days go, but the newest 50 stay.
 moves only that `HEAD` back, `stw redo` puts it forward again; index and files stay, so the content of an undone commit is
 staged afterwards. Both are refused, and nothing changes:
 
-- `saved-since`: `change save` recorded the stand (also `review start`, `prepare`, `land` and `publish` save first). A
-  saved stand is never taken back; commit the correction on top.
+- `saved-since`: `change save` recorded the stand and no save record takes it back: the first saved stand of a change,
+  a stand that an older `stw` saved, or an operation named by its ID. Commit the correction on top.
 - `foreign-operation`: the command runs in another worktree; `--force` does not override this one.
 - `moved-since`, `operation-in-progress`, `worktree-on-branch`: the HEAD moved, a Git operation runs or the worktree is
   on a branch.
@@ -90,6 +91,24 @@ work head. A record of the `HEAD` of one worktree stops no `undo` or `redo` in a
 own worktree a later `change commit` or `change absorb` ends the redo, as other operations do. A branch operation in
 another worktree still ends the redo of a Change worktree. An older `stw` does not know the `.head.json` records and leaves them and their holds alone; a `save` of an
 older `stw` after an undo keeps the undone commit. `stw oplog undo` moves local branches only.
+
+### A saved stand
+
+`change save` (also the save that `review start`, `prepare`, `land` and `publish` run first) and the rebase of
+`prepare` and `land` write a record (`<id>.stand.json`) of the move of the saved head. `stw undo` in the worktree of the
+change brings the stand before back, and `stw redo` the one that was taken back. The content returns as a new commit
+(same tree, parents, author and message) that is saved as the next patch set, and HEAD and the files of the worktree
+move with it. Nothing is deleted: the earlier heads stay predecessors of the change, and a vote stays with the head it
+was given for, so the new head needs its own review.
+
+A commit or absorb of the worktree that is older than a save is part of that saved stand and is not offered on its own.
+The first saved stand has none before it (`stw change abandon` gives up the change).
+
+Refused, and nothing changes: `change-closed` (landed or abandoned), `published`, `review-running` (a review of the head
+is requested and not answered), `claimed-by-other`, `foreign-operation`, `moved-since` (a commit on top of the saved
+head, or a later save), `dirty-worktree` (a tracked file is changed), `file-in-the-way`, `operation-in-progress`,
+`worktree-on-branch`. An interrupted run is finished by the next `stw undo`; until then a `change save` refuses the old
+head as `head-seen-before`. An older `stw` does not read these records.
 
 ## `stw redo`
 
