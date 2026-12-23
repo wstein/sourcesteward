@@ -39,7 +39,7 @@ fn discover_with(dir: &Path, ceilings: &[PathBuf], safe: &[String]) -> Option<gi
         .workdir()
         .unwrap_or_else(|| repo.git_dir())
         .to_path_buf();
-    if behind_ceiling(dir, &tree, ceilings) {
+    if behind_ceiling(dir, &tree, repo.git_dir(), ceilings) {
         return None;
     }
     trusted(&repo, repo.git_dir_trust(), safe).then_some(repo)
@@ -47,13 +47,19 @@ fn discover_with(dir: &Path, ceilings: &[PathBuf], safe: &[String]) -> Option<gi
 
 /// Git does not enter a ceiling directory: a repository at a ceiling, or above one that contains the start,
 /// is not found (a ceiling equal to the start is ignored). gix still returns a repository at the ceiling itself.
-fn behind_ceiling(start: &Path, tree: &Path, ceilings: &[PathBuf]) -> bool {
+fn behind_ceiling(start: &Path, tree: &Path, git_dir: &Path, ceilings: &[PathBuf]) -> bool {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let (start, tree) = (canon(start), canon(tree));
+    let (start, tree, git_dir) = (canon(start), canon(tree), canon(git_dir));
+    // Inside the metadata directory, Git discovers the repository there, before reaching the worktree.
+    let discovered_at = if start.starts_with(&git_dir) {
+        &git_dir
+    } else {
+        &tree
+    };
     ceilings
         .iter()
         .map(|c| canon(c))
-        .any(|c| start.starts_with(&c) && start != c && c.starts_with(&tree))
+        .any(|c| start.starts_with(&c) && start != c && c.starts_with(discovered_at))
 }
 
 /// gix decides trust when it opens the repository (`git_dir_trust`: ownership of the git dir, the common dir
@@ -154,6 +160,19 @@ mod tests {
         std::os::unix::fs::symlink(&root, &link).unwrap();
         // Git resolves the entries of GIT_CEILING_DIRECTORIES: the link is the repository root
         assert!(discover_with(&root.join("sub"), &[link], &[]).is_none());
+    }
+
+    #[test]
+    fn a_ceiling_above_the_git_directory_does_not_hide_it() {
+        let t = tempfile::tempdir().unwrap();
+        let root = canon(t.path()).join("r");
+        init(&root);
+        let git_dir = root.join(".git");
+        for start in [&git_dir, &git_dir.join("objects")] {
+            let repo = discover_with(start, std::slice::from_ref(&root), &[]).unwrap();
+            assert_eq!(canon(repo.git_dir()), git_dir);
+        }
+        assert!(discover_with(&git_dir.join("objects"), &[git_dir], &[]).is_none());
     }
 
     #[test]
