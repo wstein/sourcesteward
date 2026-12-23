@@ -289,3 +289,43 @@ fn two_worktrees_take_turns_and_only_their_own_commit_ends_the_redo() {
     let no = run(&one, &["redo", &undone], 1);
     assert_eq!(no["error"]["code"], "moved-since", "{no}");
 }
+
+#[test]
+fn an_amend_undone_and_redone_leaves_one_work_head() {
+    for redo in [false, true] {
+        let (fx, id, ws) = saved();
+        let first = commit(&ws, "g", "g\n", "feat: g");
+        fs::write(ws.join("g"), "g2\n").unwrap();
+        git(&ws, &["add", "g"]);
+        json(&ws, &["commit", "--amend", "-m", "feat: g2"], 0);
+        let amended = head(&ws);
+        run(&ws, &["undo"], 0);
+        if redo {
+            run(&ws, &["redo"], 0);
+        }
+        assert_eq!(head(&ws), if redo { &amended } else { &first }.as_str());
+        git(&ws, &["reset", "-q", "--hard"]);
+        commit(&ws, "h", "h\n", "feat: h");
+        json(&fx.path, &["save", &id], 0);
+        let plan = json(&fx.path, &["land", &id, "--into", "main", "--dry-run"], 0);
+        assert_eq!(
+            plan["work_heads"],
+            serde_json::json!([head(&ws)]),
+            "{redo}: {plan}"
+        );
+    }
+}
+
+#[test]
+fn an_older_saved_stand_is_refused_too() {
+    let (fx, id, ws) = saved();
+    let op = fold(&ws)["operation"].as_str().unwrap().to_string();
+    let folded = head(&ws);
+    json(&fx.path, &["save", &id], 0);
+    commit(&ws, "g", "g\n", "feat: g");
+    json(&fx.path, &["save", &id], 0);
+    git(&ws, &["reset", "-q", "--hard", &folded]);
+    let no = run(&ws, &["undo", &op], 1);
+    assert_eq!(no["error"]["code"], "saved-since", "{no}");
+    assert_eq!(head(&ws), folded);
+}
