@@ -38,6 +38,8 @@ pub const HOLD_PREFIX: &str = "refs/stw/op/";
 /// branches only reads neither (no `damaged-record`) and its sweep of orphan holds does not reach them.
 pub const HEAD_HOLD_PREFIX: &str = "refs/stw/op-head/";
 const HEAD_SUFFIX: &str = ".head.json";
+/// A record of a saved stand of a change: a name that no older binary reads.
+const STAND_SUFFIX: &str = ".stand.json";
 pub const STATE_PREPARED: &str = "prepared";
 pub const STATE_COMPLETED: &str = "completed";
 pub const STATE_FAILED: &str = "failed";
@@ -129,7 +131,10 @@ impl RefChange {
         // the operations journaled so far move local branches and worktree HEADs only: a forged record must not name a
         // tag or a hold, and a HEAD needs its worktree
         let head = name == "HEAD" && !text("worktree").is_empty();
+        // a saved stand of a change needs its worktree too
+        let stand = crate::change::stand_change(&name).is_some() && !text("worktree").is_empty();
         if !head
+            && !stand
             && (!name.starts_with("refs/heads/")
                 || gix::refs::FullName::try_from(name.as_str()).is_err())
         {
@@ -235,6 +240,13 @@ impl Record {
     /// The record moves a worktree `HEAD`, so its file and holds have their own names.
     pub fn is_head(&self) -> bool {
         self.refs.iter().any(|r| r.name == "HEAD")
+    }
+
+    /// The record moves the saved head of a change.
+    pub fn is_stand(&self) -> bool {
+        self.refs
+            .iter()
+            .any(|r| crate::change::stand_change(&r.name).is_some())
     }
 
     pub fn is_undo(&self) -> bool {
@@ -362,6 +374,7 @@ pub fn list_checked(repo: &gix::Repository) -> Result<(Vec<Record>, Vec<String>)
             .to_str()
             .and_then(|n| {
                 n.strip_suffix(HEAD_SUFFIX)
+                    .or_else(|| n.strip_suffix(STAND_SUFFIX))
                     .or_else(|| n.strip_suffix(".json"))
             })
             .filter(|i| valid_id(i))
@@ -384,8 +397,11 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
         return Err(format!("{id} is not an operation id"));
     }
     let mut path = dir_of(repo).join(format!("{id}.json"));
-    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        path = dir_of(repo).join(format!("{id}{HEAD_SUFFIX}"));
+    for suffix in [HEAD_SUFFIX, STAND_SUFFIX] {
+        if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            path = dir_of(repo).join(format!("{id}{suffix}"));
+        }
     }
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() => {}
@@ -407,7 +423,13 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
 
 /// The file name of a record.
 fn record_file(rec: &Record) -> String {
-    let suffix = if rec.is_head() { HEAD_SUFFIX } else { ".json" };
+    let suffix = if rec.is_head() {
+        HEAD_SUFFIX
+    } else if rec.is_stand() {
+        STAND_SUFFIX
+    } else {
+        ".json"
+    };
     format!("{}{suffix}", rec.id)
 }
 
@@ -801,6 +823,7 @@ fn sweep_orphan_holds(repo: &gix::Repository, records: &[Record], now_secs: u64)
         let dir = dir_of(repo);
         if dir.join(format!("{id}.json")).exists()
             || dir.join(format!("{id}{HEAD_SUFFIX}")).exists()
+            || dir.join(format!("{id}{STAND_SUFFIX}")).exists()
         {
             continue; // a damaged record still owns its holds
         }

@@ -338,7 +338,10 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
         })?;
     let mut update = edges::update(ctx, change, new, &edges::reflog(admin))?;
     update.mark_rebased(plan.onto, &plan.replaced);
-    write_update(ctx, change, &update)
+    let (after, _) = super::stand::journaled(ctx, change, new, ws, || {
+        write_update(ctx, change, &update)
+    })?;
+    Ok(after)
 }
 
 fn run_checks(

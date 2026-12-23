@@ -1,0 +1,364 @@
+//! Saved stands of a change in the journal, and their return by `stw undo` and `stw redo`.
+//!
+//! `save` (and the restack of `prepare` and `land`) records the move of `refs/stw/changes/<ID>/head`. Taking it back
+//! writes the earlier stand as a NEW commit (same tree, parents, author and message, a new committer time) and saves it
+//! as the next patch set: the review store holds a head at one position only, and a vote stays with the exact head it
+//! was given for.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use gix::ObjectId;
+use serde_json::{json, Value};
+
+use super::store::{Change, Ctx, Lock, Worktree, LIVE};
+use super::{close, current_id, id, local_review, Refusal, Result};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use crate::journal;
+
+/// The ref that a stand entry of the journal names.
+fn stand_ref(cid: &str) -> String {
+    format!("{LIVE}{cid}/head")
+}
+
+/// The change id of a journal entry that names a saved stand.
+pub(crate) fn stand_change(name: &str) -> Option<&str> {
+    name.strip_prefix(LIVE)?
+        .strip_suffix("/head")
+        .filter(|cid| id::is_canonical(cid))
+}
+
+fn oid(value: &Value) -> Option<ObjectId> {
+    ObjectId::from_hex(value.as_str()?.as_bytes()).ok()
+}
+
+/// Runs `write`, which moves the saved head of `before` to `after`, inside a journal record. The first saved stand has
+/// none before it and gets no record. Returns the operation id.
+pub(super) fn journaled(
+    ctx: &Ctx,
+    before: &Change,
+    after: ObjectId,
+    worktree: &Path,
+    write: impl FnOnce() -> Result<Change>,
+) -> Result<(Change, Option<String>)> {
+    let saved_before = before
+        .facts("edge")
+        .any(|edge| oid(&edge["new"]) == Some(before.head));
+    if after == before.head || !saved_before {
+        return Ok((write()?, None));
+    }
+    let worktree = crate::output::p2s(&worktree.canonicalize()?);
+    let operation = journal::new_id("save");
+    let mut record = journal::Journal::begin(
+        &ctx.repo,
+        operation.clone(),
+        "save",
+        Path::new(&worktree),
+        "",
+    );
+    record.rec.change = before.id.clone();
+    let entry = record
+        .prepare_ref(
+            &ctx.repo,
+            &stand_ref(&before.id),
+            Some(before.head),
+            Some(after),
+            true,
+            &worktree,
+        )
+        .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was saved")))?;
+    let written = write();
+    let (state, now) = match &written {
+        Ok(_) => (journal::STATE_COMPLETED, Some(after)),
+        Err(_) => (journal::STATE_FAILED, None),
+    };
+    if let Err(e) = record
+        .finish_ref(&ctx.repo, entry, state, now)
+        .and_then(|()| record.finish())
+    {
+        eprintln!("warning: the journal record of this save stays unfinished: {e}");
+    }
+    journal::retain(&ctx.repo, journal::now_secs());
+    Ok((written?, Some(operation)))
+}
+
+/// What `stw undo` or `stw redo` does to a saved stand, checked and with the change locked.
+pub(crate) struct StandReturn {
+    ctx: Ctx,
+    pub(crate) cid: String,
+    pub(crate) worktree: PathBuf,
+    /// HEAD of the worktree now.
+    pub(crate) head: ObjectId,
+    /// The saved head now.
+    pub(crate) from: ObjectId,
+    /// The stand whose content comes back.
+    pub(crate) wanted: ObjectId,
+    _lock: Lock,
+}
+
+/// Is `head` the stand `stand`, or a commit that brought it back?
+fn stands_for(change: &Change, mut head: ObjectId, stand: ObjectId) -> bool {
+    let restored: BTreeMap<ObjectId, ObjectId> = change
+        .facts("edge")
+        .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
+        .collect();
+    let mut seen = BTreeSet::new();
+    while seen.insert(head) {
+        if head == stand {
+            return true;
+        }
+        match restored.get(&head) {
+            Some(next) => head = *next,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// The base that the change had while `stand` was its saved head.
+fn base_of(change: &Change, stand: ObjectId) -> Option<ObjectId> {
+    let (mut base, mut found, mut at) = (None, None, false);
+    for fact in change.meta["facts"].as_array().into_iter().flatten() {
+        match fact["k"].as_str() {
+            Some("base") => base = oid(&fact["v"]),
+            Some("edge") => {
+                // the first stand is named only as the old head of the second
+                if !at && found.is_none() && oid(&fact["old"]) == Some(stand) {
+                    found = base;
+                }
+                at = oid(&fact["new"]) == Some(stand);
+            }
+            _ => {}
+        }
+        if at {
+            found = base;
+        }
+    }
+    found
+}
+
+/// A refusal for `stw undo`: `(code, message, next command)`.
+pub(crate) type Failure = (&'static str, String, String);
+
+fn failure(r: Refusal) -> Failure {
+    (r.code, r.message, r.next)
+}
+
+/// Checks everything that a return of `wanted` needs. `was` is the saved head that the journal left; `chosen` is the
+/// commit that an interrupted run had chosen. Writes nothing.
+pub(crate) fn stand_return(
+    top: &Path,
+    name: &str,
+    was: ObjectId,
+    wanted: ObjectId,
+    chosen: Option<ObjectId>,
+) -> std::result::Result<StandReturn, Failure> {
+    check(top, name, was, wanted, chosen).map_err(failure)
+}
+
+fn check(
+    top: &Path,
+    name: &str,
+    was: ObjectId,
+    wanted: ObjectId,
+    chosen: Option<ObjectId>,
+) -> Result<StandReturn> {
+    let ctx = Ctx::open(top)?;
+    let cid = stand_change(name)
+        .ok_or_else(|| Refusal::failed(format!("{name} is no saved stand")))?
+        .to_string();
+    let look = format!("stw change show {cid}");
+    let refuse = |code, message: String| Refusal::new(code, message, look.clone());
+    if current_id(&ctx).ok().as_deref() != Some(cid.as_str()) {
+        return Err(refuse(
+            "change-worktree-required",
+            format!("this is not the worktree of change {cid}"),
+        ));
+    }
+    let lock = ctx.lock(&cid)?;
+    let change = ctx.load(&cid)?;
+    super::require_open(&change)?;
+    super::repair::require_owner(&ctx, &cid, "takes back a saved stand")?;
+    if change.published().is_some() {
+        return Err(refuse(
+            "published",
+            format!("change {cid} is published: its saved stands are not taken back"),
+        ));
+    }
+    let admin = match ctx.worktree_state(&change) {
+        Worktree::Ok { path, admin } if path.canonicalize()? == ctx.top => admin,
+        _ => {
+            return Err(refuse(
+                "change-worktree-required",
+                format!("this is not the recorded worktree of change {cid}"),
+            ))
+        }
+    };
+    if let Some(marker) = close::OPERATION_MARKERS
+        .iter()
+        .find(|m| admin.join(m).exists())
+    {
+        return Err(Refusal::new(
+            "operation-in-progress",
+            format!("finish the Git operation ({marker}) first"),
+            "git status",
+        ));
+    }
+    let head = match ctx.head_of(&admin)? {
+        (Some(head), None) => head,
+        _ => {
+            return Err(refuse(
+                "worktree-on-branch",
+                "the worktree must have a detached HEAD".into(),
+            ))
+        }
+    };
+    let moved = |what: String| refuse("moved-since", format!("{what}; nothing was written"));
+    let short = |c: ObjectId| c.to_string()[..8].to_string();
+    if let Some(chosen) = chosen {
+        // an interrupted run goes on only from where it was or where it went
+        if [change.head, head].iter().any(|c| *c != was && *c != chosen) {
+            return Err(moved(format!(
+                "{cid} is at {} and its worktree at {}, neither the stand before nor the one chosen",
+                short(change.head),
+                short(head)
+            )));
+        }
+    } else {
+        if change.moved_outside() || !stands_for(&change, change.head, was) {
+            return Err(moved(format!(
+                "the saved head of {cid} is {}, not the stand {} of this operation",
+                short(change.head),
+                short(was)
+            )));
+        }
+        if head != change.head {
+            return Err(moved(format!(
+                "the worktree is at {}, not at the saved head {}",
+                short(head),
+                short(change.head)
+            )));
+        }
+        if local_review::pending_request(&ctx, &cid)? {
+            return Err(Refusal::new(
+                "review-running",
+                format!(
+                    "a review of {} is requested and not answered: finish that review first",
+                    short(change.head)
+                ),
+                format!("stw review status {cid}"),
+            ));
+        }
+    }
+    let worktree = ctx.top.clone();
+    Ok(StandReturn {
+        cid,
+        worktree,
+        head,
+        from: change.head,
+        wanted,
+        _lock: lock,
+        ctx,
+    })
+}
+
+impl StandReturn {
+    /// The new commit that holds the content of `wanted`: one that was never a head of the change.
+    pub(crate) fn copy(&self) -> std::result::Result<ObjectId, Failure> {
+        self.write_copy().map_err(failure)
+    }
+
+    fn write_copy(&self) -> Result<ObjectId> {
+        let repo = &self.ctx.repo;
+        let change = self.ctx.load(&self.cid)?;
+        let known: BTreeSet<ObjectId> = change
+            .facts("edge")
+            .flat_map(|e| [oid(&e["old"]), oid(&e["new"])])
+            .flatten()
+            .chain([change.head, self.wanted])
+            .collect();
+        let commit = repo.find_commit(self.wanted)?;
+        let decoded = commit
+            .decode()
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        let mut committer =
+            crate::replay::configured_committer(repo, gix::date::Time::now_local_or_utc())
+                .map_err(|e| {
+                    Refusal::new("missing-identity", e.to_string(), "stw change --help")
+                })?;
+        let author = decoded
+            .author()
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        let tree = decoded.tree();
+        let parents: Vec<ObjectId> = decoded.parents().collect();
+        // every round writes another commit, so one of the first `known.len() + 1` is new
+        for _ in 0..=known.len() {
+            let copy = gix::objs::Commit {
+                tree,
+                parents: parents.clone().into(),
+                author: author.into(),
+                committer: committer.clone(),
+                encoding: decoded.encoding.map(ToOwned::to_owned),
+                message: decoded.message.to_owned(),
+                // a signature would not match the new commit
+                extra_headers: vec![],
+            };
+            let written = repo
+                .write_object(&copy)
+                .map_err(|e| Refusal::failed(e.to_string()))?
+                .detach();
+            if !known.contains(&written) {
+                return Ok(written);
+            }
+            committer.time.seconds += 1;
+        }
+        Err(Refusal::failed("no new commit for the stand could be written"))
+    }
+
+    /// Move the saved head to `to` (one ref transaction with exact old values), then HEAD and files of the worktree.
+    /// Done steps of an interrupted run are skipped.
+    pub(crate) fn apply(&self, to: ObjectId) -> std::result::Result<(), Failure> {
+        self.move_to(to).map_err(failure)
+    }
+
+    fn move_to(&self, to: ObjectId) -> Result<()> {
+        let ctx = &self.ctx;
+        let cid = &self.cid;
+        let change = ctx.load(cid)?;
+        if change.head != to {
+            let mut next = change.clone();
+            next.add_fact(
+                "edge",
+                json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
+                       "detected": false, "origin": "work", "supersedes": true,
+                       "restores": self.wanted.to_string()}),
+            );
+            if let Some(base) = base_of(&change, self.wanted) {
+                if base != change.base()? {
+                    next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
+                }
+            }
+            let pred = super::edges::next_pred(&change);
+            let meta = ctx.write_record(&next.meta)?;
+            ctx.update_refs(&[
+                (stand_ref(cid), Some(change.head), Some(to)),
+                (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
+                (format!("{LIVE}{cid}/pred/{pred}"), None, Some(change.head)),
+            ])?;
+            next.local
+                .insert("saved_head".into(), json!(to.to_string()));
+            ctx.save_local(cid, &next.local)?;
+        }
+        journal::kill_point("stand-between");
+        if self.head != to {
+            let target = Hex40::parse(&to.to_string())
+                .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+            git_runner::shared()
+                .run(
+                    &self.worktree,
+                    Op::Worktree(WorktreeOp::MoveHead { target }),
+                )
+                .map_err(|e| Refusal::failed(format!("the worktree did not move: {e}")))?;
+        }
+        Ok(())
+    }
+}

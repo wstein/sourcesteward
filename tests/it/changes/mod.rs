@@ -24,6 +24,7 @@ pub(crate) mod change_short_ids;
 pub(crate) mod change_stamp;
 pub(crate) mod change_trailer;
 pub(crate) mod change_undo;
+pub(crate) mod change_undo_stand;
 pub(crate) mod topic;
 pub(crate) mod clone;
 pub(crate) mod claim;

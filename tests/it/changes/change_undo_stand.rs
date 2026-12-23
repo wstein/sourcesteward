@@ -1,0 +1,290 @@
+//! `stw undo` and `stw redo` of a saved stand: the earlier content comes back as a new commit, saved head and worktree
+//! together; a vote stays with the head it was given for.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+use super::change::{commit, fixture, git, record, reference, start};
+use crate::common::Fx;
+
+/// `stw <args> --json` in `dir` as `agent`; asserts the exit code.
+fn run_as(dir: &Path, agent: &str, args: &[&str], env: &[(&str, &str)], exit: i32) -> Value {
+    assert!(dir.is_absolute(), "unconfined");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", agent)
+        .env_remove("STW_MODEL")
+        .envs(env.iter().copied())
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+}
+
+fn run(dir: &Path, args: &[&str], exit: i32) -> Value {
+    run_as(dir, "author-1", args, &[], exit)
+}
+
+fn head(ws: &Path) -> String {
+    git(ws, &["rev-parse", "HEAD"])
+}
+
+fn tree(ws: &Path, rev: &str) -> String {
+    git(ws, &["rev-parse", &format!("{rev}^{{tree}}")])
+}
+
+fn save(fx: &Fx, id: &str) -> Value {
+    run(&fx.path, &["change", "save", id], 0)
+}
+
+/// A change with two saved stands: `first` (commit f) and `second` (commit g on top).
+fn two_stands() -> (Fx, String, PathBuf, String, String) {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "one\n", "feat: f");
+    save(&fx, &id);
+    let first = head(&ws);
+    commit(&ws, "g", "g\n", "feat: g");
+    save(&fx, &id);
+    let second = head(&ws);
+    (fx, id, ws, first, second)
+}
+
+/// Saved head, HEAD and files are one new stand with the content of `of`.
+fn assert_stand(fx: &Fx, id: &str, ws: &Path, of: &str, never: &[&str]) {
+    let now = head(ws);
+    assert!(!never.contains(&now.as_str()), "an old commit came back: {now}");
+    assert_eq!(reference(fx, id, "head"), now);
+    assert_eq!(tree(ws, &now), tree(ws, of));
+    assert_eq!(git(ws, &["rev-parse", &format!("{now}^")]), git(ws, &["rev-parse", &format!("{of}^")]));
+    assert_eq!(git(ws, &["log", "-1", "--format=%an %ae %ad%n%B", &now]), git(ws, &["log", "-1", "--format=%an %ae %ad%n%B", of]));
+    assert_eq!(git(ws, &["status", "--porcelain"]), "");
+}
+
+fn refused(dir: &Path, args: &[&str], code: &str, fx: &Fx, id: &str, ws: &Path) {
+    let (at, saved) = (head(ws), reference(fx, id, "head"));
+    let no = run(dir, args, 1);
+    assert_eq!(no["error"]["code"], code, "{no}");
+    assert_eq!((head(ws), reference(fx, id, "head")), (at, saved), "{code}");
+}
+
+#[test]
+fn a_saved_stand_comes_back_as_a_new_patch_set_and_redo_and_undo_go_on() {
+    let (fx, id, ws, first, second) = two_stands();
+    let done = run(&ws, &["undo"], 0);
+    assert!(done["operation"].as_str().unwrap().starts_with("undo-"), "{done}");
+    assert_stand(&fx, &id, &ws, &first, &[&first, &second]);
+    assert!(!ws.join("g").exists());
+    let back = head(&ws);
+    run(&ws, &["redo"], 0);
+    assert_stand(&fx, &id, &ws, &second, &[&first, &second, &back]);
+    let again = head(&ws);
+    run(&ws, &["undo"], 0);
+    assert_stand(&fx, &id, &ws, &first, &[&first, &second, &back, &again]);
+    // the history stays: every earlier head is a predecessor, and the review reads the sequence
+    let facts = record(&fx, &id);
+    assert_eq!(facts["facts"].as_array().unwrap().iter().filter(|f| f["k"] == "edge" && f["kind"] == "undo").count(), 3, "{facts}");
+    let preds = git(&fx.path, &["for-each-ref", "--format=%(objectname)", &format!("refs/stw/changes/{id}/pred/")]);
+    for old in [&second, &back, &again] {
+        assert!(preds.contains(old.as_str()), "{old}: {preds}");
+    }
+    run(&fx.path, &["review", "status", &id], 0);
+}
+
+#[test]
+fn two_undos_go_back_two_saved_stands() {
+    let (fx, id, ws, first, second) = two_stands();
+    commit(&ws, "h", "h\n", "feat: h");
+    save(&fx, &id);
+    let third = head(&ws);
+    run(&ws, &["undo"], 0);
+    assert_stand(&fx, &id, &ws, &second, &[&second, &third]);
+    run(&ws, &["undo"], 0);
+    assert_stand(&fx, &id, &ws, &first, &[&first, &second, &third]);
+    // the commits below a save are not offered on their own, and the first stand has none before it
+    refused(&ws, &["undo"], "nothing-to-undo", &fx, &id, &ws);
+}
+
+#[test]
+fn after_an_undo_land_sees_one_work_head() {
+    for committed in [false, true] {
+        let (fx, id, ws, _, _) = two_stands();
+        if committed {
+            // the same for an unsaved `stw change commit`
+            fs::write(ws.join("h"), "h\n").unwrap();
+            git(&ws, &["add", "h"]);
+            run(&ws, &["change", "commit", "-m", "feat: h"], 0);
+        }
+        run(&ws, &["undo"], 0);
+        git(&ws, &["reset", "-q", "--hard"]);
+        commit(&ws, "i", "i\n", "feat: i");
+        save(&fx, &id);
+        let plan = run(&fx.path, &["change", "land", &id, "--into", "main", "--dry-run"], 0);
+        assert_eq!(plan["work_heads"], json!([head(&ws)]), "{committed}: {plan}");
+    }
+}
+
+fn vote(fx: &Fx, id: &str, head: &str) {
+    let reason = fx.path.parent().unwrap().join("reason.txt");
+    fs::write(&reason, "checked the range\n").unwrap();
+    run_as(
+        &fx.path,
+        "rev-1",
+        &["review", "post", id, "--head", head, "--vote", "Code-Review=+2", "--body-file", reason.to_str().unwrap()],
+        &[],
+        0,
+    );
+}
+
+#[test]
+fn a_clear_stays_with_its_head_and_an_open_request_refuses_the_undo() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "one\n", "feat: f");
+    save(&fx, &id);
+    let first = head(&ws);
+    run(&fx.path, &["review", "start", &id], 0);
+    vote(&fx, &id, &first);
+    commit(&ws, "g", "g\n", "feat: g");
+    save(&fx, &id);
+    let second = head(&ws);
+    run(&fx.path, &["review", "start", &id], 0);
+    refused(&ws, &["undo"], "review-running", &fx, &id, &ws);
+    vote(&fx, &id, &second);
+    run(&ws, &["undo"], 0);
+    assert_stand(&fx, &id, &ws, &first, &[&first, &second]);
+    let target = git(&fx.path, &["rev-parse", "main"]);
+    let now = head(&ws);
+    let no = run(
+        &fx.path,
+        &["change", "land", &id, "--into", "refs/heads/main", "--reviewed", "--expect-head", &now, "--expect-target", &target, "--dry-run"],
+        1,
+    );
+    assert_eq!(no["outcome"], "refused", "{no}");
+    assert!(no["error"]["code"].as_str().unwrap().starts_with("review"), "{no}");
+}
+
+#[test]
+fn local_work_another_agent_and_a_closed_change_refuse_the_undo() {
+    let (fx, id, ws, _, second) = two_stands();
+    run(&fx.path, &["claim", &id], 0);
+    let other = run_as(&ws, "author-2", &["undo"], &[], 1);
+    assert_eq!(other["error"]["code"], "claimed-by-other", "{other}");
+
+    fs::write(ws.join("f"), "changed\n").unwrap();
+    refused(&ws, &["undo"], "dirty-worktree", &fx, &id, &ws);
+    git(&ws, &["checkout", "-q", "--", "f"]);
+
+    // a commit on top that no record knows
+    fs::write(ws.join("h"), "h\n").unwrap();
+    git(&ws, &["add", "h"]);
+    git(&ws, &["commit", "-qm", "feat: h"]);
+    refused(&ws, &["undo"], "moved-since", &fx, &id, &ws);
+    git(&ws, &["reset", "-q", "--hard", &second]);
+
+    // another worktree
+    let op = run(&ws, &["undo", "--dry-run"], 0);
+    assert_eq!(op["outcome"], "planned", "{op}");
+    let named = git(&fx.path, &["for-each-ref", "--format=%(refname)", "refs/stw/op/"]);
+    let save_op = named.lines().filter_map(|l| l.split('/').nth(3)).filter(|i| i.starts_with("save-")).max().unwrap().to_string();
+    refused(&fx.path, &["undo", &save_op], "foreign-operation", &fx, &id, &ws);
+    refused(&fx.path, &["undo", &save_op, "--force"], "foreign-operation", &fx, &id, &ws);
+
+    run(&fx.path, &["change", "abandon", &id], 0);
+    let gone = run(&fx.path, &["undo", &save_op, "--force"], 1);
+    assert_ne!(gone["outcome"], "done", "{gone}");
+}
+
+#[test]
+fn an_untracked_file_in_the_way_refuses_the_redo() {
+    let (fx, id, ws, _, _) = two_stands();
+    run(&ws, &["undo"], 0);
+    fs::write(ws.join("g"), "mine\n").unwrap();
+    refused(&ws, &["redo"], "file-in-the-way", &fx, &id, &ws);
+}
+
+#[test]
+fn a_published_change_keeps_its_saved_stands() {
+    let (fx, id, ws, _, second) = two_stands();
+    let remote = fx.path.parent().unwrap().join("remote.git");
+    git(&fx.path, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    git(&fx.path, &["remote", "set-url", "origin", remote.to_str().unwrap()]);
+    run(&fx.path, &["review", "start", &id], 0);
+    vote(&fx, &id, &second);
+    run(&fx.path, &["change", "publish", &id, "--branch", "topic"], 0);
+    refused(&ws, &["undo"], "published", &fx, &id, &ws);
+}
+
+#[test]
+fn an_interrupted_undo_survives_a_save_and_is_finished() {
+    let (fx, id, ws, first, second) = two_stands();
+    let killed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_AGENT", "author-1")
+        .env("STW_UNDO_KILL_AT", "stand-between")
+        .stdin(Stdio::null())
+        .arg("undo")
+        .output()
+        .unwrap();
+    assert!(!killed.status.success(), "{killed:?}");
+    let chosen = reference(&fx, &id, "head");
+    assert_ne!(chosen, second);
+    assert_eq!(head(&ws), second);
+    // the save of another command does not write the old stand back
+    let no = run(&fx.path, &["change", "save", &id], 1);
+    assert_eq!(no["error"]["code"], "head-seen-before", "{no}");
+    assert_eq!(reference(&fx, &id, "head"), chosen);
+    run(&ws, &["undo"], 0);
+    assert_eq!(head(&ws), chosen);
+    assert_stand(&fx, &id, &ws, &first, &[&first, &second]);
+}
+
+#[test]
+fn the_restack_of_prepare_is_taken_back_with_its_base() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "one\n", "feat: f");
+    save(&fx, &id);
+    let first = head(&ws);
+    run(&fx.path, &["review", "start", &id], 0);
+    vote(&fx, &id, &first);
+    let base = |fx: &Fx| run(&fx.path, &["change", "show", &id], 0)["change"]["base"].clone();
+    let old_base = base(&fx);
+    git(&fx.path, &["commit", "-q", "--allow-empty", "-m", "main moves"]);
+    let target = git(&fx.path, &["rev-parse", "main"]);
+    run(&fx.path, &["change", "prepare", &id, "--into", "refs/heads/main", "--expect-head", &first, "--expect-target", &target], 0);
+    let prepared = head(&ws);
+    assert_eq!(base(&fx), json!(target));
+    run(&ws, &["undo"], 0);
+    assert_stand(&fx, &id, &ws, &first, &[&first, &prepared]);
+    assert_eq!(base(&fx), old_base);
+}
+
+#[test]
+fn an_older_save_and_a_resume_after_new_work_are_refused() {
+    let (fx, id, ws, _, _) = two_stands();
+    let older = run(&ws, &["undo", "--dry-run"], 0)["target"].as_str().unwrap().to_string();
+    commit(&ws, "h", "h\n", "feat: h");
+    save(&fx, &id);
+    refused(&ws, &["undo", &older], "moved-since", &fx, &id, &ws);
+
+    let killed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_AGENT", "author-1")
+        .env("STW_UNDO_KILL_AT", "stand-between")
+        .stdin(Stdio::null())
+        .arg("undo")
+        .output()
+        .unwrap();
+    assert!(!killed.status.success(), "{killed:?}");
+    // work on top of the old head: the interrupted run must not move the worktree away from it
+    fs::write(ws.join("i"), "i\n").unwrap();
+    git(&ws, &["add", "i"]);
+    git(&ws, &["commit", "-qm", "feat: i"]);
+    refused(&ws, &["undo"], "moved-since", &fx, &id, &ws);
+}

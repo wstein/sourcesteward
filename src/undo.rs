@@ -1,6 +1,7 @@
 //! `stw undo [ID]`: take back one operation of the common journal (`crate::journal`). Design: `spikes/stw/cli/README.md`,
-//! section 6 (D-20261214-08). Covered: `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb` (the
-//! commands that write the journal; the last two move the HEAD of a change worktree).
+//! section 6 (D-20261214-08). Covered: `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb`, `change save`
+//! (the commands that write the journal; the two before the last move the HEAD of a change worktree, the last the saved
+//! head of a change, see `crate::change::stand`).
 //!
 //! - Without an ID: the newest operation of this worktree that is not undone and changed a ref. With an ID: that one,
 //!   also an older one, when every ref of it still stands where the operation left it. An operation of another
@@ -78,14 +79,16 @@ impl Cmd {
 }
 
 pub(crate) const HELP: &str = "\
-Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and an unsaved `change commit`
-or `change absorb` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
+Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and a `change commit`,
+`change absorb` or `change save` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
 undoes the newest operation of this
 worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
 ref of it is still where the operation left it. `--dry-run` shows what would happen and writes nothing.
 
-In the worktree of a change only the detached HEAD moves; index and files stay. A stand that `change save` recorded is
-refused with `saved-since`, another worktree with `foreign-operation` also with `--force`.
+In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
+stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
+head. It is refused when the change is landed or published, a review is open, or files are changed. Another worktree is
+refused with `foreign-operation` also with `--force`.
 
 A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
@@ -240,8 +243,10 @@ fn failed(what: impl std::fmt::Display) -> Refusal {
 }
 
 /// How one ref goes back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 enum Kind {
+    /// A saved stand of a change comes back, with HEAD and files of its worktree.
+    Stand(std::rc::Rc<crate::change::StandReturn>),
     /// The ref only (index and files stay).
     RefOnly,
     /// `git reset --keep` in this worktree.
@@ -393,7 +398,20 @@ fn mine(rec: &Record, my: &Path) -> bool {
 /// A move of the HEAD of another worktree than `at`: it touches no branch and no HEAD of `at`, so it stops neither an
 /// undo nor a redo there.
 fn other_head(rec: &Record, at: &Path) -> bool {
-    rec.is_head() && !mine(rec, at)
+    (rec.is_head() || rec.is_stand()) && !mine(rec, at)
+}
+
+/// A move of HEAD that is older than a save of this worktree is part of that saved stand: it is taken back with the
+/// save, not on its own.
+fn sealed(records: &[Record], rec: &Record, at: &Path) -> bool {
+    rec.is_head()
+        && records.iter().any(|s| {
+            !s.is_undo()
+                && s.is_stand()
+                && s.state == STATE_COMPLETED
+                && mine(s, at)
+                && (s.started_us, &s.id) > (rec.started_us, &rec.id)
+        })
 }
 
 /// `rec` is undone: an undo marks it (`undone_by`) and that undo was not redone since (a redone undo leaves the
@@ -488,6 +506,22 @@ fn plan_for(
         ),
         None => None,
     };
+    // a saved stand belongs to the worktree of its change too
+    if let Some(e) = entries
+        .iter()
+        .find(|e| crate::change::stand_change(&e.name).is_some() && !same_dir(&e.worktree, my))
+    {
+        return Err(refuse(
+            "foreign-operation",
+            format!(
+                "{} saved the change of {}; run the {} there",
+                subject.id,
+                e.worktree,
+                cmd.name()
+            ),
+            format!("{} -C {} {}", cmd.line(), e.worktree, target.id),
+        ));
+    }
     let scan = worktrees::scan(repo).map_err(failed)?;
     let mut steps = Vec::new();
     let mut notes = Vec::new();
@@ -499,6 +533,30 @@ fn plan_for(
         };
         let current = direct_value(repo, &e.name)?;
         let mut done = false;
+        if crate::change::stand_change(&e.name).is_some() {
+            let parse = |v: &Option<String>| v.as_deref().and_then(|x| journal::parse_oid(x).ok());
+            // the content that comes back: the old value of the operation behind this run, also when it is resumed
+            let wanted = target
+                .refs
+                .iter()
+                .find(|t| t.name == e.name)
+                .and_then(|t| parse(&t.before));
+            let chosen = resume.is_some().then(|| parse(&now_wanted)).flatten();
+            let (Some(was), Some(wanted)) = (parse(&was), wanted) else {
+                return Err(failed(format!("{} has an incomplete entry", subject.id)));
+            };
+            let back = crate::change::stand_return(my, &e.name, was, wanted, chosen)
+                .map_err(|(code, message, next)| refuse(code, message, next))?;
+            // an interrupted run is done when both moved; else it goes on with the commit it chose
+            done = chosen.is_some_and(|c| back.from == c && back.head == c);
+            steps.push(Step {
+                entry: e,
+                current,
+                kind: Kind::Stand(std::rc::Rc::new(back)),
+                done,
+            });
+            continue;
+        }
         if current != was {
             if current == now_wanted {
                 done = true;
@@ -619,11 +677,22 @@ fn plan_for(
     }
     // a worktree that moves with `reset --keep` must be clean and free of an operation in progress
     for s in &steps {
-        if let (Kind::Reset(dir), false) = (&s.kind, s.done) {
-            let want = match &resume {
-                Some(_) => &s.entry.after,
-                None => &s.entry.before,
-            };
+        let moving = match &s.kind {
+            Kind::Reset(dir) => {
+                let to = match &resume {
+                    Some(_) => &s.entry.after,
+                    None => &s.entry.before,
+                };
+                Some((dir.clone(), s.current.clone(), to.clone()))
+            }
+            Kind::Stand(back) if resume.is_none() => Some((
+                back.worktree.clone(),
+                Some(back.head.to_string()),
+                Some(back.wanted.to_string()),
+            )),
+            _ => None,
+        };
+        if let (Some((dir, from, to)), false) = (&moving, s.done) {
             let r = crate::repo::open(dir).map_err(failed)?;
             if let Some(op) = status::operation(&r) {
                 return Err(refuse(
@@ -645,8 +714,8 @@ fn plan_for(
                     "stw status",
                 ));
             }
-            let blocked = files_in_the_way(repo, dir, s.current.as_deref(), want.as_deref())
-                .map_err(failed)?;
+            let blocked =
+                files_in_the_way(repo, dir, from.as_deref(), to.as_deref()).map_err(failed)?;
             if !blocked.is_empty() {
                 let more = blocked.len().saturating_sub(3);
                 let mut shown = blocked
@@ -758,6 +827,10 @@ fn describe(plan: &Plan, verb: &str) -> String {
             None => (&s.entry.after, &s.entry.before),
         };
         let files = match (&s.kind, s.entry.moved) {
+            (Kind::Stand(back), _) => format!(
+                "as a new commit; index and files of {} move with it",
+                worktrees::show(&back.worktree)
+            ),
             (Kind::Reset(d), _) => {
                 format!("index and files of {} move with it", worktrees::show(d))
             }
@@ -833,13 +906,20 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
                 entries.push(journal::Planned {
                     name: s.entry.name.clone(),
-                    // the entry holds the value the undo replaces and goes to the old value
+                    // the entry holds the value the undo replaces and goes to the old value; a saved stand goes to a
+                    // new commit with the old content
                     before: oid(&s.current).map_err(failed)?,
-                    after: oid(&s.entry.before).map_err(failed)?,
-                    moved: matches!(s.kind, Kind::Reset(_)),
+                    after: match &s.kind {
+                        Kind::Stand(back) => Some(
+                            back.copy()
+                                .map_err(|(code, message, next)| refuse(code, message, next))?,
+                        ),
+                        _ => oid(&s.entry.before).map_err(failed)?,
+                    },
+                    moved: !matches!(s.kind, Kind::RefOnly),
                     worktree: match &s.kind {
                         Kind::Reset(dir) => p2s(dir),
-                        Kind::RefOnly => s.entry.worktree.clone(),
+                        Kind::Stand(_) | Kind::RefOnly => s.entry.worktree.clone(),
                     },
                 });
             }
@@ -896,12 +976,29 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
             kill_point("after-reset");
         }
     }
+    // a saved stand: its refs in their own transaction, then its worktree
+    for (i, s) in plan.steps.iter().enumerate() {
+        if let (Kind::Stand(back), false) = (&s.kind, s.done) {
+            let to = undo.rec.refs[i]
+                .after
+                .as_deref()
+                .ok_or_else(|| failed("the record names no commit"))
+                .and_then(|v| journal::parse_oid(v).map_err(failed))?;
+            back.apply(to).map_err(|(code, message, _)| {
+                refuse(
+                    code,
+                    format!("{message}; run {} again to finish {undo_id}", cmd.line()),
+                    cmd.line(),
+                )
+            })?;
+        }
+    }
     // 2. every other ref, in one transaction with the expected values
     let mut edits = Vec::new();
     for s in plan
         .steps
         .iter()
-        .filter(|s| !s.done && s.kind == Kind::RefOnly)
+        .filter(|s| !s.done && matches!(s.kind, Kind::RefOnly))
     {
         let (was, want) = if plan.resume.is_some() {
             (&s.entry.before, &s.entry.after)
@@ -1076,7 +1173,7 @@ fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: S
                         (&s.entry.after, &s.entry.before)
                     };
                     json!({"ref": s.entry.name, "from": from, "to": to,
-                           "files": if matches!(s.kind, Kind::Reset(_)) {"moved"} else {"unchanged"},
+                           "files": if matches!(s.kind, Kind::RefOnly) {"unchanged"} else {"moved"},
                            "already": s.done})
                 })
                 .collect(),
@@ -1439,7 +1536,12 @@ fn decide(
                 .iter()
                 .filter(|r| !other_head(r, &top))
                 .filter(|r| match cmd {
-                    Cmd::Undo => !r.is_undo() && !is_undone(&records, r) && r.state != STATE_FAILED,
+                    Cmd::Undo => {
+                        !r.is_undo()
+                            && !is_undone(&records, r)
+                            && r.state != STATE_FAILED
+                            && !sealed(&records, r, &top)
+                    }
                     // an undo that completed and was not redone; a missing operation is refused later, not skipped
                     Cmd::Redo => {
                         r.command == "undo" && r.state == STATE_COMPLETED && r.undone_by.is_empty()

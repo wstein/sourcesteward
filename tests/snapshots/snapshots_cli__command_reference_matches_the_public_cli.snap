@@ -1856,14 +1856,16 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw undo`
 
 ```text
-Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and an unsaved `change commit`
-or `change absorb` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
+Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and a `change commit`,
+`change absorb` or `change save` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
 undoes the newest operation of this
 worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
 ref of it is still where the operation left it. `--dry-run` shows what would happen and writes nothing.
 
-In the worktree of a change only the detached HEAD moves; index and files stay. A stand that `change save` recorded is
-refused with `saved-since`, another worktree with `foreign-operation` also with `--force`.
+In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
+stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
+head. It is refused when the change is landed or published, a review is open, or files are changed. Another worktree is
+refused with `foreign-operation` also with `--force`.
 
 A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is

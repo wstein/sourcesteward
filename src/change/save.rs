@@ -247,8 +247,11 @@ pub(super) fn save(
     );
     let mut after = change.clone();
     let mut carry = None;
+    let mut operation = None;
     if update.changed && !dry_run {
-        after = write_update(ctx, &change, &update)?;
+        (after, operation) = stand::journaled(ctx, &change, update.change.head, &path, || {
+            write_update(ctx, &change, &update)
+        })?;
         report.writes = if stamped.is_some() {
             vec!["local-ref", "worktree-head", "file"]
         } else {
@@ -297,10 +300,12 @@ pub(super) fn save(
             } else {
                 String::new()
             },
-            if outcome == "planned" {
-                "nothing was written\n"
-            } else {
-                "undo: none (earlier heads are kept as predecessors)\n"
+            match (outcome, &operation) {
+                ("planned", _) => "nothing was written\n".to_string(),
+                (_, Some(op)) => {
+                    format!("undo: stw undo {op} (earlier heads are kept as predecessors)\n")
+                }
+                _ => "undo: none (earlier heads are kept as predecessors)\n".to_string(),
             },
         ),
     };

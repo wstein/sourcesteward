@@ -96,8 +96,10 @@ fn after_undo_and_a_new_commit_land_sees_one_work_head() {
 }
 
 #[test]
-fn a_saved_stand_is_refused_and_nothing_moves() {
-    let (fx, id, ws) = saved();
+fn the_first_saved_stand_is_refused_and_nothing_moves() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "f", "one\ntwo\nthree\n", "feat: f");
     fold(&ws);
     json(&fx.path, &["save", &id], 0);
     let at = head(&ws);
