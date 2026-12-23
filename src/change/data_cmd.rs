@@ -174,7 +174,11 @@ fn execute(
             } else {
                 format!("From {remote}: {}\n", fetched.updated.join(", "))
             };
+            if let Some(note) = fetched.oversized_note() {
+                report.text.push_str(&format!("{note}\n"));
+            }
             report.field("updated", json!(fetched.updated));
+            report.field("oversized", json!(fetched.oversized));
             Ok(report)
         }
         DataCommand::List { category } => {

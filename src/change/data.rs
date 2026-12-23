@@ -28,6 +28,7 @@ pub(crate) const PUBLIC: [&str; 5] = ["changes", "backlog", "decisions", "debt-l
 pub(super) const LOCAL: [&str; 4] = ["dayboard", "conflicts", "conflict-pins", "messages"];
 const ID_LIMIT: usize = 120;
 const EVENT_LIMIT: usize = 999_999;
+const RECORD_LIMIT: u64 = 1 << 20;
 
 fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::new("invalid-data-record", message, "stw data --help")
@@ -295,6 +296,32 @@ pub(super) fn push(ctx: &Ctx, remote: &str) -> Result<Vec<String>> {
 pub(crate) struct Fetched {
     /// Records that were created or moved forward.
     pub updated: Vec<String>,
+    /// Records skipped because their cumulative event size exceeds the limit.
+    pub oversized: Vec<String>,
+}
+
+impl Fetched {
+    pub(super) fn oversized_note(&self) -> Option<String> {
+        (!self.oversized.is_empty()).then(|| {
+            format!(
+                "Skipped records larger than 1 MiB: {}",
+                self.oversized.join(", ")
+            )
+        })
+    }
+}
+
+/// Count event bytes from object headers without decoding the event bodies.
+fn within_record_limit(repo: &gix::Repository, events: &[Entry]) -> Result<bool> {
+    let mut remaining = RECORD_LIMIT;
+    for event in events {
+        let size = repo.find_header(event.oid)?.size();
+        let Some(left) = remaining.checked_sub(size) else {
+            return Ok(false);
+        };
+        remaining = left;
+    }
+    Ok(true)
 }
 
 /// Is `ancestor` the commit `tip` or one of its ancestors?
@@ -313,7 +340,8 @@ fn descends(repo: &gix::Repository, tip: ObjectId, ancestor: ObjectId) -> Result
 
 /// Bring the public records of `remote` in: fast-forward only. A record that is equal or ahead locally stays
 /// as it is. A record that both sides moved on differently is refused for all (`divergent-record`) and nothing
-/// moves. The records go through the private refs `refs/stw/data-incoming/`, which are gone afterwards.
+/// moves. Records whose event bodies total more than 1 MiB are skipped and named. The records go through
+/// the private refs `refs/stw/data-incoming/`, which are gone afterwards.
 pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
     let remote = remote_name(remote)?;
     git_runner::shared()
@@ -348,7 +376,11 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
             continue;
         }
         // the remote's record must be well formed before it is taken
-        entries(&ctx.repo, Some(*incoming))?;
+        let events = entries(&ctx.repo, Some(*incoming))?;
+        if !within_record_limit(&ctx.repo, &events)? {
+            fetched.oversized.push(rest.to_string());
+            continue;
+        }
         match ctx.reference(&local)? {
             None => edits.push((local, None, Some(*incoming))),
             Some(old) if old == *incoming => continue,
@@ -379,6 +411,7 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
         ctx.update_refs_for(&edits, "data")?;
     }
     fetched.updated.sort();
+    fetched.oversized.sort();
     Ok(fetched)
 }
 
@@ -387,11 +420,17 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
 pub(crate) fn fetch_note(dir: &std::path::Path) -> Option<String> {
     let ctx = Ctx::open(dir).ok()?;
     match fetch(&ctx, "origin") {
-        Ok(fetched) if fetched.updated.is_empty() => None,
-        Ok(fetched) => Some(format!(
-            "data records from origin: {}",
-            fetched.updated.join(", ")
-        )),
+        Ok(fetched) => {
+            let mut notes = Vec::new();
+            if !fetched.updated.is_empty() {
+                notes.push(format!(
+                    "data records from origin: {}",
+                    fetched.updated.join(", ")
+                ));
+            }
+            notes.extend(fetched.oversized_note());
+            (!notes.is_empty()).then(|| notes.join("; "))
+        }
         // a record that both sides moved on is named; any other failure (no access, no such refs) is silent, as the
         // fetch of the branches has said it already
         Err(refusal) if refusal.code == "divergent-record" => Some(format!(

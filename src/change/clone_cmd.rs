@@ -158,13 +158,19 @@ fn execute(args: CloneArgs) -> Result<Report> {
         report.text.push_str(&format!("warning: {w}\n"));
     }
     if fetched.updated.is_empty() {
-        report.text.push_str("no stw data on the remote\n");
+        if fetched.oversized.is_empty() {
+            report.text.push_str("no stw data on the remote\n");
+        }
     } else {
         report
             .text
             .push_str(&format!("From {remote}: {}\n", fetched.updated.join(", ")));
     }
+    if let Some(note) = fetched.oversized_note() {
+        report.text.push_str(&format!("{note}\n"));
+    }
     report.field("updated", json!(fetched.updated));
+    report.field("oversized", json!(fetched.oversized));
     report.field("warnings", json!(warnings));
     Ok(report)
 }

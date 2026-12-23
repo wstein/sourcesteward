@@ -154,3 +154,81 @@ fn an_unknown_remote_is_refused() {
         assert!(doc["error"]["code"].is_string(), "{doc}");
     }
 }
+
+#[test]
+fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
+    let (_keep, _bare, one, two) = pair();
+    const LIMIT: usize = 1024 * 1024;
+    fn event(bytes: usize) -> String {
+        let overhead = serde_json::to_string_pretty(&json!({"x": ""}))
+            .unwrap()
+            .len()
+            + 1;
+        json!({"x": "x".repeat(bytes - overhead)}).to_string()
+    }
+    for (id, bytes) in [("below", LIMIT - 1), ("exact", LIMIT)] {
+        let (code, doc) = data(&one.path, &["append", "backlog", id], &event(bytes));
+        assert_eq!(code, 0, "{doc}");
+    }
+    // Two individually small events together exceed the record limit.
+    let (code, doc) = data(
+        &one.path,
+        &["append", "backlog", "above"],
+        &event(LIMIT / 2),
+    );
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    // Take the initial record, then refuse only its oversized advance.
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(
+        doc["updated"],
+        json!(["backlog/above", "backlog/below", "backlog/exact"]),
+        "{doc}"
+    );
+    assert_eq!(doc["oversized"], json!([]), "{doc}");
+    let prior = git(&two, &["rev-parse", "refs/stw/data/backlog/above"]);
+    assert_eq!(
+        data(
+            &one.path,
+            &["append", "backlog", "above"],
+            &event(LIMIT / 2 + 1)
+        )
+        .0,
+        0
+    );
+    assert_eq!(data(&one.path, &["append", "backlog", "other"], "{}").0, 0);
+    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["updated"], json!(["backlog/other"]), "{doc}");
+    assert_eq!(doc["oversized"], json!(["backlog/above"]), "{doc}");
+    assert_eq!(
+        git(&two, &["rev-parse", "refs/stw/data/backlog/above"]),
+        prior
+    );
+    let records = git(
+        &two,
+        &["for-each-ref", "--format=%(refname)", "refs/stw/data/"],
+    );
+    for name in ["below", "exact", "other"] {
+        assert!(
+            records
+                .lines()
+                .any(|line| line == format!("refs/stw/data/backlog/{name}")),
+            "{records}"
+        );
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&two)
+        .args(["data", "fetch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("backlog/above") && text.contains("1 MiB"),
+        "{text}"
+    );
+    assert_eq!(git(&two, &["for-each-ref", "refs/stw/data-incoming"]), "");
+}
