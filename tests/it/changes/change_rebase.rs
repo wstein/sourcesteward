@@ -1,0 +1,220 @@
+//! `stw change rebase`: the saved commits on a new base, with a conflict kept as data.
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use super::change::{commit, git, json as change, start, stw};
+use crate::common::{stw_stdout, tree_snapshot, Fx};
+
+const FILE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+
+fn repo() -> Fx {
+    let fx = Fx::new();
+    git(&fx.path, &["checkout", "-q", "-B", "main"]);
+    for (name, content) in [("f", FILE), ("b", "\0base"), ("keep", "k\n")] {
+        std::fs::write(fx.path.join(name), content).unwrap();
+    }
+    git(&fx.path, &["add", "-A"]);
+    git(&fx.path, &["commit", "-qm", "base"]);
+    fx
+}
+
+/// A saved change that puts `content` into `file`.
+fn saved(fx: &Fx, file: &str, content: &str) -> (String, PathBuf, String) {
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, file, content, "Work");
+    change(&ws, &["save", &id], 0);
+    (id, ws, head)
+}
+
+fn upstream(fx: &Fx, file: &str, content: &str) -> String {
+    commit(&fx.path, file, content, "Upstream")
+}
+
+fn text(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn read(ws: &std::path::Path, file: &str) -> String {
+    std::fs::read_to_string(ws.join(file)).unwrap()
+}
+
+#[test]
+fn a_clean_rebase_moves_the_change_and_the_plan_writes_nothing() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    let main = upstream(&fx, "up", "up\n");
+    let before = tree_snapshot(&fx.path);
+    let plan = change(&fx.path, &["rebase", &id, "--dry-run"], 0);
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+    assert_eq!(plan["conflicted"], false, "{plan}");
+    assert_eq!(tree_snapshot(&fx.path), before);
+
+    let done = change(&fx.path, &["rebase", &id], 0);
+    let new = done["head"].as_str().unwrap();
+    assert_ne!(new, head, "{done}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD~1"]), main);
+    assert_eq!(read(&ws, "up"), "up\n");
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["base"], main.as_str(), "{shown}");
+    let again = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(again["disposition"], "unchanged", "{again}");
+}
+
+#[test]
+fn a_conflict_is_kept_and_blocks_the_landing() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    let out = stw(&fx.path, &["rebase", &id]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown = text(&out);
+    assert!(
+        shown.contains(&format!("{id}: rebased, 1 conflict onto main")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("f: both versions are in marker blocks"),
+        "{shown}"
+    );
+    let file = read(&ws, "f");
+    assert!(file.contains("STW conflict 1 of 1"), "{file}");
+    assert!(file.contains("mine") && file.contains("upstream"), "{file}");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    let refused = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!(["f"]),
+        "{shown}"
+    );
+    assert!(text(&stw(&fx.path, &["show", &id])).contains("conflict in"));
+    let root = fx.path.to_str().unwrap();
+    let status = stw_stdout(&["status", "--root", root, "--offline"]);
+    assert!(status.contains("conflict in f"), "{status}");
+    // a view is not replayed again
+    upstream(&fx, "more", "more\n");
+    let again = change(&fx.path, &["rebase", &id], 1);
+    assert_eq!(again["error"]["code"], "conflicted", "{again}");
+}
+
+#[test]
+fn a_version_that_is_in_no_file_is_named_with_the_way_to_see_it() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "b", "\0mine");
+    upstream(&fx, "b", "\0upstream");
+    let done = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(read(&ws, "b"), "\0upstream");
+    let row = &done["conflicts"][0];
+    assert_eq!(
+        (&row["path"], &row["in_worktree"]),
+        (&Value::from("b"), &Value::from(false)),
+        "{done}"
+    );
+    let own = row["own_version"].as_str().unwrap();
+    assert_eq!(git(&fx.path, &["cat-file", "-p", own]), "\0mine");
+    let fx = repo();
+    let (id, _ws, _) = saved(&fx, "b", "\0mine");
+    upstream(&fx, "b", "\0upstream");
+    let shown = text(&stw(&fx.path, &["rebase", &id]));
+    assert!(
+        shown.contains("YOUR version is NOT in the worktree: git show "),
+        "{shown}"
+    );
+}
+
+#[test]
+fn unsaved_work_stops_the_rebase_and_nothing_moves() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    upstream(&fx, "up", "up\n");
+    std::fs::write(ws.join("loose"), "loose\n").unwrap();
+    let refused = change(&fx.path, &["rebase", &id], 1);
+    assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn an_ignored_file_in_the_way_stops_the_rebase() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    upstream(&fx, "up", "up\n");
+    std::fs::write(fx.path.join(".git/info/exclude"), "up\n").unwrap();
+    std::fs::write(ws.join("up"), "mine\n").unwrap();
+    let refused = change(&fx.path, &["rebase", &id], 1);
+    assert_eq!(refused["error"]["code"], "ignored-in-the-way", "{refused}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn a_change_on_an_open_change_is_refused_with_its_name() {
+    let fx = repo();
+    let (below, _ws, head_below) = saved(&fx, "below", "below\n");
+    let started = change(
+        &fx.path,
+        &["start", "--name", "above", "--base", &head_below],
+        0,
+    );
+    let above = started["change"]["id"].as_str().unwrap().to_string();
+    let ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&ws, "above", "above\n", "Above");
+    change(&ws, &["save", &above], 0);
+    upstream(&fx, "up", "up\n");
+    let refused = change(&fx.path, &["rebase", &above], 1);
+    assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&below),
+        "{refused}"
+    );
+}
+
+/// The part below landed as other commits: only the saved commits are replayed, not those of the part below.
+#[test]
+fn a_base_that_landed_as_other_commits_counts_as_landed() {
+    let fx = repo();
+    let (_below, _ws, head_below) = saved(&fx, "below", "below\n");
+    let started = change(
+        &fx.path,
+        &["start", "--name", "above", "--base", &head_below],
+        0,
+    );
+    let above = started["change"]["id"].as_str().unwrap().to_string();
+    let ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&ws, "above", "above\n", "Above");
+    change(&ws, &["save", &above], 0);
+    upstream(&fx, "up", "up\n");
+    let landed = upstream(&fx, "below", "below\n");
+    let done = change(&fx.path, &["rebase", &above], 0);
+    assert_eq!(done["commits"].as_array().unwrap().len(), 1, "{done}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD~1"]), landed);
+}
+
+#[test]
+fn work_that_the_target_has_is_left_where_it_is() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    upstream(&fx, "work", "work\n");
+    let done = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(done["disposition"], "already-integrated", "{done}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn two_default_branches_ask_for_the_target() {
+    let fx = repo();
+    let (id, _ws, _) = saved(&fx, "work", "work\n");
+    upstream(&fx, "up", "up\n");
+    git(&fx.path, &["branch", "master"]);
+    let refused = change(&fx.path, &["rebase", &id], 2);
+    assert_eq!(refused["error"]["code"], "onto-required", "{refused}");
+    change(&fx.path, &["rebase", &id, "--onto", "main"], 0);
+}

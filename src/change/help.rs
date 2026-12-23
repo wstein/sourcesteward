@@ -6,7 +6,11 @@ It works in a detached worktree in .worktrees/, so no branch is blocked and none
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
-refs/stw/ stays local. Opening the pull request is left to you. Neither runs a git
+refs/stw/ stays local.
+`rebase ID` replays the saved commits onto the local default branch or `--onto BRANCH` and does not stop at a conflict:
+a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The
+conflict is recorded and blocks `land`. It refuses unsaved work, a base that is not on the target, and a Change that
+holds an open conflict; `--dry-run` shows the plan. Opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it; `--reason TEXT` records why (`show` prints it). It refuses
 uncommitted or untracked work; `--discard` closes anyway, and that work goes to the trash with the worktree (`reopen`
 brings it back). `repair ID --discard-head SHA` drops a stray second work head (only the owner; `--dry-run` names the

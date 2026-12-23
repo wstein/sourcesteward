@@ -25,6 +25,7 @@ pub(crate) mod meta;
 mod message;
 mod proof;
 mod publish;
+mod rebase;
 mod reconcile;
 mod repair;
 mod report;
@@ -96,6 +97,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
+        Some(ChangeCommand::Rebase { .. }) => "change rebase",
         Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Reconcile { .. }) => "change reconcile",
         Some(ChangeCommand::Publish { .. }) => "change publish",
@@ -289,6 +291,14 @@ fn execute(
             let result = (|| {
                 let (cid, _lock) = open_change(&ctx, &id)?;
                 land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
+            })();
+            with_autosave(result, saved)
+        }
+        Some(ChangeCommand::Rebase { id, onto, dry_run }) => {
+            let saved = if dry_run { None } else { autosave(&ctx, &id)? };
+            let result = (|| {
+                let (cid, _lock) = open_change(&ctx, &id)?;
+                rebase::run(&ctx, &cid, onto.as_deref(), dry_run)
             })();
             with_autosave(result, saved)
         }

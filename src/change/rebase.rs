@@ -1,0 +1,375 @@
+//! `stw change rebase`: replay the saved commits of a Change onto a branch. A conflict does not stop it: the commit
+//! holds a view or the file of the new base, and a record holds the sides. The plan is computed in memory; nothing is
+//! written with `--dry-run`, and the worktree never moves while it holds unsaved work.
+use std::fmt::Write as _;
+use std::path::Path;
+
+use gix::objs::Write as _;
+use gix::ObjectId;
+use serde_json::{json, Value};
+
+use super::close::{self, Place};
+use super::defaults::default_names;
+use super::land::{self, Target};
+use super::proof::{proof, work_heads};
+use super::store::{Change, Ctx, LIVE};
+use super::{conflict_records, edges, write_update, Refusal, Report, Result};
+use crate::conflicts::record::Kind;
+use crate::conflicts::replay::{records, replay_keeping, Kept, Open};
+use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use crate::output::{p2s, short};
+use crate::repo::{is_ancestor, range_commits};
+
+/// Where the work goes: the named branch, else the one local default branch.
+fn onto_target(ctx: &Ctx, onto: Option<&str>) -> Result<Target> {
+    if let Some(name) = onto {
+        return land::target(ctx, Some(name));
+    }
+    let mut found: Vec<String> = Vec::new();
+    for name in default_names(ctx)? {
+        if ctx.reference(&format!("refs/heads/{name}"))?.is_some() && !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    match &found[..] {
+        [name] => land::target(ctx, Some(name)),
+        _ => Err(Refusal::usage(
+            "onto-required",
+            if found.is_empty() {
+                "no local default branch is known: name the branch to rebase onto".to_string()
+            } else {
+                format!(
+                    "more than one local default branch ({}): name the one to rebase onto",
+                    found.join(", ")
+                )
+            },
+            "stw change rebase <ID> --onto <branch>",
+        )),
+    }
+}
+
+/// The open Change whose saved work holds `base`, for the refusal.
+fn owner_of(ctx: &Ctx, cid: &str, base: ObjectId) -> Result<Option<String>> {
+    for other in ctx.ids(LIVE)? {
+        if other == cid {
+            continue;
+        }
+        let change = ctx.load(&other)?;
+        let start = change.base()?;
+        if !change.closed
+            && is_ancestor(&ctx.repo, base, change.head)?
+            && !is_ancestor(&ctx.repo, base, start)?
+        {
+            return Ok(Some(other));
+        }
+    }
+    Ok(None)
+}
+
+/// Only the saved commits are replayed, so what lies below them has to be on the new base already.
+fn require_base_there(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    onto: &Target,
+    tip: ObjectId,
+) -> Result<()> {
+    if is_ancestor(&ctx.repo, base, tip)? || proof(ctx, base, tip)?.is_ok() {
+        return Ok(());
+    }
+    let name = &onto.name;
+    let base_text = short(&base.to_string()).to_string();
+    Err(match owner_of(ctx, cid, base)? {
+        Some(other) => Refusal::new(
+            "base-not-landed",
+            format!(
+                "{cid} is built on {other}, which is not on {name}: a stack is not rebased yet. Land {other} first"
+            ),
+            format!("stw change land {other} --into {name}"),
+        ),
+        None => Refusal::new(
+            "base-not-landed",
+            format!(
+                "the base {base_text} of {cid} is not on {name}: rebasing only the saved commits would drop what is \
+                 below them. Name a base that is on {name} with `stw change save --base`"
+            ),
+            format!("stw change show {cid}"),
+        ),
+    })
+}
+
+/// What one path in conflict means for the person: where each version is.
+fn note(open: &Open, onto: &str) -> (String, Value) {
+    let path = open.path.to_string();
+    // the last added side is the newest version that the Change had
+    let own = open.terms.terms().last().and_then(|term| term.side);
+    let see = own.map(|side| format!("git show {}", side.oid));
+    let text = if open.view {
+        format!("  {path}: both versions are in marker blocks in the file")
+    } else {
+        let kind = match open.kind {
+            Kind::Binary => "binary",
+            Kind::ModifyDelete => "changed on one side, deleted on the other",
+            Kind::AddAdd => "added on both sides",
+            Kind::Rename => "renamed",
+            Kind::SubmoduleConflict => "submodule",
+            Kind::Mode => "file mode",
+            Kind::FileDirectory => "file and folder of one name",
+            Kind::Text | Kind::Unknown => "conflict",
+        };
+        match &see {
+            Some(see) => format!(
+                "  {path}: {kind}. The file is the version of {onto}; YOUR version is NOT in the worktree: {see}"
+            ),
+            None => format!(
+                "  {path}: {kind}. The file is the version of {onto}; in your version it is NOT there"
+            ),
+        }
+    };
+    let row = json!({"path": path, "kind": open.kind, "in_worktree": open.view, "own_version": own.map(|s| s.oid.to_string())});
+    (text, row)
+}
+
+/// The computed rebase: nothing of it is written yet.
+struct Plan {
+    mem: gix::Repository,
+    kept: Vec<Kept>,
+    head: ObjectId,
+    onto: ObjectId,
+}
+
+fn plan(
+    ctx: &Ctx,
+    change: &Change,
+    ws: Option<&Path>,
+    target: &Target,
+    onto: ObjectId,
+) -> Result<Plan> {
+    let cid = &change.id;
+    let look = format!("stw change show {cid}");
+    let (base, head) = (change.base()?, change.head);
+    require_base_there(ctx, cid, base, target, onto)?;
+    let replaced = range_commits(&ctx.repo, head, base)?;
+    for commit in &replaced {
+        if ctx.repo.find_commit(*commit)?.parent_ids().count() > 1 {
+            return Err(Refusal::new(
+                "merge-commits",
+                format!("{cid} holds merge commits, which a rebase would flatten"),
+                look,
+            ));
+        }
+    }
+    // a view is no content: replaying it would nest the markers
+    if conflict_records::current(ctx, cid)?.iter().any(|record| {
+        record.state == crate::conflicts::record::State::Open && replaced.contains(&record.commit)
+    }) {
+        return Err(Refusal::new(
+            "conflicted",
+            format!(
+                "{cid} holds an open conflict: it cannot be rebased again before that is resolved"
+            ),
+            look,
+        ));
+    }
+    let committer =
+        crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
+            .map_err(|e| Refusal::new("missing-identity", e.to_string(), look.clone()))?;
+    let mem = crate::replay::sandbox(&ctx.repo)?;
+    let (kept, tip) = replay_keeping(&mem, onto, base, head, &committer)?;
+    if let Some(ws) = ws {
+        let reading = Ctx {
+            repo: mem.clone(),
+            common: ctx.common.clone(),
+            top: ctx.top.clone(),
+            main: ctx.main.clone(),
+            status_reads: false,
+            conflicts: Default::default(),
+        };
+        let blocked = land::ignored_in_the_way(&reading, ws, head, tip)?;
+        if !blocked.is_empty() {
+            return Err(Refusal::new(
+                "ignored-in-the-way",
+                format!(
+                    "the rebase would overwrite ignored files of the worktree: {}",
+                    blocked.join(", ")
+                ),
+                look,
+            ));
+        }
+    }
+    Ok(Plan {
+        mem,
+        kept,
+        head: tip,
+        onto,
+    })
+}
+
+/// The report of a plan, or of the rebase that was made from it.
+fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: bool) {
+    // the newest commit says what is open at the end; the earlier ones are named where they differ
+    let mut seen = std::collections::BTreeMap::new();
+    for one in &plan.kept {
+        for open in &one.open {
+            seen.insert(open.path.clone(), open);
+        }
+    }
+    let verb = if done { "rebased" } else { "would rebase" };
+    let onto = short(&plan.onto.to_string()).to_string();
+    let conflicts = match seen.len() {
+        0 => String::new(),
+        1 => ", 1 conflict".to_string(),
+        n => format!(", {n} conflicts"),
+    };
+    let _ = writeln!(
+        report.text,
+        "{cid}: {verb}{conflicts} onto {} at {onto}",
+        target.name
+    );
+    let _ = writeln!(report.text, "head: {}", plan.head);
+    let mut rows = Vec::new();
+    for open in seen.values() {
+        let (text, row) = note(open, &target.name);
+        let _ = writeln!(report.text, "{text}");
+        rows.push(row);
+    }
+    let commits: Vec<Value> = plan
+        .kept
+        .iter()
+        .map(|one| {
+            json!({
+                "old": one.old.to_string(),
+                "new": one.new.map(|id| id.to_string()),
+                "conflicts": one.open.iter().map(|o| o.path.to_string()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    report.field("id", json!(cid));
+    report.field("onto", json!(target.refname));
+    report.field("onto_tip", json!(plan.onto.to_string()));
+    report.field("head", json!(plan.head.to_string()));
+    report.field("conflicted", json!(!rows.is_empty()));
+    report.field("conflicts", json!(rows));
+    report.field("commits", json!(commits));
+}
+
+/// Write the objects, then the records, move the worktree, and last the Change: a record of a commit that nothing
+/// reaches has no effect, a conflict commit without its record would.
+fn apply(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: &mut Plan) -> Result<Change> {
+    let cid = &change.id;
+    if let Some(mut objects) = plan.mem.objects.take_object_memory() {
+        for (_, (kind, data)) in objects.drain() {
+            ctx.repo
+                .objects
+                .write_buf(kind, &data)
+                .map_err(|e| Refusal::failed(format!("writing rebased objects: {e}")))?;
+        }
+    }
+    let at = u64::try_from(gix::date::Time::now_utc().seconds).unwrap_or_default();
+    let records = records(&plan.kept, cid, "change rebase", plan.onto, change.head, at);
+    if !records.is_empty() {
+        ctx.update_refs(&conflict_records::stage(ctx, &records)?)?;
+    }
+    let new = Hex40::parse(&plan.head.to_string())
+        .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
+    // `reset --keep` refuses to lose a local change
+    git_runner::shared()
+        .run(ws, Op::Worktree(WorktreeOp::MoveHead { target: new }))
+        .map_err(|e| {
+            Refusal::new(
+                "rebase-failed",
+                format!("the worktree did not move to the rebased commits: {e}"),
+                format!("stw change show {cid}"),
+            )
+        })?;
+    let mut update = edges::update(ctx, change, plan.head, &edges::reflog(admin))?;
+    let replaced: Vec<ObjectId> = plan.kept.iter().map(|one| one.old).collect();
+    update.mark_rebased(plan.onto, &replaced);
+    write_update(ctx, change, &update)
+}
+
+pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Result<Report> {
+    let look = format!("stw change show {cid}");
+    let change = ctx.load(cid)?;
+    super::require_open(&change)?;
+    let target = onto_target(ctx, onto)?;
+    let tip = ctx.reference(&target.refname)?.ok_or_else(|| {
+        Refusal::new(
+            "missing-branch",
+            format!("no branch {}", target.refname),
+            &look,
+        )
+    })?;
+    let place: Place = close::place(ctx, &change)?;
+    let (ws, admin) = place
+        .here()
+        .ok_or_else(|| Refusal::new("no-worktree", "rebase requires the Change worktree", &look))?;
+    if !dry_run {
+        land::require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
+        if close::unsaved(ctx, &change, &place)?.changed {
+            return Err(Refusal::new(
+                "unsaved-head",
+                "save the worktree before rebasing it",
+                &look,
+            ));
+        }
+    }
+    let mut report = Report::new("done");
+    report.field("previous_head", json!(change.head.to_string()));
+    let tips = work_heads(ctx, &change)?;
+    let integrated = !tips.is_empty()
+        && tips
+            .iter()
+            .all(|t| matches!(proof(ctx, *t, tip), Ok(Ok(_))));
+    if integrated || is_ancestor(&ctx.repo, tip, change.head)? {
+        let disposition = if integrated {
+            "already-integrated"
+        } else {
+            "unchanged"
+        };
+        report.text = format!("{cid}: {disposition}; {} at {tip}\n", target.name);
+        report.field("id", json!(cid));
+        report.field("disposition", json!(disposition));
+        report.field("head", json!(change.head.to_string()));
+        return Ok(report);
+    }
+    let mut plan = plan(ctx, &change, Some(ws), &target, tip)?;
+    if dry_run {
+        report.outcome = "planned";
+        describe(&mut report, cid, &target, &plan, false);
+        report.text.push_str("nothing was written\n");
+        report.next(
+            format!("stw change rebase {cid} --onto {}", target.name),
+            "make this rebase",
+        );
+        return Ok(report);
+    }
+    let _repository = ctx.repo_lock()?;
+    land::require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
+    // the plan holds for the target it was computed against
+    if ctx.reference(&target.refname)? != Some(tip) {
+        return Err(Refusal::new(
+            "target-moved",
+            format!(
+                "{} moved while the rebase was computed; nothing changed",
+                target.name
+            ),
+            format!("stw change rebase {cid}"),
+        ));
+    }
+    if crate::signals::stopped() {
+        return Err(Refusal::interrupted());
+    }
+    apply(ctx, &change, ws, admin, &mut plan)?;
+    report.writes = vec!["local-ref", "worktree", "file"];
+    describe(&mut report, cid, &target, &plan, true);
+    // a fresh handle: it reads the records that were just written
+    let fresh = Ctx::open(&ctx.top)?;
+    if let Some(row) = super::local_review::carry_after_rewrite(&fresh, cid) {
+        report.text.push_str(&super::carry_line(&row));
+        report.field("carry", row);
+    }
+    let _ = writeln!(report.text, "worktree: {}", p2s(ws));
+    report.next(look, "the new commits and what is open");
+    Ok(report)
+}

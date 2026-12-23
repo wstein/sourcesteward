@@ -12,6 +12,7 @@ pub(crate) mod change_meta;
 pub(crate) mod change_land;
 pub(crate) mod change_lookup;
 pub(crate) mod change_publish;
+mod change_rebase;
 pub(crate) mod change_purge;
 pub(crate) mod change_reconcile;
 pub(crate) mod data_store;

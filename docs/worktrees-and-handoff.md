@@ -916,7 +916,15 @@ commit. `stw review check` refuses too, and `stw review status` shows the Change
 the command (`--into`, `origin/main` for `stw topic`). A command without a target takes every default branch, local and
 of each remote: `main`, `master`, `init.defaultBranch` and the branch that the HEAD of a remote names. What one of them
 has already is not new. Without any such branch, what the landed Changes brought is not new; with none of those either,
-every commit of the work is looked at. No `stw` command records a conflict yet.
+every commit of the work is looked at.
+
+`stw change rebase ID [--onto BRANCH]` records one. It replays the saved commits of the Change and does not stop at a
+conflict: it ends with `rebased, N conflicts` in the first line and exit code 0. A file whose sides are text holds
+marker blocks of all of them. Any other file (binary, deleted on one side, renamed, a submodule, a file against a
+folder) is the version of the new base; your version is then in no file, and the output names it with
+`git show <oid>`. `--onto` defaults to the local default branch; with more than one, name it. The command refuses
+unsaved work, a base that is not on the target (a stack is not rebased yet: land the Change below first), merge
+commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing.
 
 They also refuse with `conflict-markers` when those commits bring a new whole marker line of `stw`, with or without a
 record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven characters and nothing after

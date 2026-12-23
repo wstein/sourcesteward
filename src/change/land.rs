@@ -1246,7 +1246,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     Ok(report)
 }
 
-fn require_prepare_worktree(
+pub(super) fn require_prepare_worktree(
     ctx: &Ctx,
     ws: &Path,
     admin: &Path,

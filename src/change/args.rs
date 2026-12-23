@@ -185,6 +185,17 @@ pub(super) enum ChangeCommand {
         #[arg(long, value_name = "SHA")]
         expect_target: String,
     },
+    /// Changes the repository: replay the saved commits of a change onto a branch; a conflict is kept and does not stop it
+    Rebase {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// Branch to rebase onto [default: the local default branch]
+        #[arg(long, value_name = "BRANCH")]
+        onto: Option<String>,
+        /// Show the plan; write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
     Land {
         /// Change id or a unique prefix of at least 4 characters

@@ -9,7 +9,9 @@ use gix::bstr::{BString, ByteSlice};
 use gix::object::tree::EntryKind;
 use gix::ObjectId;
 
-use super::record::{Kind, LabeledSide, Side};
+use super::record::{
+    encode_path, Kind, LabeledSide, Origin, OriginKind, PathRecord, Record, Side, State,
+};
 use super::text::{Document, Side as Text};
 use super::Merge;
 use crate::replay::{chain, replay_commit_impl, write_commit, ConflictStage, ReplayError, Status};
@@ -23,6 +25,51 @@ pub(crate) struct Open {
     /// The file holds marker blocks of all sides. Else it is the version of the new parent, and the version of the
     /// replayed commit is in no file.
     pub view: bool,
+}
+
+/// The records of the commits of `kept` that hold an open conflict. `old_head` was replayed onto `onto` at `at`.
+pub(crate) fn records(
+    kept: &[Kept],
+    change: &str,
+    op: &str,
+    onto: ObjectId,
+    old_head: ObjectId,
+    at: u64,
+) -> Vec<Record> {
+    kept.iter()
+        .filter(|one| !one.open.is_empty())
+        .filter_map(|one| {
+            Some(Record {
+                schema: 1,
+                change: change.to_string(),
+                commit: one.new?,
+                source: one.old,
+                parent: one.parent,
+                origin: Origin {
+                    op: op.to_string(),
+                    onto,
+                    old_head,
+                    kind: OriginKind::Rebase,
+                    at,
+                },
+                paths: one
+                    .open
+                    .iter()
+                    .map(|open| PathRecord {
+                        path: encode_path(&open.path),
+                        kind: open.kind,
+                        terms: open.terms.clone(),
+                        blocks: None,
+                    })
+                    .collect(),
+                state: State::Open,
+                resolved_by: None,
+                resolved_at: None,
+                truncated: false,
+                total_paths: one.open.len(),
+            })
+        })
+        .collect()
 }
 
 /// What became of one commit.
