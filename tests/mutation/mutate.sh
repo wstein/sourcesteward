@@ -15,7 +15,8 @@ else
 fi
 
 # Each mutation: id | file | old text | new text | test target | test name.
-# Old text must occur exactly once in the file (otherwise the mutation is reported as BAD).
+# Preflight refuses selectors that do not match exactly once, before creating a scratch crate or invoking cargo.
+# Use --check-selectors to run this preflight without executing mutations.
 IDS=() FILES=() OLDS=() NEWS=() TARGETS=() TESTS=() DESCS=()
 m() { IDS+=("$1"); DESCS+=("$2"); FILES+=("$3"); OLDS+=("$4"); NEWS+=("$5"); TARGETS+=("$6"); TESTS+=("$7"); }
 
