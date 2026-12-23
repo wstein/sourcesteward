@@ -1239,7 +1239,7 @@ m SF16 'the error of a failed fetch is printed unescaped' src/status.rs \
             out += &format!("    fetch failed: {e}\n");' \
   status_flags a_failed_fetch_is_a_detail_line_and_a_notice_and_exit_0
 m SF17 'the deadline of --timeout is never armed' src/cli/status.rs \
-  '        cl.arm_deadline(a.timeout);' '        let _ = cl;' \
+  '        cl.arm_deadline_until(end, a.timeout);' '        let _ = cl;' \
   status_flags timeout_cuts_the_github_reads_with_notices_and_question_marks
 m SF18 '--timeout accepts values below 1s' src/cli/status.rs \
   'pub const MIN_TIMEOUT: Duration = Duration::from_secs(1);' 'pub const MIN_TIMEOUT: Duration = Duration::from_millis(1);' \

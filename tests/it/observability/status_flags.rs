@@ -1440,3 +1440,95 @@ fn a_refused_status_fetch_refspec_is_escaped_once_in_text() {
     );
     assert!(!text.contains('\u{202e}'), "{text:?}");
 }
+
+/// A `git` on a PATH of its own that first sleeps for `seconds` when one of its arguments is `command`.
+#[cfg(unix)]
+fn slow_git(command: &str, seconds: &str) -> (tempfile::TempDir, std::ffi::OsString) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let shim = tempfile::tempdir().unwrap();
+    let git = shim.path().join("git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = {command} ] && sleep {seconds}; done\nexec \"{}\" \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let joined = std::env::join_paths(dirs).unwrap();
+    (shim, joined)
+}
+
+/// `--timeout` bounds the local half too: a `git diff` that hangs is stopped, and the statistics are unknown.
+#[cfg(unix)]
+#[test]
+fn timeout_stops_the_local_git_calls() {
+    let fx = status_fixture();
+    for _ in 0..3 {
+        let (id, worktree) = crate::changes::change::start(&fx.path);
+        crate::changes::change::commit(
+            &worktree,
+            &format!("{id}.txt"),
+            "one\n",
+            &format!("Work\n\nStw-Id: {id}"),
+        );
+        crate::changes::change::json(&worktree, &["save", &id], 0);
+    }
+    let (_shim, path) = slow_git("diff", "8");
+    let t0 = std::time::Instant::now();
+    let o = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .env("PATH", path)
+        .args(["status", "--json", "--timeout", "1s", "--root"])
+        .arg(&fx.path)
+        .output()
+        .unwrap();
+    let took = t0.elapsed();
+    let repo = json_of(&o)["repos"][0].clone();
+    assert!(
+        took < std::time::Duration::from_secs(7),
+        "the deadline was not enforced: {took:?}"
+    );
+    let rows = repo["open_changes"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{repo}");
+    for row in rows {
+        assert!(row["net_diff"].is_null(), "{row}");
+        assert_eq!(row["stats_reason"], "time-budget", "{row}");
+    }
+    assert_eq!(repo["open_changes"]["state"], "partial", "{repo}");
+}
+
+/// The time of the local half counts against `--timeout`: the GitHub reads get only what is left.
+#[cfg(unix)]
+#[test]
+fn timeout_counts_the_local_half_against_the_github_reads() {
+    let fx = status_fixture();
+    crate::changes::change::start(&fx.path);
+    let api = FakeRoutes::start(|_, _| {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        (200, vec![], "[]".into())
+    });
+    let (_shim, path) = slow_git("status", "2.8");
+    let o = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", path)
+        .env("HOME", "/nonexistent")
+        .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
+        .env("GH_TOKEN", TOKEN)
+        .env("STW_GITHUB_API_URL", &api.url)
+        .args(["status", "--json", "--timeout", "3s", "--root"])
+        .arg(&fx.path)
+        .output()
+        .unwrap();
+    let notices = json_of(&o)["notices"].to_string();
+    assert!(
+        notices.contains("pull requests not read (deadline: the --timeout of 3s passed"),
+        "{notices}"
+    );
+}

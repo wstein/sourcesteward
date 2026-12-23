@@ -21,10 +21,15 @@ const BUDGET: Duration = Duration::from_secs(3);
 
 /// Why a walk that ended in an error left the count unknown.
 fn walk_error(deadline: Instant) -> &'static str {
+    walk_reason(deadline, "unreadable")
+}
+
+/// `time-budget` once the time is over, else `other`.
+fn walk_reason(deadline: Instant, other: &'static str) -> &'static str {
     if Instant::now() >= deadline {
         "time-budget"
     } else {
-        "unreadable"
+        other
     }
 }
 
@@ -138,14 +143,18 @@ fn numstat(data: &[u8]) -> Option<NetDiff> {
     })
 }
 
-fn net_diff(ctx: &Ctx, change: &Change, count: usize) -> Option<NetDiff> {
+fn net_diff(ctx: &Ctx, change: &Change, count: usize, deadline: Instant) -> Option<NetDiff> {
     if count == 0 {
         return numstat(b"");
     }
     let base = Hex40::parse(&change.base().ok()?.to_string())?;
     let head = Hex40::parse(&change.head.to_string())?;
     let output = git_runner::shared()
-        .run(&ctx.top, Op::DiffNumstat { base, head })
+        .run_within(
+            &ctx.top,
+            Op::DiffNumstat { base, head },
+            deadline.saturating_duration_since(Instant::now()),
+        )
         .ok()?;
     numstat(&output.stdout)
 }
@@ -394,7 +403,11 @@ pub(crate) fn open_changes(
         // No commit means no diff to run: that costs nothing, also after the deadline.
         let (diff, no_diff) = match owned {
             Ok(count) if count > 0 && Instant::now() >= deadline => (None, "time-budget"),
-            Ok(count) => (net_diff(&ctx, &subject.change, count), "diff-unavailable"),
+            Ok(count) => match net_diff(&ctx, &subject.change, count, deadline) {
+                // a diff that ran out of time was stopped
+                None => (None, walk_reason(deadline, "diff-unavailable")),
+                diff => (diff, ""),
+            },
             Err(reason) => (None, reason),
         };
         if diff.is_none() {

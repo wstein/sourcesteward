@@ -12,7 +12,7 @@ pub(super) struct StatusArgs {
     /// is the same)
     #[arg(short = 'l', long)]
     pub(super) long: bool,
-    /// Overall deadline of the GitHub reads, 1s to 10m, like 90s or 2m (not with --offline)
+    /// Overall deadline of the run, 1s to 10m, like 90s or 2m (not with --offline)
     #[arg(long, value_name = "DURATION", default_value = "90s", value_parser = parse_timeout, conflicts_with = "offline")]
     pub(super) timeout: Duration,
     /// Print diagnostics at the end: API requests, rate limit, elapsed time (not with --offline); with --json the
@@ -54,7 +54,7 @@ pub(super) struct StatusArgs {
     pub(super) limit: Option<u32>,
 }
 
-/// The bounds of `--timeout`, the overall deadline of the remote half.
+/// The bounds of `--timeout`, the overall deadline of the run.
 pub const MIN_TIMEOUT: Duration = Duration::from_secs(1);
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -191,12 +191,16 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
             timeout_secs: a.timeout.as_secs(),
         });
     let root = PathBuf::from(&ws.root);
+    // `--timeout` counts from the start of the run; the local reads never take more than 8 s of it.
+    let end = started + a.timeout;
     let opts = status::StatusOpts {
         worktrees: a.worktrees,
         fetch: a.fetch,
         review: a.review,
         stack: res.is_some(),
-        change_deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(8)),
+        change_deadline: Some(
+            end.min(std::time::Instant::now() + std::time::Duration::from_secs(8)),
+        ),
     };
     let mut list = match &res {
         Some(r) => repo::par_map(&r.targets, repo::MAX_PARALLEL, |t| {
@@ -215,7 +219,7 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
     }
     let local_done = started.elapsed();
     if let Some(cl) = ws.github.client() {
-        cl.arm_deadline(a.timeout);
+        cl.arm_deadline_until(end, a.timeout);
     }
     list = repo::for_each_mut(list, |s| status::read_remote(s, ws.github.client()));
     if let Some(cl) = ws.github.client() {

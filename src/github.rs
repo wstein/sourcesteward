@@ -415,7 +415,12 @@ impl Client {
     /// Start the overall deadline: every request sent later is cut when `total` has passed since this call, and a
     /// request that would start after it is not sent.
     pub fn arm_deadline(&self, total: Duration) {
-        *self.deadline.lock().unwrap() = Some((Instant::now() + total, total));
+        self.arm_deadline_until(Instant::now() + total, total);
+    }
+
+    /// The same for a deadline that started before the reads: it ends at `end`, `total` is what the message names.
+    pub(crate) fn arm_deadline_until(&self, end: Instant, total: Duration) {
+        *self.deadline.lock().unwrap() = Some((end, total));
     }
 
     /// Time left for a request: `Err` with the message once the deadline has passed.
