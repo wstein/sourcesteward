@@ -148,6 +148,11 @@ pub(super) enum ChangeCommand {
         #[arg(long, conflicts_with = "json")]
         human: bool,
     },
+    /// Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
+    Rewrite {
+        #[command(subcommand)]
+        op: RewriteCommand,
+    },
     /// Reads the worktree: verify Change trailers above an exact base and print the review head
     Check {
         /// Change id or unique prefix [default: that of the current worktree]
@@ -316,3 +321,28 @@ pub(super) enum ChangeCommand {
     },
 }
 
+#[derive(Subcommand)]
+pub(super) enum RewriteCommand {
+    /// Give one commit of an open Change a new message, also an older one (a plan; --apply rewrites and saves)
+    #[command(after_help = REWORD_HELP)]
+    Reword {
+        /// The commit, between the base and the saved head of its Change
+        commit: String,
+        /// The whole new message; the Stw-Id trailer is added when it lacks
+        #[arg(short, long, value_name = "TEXT", allow_hyphen_values = true)]
+        message: String,
+        /// The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
+        #[arg(long, conflicts_with = "apply")]
+        plan: bool,
+        /// Rewrite, move HEAD and save. Requires `--plan-sum`. Writes a backup ref first.
+        #[arg(long)]
+        apply: bool,
+        /// SHA-256 `plan_sum` of the plan this reword must match
+        #[arg(long, value_name = "SUM", requires = "apply")]
+        plan_sum: Option<String>,
+    },
+}
+
+const REWORD_HELP: &str = "Only the message changes: the commit and the ones above it get new ids with the same files and authors, \
+and the index and the files of the worktree are not touched. The worktree must be at the saved head. A CLEAR is carried \
+over. `stw undo` in the worktree takes the reword back.";

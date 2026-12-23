@@ -29,6 +29,7 @@ mod rebase;
 mod reconcile;
 mod repair;
 mod report;
+mod rewrite;
 mod save;
 mod store;
 mod shared;
@@ -102,6 +103,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Save { .. }) => "change save",
         Some(ChangeCommand::Absorb { .. }) => "change absorb",
         Some(ChangeCommand::Repair { .. }) => "change repair",
+        Some(ChangeCommand::Rewrite { .. }) => "change rewrite reword",
         Some(ChangeCommand::Commit { .. }) => "change commit",
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
@@ -244,6 +246,24 @@ fn execute(
             };
             absorb::run(&ctx, request)
         }
+        Some(ChangeCommand::Rewrite {
+            op:
+                args::RewriteCommand::Reword {
+                    commit,
+                    message,
+                    apply,
+                    plan_sum,
+                    ..
+                },
+        }) => rewrite::run(
+            &ctx,
+            rewrite::Request {
+                commit,
+                message,
+                apply,
+                plan_sum,
+            },
+        ),
         Some(ChangeCommand::Check { id, base }) => trailer::check(&ctx, id.as_deref(), &base),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
         Some(ChangeCommand::Abandon {

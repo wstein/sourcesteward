@@ -54,7 +54,7 @@ does not check it.
 
 ## `stw undo`
 
-`sync`, `tidy apply`, `restack apply`, `change commit` and `change absorb --apply` write an operation
+`sync`, `tidy apply`, `restack apply`, `change commit`, `change absorb --apply` and `change rewrite reword --apply` write an operation
 record before they change a ref (`<git dir>/stw/journal/<id>.json`, for the `HEAD` of a Change worktree
 `<id>.head.json` with holds below `refs/stw/op-head/`; see below). For a ref entry with an old value (`Some(before)`),
 `refs/stw/op/<id>/<n>` holds that value. A completed entry with a new value (`Some(after)`)
@@ -75,6 +75,9 @@ lists them. Records older than 30 days go, but the newest 50 stay.
   "A saved stand".
 
 ### The HEAD of a Change worktree
+
+`stw change rewrite reword --apply` moves the detached `HEAD` and saves at once, so `stw undo` takes both back with the
+save record (see "A saved stand"); its `HEAD` record alone is used only when a run was cut off before the save.
 
 `stw change commit` (also `--amend`) and `stw change absorb --apply` move the detached `HEAD` of the worktree. `stw undo`
 moves only that `HEAD` back, `stw redo` puts it forward again; index and files stay, so the content of an undone commit is
@@ -98,6 +101,8 @@ older `stw` after an undo keeps the undone commit. `stw oplog undo` moves local 
 `prepare` and `land` write a record (`<id>.stand.json`) of the move of the saved head. `stw undo` in the worktree of the
 change brings the stand before back, and `stw redo` the one that was taken back. The content returns as a new commit
 (same tree, parents, author and message) that is saved as the next patch set, and HEAD and the files of the worktree
+(both stands with the same files, as after `change rewrite reword`: only HEAD moves, changed and staged files stay and
+are no reason to refuse)
 move with it. Nothing is deleted: the earlier heads stay predecessors of the change, and a vote stays with the head it
 was given for, so the new head needs its own review.
 

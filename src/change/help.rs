@@ -28,6 +28,8 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
 the stack is your unpublished commits of the branch; it never runs on a default branch or a branch that changes land in.
+`rewrite reword COMMIT -m TEXT` gives a commit of an open Change a new message; a plan by default, `--apply --plan-sum SUM`
+rewrites it and the commits above it, saves the head and carries a CLEAR; `stw undo` in the worktree takes it back.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored

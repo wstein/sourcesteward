@@ -977,6 +977,11 @@ pub(in crate::change) fn carry_after_stamp(ctx: &Ctx, cid: &str) -> Option<Value
     carry_after(ctx, cid, Msg::Stamp)
 }
 
+/// The same carry after `stw change rewrite reword`: the message-only proof of `review carry --msg-only`.
+pub(in crate::change) fn carry_after_reword(ctx: &Ctx, cid: &str) -> Option<Value> {
+    carry_after(ctx, cid, Msg::Free)
+}
+
 fn carry_after(ctx: &Ctx, cid: &str, mode: Msg) -> Option<Value> {
     match auto_carry(ctx, cid, mode) {
         Ok(None) => None,

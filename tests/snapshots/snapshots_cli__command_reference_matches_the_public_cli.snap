@@ -1900,8 +1900,9 @@ ref of it is still where the operation left it. `--dry-run` shows what would hap
 
 In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
 stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
-head. It is refused when the change is landed or published, a review is open, or files are changed. Another worktree is
-refused with `foreign-operation` also with `--force`.
+head. It is refused when the change is landed or published, a review is open, or files are changed (a stand with the
+same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
+`foreign-operation` also with `--force`.
 
 A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
@@ -2041,6 +2042,7 @@ Commands:
   repair     Changes a change: judge the stored edges again and mark those that replaced their old head
   commit     Changes the worktree: commit staged files with the Change's Stw-Id trailer
   absorb     Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
+  rewrite    Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
   check      Reads the worktree: verify Change trailers above an exact base and print the review head
   list       Reads the open changes (the same as `stw change`)
   prepare    Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
@@ -2102,6 +2104,8 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
 the stack is your unpublished commits of the branch; it never runs on a default branch or a branch that changes land in.
+`rewrite reword COMMIT -m TEXT` gives a commit of an open Change a new message; a plan by default, `--apply --plan-sum SUM`
+rewrites it and the commits above it, saves the head and carries a CLEAR; `stw undo` in the worktree takes it back.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
@@ -2377,6 +2381,80 @@ Exit codes:
   1  refused with a typed error code (default-branch, landing-target, operation-in-progress, detached-head,
      change-closed, nothing-staged, plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
   2  usage error
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change rewrite`
+
+```text
+Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
+
+Usage: stw change rewrite [OPTIONS] <COMMAND>
+
+Commands:
+  reword  Give one commit of an open Change a new message, also an older one (a plan; --apply rewrites and saves)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change rewrite reword`
+
+```text
+Give one commit of an open Change a new message, also an older one (a plan; --apply rewrites and saves)
+
+Usage: stw change rewrite reword [OPTIONS] --message <TEXT> <COMMIT>
+
+Arguments:
+  <COMMIT>
+          The commit, between the base and the saved head of its Change
+
+Options:
+  -m, --message <TEXT>
+          The whole new message; the Stw-Id trailer is added when it lacks
+
+      --plan
+          The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
+
+      --apply
+          Rewrite, move HEAD and save. Requires `--plan-sum`. Writes a backup ref first
+
+      --plan-sum <SUM>
+          SHA-256 `plan_sum` of the plan this reword must match
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Only the message changes: the commit and the ones above it get new ids with the same files and authors, and the index and the files of the worktree are not touched. The worktree must be at the saved head. A CLEAR is carried over. `stw undo` in the worktree takes the reword back.
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
