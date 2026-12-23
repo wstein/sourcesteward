@@ -962,6 +962,50 @@ fn an_error_after_the_commit_reports_unknown_and_undo_still_works() {
 }
 
 #[test]
+fn a_prepared_record_changed_during_the_transaction_does_not_move_the_branch() {
+    let fix = Flat::new();
+    stw::restack_apply::prepare(&fix.path(), "topic", "main", &fix.plan()).unwrap();
+    let prepared = git(
+        &fix.path(),
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/stw/restack-prepared",
+        ],
+    );
+    let err = stw::restack_apply::apply_hooked(
+        &fix.path(),
+        &fix.plan(),
+        &mut || {
+            git(&fix.path(), &["update-ref", &prepared, &fix.old]);
+        },
+        &mut || Ok(()),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "outcome-unknown");
+    assert_eq!(git(&fix.path(), &["rev-parse", "topic"]), fix.old);
+}
+
+#[test]
+fn a_retained_tip_changed_during_the_undo_transaction_does_not_move_the_branch() {
+    let fix = Flat::new();
+    stw::restack_apply::prepare(&fix.path(), "topic", "main", &fix.plan()).unwrap();
+    stw::restack_apply::apply(&fix.path(), &fix.plan()).unwrap();
+    let new = git(&fix.path(), &["rev-parse", "topic"]);
+    let err = stw::restack_apply::undo_hooked(
+        &fix.path(),
+        &fix.plan(),
+        &mut || {
+            git(&fix.path(), &["update-ref", "refs/stw/backup/2/2", &new]);
+        },
+        &mut || Ok(()),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "outcome-unknown");
+    assert_eq!(git(&fix.path(), &["rev-parse", "topic"]), new);
+}
+
+#[test]
 fn a_failure_after_the_backup_leaves_the_counter_and_the_backup() {
     let fix = Flat::new();
     stw::restack_apply::prepare(&fix.path(), "topic", "main", &fix.plan()).unwrap();
