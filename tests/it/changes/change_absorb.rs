@@ -347,33 +347,71 @@ fn a_landed_commit_is_no_target_on_another_branch() {
 }
 
 #[test]
-fn the_default_branch_of_a_remote_that_is_not_origin_is_refused() {
-    let (fx, text) = topic();
-    git(
-        &fx.path,
-        &["remote", "add", "upstream", "/nonexistent/upstream.git"],
-    );
-    git(&fx.path, &["switch", "-q", "-c", "trunk"]);
-    git(
-        &fx.path,
-        &["update-ref", "refs/remotes/upstream/trunk", "main"],
-    );
-    stage(&fx.path, "f", &with_line(&text, 3, "x"));
-    // without a HEAD the only tracked branch is the default one
-    refused(&fx.path, &["absorb"], "default-branch", 1);
-    git(
-        &fx.path,
-        &["update-ref", "refs/remotes/upstream/other", "main"],
-    );
+fn the_default_branch_of_a_clone_with_another_remote_name_is_refused() {
+    let (fx, _text) = topic();
+    git(&fx.path, &["switch", "-q", "-c", "trunk", "main"]);
+    let other = fx.path.join(".worktrees/clone");
     git(
         &fx.path,
         &[
-            "symbolic-ref",
-            "refs/remotes/upstream/HEAD",
-            "refs/remotes/upstream/trunk",
+            "clone",
+            "-q",
+            "-o",
+            "upstream",
+            "--single-branch",
+            "--branch",
+            "trunk",
+            fx.path.to_str().unwrap(),
+            other.to_str().unwrap(),
         ],
     );
+    git(&other, &["config", "user.name", "T"]);
+    git(&other, &["config", "user.email", "t@example.com"]);
+    commit(&other, "f", &with_line(TEN, 3, "l03 by one"), "one");
+    stage(&other, "f", &with_line(TEN, 3, "x"));
+    refused(&other, &["absorb"], "default-branch", 1);
+}
+
+#[test]
+fn a_topic_branch_pushed_to_a_remote_without_head_is_not_a_default_branch() {
+    let (fx, text) = topic();
+    git(
+        &fx.path,
+        &["remote", "add", "fork", "/nonexistent/fork.git"],
+    );
+    // the only branch of the remote is this topic branch, and its two commits are not on it yet
+    git(&fx.path, &["update-ref", "refs/remotes/fork/topic", "main"]);
+    stage(&fx.path, "f", &with_line(&text, 3, "l03 folded"));
+    let doc = plan(&fx.path, &[]);
+    assert_eq!(doc["summary"]["absorbed"], 1, "{doc}");
+}
+
+#[test]
+fn the_configured_default_branch_is_refused() {
+    let (fx, text) = topic();
+    git(&fx.path, &["config", "init.defaultBranch", "topic"]);
+    stage(&fx.path, "f", &with_line(&text, 3, "x"));
     refused(&fx.path, &["absorb"], "default-branch", 1);
+}
+
+#[test]
+fn a_reopened_change_keeps_its_landed_commits() {
+    let fx = fixture();
+    commit(&fx.path, "f", TEN, "main: f");
+    let (id, ws) = start(&fx.path);
+    let text = with_line(TEN, 3, "l03 landed");
+    commit(&ws, "f", &text, "landed work");
+    json(&fx.path, &["save", &id], 0);
+    json(&fx.path, &["land", &id], 0);
+    json(&fx.path, &["reopen", &id], 0);
+    let next = with_line(&text, 8, "l08 after reopen");
+    commit(&ws, "f", &next, "new work");
+    let both = with_line(&with_line(&next, 3, "l03 again"), 8, "l08 again");
+    stage(&ws, "f", &both);
+    let doc = plan(&ws, &[]);
+    assert_eq!(doc["stack"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(doc["summary"]["absorbed"], 1, "{doc}");
+    assert_eq!(hunk(&doc, 3)["assignment"], "skipped", "{doc}");
 }
 
 #[test]

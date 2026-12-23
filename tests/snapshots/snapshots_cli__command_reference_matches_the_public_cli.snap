@@ -1870,7 +1870,7 @@ operation of another worktree is refused with `foreign-operation`; `--force` ove
 checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not override it. Only the ref
 moves back, unless the operation moved index and files (`sync`): then `git reset --keep` runs in that worktree and a
 changed tracked file refuses with `dirty-worktree`; an untracked or ignored file that stands where the undo puts a
-file refuses with `file-in-the-way`. A staged change that `absorb` left over does not matter.
+file refuses with `file-in-the-way`. A staged change that `change absorb` left over does not matter.
 
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/ (for the HEAD
@@ -2322,7 +2322,7 @@ Where it works:
   --max-stack); run `stw change save` afterwards
   on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
   no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
-A landed commit is never a target. It refuses on a default branch (main, master, the branch a remote's HEAD names),
+A landed commit is never a target. It refuses on a default branch (main, master, init.defaultBranch, the branch a remote's HEAD names),
 on a branch that changes were landed in, during a merge, rebase, cherry-pick or revert, with a detached HEAD outside
 a change and in the worktree of a closed change.
 

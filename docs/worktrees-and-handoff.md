@@ -522,9 +522,9 @@ of the Python spike and the comparison with git-absorb are in `spikes/stw/absorb
 "Fix up"); decisions D-20261119-07 to D-20261119-11 and D-20261119-12 to D-20261119-20 (`dayboard/DECISIONS.md`): git-absorb is parked (-12); the later apply is native in Rust, fixups written with gix, rewrite by `git rebase --autosquash` with `GIT_SEQUENCE_EDITOR=true`, an op log snapshot first, git-absorb is never called, the BSD-3 notice stays (-13); no flag is the read-only plan, writing only with `--apply` and the plan checksum (Q1, -14); nothing staged is exit 1 `nothing-staged` (Q2, -15); an ambiguous hunk is skipped, `--ambiguous-newest` takes the newest (Q4, -16); one fixup per target commit (Q8, -17); a partial clone with missing objects is `partial-clone-unsupported`, no lazy fetch (Q11, -18); Q3, Q5, Q6, Q7, Q9, Q10, Q12 and Q13 follow the recommendations of the spike README (-19); order: live acceptance of the spike first, this read-only port in parallel, the apply only after the owner accepted the spike and the answers (-20).
 
 **Where it works.** In the detached worktree of an open Change (see "Fold into a Change" above), and on a topic branch
-without a Change. On a topic branch it refuses the default branches with `default-branch` (`main`, `master`, and for
-every remote the branch its `HEAD` names, or its only tracked branch while no `HEAD` is set; case ignored, also through
-a symbolic alias), a branch that a Change was landed into with `landing-target`, a merge, rebase, cherry-pick, revert or
+without a Change. On a topic branch it refuses the default branches with `default-branch` (`main`, `master`,
+`init.defaultBranch` and for every remote the branch its `HEAD` names; a remote without `HEAD` adds no name; case
+ignored, also through a symbolic alias), a branch that a Change was landed into with `landing-target`, a merge, rebase, cherry-pick, revert or
 bisect with `operation-in-progress`, and a detached HEAD with `detached-head`. With `--base` too, nothing is a target
 that a local default branch, a landing target, a landed head or the target commit of a landing proof reaches; a record
 that cannot be read refuses the command. A landing by an older `stw` names no target branch in its record: its commits

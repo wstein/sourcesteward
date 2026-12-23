@@ -2,7 +2,8 @@
 //!
 //! In the worktree of a change the stack is the base of the change up to the HEAD of its detached worktree, whatever a
 //! remote-tracking branch or another local branch contains; there is no `--base` and no `--max-stack`. A hunk whose
-//! lines come from a commit outside the change is skipped as `outside-change`. The fold moves the detached HEAD of the
+//! lines come from a commit outside the change is skipped as `outside-change`, and so is a landed commit (of a
+//! reopened change). The fold moves the detached HEAD of the
 //! worktree and leaves the record of the change alone: `stw change save` is a separate step.
 //!
 //! On a topic branch without a change the stack is the commits of the user that no remote-tracking branch and no other
@@ -78,7 +79,8 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
         max_stack: absorb::DEFAULT_MAX_STACK as usize,
         ambiguous_newest: request.ambiguous_newest,
         change: Some(cid.to_string()),
-        protected: Vec::new(),
+        // a reopened change keeps the commits that have landed
+        protected: Landed::read(ctx)?.tips,
     };
     let mut report = fold_or_plan(ctx, request, &opts, &["local-ref", "worktree-head"])?;
     if request.apply {
@@ -107,26 +109,14 @@ fn branch_name(ctx: &Ctx) -> Result<String> {
     }
 }
 
-/// The names no `absorb` writes: `main`, `master`, and for every remote the branch its HEAD names, or, while no HEAD
-/// is set, its only tracked branch.
+/// The names of the default branches as far as they are known here: `main`, `master`, `init.defaultBranch` and the
+/// branch that the HEAD of a remote names. A remote without HEAD adds none: its default is not guessed.
 fn default_names(ctx: &Ctx) -> Result<Vec<String>> {
     let mut out = vec!["main".to_string(), "master".to_string()];
+    let configured = ctx.repo.config_snapshot().string("init.defaultBranch");
+    out.extend(configured.map(|name| name.to_string()));
     for remote in ctx.repo.remote_names() {
-        let remote = remote.to_string();
-        if let Some(name) = publish::head_branch(ctx, &remote) {
-            out.push(name);
-            continue;
-        }
-        let prefix = format!("refs/remotes/{remote}/");
-        let mut tracked = Vec::new();
-        for found in ctx.repo.references()?.prefixed(prefix.as_str())? {
-            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
-            let full = found.name().as_bstr().to_string();
-            tracked.extend(full.strip_prefix(&prefix).map(str::to_string));
-        }
-        if tracked.len() == 1 {
-            out.extend(tracked);
-        }
+        out.extend(publish::head_branch(ctx, &remote.to_string()));
     }
     Ok(out)
 }

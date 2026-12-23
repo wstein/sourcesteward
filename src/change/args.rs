@@ -14,7 +14,7 @@ Where it works:
   --max-stack); run `stw change save` afterwards
   on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
   no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
-A landed commit is never a target. It refuses on a default branch (main, master, the branch a remote's HEAD names),
+A landed commit is never a target. It refuses on a default branch (main, master, init.defaultBranch, the branch a remote's HEAD names),
 on a branch that changes were landed in, during a merge, rebase, cherry-pick or revert, with a detached HEAD outside
 a change and in the worktree of a closed change.
 
