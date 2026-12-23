@@ -3442,10 +3442,24 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
         row["net_diff"],
         json!({"additions":1,"deletions":0,"files":1})
     );
-    install("G00000000102", &head, false);
-    let row = status();
-    assert!(row["commit_count"].is_null(), "{row}");
-    assert!(row["net_diff"].is_null(), "{row}");
+    // fixed ids: one competing record sorts before every generated id and one after it, in every run
+    for other in ["G00000000102", "Z99999999999"] {
+        install(other, &head, false);
+        let row = status();
+        assert!(row["commit_count"].is_null(), "{other}: {row}");
+        assert!(row["net_diff"].is_null(), "{other}: {row}");
+        for part in ["meta", "head"] {
+            git(
+                &fx.path,
+                &[
+                    "update-ref",
+                    "-d",
+                    &format!("refs/stw/recovery/{other}/{part}"),
+                ],
+            );
+        }
+        assert_eq!(status()["commit_count"], 1, "{other}");
+    }
 }
 
 #[test]
