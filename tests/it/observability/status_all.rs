@@ -10,6 +10,7 @@ use crate::common::FixtureCommand as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use unicode_width::UnicodeWidthStr;
 
 use serde_json::{json, Value};
 use stw::auth::TokenSource;
@@ -984,6 +985,36 @@ fn a_read_past_the_deadline_is_a_timeout() {
         class_at(&api.url, Some(Duration::ZERO)).word(),
         "timeout"
     );
+}
+
+#[test]
+fn the_name_column_counts_terminal_columns_and_widens_for_a_long_name() {
+    let w = World::new();
+    let grp = w.p("grp");
+    // fewer characters than columns
+    let long = "a-repository-with-a-name-longer-than-the-column-\u{65e5}\u{672c}\u{8a9e}";
+    let repos = |names: &[&str]| {
+        for name in names {
+            let dir = grp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            w.git(&dir, &["init", "-q", "-b", "main"]);
+            w.commit(&dir, "f", "1\n");
+        }
+        let r = run(&w, &w.base, None, &["status", "grp", "--offline"]);
+        rows(&r.out)
+    };
+    // the column of the branch is the same in every row
+    let branch_at = |rows: &[String]| -> Vec<usize> {
+        rows.iter()
+            .map(|row| row[..row.find(" main  ").unwrap() + 1].width())
+            .collect()
+    };
+    // two wide characters take four columns, the combining accent none
+    let short = repos(&["plain", "\u{65e5}\u{672c}", "cafe\u{301}"]);
+    assert_eq!(branch_at(&short), [31, 31, 31], "{short:?}");
+    let all = repos(&[long]);
+    let wide = 2 + "grp/".len() + long.width() + 1;
+    assert_eq!(branch_at(&all), [wide; 4], "{all:?}");
 }
 
 #[test]

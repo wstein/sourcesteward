@@ -32,6 +32,9 @@ tinytemplate = "=1.2.1"
 toml_edit = { version = "=0.25.19", default-features = false, features = ["parse"] }
 # kill(2) on the process group of a timed-out git (std has no group kill); already in the lock file via gix/ureq.
 libc = "0.2"
+# Columns a name takes on a terminal (`stw status PATH..`): no dependency gives this, a table of our own would go
+# stale with Unicode, and the crate brings no dependency of its own.
+unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 # Descriptor-relative worktree reads without following symlinks.

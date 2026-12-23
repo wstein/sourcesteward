@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use unicode_width::UnicodeWidthStr;
 
 use crate::error::{Error, Result};
 use crate::repo::{self, RepoRef};
@@ -480,6 +481,9 @@ fn total_cell(s: Source) -> String {
     }
 }
 
+/// Columns of the repository name; a longer name widens the column for the whole list.
+const NAME_WIDTH: usize = 28;
+
 /// The text of `status PATH..`; `paths` are the arguments as given, `scan` is set when a directory was scanned and
 /// `note_code` is the code of the GitHub note of the run (`offline`, `no-token`).
 pub fn render(
@@ -503,16 +507,22 @@ pub fn render(
     let mut attention = 0;
     let (mut ahead, mut behind) = (0, 0);
     let mut predictions_left = status::MAX_PREDICTIONS;
-    for s in list {
+    let names: Vec<String> = list
+        .iter()
+        .map(|s| status::escape_for_text(s.label()))
+        .collect();
+    // columns of the terminal, not characters: a wide character takes two, a combining mark none
+    let width = names.iter().map(|n| n.width()).fold(NAME_WIDTH, usize::max);
+    for (s, name) in list.iter().zip(&names) {
         let mark = if status::reasons(s).is_empty() {
             ' '
         } else {
             attention += 1;
             '!'
         };
-        let name = status::escape_for_text(s.label());
+        let name = format!("{name}{}", " ".repeat(width - name.width()));
         if let Some(e) = &s.error {
-            out += &format!("{mark} {name:<28} ({})\n", status::escape_for_text(e));
+            out += &format!("{mark} {name} ({})\n", status::escape_for_text(e));
             // the unreadable ref is why the repository could not be read
             for broken in &s.broken_refs {
                 out += &format!("    {}\n", broken.text());
@@ -543,7 +553,7 @@ pub fn render(
             })
             .unwrap_or_else(|| "-".into());
         out += &format!(
-            "{mark} {name:<28} {branch}  {}  {} stack {chain}  {}\n",
+            "{mark} {name} {branch}  {}  {} stack {chain}  {}\n",
             sync_cell(s),
             dirty_cell(s),
             github_cell(s, note_code)
