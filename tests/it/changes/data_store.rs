@@ -113,15 +113,23 @@ fn a_left_over_record_lock_is_named_without_removing_it() {
     let before = git(&fx.path, &["rev-parse", record]);
     let lock = fx.path.join(".git").join(format!("{record}.lock"));
     std::fs::write(&lock, "fixture lock\n").unwrap();
+    let packed = fx.path.join(".git/packed-refs.lock");
+    std::fs::write(&packed, "packed fixture\n").unwrap();
     let (code, doc) = data(&fx.path, &["append", "backlog", "LOCKED"], r#"{"n":1}"#);
     assert_ne!(code, 0, "{doc}");
     assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("LOCKED.lock") && message.contains("no stw or git"),
+        message.contains("LOCKED.lock")
+            && message.contains("packed-refs.lock")
+            && message.contains("no stw or git"),
         "{message}"
     );
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), "fixture lock\n");
+    assert_eq!(
+        std::fs::read_to_string(&packed).unwrap(),
+        "packed fixture\n"
+    );
     assert_eq!(git(&fx.path, &["rev-parse", record]), before);
 }
 
@@ -131,14 +139,14 @@ fn integral_json_numbers_have_the_same_canonical_bytes_regardless_of_spelling() 
     let (code, doc) = data(
         &fx.path,
         &["append", "backlog", "NUMBERS"],
-        r#"{"a":[1.0,1E+2,-0.0,0.125],"big":18446744073709551615,"negative":-9223372036854775808}"#,
+        r#"{"a":[1.0,1E+2,-0.0,0.125],"big":18446744073709551615,"negative":-9223372036854775808,"upper":18446744073709551616.0}"#,
     );
     assert_eq!(code, 0, "{doc}");
     let saved = git(
         &fx.path,
         &["show", "refs/stw/data/backlog/NUMBERS:000001.json"],
     );
-    assert_eq!(saved, serde_json::to_string_pretty(&json!({"a": [json!(1),json!(100),json!(0),json!(0.125)],"big": u64::MAX,"negative": i64::MIN})).unwrap());
+    assert_eq!(saved, serde_json::to_string_pretty(&json!({"a": [json!(1),json!(100),json!(0),json!(0.125)],"big": u64::MAX,"negative": i64::MIN,"upper":18446744073709551616.0_f64})).unwrap());
 }
 
 /// Add an event to a disposable legacy record made before the append limit.

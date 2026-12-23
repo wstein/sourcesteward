@@ -171,3 +171,22 @@ fn an_option_that_stw_does_not_pass_through_is_a_usage_error() {
     assert_ne!(code, 0);
     assert!(!work.path().join("no").exists());
 }
+
+#[test]
+fn a_clone_reports_a_skipped_legacy_record_and_keeps_other_records() {
+    let (_keep, bare, one) = remote();
+    assert_eq!(data(&one.path, &["append", "backlog", "LARGE"], "{}").0, 0);
+    super::data_store::legacy_large_event(&one.path, "LARGE");
+    assert_eq!(data(&one.path, &["append", "backlog", "SMALL"], "{}").0, 0);
+    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    let work = tempfile::tempdir().unwrap();
+    let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "out"]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["updated"], json!(["backlog/SMALL"]), "{doc}");
+    assert_eq!(doc["oversized"], json!(["backlog/LARGE"]), "{doc}");
+    let (code, text, err) = clone(work.path(), &[bare.to_str().unwrap(), "text"]);
+    assert_eq!(code, 0, "{text} {err}");
+    assert!(text.contains("backlog/LARGE") && text.contains("1 MiB"), "{text}");
+    let out = work.path().join("out");
+    assert_eq!(git(&out, &["for-each-ref", "--format=%(refname)", "refs/stw/data/"]), "refs/stw/data/backlog/SMALL");
+}
