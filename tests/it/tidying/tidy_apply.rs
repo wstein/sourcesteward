@@ -678,11 +678,37 @@ fn a_submodule_blocker_escapes_a_backslash() {
     let sub = r"deps/with\slash";
     std::fs::create_dir_all(wt.join(sub).join(".git")).unwrap();
     stage_gitlink_in(&wt, sub);
-    assert_worktree_stays(
-        &w,
-        &wt,
-        r"contains the checked-out submodule deps/with\\slash",
+    let raw = r"contains the checked-out submodule deps/with\slash";
+    let rendered = r"contains the checked-out submodule deps/with\\slash";
+    let double = r"contains the checked-out submodule deps/with\\\\slash";
+    let plan = plan(&w);
+    let candidate = plan
+        .branches
+        .iter()
+        .find(|b| b.branch == "merged-a")
+        .unwrap();
+    assert_eq!(
+        candidate.worktree.as_ref().unwrap().blocker.as_deref(),
+        Some(raw)
     );
+    let text = stw::tidy::render_human(&[plan], true);
+    assert!(text.contains(rendered), "{text}");
+    assert!(!text.contains(double), "{text}");
+
+    let tmp = scratch();
+    let result = apply(&w, tmp.path());
+    assert_eq!(res(&result, "merged-a").action, "skipped");
+    let item = result
+        .worktrees
+        .iter()
+        .find(|item| item.branch.as_deref() == Some("merged-a"))
+        .unwrap();
+    assert_eq!(item.reason, raw);
+    let text = stw::tidy_apply::apply_render_human(RUN, &[result]);
+    assert!(text.contains(rendered), "{text}");
+    assert!(!text.contains(double), "{text}");
+    assert!(has(&w, "merged-a"));
+    assert!(wt.join(sub).join(".git").is_dir());
 }
 
 /// Documented: ignored files are not changes; they go with the directory.
