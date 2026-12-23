@@ -323,7 +323,7 @@ pub(super) fn start(
     let _ = writeln!(
         report.text,
         "started change {cid}  {}\nworktree   {target}\nbase       {}\nway back: stw change abandon {cid}",
-        printable(&name),
+        crate::github::reads::escape_untrusted(&name, usize::MAX).0,
         short(&base.to_string()),
     );
     // the worktree stays out of `git status` of the main work tree; a failure costs only that

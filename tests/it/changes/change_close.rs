@@ -803,6 +803,19 @@ fn abandon_refuses_a_reason_that_is_too_long_or_has_a_control_character() {
 }
 
 #[test]
+fn start_text_escapes_invisible_name_characters() {
+    let fx = repo();
+    let name = "work\u{200b}\u{2066} title";
+    let out = stw(&fx.path, &["start", "--name", name]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("work\\u{200b}\\u{2066} title"), "{text:?}");
+    assert!(!text.contains(['\u{200b}', '\u{2066}']), "{text:?}");
+    let named = json(&fx.path, &["start", "--name", name], 0);
+    assert_eq!(named["change"]["name"], name);
+}
+
+#[test]
 fn change_display_escapes_invisible_name_and_reason_characters() {
     let fx = repo();
     let named = json(&fx.path, &["start", "--name", "work\u{2066} title"], 0);
