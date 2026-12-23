@@ -2173,11 +2173,15 @@ impl Runner {
                 max_stdout: 64 << 20,
                 ..self.limits
             },
-            // removing or rewriting a large work tree, or sending its objects, takes longer than a read
+            // Moving or refreshing a large change worktree, or sending its objects, takes longer than a read.
+            // ResetKeep and its submodule-tolerant refresh retain the normal operation limit.
             Op::Worktree(
                 WorktreeOp::RemoveWorktree { .. }
                 | WorktreeOp::MoveWorktree { .. }
-                | WorktreeOp::MoveHead { .. },
+                | WorktreeOp::MoveHead { .. }
+                | WorktreeOp::RefreshIndex {
+                    ignore_submodules: false,
+                },
             )
             | Op::LandFastForward { .. }
             | Op::DataFetch { .. }
