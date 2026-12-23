@@ -574,6 +574,21 @@ fn the_range_is_the_one_git_sees_where_the_shallow_file_lists_a_commit_with_its_
 }
 
 #[test]
+fn a_shallow_plan_counts_the_branch_commits_visible_in_git() {
+    let (fx, _, b0, t1, _, _) = listed_parent_world();
+    fx.remote("main", b0);
+    fx.origin_head("main");
+    fx.branch("main", b0);
+    fx.set_head("main");
+    fx.checkout_head();
+    fx.branch("feature", t1);
+    let plan = plan_of(&fx);
+    assert_eq!(get(&plan, "feature").unique, 2);
+    assert_eq!(stw::repo::range_len(&fx.repo(), b0, t1).unwrap(), 1);
+    assert_eq!(stw::repo::range_len(&fx.repo(), t1, t1).unwrap(), 0);
+}
+
+#[test]
 fn the_first_parent_index_of_the_base_ends_at_a_listed_commit() {
     use stw::tidy_rebase::{RebaseIndex, Stop};
     let (fx, _, _, _, a1, a2) = listed_parent_world();
