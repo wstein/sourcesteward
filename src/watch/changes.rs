@@ -1015,6 +1015,23 @@ pub fn run(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_human_summary_masks_what_is_still_raw_and_does_not_escape_twice() {
+        let event = ChangeEvent {
+            detail: serde_json::json!({"note": "a\u{1b}[2J\u{202e}b \\x1b"}),
+            ..ChangeEvent::default()
+        };
+        let text = summary(&event);
+        assert!(
+            !text.chars().any(|c| c.is_control() || c == '\u{202e}'),
+            "{text:?}"
+        );
+        assert!(
+            text.starts_with("note=a") && text.ends_with(r"b \x1b"),
+            "{text:?}"
+        );
+    }
+
     fn state(open: &[(&str, &str)]) -> State {
         let mut state = State::new();
         for (id, verdict) in open {
