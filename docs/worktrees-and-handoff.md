@@ -201,9 +201,8 @@ The fields `work_item` and `topic` (`null` when not set) appear in `stw change l
 `stw change start` also records the author of the Change: the agent of `STW_AGENT` with its model label, `human` for a
 caller at a terminal without it, and none for a caller that cannot be named. No claim, take-over, review, landing or
 reopening changes it, and it is shown only: it gives no rights. `author` is `{agent, model}` or `null` and appears where
-`work_item` does; `show` prints an `author` line. For a Change that was started before the author was recorded, `author`
-is what its claim still tells (the owner of the work behind a reviewer or lander claim, or the holder of an author
-claim), else `null`; nothing is written back. The `claim` object carries `previous` (`{agent, since}`), the holder
+`work_item` does; `show` prints an `author` line. A Change that was started before the author was recorded has no
+author (`null`): a claim says who works now, not who started, so nothing is derived from it. The `claim` object carries `previous` (`{agent, since}`), the holder
 before this one, when there was one.
 
 ## Author and check a Change

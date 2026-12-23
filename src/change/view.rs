@@ -37,7 +37,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "unsaved_head": unsaved.map(|u| u.to_string()),
         "published": change.published(),
         "claim": claim::claim_json(ctx, &change.id),
-        "author": author::author_json(ctx, change),
+        "author": author::author_json(change),
         "reason": change
             .closed
             .then(|| change.facts("closed").last().and_then(|f| f["reason"].as_str()))

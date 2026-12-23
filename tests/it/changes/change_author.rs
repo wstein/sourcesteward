@@ -128,36 +128,29 @@ fn a_start_without_an_agent_has_no_author_and_none_is_guessed_later() {
 }
 
 #[test]
-fn an_old_record_takes_the_author_from_the_claim_and_writes_nothing() {
+fn an_old_record_has_no_author_whatever_its_claim_says_and_nothing_is_written() {
     let fx = fixture();
     let (id, ws) = started(&fx.path, Some("author-1"));
     commit(&ws, "notes.txt", "one\n", &format!("Work\n\nStw-Id: {id}"));
     run(&fx.path, Some("author-1"), &["change", "save", &id]);
     let old = forget_author(&fx.path, &id);
-    assert_eq!(shown(&fx.path, &id)["author"], author(), "claim as author");
+    let unknown = |when: &str| {
+        assert_eq!(shown(&fx.path, &id)["author"], Value::Null, "{when}");
+        assert_eq!(row(&fx.path, &id)["author"], Value::Null, "{when}");
+    };
+    unknown("author claim");
+    run(&fx.path, Some("author-2"), &["claim", &id, "--steal"]);
+    unknown("after --steal");
+    assert_eq!(row(&fx.path, &id)["claim"]["previous"]["agent"], "author-1");
+    run(&fx.path, Some("author-2"), &["claim", &id, "--release"]);
+    run(&fx.path, Some("author-3"), &["claim", &id]);
+    unknown("after release and a new claim");
     run(
         &fx.path,
-        Some("author-1"),
+        Some("author-3"),
         &["review", "start", &id, "--reviewer", "rev-1"],
     );
-    let taken = json!({"agent": "author-1", "model": null});
-    assert_eq!(shown(&fx.path, &id)["author"], taken, "work owner");
-    assert_eq!(row(&fx.path, &id)["author"], taken, "work owner");
-    run(&fx.path, Some("rev-1"), &["claim", &id, "--release"]);
-    assert_eq!(shown(&fx.path, &id)["author"], Value::Null, "no claim");
-    // a claim from before roles does not say that its holder wrote anything
-    let claim = json!({"v": 1, "subject": format!("change:{id}"), "branch": "", "agent": "someone",
-        "created": "2026-12-18T10:00:00Z", "session": "", "task": "", "ref": "",
-        "epoch": 1_766_052_000, "head_at_claim": git(&ws, &["rev-parse", "HEAD"]), "previous": null});
-    let file = fx.path.join(".git/legacy-claim.json");
-    std::fs::write(&file, claim.to_string()).unwrap();
-    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
-    git(
-        &fx.path,
-        &["update-ref", &format!("refs/stw/claim/changes/{id}"), &blob],
-    );
-    assert_eq!(row(&fx.path, &id)["claim"]["agent"], "someone");
-    assert_eq!(shown(&fx.path, &id)["author"], Value::Null, "no role");
+    unknown("work owner");
     assert_eq!(git(&fx.path, &["rev-parse", &meta_ref(&id)]), old);
 }
 

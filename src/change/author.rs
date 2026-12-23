@@ -2,7 +2,7 @@
 //! never a permission; the owner of the work stays what the claim and the review requests say.
 use serde_json::{json, Value};
 
-use super::{claim, Change, Ctx};
+use super::{claim, Change};
 
 const KIND: &str = "author";
 
@@ -16,10 +16,11 @@ pub(super) fn record(change: &mut Change) {
     );
 }
 
-/// `{agent, model}` or `null`. A record from before the fact existed takes what its claim still says.
-pub(crate) fn author_json(ctx: &Ctx, change: &Change) -> Value {
+/// `{agent, model}` or `null`. Only the stored fact says who started: a claim names who works now, so a record
+/// from before the fact existed has no author.
+pub(crate) fn author_json(change: &Change) -> Value {
     let Some(fact) = change.facts(KIND).next() else {
-        return claim::author_of(ctx, &change.id);
+        return Value::Null;
     };
     match fact["v"].as_str().filter(|agent| !agent.is_empty()) {
         Some(agent) => json!({"agent": agent, "model": fact["model"].as_str()}),

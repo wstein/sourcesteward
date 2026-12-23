@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    Ctx, Place, Refusal, Report, Result, Worktree, current_id, id, open_place, render_report,
-    require_open,
+    current_id, id, open_place, render_report, require_open, Ctx, Place, Refusal, Report, Result,
+    Worktree,
 };
 use crate::error;
 
@@ -25,7 +25,7 @@ const HELP: &str = "stw claim --help";
 
 mod life;
 pub(crate) use life::{
-    author_of, claim_json, finish_review, forget, handover, restore, take, work_owner_of, Who,
+    claim_json, finish_review, forget, handover, restore, take, work_owner_of, Who,
 };
 
 #[derive(Args)]

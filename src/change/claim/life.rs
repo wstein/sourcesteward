@@ -106,22 +106,6 @@ pub(crate) fn claim_json(ctx: &Ctx, cid: &str) -> serde_json::Value {
         .map_or(serde_json::Value::Null, |(_, claim)| claim.view())
 }
 
-/// The author as far as the claim of a Change still tells: the owner of the work that a reviewer or lander holds, or
-/// the holder of an author claim.
-pub(crate) fn author_of(ctx: &Ctx, cid: &str) -> serde_json::Value {
-    let claim = claim_change_ref(cid)
-        .ok()
-        .and_then(|key| read_claim(&ctx.repo, &key).ok().flatten());
-    match claim {
-        Some((_, claim)) => match (&claim.work_owner, claim.role) {
-            (Some(owner), _) => json!({"agent": owner, "model": null}),
-            (None, Some(Role::Author)) => json!({"agent": claim.owner.agent, "model": claim.model}),
-            _ => serde_json::Value::Null,
-        },
-        None => serde_json::Value::Null,
-    }
-}
-
 /// A claim that was written, with what it replaced, so a step that fails afterwards can put it back.
 pub(crate) struct Taken {
     key: String,
