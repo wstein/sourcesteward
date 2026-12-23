@@ -25,12 +25,40 @@ pub struct Entry {
     pub subject: String,
 }
 
-/// The HEAD reflog of a worktree, newest first.
+/// The reflog texts that `stw undo` and `stw redo` write on the `HEAD` of a worktree.
+pub const UNDO_MESSAGE: &str = "undo: stw undo";
+pub const REDO_MESSAGE: &str = "redo: stw redo";
+
+/// Drop the steps that `stw undo` took back, and its own entries: what was undone never happened for the work of the
+/// change. A redo brings the step back. Oldest first in, oldest first out.
+fn without_undone(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut kept: Vec<Entry> = Vec::new();
+    let mut undone: Vec<Entry> = Vec::new();
+    for entry in entries {
+        let kind = action(&entry.subject);
+        let found =
+            |list: &[Entry], old, new| list.iter().rposition(|e| e.old == old && e.new == new);
+        if kind == "undo" {
+            if let Some(at) = found(&kept, entry.new, entry.old) {
+                undone.push(kept.remove(at));
+                continue;
+            }
+        } else if kind == "redo" {
+            if let Some(at) = found(&undone, entry.old, entry.new) {
+                kept.push(undone.remove(at));
+                continue;
+            }
+        }
+        kept.push(entry);
+    }
+    kept
+}
+
+/// The HEAD reflog of a worktree without the undone steps, newest first.
 pub fn reflog(admin: &Path) -> Vec<Entry> {
     let bytes = fs::read(admin.join("logs/HEAD")).unwrap_or_default();
-    String::from_utf8_lossy(&bytes)
+    let entries = String::from_utf8_lossy(&bytes)
         .lines()
-        .rev()
         .filter_map(|line| {
             let (head, subject) = line.split_once('\t').unwrap_or((line, ""));
             let mut ids = head.split(' ');
@@ -42,6 +70,10 @@ pub fn reflog(admin: &Path) -> Vec<Entry> {
                 subject: subject.to_string(),
             })
         })
+        .collect();
+    without_undone(entries)
+        .into_iter()
+        .rev()
         .take(REFLOG_LIMIT)
         .collect()
 }
