@@ -428,7 +428,8 @@ The time budget never removes a row: every open Change (at most 100) is read fir
 The statistics follow within 3 s for each repository and 8 s for the whole run: the closed records with the
 commit counts and net diffs (row by row in the order of the list) and, beside them, the changed files of the worktrees
 (at most four `git status` at once, in the order of the list); then the landed work.
-A `git status` or `git diff` that has started gets what is left of the budget and is then stopped. What the budget does not reach is null or marked: `commit_count` and
+A `git status` or `git diff` that has started gets what is left of the budget and is then stopped. A `git diff` also has a limit of 2 s of its own: one stopped by it while the budget lasts
+gives `stats_reason` `diff-unavailable`, not `time-budget`. What the budget does not reach is null or marked: `commit_count` and
 `net_diff` with `stats_reason` `time-budget`, `dirty_files` with `state` `partial`, `landed_unpushed_complete` false.
 `dirty_files` has `state` `unknown` when git failed; `reason` is `time-budget` or `git-failed`. The repository `state` is `partial` when a row is missing, has no
 phase or no `net_diff`, or has a `dirty_files` `state` other than `ok`. `truncated` only says that rows are missing (more
