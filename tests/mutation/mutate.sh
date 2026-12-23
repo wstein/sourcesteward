@@ -6012,6 +6012,18 @@ check_selectors() {
     print "$total mutation selectors match exactly once\n";
   ' "$SRC"
 }
+if [ "$CHECK_ONLY" = 0 ]; then
+  for requested in "$@"; do
+    known=0
+    for id in "${IDS[@]}"; do
+      if [ "$requested" = "$id" ]; then known=1; break; fi
+    done
+    if [ "$known" = 0 ]; then
+      echo "unknown mutation ID: $requested" >&2
+      exit 2
+    fi
+  done
+fi
 check_selectors || exit 1
 if [ "$CHECK_ONLY" = 1 ]; then exit 0; fi
 WORK=$SCRATCH/mut-crate
