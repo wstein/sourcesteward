@@ -141,6 +141,10 @@ Distributions (not checked against their packages): Ubuntu 24.04 ships Git 2.43.
 
 ## Build and test
 
+When building from a `git archive` copy, extract with `tar -x -m` to give files current modification times,
+or use a fresh Cargo target directory. Otherwise, Cargo may reuse a newer cached build for files whose archived
+modification times are older.
+
 ```
 cargo build --release          # target/release/stw
 cargo test                     # unit and fixture tests, no network
