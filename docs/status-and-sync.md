@@ -9,7 +9,7 @@ changes elsewhere are kept. `--rebase` and `--merge` (exclusive) handle a diverg
 `--autostash` and `--no-autostash` (exclusive) choose the stash, see "`sync --rebase` and `--merge`".
 
 Repository discovery follows SourceSteward's own repository trust rules.
-An invocation-specific Git trust setting does not necessarily apply to SourceSteward.
+An invocation-specific Git `safe.directory` setting does not necessarily apply to SourceSteward.
 
 ## `sync --rebase` and `--merge`
 
