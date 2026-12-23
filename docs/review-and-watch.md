@@ -63,8 +63,8 @@ these hold; every other case writes nothing and the rewrite stays as it is:
    the heading line of a hunk, or context lines away from the change that the target re-indented (patch IDs ignore white
    space). Then each pair of commits, at the same position, must have a patch ID, the same one, the same message, author
    name and email, byte-equal removed and added lines and file headers, and a three-way merge of the old commit onto the
-   parent of the new one must give exactly the tree of the new one. That merge reads no configuration and no attributes
-   and detects no rename: a conflict, a file that the target renamed or a binary file that both changed does not carry,
+   parent of the new one, with the histogram and with the Myers diff, must give exactly the tree of the new one. That
+   merge reads no configuration and no attributes and detects no rename: a conflict, a file that the target renamed or a binary file that both changed does not carry,
    nor does a commit without a patch ID (an empty one). `stw review carry-over` and `stw prove` still require `=` from
    the range-diff.
    Both patch sets need a recorded base. A save after a rebase that changed the content records the new base and still carries nothing, because the patch IDs differ.

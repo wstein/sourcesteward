@@ -685,7 +685,9 @@ fn replays_to(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
     Ok(true)
 }
 
-/// `replays_to` for one file that both sides changed: regular text files only, with the histogram diff.
+/// `replays_to` for one file that both sides changed: regular text files only. Where lines repeat, one diff algorithm
+/// can put a change at another place without a conflict, so the histogram and the Myers merge must both give the new
+/// content.
 fn merges_to(ctx: &Ctx, entries: [Option<(EntryKind, ObjectId)>; 4]) -> Result<bool> {
     let [Some(base), Some(ours), Some(theirs), Some(got)] = entries else {
         return Ok(false);
@@ -706,20 +708,27 @@ fn merges_to(ctx: &Ctx, entries: [Option<(EntryKind, ObjectId)>; 4]) -> Result<b
     {
         return Ok(false);
     }
-    let mut merged = Vec::new();
-    let resolution = gix::merge::blob::builtin_driver::text(
-        &mut merged,
-        &mut gix::diff::blob::InternedInput::default(),
-        Default::default(),
-        &ours,
-        &base,
-        &theirs,
-        gix::merge::blob::builtin_driver::text::Options {
-            diff_algorithm: gix::diff::blob::Algorithm::Histogram,
-            conflict: Default::default(),
-        },
-    );
-    Ok(resolution == gix::merge::blob::Resolution::Complete && merged == data(got.1)?)
+    let got = data(got.1)?;
+    let algorithms = [
+        gix::diff::blob::Algorithm::Histogram,
+        gix::diff::blob::Algorithm::Myers,
+    ];
+    Ok(algorithms.into_iter().all(|diff_algorithm| {
+        let mut merged = Vec::new();
+        let resolution = gix::merge::blob::builtin_driver::text(
+            &mut merged,
+            &mut gix::diff::blob::InternedInput::default(),
+            Default::default(),
+            &ours,
+            &base,
+            &theirs,
+            gix::merge::blob::builtin_driver::text::Options {
+                diff_algorithm,
+                conflict: Default::default(),
+            },
+        );
+        resolution == gix::merge::blob::Resolution::Complete && merged == got
+    }))
 }
 
 /// `git range-diff` is the only check that said no: the one case in which `same_commits` may carry.

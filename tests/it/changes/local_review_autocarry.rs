@@ -1011,3 +1011,42 @@ fn a_new_heading_and_re_indented_context_away_from_the_change_are_carried() {
     assert_eq!(report["disposition"], "rebased", "{report}");
     assert_carried(&fx, &id, &report, &old, 1);
 }
+
+/// Three functions with equal bodies; `mine` names the function that has the added line, `tab` indents the `y` of the
+/// first one.
+fn triplets(name: &str, mine: Option<usize>, tab: bool) -> String {
+    (0..3)
+        .map(|i| {
+            let y = if tab && i == 0 { "\ty" } else { "  y" };
+            let added = if mine == Some(i) { "  MINE\n" } else { "" };
+            format!("{name}{i}() {{\n  x\n{y}\n  s\n{added}  x\n  q\n  {{\n}}\n")
+        })
+        .collect()
+}
+
+#[test]
+fn a_moved_insertion_that_one_diff_algorithm_would_replay_is_not_carried() {
+    let fx = fixture();
+    commit(&fx.path, "fns.txt", &triplets("fn", None, false), "Add fns");
+    let (id, ws) = start(&fx.path);
+    let message = format!("Work\n\nStw-Id: {id}");
+    let old = commit(&ws, "fns.txt", &triplets("fn", Some(0), false), &message);
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    vote(&fx, "sol-1", &old, "Code-Review=+2");
+    let tip = advance(&fx, "fns.txt", &triplets("gn", None, true));
+    git(&ws, &["checkout", "-q", "--detach", &tip]);
+    commit(&ws, "fns.txt", &triplets("gn", Some(1), true), &message);
+    let saved = run(&ws, "terra-1", &["change", "save", &id, "--base", &tip], 0);
+    assert_no_carry(&fx, &id, &saved);
+}
+
+#[test]
+fn a_moved_insertion_in_a_file_that_the_target_changed_is_not_carried() {
+    // the merge of the old commit is clean: only its content says that the line is somewhere else
+    let added = "  c\n  mine\n";
+    let upstream = TWINS.replace("two() {", "three() {");
+    let rewritten = twins("  c\n", added).replace("two() {", "three() {");
+    let (fx, id, saved) = twins_rewritten(added, ("twins.txt", &upstream), &rewritten);
+    assert_no_carry(&fx, &id, &saved);
+}
