@@ -1209,6 +1209,23 @@ fn an_existing_out_file_is_refused_before_any_ref_or_record_is_written() {
 }
 
 #[test]
+fn a_late_prepare_ref_failure_removes_the_plan_file() {
+    let repo = Repo::new();
+    // A ref occupying the namespace prevents creation of its child, after the plan file was created.
+    let prefix = "refs/stw/restack-prepared";
+    repo.git(&["update-ref", prefix, "main"]);
+    let before = repo.git(&["for-each-ref", prefix]);
+    let err = stw::restack_apply::prepare(repo.path(), "topic", "main", &repo.plan_file()).unwrap_err();
+    assert_eq!(err.code, "prepared-ref", "{err:?}");
+    assert!(
+        !repo.plan_file().exists(),
+        "a late failure must remove the plan file"
+    );
+    assert_eq!(repo.git(&["for-each-ref", prefix]), before);
+    assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
+}
+
+#[test]
 fn a_changed_backup_refuses_undo_and_leaves_the_branch() {
     let repo = Repo::new();
     assert_eq!(prepare(&repo).0, 0);
@@ -1307,8 +1324,22 @@ fn a_bare_repository_head_branch_without_a_worktree_is_moved() {
     let plan = repo.dir.path().join("bare-plan");
     let out = bare_prepare_apply(&bare, &plan);
     assert!(out.is_ok(), "{out:?}");
-    assert_ne!(git(&bare, &["rev-parse", "topic"]), old);
+    let new = git(&bare, &["rev-parse", "topic"]);
+    assert_ne!(new, old);
     assert_eq!(git(&bare, &["rev-parse", "refs/stw/backup/1/1"]), old);
+    let log = fs::read_to_string(bare.join("stw/oplog/refs.log")).unwrap();
+    assert!(
+        log.lines().any(|line| {
+            line.split('\t').skip(1).eq([
+                old.as_str(),
+                new.as_str(),
+                "refs/heads/topic",
+                "stw",
+                "main",
+            ])
+        }),
+        "bare branch update missing from its own oplog: {log}"
+    );
 }
 
 #[test]
