@@ -129,6 +129,7 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
     if let Some(templates) = compiled {
         output = output.with_templates(templates);
     }
+    let started = std::time::Instant::now();
     let result = if a.once {
         changes::run(&dir, &config, &limits, &mut output, &mut OnceClock)
     } else {
@@ -137,7 +138,10 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
         changes::run(&dir, &config, &limits, &mut output, &mut pace)
     };
     match result {
-        Ok(code) => Ok(code),
+        Ok(code) => {
+            say_why_stopped(&output, started, crate::watch::stop::MISSED_CHANGES);
+            Ok(code)
+        }
         Err(err) => Ok(report_watch_error(err)),
     }
 }

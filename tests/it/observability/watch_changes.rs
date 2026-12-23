@@ -1126,3 +1126,173 @@ fn a_legacy_work_item_cursor_matches_previous_filter_after_change() {
         json!({"old": "WI-7", "new": "WI-8"})
     );
 }
+
+/// A running `stw watch --changes --stream` that has printed its snapshot.
+fn streaming(repo: &Path, dir: &Path, extra: &[&str]) -> Child {
+    let mut child = stw(repo)
+        .args([
+            "watch",
+            "--changes",
+            "--stream",
+            "--interval",
+            "1s",
+            "--state-dir",
+        ])
+        .arg(dir)
+        .args(extra)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = [0; 1];
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut first)
+        .unwrap();
+    child
+}
+
+fn signal(child: &Child, name: &str) {
+    let status = Command::new("kill")
+        .args(["-s", name, &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// The three lines on stderr; every line of stdout is an event.
+fn stopped(output: &Output, reason: &str) -> String {
+    let err = String::from_utf8_lossy(&output.stderr).into_owned();
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 3, "{err}");
+    assert!(
+        lines[0].starts_with(&format!("stopped: {reason} after ")),
+        "{err}"
+    );
+    assert!(lines[0].ends_with(", 1 event"), "{err}");
+    assert!(
+        lines[1].starts_with("missed:  the next run goes on from"),
+        "{err}"
+    );
+    assert!(lines[2].starts_with("restart: "), "{err}");
+    err
+}
+
+#[test]
+fn a_stream_says_which_signal_stopped_it() {
+    let (fx, _, _, _) = saved();
+    for (name, reason) in [("INT", "Ctrl-C"), ("TERM", "SIGTERM")] {
+        let dir = state_dir(&format!("signal {name}"), &fx);
+        let child = streaming(&fx.path, &dir, &["--baseline"]);
+        signal(&child, name);
+        let mut output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let err = stopped(&output, reason);
+        let restart = format!(
+            "restart: {} watch --changes --stream --interval 1s --state-dir '{}'\n",
+            env!("CARGO_BIN_EXE_stw"),
+            dir.display()
+        );
+        assert!(err.ends_with(&restart), "{err}");
+        // the first byte was read before: the rest of the one line
+        output.stdout.insert(0, b'{');
+        let (_, events, _) = parse(output);
+        assert_eq!(kinds(&events), ["snapshot"]);
+    }
+}
+
+#[test]
+fn a_stream_says_that_a_limit_or_its_event_ended_it() {
+    let (fx, id, _, _) = saved();
+    let until = format!("phase:{id}=not-requested");
+    let cases: [(&[&str], &str, i32); 3] = [
+        (
+            &["--stream", "--max-idle", "1s"],
+            "--max-idle without an event",
+            0,
+        ),
+        (
+            &["--until-event", "vote-posted", "--timeout", "1s"],
+            "--timeout reached",
+            4,
+        ),
+        (&["--until-event", &until], "the event of --until-event", 0),
+    ];
+    for (number, (args, reason, code)) in cases.into_iter().enumerate() {
+        let dir = state_dir(&format!("limit-{number}"), &fx);
+        let output = stw(&fx.path)
+            .args(["watch", "--changes", "--state-dir"])
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        stopped(&output, reason);
+        assert_eq!(kinds(&parse(output).1), ["snapshot"], "{args:?}");
+    }
+    // one cycle is no stream
+    let (_, _, err) = once(&fx.path, &state_dir("once", &fx), &[]);
+    assert_eq!(err, "");
+}
+
+#[test]
+fn a_reader_that_has_gone_ends_the_stream_without_a_word() {
+    let (fx, _, _, _) = saved();
+    let mut child = stw(&fx.path)
+        .args(["watch", "--changes", "--stream", "--state-dir"])
+        .arg(state_dir("gone", &fx))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn a_second_ctrl_c_ends_a_stream_that_cannot_write() {
+    use std::os::unix::process::ExitStatusExt;
+    let (fx, _, _, _) = saved();
+    // more than a pipe holds, and nobody reads it
+    let text = format!("snapshot={}", "x".repeat(100_000));
+    let mut child = stw(&fx.path)
+        .args([
+            "watch",
+            "--changes",
+            "--stream",
+            "--template-string",
+            &text,
+            "--state-dir",
+        ])
+        .arg(state_dir("full", &fx))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = WatchChild(&mut child);
+    let mut first = [0; 1];
+    guard
+        .0
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut first)
+        .unwrap();
+    signal(guard.0, "INT");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(guard.0.try_wait().unwrap().is_none(), "the first one waits");
+    signal(guard.0, "INT");
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = guard.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(std::time::Instant::now() < end, "still running");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+}

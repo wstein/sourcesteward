@@ -1,7 +1,7 @@
 //! SIGINT and SIGTERM for `stw watch` (D-20261119-04). This file may name libc for signals.
 //! It does not start a process. The process scan allows libc here and nowhere else except
 //! `git_runner.rs`.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// SIGKILL to this very process (the tests of an interrupted `stw undo`, see `journal::kill_point`).
 pub fn kill_self() {
@@ -12,22 +12,38 @@ pub fn kill_self() {
 }
 
 static WATCH_STOP: AtomicBool = AtomicBool::new(false);
+static WATCH_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
-extern "C" fn handle_watch_stop(_: libc::c_int) {
+extern "C" fn handle_watch_stop(signal: libc::c_int) {
+    WATCH_SIGNAL.store(signal, Ordering::Relaxed);
     WATCH_STOP.store(true, Ordering::Relaxed);
 }
 
 /// Arms SIGINT and SIGTERM so `watch_stopped` becomes true, and clears a stop left by an earlier stream.
 pub fn arm_watch_stop() -> Result<(), String> {
+    arm(libc::SA_RESTART)
+}
+
+/// As `arm_watch_stop`, and a second Ctrl-C ends the process at once: for a stream, which a slow read or a full pipe
+/// must not keep alive against its user.
+pub fn arm_watch_stop_once() -> Result<(), String> {
+    arm(libc::SA_RESTART | libc::SA_RESETHAND)
+}
+
+/// `interrupt_flags` are those of SIGINT.
+fn arm(interrupt_flags: libc::c_int) -> Result<(), String> {
     WATCH_STOP.store(false, Ordering::SeqCst);
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = handle_watch_stop as *const () as libc::sighandler_t;
-        action.sa_flags = libc::SA_RESTART;
         if libc::sigemptyset(&mut action.sa_mask) != 0 {
             return Err("cannot clear the signal mask".to_string());
         }
-        for sig in [libc::SIGINT, libc::SIGTERM] {
+        for (sig, flags) in [
+            (libc::SIGINT, interrupt_flags),
+            (libc::SIGTERM, libc::SA_RESTART),
+        ] {
+            action.sa_flags = flags;
             if libc::sigaction(sig, &action, std::ptr::null_mut()) != 0 {
                 return Err("cannot install the stop handler".to_string());
             }
@@ -38,6 +54,15 @@ pub fn arm_watch_stop() -> Result<(), String> {
 
 pub fn watch_stopped() -> bool {
     WATCH_STOP.load(Ordering::Relaxed)
+}
+
+/// The signal that set the stop, as a user names it.
+pub fn watch_signal_name() -> &'static str {
+    if WATCH_SIGNAL.load(Ordering::Relaxed) == libc::SIGTERM {
+        "SIGTERM"
+    } else {
+        "Ctrl-C"
+    }
 }
 
 /// The same stop flag for a command that must finish or roll back a step (`stw change`): after this,

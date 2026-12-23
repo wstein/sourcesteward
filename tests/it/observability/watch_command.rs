@@ -1774,3 +1774,53 @@ fn invalid_template_flags_fail_before_polling_or_opening_state() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("missing"));
     assert!(!path.exists());
 }
+
+#[test]
+fn a_stream_of_github_tells_its_output_why_it_ended() {
+    use stw::watch::command::{run_stream_output, Lines, StreamLimits};
+    use stw::watch::stop::Stop;
+
+    let cases: [(Option<usize>, u64, &[&str], u64, Stop); 4] = [
+        (Some(1), 0, &[], 0, Stop::Signal),
+        (None, 150, &[], 0, Stop::MaxIdle),
+        (None, 0, &["head-changed"], 0, Stop::Until),
+        (None, 0, &[], 120, Stop::Timeout),
+    ];
+    for (stop_at, max_idle_secs, until, timeout_secs, why) in cases {
+        let (_dir, path) = state_path();
+        let mut source = Listed::head(&"a".repeat(40));
+        if why == Stop::Until {
+            source.next_head = Some("b".repeat(40));
+        }
+        let mut pace = Clock {
+            now: 1_700_000_000,
+            sleeps: Vec::new(),
+            stop_at,
+        };
+        let mut stdout = Vec::new();
+        let mut output = Lines::new(&mut stdout, false);
+        run_stream_output(
+            &path,
+            &["o/r".into()],
+            &mut source,
+            &mut output,
+            StreamLimits {
+                baseline: false,
+                api_base: String::new(),
+                interval_secs: 60,
+                max_idle_secs,
+                detail_every: 10,
+                until: until.iter().map(|kind| kind.to_string()).collect(),
+                timeout_secs,
+            },
+            &mut pace,
+        )
+        .unwrap();
+        let (printed, stopped) = output.end();
+        assert_eq!(stopped, Some(why));
+        assert_eq!(
+            printed,
+            String::from_utf8(stdout).unwrap().lines().count() as u64
+        );
+    }
+}

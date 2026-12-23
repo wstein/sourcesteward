@@ -3,6 +3,9 @@ use super::*;
 
 pub(super) const WATCH_HELP: &str =
     "Select --all or one or more categories when polling. --status reads saved state.
+A --stream or --until-event run that ends says on stderr why, what a next run still sees and how to start it again.
+A second Ctrl-C ends it at once.
+
 Event kinds emitted by the watcher:
   --branch NAME / --all-branches: branch-head-changed
   --prs: new-pr, head-changed, ready-state-changed, base-changed, merged, closed
@@ -207,6 +210,26 @@ pub(super) fn watch_repo_arg(value: &str) -> Result<String> {
             "watch --repo must be OWNER/NAME or https://github.com/OWNER/NAME",
         ))
     }
+}
+
+/// After a stream that ended without an error, say on stderr why, and how to go on. At a terminal the line starts
+/// behind the `^C` of the shell.
+pub(super) fn say_why_stopped<W: std::io::Write>(
+    output: &crate::watch::command::Lines<'_, W>,
+    started: std::time::Instant,
+    missed: &str,
+) {
+    use crate::watch::stop::{self, Stop};
+    use std::io::IsTerminal;
+    let (events, Some(why)) = output.end() else {
+        return;
+    };
+    let mut err = std::io::stderr();
+    if why == Stop::Signal && err.is_terminal() {
+        let _ = std::io::Write::write_all(&mut err, b"\n");
+    }
+    let restart = stop::restart_command(std::env::args_os());
+    stop::report(&mut err, why, started.elapsed(), events, missed, &restart);
 }
 
 pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
@@ -453,7 +476,8 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
             };
             let mut pace = command::LivePace::install()
                 .map_err(|err| Error::new(crate::error::Kind::Repository, err.to_string()))?;
-            command::run_stream_output(
+            let started = std::time::Instant::now();
+            let result = command::run_stream_output(
                 &dir,
                 &repos,
                 &mut source,
@@ -468,7 +492,11 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
                     timeout_secs,
                 },
                 &mut pace,
-            )
+            );
+            if result.is_ok() {
+                say_why_stopped(&output, started, crate::watch::stop::MISSED_GITHUB);
+            }
+            result
         } else {
             command::run_once_output(
                 &dir,

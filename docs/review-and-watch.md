@@ -469,6 +469,22 @@ summary count. Use
 checks awaiting confirmation and emitted event IDs. Event output and
 the journal keep their usual format.
 
+A `--stream` or `--until-event` run, with and without `--changes`, that ends without an error says so on stderr;
+stdout stays the event stream alone and the exit code is unchanged:
+
+```text
+stopped: Ctrl-C after 4m12s, 3 events
+missed:  the next run compares with the saved state and reports what differs then; steps in between are not replayed
+restart: stw watch --stream --interval 10s --all --all-branches
+```
+
+The reasons are `Ctrl-C`, `SIGTERM`, `--max-idle without an event`, `--timeout reached` and
+`the event of --until-event`. With `--changes` the next run goes on from the saved cursors: it reports new review
+actions and messages, but no Change that starts and closes in between. `restart` is the command line as it was given,
+quoted for bash and zsh, without `--baseline` (a restart with it would skip what happened meanwhile); it holds no value
+from the environment. The first Ctrl-C ends the run after the poll in progress, a second one at once and without these
+lines. A reader of the output that has gone ends the run without them, and nothing can be said after SIGKILL.
+
 Stdout defaults to schema-version-1 JSON Lines for event modes. `--human`
 prints one escaped, bounded line per event with short SHAs and keeps the
 Go `git rebase --onto` hint for actionable `restack-needed` events

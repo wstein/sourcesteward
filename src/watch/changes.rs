@@ -5,6 +5,7 @@
 //!
 //! The cursor of a Change is advanced by `State::apply` from the event itself (`apply_change`), so the replay after a
 //! crash reaches the same cursor as the live cycle. What is no event (the fingerprint, the attention) is written directly.
+use super::stop::Stop;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -942,6 +943,7 @@ pub fn run(
             let elapsed = u64::try_from(now.saturating_sub(started)).unwrap_or(u64::MAX);
             if elapsed >= limits.timeout_secs {
                 core.close();
+                out.stopped(Stop::Timeout);
                 return Ok(EXIT_TIMEOUT);
             }
         }
@@ -973,6 +975,7 @@ pub fn run(
                 .any(|entry| entry.met(&written, &core.state))
         {
             core.close();
+            out.stopped(Stop::Until);
             return Ok(0);
         }
         if limits.once {
@@ -985,6 +988,7 @@ pub fn run(
             let left = limits.max_idle_secs.saturating_sub(idle);
             if left == 0 {
                 core.close();
+                out.stopped(Stop::MaxIdle);
                 return Ok(0);
             }
             wait = wait.min(left);
@@ -994,12 +998,14 @@ pub fn run(
             let left = limits.timeout_secs.saturating_sub(elapsed);
             if left == 0 {
                 core.close();
+                out.stopped(Stop::Timeout);
                 return Ok(EXIT_TIMEOUT);
             }
             wait = wait.min(left);
         }
         if !pace.wait(wait) {
             core.close();
+            out.stopped(Stop::Signal);
             return Ok(0);
         }
     }

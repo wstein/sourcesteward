@@ -4,6 +4,7 @@
 //! idle, 1 when every repository read failed (`--once`) or the state could not be used, 2 for
 //! usage, 3 when another watcher holds the lock, 4 on event timeout, and 5 when `--status` finds no fresh heartbeat.
 
+use super::stop::Stop;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -38,6 +39,8 @@ pub struct Lines<'a, W> {
     human: bool,
     templates: Option<super::templates::Templates<'a>>,
     diagnostics: Option<(u8, Box<dyn Write + Send + Sync>)>,
+    printed: u64,
+    stop: Option<Stop>,
 }
 
 impl<'a, W: Write> Lines<'a, W> {
@@ -47,7 +50,14 @@ impl<'a, W: Write> Lines<'a, W> {
             human,
             diagnostics: None,
             templates: None,
+            printed: 0,
+            stop: None,
         }
+    }
+
+    /// How many events were written, and why the stream ended when it ended without an error.
+    pub fn end(&self) -> (u64, Option<Stop>) {
+        (self.printed, self.stop)
     }
 
     pub fn with_templates(mut self, templates: super::templates::Templates<'a>) -> Self {
@@ -79,6 +89,7 @@ impl<W: Write> Output for Lines<'_, W> {
                     self.out.write_all(b"\n").map_err(unsent)?;
                 }
                 self.out.flush().map_err(unsent)?;
+                self.printed += 1;
             }
             return Ok(());
         }
@@ -87,7 +98,13 @@ impl<W: Write> Output for Lines<'_, W> {
         } else {
             ev.to_line()
         };
-        writeln!(self.out, "{line}").map_err(unsent)
+        writeln!(self.out, "{line}").map_err(unsent)?;
+        self.printed += 1;
+        Ok(())
+    }
+
+    fn stopped(&mut self, why: Stop) {
+        self.stop = Some(why);
     }
 }
 
@@ -271,7 +288,7 @@ pub struct LivePace;
 impl LivePace {
     /// Arms SIGINT and SIGTERM through the git runner, the only file that may name libc.
     pub fn install() -> Result<LivePace, WatchError> {
-        crate::signals::arm_watch_stop().map_err(WatchError::Io)?;
+        crate::signals::arm_watch_stop_once().map_err(WatchError::Io)?;
         Ok(LivePace)
     }
 }
@@ -498,11 +515,13 @@ pub fn run_stream_output(
             let elapsed = u64::try_from(now.saturating_sub(started)).unwrap_or(u64::MAX);
             if elapsed >= limits.timeout_secs {
                 core.close();
+                out.stopped(Stop::Timeout);
                 return Ok(EXIT_TIMEOUT);
             }
         }
         if idle_elapsed(limits.max_idle_secs, now, last_event) {
             core.close();
+            out.stopped(Stop::MaxIdle);
             return Ok(0);
         }
         diagnostic(
@@ -544,6 +563,7 @@ pub fn run_stream_output(
                 .any(|ev| limits.until.iter().any(|kind| kind == ev.kind().as_str()))
         {
             core.close();
+            out.stopped(Stop::Until);
             return Ok(0);
         }
         let slow = source.after_cycle();
@@ -558,6 +578,7 @@ pub fn run_stream_output(
             let left = limits.timeout_secs.saturating_sub(elapsed);
             if left == 0 {
                 core.close();
+                out.stopped(Stop::Timeout);
                 return Ok(EXIT_TIMEOUT);
             }
             wait = wait.min(left);
@@ -568,6 +589,11 @@ pub fn run_stream_output(
         }
         if wait == 0 || !pace.wait(wait) {
             core.close();
+            out.stopped(if wait == 0 {
+                Stop::MaxIdle
+            } else {
+                Stop::Signal
+            });
             return Ok(0);
         }
     }

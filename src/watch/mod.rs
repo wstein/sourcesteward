@@ -33,6 +33,7 @@ pub mod lock;
 pub mod reader;
 pub mod state;
 pub mod statedir;
+pub mod stop;
 pub mod templates;
 pub mod watch_toml;
 
@@ -132,6 +133,8 @@ pub trait Output {
     fn after(&mut self, _step: Step) -> Result<(), WatchError> {
         Ok(())
     }
+    /// A stream is about to end without an error.
+    fn stopped(&mut self, _why: stop::Stop) {}
 }
 
 /// What the start found and did.

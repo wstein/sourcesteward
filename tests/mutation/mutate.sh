@@ -433,8 +433,8 @@ m WC7 'pending timeout fires when the limit is exactly reached' src/watch/cycle.
   'now_secs.saturating_sub(since) <=' 'now_secs.saturating_sub(since) <' \
   watch_command a_pending_class_times_out_once_per_period
 m N3 'signals.rs may start a process' src/signals.rs \
-  'extern "C" fn handle_watch_stop(_: libc::c_int) {' 'fn spawn() { let _ = std::process::Command::new("git"); }
-extern "C" fn handle_watch_stop(_: libc::c_int) {' \
+  'extern "C" fn handle_watch_stop(signal: libc::c_int) {' 'fn spawn() { let _ = std::process::Command::new("git"); }
+extern "C" fn handle_watch_stop(signal: libc::c_int) {' \
   no_binaries only_the_runner_spawns_a_process
 m TLS1 'https falls back to the bundled mozilla roots' src/http_tls.rs \
   'RootCerts::PlatformVerifier' 'RootCerts::WebPki' \
