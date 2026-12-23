@@ -240,6 +240,9 @@ untrusted: cut, then escaped reversibly (`\\`, `\n`, `\r`, `\t`, `\u{hex}` for c
 characters). Slug and SHA are validated before they enter a path. Tests: `tests/it/hosting/github_reads.rs` with the fixtures in
 `tests/fixtures/github/` (see its README for which are recorded and which are hand-written).
 
+Paginated conversation-comment reads do not provide a snapshot: concurrent
+deletion can shift entries between pages and cause a comment to be missed.
+
 ## Review state from comments (internal API, M3)
 
 `stw::review` (used by `stw status --review`, below). Pure functions on the comments read by
