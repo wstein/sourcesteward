@@ -2133,25 +2133,29 @@ impl Runner {
                 runs_a_command(section, sub_name, key) || section == "filter"
             })?;
         }
-        let mut within = within;
         if matches!(
             op,
             Op::Worktree(WorktreeOp::MoveHead { .. }) | Op::ResetKeep { .. }
         ) {
             // A clean worktree can have stale index stat data. Refresh it without staging content;
             // an actual change or a failed refresh must still stop the move.
-            let start = Instant::now();
-            self.run_limited(repo, Op::Worktree(WorktreeOp::RefreshIndex), None, within)?;
-            if let Some(timeout) = within {
-                within = Some(
-                    timeout
-                        .checked_sub(start.elapsed())
-                        .filter(|remaining| !remaining.is_zero())
-                        .ok_or(GitError::Timeout {
-                            secs: timeout.as_secs().max(1),
-                        })?,
-                );
-            }
+            let remaining = || {
+                let left = end.map(|end| end.saturating_duration_since(Instant::now()));
+                if left.is_some_and(|left| left.is_zero()) {
+                    return Err(GitError::Timeout {
+                        secs: within.unwrap_or_default().as_secs().max(1),
+                    });
+                }
+                Ok(left)
+            };
+            self.run_limited(
+                repo,
+                Op::Worktree(WorktreeOp::RefreshIndex),
+                None,
+                remaining()?,
+            )?;
+            // Do not start the move if the shared deadline expired during the refresh.
+            let _ = remaining()?;
         }
         let mut cmd = Command::new(exe);
         cmd.args(argv).current_dir(repo);
