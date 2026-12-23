@@ -1,3 +1,4 @@
+mod ancestry;
 pub(crate) mod conflict_text;
 pub(crate) mod journal;
 pub(crate) mod journal_writers;
