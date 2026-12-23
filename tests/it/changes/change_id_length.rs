@@ -1,9 +1,12 @@
 //! Change ids have 12 to 64 characters and are read as they are written (D-30): no alias, no migration.
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
-use super::change::{fixture, git, json, start};
+use super::change::{fixture, git, json, start, stw};
+use super::change_close::{put, repo};
 use crate::common::Fx;
 
 const TWELVE: &str = "K7M39QW2X4TB";
@@ -130,4 +133,121 @@ fn the_review_store_does_not_call_a_13_character_ref_legacy() {
         &["update-ref", "refs/stw/review/K7M39QW2X4T/meta", &head],
     );
     assert!(status(3).contains("legacy-review-store"));
+}
+
+/// `stw ARGS --json` in `dir`, which must exit 0.
+fn run(dir: &Path, args: &[&str]) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .env_remove("STW_AGENT")
+        .env_remove("STW_MODEL")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+}
+
+#[test]
+fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
+    let fx = repo();
+    record(&fx, TWELVE);
+    let remote = crate::common::tempdir();
+    let bare = remote.path().join("remote.git");
+    git(&fx.path, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    fx.set_origin_url(bare.to_str().unwrap());
+
+    let (id, ws) = start(&fx.path);
+    assert_eq!(id.len(), 13, "{id}");
+    put(&ws, "one", "one\n");
+    git(&ws, &["add", "one"]);
+    let out = stw(&ws, &["commit", "-m", "one"]);
+    assert!(out.status.success(), "{out:?}");
+    json(&ws, &["save", &id], 0);
+    let message = git(&ws, &["log", "-1", "--format=%B"]);
+    assert!(message.contains(&format!("Stw-Id: {id}")), "{message}");
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+
+    run(&fx.path, &["claim", &id, "--as", "author-1"]);
+    run(&fx.path, &["review", "start", &id, "--as", "author-1"]);
+    let why = fx.path.join(".git/why.txt");
+    fs::write(&why, "Checked the head.").unwrap();
+    run(
+        &fx.path,
+        &[
+            "review",
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            why.to_str().unwrap(),
+            "--as",
+            "rev-1",
+        ],
+    );
+    let sent = run(
+        &fx.path,
+        &[
+            "message", "send", "--as", "rev-1", "--to", "author-1", "--change", &id, "-m", "ok",
+        ],
+    );
+    let listed = run(&fx.path, &["message", "list", "--as", "author-1"]);
+    assert_eq!(listed["messages"][0]["id"], sent["id"], "{listed}");
+    assert_eq!(listed["messages"][0]["change"], id.as_str(), "{listed}");
+    let plan = json(
+        &fx.path,
+        &["publish", &id, "--branch", "work", "--dry-run"],
+        0,
+    );
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+
+    put(&fx.path, "advance", "target\n");
+    git(&fx.path, &["add", "advance"]);
+    git(&fx.path, &["commit", "-qm", "target"]);
+    let onto = git(&fx.path, &["rev-parse", "main"]);
+    let prepared = json(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &onto,
+        ],
+        0,
+    );
+    assert_eq!(prepared["disposition"], "rebased", "{prepared}");
+
+    let state = remote.path().join("watch-state");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "watch",
+            "--changes",
+            "--once",
+            "--change",
+            &id,
+            "--state-dir",
+        ])
+        .arg(&state)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let events = String::from_utf8_lossy(&out.stdout);
+    assert!(events.contains(&id) && !events.contains(TWELVE), "{events}");
+
+    json(&fx.path, &["land", &id], 0);
+    json(&fx.path, &["reopen", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
+    assert_eq!(shown["change"]["status"], "open", "{shown}");
+    let mut expected = vec![TWELVE.to_string(), id];
+    expected.sort();
+    assert_eq!(ids(&fx), expected);
 }

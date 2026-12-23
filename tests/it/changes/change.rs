@@ -251,7 +251,7 @@ fn start_creates_a_detached_worktree_and_no_branch() {
     );
     assert!(doc["operation"].is_null() && doc["undo"].is_null());
     let id = text(&doc["change"]["id"]);
-    assert_eq!(id.len(), 12, "{id}");
+    assert_eq!(id.len(), 13, "{id}");
     assert!("GHJKMNPQRSTVWXYZ".contains(&id[..1]), "{id}");
     assert!(id
         .chars()

@@ -9,10 +9,9 @@ const LEAD: &[u8; 16] = b"GHJKMNPQRSTVWXYZ";
 pub const MIN_LENGTH: usize = 12;
 /// The longest id.
 pub const MAX_LENGTH: usize = 64;
-/// The length of a new id. Moving the generator to 13 characters changes this constant and the width of
-/// the random bits in [`encode`] (`4 + 5 * (GENERATED_LENGTH - 1)` of the 64 bits); a test checks that
-/// [`encode`] follows the constant. An id of any length from [`MIN_LENGTH`] to [`MAX_LENGTH`] is read.
-pub const GENERATED_LENGTH: usize = 12;
+/// The length of a new id: 4 bits in the first character and 5 in each further one, all 64 bits of
+/// [`random`]. An id of any length from [`MIN_LENGTH`] to [`MAX_LENGTH`] is read.
+pub const GENERATED_LENGTH: usize = 13;
 /// The shortest prefix that names a change.
 pub const PREFIX_MIN: usize = 4;
 
@@ -58,8 +57,10 @@ pub fn normalize(text: &str) -> Option<String> {
     (known && (PREFIX_MIN..=MAX_LENGTH).contains(&out.len())).then_some(out)
 }
 
-/// Random bits for a new id. `RandomState` is seeded from the operating system's randomness; `start`
-/// still checks the id against the existing ones and creates its refs only when they are absent.
+/// Random bits for a new id. `RandomState` is SipHash with keys from the operating system's randomness:
+/// no secret comes from it, but its 64 bits are spread well enough that two ids do not meet by chance,
+/// and `start` still checks the id against the existing ones and creates its refs only when they are
+/// absent.
 pub fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
@@ -79,25 +80,33 @@ mod tests {
 
     #[test]
     fn the_leading_four_bits_choose_the_first_character() {
-        assert_eq!(encode(1 << 55), "H00000000000");
-        assert_eq!(encode(15 << 55), "Z00000000000");
-        assert_eq!(encode((1 << 55) - 1), "GZZZZZZZZZZZ");
+        assert_eq!(encode(1 << 60), "H000000000000");
+        assert_eq!(encode(15 << 60), "Z000000000000");
+        assert_eq!(encode((1 << 60) - 1), "GZZZZZZZZZZZZ");
     }
 
     #[test]
     fn the_first_character_is_never_a_hex_digit() {
         for lead in 0..16u64 {
-            let id = encode(lead << 55);
+            let id = encode(lead << 60);
             assert!(is_canonical(&id), "{id}");
             assert!(!id.as_bytes()[0].is_ascii_hexdigit(), "{id}");
         }
-        assert_eq!(encode(0), "G00000000000");
-        assert_eq!(encode((1 << 59) - 1), "ZZZZZZZZZZZZ");
+        assert_eq!(encode(0), "G000000000000");
+        assert_eq!(encode(u64::MAX), "ZZZZZZZZZZZZZ");
+    }
+
+    #[test]
+    fn a_new_id_has_13_characters_and_every_random_bit_counts() {
+        assert_eq!(GENERATED_LENGTH, 13);
+        for bit in 0..64 {
+            assert_ne!(encode(1 << bit), encode(0), "bit {bit}");
+        }
     }
 
     #[test]
     fn the_generator_follows_its_constant() {
-        // a generator of 13 characters changes GENERATED_LENGTH and the bit width only
+        // another length changes GENERATED_LENGTH and the bit width only
         let bits = 4 + 5 * (GENERATED_LENGTH - 1);
         let top = u64::MAX >> (64 - bits);
         assert_eq!(encode(top).len(), GENERATED_LENGTH);
