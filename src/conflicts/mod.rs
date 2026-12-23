@@ -6,6 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod record;
+pub mod text;
 
 /// One more positive term than negative terms, alternating `[+, -, +, ...]`.
 /// The order identifies the initial side and the subsequent remove/add pairs.

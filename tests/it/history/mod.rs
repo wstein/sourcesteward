@@ -1,3 +1,4 @@
+pub(crate) mod conflict_text;
 pub(crate) mod journal;
 pub(crate) mod journal_writers;
 pub(crate) mod oplog_hooks;
