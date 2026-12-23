@@ -75,18 +75,20 @@ pub fn stopped() -> bool {
     watch_stopped()
 }
 
-/// SIGINT and SIGTERM ignored until dropped, for a step that must not stop half way. A child started meanwhile (git)
+/// SIGINT, SIGTERM and SIGHUP (terminal closed, ssh lost) ignored until dropped, for a step that must not stop half way. A child started meanwhile (git)
 /// ignores them too.
-pub struct Held([libc::sighandler_t; 2]);
+pub struct Held([libc::sighandler_t; 3]);
+
+const HELD: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
 pub fn hold() -> Held {
     // SAFETY: signal(2) with SIG_IGN installs no code
-    Held([libc::SIGINT, libc::SIGTERM].map(|sig| unsafe { libc::signal(sig, libc::SIG_IGN) }))
+    Held(HELD.map(|sig| unsafe { libc::signal(sig, libc::SIG_IGN) }))
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        for (sig, before) in [libc::SIGINT, libc::SIGTERM].into_iter().zip(self.0) {
+        for (sig, before) in HELD.into_iter().zip(self.0) {
             // SAFETY: puts back what `signal` returned
             unsafe {
                 libc::signal(sig, before);
@@ -95,10 +97,12 @@ impl Drop for Held {
     }
 }
 
-/// SIGINT to this very process (the tests of `hold`, see `journal::kill_point`).
+/// SIGHUP, SIGINT and SIGTERM to this very process (the tests of `hold`, see `journal::kill_point`).
 pub fn interrupt_self() {
-    // SAFETY: kill(2) on this process
-    unsafe {
-        libc::kill(libc::getpid(), libc::SIGINT);
+    for sig in HELD {
+        // SAFETY: kill(2) on this process
+        unsafe {
+            libc::kill(libc::getpid(), sig);
+        }
     }
 }
