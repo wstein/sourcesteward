@@ -2,13 +2,13 @@
 
 [SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Branch cleanup and recovery](cleanup-and-recovery.md)
 
-The records of a Change live below `refs/stw/changes/<ID>/` (open) and `refs/stw/recovery/<ID>/` (closed). The `meta` ref of each holds a JSON blob with a list of facts. A damaged `meta` blob blocks operations on its own Change; unrelated Changes remain readable, with a warning about the broken entry. This page records an older incident that blocked every Change, and a copy-first procedure to diagnose a record and ask for its removal with proof and a way back.
+The records of a Change live below `refs/stw/changes/<ID>/` (open) and `refs/stw/recovery/<ID>/` (closed). The `meta` ref of each holds a JSON blob with a list of facts. A damaged `meta` blob blocks operations on its own Change and checks of stacked Changes that depend on it; unrelated Changes remain readable, with a warning about the broken entry. This page records an older incident that blocked every Change, and a copy-first procedure to diagnose a record and ask for its removal with proof and a way back.
 
 ## When this applies
 
 A command on one Change fails with a data error. Current diagnostics identify the Change and the conflicting head, for example `head occurs at conflicting patch-set positions`. Reads of other Changes can report that entry as a warning without refusing the unrelated operation.
 
-Cause in that example (2026-12-21): the closed record `refs/stw/recovery/<ID>/meta` listed the same head twice in its edge sequence (A -> B -> C -> B), after `git reset --hard` and `stw change save`. At that time the review uniqueness check loaded every open and closed Change, and `Subject::load` rejected a head at two positions. One closed record therefore blocked the reviews of all other Changes. Per-record isolation now confines that failure to the damaged Change; `tests/it/changes/change_broken_entry.rs` covers the old incident and the current behavior.
+Cause in that example (2026-12-21): the closed record `refs/stw/recovery/<ID>/meta` listed the same head twice in its edge sequence (A -> B -> C -> B), after `git reset --hard` and `stw change save`. At that time the review uniqueness check loaded every open and closed Change, and `Subject::load` rejected a head at two positions. One closed record therefore blocked the reviews of all other Changes. Per-record isolation confines that failure to the damaged Change and checks of its dependent stacked Changes; `tests/it/changes/change_broken_entry.rs` covers the old incident and the current behavior.
 
 Use the procedure only after identifying a damaged record. A refusal caused by permissions, an outdated head or another ordinary gate needs its own diagnosis.
 
