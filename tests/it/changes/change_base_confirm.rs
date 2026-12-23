@@ -259,3 +259,20 @@ fn the_check_runs_no_git_per_commit() {
     assert_eq!(doc["recorded_base"], base.as_str(), "{doc}");
     assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
 }
+
+#[test]
+fn a_commit_without_the_id_is_not_confirmed_when_nothing_stamps_it() {
+    let (fx, id, ws, base) = two_commits();
+    git(&ws, &["reset", "-q", "--soft", &base]);
+    git(&ws, &["commit", "-qm", "squashed without a trailer"]);
+    // closing records the edge and stamps nothing
+    json(&fx.path, &["abandon", &id], 0);
+    let blob = git(
+        &fx.path,
+        &["cat-file", "blob", &format!("refs/stw/recovery/{id}/meta")],
+    );
+    let meta: Value = serde_json::from_str(&blob).unwrap();
+    let facts = meta["facts"].as_array().unwrap();
+    assert!(facts.iter().any(|f| f["kind"] == "rewrite"), "{meta}");
+    assert!(!facts.iter().any(|f| f["why"] == "rewrite"), "{meta}");
+}
