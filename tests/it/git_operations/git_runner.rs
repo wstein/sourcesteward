@@ -11,7 +11,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use stw::git_runner::{parse_version, redact, GitError, Limits, Op, Runner, Version, WorktreeOp, VIA};
+use stw::git_runner::{
+    parse_version, redact, GitError, Limits, Op, Runner, Version, WorktreeOp, VIA,
+};
 
 fn osv(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     pairs
@@ -1472,7 +1474,10 @@ fn a_worktree_diff_refuses_exit_two() {
     let err = runner
         .run(&repo, Op::Worktree(WorktreeOp::DiffWorktreeU0))
         .unwrap_err();
-    assert!(matches!(err, GitError::Exit { code: Some(2), .. }), "{err:?}");
+    assert!(
+        matches!(err, GitError::Exit { code: Some(2), .. }),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -1481,7 +1486,10 @@ fn a_non_diff_worktree_operation_refuses_exit_one() {
     let err = runner
         .run(&repo, Op::Worktree(WorktreeOp::RevParseHead))
         .unwrap_err();
-    assert!(matches!(err, GitError::Exit { code: Some(1), .. }), "{err:?}");
+    assert!(
+        matches!(err, GitError::Exit { code: Some(1), .. }),
+        "{err:?}"
+    );
 }
 
 #[test]
