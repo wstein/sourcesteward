@@ -468,6 +468,18 @@ fn the_old_head_is_not_integration_after_an_equivalent_landing_on_main() {
 }
 
 #[test]
+fn a_landing_on_main_does_not_hide_another_changes_landing_on_a_branch() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    let (on_main, ws) = start(&fx.path);
+    commit(&ws, "main.txt", "main\n", "Work on main");
+    change(&fx.path, &["land", &on_main], 0);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+}
+
+#[test]
 fn without_main_or_master_even_a_branch_with_landed_work_has_unknown_kind() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
