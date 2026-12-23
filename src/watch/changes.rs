@@ -656,7 +656,8 @@ fn change_events(
         ));
     }
     let work_item = clean(&observed.work_item);
-    if work_item != old.work_item {
+    let old_work_item = crate::change::meta::canonical_work_item(&old.work_item);
+    if work_item != old_work_item {
         events.push(build.event(
             Kind::WorkItemChanged,
             &format!("{secs}"),
@@ -664,7 +665,7 @@ fn change_events(
             head,
             "",
             phase,
-            json!({"old": old.work_item, "new": work_item}),
+            json!({"old": old_work_item, "new": work_item}),
         ));
     }
     if let Some((detail, actor)) =
