@@ -410,7 +410,8 @@ a pull request into another branch is named `stacked`) and the cost of `stw tidy
 one is verified again against a fresh plan before anything happens: the branch must still point at the planned
 commit and the proof must still hold (a proof that needs GitHub holds only without `--offline`); for a worktree
 entry the branch must still be checked out in the planned worktree path. A branch still held by a dead
-registration is skipped (the file has no field for registrations, so `apply --plan` does not remove them).
+registration is skipped (the file has no field for registrations, so neither `apply FILE` nor `apply --plan FILE` removes
+them).
 The backup age is judged by the `--backup-days` of the `apply` run (default 7), not the one the plan was made
 with. Otherwise the entry is skipped with the reason. `review` and `keep`
 branches, the base branch, branches checked out in a worktree that stays, and remote state are never touched.
