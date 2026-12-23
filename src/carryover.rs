@@ -1003,3 +1003,62 @@ impl Git for RepoGit<'_> {
         Ok(rows)
     }
 }
+
+#[cfg(test)]
+mod positional_tests {
+    use super::*;
+
+    #[test]
+    fn binary_positional_rows_require_equal_range_lengths() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::new(1, 0),
+        };
+        let commit = |parent: Option<gix::ObjectId>, tree, message: &str| {
+            repo.write_object(&gix::objs::Commit {
+                tree,
+                parents: parent.into_iter().collect(),
+                author: who.clone(),
+                committer: who.clone(),
+                encoding: None,
+                message: message.into(),
+                extra_headers: Vec::new(),
+            })
+            .unwrap()
+            .detach()
+        };
+        let base = commit(None::<gix::ObjectId>, repo.empty_tree().id, "base");
+        let blob = repo.write_blob(b"binary\0file").unwrap().detach();
+        let mut tree = repo.edit_tree(repo.empty_tree().id).unwrap();
+        tree.upsert("binary", gix::objs::tree::EntryKind::Blob, blob)
+            .unwrap();
+        let tree = tree.write().unwrap().detach();
+        let first = commit(Some(base), tree, "binary");
+        let second = commit(Some(first), tree, "second");
+        let git = RepoGit::new(dir.path(), git_runner::shared());
+        let request = Request {
+            pr: PrRef::None,
+            old_base: base.to_string(),
+            old_head: first.to_string(),
+            new_base: base.to_string(),
+            new_head: first.to_string(),
+            fetch: false,
+        };
+        assert_eq!(
+            git.binary_positional_rows(&request),
+            Some(vec![Row {
+                old: Some(1),
+                mark: '=',
+                new: Some(1)
+            }])
+        );
+        let longer = Request {
+            new_head: second.to_string(),
+            ..request
+        };
+        assert!(git.binary_positional_rows(&longer).is_none());
+    }
+}
