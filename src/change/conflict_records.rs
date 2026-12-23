@@ -191,13 +191,22 @@ pub(super) fn all(ctx: &Ctx) -> Result<Vec<Record>> {
     Ok(records)
 }
 
-/// The last event of every conflict commit of a Change; none when nothing was ever recorded.
+/// The last event of every conflict commit of a Change; none when nothing was ever recorded. The event of a
+/// resolution holds what the files became; its record keeps the sides of the conflict, so that a return to a stand
+/// from before it can be resolved again.
 pub(super) fn current(ctx: &Ctx, change: &str) -> Result<Vec<Record>> {
     let previous = ctx.reference(&format!("{RECORDS}{change}"))?;
     let mut latest = BTreeMap::new();
     for entry in existing_entries(&ctx.repo, previous, change)? {
         let blob = ctx.repo.find_blob(entry.oid)?;
-        let record: Record = serde_json::from_slice(&blob.data)?;
+        let mut record: Record = serde_json::from_slice(&blob.data)?;
+        if record.state == State::Resolved {
+            if let Some(before) = latest.get(&record.commit) {
+                let before: &Record = before;
+                record.paths = before.paths.clone();
+                record.total_paths = before.total_paths;
+            }
+        }
         latest.insert(record.commit, record);
     }
     Ok(latest.into_values().collect())

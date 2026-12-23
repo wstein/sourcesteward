@@ -189,6 +189,7 @@ fn check(
     let lock = ctx.lock(&cid)?;
     let change = ctx.load(&cid)?;
     super::require_open(&change)?;
+    super::resolve::require_closed(&change)?;
     super::repair::require_owner(&ctx, &cid, "takes back a saved stand")?;
     // a published stand comes back only when the files stay: a reword, never other content
     let tree = |id| {

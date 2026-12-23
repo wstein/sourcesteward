@@ -121,6 +121,7 @@ pub(super) fn save_reporting(
     };
     let _lock = (!dry_run).then(|| ctx.lock(&cid)).transpose()?;
     let change = ctx.load(&cid)?;
+    super::resolve::require_closed(&change)?;
     let look = format!("stw change show {cid}");
     if change.closed {
         return Err(Refusal::new(
@@ -462,7 +463,7 @@ pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>
     let Ok(change) = ctx.load(&cid) else {
         return Ok(None);
     };
-    if change.closed || change.moved_outside() {
+    if change.closed || change.moved_outside() || change.local.contains_key(super::resolve::NOTE) {
         return Ok(None);
     }
     let Worktree::Ok { path, admin } = ctx.worktree_state(&change) else {

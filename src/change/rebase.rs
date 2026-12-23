@@ -226,7 +226,7 @@ fn plan(
             format!(
                 "{cid} holds an open conflict: it cannot be rebased again before that is resolved"
             ),
-            look,
+            format!("stw change resolve {cid}"),
         ));
     }
     let committer =

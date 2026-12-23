@@ -1,0 +1,421 @@
+//! `stw change resolve`: the oldest open conflict is opened in the worktree of the Change, the edited files are taken
+//! back, and what follows is computed again.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+use super::change::{commit, gcommit, git, json as change, stw};
+use super::change_rebase::{read, repo, saved, text, upstream, FILE};
+use crate::common::Fx;
+
+/// The work changes line two, the target changes it too; the Change is rebased.
+fn conflicted() -> (Fx, String, PathBuf) {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    (fx, id, ws)
+}
+
+fn head(ws: &Path) -> String {
+    git(ws, &["rev-parse", "HEAD"])
+}
+
+fn saved_head(fx: &Fx, id: &str) -> String {
+    git(&fx.path, &["rev-parse", &format!("refs/stw/changes/{id}/head")])
+}
+
+fn conflicts(fx: &Fx, id: &str) -> Value {
+    change(&fx.path, &["show", id], 0)["change"]["conflicts"].clone()
+}
+
+/// Every marker block of `file` replaced by `with`.
+fn solve(ws: &Path, file: &str, with: &str) {
+    let old = read(ws, file);
+    let mut new = String::new();
+    let mut inside = false;
+    for line in old.split_inclusive('\n') {
+        if line.starts_with("<<<<<<<") {
+            inside = true;
+            new.push_str(with);
+        } else if line.starts_with(">>>>>>>") {
+            inside = false;
+        } else if !inside {
+            new.push_str(line);
+        }
+    }
+    std::fs::write(ws.join(file), new).unwrap();
+}
+
+fn refused(dir: &Path, args: &[&str], code: &str) -> String {
+    let doc = change(dir, args, 1);
+    assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
+    doc["error"]["message"].as_str().unwrap().to_string()
+}
+
+fn undo(ws: &Path, verb: &str) {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(ws)
+        .arg(verb)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{verb}: {out:?}");
+}
+
+#[test]
+fn a_conflict_is_opened_solved_and_taken_back() {
+    let (fx, id, ws) = conflicted();
+    let conflicted = head(&ws);
+    let out = stw(&fx.path, &["resolve", &id]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown = text(&out);
+    assert!(shown.contains("f"), "{shown}");
+    assert!(shown.contains(&format!("stw change resolve {id} --done")), "{shown}");
+    assert_eq!(saved_head(&fx, &id), conflicted);
+    assert!(read(&ws, "f").contains("STW conflict 1 of 1"));
+    // open twice is the same
+    change(&fx.path, &["resolve", &id], 0);
+    assert!(conflicts(&fx, &id)[0].as_str().unwrap().contains("resolve open"));
+    for args in [vec!["save", id.as_str()], vec!["rebase", &id], vec!["land", &id, "--into", "main"]] {
+        let doc = change(&fx.path, &args, 1);
+        assert_eq!(doc["error"]["code"], "resolve-open", "{args:?}: {doc}");
+        assert!(doc.to_string().contains(&format!("stw change resolve {id} --done")), "{doc}");
+    }
+    refused(&ws, &["commit", "-m", "x"], "resolve-open");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw")).current_dir(&ws).arg("undo").output().unwrap();
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert!(text(&out).contains("--abort"), "{out:?}");
+
+    refused(&fx.path, &["resolve", &id, "--done"], "resolve-open-blocks");
+    // the call that only shows it leaves the edits alone
+    std::fs::write(ws.join("keep"), "edited\n").unwrap();
+    change(&fx.path, &["resolve", &id], 0);
+    git(&ws, &["checkout", "-q", "--", "keep"]);
+    solve(&ws, "f", "both\n");
+    let done = change(&fx.path, &["resolve", &id, "--done"], 0);
+    let new = done["head"].as_str().unwrap().to_string();
+    assert_ne!(new, conflicted);
+    assert_eq!((head(&ws), saved_head(&fx, &id)), (new.clone(), new.clone()));
+    assert_eq!(read(&ws, "f"), FILE.replace("two", "both"));
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
+    assert_eq!(done["next_conflict"], Value::Null, "{done}");
+
+    undo(&ws, "undo");
+    assert!(read(&ws, "f").contains("STW conflict"));
+    assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
+    undo(&ws, "redo");
+    assert_eq!(read(&ws, "f"), FILE.replace("two", "both"));
+    assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
+    // and once more from the stand that undo brought back
+    undo(&ws, "undo");
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "other\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(read(&ws, "f"), FILE.replace("two", "other"));
+    assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
+    // a later rebase does not bring the solved conflict back
+    upstream(&fx, "up", "up\n");
+    change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
+    change(&fx.path, &["land", &id, "--into", "main"], 0);
+}
+
+#[test]
+fn abort_keeps_the_edits_and_leaves_the_conflict() {
+    let (fx, id, ws) = conflicted();
+    let before = head(&ws);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "half done\n");
+    std::fs::write(ws.join("loose"), "loose\n").unwrap();
+    let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+    let kept = done["kept"].as_str().unwrap();
+    assert!(git(&fx.path, &["show", &format!("{kept}:f")]).contains("half done"));
+    assert_eq!(head(&ws), before);
+    assert_eq!(read(&ws, "loose"), "loose\n");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "?? loose");
+    assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
+    refused(&fx.path, &["resolve", &id, "--abort"], "resolve-not-open");
+    refused(&fx.path, &["resolve", &id, "--done"], "resolve-not-open");
+    // nothing edited: nothing to keep
+    std::fs::remove_file(ws.join("loose")).unwrap();
+    change(&fx.path, &["resolve", &id], 0);
+    let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+    assert_eq!(done["kept"], Value::Null, "{done}");
+}
+
+#[test]
+fn conflicts_of_two_commits_come_one_after_the_other_without_nested_markers() {
+    let fx = repo();
+    let first = FILE.replace("two", "mine");
+    let (id, ws, _) = saved(&fx, "f", &first);
+    let second = first.replace("mine", "mine again").replace("six", "my six");
+    commit(&ws, "f", &second, "Second");
+    commit(&ws, "other", "other\n", "Third");
+    change(&ws, &["save", &id], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream").replace("six", "their six"));
+    change(&fx.path, &["rebase", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "one\n");
+    std::fs::write(ws.join("f"), FILE.replace("two", "solved").replace("six", "their six")).unwrap();
+    let done = change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_ne!(done["next_conflict"], Value::Null, "{done}");
+    let now = read(&ws, "f");
+    assert_eq!(now.matches("STW conflict").count(), 2, "{now}");
+    assert_eq!(now.matches("<<<<<<<").count(), 2, "{now}");
+    change(&fx.path, &["resolve", &id], 0);
+    let view = read(&ws, "f");
+    assert!(view.contains("solved") && view.contains("mine again"), "{view}");
+    let solved = FILE.replace("two", "solved twice").replace("six", "both sixes");
+    std::fs::write(ws.join("f"), &solved).unwrap();
+    let done = change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(done["next_conflict"], Value::Null, "{done}");
+    assert_eq!(read(&ws, "f"), solved);
+    assert_eq!(read(&ws, "other"), "other\n");
+    assert_eq!(git(&ws, &["log", "--format=%s", "-3"]), "Third\nSecond\nWork");
+    assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
+    // each step is taken back on its own
+    undo(&ws, "undo");
+    assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
+    undo(&ws, "undo");
+    assert_eq!(read(&ws, "f").matches("STW conflict").count(), 2);
+}
+
+#[test]
+fn a_damaged_view_is_refused_and_nothing_is_written() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    let view = read(&ws, "f");
+    for damaged in [view.replace("one\n", "ONE\n"), view.replacen("<<<<<<<", "<<<<<", 1)] {
+        std::fs::write(ws.join("f"), &damaged).unwrap();
+        refused(&fx.path, &["resolve", &id, "--done"], "resolve-parse-mismatch");
+        assert_eq!(read(&ws, "f"), damaged);
+    }
+    std::fs::remove_file(ws.join("f")).unwrap();
+    let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-confirm");
+    assert!(message.contains("f"), "{message}");
+}
+
+#[test]
+fn files_without_a_last_line_end_and_with_crlf_keep_their_bytes() {
+    for (base, mine, theirs, solved) in [
+        ("a\nb", "a\nmine", "a\ntheirs", "a\nsolved"),
+        ("a\r\nb\r\n", "a\r\nmine\r\n", "a\r\ntheirs\r\n", "a\r\nsolved\r\n"),
+    ] {
+        let fx = repo();
+        upstream(&fx, "n", base);
+        let (id, ws, _) = saved(&fx, "n", mine);
+        upstream(&fx, "n", theirs);
+        change(&fx.path, &["rebase", &id], 0);
+        change(&fx.path, &["resolve", &id], 0);
+        std::fs::write(ws.join("n"), solved).unwrap();
+        change(&fx.path, &["resolve", &id, "--done"], 0);
+        assert_eq!(std::fs::read(ws.join("n")).unwrap(), solved.as_bytes());
+    }
+}
+
+#[test]
+fn a_binary_file_and_a_deleted_one_are_confirmed_by_name() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "b", "\0mine");
+    std::fs::write(ws.join("keep"), "mine\n").unwrap();
+    commit(&ws, "keep", "mine\n", "Keep");
+    change(&ws, &["save", &id], 0);
+    git(&fx.path, &["rm", "-q", "keep"]);
+    upstream(&fx, "b", "\0theirs");
+    change(&fx.path, &["rebase", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-confirm");
+    assert!(message.contains("b"), "{message}");
+    let message = refused(&fx.path, &["resolve", &id, "--done", "nothing"], "not-in-conflict");
+    assert!(message.contains("nothing"), "{message}");
+    std::fs::write(ws.join("b"), "\0both").unwrap();
+    let done = change(&ws, &["resolve", &id, "--done", "b"], 0);
+    assert_ne!(done["next_conflict"], Value::Null, "{done}");
+    change(&fx.path, &["resolve", &id], 0);
+    std::fs::remove_file(ws.join("keep")).ok();
+    change(&ws, &["resolve", &id, "--done", "keep"], 0);
+    assert!(!ws.join("keep").exists());
+    assert_eq!(std::fs::read(ws.join("b")).unwrap(), b"\0both");
+    assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_renamed_file_is_solved_under_its_new_name() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    let opened = text(&stw(&fx.path, &["resolve", &id]));
+    assert!(opened.contains("g (was f)"), "{opened}");
+    solve(&ws, "g", "both\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(read(&ws, "g"), FILE.replace("two", "both"));
+    assert!(!ws.join("f").exists());
+}
+
+#[test]
+fn a_commit_made_while_open_is_kept_and_the_files_decide() {
+    for amend in [false, true] {
+        let (fx, id, ws) = conflicted();
+        change(&fx.path, &["resolve", &id], 0);
+        solve(&ws, "f", "by commit\n");
+        let mut args = vec!["commit", "-qam", "My own message"];
+        if amend {
+            args.push("--amend");
+        }
+        git(&ws, &args);
+        let own = head(&ws);
+        solve(&ws, "f", "unused\n");
+        let done = change(&fx.path, &["resolve", &id, "--done"], 0);
+        assert_eq!(read(&ws, "f"), FILE.replace("two", "by commit"));
+        let kept = done["kept"].as_str().unwrap();
+        assert_eq!(git(&fx.path, &["rev-parse", &format!("{kept}^1")]), own);
+        assert_eq!(git(&ws, &["log", "--format=%s", "-1"]), "Work");
+    }
+}
+
+#[test]
+fn a_commit_with_other_files_is_refused_with_the_way_out() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    let conflict = head(&ws);
+    solve(&ws, "f", "solved\n");
+    gcommit(&ws, "side", "side\n", "Both");
+    let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-foreign-files");
+    assert!(message.contains("side"), "{message}");
+    assert!(message.contains(&format!("git reset --soft {conflict}")), "{message}");
+    git(&ws, &["reset", "--soft", &conflict]);
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(read(&ws, "side"), "side\n");
+    assert_eq!(read(&ws, "f"), FILE.replace("two", "solved"));
+}
+
+#[test]
+fn unsaved_files_beside_stay_and_are_no_part_of_the_resolution() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "solved\n");
+    std::fs::write(ws.join("keep"), "edited\n").unwrap();
+    std::fs::write(ws.join("staged"), "staged\n").unwrap();
+    git(&ws, &["add", "staged"]);
+    std::fs::write(ws.join("loose"), "loose\n").unwrap();
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(read(&ws, "keep"), "edited\n");
+    assert_eq!(read(&ws, "staged"), "staged\n");
+    assert_eq!(read(&ws, "loose"), "loose\n");
+    assert_eq!(git(&ws, &["show", "HEAD:keep"]), "k");
+}
+
+#[test]
+fn a_later_commit_of_ones_own_is_carried_unless_it_touches_the_conflict() {
+    let (fx, id, ws) = conflicted();
+    commit(&ws, "later", "later\n", "Later");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "solved\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    assert_eq!(read(&ws, "later"), "later\n");
+    assert_eq!(read(&ws, "f"), FILE.replace("two", "solved"));
+
+    let (fx, id, ws) = conflicted();
+    let touched = read(&ws, "f").replace("one\n", "ONE\n");
+    commit(&ws, "f", &touched, "Later");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "solved\n");
+    refused(&fx.path, &["resolve", &id, "--done"], "resolve-later-commit");
+    assert_eq!(read(&ws, "f"), FILE.replace("two", "solved"));
+}
+
+#[test]
+fn a_rewritten_conflict_commit_is_refused() {
+    let (fx, id, ws) = conflicted();
+    git(&ws, &["commit", "-q", "--amend", "-m", "Reworded\n\nchanged"]);
+    change(&ws, &["save", &id], 0);
+    refused(&fx.path, &["resolve", &id], "resolve-rewritten");
+}
+
+#[test]
+fn a_call_from_below_the_worktree_and_from_another_one_works() {
+    let fx = repo();
+    std::fs::create_dir(fx.path.join("d")).unwrap();
+    upstream(&fx, "d/x", "a\n");
+    let (id, ws, _) = saved(&fx, "d/x", "mine\n");
+    upstream(&fx, "d/x", "theirs\n");
+    change(&fx.path, &["rebase", &id], 0);
+    let (_, other, _) = saved(&fx, "work", "work\n");
+    change(&other, &["resolve", &id], 0);
+    solve(&ws, "d/x", "solved\n");
+    change(&ws.join("d"), &["resolve", &id, "--done", "x"], 0);
+    assert_eq!(read(&ws, "d/x"), "solved\n");
+}
+
+/// A stop at every point of `--done` that writes: the next call finishes it.
+#[test]
+fn a_killed_done_is_finished_by_the_next_call() {
+    for point in [
+        "resolve-after-records",
+        "resolve-after-note",
+        "resolve-after-restore",
+        "resolve-after-reset",
+    ] {
+        let (fx, id, ws) = conflicted();
+        change(&fx.path, &["resolve", &id], 0);
+        solve(&ws, "f", "solved\n");
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_UNDO_KILL_AT", point)
+            .args(["change", "resolve", &id, "--done"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{point}: {out:?}");
+        if point == "resolve-after-records" {
+            // nothing of the worktree is gone yet: the call is simply made again
+            assert_eq!(read(&ws, "f"), FILE.replace("two", "solved"), "{point}");
+        }
+        change(&fx.path, &["resolve", &id, "--done"], 0);
+        assert_eq!(read(&ws, "f"), FILE.replace("two", "solved"), "{point}");
+        assert_eq!(head(&ws), saved_head(&fx, &id), "{point}");
+        assert_eq!(conflicts(&fx, &id), serde_json::json!([]), "{point}");
+        assert_eq!(git(&ws, &["status", "--porcelain"]), "", "{point}");
+        undo(&ws, "undo");
+        assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]), "{point}");
+    }
+}
+
+/// A stop while it opens or leaves: the same call once more does it.
+#[test]
+fn a_killed_open_or_abort_is_finished_by_the_next_call() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    commit(&ws, "other", "other\n", "Second");
+    change(&ws, &["save", &id], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    let at_head = head(&ws);
+    let killed = |point: &str, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_UNDO_KILL_AT", point)
+            .args(["change", "resolve", &id])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{point}: {out:?}");
+    };
+    killed("resolve-open-after-note", &[]);
+    assert_eq!(head(&ws), at_head);
+    refused(&fx.path, &["save", &id], "resolve-open");
+    change(&fx.path, &["resolve", &id], 0);
+    assert_ne!(head(&ws), at_head);
+    solve(&ws, "f", "solved\n");
+    killed("resolve-abort-after-restore", &["--abort"]);
+    change(&fx.path, &["resolve", &id, "--abort"], 0);
+    assert_eq!(head(&ws), at_head);
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
+}

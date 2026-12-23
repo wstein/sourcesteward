@@ -30,6 +30,7 @@ mod rebase;
 mod reconcile;
 mod repair;
 mod report;
+mod resolve;
 mod rewrite;
 mod save;
 mod store;
@@ -114,6 +115,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
         Some(ChangeCommand::Rebase { .. }) => "change rebase",
+        Some(ChangeCommand::Resolve { .. }) => "change resolve",
         Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Reconcile { .. }) => "change reconcile",
         Some(ChangeCommand::Publish { .. }) => "change publish",
@@ -343,6 +345,10 @@ fn execute(
                 rebase::run(&ctx, &cid, onto.as_deref(), dry_run)
             })();
             with_autosave(result, saved)
+        }
+        Some(ChangeCommand::Resolve { id, done, abort }) => {
+            let (cid, _lock) = open_change(&ctx, &id)?;
+            resolve::run(&ctx, &cid, done, abort)
         }
         Some(ChangeCommand::Reconcile { ids, into, dry_run }) => {
             reconcile::run(&ctx, &ids, reconcile::Options { into, dry_run })

@@ -71,7 +71,7 @@ struct Known {
 }
 
 /// `commit` and every copy of it, or commit that it is a copy of.
-fn copies(pairs: &[(ObjectId, ObjectId)], commit: ObjectId) -> Vec<ObjectId> {
+pub(super) fn copies(pairs: &[(ObjectId, ObjectId)], commit: ObjectId) -> Vec<ObjectId> {
     let mut found = vec![commit];
     let mut next = 0;
     while next < found.len() {
@@ -143,6 +143,13 @@ fn walk(
                     now = known.clone();
                 }
                 now.extend(by_history(new)?);
+                // `change resolve` computed these commits again: their conflicts stay behind with the old stand
+                for done in fact["resolves"].as_array().into_iter().flatten() {
+                    let done = oid(done);
+                    now.retain(|index| {
+                        records[*index].change != change.id || Some(records[*index].commit) != done
+                    });
+                }
                 heads.insert(new, now.clone());
             }
             _ => {}
@@ -299,6 +306,32 @@ fn open_at(ctx: &Ctx, known: &Known, tip: ObjectId) -> Result<bool> {
     })
 }
 
+/// A record of `change` that its saved head holds open, and the commits of the history that are its conflict commit.
+pub(super) struct Pending {
+    pub record: Record,
+    pub commits: Vec<ObjectId>,
+}
+
+pub(super) fn pending(ctx: &Ctx, change: &Change) -> Result<Vec<Pending>> {
+    let restores: Vec<_> = change
+        .facts("edge")
+        .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
+        .collect();
+    let mut found = Vec::new();
+    for known in records(ctx)? {
+        if known.record.change == change.id
+            && open_at(ctx, known, change.head)?
+            && arrives(ctx, known, &[], change.head)?.is_some()
+        {
+            found.push(Pending {
+                record: known.record.clone(),
+                commits: copies(&restores, known.record.commit),
+            });
+        }
+    }
+    Ok(found)
+}
+
 /// The files of `change` that are in conflict at its saved head, sorted. A conflict that the target already has is
 /// still one of the Change that made it. One that came with the base of the Change names the Change that made it.
 pub(super) fn open_paths(ctx: &Ctx, change: &Change) -> Result<Vec<String>> {
@@ -340,6 +373,9 @@ fn paths_at(ctx: &Ctx, change: &Change, has: &[ObjectId]) -> Result<Vec<String>>
             if !own {
                 row = format!("{row} (from {})", record.change);
             }
+            if change.local.contains_key(super::resolve::NOTE) {
+                row = format!("{row} (resolve open)");
+            }
             found.push((path, was, record.commit, row));
         }
     }
@@ -378,11 +414,10 @@ pub(super) fn require_no_open(
     Err(Refusal::new(
         "conflicted",
         format!(
-            "{cid} has an open conflict: {}. Until a conflict can be resolved, only `stw undo` of the rebase lifts \
-             this",
+            "{cid} has an open conflict: {}. Resolve it with `stw change resolve {cid}`",
             paths.join(", ")
         ),
-        format!("stw change show {cid}"),
+        format!("stw change resolve {cid}"),
     ))
 }
 
@@ -445,17 +480,17 @@ fn look(
                 .collect();
             let commit = arriving.to_string()[..12].to_string();
             open.push(format!("{} in commit {commit}", paths.join(", ")));
-            first.get_or_insert(commit);
+            first.get_or_insert((commit, record.change.clone()));
         }
     }
-    if let Some(commit) = first {
+    if let Some((_, owner)) = first {
         return Ok(Some((
             "conflicted",
             format!(
-                "has an open conflict: {}. Until a conflict can be resolved, only `stw undo` of the rebase lifts this",
+                "has an open conflict: {}. Resolve it with `stw change resolve {owner}`",
                 open.join("; ")
             ),
-            format!("git show {commit}"),
+            format!("stw change resolve {owner}"),
         )));
     }
     // what the target lacks, against the closest commit it shares with the work

@@ -189,7 +189,7 @@ fn text_of(repo: &gix::Repository, side: Option<Side>) -> Result<Option<Vec<u8>>
 }
 
 /// The merged file of a formula; `None` when it has no text to show.
-fn view(
+pub(crate) fn view(
     repo: &gix::Repository,
     terms: &Merge<LabeledSide>,
 ) -> Result<Option<Document>, ReplayError> {

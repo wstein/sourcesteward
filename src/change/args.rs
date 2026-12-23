@@ -204,6 +204,17 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Changes the repository: open the oldest conflict of a change in its worktree; --done takes the edited files, --abort leaves it open
+    Resolve {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+        /// The files are solved. Name every file that has no marker blocks: it is taken as it is now, or as deleted
+        #[arg(long, value_name = "PATH", num_args = 0.., conflicts_with = "abort")]
+        done: Option<Vec<String>>,
+        /// Leave the conflict open; what was edited is kept in a commit
+        #[arg(long)]
+        abort: bool,
+    },
     /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
     Land {
         /// Change id or a unique prefix of at least 4 characters

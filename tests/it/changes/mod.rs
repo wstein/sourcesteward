@@ -15,6 +15,7 @@ pub(crate) mod change_lookup;
 pub(crate) mod change_publish;
 mod change_rebase;
 mod conflict_replay;
+mod change_resolve;
 pub(crate) mod change_purge;
 pub(crate) mod change_reconcile;
 pub(crate) mod data_store;

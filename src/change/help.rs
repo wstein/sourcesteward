@@ -9,9 +9,14 @@ one work head to an explicitly named remote branch (--branch NAME) and creates n
 refs/stw/ stays local.
 `rebase ID` replays the saved commits onto the local default branch or `--onto BRANCH` and does not stop at a conflict:
 a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The
-conflict is recorded and blocks `land`, also after an amend or a squash; only `stw undo` lifts it. It refuses unsaved
+conflict is recorded and blocks `land`, also after an amend or a squash; `resolve` lifts it. It refuses unsaved
 work, a base that is not on the target, a Change that holds an open conflict, and a conflict that would lose a version;
 `--dry-run` shows the plan. `stw undo` takes a rebase back.
+`resolve ID` opens the oldest open conflict in the worktree of the change. Replace every marker block, then run
+`resolve ID --done`; name every file without marker blocks after `--done`, and it is taken as it is then, or as deleted.
+The commits that follow are computed again, and the next conflict is named. `--abort` leaves the conflict open and keeps
+what was edited in a commit. While a resolve is open, nothing saves, rebases, lands or undoes this change. `stw undo`
+takes a `--done` back. A conflict commit that was rewritten by hand can only be undone.
 Opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it; `--reason TEXT` records why (`show` prints it). It refuses
 uncommitted or untracked work; `--discard` closes anyway, and that work goes to the trash with the worktree (`reopen`

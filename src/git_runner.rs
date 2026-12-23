@@ -530,6 +530,16 @@ pub enum WorktreeOp {
     MoveHead {
         target: Hex40,
     },
+    /// `git reset --keep <target> --` in a worktree that may hold other uncommitted work, which stays or stops the
+    /// move (`stw change resolve`). The caller refreshes the index before; own process group as `MoveHead`.
+    ResetBeside {
+        target: Hex40,
+    },
+    /// `git restore --source=HEAD --staged --worktree -- <path>...`, each path taken literally: the files of a conflict
+    /// go back to the commit before the worktree moves (`stw change resolve`, which keeps their content first).
+    RestorePaths {
+        paths: Vec<String>,
+    },
     /// `git worktree remove [--force] -- <path>`. Without `force` git refuses a worktree with uncommitted work.
     /// Runs in its own process group, so that Ctrl-C does not stop it halfway.
     RemoveWorktree {
@@ -739,6 +749,12 @@ impl WorktreeOp {
                 }
             }
             Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
+            Self::ResetBeside { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
+            Self::RestorePaths { paths } => {
+                let mut args = v(&["restore", "--source=HEAD", "--staged", "--worktree", "--"]);
+                args.extend(paths.iter().cloned());
+                args
+            }
             Self::Materialize { checkpoint, .. } => {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
             }
@@ -2191,6 +2207,7 @@ impl Runner {
                 WorktreeOp::RemoveWorktree { .. }
                 | WorktreeOp::MoveWorktree { .. }
                 | WorktreeOp::MoveHead { .. }
+                | WorktreeOp::ResetBeside { .. }
                 | WorktreeOp::RefreshIndex {
                     ignore_submodules: false,
                 },
@@ -2220,7 +2237,8 @@ impl Runner {
             Op::Worktree(
                 WorktreeOp::RemoveWorktree { .. }
                 | WorktreeOp::MoveWorktree { .. }
-                | WorktreeOp::MoveHead { .. },
+                | WorktreeOp::MoveHead { .. }
+                | WorktreeOp::ResetBeside { .. },
             )
             | Op::ResetKeep { .. }
             | Op::LandFastForward { .. } => GroupMode::Own,

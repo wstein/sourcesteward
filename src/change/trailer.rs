@@ -20,6 +20,7 @@ fn selected_id(ctx: &Ctx, typed: Option<&str>, access: shortid::Access) -> Resul
 pub(super) fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     let change = ctx.load(cid)?;
     require_open(&change)?;
+    super::resolve::require_closed(&change)?;
     if let Worktree::Ok { path, admin } = ctx.worktree_state(&change) {
         if path.canonicalize()? == ctx.top {
             return Ok(admin);

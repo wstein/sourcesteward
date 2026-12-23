@@ -6,9 +6,9 @@ use serde_json::Value;
 use super::change::{commit, git, json as change, start, stw};
 use crate::common::{stw_stdout, tree_snapshot, Fx};
 
-const FILE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+pub(super) const FILE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
 
-fn repo() -> Fx {
+pub(super) fn repo() -> Fx {
     let fx = Fx::new();
     git(&fx.path, &["checkout", "-q", "-B", "main"]);
     for (name, content) in [("f", FILE), ("b", "\0base"), ("keep", "k\n")] {
@@ -20,18 +20,18 @@ fn repo() -> Fx {
 }
 
 /// A saved change that puts `content` into `file`.
-fn saved(fx: &Fx, file: &str, content: &str) -> (String, PathBuf, String) {
+pub(super) fn saved(fx: &Fx, file: &str, content: &str) -> (String, PathBuf, String) {
     let (id, ws) = start(&fx.path);
     let head = commit(&ws, file, content, "Work");
     change(&ws, &["save", &id], 0);
     (id, ws, head)
 }
 
-fn upstream(fx: &Fx, file: &str, content: &str) -> String {
+pub(super) fn upstream(fx: &Fx, file: &str, content: &str) -> String {
     commit(&fx.path, file, content, "Upstream")
 }
 
-fn text(out: &std::process::Output) -> String {
+pub(super) fn text(out: &std::process::Output) -> String {
     format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -39,7 +39,7 @@ fn text(out: &std::process::Output) -> String {
     )
 }
 
-fn read(ws: &std::path::Path, file: &str) -> String {
+pub(super) fn read(ws: &std::path::Path, file: &str) -> String {
     std::fs::read_to_string(ws.join(file)).unwrap()
 }
 
