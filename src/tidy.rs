@@ -546,7 +546,7 @@ fn plan_inner(r: &RepoRef, proof: PrProof, opts: &PlanOpts, plan: &mut RepoPlan)
         }
     }
     if let Some(th) = opts.similarity {
-        similarity_stage(&repo, base_tip, &base, th, &mut sim_cache, &mut rows)?;
+        similarity_stage(&repo, base_tip, &base, th, &mut sim_cache, &mut rows);
     }
     squash_stage(
         &repo,
@@ -624,31 +624,67 @@ fn similarity_stage(
     th: Similarity,
     cache: &mut tidy_similarity::SimCache,
     rows: &mut [Row],
-) -> Result<()> {
+) {
+    let fail = |bp: &mut BranchPlan, e: &Error| {
+        bp.detail += &format!("; similarity evidence not computed ({e})");
+    };
     let lim = tidy_similarity::Limits::default();
     let mut oldest: Option<i64> = None;
-    for row in rows.iter() {
-        for id in row.plus.iter().flatten() {
-            let t = tidy_similarity::commit_info(repo, *id)?.author_time;
-            oldest = Some(oldest.map_or(t, |o| o.min(t)));
+    for row in rows.iter_mut() {
+        let Some(plus) = row.plus.as_ref() else {
+            continue;
+        };
+        let mut branch_oldest: Option<i64> = None;
+        for id in plus {
+            match tidy_similarity::commit_info(repo, *id) {
+                Ok(info) => {
+                    let t = info.author_time;
+                    branch_oldest = Some(branch_oldest.map_or(t, |o| o.min(t)));
+                }
+                Err(e) => {
+                    fail(&mut row.bp, &e);
+                    row.plus = None;
+                    break;
+                }
+            }
+        }
+        if row.plus.is_some() {
+            if let Some(t) = branch_oldest {
+                oldest = Some(oldest.map_or(t, |o| o.min(t)));
+            }
         }
     }
     let Some(oldest) = oldest else {
-        return Ok(());
+        return;
     };
-    let index = tidy_similarity::MainIndex::build_from_walk(
+    let index = match tidy_similarity::MainIndex::build_from_walk(
         repo,
         cache,
         base_tip,
         Some(oldest.saturating_sub(lim.window_secs)),
-    )?;
+    ) {
+        Ok(index) => index,
+        Err(e) => {
+            for row in rows.iter_mut().filter(|row| row.plus.is_some()) {
+                fail(&mut row.bp, &e);
+            }
+            return;
+        }
+    };
     for row in rows.iter_mut() {
         let bp = &mut row.bp;
         let Some(plus) = row.plus.as_ref() else {
             continue;
         };
-        let report =
-            tidy_similarity::evaluate_branch(repo, cache, &index, plus, th.high, th.low, &lim)?;
+        let report = match tidy_similarity::evaluate_branch(
+            repo, cache, &index, plus, th.high, th.low, &lim,
+        ) {
+            Ok(report) => report,
+            Err(e) => {
+                fail(bp, &e);
+                continue;
+            }
+        };
         if report.class == tidy_similarity::Class::Landed {
             let shown = |p: u32| tidy_similarity::fmt_permille(p);
             let min = report.min.map(|m| m.shown_in(th.high, th.low)).unwrap_or(0);
@@ -670,7 +706,6 @@ fn similarity_stage(
             skipped_shallow: index.shallow_skipped(),
         });
     }
-    Ok(())
 }
 
 /// The proofs of the branches that get squash evidence: where nothing settled the branch, or `similar-patches` took
@@ -1343,6 +1378,92 @@ mod tests {
             pr_moved: None,
             shallow: None,
         }
+    }
+
+    #[test]
+    fn similarity_failure_on_one_branch_keeps_other_branches() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let missing: ObjectId = "1111111111111111111111111111111111111111".parse().unwrap();
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::new(1, 0),
+        };
+        let commit = |tree| {
+            repo.write_object(&gix::objs::Commit {
+                tree,
+                parents: Default::default(),
+                author: who.clone(),
+                committer: who.clone(),
+                encoding: None,
+                message: "valid metadata".into(),
+                extra_headers: Vec::new(),
+            })
+            .unwrap()
+            .detach()
+        };
+        let valid = commit(repo.empty_tree().id);
+        let no_tree = commit(missing);
+        let row = |id| Row {
+            bp: bare("original detail"),
+            tip: id,
+            unmatched: None,
+            pr_moved: None,
+            plus: Some(vec![id]),
+        };
+        let mut rows = [row(missing), row(valid), row(no_tree)];
+        let mut cache = tidy_similarity::SimCache::default();
+        similarity_stage(
+            &repo,
+            valid,
+            "main",
+            Similarity::default(),
+            &mut cache,
+            &mut rows,
+        );
+        assert!(
+            rows[0]
+                .bp
+                .detail
+                .contains("similarity evidence not computed"),
+            "{}",
+            rows[0].bp.detail
+        );
+        assert_eq!(
+            (rows[0].bp.decision, rows[0].bp.proof),
+            ("keep", "unmerged")
+        );
+        assert!(rows[0].bp.similarity.is_none());
+        assert_eq!(rows[1].bp.detail, "original detail");
+        assert!(rows[1].bp.similarity.is_some());
+        assert!(
+            rows[2]
+                .bp
+                .detail
+                .contains("similarity evidence not computed"),
+            "{}",
+            rows[2].bp.detail
+        );
+        assert!(rows[2].bp.similarity.is_none());
+        let mut rows = [row(valid)];
+        similarity_stage(
+            &repo,
+            missing,
+            "main",
+            Similarity::default(),
+            &mut cache,
+            &mut rows,
+        );
+        assert!(
+            rows[0]
+                .bp
+                .detail
+                .contains("similarity evidence not computed"),
+            "{}",
+            rows[0].bp.detail
+        );
+        assert!(rows[0].bp.similarity.is_none());
     }
 
     #[test]
