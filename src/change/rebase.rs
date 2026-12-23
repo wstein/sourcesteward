@@ -16,7 +16,7 @@ use super::store::{Change, Ctx, LIVE};
 use super::view::display_text;
 use super::{conflict_gate, conflict_records, edges, stand, write_update, Refusal, Report, Result};
 use crate::conflicts::record::Kind;
-use crate::conflicts::replay::{records, replay_keeping, Kept, Open};
+use crate::conflicts::replay::{former_names, records, replay_keeping, suggested_name, Kept, Open};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::journal;
 use crate::oplog::undo_plan::shell_word;
@@ -102,40 +102,79 @@ fn require_base_there(
     })
 }
 
-/// What one path in conflict means for the person: where each version is.
+/// What one file in conflict means for the person: where each version is.
 fn note(open: &Open, onto: &str) -> (String, Value) {
     let raw = open.path.to_string();
-    let path = display_text(&raw);
+    let was: Vec<String> = former_names(&open.terms)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let mut path = display_text(&raw);
+    if !was.is_empty() {
+        let names: Vec<String> = was.iter().map(|name| display_text(name)).collect();
+        path = format!("{path} (was {})", names.join(", "));
+    }
     // the last added side is the newest version that the Change had
     let own = open.terms.terms().last().and_then(|term| term.side);
+    let base_deleted = open
+        .terms
+        .terms()
+        .first()
+        .is_some_and(|term| term.side.is_none());
     // the commit of a submodule is in the repository of the submodule
     let see = own.map(|side| match side.mode {
-        0o160000 => format!("git -C {} show {}", shell_word(&path), side.oid),
+        0o160000 => format!("git -C {} show {}", shell_word(&raw), side.oid),
         _ => format!("git show {}", side.oid),
     });
+    let kind = match open.kind {
+        Kind::Binary => "binary",
+        Kind::ModifyDelete => "changed on one side, deleted on the other",
+        Kind::AddAdd => "added on both sides",
+        Kind::Rename => "renamed",
+        Kind::SubmoduleConflict => "submodule",
+        Kind::Mode => "file mode",
+        Kind::FileDirectory => "file and folder of one name",
+        Kind::Text | Kind::Unknown => "conflict",
+    };
+    let modes: Vec<Option<bool>> = [open.terms.terms().first(), open.terms.terms().last()]
+        .into_iter()
+        .map(|term| term.and_then(|t| t.side).map(|side| side.mode == 0o120000))
+        .collect();
+    let kind = match modes[..] {
+        [Some(there), Some(mine)] if there != mine => {
+            "a symbolic link on one side, a file on the other"
+        }
+        _ => kind,
+    };
+    let suggested = suggested_name(&open.terms);
     let text = if open.view {
         format!("  {path}: both versions are in marker blocks in the file")
+    } else if let Some(suggested) = &suggested {
+        let suggested = display_text(&suggested.to_string());
+        format!("  {path}: the folder was renamed; the file stays at its own path, its place there is {suggested}")
+    } else if open.in_tree {
+        format!("  {path}: {kind}. Both files are in the worktree: yours here, the one of {onto} under its name")
     } else {
-        let kind = match open.kind {
-            Kind::Binary => "binary",
-            Kind::ModifyDelete => "changed on one side, deleted on the other",
-            Kind::AddAdd => "added on both sides",
-            Kind::Rename => "renamed",
-            Kind::SubmoduleConflict => "submodule",
-            Kind::Mode => "file mode",
-            Kind::FileDirectory => "file and folder of one name",
-            Kind::Text | Kind::Unknown => "conflict",
+        let there = if base_deleted {
+            format!("{onto} has no such file")
+        } else {
+            format!("The file is the version of {onto}")
         };
         match &see {
-            Some(see) => format!(
-                "  {path}: {kind}. The file is the version of {onto}; YOUR version is NOT in the worktree: {see}"
-            ),
-            None => format!(
-                "  {path}: {kind}. The file is the version of {onto}; in your version it is NOT there"
-            ),
+            Some(see) => {
+                format!("  {path}: {kind}. {there}; YOUR version is NOT in the worktree: {see}")
+            }
+            None => format!("  {path}: {kind}. {there}; your side deleted it"),
         }
     };
-    let row = json!({"path": raw, "kind": open.kind, "in_worktree": open.view, "own_version": own.map(|s| s.oid.to_string())});
+    let row = json!({
+        "path": raw,
+        "was": was,
+        "suggested": suggested.map(|s| s.to_string()),
+        "kind": open.kind,
+        "in_worktree": open.view || open.in_tree,
+        "own_version": own.map(|s| s.oid.to_string()),
+    });
     (text, row)
 }
 

@@ -338,9 +338,8 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
         })?;
     let mut update = edges::update(ctx, change, new, &edges::reflog(admin))?;
     update.mark_rebased(plan.onto, &plan.replaced);
-    let (after, _) = super::stand::journaled(ctx, change, new, ws, || {
-        write_update(ctx, change, &update)
-    })?;
+    let (after, _) =
+        super::stand::journaled(ctx, change, new, ws, || write_update(ctx, change, &update))?;
     Ok(after)
 }
 
@@ -789,6 +788,10 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             super::trailer::require_all(ctx, cid, base, *tip, Some(old))?;
         }
     }
+    // every way from here closes the Change, also the one for work that the target or its upstream already has
+    for stand in [&change, &update.change] {
+        super::conflict_gate::require_no_open(ctx, cid, stand, old)?;
+    }
     if options.reviewed && contained {
         return Err(Refusal::new(
             "reviewed-land-needs-fast-forward",
@@ -825,7 +828,10 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             let behind = is_ancestor(&ctx.repo, old, there)?;
             if !behind || lease.is_some() || options.reviewed {
                 let why = if !behind {
-                    format!("{} has commits that {upstream} lacks (it diverged)", target.name)
+                    format!(
+                        "{} has commits that {upstream} lacks (it diverged)",
+                        target.name
+                    )
                 } else {
                     "a landing with --expect-target or --reviewed does not move it".to_string()
                 };
@@ -990,9 +996,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                     Some(plan) if plan.onto == old => plan,
                     _ => plan_rebase(ctx, &change, &place, head, old, &target, reviewed.is_some())?,
                 };
-                let (ws, admin) = place
-                    .here()
-                    .ok_or_else(|| Refusal::failed("no worktree"))?;
+                let (ws, admin) = place.here().ok_or_else(|| Refusal::failed("no worktree"))?;
                 if crate::signals::stopped() {
                     return Err(Refusal::interrupted());
                 }
@@ -1004,7 +1008,11 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 head = change.head;
             }
             if let Some((ws, admin)) = place.here() {
-                let checks = if upstream_ff.is_some() { &[][..] } else { &options.checks[..] };
+                let checks = if upstream_ff.is_some() {
+                    &[][..]
+                } else {
+                    &options.checks[..]
+                };
                 ran = run_checks(ctx, cid, ws, admin, head, checks)?;
             }
             removal = Some(close::preflight(ctx, &change, &place, false)?);
@@ -1316,11 +1324,7 @@ pub fn prepare(
     super::trailer::require_all(ctx, cid, change.base()?, change.head, Some(old))?;
     let place = close::place(ctx, &change)?;
     let (ws, admin) = place.here().ok_or_else(|| {
-        Refusal::new(
-            "no-worktree",
-            "prepare requires the Change worktree",
-            &look,
-        )
+        Refusal::new("no-worktree", "prepare requires the Change worktree", &look)
     })?;
     require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
     if close::unsaved(ctx, &change, &place)?.changed {
@@ -1340,6 +1344,7 @@ pub fn prepare(
     let disposition = if tips.is_empty() {
         "no-work"
     } else if proof.is_some() {
+        super::conflict_gate::require_no_open(ctx, cid, &change, old)?;
         "already-integrated"
     } else {
         require_reviewed(&tips, Some(change.head), cid)?;

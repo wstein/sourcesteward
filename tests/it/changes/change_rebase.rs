@@ -491,19 +491,109 @@ fn a_change_started_on_a_conflict_keeps_it_when_it_squashes_the_commit_away() {
 }
 
 #[test]
-fn a_conflict_that_cannot_be_kept_changes_nothing() {
+fn a_change_on_a_conflict_lists_it_with_the_change_that_made_it() {
+    let (fx, id, ws) = conflicted("b", "\0mine", Some("\0upstream"));
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let started = change(&fx.path, &["start", "--name", "above", "--base", &head], 0);
+    let above = started["change"]["id"].as_str().unwrap().to_string();
+    let shown = change(&fx.path, &["show", &above], 0);
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!([format!("b (from {id})")]),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_open_conflict_refuses_the_closing_of_work_that_the_target_already_has() {
     let fx = repo();
-    let (id, ws, head) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (id, ws) = start(&fx.path);
+    std::fs::write(ws.join("k"), "k\n").unwrap();
+    commit(&ws, "b", "\0mine", "Work");
+    change(&ws, &["save", &id], 0);
+    upstream(&fx, "b", "\0upstream");
+    change(&fx.path, &["rebase", &id], 0);
+    // the commit of the Change on main as another commit, as a merge by hand or by another tool leaves it
+    // (after a further commit: else the copy can be the commit itself)
+    upstream(&fx, "other", "other\n");
+    git(
+        &fx.path,
+        &["cherry-pick", &git(&ws, &["rev-parse", "HEAD"])],
+    );
+    land_refused(&fx, &id, "the work is there but for the conflict");
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["conflicts"], serde_json::json!(["b"]));
+    let reconciled = change(&fx.path, &["reconcile", &id, "--into", "main"], 0);
+    let text = reconciled.to_string();
+    assert!(text.contains("conflicted"), "{text}");
+    assert_eq!(
+        change(&fx.path, &["show", &id], 0)["change"]["status"],
+        "open"
+    );
+    let abandoned = change(&fx.path, &["abandon", &id], 0);
+    assert_eq!(
+        abandoned["conflicts"],
+        serde_json::json!(["b"]),
+        "{abandoned}"
+    );
+}
+
+/// The new base renamed the file that the Change edited: one row, one file with both versions.
+#[test]
+fn a_conflict_in_a_renamed_file_is_kept_under_the_new_name() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
     git(&fx.path, &["mv", "f", "g"]);
     upstream(&fx, "g", &FILE.replace("two", "upstream"));
-    let before = tree_snapshot(&fx.path);
-    let refused = change(&fx.path, &["rebase", &id], 1);
-    assert_eq!(refused["error"]["code"], "conflict-not-kept", "{refused}");
-    let message = refused["error"]["message"].as_str().unwrap();
+    let shown = text(&stw(&fx.path, &["rebase", &id]));
+    assert!(shown.contains("rebased, 1 conflict onto main"), "{shown}");
     assert!(
-        message.starts_with("f:") || message.starts_with("g:"),
-        "{message}"
+        shown.contains("g (was f): both versions are in marker blocks"),
+        "{shown}"
     );
-    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
-    assert_eq!(tree_snapshot(&fx.path), before);
+    assert!(read(&ws, "g").contains("mine"));
+    let doc = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        doc["change"]["conflicts"],
+        serde_json::json!(["g (was f)"]),
+        "{doc}"
+    );
+    land_refused(&fx, &id, "renamed");
+}
+
+/// A version that is in no file stays in the repository, and the command that shows it is printed.
+#[test]
+fn a_version_in_no_file_survives_a_gc() {
+    let fx = repo();
+    let own = FILE.replace("two", "mine");
+    let (id, ws) = start(&fx.path);
+    git(&ws, &["mv", "f", "g"]);
+    commit(&ws, "g", &own, "Work");
+    change(&ws, &["save", &id], 0);
+    git(&fx.path, &["rm", "-q", "f"]);
+    git(&fx.path, &["commit", "-qm", "Upstream"]);
+    let shown = text(&stw(&fx.path, &["rebase", &id]));
+    let command = shown
+        .lines()
+        .find_map(|line| line.split_once("NOT in the worktree: git show "))
+        .map(|(_, oid)| oid.trim().to_string())
+        .unwrap_or_else(|| panic!("{shown}"));
+    git(&ws, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&fx.path, &["gc", "-q", "--prune=now"]);
+    assert_eq!(git(&fx.path, &["show", &command]), own.trim_end());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_against_a_file_is_called_a_link() {
+    let fx = repo();
+    let (id, _ws, _) = saved(&fx, "f", "mine\n");
+    std::fs::remove_file(fx.path.join("f")).unwrap();
+    std::os::unix::fs::symlink("elsewhere", fx.path.join("f")).unwrap();
+    git(&fx.path, &["commit", "-qam", "Upstream"]);
+    let shown = text(&stw(&fx.path, &["rebase", &id]));
+    assert!(
+        shown.contains("f: a symbolic link on one side, a file on the other"),
+        "{shown}"
+    );
 }

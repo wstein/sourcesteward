@@ -11,6 +11,7 @@ use super::defaults::{default_names, default_tips, named, Landed};
 use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{conflict_records, Refusal, Result};
 use crate::conflicts::record::{decode_path, Record, State};
+use crate::conflicts::replay::former_names;
 use crate::repo::is_ancestor;
 
 /// What one command has already read and answered; `status` asks about the same heads more than once.
@@ -299,20 +300,72 @@ fn open_at(ctx: &Ctx, known: &Known, tip: ObjectId) -> Result<bool> {
 }
 
 /// The files of `change` that are in conflict at its saved head, sorted. A conflict that the target already has is
-/// still one of the Change that made it.
+/// still one of the Change that made it. One that came with the base of the Change names the Change that made it.
 pub(super) fn open_paths(ctx: &Ctx, change: &Change) -> Result<Vec<String>> {
+    paths_at(ctx, change, &[])
+}
+
+/// [`open_paths`] without the own conflicts whose commit `has` holds.
+fn paths_at(ctx: &Ctx, change: &Change, has: &[ObjectId]) -> Result<Vec<String>> {
     let mut found = BTreeSet::new();
     for known in records(ctx)? {
         let record = &known.record;
-        if record.change == change.id
-            && open_at(ctx, known, change.head)?
-            && arrives(ctx, known, &[], change.head)?.is_some()
-        {
-            let paths = record.paths.iter().filter_map(|p| decode_path(&p.path));
-            found.extend(paths.map(|p| String::from_utf8_lossy(&p).into_owned()));
+        if !open_at(ctx, known, change.head)? {
+            continue;
+        }
+        let own = record.change == change.id;
+        // what a target has is no conflict that another Change could still bring
+        let targets = if own {
+            has.to_vec()
+        } else {
+            known_targets(ctx)?
+        };
+        if arrives(ctx, known, &targets, change.head)?.is_none() {
+            continue;
+        }
+        for one in &record.paths {
+            let Some(path) = decode_path(&one.path) else {
+                continue;
+            };
+            let mut row = String::from_utf8_lossy(&path).into_owned();
+            let was: Vec<String> = former_names(&one.terms)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            if !was.is_empty() {
+                row = format!("{row} (was {})", was.join(", "));
+            }
+            if !own {
+                row = format!("{row} (from {})", record.change);
+            }
+            found.insert(row);
         }
     }
     Ok(found.into_iter().collect())
+}
+
+/// Refuse to close a Change that holds an open conflict, also when `target` has all its work: the version of the Change
+/// that the conflict kept out of the commits is then on no branch. A conflict commit that the target itself holds is
+/// behind the Change and blocks nothing.
+pub(super) fn require_no_open(
+    ctx: &Ctx,
+    cid: &str,
+    change: &Change,
+    target: ObjectId,
+) -> Result<()> {
+    let paths = paths_at(ctx, change, &[target])?;
+    if paths.is_empty() {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "conflicted",
+        format!(
+            "{cid} has an open conflict: {}. Until a conflict can be resolved, only `stw undo` of the rebase lifts \
+             this",
+            paths.join(", ")
+        ),
+        format!("stw change show {cid}"),
+    ))
 }
 
 /// Refuse the way of `tip` to a branch that has `targets`, while a conflict commit or a new marker line would arrive

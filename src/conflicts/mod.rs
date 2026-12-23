@@ -6,7 +6,9 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod record;
-pub(crate) mod replay;
+/// Public for its tests, which are in the integration suite: they run Git.
+#[doc(hidden)]
+pub mod replay;
 pub mod text;
 
 /// One more positive term than negative terms, alternating `[+, -, +, ...]`.

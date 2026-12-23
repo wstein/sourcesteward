@@ -10,8 +10,8 @@ refs/stw/ stays local.
 `rebase ID` replays the saved commits onto the local default branch or `--onto BRANCH` and does not stop at a conflict:
 a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The
 conflict is recorded and blocks `land`, also after an amend or a squash; only `stw undo` lifts it. It refuses unsaved
-work, a base that is not on the target, a Change that holds an open conflict, and a conflict in a renamed file or one
-that would lose a version; `--dry-run` shows the plan. `stw undo` takes a rebase back.
+work, a base that is not on the target, a Change that holds an open conflict, and a conflict that would lose a version;
+`--dry-run` shows the plan. `stw undo` takes a rebase back.
 Opening the pull request is left to you. Neither runs a git
 hook: a pre-push hook does not stop `publish`, and no merge or checkout hook runs on `land`. `abandon` closes a change without landing it; `--reason TEXT` records why (`show` prints it). It refuses
 uncommitted or untracked work; `--discard` closes anyway, and that work goes to the trash with the worktree (`reopen`

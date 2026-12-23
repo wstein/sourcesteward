@@ -64,6 +64,7 @@ pub(super) fn abandon(
     }
     let change = write_update(ctx, &change, &update)?;
     let head = change.head;
+    let conflicts = super::conflict_gate::open_paths(ctx, &change)?;
     let closed = close::close(
         ctx,
         change,
@@ -87,6 +88,14 @@ pub(super) fn abandon(
     report
         .text
         .push_str(&uncommitted_text(&uncommitted, "went"));
+    if !conflicts.is_empty() {
+        let _ = writeln!(
+            report.text,
+            "open conflict: {}. It stays with the change; `reopen` brings both back",
+            conflicts.join(", ")
+        );
+        report.field("conflicts", json!(conflicts));
+    }
     // over unsaved work the one period that counts is that of the trash, named above
     if uncommitted.is_empty() {
         let _ = writeln!(report.text, "way back: {way_back} (kept {days} days)");

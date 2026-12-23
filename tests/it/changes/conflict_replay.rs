@@ -1,14 +1,42 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::*;
-use crate::replay::{replay_range, sandbox};
+use gix::actor::Signature;
+use gix::ObjectId;
+use stw::conflicts::record::Kind;
+use stw::conflicts::replay::{former_names, replay_keeping, suggested_name, Kept};
+use stw::replay::{replay_range, sandbox, ReplayError};
 
 /// What a file of a commit holds: `None` deletes it.
 type Files<'a> = &'a [(&'a str, Option<&'a str>)];
 
 struct Fx {
     dir: tempfile::TempDir,
+}
+
+fn tree_of(repo: &gix::Repository, commit: ObjectId) -> gix::Tree<'_> {
+    repo.find_commit(commit).unwrap().tree().unwrap()
+}
+
+/// The mode and blob of a path in a tree.
+fn entry(tree: &gix::Tree<'_>, path: &str) -> Option<(u32, ObjectId)> {
+    let found = tree.clone().peel_to_entry(path.split('/')).unwrap()?;
+    (!found.mode().is_tree()).then(|| (u32::from(found.mode().value()), found.object_id()))
+}
+
+/// The paths of every file of a tree.
+fn paths(tree: &gix::Tree<'_>) -> Vec<String> {
+    let mut found: Vec<String> = tree
+        .traverse()
+        .breadthfirst
+        .files()
+        .unwrap()
+        .into_iter()
+        .filter(|one| !one.mode.is_tree())
+        .map(|one| one.filepath.to_string())
+        .collect();
+    found.sort();
+    found
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -39,6 +67,10 @@ impl Fx {
             match content {
                 None => std::fs::remove_file(full).unwrap(),
                 Some(content) => {
+                    // a folder that the commit emptied makes way for the file
+                    if full.is_dir() {
+                        std::fs::remove_dir(&full).unwrap();
+                    }
                     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
                     std::fs::write(full, content).unwrap();
                 }
@@ -83,14 +115,6 @@ impl Fx {
         })
     }
 
-    /// The path that is named when the replay refuses; nothing of it was written.
-    fn refused(&self, base: ObjectId, work: &[Files], onto: Files) -> String {
-        match self.try_replay(base, work, onto) {
-            Err(ReplayError::Unsupported(path, _)) => path,
-            other => panic!("not refused: {:?}", other.map(|r| r.kept)),
-        }
-    }
-
     fn replay(&self, base: ObjectId, work: &[Files], onto: Files) -> Replayed {
         self.try_replay(base, work, onto).unwrap()
     }
@@ -107,24 +131,14 @@ struct Replayed {
 
 impl Replayed {
     fn file(&self, commit: usize, path: &str) -> Option<String> {
-        let tree = tree_of(&self.mem, self.kept[commit].new.unwrap()).unwrap();
-        entry(&self.mem, tree, path.as_bytes())
-            .unwrap()
-            .map(|side| {
-                String::from_utf8_lossy(&self.mem.find_blob(side.oid).unwrap().data).into_owned()
-            })
+        let tree = tree_of(&self.mem, self.kept[commit].new.unwrap());
+        entry(&tree, path).map(|(_, oid)| {
+            String::from_utf8_lossy(&self.mem.find_blob(oid).unwrap().data).into_owned()
+        })
     }
 
     fn files(&self, commit: usize) -> Vec<String> {
-        let tree = tree_of(&self.mem, self.kept[commit].new.unwrap()).unwrap();
-        let empty = self.mem.write_object(gix::objs::Tree::empty()).unwrap();
-        let mut names: Vec<String> = added(&self.mem, empty.detach(), tree)
-            .unwrap()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        names.sort();
-        names
+        paths(&tree_of(&self.mem, self.kept[commit].new.unwrap()))
     }
 
     fn open(&self, commit: usize) -> Vec<(String, Kind, bool, usize)> {
@@ -302,51 +316,187 @@ fn a_link_against_a_file_leaves_what_the_new_base_has_and_no_made_up_name() {
         time: gix::date::Time::new(1_700_000_000, 0),
     };
     let (kept, tip) = replay_keeping(&mem, onto, base, own, &committer).unwrap();
-    let empty = mem.write_object(gix::objs::Tree::empty()).unwrap().detach();
-    let mut names = added(&mem, empty, tree_of(&mem, tip).unwrap()).unwrap();
-    names.sort();
-    assert_eq!(names, ["keep", "n"]);
+    assert_eq!(paths(&tree_of(&mem, tip)), ["keep", "n"]);
     assert!(kept[0].open.iter().all(|o| !o.view));
-    let now = entry(&mem, tree_of(&mem, tip).unwrap(), b"n")
-        .unwrap()
-        .unwrap();
-    assert_eq!(mem.find_blob(now.oid).unwrap().data, b"upstream\n");
+    let (_, now) = entry(&tree_of(&mem, tip), "n").unwrap();
+    assert_eq!(mem.find_blob(now).unwrap().data, b"upstream\n");
+}
+
+type Row = (String, Vec<String>, bool, bool);
+
+/// `(path, former names, view, own version in the tree)` of the records of the first commit.
+fn rows(r: &Replayed) -> Vec<Row> {
+    r.kept[0]
+        .open
+        .iter()
+        .map(|o| {
+            let was = former_names(&o.terms)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            (o.path.to_string(), was, o.view, o.in_tree)
+        })
+        .collect()
+}
+
+fn one_row(path: &str, was: &[&str], view: bool, in_tree: bool) -> Row {
+    let was = was.iter().map(ToString::to_string).collect();
+    (path.to_string(), was, view, in_tree)
 }
 
 #[test]
-fn conflicts_with_a_rename_are_refused_and_name_the_file() {
+fn an_edit_on_one_side_of_a_rename_is_shown_under_the_new_name() {
     let own = FILE.replace("two", "mine");
     let theirs = FILE.replace("two", "upstream");
     // renamed on the new base
     let (fx, base) = Fx::new(&[("f", Some(FILE))]);
-    let path = fx.refused(
+    let r = fx.replay(
         base,
         &[&[("f", Some(&own))]],
         &[("f", None), ("g", Some(&theirs))],
     );
-    assert!(path == "f" || path == "g", "{path}");
-    // renamed to two names
+    assert_eq!(rows(&r), [one_row("g", &["f"], true, false)]);
+    assert_eq!(r.files(0), ["g"]);
+    let shown = r.file(0, "g").unwrap();
+    assert!(
+        shown.contains("mine") && shown.contains("upstream"),
+        "{shown}"
+    );
+    // renamed by the commit, and a later commit goes on under the new name
     let (fx, base) = Fx::new(&[("f", Some(FILE))]);
-    fx.refused(
+    let more = own.replace("six", "SIX");
+    let r = fx.replay(
+        base,
+        &[&[("f", None), ("g", Some(&own))], &[("g", Some(&more))]],
+        &[("f", Some(&theirs))],
+    );
+    assert_eq!(rows(&r), [one_row("g", &["f"], true, false)]);
+    assert_eq!(r.files(1), ["g"]);
+    assert!(r.file(1, "g").unwrap().contains("SIX"));
+}
+
+#[test]
+fn a_conflicted_file_that_a_later_commit_renames_takes_its_record_along() {
+    let own = FILE.replace("two", "mine");
+    let theirs = FILE.replace("two", "upstream");
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", Some(&own))], &[("f", None), ("g", Some(&own))]],
+        &[("f", Some(&theirs))],
+    );
+    assert_eq!(r.open(1), [row("g", Kind::Text, true, 3)]);
+    assert_eq!(r.files(1), ["g"]);
+}
+
+#[test]
+fn a_file_renamed_two_ways_keeps_both_files() {
+    let own = FILE.replace("two", "mine");
+    let theirs = FILE.replace("two", "upstream");
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
         base,
         &[&[("f", None), ("mine", Some(&own))]],
         &[("f", None), ("upstream", Some(&theirs))],
     );
-    // a rename of the Change meets another file, and an edit would disappear
+    assert_eq!(rows(&r), [one_row("mine", &["f", "upstream"], false, true)]);
+    assert_eq!(r.file(0, "mine").unwrap(), own);
+    assert_eq!(r.file(0, "upstream").unwrap(), theirs);
+    assert_eq!(r.file(0, "f"), None);
+}
+
+#[test]
+fn a_rename_against_a_deletion_is_kept() {
+    let own = FILE.replace("two", "mine");
+    // the commit renames, the new base deletes
+    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("keep", Some("k\n"))]);
+    let r = fx.replay(base, &[&[("f", None), ("g", Some(&own))]], &[("f", None)]);
+    assert_eq!(rows(&r), [one_row("g", &["f"], false, false)]);
+    assert_eq!(r.files(0), ["keep"]);
+    assert_eq!(last_side(&r, "g").unwrap(), own);
+    // the commit deletes, the new base renames
+    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("keep", Some("k\n"))]);
+    let r = fx.replay(base, &[&[("f", None)]], &[("f", None), ("g", Some(&own))]);
+    assert_eq!(rows(&r), [one_row("g", &["f"], false, false)]);
+    assert_eq!(r.file(0, "g").unwrap(), own);
+}
+
+#[test]
+fn a_third_file_on_one_of_two_new_names_is_not_written_over() {
+    let (own, third) = (FILE.replace("two", "mine"), "a\nb\nc\nd\ne\n");
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    // the commit renames `f` to `g` and adds another file under the name that the new base gives `f`
+    let work: Files = &[("f", None), ("g", Some(&own)), ("h", Some(third))];
+    let refused = fx.try_replay(base, &[work], &[("f", None), ("h", Some(FILE))]);
+    match refused {
+        Err(ReplayError::Unsupported(path, why)) => {
+            assert_eq!((path.as_str(), why), ("h", "two files would take one name"));
+        }
+        Err(other) => panic!("{other}"),
+        Ok(done) => panic!("{:?}", done.files(0)),
+    }
+}
+
+/// The folder of the new base stays where the conflict is, and with it a file that the commit deleted there. The
+/// deletion would be gone without a word.
+#[test]
+fn a_deletion_that_the_result_would_undo_refuses_the_rebase() {
+    let (fx, base) = Fx::new(&[("d/e", Some(FILE)), ("d/f", Some("a\nb\nc\nd\ne\n"))]);
+    let work: Files = &[("d/e", None), ("d/f", None), ("d", Some("now a file\n"))];
+    match fx.try_replay(base, &[work], &[("d/e", None), ("moved", Some(FILE))]) {
+        Err(ReplayError::Unsupported(path, why)) => {
+            assert_eq!(
+                (path.as_str(), why),
+                ("d/f", "the change of this file would be lost")
+            );
+        }
+        Err(other) => panic!("{other}"),
+        Ok(done) => panic!("{:?}", done.files(0)),
+    }
+}
+
+#[test]
+fn two_files_on_one_name_are_shown_together() {
     let other = "a\nb\nc\nd\ne\n";
-    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("b", Some(other))]);
-    fx.refused(
+    let (fx, base) = Fx::new(&[("a", Some(FILE)), ("c", Some(other))]);
+    let r = fx.replay(
         base,
-        &[&[("f", Some(&own)), ("b", None), ("r", Some(other))]],
-        &[("f", None), ("r", Some(FILE))],
+        &[&[("c", None), ("z", Some(other))]],
+        &[("a", None), ("z", Some(FILE))],
     );
-    // a file added to a folder that moved
+    assert_eq!(r.open(0), [row("z", Kind::AddAdd, true, 3)]);
+    assert_eq!(r.files(0), ["z"]);
+}
+
+#[test]
+fn a_new_file_in_a_renamed_folder_stays_and_its_place_is_named() {
     let (fx, base) = Fx::new(&[("old/a", Some(FILE))]);
-    fx.refused(
+    let moved: Files = &[("old/a", None), ("moved/a", Some(FILE))];
+    let r = fx.replay(base, &[&[("old/new", Some("mine\n"))]], moved);
+    assert_eq!(r.files(0), ["moved/a", "old/new"]);
+    assert_eq!(rows(&r), [one_row("old/new", &[], false, true)]);
+    let suggested = suggested_name(&r.kept[0].open[0].terms).unwrap();
+    assert_eq!(suggested, "moved/new");
+    // the other way round
+    let (fx, base) = Fx::new(&[("old/a", Some(FILE))]);
+    let r = fx.replay(base, &[moved], &[("old/new", Some("upstream\n"))]);
+    assert_eq!(r.files(0), ["moved/a", "old/new"]);
+    assert_eq!(rows(&r), [one_row("old/new", &[], false, false)]);
+}
+
+#[test]
+fn a_renamed_binary_file_has_the_name_and_the_bytes_of_the_new_base() {
+    let text = "\0base 0123456789012345678901234567890123456789012345678901234567890123456789";
+    let (mine, upstream) = (format!("{text} mine"), format!("{text} upstream"));
+    let (fx, base) = Fx::new(&[("f", Some(text))]);
+    let r = fx.replay(
         base,
-        &[&[("old/new", Some("mine\n"))]],
-        &[("old/a", None), ("moved/a", Some(FILE))],
+        &[&[("f", Some(&mine))]],
+        &[("f", None), ("g", Some(&upstream))],
     );
+    assert_eq!(rows(&r), [one_row("g", &["f"], false, false)]);
+    assert_eq!(r.file(0, "g").unwrap(), upstream);
+    assert_eq!(last_side(&r, "g").unwrap(), mine);
 }
 
 fn last_side(r: &Replayed, path: &str) -> Option<String> {
@@ -484,7 +634,13 @@ fn random_changes_never_lose_a_version() {
         ]);
         let dir = fx.dir.path();
         scramble(dir, &mut random, "mine");
-        let own = fx.commit("work", &[]);
+        let mut own = fx.commit("work", &[]);
+        // every third case has a second commit, which builds on what may be in conflict
+        let two = seed % 3 == 0;
+        if two {
+            scramble(dir, &mut random, "more");
+            own = fx.commit("more work", &[]);
+        }
         git(dir, &["checkout", "-q", &base.to_string()]);
         scramble(dir, &mut random, "upstream");
         let onto = fx.commit("upstream", &[]);
@@ -509,27 +665,26 @@ fn random_changes_never_lose_a_version() {
             Ok(done) => done,
             Err(ReplayError::Unsupported(..)) => {
                 refusals += 1;
-                if git_conflicts.is_empty() {
+                if git_conflicts.is_empty() && !two {
                     failures.push(format!("{seed}: refused a clean case"));
                 }
                 continue;
             }
             Err(other) => panic!("{seed}: {other}"),
         };
-        // the tree of the replay, listed by Git: write its objects out
-        let tree = mem.find_commit(tip).unwrap().tree_id().unwrap().detach();
-        let empty = mem.write_object(gix::objs::Tree::empty()).unwrap().detach();
-        let repo = gix::open(dir).unwrap();
-        let mut now = std::collections::BTreeMap::new();
-        for path in added(&mem, empty, tree).unwrap() {
-            let side = entry(&mem, tree, &path).unwrap().unwrap();
-            now.insert(path.to_string(), format!("{:06o} {}", side.mode, side.oid));
-        }
-        drop(repo);
-        let open = &kept[0].open;
-        if open.is_empty() {
+        let tree = tree_of(&mem, tip);
+        let now: std::collections::BTreeMap<String, String> = paths(&tree)
+            .into_iter()
+            .map(|path| {
+                let (mode, oid) = entry(&tree, &path).unwrap();
+                (path, format!("{mode:06o} {oid}"))
+            })
+            .collect();
+        let open = &kept.last().unwrap().open;
+        if kept.iter().all(|k| k.open.is_empty()) {
             clean += 1;
-            if !git_conflicts.is_empty() || now != git_tree {
+            // two commits one by one can differ from Git's merge of both at once
+            if !two && (!git_conflicts.is_empty() || now != git_tree) {
                 failures.push(format!(
                     "{seed}: clean here, git: {git_conflicts:?}\n{now:?}\n{git_tree:?}"
                 ));
@@ -538,18 +693,27 @@ fn random_changes_never_lose_a_version() {
         }
         kept_conflicts += 1;
         let before = listing(dir, &base.to_string());
-        for (path, version) in listing(dir, &own.to_string()) {
-            if before.get(&path) == Some(&version) || now.get(&path) == Some(&version) {
+        let owned = listing(dir, &own.to_string());
+        for (path, version) in &owned {
+            if before.get(path) == Some(version) || now.get(path) == Some(version) {
                 continue;
             }
+            // only renamed or copied, not edited: the name is there, with the content of the new base
+            if before.values().any(|v| v == version) && now.contains_key(path) {
+                continue;
+            }
+            let (path, version) = (path.clone(), version.clone());
             let recorded =
-                open.iter().any(|o| {
-                    o.path == path.as_str()
+                kept.iter().flat_map(|k| &k.open).any(|o| {
+                    (o.path == path.as_str()
+                        || o.own.as_ref().is_some_and(|own| own == path.as_str()))
                         && o.terms.terms().last().unwrap().side.is_some_and(|side| {
                             format!("{:06o} {}", side.mode, side.oid) == version
                         })
                 });
-            // at its path, or where a rename of the other side took it
+            // at its path, or where a rename of the other side took it; across two commits one by one Git's merge of
+            // both at once is no measure for that
+            let moved = two && now.values().any(|blob| *blob == version);
             let merged = now.iter().any(|(at, blob)| {
                 *blob == version
                     && !git_conflicts.contains(&at.as_str())
@@ -557,7 +721,7 @@ fn random_changes_never_lose_a_version() {
             }) || (!git_conflicts.contains(&path.as_str())
                 && now.contains_key(&path)
                 && now.get(&path) == git_tree.get(&path));
-            if !recorded && !merged {
+            if !recorded && !merged && !moved {
                 failures.push(format!("{seed}: {path} {version} is lost: {open:?}"));
             }
         }
@@ -574,7 +738,7 @@ fn random_changes_never_lose_a_version() {
         &failures[..failures.len().min(8)]
     );
     assert!(
-        clean > 40 && kept_conflicts > 40 && refusals > 5,
+        clean > 40 && kept_conflicts > 40 && refusals < 30,
         "{clean} {kept_conflicts} {refusals}"
     );
 }

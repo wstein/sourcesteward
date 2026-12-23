@@ -286,6 +286,11 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
         row.target_ref = Some(refname).filter(|name| !name.is_empty());
         return Ok(row);
     };
+    if let Err(refusal) = super::conflict_gate::require_no_open(ctx, cid, &change, tip) {
+        let mut row = Row::because(cid, "open", "conflicted", refusal.message);
+        row.target_ref = Some(target.refname.clone());
+        return Ok(row);
+    }
     // what closing would refuse (uncommitted files, a process in the worktree) is known before anything moves
     let removal = close::preflight(ctx, &change, &place, false)?;
     let mut row = Row::new(

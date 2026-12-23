@@ -10,7 +10,8 @@ use gix::object::tree::EntryKind;
 use gix::ObjectId;
 
 use super::record::{
-    encode_path, Kind, LabeledSide, Origin, OriginKind, PathRecord, Record, Side, State,
+    decode_path, encode_path, Kind, LabeledSide, Origin, OriginKind, PathRecord, Record, Side,
+    State,
 };
 use super::text::{Document, Side as Text};
 use super::Merge;
@@ -18,13 +19,55 @@ use crate::replay::{chain, replay_commit_impl, write_commit, ReplayError, Status
 
 /// A path that is in conflict in one new commit.
 #[derive(Debug, Clone)]
-pub(crate) struct Open {
+pub struct Open {
     pub path: BString,
     pub kind: Kind,
     pub terms: Merge<LabeledSide>,
-    /// The file holds marker blocks of all sides. Else it is the version of the new parent, and the version of the
-    /// replayed commit is in no file.
+    /// The file holds marker blocks of all sides.
     pub view: bool,
+    /// The name of the file in the replayed commit; `None` when that commit does not have it.
+    pub own: Option<BString>,
+    /// Without a view: the version of the replayed commit stands unchanged in the new tree, at `own`. Else it is in no
+    /// file.
+    pub in_tree: bool,
+}
+
+/// In the label of a side of a record: the name that the file has on that side, when it is not the path of the record.
+/// An older `stw` keeps a label as it is, so it reads such a record.
+const NAMED: char = '\u{1f}';
+/// In the label of the own side: where the new base would have the file, when its folder was renamed there.
+const SUGGESTED: char = '\u{1e}';
+
+fn label(text: &str, name: Option<&BString>, path: &BString) -> String {
+    match name {
+        Some(name) if name != path => format!("{text}{NAMED}{}", encode_path(name)),
+        _ => text.to_string(),
+    }
+}
+
+fn marked(text: &str, mark: char) -> Option<Vec<u8>> {
+    let rest = text.split_once(mark)?.1;
+    decode_path(rest.split([NAMED, SUGGESTED]).next().unwrap_or_default())
+}
+
+/// The other names that the sides of a record have the file under.
+pub fn former_names(terms: &Merge<LabeledSide>) -> Vec<BString> {
+    let found: BTreeSet<BString> = terms
+        .terms()
+        .iter()
+        .filter_map(|term| marked(&term.label, NAMED))
+        .map(BString::from)
+        .collect();
+    found.into_iter().collect()
+}
+
+/// The place in a renamed folder that the new base would give the file of a record.
+pub fn suggested_name(terms: &Merge<LabeledSide>) -> Option<BString> {
+    terms
+        .terms()
+        .iter()
+        .find_map(|term| marked(&term.label, SUGGESTED))
+        .map(BString::from)
 }
 
 /// The records of the commits of `kept` that hold an open conflict. `old_head` was replayed onto `onto` at `at`.
@@ -74,7 +117,7 @@ pub(crate) fn records(
 
 /// What became of one commit.
 #[derive(Debug, Clone)]
-pub(crate) struct Kept {
+pub struct Kept {
     pub old: ObjectId,
     /// `None`: the replay changed nothing and the commit was dropped.
     pub new: Option<ObjectId>,
@@ -156,7 +199,12 @@ fn view(
             return Ok(None);
         };
         sides.push(Text {
-            label: term.label.clone(),
+            label: term
+                .label
+                .split([NAMED, SUGGESTED])
+                .next()
+                .unwrap_or_default()
+                .to_string(),
             text,
         });
     }
@@ -235,7 +283,7 @@ fn settle(
 
 /// Replays `old_base..tip` onto `onto`, oldest first, past every conflict. Returns what became of each commit and the
 /// new tip.
-pub(crate) fn replay_keeping(
+pub fn replay_keeping(
     mem: &gix::Repository,
     onto: ObjectId,
     old_base: ObjectId,
@@ -292,60 +340,205 @@ fn related(a: &[u8], b: &[u8]) -> bool {
     a == b || inside(a, b) || inside(b, a)
 }
 
-/// The files that differ between two trees, and both names of those that were renamed.
+/// How two trees differ, by file.
+struct Difference {
+    /// The files that differ, a rename as its two names.
+    files: BTreeSet<BString>,
+    /// Old name to new name.
+    renames: BTreeMap<BString, BString>,
+}
+
+/// The rename detection of the trees gives up beyond this many names to pair; then no pair is safe.
+const RENAME_LIMIT: usize = 1000;
+
 fn differences(
     repo: &gix::Repository,
     base: ObjectId,
     tree: ObjectId,
-    renames: bool,
-) -> Result<(BTreeSet<BString>, BTreeSet<BString>), ReplayError> {
+) -> Result<Difference, ReplayError> {
     use gix::diff::tree_with_rewrites::Change;
     let base = repo.find_tree(base).map_err(git_err)?;
     let tree = repo.find_tree(tree).map_err(git_err)?;
-    let rewrites = renames.then(gix::diff::Rewrites::default);
     let changes = repo
         .diff_tree_to_tree(
             &base,
             &tree,
-            gix::diff::Options::default().with_rewrites(rewrites),
+            gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default())),
         )
         .map_err(git_err)?;
-    let (mut files, mut renamed) = (BTreeSet::new(), BTreeSet::new());
+    let mut found = Difference {
+        files: BTreeSet::new(),
+        renames: BTreeMap::new(),
+    };
+    let (mut added, mut removed) = (0_usize, 0_usize);
     for change in changes {
         match change {
             Change::Addition {
                 location,
                 entry_mode,
                 ..
+            } if !entry_mode.is_tree() => {
+                added += 1;
+                found.files.insert(location);
             }
-            | Change::Deletion {
+            Change::Deletion {
                 location,
                 entry_mode,
                 ..
+            } if !entry_mode.is_tree() => {
+                removed += 1;
+                found.files.insert(location);
             }
-            | Change::Modification {
+            Change::Modification {
                 location,
                 entry_mode,
                 ..
-            } => {
-                if !entry_mode.is_tree() {
-                    files.insert(location);
-                }
+            } if !entry_mode.is_tree() => {
+                found.files.insert(location);
             }
             Change::Rewrite {
                 source_location,
                 location,
                 entry_mode,
                 ..
-            } => {
-                if !entry_mode.is_tree() {
-                    renamed.insert(source_location);
-                    renamed.insert(location);
-                }
+            } if !entry_mode.is_tree() => {
+                found.files.insert(source_location.clone());
+                found.files.insert(location.clone());
+                found.renames.insert(source_location, location);
+            }
+            _ => {}
+        }
+    }
+    if added > RENAME_LIMIT && removed > RENAME_LIMIT {
+        return Err(ReplayError::Unsupported(
+            found
+                .files
+                .first()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            "too many files to tell which were renamed",
+        ));
+    }
+    Ok(found)
+}
+
+fn parent_folder(path: &[u8]) -> Option<&[u8]> {
+    path.rfind_byte(b'/').map(|at| &path[..at])
+}
+
+/// Where the renames of one side put a file that the other side added to a folder of `renames`.
+fn moved_folder(renames: &BTreeMap<BString, BString>, path: &BString) -> Option<BString> {
+    let folder = parent_folder(path)?;
+    let mut targets: BTreeMap<BString, usize> = BTreeMap::new();
+    for (from, to) in renames {
+        if parent_folder(from) == Some(folder) {
+            if let Some(to) = parent_folder(to).filter(|to| *to != folder) {
+                *targets.entry(to.into()).or_default() += 1;
             }
         }
     }
-    Ok((files, renamed))
+    let (target, _) = targets.into_iter().max_by_key(|(_, n)| *n)?;
+    let mut moved = target;
+    moved.extend_from_slice(&path[folder.len()..]);
+    Some(moved)
+}
+
+/// The trees of one commit and what the two sides did to the old parent.
+struct Step<'a> {
+    repo: &'a gix::Repository,
+    base: ObjectId,
+    own: ObjectId,
+    parent: ObjectId,
+    labels: [String; 3],
+}
+
+impl Step<'_> {
+    fn open(
+        &self,
+        path: &BString,
+        kind: Kind,
+        sides: [(Option<BString>, Option<Side>); 3],
+        in_tree: bool,
+        suggested: Option<&BString>,
+    ) -> Result<Open, ReplayError> {
+        let [ours, base, theirs] = sides;
+        let own = theirs
+            .1
+            .and(theirs.0.clone().or_else(|| Some(path.clone())));
+        let mut terms: Vec<LabeledSide> = [ours, base, theirs]
+            .into_iter()
+            .zip(&self.labels)
+            .map(|((name, side), text)| LabeledSide {
+                side,
+                label: label(text, name.as_ref(), path),
+            })
+            .collect();
+        if let Some(suggested) = suggested {
+            let last = &mut terms[2].label;
+            last.push(SUGGESTED);
+            last.push_str(&encode_path(suggested));
+        }
+        Ok(Open {
+            path: path.clone(),
+            kind,
+            terms: Merge::new(terms).map_err(git_err)?,
+            view: false,
+            own,
+            in_tree,
+        })
+    }
+
+    /// Merge the sides of one file at `path`: a settled file, a view, or else the version of the new parent. Returns
+    /// the record when the file stays in conflict.
+    fn merge(
+        &self,
+        editor: &mut gix::object::tree::Editor<'_>,
+        restored: &mut BTreeSet<BString>,
+        path: &BString,
+        kind: Kind,
+        sides: [(Option<BString>, Option<Side>); 3],
+    ) -> Result<Option<Open>, ReplayError> {
+        let [ours, base, theirs] = [sides[0].1, sides[1].1, sides[2].1];
+        if theirs == base || ours == theirs {
+            put(editor, path, ours)?;
+            return Ok(None);
+        }
+        if ours == base {
+            put(editor, path, theirs)?;
+            return Ok(None);
+        }
+        let mut open = self.open(path, kind, sides, false, None)?;
+        let textual =
+            matches!(kind, Kind::Text | Kind::AddAdd) && ours.is_some() && theirs.is_some();
+        match textual
+            .then(|| settle(self.repo, &open.terms))
+            .transpose()?
+            .flatten()
+        {
+            Some((side, true)) => {
+                put(editor, path, Some(side))?;
+                open.view = true;
+            }
+            // the changes of both sides fit together
+            Some((side, false)) => {
+                put(editor, path, Some(side))?;
+                return Ok(None);
+            }
+            None => {
+                if textual {
+                    let binary = text_of(self.repo, ours)?.is_none()
+                        || text_of(self.repo, theirs)?.is_none();
+                    open.kind = if binary { Kind::Binary } else { Kind::Unknown };
+                }
+                if ours.is_some() {
+                    put(editor, path, ours)?;
+                } else {
+                    restored.insert(path.clone());
+                }
+            }
+        }
+        Ok(Some(open))
+    }
 }
 
 fn one(
@@ -366,16 +559,17 @@ fn one(
         tree_of(repo, commit)?,
         tree_of(repo, parent)?,
     );
-    // The merge sees a path that is already in conflict as the old parent had it: the commit's version comes through,
-    // and the formula is extended below.
-    let onto = if carried.is_empty() {
+    // The merge sees a file that is in conflict and in no file as the old parent had it: the commit's version comes
+    // through, and the formula is extended below. A file whose own version is in the tree is merged as it is.
+    let onto = if carried.values().all(|open| open.in_tree) {
         parent
     } else {
         let mut editor = repo.edit_tree(parent_tree).map_err(git_err)?;
-        for path in carried.keys() {
+        for (path, open) in carried.iter().filter(|(_, open)| !open.in_tree) {
             // a folder of the new base stays
             if raw_entry(repo, parent_tree, path)?.is_none_or(|side| side.mode != 0o040000) {
-                put(&mut editor, path, entry(repo, base_tree, path)?)?;
+                let name = open.own.as_ref().unwrap_or(path);
+                put(&mut editor, path, entry(repo, base_tree, name)?)?;
             }
         }
         let masked = editor.write().map_err(git_err)?.detach();
@@ -397,146 +591,104 @@ fn one(
     };
     let conflicted = step.status == Status::Conflicted;
     let mut editor = repo.edit_tree(merged).map_err(git_err)?;
-    let mut fresh = Vec::new();
-    let mut restored: BTreeSet<BString> = BTreeSet::new();
-    let mut settled = Vec::new();
+    let mut fresh: BTreeMap<BString, Open> = BTreeMap::new();
     let mut checked = None;
     if conflicted || !carried.is_empty() {
-        let unsupported = |path: &BString, why| ReplayError::Unsupported(path.to_string(), why);
-        let (changed, mut renamed) = differences(repo, base_tree, own_tree, false)?;
-        renamed.extend(differences(repo, base_tree, own_tree, true)?.1);
-        renamed.extend(differences(repo, base_tree, parent_tree, true)?.1);
-        let paths: BTreeSet<&BString> = step.conflicts.iter().map(|c| &c.path).collect();
-        if let Some(c) = step
-            .conflicts
-            .iter()
-            .find(|c| c.kind.starts_with("rename") || c.kind == "directory-rename")
-        {
-            return Err(unsupported(
-                &c.path,
-                "a conflict with a rename cannot be kept",
-            ));
-        }
-        for path in paths.iter().copied().chain(carried.keys()) {
-            if renamed.iter().any(|name| related(name, path)) {
-                return Err(unsupported(
+        let own = differences(repo, base_tree, own_tree)?;
+        let theirs = differences(repo, base_tree, parent_tree)?;
+        let files = Step {
+            repo,
+            base: base_tree,
+            own: own_tree,
+            parent: parent_tree,
+            labels: [
+                format!("new base {}", short(parent)),
+                format!("parent of {}", short(commit)),
+                format!("{} {}", short(commit), subject(repo, commit)?),
+            ],
+        };
+        // the files whose outcome is decided here, by their names in the trees
+        let mut handled: BTreeSet<BString> = BTreeSet::new();
+        let mut restored: BTreeSet<BString> = BTreeSet::new();
+        carry(
+            &files,
+            &mut editor,
+            &mut restored,
+            &mut handled,
+            &own,
+            carried,
+        )?;
+        if conflicted {
+            renamed_files(
+                &files,
+                &mut editor,
+                &mut restored,
+                &mut handled,
+                &own,
+                &theirs,
+                &mut fresh,
+            )?;
+            new_in_renamed_folders(&files, &mut editor, &mut handled, &own, &theirs, &mut fresh)?;
+            // the other conflicts, and what the commit changed inside or above one of them
+            let paths: BTreeSet<&BString> = step.conflicts.iter().map(|c| &c.path).collect();
+            let mut open_now = paths.clone();
+            open_now.extend(
+                own.files
+                    .iter()
+                    .filter(|q| paths.iter().any(|path| related(q, path))),
+            );
+            for path in open_now {
+                if handled.contains(path) || carried.contains_key(path) || fresh.contains_key(path)
+                {
+                    continue;
+                }
+                let sides = [
+                    entry(repo, parent_tree, path)?,
+                    entry(repo, base_tree, path)?,
+                    entry(repo, own_tree, path)?,
+                ];
+                let [ours, base, theirs_side] = sides;
+                if (base.is_none() && ours.is_none() && theirs_side.is_none())
+                    || ours == theirs_side
+                {
+                    continue;
+                }
+                let named = step.conflicts.iter().find(|c| &c.path == path);
+                let mut kind = named.map_or(Kind::FileDirectory, |c| kind_of(c.kind));
+                let textual = matches!(kind, Kind::Text | Kind::AddAdd)
+                    && ours.is_some()
+                    && theirs_side.is_some();
+                let mut open = files.open(
                     path,
-                    "a conflict in a renamed file cannot be kept",
-                ));
-            }
-        }
-        // the conflicts, and what the commit changed inside or above one of them
-        let mut open_now: BTreeSet<&BString> = paths.clone();
-        open_now.extend(
-            changed
-                .iter()
-                .filter(|q| paths.iter().any(|path| related(q, path))),
-        );
-        let labels = [
-            format!("new base {}", short(parent)),
-            format!("parent of {}", short(commit)),
-            format!("{} {}", short(commit), subject(repo, commit)?),
-        ];
-        for path in open_now {
-            if carried.contains_key(path) {
-                continue;
-            }
-            let base = entry(repo, base_tree, path)?;
-            let ours = entry(repo, parent_tree, path)?;
-            let theirs = entry(repo, own_tree, path)?;
-            if (base.is_none() && ours.is_none() && theirs.is_none()) || ours == theirs {
-                continue;
-            }
-            let named = step.conflicts.iter().find(|c| &c.path == path);
-            let mut kind = named.map_or(Kind::FileDirectory, |c| kind_of(c.kind));
-            let terms: Vec<LabeledSide> = [ours, base, theirs]
-                .into_iter()
-                .zip(&labels)
-                .map(|(side, label)| LabeledSide {
-                    side,
-                    label: label.clone(),
-                })
-                .collect();
-            let terms = Merge::new(terms).map_err(git_err)?;
-            let textual =
-                matches!(kind, Kind::Text | Kind::AddAdd) && ours.is_some() && theirs.is_some();
-            let shown = if textual { settle(repo, &terms)? } else { None };
-            let view = match shown {
-                // a view without a block would hide what the merge called a conflict
-                Some((side, true)) => {
-                    put(&mut editor, path, Some(side))?;
-                    true
-                }
-                _ => {
-                    if textual {
-                        let binary =
-                            text_of(repo, ours)?.is_none() || text_of(repo, theirs)?.is_none();
-                        kind = if binary { Kind::Binary } else { Kind::Unknown };
-                    }
-                    restored.insert(path.clone());
-                    false
-                }
-            };
-            fresh.push(Open {
-                path: path.clone(),
-                kind,
-                terms,
-                view,
-            });
-        }
-        // the paths that were in conflict before this commit
-        for (path, open) in carried.iter_mut() {
-            let (before, after) = (entry(repo, base_tree, path)?, entry(repo, own_tree, path)?);
-            if before == after {
-                if open.view {
-                    put(&mut editor, path, entry(repo, parent_tree, path)?)?;
+                    kind,
+                    [(None, ours), (None, base), (None, theirs_side)],
+                    false,
+                    None,
+                )?;
+                let shown = if textual {
+                    settle(repo, &open.terms)?
                 } else {
-                    restored.insert(path.clone());
-                }
-                continue;
-            }
-            let mut terms = open.terms.clone().into_terms();
-            terms.push(LabeledSide {
-                side: before,
-                label: format!("parent of {}", short(commit)),
-            });
-            terms.push(LabeledSide {
-                side: after,
-                label: format!("{} {}", short(commit), subject(repo, commit)?),
-            });
-            let mut terms = Merge::new(terms).map_err(git_err)?;
-            let textual = open.view && before.is_some() && after.is_some();
-            let shown = if textual {
-                terms = reduced(&terms)?;
-                settle(repo, &terms)?
-            } else {
-                None
-            };
-            match shown {
-                Some((side, still)) => {
-                    put(&mut editor, path, Some(side))?;
-                    if !still {
-                        settled.push(path.clone());
+                    None
+                };
+                match shown {
+                    // a view without a block would hide what the merge called a conflict
+                    Some((side, true)) => {
+                        put(&mut editor, path, Some(side))?;
+                        open.view = true;
                     }
-                }
-                None => {
-                    // no view can hold it: the file is the version of the new base again
-                    if open.view {
-                        put(&mut editor, path, open.terms.terms()[0].side)?;
-                    } else {
+                    _ => {
+                        if textual {
+                            let binary = text_of(repo, ours)?.is_none()
+                                || text_of(repo, theirs_side)?.is_none();
+                            kind = if binary { Kind::Binary } else { Kind::Unknown };
+                        }
+                        open.kind = kind;
                         restored.insert(path.clone());
                     }
-                    open.view = false;
-                    if open.kind == Kind::Text {
-                        open.kind = if before.is_none() || after.is_none() {
-                            Kind::ModifyDelete
-                        } else {
-                            Kind::Binary
-                        };
-                    }
                 }
+                handled.insert(path.clone());
+                fresh.insert(path.clone(), open);
             }
-            open.terms = terms;
         }
         for path in &restored {
             restore(repo, &mut editor, parent_tree, path)?;
@@ -544,7 +696,8 @@ fn one(
         // the names that the merge made up beside a path, as `f~new parent`
         let so_far = editor.write().map_err(git_err)?.detach();
         for extra in added(repo, parent_tree, so_far)? {
-            let made_up = paths.iter().any(|path| {
+            let made_up = step.conflicts.iter().any(|c| {
+                let path = &c.path;
                 let ends = path
                     .iter()
                     .enumerate()
@@ -554,22 +707,29 @@ fn one(
                 ends.into_iter()
                     .any(|at| extra.starts_with(&path[..at]) && extra.get(at) == Some(&b'~'))
             });
-            if made_up && !changed.contains(&extra) {
+            if made_up && !own.files.contains(&extra) {
                 put(&mut editor, &extra, None)?;
             }
         }
-        checked = Some((changed, renamed));
-    }
-    for path in settled {
-        carried.remove(&path);
+        checked = Some((own, theirs, handled));
     }
     let found = fresh.len() + carried.len();
-    carried.extend(fresh.into_iter().map(|open| (open.path.clone(), open)));
+    carried.extend(fresh);
     let tree = editor.write().map_err(git_err)?.detach();
-    if let Some((changed, renamed)) = checked {
+    if let Some((own, theirs, handled)) = checked {
         // nothing that the commit did may be gone without being in a record
-        for path in &changed {
-            if carried.contains_key(path) || renamed.contains(path) {
+        for path in &own.files {
+            // the other side changed a file that the commit renamed here: the merge put both into one
+            let joined = own
+                .renames
+                .iter()
+                .any(|(from, to)| to == path && theirs.files.contains(from));
+            if joined
+                || handled.contains(path)
+                || carried.contains_key(path)
+                || own.renames.contains_key(path)
+                || theirs.renames.contains_key(path)
+            {
                 continue;
             }
             let (before, after) = (entry(repo, base_tree, path)?, entry(repo, own_tree, path)?);
@@ -582,7 +742,7 @@ fn one(
                 ));
             }
         }
-        if conflicted && found == 0 {
+        if conflicted && found == 0 && step.conflicts.iter().all(|c| !handled.contains(&c.path)) {
             let path = step.conflicts.first().map(|c| c.path.to_string());
             return Err(ReplayError::Unsupported(
                 path.unwrap_or_default(),
@@ -605,6 +765,319 @@ fn one(
         parent,
         open,
     })
+}
+
+/// The files that were in conflict before this commit: what the commit does to them is added to their formulas, and a
+/// file that it renames takes its record along.
+fn carry(
+    files: &Step<'_>,
+    editor: &mut gix::object::tree::Editor<'_>,
+    restored: &mut BTreeSet<BString>,
+    handled: &mut BTreeSet<BString>,
+    own: &Difference,
+    carried: &mut BTreeMap<BString, Open>,
+) -> Result<(), ReplayError> {
+    let repo = files.repo;
+    for (mut path, mut open) in std::mem::take(carried) {
+        let old_name = open.own.clone().unwrap_or_else(|| path.clone());
+        let new_name = own.renames.get(&old_name).unwrap_or(&old_name).clone();
+        let before = entry(repo, files.base, &old_name)?;
+        let after = entry(repo, files.own, &new_name)?;
+        handled.extend([path.clone(), old_name.clone(), new_name.clone()]);
+        if before == after && old_name == new_name {
+            if !open.in_tree {
+                if open.view {
+                    put(editor, &path, entry(repo, files.parent, &path)?)?;
+                } else {
+                    restored.insert(path.clone());
+                }
+            }
+            carried.insert(path, open);
+            continue;
+        }
+        // the record follows a rename of the commit, when the file is where the commit had it
+        if new_name != old_name && path == old_name {
+            put(editor, &old_name, None)?;
+            path = new_name.clone();
+        }
+        let mut terms = open.terms.clone().into_terms();
+        if path != open.path {
+            // the sides so far had the file under the former path
+            for term in &mut terms {
+                if marked(&term.label, NAMED).is_none() && term.side.is_some() {
+                    term.label = label(&term.label, Some(&open.path), &path);
+                }
+            }
+        }
+        for (side, name, text) in [
+            (before, &old_name, files.labels[1].clone()),
+            (after, &new_name, files.labels[2].clone()),
+        ] {
+            terms.push(LabeledSide {
+                side,
+                label: label(&text, Some(name), &path),
+            });
+        }
+        let mut terms = Merge::new(terms).map_err(git_err)?;
+        open.own = after.map(|_| new_name.clone());
+        if open.in_tree {
+            open.in_tree = after.is_some();
+        } else {
+            let textual = open.view && before.is_some() && after.is_some();
+            let shown = if textual {
+                terms = reduced(&terms)?;
+                settle(repo, &terms)?
+            } else {
+                None
+            };
+            match shown {
+                Some((side, still)) => {
+                    put(editor, &path, Some(side))?;
+                    if !still {
+                        continue;
+                    }
+                }
+                None => {
+                    // no view can hold it: the file is the version of the new base again
+                    let base_side = terms.terms()[0].side;
+                    if open.view || path != open.path {
+                        put(editor, &path, base_side)?;
+                    } else {
+                        restored.insert(path.clone());
+                    }
+                    open.view = false;
+                    if open.kind == Kind::Text {
+                        open.kind = if before.is_none() || after.is_none() {
+                            Kind::ModifyDelete
+                        } else {
+                            Kind::Binary
+                        };
+                    }
+                }
+            }
+        }
+        open.terms = terms;
+        open.path = path.clone();
+        carried.insert(path, open);
+    }
+    Ok(())
+}
+
+/// The files that a side renamed and that both sides touched. The merge of the engine writes its own content for them,
+/// so their outcome is computed here from the files of the three trees.
+#[allow(clippy::too_many_arguments)]
+fn renamed_files(
+    files: &Step<'_>,
+    editor: &mut gix::object::tree::Editor<'_>,
+    restored: &mut BTreeSet<BString>,
+    handled: &mut BTreeSet<BString>,
+    own: &Difference,
+    theirs: &Difference,
+    fresh: &mut BTreeMap<BString, Open>,
+) -> Result<(), ReplayError> {
+    let repo = files.repo;
+    let sources: BTreeSet<&BString> = own.renames.keys().chain(theirs.renames.keys()).collect();
+    for from in sources {
+        if handled.contains(from) {
+            continue;
+        }
+        let base = entry(repo, files.base, from)?;
+        let at = |tree, renames: &BTreeMap<BString, BString>| -> Result<_, ReplayError> {
+            let name = renames.get(from).unwrap_or(from);
+            Ok(entry(repo, tree, name)?.map(|side| (name.clone(), side)))
+        };
+        let ours = at(files.parent, &theirs.renames)?;
+        let mine = at(files.own, &own.renames)?;
+        let (o, ours) = ours.map_or((None, None), |(n, s)| (Some(n), Some(s)));
+        let (m, mine) = mine.map_or((None, None), |(n, s)| (Some(n), Some(s)));
+        // one side did nothing to it: the merge has it right
+        let untouched = |name: &Option<BString>, side| name.as_ref() == Some(from) && side == base;
+        if untouched(&o, ours) || untouched(&m, mine) {
+            continue;
+        }
+        let both = o.is_some() && m.is_some();
+        // a side that made another kind of thing of the file, as a link, has not edited the renamed one
+        let retyped = [ours, mine]
+            .into_iter()
+            .flatten()
+            .any(|side| base.is_some_and(|base| base.mode & 0o170000 != side.mode & 0o170000));
+        let renamed_twice = o.as_ref() != Some(from) && m.as_ref() != Some(from);
+        let two_names = both && o != m && (renamed_twice || retyped);
+        let path = match (&o, &m) {
+            _ if two_names => m.clone().unwrap_or_default(),
+            (Some(o), _) if o != from => o.clone(),
+            (_, Some(m)) if m != from => m.clone(),
+            _ => from.clone(),
+        };
+        // another file of the other side has the name already
+        let taken = |tree, side_name: &Option<BString>| -> Result<bool, ReplayError> {
+            Ok(side_name.as_ref() != Some(&path) && entry(repo, tree, &path)?.is_some())
+        };
+        let collision = !two_names && (taken(files.parent, &o)? || taken(files.own, &m)?);
+        handled.extend(
+            [Some(from.clone()), o.clone(), m.clone()]
+                .into_iter()
+                .flatten(),
+        );
+        handled.insert(path.clone());
+        let sides = [
+            (o.clone(), ours),
+            (Some(from.clone()), base),
+            (m.clone(), mine),
+        ];
+        // names that the file left
+        for name in [Some(from), o.as_ref(), m.as_ref()].into_iter().flatten() {
+            if name != &path && !two_names && !a_folder(repo, [files.parent, files.own], name)? {
+                put(editor, name, None)?;
+            }
+        }
+        if two_names {
+            // a third file that the other side has under one of the two names would be written over
+            for (name, tree, own_side) in [(&o, files.own, ours), (&m, files.parent, mine)] {
+                if let Some(name) = name {
+                    if entry(repo, tree, name)?.is_some_and(|there| Some(there) != own_side) {
+                        return Err(ReplayError::Unsupported(
+                            name.to_string(),
+                            "two files would take one name",
+                        ));
+                    }
+                }
+            }
+            // each side keeps its file under its name
+            if o.as_ref() != Some(from) && m.as_ref() != Some(from) {
+                put(editor, from, None)?;
+            }
+            if let Some(o) = &o {
+                put(editor, o, ours)?;
+            }
+            put(editor, &path, mine)?;
+            fresh.insert(
+                path.clone(),
+                files.open(&path, Kind::Rename, sides, true, None)?,
+            );
+        } else if collision {
+            let here = [
+                entry(repo, files.parent, &path)?,
+                entry(repo, files.own, &path)?,
+            ];
+            let sides = [(None, here[0]), (Some(from.clone()), None), (None, here[1])];
+            // the file that moved here was not changed by its other side: two files of one name, shown together
+            let plain = (mine == base || m.as_ref() == Some(&path))
+                && (ours == base || o.as_ref() == Some(&path));
+            let kind = if plain { Kind::AddAdd } else { Kind::Rename };
+            if let Some(open) = files.merge(editor, restored, &path, kind, sides)? {
+                fresh.insert(path.clone(), open);
+            }
+            // a change of the other source would be in no file: record it under its own name
+            for (name, side) in [(&o, ours), (&m, mine)] {
+                if let Some(name) = name.as_ref().filter(|name| **name != path) {
+                    if side != base && m.as_ref() == Some(name) {
+                        let sides = [(None, None), (Some(from.clone()), base), (None, mine)];
+                        fresh.insert(
+                            name.clone(),
+                            files.open(name, Kind::Rename, sides, false, None)?,
+                        );
+                    }
+                }
+            }
+        } else if !both {
+            // renamed on one side, deleted on the other: the deletion of the new base stands
+            put(editor, &path, ours)?;
+            fresh.insert(
+                path.clone(),
+                files.open(&path, Kind::Rename, sides, false, None)?,
+            );
+        } else {
+            let regular =
+                |side: Option<Side>| side.is_some_and(|s| matches!(s.mode, 0o100644 | 0o100755));
+            let kind = if regular(ours) && regular(mine) && regular(base) {
+                Kind::Text
+            } else if [ours, mine]
+                .iter()
+                .any(|s| s.is_some_and(|s| s.mode == 0o160000))
+            {
+                Kind::SubmoduleConflict
+            } else {
+                Kind::Unknown
+            };
+            if let Some(open) = files.merge(editor, restored, &path, kind, sides)? {
+                fresh.insert(path.clone(), open);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a side has a folder at `path`: what stands there is then not the file that left the name.
+fn a_folder(
+    repo: &gix::Repository,
+    trees: [ObjectId; 2],
+    path: &[u8],
+) -> Result<bool, ReplayError> {
+    for tree in trees {
+        if raw_entry(repo, tree, path)?.is_some_and(|side| side.mode == 0o040000) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A file that one side added to a folder that the other side renamed.
+fn new_in_renamed_folders(
+    files: &Step<'_>,
+    editor: &mut gix::object::tree::Editor<'_>,
+    handled: &mut BTreeSet<BString>,
+    own: &Difference,
+    theirs: &Difference,
+    fresh: &mut BTreeMap<BString, Open>,
+) -> Result<(), ReplayError> {
+    let repo = files.repo;
+    let gone = |tree, path: &BString| -> Result<bool, ReplayError> {
+        Ok(match parent_folder(path) {
+            Some(folder) => raw_entry(repo, tree, folder)?.is_none(),
+            None => false,
+        })
+    };
+    for (side, other, tree, other_tree) in [
+        (own, theirs, files.own, files.parent),
+        (theirs, own, files.parent, files.own),
+    ] {
+        let targets: BTreeSet<&BString> = side.renames.values().collect();
+        for path in &side.files {
+            let added = entry(repo, tree, path)?;
+            if added.is_none()
+                || handled.contains(path)
+                || targets.contains(path)
+                || entry(repo, files.base, path)?.is_some()
+                || !gone(other_tree, path)?
+            {
+                continue;
+            }
+            let Some(suggested) = moved_folder(&other.renames, path) else {
+                continue;
+            };
+            let own_side = tree == files.own;
+            // what the merge moved along with the folder
+            for name in [path, &suggested] {
+                if name != path && entry(repo, files.parent, name)?.is_none() {
+                    put(editor, name, None)?;
+                }
+            }
+            // it stays at its own path: the record names the other place
+            put(editor, path, added)?;
+            let sides = if own_side {
+                [(None, None), (None, None), (Some(path.clone()), added)]
+            } else {
+                [(Some(path.clone()), added), (None, None), (None, None)]
+            };
+            handled.extend([path.clone(), suggested.clone()]);
+            fresh.insert(
+                path.clone(),
+                files.open(path, Kind::Rename, sides, own_side, Some(&suggested))?,
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The files that `tree` has and `base` does not.
@@ -635,6 +1108,3 @@ fn added(
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests;

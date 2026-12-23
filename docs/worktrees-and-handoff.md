@@ -912,7 +912,9 @@ No way to a branch takes a conflict with it. `stw change land` (also with `--dry
 `stw change prepare`, `stw change publish`, `stw review start` and `stw topic plan` and `apply` look at every commit
 that would arrive there, whichever Change it belongs to, so also at the commits of a Change below in a stack. While one
 of them is a commit with an open conflict, they refuse with the code `conflicted`; the message names the files and the
-commit. `stw review check` refuses too, and `stw review status` shows the Change as blocked. The branch is the target of
+commit. `stw review check` refuses too, and `stw review status` shows the Change as blocked. A Change with an
+open conflict is not closed as landed either, also when the branch already has all its work: `stw change land` and
+`prepare` refuse, `stw change reconcile` reports it as `conflicted`, and `stw change abandon` names the conflict. The branch is the target of
 the command (`--into`, `origin/main` for `stw topic`). A command without a target takes every default branch, local and
 of each remote: `main`, `master`, `init.defaultBranch` and the branch that the HEAD of a remote names. What one of them
 has already is not new. Without any such branch, what the landed Changes brought is not new; with none of those either,
@@ -920,8 +922,7 @@ every commit of the work is looked at.
 
 `stw change rebase ID [--onto BRANCH]` records one. It replays the saved commits of the Change and does not stop at a
 conflict: it ends with `rebased, N conflicts` in the first line and exit code 0. A file whose sides are text holds
-marker blocks of all of them. Any other file (binary, deleted on one side, renamed, a submodule, a file against a
-folder) is the version of the new base; your version is then in no file, and the output names it with
+marker blocks of all of them. Any other file (binary, deleted on one side, a submodule, a file against a folder) is the version of the new base; your version is then in no file, and the output names it with
 `git show <oid>`. `--onto` defaults to the local default branch; with more than one, name it. The command refuses
 unsaved work, a base that is not on the target (a stack is not rebased yet: land the Change below first), merge
 commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing.
@@ -929,7 +930,16 @@ commits, and a Change that already holds an open conflict. `--dry-run` shows the
 There is no `resolve` command yet. A correction by hand in a further commit, an amend, a squash, an absorb or a
 `git rebase` does not lift the block: the conflict belongs to the Change, and every new head of it keeps it. Only
 `stw undo` lifts it, by returning to a stand from before the rebase (undo later saves first; `redo` brings them back).
-A conflict in a renamed file, or one that would lose a version, is not kept: the command says why and changes nothing.
+Renamed files are kept too, one row per file, as `g (was f)`:
+
+- One side renamed, the other edited: marker blocks under the new name.
+- Both renamed to different names: both files stay, each with its own content.
+- Renamed on one side and deleted on the other: the new base decides what is in the tree; your version is named
+  with `git show <oid>` when it is in no file. The objects are pinned below `refs/stw/data/conflict-pins/`.
+- A new file in a folder that the other side renamed stays at its own path; the output names the other place.
+
+A rebase that would lose a version, or with more renamed candidates than can be paired, is refused: the command says
+why and changes nothing.
 
 `stw undo` in the worktree takes the rebase back like a saved stand: the earlier content comes back as a new commit,
 without the conflict, and `stw redo` brings the conflict back; it blocks as before. When a rebase is stopped after the
