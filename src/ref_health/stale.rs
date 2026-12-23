@@ -235,7 +235,7 @@ pub(super) fn moved(common: &Path) -> Vec<Moved> {
             let name = entry.file_name();
             // `<leaf>.<pid>.<i>`, see `free_name`
             let leaf = name.to_str()?.rsplitn(3, '.').nth(2)?;
-            let refname = leaf.replace("%2F", "/").replace("%25", "%");
+            let refname = decode_leaf(leaf);
             gix::refs::FullName::try_from(refname.as_str()).ok()?;
             refname.starts_with("refs/").then(|| Moved {
                 refname,
@@ -246,6 +246,10 @@ pub(super) fn moved(common: &Path) -> Vec<Moved> {
         .collect();
     out.sort_by(|a, b| a.file.cmp(&b.file));
     out
+}
+
+fn decode_leaf(leaf: &str) -> String {
+    leaf.replace("%2F", "/").replace("%25", "%")
 }
 
 /// A name in `dir` that nothing has.

@@ -468,3 +468,12 @@ fn reftable_refs_are_left_alone() {
     assert!(cleared.is_empty() && broken.is_empty() && line.is_empty());
     assert!(fake.renamed.borrow().is_empty());
 }
+
+#[test]
+fn a_name_keeps_its_literal_percent_while_separators_are_decoded() {
+    assert_eq!(
+        super::decode_leaf("release%2Fnotes%252Fdraft"),
+        "release/notes%2Fdraft"
+    );
+    assert_eq!(super::decode_leaf("release%2F100%25"), "release/100%");
+}
