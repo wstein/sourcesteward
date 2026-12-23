@@ -550,18 +550,31 @@ pub fn range_commits(
     include: ObjectId,
     exclude: ObjectId,
 ) -> Result<Vec<ObjectId>> {
+    range_commits_excluding(repo, include, &[exclude])
+}
+
+/// The same shallow-aware walk, excluding commits reachable from any of the given tips.
+pub fn range_commits_excluding(
+    repo: &gix::Repository,
+    include: ObjectId,
+    excludes: &[ObjectId],
+) -> Result<Vec<ObjectId>> {
     let listed = shallow_boundary(repo)?;
     if listed.is_empty() {
         let mut out = Vec::new();
-        for info in repo.rev_walk([include]).with_hidden([exclude]).all()? {
+        for info in repo
+            .rev_walk([include])
+            .with_hidden(excludes.iter().copied())
+            .all()?
+        {
             out.push(info?.id);
         }
         return Ok(out);
     }
-    let hidden: std::collections::HashSet<ObjectId> =
-        reachable_grafted(repo, &listed, exclude, &Default::default())?
-            .into_iter()
-            .collect();
+    let mut hidden = std::collections::HashSet::new();
+    for &exclude in excludes {
+        hidden.extend(reachable_grafted(repo, &listed, exclude, &hidden)?);
+    }
     reachable_grafted(repo, &listed, include, &hidden)
 }
 

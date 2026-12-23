@@ -790,6 +790,47 @@ fn list_counts_unsaved_commits_and_files_separately() {
     assert_eq!(state(&fx), before);
 }
 
+#[test]
+fn list_counts_unsaved_commits_after_target_advances() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "own", "one\n", "own");
+    json(&fx.path, &["save", &id], 0);
+    for i in 0..20 {
+        commit(&fx.path, "main-work", &format!("{i}\n"), "main work");
+    }
+    let main = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&ws, &["rebase", &main]);
+    let before = state(&fx);
+    let doc = json(&fx.path, &["list"], 0);
+    let row = &doc["changes"][0];
+    assert_eq!(row["id"], id);
+    assert_eq!(row["unsaved_commits"], 1, "{doc}");
+    let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
+    assert!(shown.contains("1 commit  "), "{shown}");
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn list_keeps_head_movement_with_dirty_files() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let base = git(&ws, &["rev-parse", "HEAD"]);
+    commit(&ws, "own", "one\n", "own");
+    json(&fx.path, &["save", &id], 0);
+    git(&ws, &["checkout", "--detach", &base]);
+    fs::write(ws.join("untracked"), "dirty\n").unwrap();
+    let before = state(&fx);
+    let doc = json(&fx.path, &["list"], 0);
+    let row = &doc["changes"][0];
+    assert_eq!(row["unsaved_head"], base);
+    assert_eq!(row["unsaved_commits"], 0);
+    assert_eq!(row["unsaved_files"], 1);
+    let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
+    assert!(shown.contains("head moved, 1 file"), "{shown}");
+    assert_eq!(state(&fx), before);
+}
+
 /// The record layout of the accepted spike: a change that a slot holds, and a closed one.
 #[test]
 fn records_of_the_spike_are_read() {

@@ -6,19 +6,18 @@ use std::time::{Duration, Instant};
 fn unsaved_text(change: &Value) -> String {
     let commits = change["unsaved_commits"].as_u64();
     let files = change["unsaved_files"].as_u64();
-    if commits == Some(0) && files == Some(0) {
-        // A worktree can also move backwards, adding no commits but changing the saved head.
-        return if change["unsaved_head"].is_string() {
-            "head moved"
-        } else {
-            "no"
-        }
-        .into();
+    let head_moved = commits == Some(0) && change["unsaved_head"].is_string();
+    if commits == Some(0) && files == Some(0) && !head_moved {
+        return "no".into();
     }
     if commits.is_none() && files.is_none() {
         return "unknown".into();
     }
     let mut parts = Vec::new();
+    // A worktree can move backwards without adding commits, even when it is also dirty.
+    if head_moved {
+        parts.push("head moved".into());
+    }
     for (count, singular, plural) in [(commits, "commit", "commits"), (files, "file", "files")] {
         match count {
             Some(0) => {}
@@ -115,6 +114,9 @@ pub(super) fn overview(
     let live = ctx.ids(LIVE)?;
     let mut ids: Vec<&String> = live.iter().collect();
     let closed = ctx.ids(CLOSED)?;
+    let default_tips = defaults::default_names(ctx)
+        .and_then(|names| defaults::default_tips(ctx, &names))
+        .ok();
     let index = shortid::Index::new(live.iter().cloned(), closed.iter().cloned());
     if all {
         ids.extend(closed.iter().filter(|c| !live.contains(*c)));
@@ -199,7 +201,11 @@ pub(super) fn overview(
                     if head == change.head {
                         Some(0)
                     } else {
-                        crate::repo::range_len(&ctx.repo, head, change.head).ok()
+                        let mut excludes = default_tips.clone()?;
+                        excludes.push(change.head);
+                        crate::repo::range_commits_excluding(&ctx.repo, head, &excludes)
+                            .ok()
+                            .map(|commits| commits.len())
                     }
                 })
             };
