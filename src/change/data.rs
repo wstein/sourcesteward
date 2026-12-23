@@ -73,10 +73,32 @@ pub(super) fn record_ref(category: &str, id: &str) -> Result<String> {
 /// feed, even when serde_json keeps the order of insertion.
 pub(super) fn canonical(value: &Value) -> Result<Vec<u8>> {
     let mut value = value.clone();
+    canonical_numbers(&mut value);
     value.sort_all_objects();
     let mut out = serde_json::to_vec_pretty(&value)?;
     out.push(b'\n');
     Ok(out)
+}
+
+/// Give integral floating-point values the same spelling as integers when the value fits exactly.
+/// Preserve integer values already represented by serde_json, including the full 64-bit ranges.
+fn canonical_numbers(value: &mut Value) {
+    match value {
+        Value::Array(values) => values.iter_mut().for_each(canonical_numbers),
+        Value::Object(values) => values.values_mut().for_each(canonical_numbers),
+        Value::Number(number) if number.is_f64() => {
+            let Some(float) = number.as_f64() else { return };
+            if float.fract() == 0.0 {
+                // The upper u64 bound rounds up as f64, so it must be exclusive.
+                if float >= 0.0 && float < u64::MAX as f64 {
+                    *number = serde_json::Number::from(float as u64);
+                } else if float >= i64::MIN as f64 && float < 0.0 {
+                    *number = serde_json::Number::from(float as i64);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A commit of the store, authored and committed by the configured Git user.

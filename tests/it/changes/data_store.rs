@@ -124,3 +124,19 @@ fn a_left_over_record_lock_is_named_without_removing_it() {
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), "fixture lock\n");
     assert_eq!(git(&fx.path, &["rev-parse", record]), before);
 }
+
+#[test]
+fn integral_json_numbers_have_the_same_canonical_bytes_regardless_of_spelling() {
+    let fx = fixture();
+    let (code, doc) = data(
+        &fx.path,
+        &["append", "backlog", "NUMBERS"],
+        r#"{"a":[1.0,1E+2,-0.0,0.125],"big":18446744073709551615,"negative":-9223372036854775808}"#,
+    );
+    assert_eq!(code, 0, "{doc}");
+    let saved = git(
+        &fx.path,
+        &["show", "refs/stw/data/backlog/NUMBERS:000001.json"],
+    );
+    assert_eq!(saved, serde_json::to_string_pretty(&json!({"a": [json!(1),json!(100),json!(0),json!(0.125)],"big": u64::MAX,"negative": i64::MIN})).unwrap());
+}
