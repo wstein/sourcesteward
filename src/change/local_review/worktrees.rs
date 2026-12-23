@@ -161,11 +161,23 @@ fn landing_target(proof: &Value) -> Option<gix::ObjectId> {
     }
 }
 
+/// Identify a canonical Change trailer for status display. This is not a content or authorization proof.
+fn display_change_id(ctx: &Ctx, oid: gix::ObjectId) -> Option<Option<String>> {
+    let commit = ctx.repo.find_commit(oid).ok()?;
+    let message = commit.message_raw().ok()?;
+    let ids = super::super::lookup::trailer_ids(message);
+    Some(match ids.as_slice() {
+        [id] if super::super::trailer::has_single_canonical_line(message, id) => Some(id.clone()),
+        _ => None,
+    })
+}
+
 /// Heads of landed Changes still missing from main, plus the ancestry of main. The saved head
 /// and the commit named by its landing proof are alternatives for the same Change: reaching
 /// either on main discharges the whole Change, even if an old branch still has the saved head.
 struct LandedWork {
     heads: BTreeSet<gix::ObjectId>,
+    ids: BTreeSet<String>,
     main_history: HashSet<gix::ObjectId>,
 }
 
@@ -181,6 +193,7 @@ impl LandedWork {
     ) -> Option<Self> {
         let mut candidates = BTreeMap::<gix::ObjectId, Vec<usize>>::new();
         let mut pending = BTreeSet::new();
+        let mut ids = BTreeMap::new();
         for (index, id) in closed.iter().enumerate() {
             if Instant::now() >= deadline {
                 return None;
@@ -192,6 +205,7 @@ impl LandedWork {
                 continue;
             }
             pending.insert(index);
+            ids.insert(id.clone(), index);
             candidates.entry(change.head).or_default().push(index);
             if let Some(target) = change
                 .facts("closed")
@@ -204,6 +218,9 @@ impl LandedWork {
             }
         }
         let mut main_history = HashSet::new();
+        let mut main_order = Vec::new();
+        let shallow = crate::repo::shallow_boundary(&ctx.repo).ok()?;
+        let mut incomplete = false;
         if !pending.is_empty() {
             for info in ctx.repo.rev_walk([main]).all().ok()? {
                 if Instant::now() >= deadline {
@@ -211,6 +228,8 @@ impl LandedWork {
                 }
                 let id = info.ok()?.id;
                 main_history.insert(id);
+                main_order.push(id);
+                incomplete |= shallow.contains(&id);
                 if let Some(changes) = candidates.get(&id) {
                     for change in changes {
                         pending.remove(change);
@@ -219,11 +238,40 @@ impl LandedWork {
                 if pending.is_empty() {
                     return Some(Self {
                         heads: BTreeSet::new(),
+                        ids: BTreeSet::new(),
                         main_history: HashSet::new(),
                     });
                 }
             }
         }
+        // Only look at trailers when exact landing heads did not account for all Changes.
+        // Reuse the ancestry just read rather than starting a history walk for each record.
+        if !pending.is_empty() {
+            for oid in main_order {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                if let Some(name) = display_change_id(ctx, oid)? {
+                    if let Some(index) = ids.get(&name) {
+                        pending.remove(index);
+                    }
+                }
+                if pending.is_empty() {
+                    return Some(Self {
+                        heads: BTreeSet::new(),
+                        ids: BTreeSet::new(),
+                        main_history: HashSet::new(),
+                    });
+                }
+            }
+        }
+        if incomplete {
+            return None;
+        }
+        let ids = ids
+            .into_iter()
+            .filter_map(|(id, index)| pending.contains(&index).then_some(id))
+            .collect();
         let heads = candidates
             .into_iter()
             .filter_map(|(id, changes)| {
@@ -235,13 +283,14 @@ impl LandedWork {
             .collect();
         Some(Self {
             heads,
+            ids,
             main_history,
         })
     }
 
     /// One walk over this branch's commits outside the main ancestry, not one walk per Change.
     fn on_branch(&self, ctx: &Ctx, tip: gix::ObjectId, deadline: Instant) -> bool {
-        if self.heads.is_empty() || Instant::now() >= deadline {
+        if (self.heads.is_empty() && self.ids.is_empty()) || Instant::now() >= deadline {
             return false;
         }
         let Ok(walk) = ctx.repo.rev_walk([tip]).selected(|id| {
@@ -256,6 +305,11 @@ impl LandedWork {
             let Ok(info) = info else { return false };
             if self.heads.contains(&info.id) {
                 return true;
+            }
+            match display_change_id(ctx, info.id) {
+                Some(Some(id)) if self.ids.contains(&id) => return true,
+                None => return false,
+                _ => {}
             }
         }
         false

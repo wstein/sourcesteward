@@ -468,6 +468,105 @@ fn the_old_head_is_not_integration_after_an_equivalent_landing_on_main() {
 }
 
 #[test]
+fn a_landing_cherry_picked_to_main_is_no_longer_integration() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    let old = git(&dir, &["rev-parse", "HEAD"]);
+    gcommit(&fx.path, "ordinary", "other\n", "Other work");
+    git(&fx.path, &["cherry-pick", &old]);
+    assert_ne!(git(&fx.path, &["rev-parse", "HEAD"]), old);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "unknown");
+}
+
+#[test]
+fn a_rebased_landing_on_a_branch_is_still_integration() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    let old = git(&dir, &["rev-parse", "HEAD"]);
+    gcommit(&fx.path, "ordinary", "other\n", "Other work");
+    git(&dir, &["rebase", "main"]);
+    assert_ne!(git(&dir, &["rev-parse", "HEAD"]), old);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+    git(&fx.path, &["merge", "--ff-only", "integ"]);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "unknown");
+}
+
+#[test]
+fn all_landing_heads_are_recognized_from_the_common_landing_target() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, ws) = saved_change(&fx.path);
+    let one = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let two = commit(&ws, "second", "two\n", "Second file");
+    change(&ws, &["save", &id], 0);
+    for head in [one, two] {
+        git(&dir, &["merge", "-q", "--squash", &head]);
+        git(&dir, &["commit", "-qm", "Squashed work"]);
+    }
+    let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    assert_eq!(doc["proof"]["kind"], "each", "{doc}");
+    assert_eq!(doc["proof"]["proofs"].as_array().unwrap().len(), 2);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+}
+
+#[test]
+fn incomplete_main_history_does_not_establish_that_landed_work_is_absent() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    git(&fx.path, &["merge", "--ff-only", "integ"]);
+    gcommit(&fx.path, "main-later", "new\n", "Main later");
+    let scratch = crate::common::tempdir();
+    let clone = scratch.path().join("clone");
+    let url = format!("file://{}", fx.path.display());
+    git(
+        scratch.path(),
+        &["clone", "-q", "--depth", "1", &url, clone.to_str().unwrap()],
+    );
+    git(
+        &clone,
+        &[
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            "origin",
+            "refs/heads/integ:refs/heads/integ",
+        ],
+    );
+    git(
+        &clone,
+        &[
+            "fetch",
+            "-q",
+            "origin",
+            "refs/stw/recovery/*:refs/stw/recovery/*",
+        ],
+    );
+    let linked = scratch.path().join("linked");
+    git(
+        &clone,
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "integ"],
+    );
+    assert_eq!(
+        git(&clone, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert_eq!(git(&clone, &["rev-list", "--count", "main"]), "1");
+    assert_eq!(
+        git(&dir, &["rev-parse", "HEAD"]),
+        git(&linked, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(entry(&repo_json(&clone), &linked)["kind"], "unknown");
+}
+
+#[test]
 fn a_landing_on_main_does_not_hide_another_changes_landing_on_a_branch() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
