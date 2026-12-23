@@ -982,3 +982,58 @@ fn a_second_rebase_and_a_step_back_follow_the_work() {
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(base_of(&fx, &id), first, "{doc}");
 }
+
+fn suggests_a_base(doc: &Value) -> bool {
+    codes(doc)
+        .iter()
+        .any(|c| c == "base-older-than-first-parent")
+}
+
+/// The work again above `onto`: the two files with the given contents and titles.
+fn recommit(ws: &Path, id: &str, onto: &str, work: [(&str, &str); 2]) {
+    git(ws, &["reset", "-q", "--hard", onto]);
+    own(ws, id, "one", work[0].0, work[0].1);
+    own(ws, id, "two", work[1].0, work[1].1);
+}
+
+/// A title twice among the old or among the new commits alone: each side is enough to give no warning. Each pair
+/// matches by its title or its patch.
+#[test]
+fn a_title_twice_on_one_side_only_gives_no_warning() {
+    for (before, after) in [
+        (["wip", "wip"], [("1, changed\n", "wip"), ("2\n", "beta")]),
+        (["alpha", "wip"], [("1\n", "wip"), ("2, changed\n", "wip")]),
+    ] {
+        let fx = fixture();
+        commit(&fx.path, "second", "s\n", "second");
+        let (id, ws) = start(&fx.path);
+        own(&ws, &id, "one", "1\n", before[0]);
+        own(&ws, &id, "two", "2\n", before[1]);
+        json(&fx.path, &["save", &id], 0);
+        let onto = rebase_onto_merge(&fx, &ws);
+        recommit(&ws, &id, &onto, after);
+        let doc = json(&fx.path, &["save", &id], 0);
+        assert_eq!(doc["kind"], "rewrite", "{doc}");
+        assert!(!suggests_a_base(&doc), "{before:?} {doc}");
+    }
+}
+
+/// A new own commit below the rewritten ones is the parent of the first of them that was saved before: no base.
+#[test]
+fn a_commit_of_the_change_is_never_suggested_as_its_base() {
+    let fx = fixture();
+    commit(&fx.path, "second", "s\n", "second");
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "alpha");
+    own(&ws, &id, "two", "2\n", "beta");
+    json(&fx.path, &["save", &id], 0);
+    rebase_onto_merge(&fx, &ws);
+    let onto = git(&ws, &["rev-parse", "HEAD~2"]);
+    git(&ws, &["reset", "-q", "--hard", &onto]);
+    own(&ws, &id, "three", "3\n", "gamma");
+    own(&ws, &id, "one", "1\n", "alpha");
+    own(&ws, &id, "two", "2, changed\n", "beta");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert!(!suggests_a_base(&doc), "{doc}");
+}
