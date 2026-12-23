@@ -867,6 +867,26 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_that_only_the_myers_diff_reproduces_is_not_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let ctx = Ctx::open(dir.path()).ok().unwrap();
+        let blob = |content: &str| {
+            let id = ctx.repo.write_blob(content.as_bytes()).unwrap().detach();
+            Some((EntryKind::Blob, id))
+        };
+        // Repeated lines: the Myers merge of the two sides is clean, the histogram merge conflicts.
+        let base = blob("b\na\na\na\n");
+        let ours = blob("a\na\nb\n");
+        let theirs = blob("a\nb\na\n");
+        let myers = blob("a\nb\na\nb\n");
+        assert!(matches!(
+            merges_to(&ctx, [base, ours, theirs, myers]),
+            Ok(false)
+        ));
+    }
+
+    #[test]
     fn msg_only_signature_headers_allow_regeneration_not_type_or_presence_changes() {
         let raw = |headers: &str| {
             format!(
