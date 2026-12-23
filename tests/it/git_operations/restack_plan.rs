@@ -881,6 +881,31 @@ fn a_merge_attribute_matching_only_one_sides_change_keeps_the_plan_clean() {
 }
 
 #[test]
+fn a_merge_attribute_on_the_rename_target_makes_the_plan_unknown() {
+    let s = build_with(
+        vec![(".gitattributes", Some("renamed.txt -merge\n"))],
+        vec![("shared.txt", Some("S1\ns2\ns3\n"))],
+        &[vec![
+            ("shared.txt", None),
+            ("renamed.txt", Some("s1\ns2\ns3\n")),
+        ]],
+        &[],
+        &[],
+    );
+    let r = run(&s.fx, &["a", "--onto", "main", "--json"]);
+    assert_eq!(r.code, 1, "{}", r.text);
+    let v = r.json();
+    assert_eq!(v["levels"][0]["state"], "unknown", "{v}");
+    assert!(
+        v["levels"][0]["reasons"][0]
+            .as_str()
+            .unwrap()
+            .contains("merge attribute"),
+        "{v}"
+    );
+}
+
+#[test]
 fn a_nested_attribute_file_only_applies_within_its_directory() {
     for (attribute_path, expected) in [
         ("other/.gitattributes", "clean"),
