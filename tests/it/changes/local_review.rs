@@ -4544,6 +4544,71 @@ fn store_rejects_by_change_on_non_resolved_or_noncanonical_inline_actions() {
     }
 }
 
+/// Rewrites the message of the newest review entry and expects the record to be refused; then puts it back.
+fn refuses_newest_entry(repo: &Path, id: &str, change_message: impl Fn(&str) -> String) {
+    let reference = format!("refs/stw/review/{id}/meta");
+    let original = git(repo, &["rev-parse", &reference]);
+    let tree = git(repo, &["rev-parse", &format!("{reference}^{{tree}}")]);
+    let parents = git(repo, &["show", "-s", "--format=%P", &reference]);
+    let message = git(repo, &["show", "-s", "--format=%B", &reference]);
+    let altered = change_message(&message);
+    assert_ne!(altered, message);
+    let mut args = vec!["commit-tree", &tree, "-m", &altered];
+    for parent in parents.split_whitespace() {
+        args.extend(["-p", parent]);
+    }
+    let forged = git(repo, &args);
+    git(repo, &["update-ref", &reference, &forged, &original]);
+    let result = review(repo, "terra", &["status", id], 3);
+    assert_eq!(result["state"], "unknown", "{altered}");
+    git(repo, &["update-ref", &reference, &original, &forged]);
+    review(repo, "terra", &["status", id], 0);
+}
+
+#[test]
+fn a_carry_proof_is_accepted_only_as_written_and_only_on_a_carry() {
+    let fx = fixture();
+    let (id, worktree) = start(&fx.path);
+    let message = format!("Original message\n\nStw-Id: {id}");
+    let old = commit(&worktree, "one", "one\n", &message);
+    change(&worktree, &["save", &id], 0);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let reason = fx.path.join("reason.txt");
+    fs::write(&reason, "Reviewed exact changes.").unwrap();
+    let body = reason.to_str().unwrap();
+    let post = ["post", "--head", &old, "--vote", "Code-Review=+2"];
+    review(
+        &fx.path,
+        "reviewer",
+        &[&post[..], &["--body-file", body]].concat(),
+        0,
+    );
+    // where a proof stands in an entry, so that only the rule about it can refuse the entry
+    refuses_newest_entry(&fx.path, &id, |entry| {
+        let later = ["Stw-Body", "Stw-Protocol-Line", "Stw-Independent", "Code-Review"];
+        let at = entry
+            .lines()
+            .position(|line| later.iter().any(|label| line.starts_with(label)));
+        let mut lines: Vec<_> = entry.trim_end().lines().collect();
+        let at = at.unwrap_or(lines.len());
+        lines.insert(at, "Stw-Carry-Proof: \"msg-only\"");
+        lines.join("\n")
+    });
+
+    let amended = format!("Improved message\n\nStw-Id: {id}");
+    git(&worktree, &["commit", "--amend", "-m", &amended]);
+    change(&worktree, &["save", &id], 0);
+    let new = git(&worktree, &["rev-parse", "HEAD"]);
+    let carry = ["carry", "--msg-only", "--from", &old, "--to", &new];
+    review(&fx.path, "sol", &carry, 0);
+    refuses_newest_entry(&fx.path, &id, |entry| {
+        entry.replace(
+            "Stw-Carry-Proof: \"msg-only\"",
+            "Stw-Carry-Proof: \"forged\"",
+        )
+    });
+}
+
 fn hotspot_change(repo: &Path, paths: &[&str]) -> (String, std::path::PathBuf) {
     let (id, worktree) = start(repo);
     for path in paths {
