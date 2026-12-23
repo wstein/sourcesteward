@@ -56,10 +56,19 @@ fn branch_ref(branch: &str) -> Option<BranchRef> {
 
 fn checked_branch(cid: &str, branch: &str) -> Result<BranchRef> {
     branch_ref(branch).ok_or_else(|| {
-        let reason = if reserved_branch(branch) {
-            ": refs/stw/ is local state and never pushed"
+        // a full name of a branch that could be published gets its short name, not the text about refs/stw/
+        let short = branch
+            .strip_prefix("refs/heads/")
+            .filter(|short| branch_ref(short).is_some());
+        let reason = if let Some(short) = short {
+            format!(
+                ": give the branch without refs/heads/, as {}",
+                printable(short)
+            )
+        } else if reserved_branch(branch) {
+            ": refs/stw/ is local state and never pushed".to_owned()
         } else {
-            ""
+            String::new()
         };
         Refusal::usage(
             "bad-branch",
