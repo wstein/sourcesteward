@@ -10,7 +10,7 @@ use stw::conflicts::{
 };
 
 use super::change::{commit, git, json as change};
-use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, TARGET};
+use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, vote, TARGET};
 use crate::common::Fx;
 
 fn oid(hex: &str) -> ObjectId {
@@ -97,6 +97,11 @@ fn assert_refused(fx: &Fx, ws: &Path, id: &str, head: &str, want: &str) -> Strin
             args.extend(into);
         }
         let report = run(&fx.path, "terra-1", &args, 1);
+        // a head that cannot be reviewed has no review to land or to check
+        if want == "conflict-markers" && args.contains(&"--reviewed") {
+            assert_eq!(code(&report), "review-required", "{args:?} {report}");
+            continue;
+        }
         assert_eq!(code(&report), want, "{args:?} {report}");
         message = report["error"]["message"].as_str().unwrap().to_string();
     }
@@ -119,6 +124,15 @@ fn assert_refused(fx: &Fx, ws: &Path, id: &str, head: &str, want: &str) -> Strin
     assert_eq!(code(&report), want, "prepare {report}");
     let report = review(&fx.path, "terra-1", &["start", id], 1);
     assert_eq!(code(&report), want, "review start {report}");
+    let report = review(&fx.path, "terra-1", &["check", id], 1);
+    let checked = if want == "conflict-markers" {
+        "no-review"
+    } else {
+        want
+    };
+    assert_eq!(code(&report), checked, "review check {report}");
+    let status = review(&fx.path, "terra-1", &["status", id], 0).to_string();
+    assert!(!status.contains("ready-to-land"), "{status}");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), target);
     assert_eq!(git(ws, &["rev-parse", "HEAD"]), head);
     message
@@ -146,6 +160,8 @@ fn a_record_of_a_commit_outside_the_range_or_a_resolved_one_blocks_nothing() {
     let fx = with_staging();
     let (id, _ws, head) = cleared(&fx);
     let base = git(&fx.path, &["rev-parse", TARGET]);
+    // a conflict commit that the target has already is not on its way
+    put(&fx, &record(&fx, &id, &base, &base, &base));
     // the conflict commit was undone: it is not in the range of the Change
     let gone = git(
         &fx.path,
@@ -210,7 +226,8 @@ fn an_example_and_a_marker_the_base_already_had_pass() {
     let (id, ws) = super::change::start(&fx.path);
     // moved, indented, inside a longer line, or shorter than a marker
     let examples = "    <<<<<<< STW conflict 1 of 1\n\">>>>>>> STW end 1 of 1\\n\"\n<<<<<< STW conflict 1 of 1\n";
-    std::fs::write(ws.join("moved.txt"), old).unwrap();
+    // another line end is the same line
+    std::fs::write(ws.join("moved.txt"), old.replace('\n', "\r\n")).unwrap();
     std::fs::remove_file(ws.join("data.txt")).unwrap();
     commit(&ws, "doc.md", examples, "Examples");
     change(&ws, &["save", &id], 0);
@@ -221,6 +238,93 @@ fn an_example_and_a_marker_the_base_already_had_pass() {
         0,
     );
     assert_eq!(report["outcome"], "done", "{report}");
+}
+
+/// Every way to a branch, for a Change above another one with the conflict or the marker: the commit below would
+/// arrive with it.
+#[test]
+fn every_way_to_a_branch_looks_at_the_changes_below() {
+    for marker in [false, true] {
+        let fx = with_staging();
+        let (below, ws, mut head_below) = cleared(&fx);
+        if marker {
+            head_below = commit(
+                &ws,
+                "left.txt",
+                "<<<<<<< STW conflict 1 of 1\n",
+                "Left over",
+            );
+            change(&ws, &["save", &below], 0);
+        }
+        let started = change(
+            &fx.path,
+            &["start", "--name", "above", "--base", &head_below],
+            0,
+        );
+        let above = started["change"]["id"].as_str().unwrap().to_string();
+        let ws = std::path::PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+        let head = commit(&ws, "above.txt", "above\n", "Above");
+        change(&ws, &["save", &above], 0);
+        let target = git(&fx.path, &["rev-parse", TARGET]);
+        if !marker {
+            review(
+                &fx.path,
+                "terra-1",
+                &[
+                    "start",
+                    &above,
+                    "--base",
+                    &target,
+                    "--into",
+                    TARGET,
+                    "--expect-head",
+                    &head,
+                ],
+                0,
+            );
+            vote(&fx, "sol-1", &head, "Code-Review=+2");
+            put(&fx, &record(&fx, &below, &head_below, &head_below, &target));
+        }
+        let want = if marker {
+            "conflict-markers"
+        } else {
+            "conflicted"
+        };
+        assert_refused(&fx, &ws, &above, &head, want);
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_read_stops_the_way_and_is_named() {
+    let fx = with_staging();
+    let (id, _ws, _head) = cleared(&fx);
+    let name = format!("refs/stw/data/conflicts/{id}");
+    let tree = git(&fx.path, &["mktree"]);
+    let bad = git(&fx.path, &["commit-tree", "-m", "bad", &tree]);
+    let file = fx.path.join("bad");
+    std::fs::write(&file, "not json").unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    std::fs::remove_file(file).unwrap();
+    let listing = fx.path.join("listing");
+    std::fs::write(&listing, format!("100644 blob {blob}\t000001.json\n")).unwrap();
+    let out = std::process::Command::new("git")
+        .current_dir(&fx.path)
+        .arg("mktree")
+        .stdin(std::fs::File::open(&listing).unwrap())
+        .output()
+        .unwrap();
+    std::fs::remove_file(listing).unwrap();
+    let tree = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let event = git(&fx.path, &["commit-tree", "-p", &bad, "-m", "event", &tree]);
+    git(&fx.path, &["update-ref", &name, &event]);
+    let report = run(
+        &fx.path,
+        "terra-1",
+        &["change", "land", &id, "--into", TARGET],
+        1,
+    );
+    assert_eq!(code(&report), "invalid-conflict-record", "{report}");
+    assert!(report.to_string().contains(&name), "{report}");
 }
 
 /// A cleared Change is rebased cleanly by `prepare`, after a record says that its commit met a conflict on the way.

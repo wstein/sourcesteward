@@ -177,6 +177,20 @@ fn collect_pins(
     Ok(())
 }
 
+/// The current records of every Change that has any. A record that cannot be read refuses, with the name of its ref.
+pub(super) fn all(ctx: &Ctx) -> Result<Vec<Record>> {
+    let mut records = Vec::new();
+    for reference in ctx.repo.references()?.prefixed(RECORDS)? {
+        let reference = reference.map_err(|e| Refusal::failed(e.to_string()))?;
+        let name = reference.name().as_bstr().to_string();
+        let change = name.strip_prefix(RECORDS).unwrap_or_default();
+        records.extend(current(ctx, change).map_err(|refusal| {
+            invalid(format!("{name}: {}", refusal.message))
+        })?);
+    }
+    Ok(records)
+}
+
 /// The last event of every conflict commit of a Change; none when nothing was ever recorded.
 pub(super) fn current(ctx: &Ctx, change: &str) -> Result<Vec<Record>> {
     let previous = ctx.reference(&format!("{RECORDS}{change}"))?;

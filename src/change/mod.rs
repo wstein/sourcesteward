@@ -320,6 +320,18 @@ fn execute(
     }
 }
 
+/// Why `tip` may not go to a branch at `target` for a conflict, for `stw topic`; an unreadable record also blocks.
+pub(crate) fn conflict_blocker(
+    dir: &std::path::Path,
+    target: gix::ObjectId,
+    tip: gix::ObjectId,
+) -> Option<String> {
+    store::Ctx::open(dir)
+        .and_then(|ctx| conflict_gate::require_none(&ctx, "the topic", &[target], tip))
+        .err()
+        .map(|refusal| format!("{}: {}", refusal.code, refusal.message))
+}
+
 /// Records a conflict of a Change with the product's writer. For tests of what a conflict blocks: no command makes one
 /// yet.
 #[doc(hidden)]

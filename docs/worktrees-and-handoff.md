@@ -898,15 +898,19 @@ to close the Change; `--reviewed` refuses that state with
 
 ## What an open conflict blocks
 
-`stw change land` (also with `--dry-run` and `--reviewed`), `stw change prepare`, `stw change publish` and
-`stw review start` refuse a Change with the code `conflicted` while a conflict recorded for it is open in a commit
-between its base and its head. The message names the files and the commit. A record of a commit that is no longer in
-that range, after `stw undo` for example, blocks nothing. No `stw` command records a conflict yet.
+No way to a branch takes a conflict with it. `stw change land` (also with `--dry-run` and `--reviewed`),
+`stw change prepare`, `stw change publish`, `stw review start` and `stw topic plan` and `apply` look at every commit
+that would arrive there, whichever Change it belongs to, so also at the commits of a Change below in a stack. While one
+of them is a commit with an open conflict, they refuse with the code `conflicted`; the message names the files and the
+commit. `stw review check` refuses too, and `stw review status` shows the Change as blocked. The branch is the target of
+the command (`--into`, `origin/main` for `stw topic`), else the main and master branches of the remote, else the local
+ones. No `stw` command records a conflict yet.
 
-They also refuse with `conflict-markers` when the range brings a new whole marker line of `stw`, with or without a
+They also refuse with `conflict-markers` when those commits bring a new whole marker line of `stw`, with or without a
 record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven characters and nothing after
 the numbers. Resolve the block. An example of such a line in documentation or a test passes when it is indented, or
-when anything else stands on the line. A line that the base already had passes, also in another file.
+when anything else stands on the line. A line that the branch already had passes, also in another file or with another
+line end.
 
 An older `stw` does not know these refusals.
 

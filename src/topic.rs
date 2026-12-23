@@ -233,6 +233,9 @@ fn read_state_tracking_fetch(
     if !fast_forward {
         blockers.push("topic is not a fast-forward of origin/main".into());
     }
+    if let (Some(h), Some(m)) = (head, local_main) {
+        blockers.extend(crate::change::conflict_blocker(q.dir, m, h));
+    }
     if q.branch == TARGET_BRANCH {
         blockers.push("the topic branch is main".into());
     }

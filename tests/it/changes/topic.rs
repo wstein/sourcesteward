@@ -1349,3 +1349,59 @@ fn resume_stops_when_the_fetch_fails() {
     assert!(!w.remote("refs/heads/topic/x").is_empty());
     assert!(!w.local("refs/heads/topic/x").is_empty());
 }
+
+#[test]
+fn a_topic_with_a_conflict_commit_is_neither_planned_nor_applied() {
+    use stw::conflicts::record::{
+        Kind, LabeledSide, Origin, OriginKind, PathRecord, Record, Side, State,
+    };
+    let w = world(true);
+    let main = w.local("refs/remotes/origin/main");
+    let blob = git(&w.fx.path, &["rev-parse", &format!("{}:one", w.one)]);
+    let oid = |hex: &str| gix::ObjectId::from_hex(hex.as_bytes()).unwrap();
+    let side = || LabeledSide {
+        side: Some(Side {
+            oid: oid(&blob),
+            mode: 0o100644,
+        }),
+        label: "side".to_string(),
+    };
+    w.plan();
+    stw::record_conflict(
+        &w.fx.path,
+        &Record {
+            schema: 1,
+            change: w.id.clone(),
+            commit: oid(&w.one),
+            source: oid(&w.one),
+            parent: oid(&main),
+            origin: Origin {
+                op: "test".to_string(),
+                onto: oid(&main),
+                old_head: oid(&w.one),
+                kind: OriginKind::Rebase,
+                at: 1,
+            },
+            paths: vec![PathRecord {
+                path: "one".to_string(),
+                kind: Kind::Text,
+                terms: stw::conflicts::Merge::new(vec![side(), side(), side()]).unwrap(),
+                blocks: None,
+            }],
+            state: State::Open,
+            resolved_by: None,
+            resolved_at: None,
+            truncated: false,
+            total_paths: 1,
+        },
+    )
+    .unwrap();
+    let refused = w.apply(&[]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        s(&refused).contains("blocker: conflicted:"),
+        "{refused:?}"
+    );
+    assert_eq!(w.remote("refs/heads/main"), main);
+    w.blocked("conflicted");
+}

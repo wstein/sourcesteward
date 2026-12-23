@@ -325,7 +325,11 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             format!("stw change save {cid}"),
         ));
     }
-    super::conflict_gate::require_none(ctx, cid, change.base()?, tip)?;
+    let mut targets = super::conflict_gate::integration_tips(ctx, &remote)?;
+    if targets.is_empty() {
+        targets.push(change.base()?);
+    }
+    super::conflict_gate::require_none(ctx, cid, &targets, tip)?;
     super::local_review::published_gate(ctx, cid, tip)?;
     let base = ["main", "master"]
         .into_iter()

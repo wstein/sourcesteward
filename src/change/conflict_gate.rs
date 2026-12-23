@@ -1,44 +1,105 @@
-//! What a Change with a conflict may not do: land, be published or go to review while a conflict commit is in its
-//! range, or while the range brings a left-over conflict marker; and no CLEAR moves over a conflict.
+//! What a conflict blocks. Every way of work to a target asks [`require_none`] about all commits that would arrive
+//! there, whatever Change they belong to: none may be a conflict commit, and none may bring a left-over conflict
+//! marker. And no CLEAR moves over a conflict.
 use std::collections::BTreeMap;
 
 use gix::ObjectId;
 
-use super::{conflict_records, proof, store::Ctx, Refusal, Result};
-use crate::conflicts::record::{decode_path, State};
+use super::{conflict_records, store::Ctx, Refusal, Result};
+use crate::conflicts::record::{decode_path, Record, State};
 use crate::repo::is_ancestor;
 
-/// Refuse when a conflict of `cid` is open in `base..tip`, or a marker line is new in that range.
-pub(super) fn require_none(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<()> {
-    let next = format!("stw change show {cid}");
+/// The branches that work is integrated into, seen from `remote`: its main, master and HEAD branch, else the local
+/// main and master.
+pub(super) fn integration_tips(ctx: &Ctx, remote: &str) -> Result<Vec<ObjectId>> {
+    let tips = |names: &[String]| -> Result<Vec<ObjectId>> {
+        let mut found = Vec::new();
+        for name in names {
+            // a symbolic HEAD of a remote names one of the other two, or nothing that is here
+            if let Ok(Some(tip)) = ctx.reference(name) {
+                found.push(tip);
+            }
+        }
+        Ok(found)
+    };
+    let remote = ["HEAD", "main", "master"].map(|name| format!("refs/remotes/{remote}/{name}"));
+    let found = tips(&remote)?;
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    tips(&[
+        "refs/heads/main".to_string(),
+        "refs/heads/master".to_string(),
+    ])
+}
+
+/// Whether the target has none of it yet.
+fn arrives(ctx: &Ctx, commit: ObjectId, targets: &[ObjectId], tip: ObjectId) -> Result<bool> {
+    // a record may name a commit that is gone
+    if ctx.repo.try_find_header(commit)?.is_none() || !is_ancestor(&ctx.repo, commit, tip)? {
+        return Ok(false);
+    }
+    for target in targets {
+        if is_ancestor(&ctx.repo, commit, *target)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Unresolved as long as `tip` does not hold the resolution.
+fn open_at(ctx: &Ctx, record: &Record, tip: ObjectId) -> Result<bool> {
+    Ok(match (record.state, record.resolved_by) {
+        (State::Dropped, _) => false,
+        (State::Resolved, Some(by)) => !is_ancestor(&ctx.repo, by, tip)?,
+        _ => true,
+    })
+}
+
+/// Refuse the way of `tip` to a branch that has `targets`, while a conflict commit or a new marker line would arrive
+/// there. `cid` names the Change in the message.
+pub(super) fn require_none(
+    ctx: &Ctx,
+    cid: &str,
+    targets: &[ObjectId],
+    tip: ObjectId,
+) -> Result<()> {
     let mut open = Vec::new();
-    for record in conflict_records::current(ctx, cid)? {
-        if record.state == State::Open
-            && is_ancestor(&ctx.repo, record.commit, tip)?
-            && !is_ancestor(&ctx.repo, record.commit, base)?
-        {
+    let mut first = None;
+    for record in conflict_records::all(ctx)? {
+        if open_at(ctx, &record, tip)? && arrives(ctx, record.commit, targets, tip)? {
             let paths: Vec<String> = record
                 .paths
                 .iter()
                 .filter_map(|p| decode_path(&p.path))
                 .map(|p| String::from_utf8_lossy(&p).into_owned())
                 .collect();
-            open.push(format!(
-                "{} in commit {}",
-                paths.join(", "),
-                &record.commit.to_string()[..12]
-            ));
+            let commit = record.commit.to_string()[..12].to_string();
+            open.push(format!("{} in commit {commit}", paths.join(", ")));
+            first.get_or_insert(commit);
         }
     }
-    if !open.is_empty() {
+    if let Some(commit) = first {
         return Err(Refusal::new(
             "conflicted",
             format!("{cid} has an open conflict: {}", open.join("; ")),
-            next,
+            format!("git show {commit}"),
         ));
+    }
+    // what the target lacks, against the closest commit it shares with the work
+    let mut base: Option<ObjectId> = None;
+    for target in targets {
+        let Some(shared) = ctx.repo.merge_base(*target, tip)?.map(|id| id.detach()) else {
+            continue;
+        };
+        base = Some(match base {
+            Some(best) if !is_ancestor(&ctx.repo, best, shared)? => best,
+            _ => shared,
+        });
     }
     let files = new_markers(ctx, base, tip)?;
     if !files.is_empty() {
+        let from = base.map_or_else(String::new, |base| format!("{} ", &base.to_string()[..12]));
         return Err(Refusal::new(
             "conflict-markers",
             format!(
@@ -46,7 +107,7 @@ pub(super) fn require_none(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) 
                  it is indented, or when anything else stands on the line",
                 files.join(", ")
             ),
-            next,
+            format!("git diff {from}{}", &tip.to_string()[..12]),
         ));
     }
     Ok(())
@@ -54,9 +115,12 @@ pub(super) fn require_none(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) 
 
 /// Whether a conflict arose or was resolved between the reviewed head `from` and `to`. A record of an undone rebase
 /// counts too: the price is one more review.
-pub(super) fn between(ctx: &Ctx, cid: &str, from: ObjectId, to: ObjectId) -> Result<bool> {
-    for record in conflict_records::current(ctx, cid)? {
+pub(super) fn between(ctx: &Ctx, from: ObjectId, to: ObjectId) -> Result<bool> {
+    for record in conflict_records::all(ctx)? {
         if record.state == State::Dropped {
+            continue;
+        }
+        if ctx.repo.try_find_header(record.source)?.is_none() {
             continue;
         }
         let resolved_since = match record.resolved_by {
@@ -98,38 +162,60 @@ fn is_marker(line: &[u8]) -> bool {
         }
 }
 
-/// The files of `base..tip` with a marker line that `base` did not have as often; a moved line is not new.
-fn new_markers(ctx: &Ctx, base: ObjectId, tip: ObjectId) -> Result<Vec<String>> {
-    let from = ctx
-        .repo
-        .merge_base(base, tip)?
-        .map_or(base, |id| id.detach());
-    let paths = proof::changed_paths(ctx, from, tip)?;
-    let old = ctx.repo.find_commit(from)?.tree()?.id;
-    let new = ctx.repo.find_commit(tip)?.tree()?.id;
+/// The files that `tip` has and `base` lacks a marker line in; a moved line is not new, nor one whose line end changed.
+fn new_markers(ctx: &Ctx, base: Option<ObjectId>, tip: ObjectId) -> Result<Vec<String>> {
+    use gix::diff::tree_with_rewrites::Change;
+    let old = match base {
+        Some(base) => ctx.repo.find_commit(base)?.tree()?,
+        None => ctx.repo.empty_tree(),
+    };
+    let new = ctx.repo.find_commit(tip)?.tree()?;
+    let options = gix::diff::Options::default().with_rewrites(None);
     let mut seen: BTreeMap<Vec<u8>, i64> = BTreeMap::new();
     let mut found: Vec<(String, Vec<u8>)> = Vec::new();
-    for path in &paths {
-        for (tree, step) in [(old, -1), (new, 1)] {
-            let tree = ctx.repo.find_tree(tree)?;
-            let Some(entry) = tree.lookup_entry(path.split(|b| *b == b'/'))? else {
-                continue;
-            };
-            if !entry.mode().is_blob() {
-                continue;
-            }
-            let blob = entry.object()?;
+    for change in ctx.repo.diff_tree_to_tree(&old, &new, options)? {
+        // the blobs come with the difference: no tree is read again per file
+        let (path, before, after) = match change {
+            Change::Addition {
+                location,
+                entry_mode,
+                id,
+                ..
+            } => (location, None, entry_mode.is_blob().then_some(id)),
+            Change::Deletion {
+                location,
+                entry_mode,
+                id,
+                ..
+            } => (location, entry_mode.is_blob().then_some(id), None),
+            Change::Modification {
+                location,
+                previous_entry_mode,
+                previous_id,
+                entry_mode,
+                id,
+            } => (
+                location,
+                previous_entry_mode.is_blob().then_some(previous_id),
+                entry_mode.is_blob().then_some(id),
+            ),
+            Change::Rewrite { .. } => continue,
+        };
+        for (id, step) in [(before, -1), (after, 1)] {
+            let Some(id) = id else { continue };
+            let blob = ctx.repo.find_blob(id)?;
             if crate::patch_id::is_binary(&blob.data) {
                 continue;
             }
-            for line in blob
-                .data
-                .split_inclusive(|b| *b == b'\n')
-                .filter(|l| is_marker(l))
-            {
+            for line in blob.data.split_inclusive(|b| *b == b'\n') {
+                if !is_marker(line) {
+                    continue;
+                }
+                let line = line.strip_suffix(b"\n").unwrap_or(line);
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
                 *seen.entry(line.to_vec()).or_default() += step;
                 if step > 0 {
-                    found.push((String::from_utf8_lossy(path).into_owned(), line.to_vec()));
+                    found.push((String::from_utf8_lossy(&path).into_owned(), line.to_vec()));
                 }
             }
         }

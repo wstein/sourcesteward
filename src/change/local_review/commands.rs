@@ -327,14 +327,13 @@ impl Command {
                 } else {
                     explicit_base(ctx, base.as_deref(), ps.base)?
                 };
-                let change_base = subject.change.base().map_err(gate_issue)?;
-                crate::change::conflict_gate::require_none(
-                    ctx,
-                    &subject.change.id,
-                    change_base,
-                    ps.head,
-                )
-                .map_err(gate_issue)?;
+                // the target of the request, else every branch the work could go to
+                let targets = match &into {
+                    Some(into) => ctx.reference(into)?.into_iter().collect(),
+                    None => Vec::new(),
+                };
+                require_no_conflict(ctx, &subject.change, targets, ps.head)
+                    .map_err(gate_issue)?;
                 let patch_id = policy::patch_id(ctx, base, ps.head)?;
                 let state = if wip { "wip" } else { "open" };
                 let head = ps.head;
@@ -772,9 +771,27 @@ fn gate_issue(refusal: crate::change::Refusal) -> Issue {
     Issue::new(1, refusal.code, refusal.message)
 }
 
+/// Refuse what `land` would refuse for a conflict on the way of `head` to `targets`; without any, to the integration
+/// branches.
+fn require_no_conflict(
+    ctx: &Ctx,
+    change: &Change,
+    mut targets: Vec<ObjectId>,
+    head: ObjectId,
+) -> crate::change::Result<()> {
+    use crate::change::conflict_gate;
+    if targets.is_empty() {
+        targets = conflict_gate::integration_tips(ctx, "origin")?;
+    }
+    if targets.is_empty() {
+        targets.push(change.base()?);
+    }
+    conflict_gate::require_none(ctx, &change.id, &targets, head)
+}
+
 /// No CLEAR moves over a conflict: whatever was resolved needs its own review.
-fn require_no_conflict_between(ctx: &Ctx, cid: &str, from: PatchSet, to: PatchSet) -> Result<()> {
-    if crate::change::conflict_gate::between(ctx, cid, from.head, to.head).map_err(gate_issue)? {
+fn require_no_conflict_between(ctx: &Ctx, from: PatchSet, to: PatchSet) -> Result<()> {
+    if crate::change::conflict_gate::between(ctx, from.head, to.head).map_err(gate_issue)? {
         return Err(Issue::new(
             1,
             "conflicted-rebase",
@@ -842,7 +859,7 @@ fn carry_proven(
             "destination has FINDINGS",
         ));
     }
-    require_no_conflict_between(ctx, &subject.change.id, old, new)?;
+    require_no_conflict_between(ctx, old, new)?;
     let old_base = explicit_base(ctx, None, review.effective_base(old))?;
     let new_base = explicit_base(ctx, base, review.effective_base(new))?;
     let patch_id = if msg_only {
@@ -1657,6 +1674,10 @@ fn submittable(
     if overview.assessment.verdict == "clear-carried" {
         carried_chain_clean(ctx, &review, &subject, ps)?;
     }
+    // a CLEAR does not make a head with a conflict deliverable
+    if !subject.change.closed {
+        require_no_conflict(ctx, &subject.change, Vec::new(), ps.head).map_err(gate_issue)?;
+    }
     Ok((
         subject.change.id.clone(),
         ps.head,
@@ -1758,7 +1779,7 @@ fn carried_chain_clean(
         else {
             return Err(broken("the carried CLEAR has no valid chain"));
         };
-        require_no_conflict_between(ctx, &subject.change.id, old, current)?;
+        require_no_conflict_between(ctx, old, current)?;
         for between in subject
             .versions
             .iter()
@@ -1912,7 +1933,11 @@ fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static st
         Ok(tips) => proof::head_blocker(&tips, change.head),
         Err(_) => Some("work-heads-unknown"),
     };
-    blocker.or(unsaved.then_some("unsaved"))
+    blocker.or(unsaved.then_some("unsaved")).or_else(|| {
+        require_no_conflict(ctx, change, Vec::new(), change.head)
+            .err()
+            .map(|refusal| refusal.code)
+    })
 }
 
 /// The reason of a land blocker as one sentence and the command that goes on. Reads only; the heads are the ones
@@ -1921,6 +1946,12 @@ fn blocker_text(ctx: &Ctx, change: &Change, code: &str) -> (String, String) {
     let id = &change.id;
     let short = |c: &gix::ObjectId| c.to_string()[..8].to_owned();
     match code {
+        "conflicted" | "conflict-markers" | "invalid-conflict-record" => {
+            match require_no_conflict(ctx, change, Vec::new(), change.head) {
+                Err(refusal) => (refusal.message, refusal.next),
+                Ok(()) => (code.to_owned(), format!("stw change show {id}")),
+            }
+        }
         "several-work-heads" => {
             let tips: Vec<String> = proof::work_heads(ctx, change)
                 .map(|tips| tips.iter().map(short).collect())
