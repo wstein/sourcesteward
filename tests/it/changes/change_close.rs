@@ -816,6 +816,29 @@ fn start_text_escapes_invisible_name_characters() {
 }
 
 #[test]
+fn abandon_preview_escapes_invisible_reason_characters() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let reason = "closed\u{200b}\u{2069} reason";
+    let before = snapshot(&fx, &ws);
+    let out = stw(
+        &fx.path,
+        &["abandon", &id, "--reason", reason, "--dry-run"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("closed\\u{200b}\\u{2069} reason"), "{text:?}");
+    assert!(!text.contains(['\u{200b}', '\u{2069}']), "{text:?}");
+    let preview = json(
+        &fx.path,
+        &["abandon", &id, "--reason", reason, "--dry-run"],
+        0,
+    );
+    assert_eq!(preview["reason"], reason);
+    assert_eq!(snapshot(&fx, &ws), before);
+}
+
+#[test]
 fn change_display_escapes_invisible_name_and_reason_characters() {
     let fx = repo();
     let named = json(&fx.path, &["start", "--name", "work\u{2066} title"], 0);

@@ -54,7 +54,11 @@ pub(super) fn abandon(
             uncommitted_text(&uncommitted, "would go"),
         );
         if let Some(reason) = &reason {
-            let _ = writeln!(report.text, "reason: {reason}");
+            let _ = writeln!(
+                report.text,
+                "reason: {}",
+                crate::github::reads::escape_untrusted(reason, usize::MAX).0
+            );
         }
         return Ok(report);
     }
