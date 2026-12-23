@@ -10,6 +10,7 @@ mod conflict_records;
 mod data;
 mod data_cmd;
 mod edges;
+mod head_stand;
 mod id;
 mod help;
 mod label;
@@ -58,6 +59,8 @@ pub(crate) use data_cmd::{run as run_data, DataArgs};
 pub(crate) use message::{run as run_message, watch_messages, MessageArgs};
 
 use save::*;
+pub(crate) use edges::{REDO_MESSAGE, UNDO_MESSAGE};
+pub(crate) use head_stand::{head_stand, HeadStand};
 pub(crate) use save::autosave;
 use shared::*;
 use lifecycle::*;

@@ -94,3 +94,50 @@ fn after_undo_and_a_new_commit_land_sees_one_work_head() {
         );
     }
 }
+
+#[test]
+fn another_worktree_a_moved_head_a_branch_and_an_operation_are_refused() {
+    let (fx, _id, ws) = saved();
+    let done = fold(&ws);
+    let op = done["operation"].as_str().unwrap().to_string();
+    let at = head(&ws);
+    for args in [
+        &["undo", op.as_str()][..],
+        &["undo", op.as_str(), "--force"][..],
+    ] {
+        let no = run(&fx.path, args, 1);
+        assert_eq!(no["error"]["code"], "foreign-operation", "{no}");
+    }
+    assert_eq!(head(&ws), at);
+
+    let marker = PathBuf::from(git(&ws, &["rev-parse", "--git-dir"])).join("MERGE_HEAD");
+    fs::write(&marker, format!("{at}\n")).unwrap();
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "operation-in-progress", "{no}");
+    fs::remove_file(&marker).unwrap();
+
+    git(&ws, &["switch", "-qc", "side"]);
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "worktree-on-branch", "{no}");
+    git(&ws, &["switch", "-q", "--detach"]);
+
+    gcommit(&ws, "h", "h\n", "plain git");
+    let moved = head(&ws);
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "moved-since", "{no}");
+    assert_eq!(head(&ws), moved);
+}
+
+#[test]
+fn an_interrupted_undo_is_finished_by_the_next_one() {
+    for step in ["after-prepare", "after-refs"] {
+        let (_fx, _id, ws) = saved();
+        let before = head(&ws);
+        fold(&ws);
+        let o = top(&ws, &["undo"], &[("STW_UNDO_KILL_AT", step)]);
+        assert!(!o.status.success(), "{o:?}");
+        run(&ws, &["undo"], 0);
+        assert_eq!(head(&ws), before, "{step}");
+        run(&ws, &["redo"], 0);
+    }
+}

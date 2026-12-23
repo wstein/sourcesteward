@@ -256,6 +256,8 @@ struct Plan {
     /// The `undo` record that was interrupted and is finished now.
     resume: Option<Record>,
     notes: Vec<String>,
+    /// The lock of the change whose worktree HEAD moves, held until the plan is done.
+    _stand: Option<crate::change::HeadStand>,
 }
 
 pub(crate) struct Report {
@@ -450,6 +452,26 @@ fn plan_for(
             "stw oplog operations",
         ));
     }
+    // a HEAD belongs to one worktree: no `--force` moves another one's
+    let stand = match entries.iter().find(|e| e.name == "HEAD") {
+        Some(e) if !same_dir(&e.worktree, my) => {
+            return Err(refuse(
+                "foreign-operation",
+                format!(
+                    "{} moved the HEAD of {}; run the {} there",
+                    subject.id,
+                    e.worktree,
+                    cmd.name()
+                ),
+                format!("{} -C {} {}", cmd.line(), e.worktree, target.id),
+            ))
+        }
+        Some(_) => Some(
+            crate::change::head_stand(my)
+                .map_err(|(code, message, next)| refuse(code, message, next))?,
+        ),
+        None => None,
+    };
     let scan = worktrees::scan(repo).map_err(failed)?;
     let mut steps = Vec::new();
     let mut notes = Vec::new();
@@ -563,6 +585,7 @@ fn plan_for(
             steps,
             resume,
             notes,
+            _stand: stand,
         });
     }
     // a worktree that moves with `reset --keep` must be clean and free of an operation in progress
@@ -624,6 +647,7 @@ fn plan_for(
         steps,
         resume,
         notes,
+        _stand: stand,
     })
 }
 
@@ -690,6 +714,7 @@ impl Plan {
             steps: Vec::new(),
             resume: None,
             notes: Vec::new(),
+            _stand: None,
         }
     }
 }
@@ -729,12 +754,18 @@ fn exists_edit(
     new: Option<ObjectId>,
 ) -> Result<RefEdit, Refusal> {
     let full = gix::refs::FullName::try_from(name).map_err(|e| failed(e.to_string()))?;
+    // the HEAD reflog of a change worktree is read by `save`: its text says that a step was taken back
+    let message = match (name, cmd) {
+        ("HEAD", Cmd::Undo) => crate::change::UNDO_MESSAGE.to_string(),
+        ("HEAD", Cmd::Redo) => crate::change::REDO_MESSAGE.to_string(),
+        _ => format!("stw {}", cmd.name()),
+    };
     let change = match new {
         Some(new) => Change::Update {
             log: LogChange {
                 mode: RefLog::AndReference,
                 force_create_reflog: true,
-                message: format!("stw {}", cmd.name()).into(),
+                message: message.into(),
             },
             expected,
             new: Target::Object(new),
@@ -927,9 +958,10 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
         Cmd::Undo => "`stw redo` puts it back",
         Cmd::Redo => "`stw undo` takes it back again",
     };
+    let prefix = journal::hold_prefix(plan.steps.first().map_or("", |s| &s.entry.name));
     let _ = writeln!(
         text,
-        "{}: {undo_id}; {hint}, the refs it replaced are held below refs/stw/op/{undo_id}/",
+        "{}: {undo_id}; {hint}, the refs it replaced are held below {prefix}{undo_id}/",
         cmd.name()
     );
     let mut r = report("done", Some(undo_id), &plan, text);
