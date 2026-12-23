@@ -122,7 +122,8 @@ left half done. Two commands whose work is the delivery exit 1 instead and give 
 which output failed. Any other failure to write, such as a full disk, is still an error.
 
 A program that `stw` starts has its own handling: when the reader of standard error has gone, a
-`stw change land --check` command that writes to standard error can die of SIGPIPE. The failed check makes `land` refuse.
+`stw change land --check` command that prints something can die of SIGPIPE (its standard output is sent to standard
+error too). The failed check makes `land` refuse.
 
 ## Take it back
 
