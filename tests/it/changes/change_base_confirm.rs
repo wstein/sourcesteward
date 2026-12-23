@@ -261,6 +261,25 @@ fn the_check_runs_no_git_per_commit() {
 }
 
 #[test]
+fn a_commit_with_the_id_that_another_branch_holds_is_not_confirmed() {
+    let (fx, id, ws, base) = two_commits();
+    // made in the main checkout, so it is not this worktree's, though it names the Change
+    git(&fx.path, &["switch", "-qc", "topic"]);
+    let theirs = gcommit(
+        &fx.path,
+        "theirs",
+        "t\n",
+        &format!("copied\n\nStw-Id: {id}"),
+    );
+    git(&fx.path, &["switch", "-q", "main"]);
+    git(&ws, &["rebase", "-q", "--onto", &theirs, &base]);
+    squash(&ws, &id, &theirs);
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(last(&fx, &id), "edge rewrite");
+}
+
+#[test]
 fn a_commit_without_the_id_is_not_confirmed_when_nothing_stamps_it() {
     let (fx, id, ws, base) = two_commits();
     git(&ws, &["reset", "-q", "--soft", &base]);

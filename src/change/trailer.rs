@@ -258,7 +258,8 @@ pub(super) fn bounds_work(
     let own = own_commits(ctx, cid, base, head, None)?;
     let mut at = head;
     let mut lowest = None;
-    for above in 0..=own.len() {
+    let mut above = 0;
+    loop {
         if at == base {
             return match lowest {
                 Some(lowest) if above == own.len() => Ok(!landed(ctx, lowest)?),
@@ -272,10 +273,10 @@ pub(super) fn bounds_work(
         let mut parents = commit.parent_ids();
         match (parents.next(), parents.next()) {
             (Some(parent), None) => (lowest, at) = (Some(at), parent.detach()),
-            _ => break,
+            _ => return Ok(false),
         }
+        above += 1;
     }
-    Ok(false)
 }
 
 /// Is `commit` on a default branch, local or remote-tracking, or on what a Change was landed into? A record that cannot
