@@ -570,10 +570,14 @@ fn set_refuses_to_rename_a_closed_change() {
 fn a_name_keeps_the_latest_sixteen_values_and_earlier_ones_are_escaped() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
-    set(&fx.path, &id, &["--name", "odd\u{202e}"], 0);
+    let odd = change_cmd(&fx.path, &["set", &id, "--name", "odd\u{202e}"]);
+    let said = String::from_utf8(odd.stdout).unwrap();
+    assert!(said.contains(r#""odd\u{202e}""#), "{said}");
+    assert!(!said.contains('\u{202e}'), "{said}");
     set(&fx.path, &id, &["--name", "new"], 0);
     let text = String::from_utf8(change_cmd(&fx.path, &["show", &id]).stdout).unwrap();
     assert!(text.contains(r"earlier name    odd\u{202e}"), "{text}");
+    assert!(!text.contains("earlier name    new"), "the name is not an earlier one: {text}");
     assert!(!text.contains('\u{202e}'), "{text}");
     for number in 1..=17 {
         set(&fx.path, &id, &["--name", &format!("n{number}")], 0);
