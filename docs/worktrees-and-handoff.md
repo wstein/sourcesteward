@@ -914,7 +914,9 @@ that would arrive there, whichever Change it belongs to, so also at the commits 
 of them is a commit with an open conflict, they refuse with the code `conflicted`; the message names the files and the
 commit. `stw review check` refuses too, and `stw review status` shows the Change as blocked. A Change with an
 open conflict is not closed as landed either, also when the branch already has all its work: `stw change land` and
-`prepare` refuse, `stw change reconcile` reports it as `conflicted`, and `stw change abandon` names the conflict. The branch is the target of
+`prepare` refuse, `stw change reconcile` reports it as `conflicted`, and `stw change abandon` names the conflict. The
+exception is a branch that holds the conflict commit itself, for example after a fast-forward by hand: then the work
+is closed as landed. The branch is the target of
 the command (`--into`, `origin/main` for `stw topic`). A command without a target takes every default branch, local and
 of each remote: `main`, `master`, `init.defaultBranch` and the branch that the HEAD of a remote names. What one of them
 has already is not new. Without any such branch, what the landed Changes brought is not new; with none of those either,
@@ -938,8 +940,10 @@ Renamed files are kept too, one row per file, as `g (was f)`:
   with `git show <oid>` when it is in no file. The objects are pinned below `refs/stw/data/conflict-pins/`.
 - A new file in a folder that the other side renamed stays at its own path; the output names the other place.
 
-A rebase that would lose a version, or with more renamed candidates than can be paired, is refused: the command says
-why and changes nothing.
+Every replayed commit is checked: each version that the Change or the new base has changed, created or renamed is in
+the new commit as it is, went into a clean merge, or is a side of a conflict that names it. A rebase for which that
+does not hold is refused, as is one with more renamed candidates than can be paired, or one that would move a file in
+conflict onto a name that the new base has already: the command says why, names the paths and changes nothing.
 
 `stw undo` in the worktree takes the rebase back like a saved stand: the earlier content comes back as a new commit,
 without the conflict, and `stw redo` brings the conflict back; it blocks as before. When a rebase is stopped after the

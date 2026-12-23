@@ -445,10 +445,7 @@ fn a_deletion_that_the_result_would_undo_refuses_the_rebase() {
     let work: Files = &[("d/e", None), ("d/f", None), ("d", Some("now a file\n"))];
     match fx.try_replay(base, &[work], &[("d/e", None), ("moved", Some(FILE))]) {
         Err(ReplayError::Unsupported(path, why)) => {
-            assert_eq!(
-                (path.as_str(), why),
-                ("d/f", "the change of this file would be lost")
-            );
+            assert_eq!((path.as_str(), why), ("d/f", LOST));
         }
         Err(other) => panic!("{other}"),
         Ok(done) => panic!("{:?}", done.files(0)),
@@ -739,6 +736,265 @@ fn random_changes_never_lose_a_version() {
     );
     assert!(
         clean > 40 && kept_conflicts > 40 && refusals < 30,
+        "{clean} {kept_conflicts} {refusals}"
+    );
+}
+
+/// The replay of `work` onto `onto` is refused, and these paths are named.
+fn refused(base: &[(&str, Option<&str>)], work: &[Files], onto: Files) -> (String, &'static str) {
+    let (fx, base) = Fx::new(base);
+    match fx.try_replay(base, work, onto) {
+        Err(ReplayError::Unsupported(paths, why)) => (paths, why),
+        Err(other) => panic!("{other}"),
+        Ok(done) => panic!("{:?} {:?}", done.files(work.len() - 1), done.kept),
+    }
+}
+
+#[test]
+fn an_own_file_at_the_place_that_a_renamed_folder_suggests_stays() {
+    let (fx, base) = Fx::new(&[("dir/a", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[&[("dir/neu", Some("one\n")), ("e/neu", Some("two\n"))]],
+        &[("dir/a", None), ("e/a", Some(FILE))],
+    );
+    assert_eq!(r.files(0), ["dir/neu", "e/a", "e/neu"]);
+    assert_eq!(r.file(0, "e/neu").unwrap(), "two\n");
+    assert_eq!(r.file(0, "dir/neu").unwrap(), "one\n");
+    assert_eq!(rows(&r), [one_row("dir/neu", &[], false, true)]);
+}
+
+#[test]
+fn a_rename_onto_the_name_of_a_folder_is_refused() {
+    let own = FILE.replace("one", "mine");
+    for upstream in ["two", "seven"] {
+        let theirs = FILE.replace(upstream, "upstream");
+        let (paths, why) = refused(
+            &[("f", Some(FILE))],
+            &[&[("f", None), ("n", Some(&own))]],
+            &[("f", Some(&theirs)), ("n/i", Some("i\n"))],
+        );
+        assert_eq!(why, LOST);
+        assert!(paths.contains('n'), "{paths}");
+    }
+    // a folder of the commit against a file of the new base, and a folder of the commit where the new base renames to
+    let file = "a\nb\nc\nd\ne\n";
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", None), ("n/f", Some(&own))]],
+        &[("n", Some(file))],
+    );
+    assert_eq!(r.files(0), ["n"]);
+    assert_eq!(last_side(&r, "n/f").unwrap(), own);
+    assert!(r.kept[0].open.iter().all(|o| !o.view && !o.in_tree));
+    let (_, why) = refused(
+        &[("f", Some(FILE))],
+        &[&[("f", Some(&own)), ("n/i", Some("i\n"))]],
+        &[("f", None), ("n", Some(FILE))],
+    );
+    assert_eq!(why, LOST);
+}
+
+const LOST: &str = "a version would be gone, in no file and named by no conflict";
+
+#[test]
+fn an_edit_of_the_new_base_to_a_file_that_another_replaces_has_a_row() {
+    let theirs = FILE.replace("two", "upstream");
+    let other = "a\nb\nc\nd\ne\n";
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", None), ("z", Some(FILE))]],
+        &[("f", Some(&theirs)), ("z", Some(other))],
+    );
+    assert_eq!(r.file(0, "f").unwrap(), theirs);
+    assert!(
+        rows(&r).contains(&one_row("f", &[], false, false)),
+        "{:?}",
+        rows(&r)
+    );
+    assert!(rows(&r).iter().any(|row| row.0 == "z"), "{:?}", rows(&r));
+}
+
+#[test]
+fn a_record_does_not_move_onto_a_file_of_the_new_base() {
+    let (own, theirs) = (FILE.replace("two", "mine"), FILE.replace("two", "upstream"));
+    let (paths, why) = refused(
+        &[("f", Some(FILE))],
+        &[&[("f", Some(&own))], &[("f", None), ("g2", Some(&own))]],
+        &[("f", Some(&theirs)), ("g2", Some("a\nb\nc\nd\ne\n"))],
+    );
+    assert_eq!(
+        (paths.as_str(), why),
+        ("g2", "the new name of a file in conflict is taken")
+    );
+}
+
+/// The new base renames a file that the commit edits, and the commit adds a file under the new name.
+#[test]
+fn an_own_edit_of_a_file_whose_new_name_the_commit_uses_has_a_row() {
+    let own = FILE.replace("two", "mine");
+    let other = "a\nb\nc\nd\ne\n";
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", Some(&own)), ("z", Some(other))]],
+        &[("f", None), ("z", Some(FILE))],
+    );
+    assert_eq!(last_side(&r, "f").unwrap(), own);
+}
+
+#[test]
+fn a_file_that_a_later_commit_renames_is_counted_once() {
+    let (own, theirs) = (FILE.replace("two", "mine"), FILE.replace("two", "upstream"));
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", Some(&own))], &[("f", None), ("f2", Some(&own))]],
+        &[("f", Some(&theirs))],
+    );
+    assert_eq!(r.open(1).len(), 1);
+    assert_eq!(former_names(&r.kept[1].open[0].terms), ["f"]);
+}
+
+/// Lines of one file; `token` marks who wrote a line.
+fn lines(file: usize, edits: &[(usize, String)]) -> String {
+    let mut lines: Vec<String> = (0..8)
+        .map(|line| format!("file {file} line {line}"))
+        .collect();
+    for (at, token) in edits {
+        lines[*at] = token.clone();
+    }
+    lines.join("\n") + "\n"
+}
+
+/// Names that are files and folders of one another, so that every change can meet another one.
+const NAMES: [&str; 6] = ["a", "b", "d", "d/a", "e/a", "e"];
+
+/// Write, edit, delete or rename; whatever is in the way of a name goes.
+fn shuffle(dir: &Path, random: &mut Random, token: &str) {
+    for step in 0..1 + random.below(2) {
+        let name = NAMES[random.below(6) as usize];
+        let path = dir.join(name);
+        let clear = |path: &Path| {
+            if let Some(folder) = path.parent().filter(|folder| folder.is_file()) {
+                std::fs::remove_file(folder).unwrap();
+            }
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if path.is_dir() {
+                std::fs::remove_dir_all(path).unwrap();
+            }
+        };
+        let token = format!("{token}-{step}");
+        match (random.below(4), std::fs::read_to_string(&path)) {
+            (0, Ok(text)) => {
+                let mut text: Vec<&str> = text.lines().collect();
+                let at = random.below(text.len() as u64) as usize;
+                text[at] = &token;
+                std::fs::write(&path, text.join("\n") + "\n").unwrap();
+            }
+            (1, Ok(_)) => std::fs::remove_file(&path).unwrap(),
+            (2, Ok(text)) => {
+                let to = dir.join(NAMES[random.below(6) as usize]);
+                if to != path {
+                    std::fs::remove_file(&path).unwrap();
+                    clear(&to);
+                    std::fs::write(&to, text).unwrap();
+                }
+            }
+            _ => {
+                clear(&path);
+                let at = random.below(8) as usize;
+                std::fs::write(&path, lines(9, &[(at, token)])).unwrap();
+            }
+        }
+    }
+}
+
+/// A replay is refused, or every line that the new base or the Change wrote and still has is in a file of the result
+/// or in a side of a conflict.
+#[test]
+fn random_names_never_lose_a_line() {
+    let (mut kept_conflicts, mut clean, mut refusals) = (0, 0, 0);
+    let mut failures = Vec::new();
+    for seed in 0..400_u64 {
+        let mut random = Random(seed * 6271 + 17);
+        let start: Vec<(&str, String)> = ["a", "b", "d/a"]
+            .iter()
+            .enumerate()
+            .map(|(file, name)| (*name, lines(file, &[])))
+            .collect();
+        let start: Vec<(&str, Option<&str>)> = start
+            .iter()
+            .map(|(name, text)| (*name, Some(text.as_str())))
+            .collect();
+        let (fx, base) = Fx::new(&start);
+        let dir = fx.dir.path();
+        let mut own = base;
+        for commit in 0..2 + random.below(2) {
+            shuffle(dir, &mut random, &format!("own-{commit}"));
+            own = fx.commit("work", &[]);
+        }
+        git(dir, &["checkout", "-q", &base.to_string()]);
+        shuffle(dir, &mut random, "main");
+        let onto = fx.commit("upstream", &[]);
+        let mem = sandbox(&gix::open(dir).unwrap()).unwrap();
+        let committer = Signature {
+            name: "C".into(),
+            email: "c@example.com".into(),
+            time: gix::date::Time::new(1_700_000_000, 0),
+        };
+        let (kept, tip) = match replay_keeping(&mem, onto, base, own, &committer) {
+            Ok(done) => done,
+            Err(ReplayError::Unsupported(..)) => {
+                refusals += 1;
+                continue;
+            }
+            Err(other) => panic!("{seed}: {other}"),
+        };
+        if kept.iter().all(|one| one.open.is_empty()) {
+            clean += 1;
+        } else {
+            kept_conflicts += 1;
+        }
+        let text =
+            |id: ObjectId| String::from_utf8_lossy(&mem.find_blob(id).unwrap().data).into_owned();
+        let all = |commit: ObjectId| -> Vec<String> {
+            let tree = tree_of(&mem, commit);
+            paths(&tree)
+                .iter()
+                .map(|path| text(entry(&tree, path).unwrap().1))
+                .collect()
+        };
+        let mut found = all(tip);
+        for row in kept.iter().flat_map(|one| &one.open) {
+            let sides = row.terms.terms().iter().filter_map(|term| term.side);
+            found.extend(sides.map(|side| text(side.oid)));
+        }
+        for written in all(own).iter().chain(&all(onto)) {
+            for line in written
+                .lines()
+                .filter(|line| line.starts_with("own-") || line.starts_with("main-"))
+            {
+                if !found.iter().any(|text| text.lines().any(|at| at == line)) {
+                    failures.push(format!(
+                        "{seed}: `{line}` is gone: {:?}",
+                        kept.last().unwrap().open
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} cases: {:#?}",
+        failures.len(),
+        &failures[..failures.len().min(4)]
+    );
+    eprintln!("names: {clean} {kept_conflicts} {refusals}");
+    assert!(
+        clean > 40 && kept_conflicts > 40 && refusals < 200,
         "{clean} {kept_conflicts} {refusals}"
     );
 }

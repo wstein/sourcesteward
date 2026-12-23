@@ -597,3 +597,22 @@ fn a_link_against_a_file_is_called_a_link() {
         "{shown}"
     );
 }
+
+#[test]
+fn a_conflicted_file_that_a_later_commit_renames_is_listed_once() {
+    let fx = repo();
+    let mine = FILE.replace("two", "mine");
+    let (id, ws, _) = saved(&fx, "f", &mine);
+    git(&ws, &["mv", "f", "g"]);
+    git(&ws, &["commit", "-qm", &format!("Rename\n\nStw-Id: {id}")]);
+    change(&ws, &["save", &id], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    let out = text(&stw(&fx.path, &["rebase", &id]));
+    assert!(out.contains("rebased, 1 conflict onto main"), "{out}");
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!(["g (was f)"]),
+        "{shown}"
+    );
+}

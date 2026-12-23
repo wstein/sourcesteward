@@ -164,6 +164,15 @@ fn note(open: &Open, onto: &str) -> (String, Value) {
             Some(see) => {
                 format!("  {path}: {kind}. {there}; YOUR version is NOT in the worktree: {see}")
             }
+            None if open
+                .terms
+                .terms()
+                .iter()
+                .skip(1)
+                .all(|term| term.side.is_none()) =>
+            {
+                format!("  {path}: {kind}. {there}; your side does not have it")
+            }
             None => format!("  {path}: {kind}. {there}; your side deleted it"),
         }
     };
@@ -268,6 +277,14 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
     // the newest commit says what is open at the end; the earlier ones are named where they differ
     let mut seen = std::collections::BTreeMap::new();
     for one in &plan.kept {
+        // a file that a later commit renamed has one row, under its last name
+        for open in &one.open {
+            for name in former_names(&open.terms) {
+                if !one.open.iter().any(|other| other.path == name) {
+                    seen.remove(&name);
+                }
+            }
+        }
         for open in &one.open {
             seen.insert(open.path.clone(), open);
         }

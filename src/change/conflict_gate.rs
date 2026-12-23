@@ -307,7 +307,8 @@ pub(super) fn open_paths(ctx: &Ctx, change: &Change) -> Result<Vec<String>> {
 
 /// [`open_paths`] without the own conflicts whose commit `has` holds.
 fn paths_at(ctx: &Ctx, change: &Change, has: &[ObjectId]) -> Result<Vec<String>> {
-    let mut found = BTreeSet::new();
+    // each row with its path, the former names of its file and the commit of its record
+    let mut found: Vec<(String, Vec<String>, ObjectId, String)> = Vec::new();
     for known in records(ctx)? {
         let record = &known.record;
         if !open_at(ctx, known, change.head)? {
@@ -327,7 +328,8 @@ fn paths_at(ctx: &Ctx, change: &Change, has: &[ObjectId]) -> Result<Vec<String>>
             let Some(path) = decode_path(&one.path) else {
                 continue;
             };
-            let mut row = String::from_utf8_lossy(&path).into_owned();
+            let path = String::from_utf8_lossy(&path).into_owned();
+            let mut row = path.clone();
             let was: Vec<String> = former_names(&one.terms)
                 .iter()
                 .map(ToString::to_string)
@@ -338,10 +340,26 @@ fn paths_at(ctx: &Ctx, change: &Change, has: &[ObjectId]) -> Result<Vec<String>>
             if !own {
                 row = format!("{row} (from {})", record.change);
             }
-            found.insert(row);
+            found.push((path, was, record.commit, row));
         }
     }
-    Ok(found.into_iter().collect())
+    // a file that a later commit renamed has one row, under its last name
+    let mut rows = BTreeSet::new();
+    for (path, _, commit, row) in &found {
+        let mut renamed = false;
+        for (_, was, later, _) in &found {
+            renamed |= later != commit
+                && was.contains(path)
+                && !found.iter().any(|(at, _, of, _)| of == later && at == path)
+                && ctx.repo.try_find_header(*commit)?.is_some()
+                && ctx.repo.try_find_header(*later)?.is_some()
+                && is_ancestor(&ctx.repo, *commit, *later)?;
+        }
+        if !renamed {
+            rows.insert(row.clone());
+        }
+    }
+    Ok(rows.into_iter().collect())
 }
 
 /// Refuse to close a Change that holds an open conflict, also when `target` has all its work: the version of the Change
