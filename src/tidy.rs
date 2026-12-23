@@ -1528,7 +1528,7 @@ mod tests {
         let healthy = commit(Some(broken), "readable branch");
         // A shallow boundary is already excluded from the branch walk, while the index still reads its metadata.
         std::fs::write(dir.path().join(".git/shallow"), format!("{broken}\n")).unwrap();
-        let repo = gix::open(dir.path()).unwrap();
+        let repo = crate::repo::open_isolated(dir.path()).unwrap();
         assert!(crate::tidy_squash::branch_commits(&repo, broken, healthy).is_ok());
         assert!(crate::tidy_squash::SquashIndex::build(&repo, broken, None, 100).is_err());
         let mut rows = [row(healthy)];
