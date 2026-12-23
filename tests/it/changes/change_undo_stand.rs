@@ -625,24 +625,48 @@ fn a_review_requested_after_the_saved_head_moved_does_not_stop_the_rerun() {
 }
 
 #[test]
-fn a_rerun_with_a_changed_tracked_file_is_dirty_and_the_named_reset_finishes_it() {
-    for args in [&["undo"][..], &["undo", "--abort"]] {
-        let (fx, id, ws, first, _) = two_stands();
-        killed(&ws, &["undo"], "stand-between");
-        // as a `git reset` that was stopped between two files leaves it
-        fs::write(ws.join("g"), "half\n").unwrap();
-        refused(&ws, &["undo"], "dirty-worktree", &fx, &id, &ws);
+fn a_rerun_with_a_changed_tracked_file_is_dirty_and_stash_leads_out() {
+    for args in [&["redo"][..], &["redo", "--abort"]] {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        commit(&ws, "f", "one\n", "feat: f");
+        save(&fx, &id);
+        fs::write(ws.join("g"), "g\n").unwrap();
+        fs::write(ws.join("h"), "h\n").unwrap();
+        commit(&ws, "f", "two\n", "feat: g and h");
+        save(&fx, &id);
+        let second = head(&ws);
+        run(&ws, &["undo"], 0);
+        killed(&ws, &["redo"], "stand-between");
+        // as a stopped `git reset` leaves it: one file moved, and own files where others come
+        fs::write(ws.join("f"), "two\n").unwrap();
+        fs::write(fx.path.join(".git/info/exclude"), "h\n").unwrap();
+        fs::write(ws.join("g"), "untracked\n").unwrap();
+        fs::write(ws.join("h"), "ignored\n").unwrap();
         let no = run(&ws, args, 1);
+        assert_eq!(no["error"]["code"], "dirty-worktree", "{no}");
         let message = no["error"]["message"].as_str().unwrap();
-        let chosen = reference(&fx, &id, "head");
+        assert!(message.contains("`git stash`"), "{message}");
         assert!(
-            message.contains(&format!("`git reset --hard {chosen}`")),
+            !message.contains("reset") && !message.contains("commit"),
             "{message}"
         );
-        assert!(!message.contains("commit"), "{message}");
-        git(&ws, &["reset", "-q", "--hard", &chosen]);
+        git(&ws, &["stash", "-q"]);
+        let no = run(&ws, args, 1);
+        assert_eq!(no["error"]["code"], "file-in-the-way", "{no}");
+        let message = no["error"]["message"].as_str().unwrap();
+        assert!(message.contains("g, h"), "{message}");
+        for (file, own) in [("g", "untracked\n"), ("h", "ignored\n")] {
+            assert_eq!(fs::read_to_string(ws.join(file)).unwrap(), own, "{args:?}");
+            fs::rename(ws.join(file), fx.path.parent().unwrap().join(file)).unwrap();
+        }
         run(&ws, args, 0);
-        assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first), "{args:?}");
+        assert_eq!(tree(&ws, "HEAD"), tree(&ws, &second), "{args:?}");
+        assert_eq!(reference(&fx, &id, "head"), head(&ws), "{args:?}");
+        assert!(
+            git(&ws, &["stash", "list"]).contains("stash@{0}"),
+            "{args:?}"
+        );
         save(&fx, &id);
     }
 }
