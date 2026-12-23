@@ -228,7 +228,7 @@ Subject matching strips conventional-commit prefixes. It has no additional norma
 suffixes, `fixup!` subjects or Git's generated `Revert "…"` spelling. File overlap is a separate candidate rule.
 
 JSON, additive in schema 2, per branch `similarity` (null where the stage did not run: a proof applies, a gate holds, `--no-similarity`,
-or no branch has any `+` commit to index):
+no branch has any `+` commit to index, or a read failed, with `similarity evidence not computed (...)` in the affected branch's detail):
 `class` (`landed`: all `+` commits at or above the threshold; `modified`: all at or above `threshold_low`, one below the threshold; `partial`: one without candidate, without
 value or below `threshold_low`; `none`: no commit to judge), `threshold`, `threshold_low`, `window_days`, `plus_commits`, `at_or_above`, `min` and `median` (percent with one decimal or null),
 `without_candidate`, `skipped{merges,empty,too_large,shallow}` (`shallow`: commits of the base left out of the index), `bounds{candidates_cut,main_commits_indexed}` and
