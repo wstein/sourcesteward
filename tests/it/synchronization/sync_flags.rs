@@ -443,6 +443,50 @@ impl S {
 }
 
 #[test]
+fn a_gitlink_update_refuses_dirty_submodule_with_an_empty_module_path() {
+    let s = sub_setup();
+    // An empty path in an unrelated declaration makes the ordinary submodule status constructor fail.
+    let modules = s.ws.join(".gitmodules");
+    let text = std::fs::read_to_string(&modules).unwrap();
+    std::fs::write(
+        &modules,
+        format!("{text}\n[submodule \"incomplete\"]\n\tpath =\n"),
+    )
+    .unwrap();
+    s.w.git(&s.ws, &["add", ".gitmodules"]);
+    s.w.git(&s.ws, &["commit", "-q", "-m", "incomplete declaration"]);
+    s.pin_ahead();
+    let tree = s.w.git(&s.ws, &["write-tree"]);
+    let target = s.w.git(
+        &s.ws,
+        &["commit-tree", &tree, "-p", "HEAD", "-m", "update gitlink"],
+    );
+    s.w.git(&s.ws, &["read-tree", "HEAD"]);
+    std::fs::write(s.c.join("c.txt"), "local edits\n").unwrap();
+    let before = s.super_state();
+    s.w.git(&s.ws, &["config", "user.name", "T"]);
+    s.w.git(&s.ws, &["config", "user.email", "t@example.com"]);
+    let repo = stw::repo::open_isolated(&s.ws).unwrap();
+    assert!(gix::status::index_worktree::BuiltinSubmoduleStatus::new(
+        repo.clone().into_sync(),
+        gix::status::Submodule::AsConfigured { check_dirty: true }
+    )
+    .is_err());
+    let err = stw::sync::fast_forward::fast_forward(&repo, target.parse().unwrap(), "origin/main")
+        .unwrap_err();
+    assert!(
+        matches!(err, stw::sync::fast_forward::FfError::Overlap(ref paths) if paths == &["c"]),
+        "{err:?}"
+    );
+    assert_eq!(s.super_state(), before);
+    assert_eq!(s.head(), s.c1);
+    assert_eq!(
+        std::fs::read_to_string(s.c.join("c.txt")).unwrap(),
+        "local edits\n"
+    );
+}
+
+#[test]
 fn a_pinned_submodule_moves_to_the_recorded_commit_and_nothing_else_changes() {
     let s = sub_setup();
     s.pin_ahead();
