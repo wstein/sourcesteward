@@ -238,7 +238,10 @@ fn check(
     };
     if let Some(chosen) = chosen {
         // an interrupted run goes on only from where it was or where it went
-        if [change.head, head].iter().any(|c| *c != was && *c != chosen) {
+        if [change.head, head]
+            .iter()
+            .any(|c| *c != was && *c != chosen)
+        {
             return Err(moved(format!(
                 "{cid} is at {} and its worktree at {}, neither the stand before nor the one chosen \
                  (note the commit, then `git reset --keep {}` there)",
@@ -330,7 +333,9 @@ impl StandReturn {
             }
             committer.time.seconds += 1;
         }
-        Err(Refusal::failed("no new commit for the stand could be written"))
+        Err(Refusal::failed(
+            "no new commit for the stand could be written",
+        ))
     }
 
     /// Move the saved head to `to` (one ref transaction with exact old values), then HEAD and files of the worktree.

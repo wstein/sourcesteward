@@ -58,11 +58,20 @@ fn two_stands() -> (Fx, String, PathBuf, String, String) {
 /// Saved head, HEAD and files are one new stand with the content of `of`.
 fn assert_stand(fx: &Fx, id: &str, ws: &Path, of: &str, never: &[&str]) {
     let now = head(ws);
-    assert!(!never.contains(&now.as_str()), "an old commit came back: {now}");
+    assert!(
+        !never.contains(&now.as_str()),
+        "an old commit came back: {now}"
+    );
     assert_eq!(reference(fx, id, "head"), now);
     assert_eq!(tree(ws, &now), tree(ws, of));
-    assert_eq!(git(ws, &["rev-parse", &format!("{now}^")]), git(ws, &["rev-parse", &format!("{of}^")]));
-    assert_eq!(git(ws, &["log", "-1", "--format=%an %ae %ad%n%B", &now]), git(ws, &["log", "-1", "--format=%an %ae %ad%n%B", of]));
+    assert_eq!(
+        git(ws, &["rev-parse", &format!("{now}^")]),
+        git(ws, &["rev-parse", &format!("{of}^")])
+    );
+    assert_eq!(
+        git(ws, &["log", "-1", "--format=%an %ae %ad%n%B", &now]),
+        git(ws, &["log", "-1", "--format=%an %ae %ad%n%B", of])
+    );
     assert_eq!(git(ws, &["status", "--porcelain"]), "");
 }
 
@@ -77,7 +86,10 @@ fn refused(dir: &Path, args: &[&str], code: &str, fx: &Fx, id: &str, ws: &Path) 
 fn a_saved_stand_comes_back_as_a_new_patch_set_and_redo_and_undo_go_on() {
     let (fx, id, ws, first, second) = two_stands();
     let done = run(&ws, &["undo"], 0);
-    assert!(done["operation"].as_str().unwrap().starts_with("undo-"), "{done}");
+    assert!(
+        done["operation"].as_str().unwrap().starts_with("undo-"),
+        "{done}"
+    );
     assert_stand(&fx, &id, &ws, &first, &[&first, &second]);
     assert!(!ws.join("g").exists());
     let back = head(&ws);
@@ -88,8 +100,24 @@ fn a_saved_stand_comes_back_as_a_new_patch_set_and_redo_and_undo_go_on() {
     assert_stand(&fx, &id, &ws, &first, &[&first, &second, &back, &again]);
     // the history stays: every earlier head is a predecessor, and the review reads the sequence
     let facts = record(&fx, &id);
-    assert_eq!(facts["facts"].as_array().unwrap().iter().filter(|f| f["k"] == "edge" && f["kind"] == "undo").count(), 3, "{facts}");
-    let preds = git(&fx.path, &["for-each-ref", "--format=%(objectname)", &format!("refs/stw/changes/{id}/pred/")]);
+    assert_eq!(
+        facts["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["k"] == "edge" && f["kind"] == "undo")
+            .count(),
+        3,
+        "{facts}"
+    );
+    let preds = git(
+        &fx.path,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            &format!("refs/stw/changes/{id}/pred/"),
+        ],
+    );
     for old in [&second, &back, &again] {
         assert!(preds.contains(old.as_str()), "{old}: {preds}");
     }
@@ -124,8 +152,16 @@ fn after_an_undo_land_sees_one_work_head() {
         git(&ws, &["reset", "-q", "--hard"]);
         commit(&ws, "i", "i\n", "feat: i");
         save(&fx, &id);
-        let plan = run(&fx.path, &["change", "land", &id, "--into", "main", "--dry-run"], 0);
-        assert_eq!(plan["work_heads"], json!([head(&ws)]), "{committed}: {plan}");
+        let plan = run(
+            &fx.path,
+            &["change", "land", &id, "--into", "main", "--dry-run"],
+            0,
+        );
+        assert_eq!(
+            plan["work_heads"],
+            json!([head(&ws)]),
+            "{committed}: {plan}"
+        );
     }
 }
 
@@ -135,7 +171,17 @@ fn vote(fx: &Fx, id: &str, head: &str) {
     run_as(
         &fx.path,
         "rev-1",
-        &["review", "post", id, "--head", head, "--vote", "Code-Review=+2", "--body-file", reason.to_str().unwrap()],
+        &[
+            "review",
+            "post",
+            id,
+            "--head",
+            head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
         &[],
         0,
     );
@@ -162,11 +208,26 @@ fn a_clear_stays_with_its_head_and_an_open_request_refuses_the_undo() {
     let now = head(&ws);
     let no = run(
         &fx.path,
-        &["change", "land", &id, "--into", "refs/heads/main", "--reviewed", "--expect-head", &now, "--expect-target", &target, "--dry-run"],
+        &[
+            "change",
+            "land",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--reviewed",
+            "--expect-head",
+            &now,
+            "--expect-target",
+            &target,
+            "--dry-run",
+        ],
         1,
     );
     assert_eq!(no["outcome"], "refused", "{no}");
-    assert!(no["error"]["code"].as_str().unwrap().starts_with("review"), "{no}");
+    assert!(
+        no["error"]["code"].as_str().unwrap().starts_with("review"),
+        "{no}"
+    );
 }
 
 #[test]
@@ -190,10 +251,33 @@ fn local_work_another_agent_and_a_closed_change_refuse_the_undo() {
     // another worktree
     let op = run(&ws, &["undo", "--dry-run"], 0);
     assert_eq!(op["outcome"], "planned", "{op}");
-    let named = git(&fx.path, &["for-each-ref", "--format=%(refname)", "refs/stw/op/"]);
-    let save_op = named.lines().filter_map(|l| l.split('/').nth(3)).filter(|i| i.starts_with("save-")).max().unwrap().to_string();
-    refused(&fx.path, &["undo", &save_op], "foreign-operation", &fx, &id, &ws);
-    refused(&fx.path, &["undo", &save_op, "--force"], "foreign-operation", &fx, &id, &ws);
+    let named = git(
+        &fx.path,
+        &["for-each-ref", "--format=%(refname)", "refs/stw/op/"],
+    );
+    let save_op = named
+        .lines()
+        .filter_map(|l| l.split('/').nth(3))
+        .filter(|i| i.starts_with("save-"))
+        .max()
+        .unwrap()
+        .to_string();
+    refused(
+        &fx.path,
+        &["undo", &save_op],
+        "foreign-operation",
+        &fx,
+        &id,
+        &ws,
+    );
+    refused(
+        &fx.path,
+        &["undo", &save_op, "--force"],
+        "foreign-operation",
+        &fx,
+        &id,
+        &ws,
+    );
 
     run(&fx.path, &["change", "abandon", &id], 0);
     let gone = run(&fx.path, &["undo", &save_op, "--force"], 1);
@@ -212,11 +296,21 @@ fn an_untracked_file_in_the_way_refuses_the_redo() {
 fn a_published_change_keeps_its_saved_stands() {
     let (fx, id, ws, _, second) = two_stands();
     let remote = fx.path.parent().unwrap().join("remote.git");
-    git(&fx.path, &["init", "-q", "--bare", remote.to_str().unwrap()]);
-    git(&fx.path, &["remote", "set-url", "origin", remote.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git(
+        &fx.path,
+        &["remote", "set-url", "origin", remote.to_str().unwrap()],
+    );
     run(&fx.path, &["review", "start", &id], 0);
     vote(&fx, &id, &second);
-    run(&fx.path, &["change", "publish", &id, "--branch", "topic"], 0);
+    run(
+        &fx.path,
+        &["change", "publish", &id, "--branch", "topic"],
+        0,
+    );
     refused(&ws, &["undo"], "published", &fx, &id, &ws);
 }
 
@@ -255,9 +349,26 @@ fn the_restack_of_prepare_is_taken_back_with_its_base() {
     vote(&fx, &id, &first);
     let base = |fx: &Fx| run(&fx.path, &["change", "show", &id], 0)["change"]["base"].clone();
     let old_base = base(&fx);
-    git(&fx.path, &["commit", "-q", "--allow-empty", "-m", "main moves"]);
+    git(
+        &fx.path,
+        &["commit", "-q", "--allow-empty", "-m", "main moves"],
+    );
     let target = git(&fx.path, &["rev-parse", "main"]);
-    run(&fx.path, &["change", "prepare", &id, "--into", "refs/heads/main", "--expect-head", &first, "--expect-target", &target], 0);
+    run(
+        &fx.path,
+        &[
+            "change",
+            "prepare",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &first,
+            "--expect-target",
+            &target,
+        ],
+        0,
+    );
     let prepared = head(&ws);
     assert_eq!(base(&fx), json!(target));
     run(&ws, &["undo"], 0);
@@ -268,7 +379,10 @@ fn the_restack_of_prepare_is_taken_back_with_its_base() {
 #[test]
 fn an_older_save_and_a_resume_after_new_work_are_refused() {
     let (fx, id, ws, _, _) = two_stands();
-    let older = run(&ws, &["undo", "--dry-run"], 0)["target"].as_str().unwrap().to_string();
+    let older = run(&ws, &["undo", "--dry-run"], 0)["target"]
+        .as_str()
+        .unwrap()
+        .to_string();
     commit(&ws, "h", "h\n", "feat: h");
     save(&fx, &id);
     refused(&ws, &["undo", &older], "moved-since", &fx, &id, &ws);
@@ -321,7 +435,10 @@ const WRITE_POINTS: [&str; 12] = [
 
 #[test]
 fn a_kill_at_every_write_point_is_finished_or_aborted_and_save_works() {
-    let moved_from = WRITE_POINTS.iter().position(|p| *p == "stand-after-refs").unwrap();
+    let moved_from = WRITE_POINTS
+        .iter()
+        .position(|p| *p == "stand-after-refs")
+        .unwrap();
     for cmd in ["undo", "redo"] {
         for (i, at) in WRITE_POINTS.iter().enumerate() {
             for abort in [false, true] {
@@ -337,7 +454,10 @@ fn a_kill_at_every_write_point_is_finished_or_aborted_and_save_works() {
                 // a run that wrote its record is closed by the owner only
                 if i > 1 && *at != "after-undone-by" {
                     let other = run_as(&ws, "author-2", &[cmd, "--abort"], &[], 1);
-                    assert_eq!(other["error"]["code"], "claimed-by-other", "{case}: {other}");
+                    assert_eq!(
+                        other["error"]["code"], "claimed-by-other",
+                        "{case}: {other}"
+                    );
                 }
                 let content = if abort {
                     let recorded = i > 1 && *at != "after-undone-by";
@@ -345,7 +465,11 @@ fn a_kill_at_every_write_point_is_finished_or_aborted_and_save_works() {
                     if !recorded {
                         assert_eq!(out["error"]["code"], "nothing-to-abort", "{case}: {out}");
                     }
-                    if i >= moved_from { &wanted } else { &old }
+                    if i >= moved_from {
+                        &wanted
+                    } else {
+                        &old
+                    }
                 } else {
                     if *at != "after-undone-by" {
                         run(&ws, &[cmd], 0);
@@ -409,7 +533,10 @@ fn the_report_and_the_oplog_name_the_new_commit() {
         assert_eq!(done["refs"][0]["from"], before.as_str(), "{cmd}: {done}");
         assert_eq!(done["refs"][0]["to"], now.as_str(), "{cmd}: {done}");
         let log = fs::read_to_string(fx.path.join(".git/stw/oplog/refs.log")).unwrap();
-        assert!(log.contains(&format!("\t{before}\t{now}\trefs/stw/changes/{id}/head\t")), "{cmd}: {log}");
+        assert!(
+            log.contains(&format!("\t{before}\t{now}\trefs/stw/changes/{id}/head\t")),
+            "{cmd}: {log}"
+        );
         before = now;
     }
 }
