@@ -1015,6 +1015,12 @@ fn the_name_column_counts_terminal_columns_and_widens_for_a_long_name() {
     let all = repos(&[long]);
     let wide = 2 + "grp/".len() + long.width() + 1;
     assert_eq!(branch_at(&all), [wide; 4], "{all:?}");
+    // beyond 60 columns a name indents its own row only
+    let endless = "x".repeat(70);
+    let mut columns = branch_at(&repos(&[&endless]));
+    columns.sort_unstable();
+    let own = 2 + "grp/".len() + endless.len() + 1;
+    assert_eq!(columns, [wide, wide, wide, wide, own]);
 }
 
 #[test]

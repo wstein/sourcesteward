@@ -667,7 +667,7 @@ Text (the blocks of the default text are not printed):
 
     <a> of <n> repositories need attention
 
-`depth<=` is printed when a directory was scanned. `<mark>` is `!` when the repository has an attention reason (`reasons()` unchanged), else a blank; `<key>` is padded to 28 terminal columns, or to the longest key.
+`depth<=` is printed when a directory was scanned. `<mark>` is `!` when the repository has an attention reason (`reasons()` unchanged), else a blank; `<key>` is padded to 28 terminal columns, or to the longest key of up to 60 columns; a longer one shifts its own row only.
 `<sync>` is `<upstream> +<ahead>/-<behind>`, `no upstream`, `upstream gone`, `(unborn)` or `-` (detached; the branch column then
 shows `(<head>)`). `<dirty>` is `clean` or the non-zero counts `<n> conflicts <n> staged <n> unstaged <n> untracked`. `<chain>` is the
 local upstream chain of the current branch, top-most local parent first (`main<-a<-b`), `-` without a local parent. A local parent

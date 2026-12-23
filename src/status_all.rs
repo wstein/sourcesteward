@@ -481,8 +481,10 @@ fn total_cell(s: Source) -> String {
     }
 }
 
-/// Columns of the repository name; a longer name widens the column for the whole list.
+/// Columns of the repository name; a longer name widens the column for the whole list, up to
+/// [`NAME_WIDTH_MAX`]: a name beyond that shifts only its own row.
 const NAME_WIDTH: usize = 28;
+const NAME_WIDTH_MAX: usize = 60;
 
 /// The text of `status PATH..`; `paths` are the arguments as given, `scan` is set when a directory was scanned and
 /// `note_code` is the code of the GitHub note of the run (`offline`, `no-token`).
@@ -512,7 +514,11 @@ pub fn render(
         .map(|s| status::escape_for_text(s.label()))
         .collect();
     // columns of the terminal, not characters: a wide character takes two, a combining mark none
-    let width = names.iter().map(|n| n.width()).fold(NAME_WIDTH, usize::max);
+    let width = names
+        .iter()
+        .map(|n| n.width())
+        .filter(|n| *n <= NAME_WIDTH_MAX)
+        .fold(NAME_WIDTH, usize::max);
     for (s, name) in list.iter().zip(&names) {
         let mark = if status::reasons(s).is_empty() {
             ' '
@@ -520,7 +526,7 @@ pub fn render(
             attention += 1;
             '!'
         };
-        let name = format!("{name}{}", " ".repeat(width - name.width()));
+        let name = format!("{name}{}", " ".repeat(width.saturating_sub(name.width())));
         if let Some(e) = &s.error {
             out += &format!("{mark} {name} ({})\n", status::escape_for_text(e));
             // the unreadable ref is why the repository could not be read
