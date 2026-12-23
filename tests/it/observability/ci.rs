@@ -47,17 +47,22 @@ fn cr(sha: &str, status: &str, conclusion: Option<&str>) -> Value {
 #[derive(Clone)]
 struct Gh {
     routes: Vec<(String, u16, Value)>,
+    /// Further pages of the run list; page 1 is the route.
+    pages: Vec<Vec<Value>>,
 }
 
 impl Gh {
     fn new() -> Gh {
-        Gh { routes: Vec::new() }
-            .set("", 200, json!({"default_branch": "main"}))
-            .set(
-                "/actions/runs",
-                200,
-                json!({"total_count": 0, "workflow_runs": []}),
-            )
+        Gh {
+            routes: Vec::new(),
+            pages: Vec::new(),
+        }
+        .set("", 200, json!({"default_branch": "main"}))
+        .set(
+            "/actions/runs",
+            200,
+            json!({"total_count": 0, "workflow_runs": []}),
+        )
     }
     fn set(mut self, tail: &str, status: u16, body: Value) -> Gh {
         let path = format!("/repos/test/fixture{tail}");
@@ -87,8 +92,23 @@ impl Gh {
             json!({"total_count": jobs.len(), "jobs": jobs}),
         )
     }
+    fn run_pages(self, mut pages: Vec<Vec<Value>>) -> Gh {
+        let first = pages.remove(0);
+        let mut gh = self.runs(first);
+        gh.pages = pages;
+        gh
+    }
     fn start(self) -> FakeRoutes {
-        FakeRoutes::start(move |path, _| {
+        FakeRoutes::start(move |path, query| {
+            let page: usize = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("page="))
+                .map_or(1, |n| n.parse().unwrap());
+            if path.ends_with("/actions/runs") && page > 1 {
+                let runs = self.pages.get(page - 2).cloned().unwrap_or_default();
+                let body = json!({"total_count": runs.len(), "workflow_runs": runs});
+                return (200, vec![], body.to_string());
+            }
             let (status, body) = self
                 .routes
                 .iter()
@@ -255,10 +275,12 @@ fn the_newest_run_of_each_workflow_counts_and_pull_request_runs_are_left_out() {
 
 #[test]
 fn a_cancelled_job_without_a_runner_is_told_apart_from_a_failure() {
-    let v = doc(two_commits());
+    let (v, code, _) = doc_of(&status_fixture(), two_commits(), &["--jobs", "all"]);
+    assert_eq!(code, 0, "{v}");
     let j = &v["commits"][0]["workflows"][0]["jobs"];
     assert_eq!(j[0]["name"], "macos");
     assert_eq!(j[0]["no_runner"], true);
+    assert_eq!(j[0]["never_started"], true);
     assert_eq!(j[0]["waited_seconds"], 1200);
     assert_eq!(j[0]["started_at"], Value::Null);
     assert_eq!(j[1]["no_runner"], false);
@@ -455,4 +477,318 @@ fn the_text_names_commit_class_workflow_and_job() {
         "{text}"
     );
     assert!(text.contains("linux: failure, waited 30s"), "{text}");
+}
+
+/// One commit with one run of one workflow, its check runs and its jobs.
+fn one(status: &str, conclusion: Option<&str>, checks: Vec<Value>, jobs: Vec<Value>) -> Gh {
+    Gh::new()
+        .runs(vec![run_of(
+            40,
+            1,
+            NEW,
+            "push",
+            "2026-11-17T10:00:00Z",
+            status,
+            conclusion,
+        )])
+        .commit(NEW, checks)
+        .jobs(40, jobs)
+}
+
+#[test]
+fn a_listed_run_that_runs_or_failed_is_never_green() {
+    let ok = || vec![cr(NEW, "completed", Some("success"))];
+    for (status, conclusion, class) in [
+        ("in_progress", None, "pending"),
+        ("queued", None, "pending"),
+        ("completed", Some("startup_failure"), "red"),
+        ("completed", Some("failure"), "red"),
+        ("completed", Some("success"), "green"),
+    ] {
+        let v = doc(one(status, conclusion, ok(), vec![]));
+        assert_eq!(v["commits"][0]["class"], class, "{status} {conclusion:?}");
+    }
+    // red before pending, whichever side has it
+    let v = doc(one(
+        "in_progress",
+        None,
+        vec![cr(NEW, "completed", Some("failure"))],
+        vec![],
+    ));
+    assert_eq!(v["commits"][0]["class"], "red");
+    // no check run at all: the runs still count
+    let v = doc(one("completed", Some("startup_failure"), vec![], vec![]));
+    assert_eq!(v["commits"][0]["class"], "red");
+}
+
+#[test]
+fn no_runner_needs_evidence() {
+    let quick = json!({"name": "a", "status": "completed", "conclusion": "cancelled", "runner_id": 0, "steps": [],
+        "created_at": "2026-11-17T10:00:00Z", "started_at": "2026-11-17T10:00:00Z",
+        "completed_at": "2026-11-17T10:00:03Z"});
+    let silent = json!({"name": "b", "status": "completed", "conclusion": "cancelled",
+        "created_at": "2026-11-17T10:00:00Z", "started_at": "2026-11-17T10:00:00Z",
+        "completed_at": "2026-11-17T10:20:00Z"});
+    let v = doc(one(
+        "completed",
+        Some("cancelled"),
+        vec![],
+        vec![quick, silent],
+    ));
+    let j = &v["commits"][0]["workflows"][0]["jobs"];
+    assert_eq!(
+        (j[0]["never_started"].clone(), j[0]["no_runner"].clone()),
+        (json!(true), json!(false)),
+        "{v}"
+    );
+    assert_eq!(j[0]["waited_seconds"], 3);
+    assert_eq!(
+        (j[1]["never_started"].clone(), j[1]["no_runner"].clone()),
+        (Value::Null, Value::Null),
+        "{v}"
+    );
+    assert_eq!(j[1]["waited_seconds"], Value::Null);
+}
+
+#[test]
+fn a_job_that_waits_for_an_approval_has_no_wait_for_a_runner() {
+    let gh = one(
+        "waiting",
+        None,
+        vec![],
+        vec![job(
+            "a",
+            "waiting",
+            None,
+            0,
+            "2020-01-01T00:00:00Z",
+            "2020-01-01T00:00:00Z",
+        )],
+    );
+    let v = doc(gh);
+    assert_eq!(
+        v["commits"][0]["workflows"][0]["jobs"][0]["waited_seconds"],
+        Value::Null,
+        "{v}"
+    );
+}
+
+#[test]
+fn only_an_https_url_of_github_is_passed_on() {
+    for url in [
+        "javascript:alert(1)",
+        "http://github.com/test/fixture/actions/runs/1",
+        "https://github.com.evil.test/x",
+    ] {
+        let mut run = run_of(
+            1,
+            1,
+            NEW,
+            "push",
+            "2026-11-17T10:00:00Z",
+            "completed",
+            Some("success"),
+        );
+        run["html_url"] = json!(url);
+        let v = doc(Gh::new().runs(vec![run]).commit(NEW, vec![]));
+        assert_eq!(v["commits"][0]["workflows"][0]["url"], Value::Null, "{url}");
+    }
+}
+
+#[test]
+fn job_lists_are_read_only_for_runs_that_are_not_green_unless_all_are_asked_for() {
+    let (v, _, hits) = doc_of(&status_fixture(), two_commits(), &[]);
+    let green = &v["commits"][1]["workflows"][0];
+    assert_eq!(
+        (green["jobs"].clone(), green["jobs_not_read"].clone()),
+        (Value::Null, json!(true)),
+        "{v}"
+    );
+    assert_eq!(v["commits"][0]["workflows"][0]["jobs_not_read"], false);
+    assert_eq!(hits.len(), 7, "{hits:?}");
+    let (v, _, hits) = doc_of(&status_fixture(), two_commits(), &["--jobs", "all"]);
+    assert_eq!(
+        v["commits"][1]["workflows"][0]["jobs"][0]["name"], "linux",
+        "{v}"
+    );
+    assert_eq!(hits.len(), 8, "{hits:?}");
+}
+
+#[test]
+fn at_most_forty_job_lists_are_read() {
+    let runs: Vec<Value> = (1..=41)
+        .map(|n| {
+            run_of(
+                n,
+                n,
+                NEW,
+                "push",
+                "2026-11-17T10:00:00Z",
+                "completed",
+                Some("failure"),
+            )
+        })
+        .collect();
+    let mut gh = Gh::new().runs(runs).commit(NEW, vec![]);
+    for n in 1..=41 {
+        gh = gh.jobs(n, vec![]);
+    }
+    let (v, _, hits) = doc_of(&status_fixture(), gh, &[]);
+    assert_eq!(hits.iter().filter(|h| h.contains("/jobs")).count(), 40);
+    let cut = v["commits"][0]["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["jobs_error"].as_str().is_some_and(|e| e.contains("40")))
+        .count();
+    assert_eq!(cut, 1, "{v}");
+}
+
+/// A full page of runs of one commit.
+fn full_page(sha: &str, event: &str) -> Vec<Value> {
+    (0..100)
+        .map(|n| {
+            run_of(
+                1000 + n,
+                1,
+                sha,
+                event,
+                "2026-11-17T10:00:00Z",
+                "completed",
+                Some("success"),
+            )
+        })
+        .collect()
+}
+
+fn older_push() -> Vec<Value> {
+    vec![run_of(
+        10,
+        1,
+        OLD,
+        "push",
+        "2026-11-17T08:00:00Z",
+        "completed",
+        Some("success"),
+    )]
+}
+
+fn both_checked(gh: Gh) -> Gh {
+    gh.commit(NEW, vec![]).commit(OLD, vec![])
+}
+
+#[test]
+fn a_full_page_is_followed_by_the_next() {
+    for (event, shas) in [("schedule", vec![NEW, OLD]), ("pull_request", vec![OLD])] {
+        let gh = both_checked(Gh::new().run_pages(vec![full_page(NEW, event), older_push()]));
+        let v = doc(gh);
+        let got: Vec<&str> = v["commits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["sha"].as_str().unwrap())
+            .collect();
+        assert_eq!(got, shas, "{event}");
+        assert_eq!(v["truncated"], Value::Null, "{v}");
+    }
+    // enough commits are complete: no further page is asked for
+    let mut first = full_page(NEW, "push");
+    first[99] = older_push().remove(0);
+    let gh = both_checked(Gh::new().run_pages(vec![first, vec![]]));
+    let (v, code, hits) = doc_of(&status_fixture(), gh, &["--limit", "1"]);
+    assert_eq!((code, v["truncated"].clone()), (0, Value::Null), "{v}");
+    assert_eq!(
+        hits.iter().filter(|h| h.contains("/actions/runs?")).count(),
+        1,
+        "{hits:?}"
+    );
+}
+
+#[test]
+fn past_the_page_bound_the_list_is_cut_and_never_empty_and_read() {
+    let gh = Gh::new().run_pages(vec![full_page(NEW, "schedule"); 7]);
+    let (v, code, hits) = doc_of(&status_fixture(), gh, &[]);
+    assert_eq!((code, v["read"].clone()), (1, json!(false)), "{v}");
+    assert!(v["error"].as_str().unwrap().contains("500"), "{v}");
+    assert_eq!(hits.len(), 6, "{hits:?}");
+    // with some complete commits the list is given and says that it is cut
+    let mut first = full_page(NEW, "schedule");
+    first[0] = run_of(
+        9,
+        1,
+        OLD,
+        "push",
+        "2026-11-17T11:00:00Z",
+        "completed",
+        Some("success"),
+    );
+    let mut pages = vec![first];
+    pages.extend(vec![full_page(NEW, "schedule"); 6]);
+    let v = doc(both_checked(Gh::new().run_pages(pages)));
+    assert_eq!(v["commits"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["truncated"].as_str().unwrap().contains("500"), "{v}");
+}
+
+#[test]
+fn the_trailer_of_the_commit_has_to_name_the_change() {
+    let ids = ["K7M39QW2X4TB0", "K7M39QW2X4TB1"];
+    let named = |id: &str| format!("Stw-Id: {id}");
+    let both = format!("{}\n{}", named(ids[0]), named(ids[1]));
+    for (trailer, records, expected) in [
+        (named("ZZZZZZZZZZZZZ"), 1, None),
+        (named(ids[0]), 1, Some(ids[0])),
+        (String::new(), 1, Some(ids[0])),
+        (named(ids[1]), 2, Some(ids[1])),
+        (String::new(), 2, None),
+        (both.clone(), 2, None),
+        (both, 1, None),
+    ] {
+        let fx = status_fixture();
+        let base = fx.commit(None, &[("b.txt", Some("1\n"))], "base");
+        let tip = fx.commit(
+            Some(base),
+            &[("b.txt", Some("2\n"))],
+            &format!("tip\n\n{trailer}\n"),
+        );
+        let (base, tip) = (base.to_string(), tip.to_string());
+        for id in &ids[..records] {
+            record(&fx, id, "landed", &base, &tip);
+        }
+        let gh = Gh::new()
+            .runs(vec![run_of(
+                2,
+                1,
+                &tip,
+                "push",
+                "2026-11-17T10:00:00Z",
+                "completed",
+                Some("success"),
+            )])
+            .commit(&tip, vec![]);
+        let (v, _, _) = doc_of(&fx, gh, &[]);
+        assert_eq!(
+            v["commits"][0]["change"].as_str(),
+            expected,
+            "{trailer:?} {records}: {v}"
+        );
+    }
+}
+
+#[test]
+fn offline_reads_nothing_and_says_unknown() {
+    let api = two_commits().start();
+    let fx = status_fixture();
+    let o = stw(
+        &api.url,
+        Some(TOKEN),
+        &["ci", &path_str(&fx.path), "--offline", "--json"],
+    );
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        (o.status.code(), v["read"].clone()),
+        (Some(0), json!(false)),
+        "{v}"
+    );
+    assert!(v["error"].as_str().unwrap().contains("--offline"), "{v}");
+    assert!(api.hits().is_empty());
 }

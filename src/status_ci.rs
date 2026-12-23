@@ -80,19 +80,42 @@ pub fn latest_runs(runs: &[WorkflowRun], sha: &str) -> Vec<CheckRun> {
             newest.insert(key, r);
         }
     }
-    newest
-        .into_values()
-        .map(|r| CheckRun {
-            id: r.id,
-            name: format!("{} ({})", r.name, r.event),
-            status: r.status.clone(),
-            conclusion: r.conclusion.clone(),
-            head_sha: r.head_sha.clone(),
-            app: None,
-            started_at: None,
-            completed_at: None,
-        })
-        .collect()
+    newest.into_values().map(as_check).collect()
+}
+
+/// A workflow run as the check run the classification takes.
+fn as_check(r: &WorkflowRun) -> CheckRun {
+    CheckRun {
+        id: r.id,
+        name: format!("{} ({})", r.name, r.event),
+        status: r.status.clone(),
+        conclusion: r.conclusion.clone(),
+        head_sha: r.head_sha.clone(),
+        app: None,
+        started_at: None,
+        completed_at: None,
+    }
+}
+
+/// The stricter of a class from check runs and statuses and the class of the listed runs of the same commit: `red`
+/// before `pending` before `green` before `none`. Check runs alone miss a job that does not exist yet and a workflow
+/// that failed without a job. `stw ci` uses it; `stw status` (`ci_main`) reads the runs only after a 403.
+pub(crate) fn with_runs(
+    class: &'static str,
+    runs: &[&WorkflowRun],
+) -> Result<&'static str, String> {
+    let checks: Vec<CheckRun> = runs.iter().map(|r| as_check(r)).collect();
+    let of_runs = check_class(&checks, &[])?;
+    let rank = |c: &str| {
+        ["none", "green", "pending", "red"]
+            .iter()
+            .position(|x| *x == c)
+    };
+    Ok(if rank(of_runs) > rank(class) {
+        of_runs
+    } else {
+        class
+    })
 }
 
 /// Read the CI of the default branch of `slug`. The `Err` is the cause for the notice, already cut to one line.

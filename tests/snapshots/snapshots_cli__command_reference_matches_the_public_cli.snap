@@ -511,6 +511,15 @@ Options:
 
           [default: 5]
 
+      --jobs <WHICH>
+          Which runs get their job list: needed (not completed or not successful) or all
+
+          [default: needed]
+          [possible values: needed, all]
+
+      --offline
+          Do not talk to GitHub: the CI is then unknown
+
       --json
           Print one JSON object
 

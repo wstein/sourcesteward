@@ -59,7 +59,7 @@ pub(super) fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
     }
 }
 
-fn canonical_line(cid: &str) -> Vec<u8> {
+pub(super) fn canonical_line(cid: &str) -> Vec<u8> {
     [TRAILER, cid.as_bytes()].concat()
 }
 
@@ -69,6 +69,11 @@ fn candidates(message: &[u8]) -> impl Iterator<Item = &[u8]> {
             .get(..TRAILER.len() - 1)
             .is_some_and(|key| key.eq_ignore_ascii_case(&TRAILER[..TRAILER.len() - 1]))
     })
+}
+
+/// The distinct lines of the `Stw-Id` key in a message.
+pub(super) fn key_lines(message: &[u8]) -> BTreeSet<&[u8]> {
+    candidates(message).collect()
 }
 
 fn parse(ctx: &Ctx, message: &[u8]) -> Result<Vec<u8>> {

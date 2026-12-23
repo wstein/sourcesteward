@@ -5,10 +5,12 @@ use std::path::Path;
 use gix::ObjectId;
 
 use super::store::{Ctx, CLOSED, LIVE};
+use super::trailer::{canonical_line, key_lines};
 
 /// For every commit of `shas` that is the last commit of a change: the id of that change. A change without a commit of
-/// its own (head is its base) and an abandoned one do not count. Among several, the `Stw-Id` trailer of the commit
-/// decides; without that none is named. A record that cannot be read is left out.
+/// its own (head is its base) and an abandoned one do not count. A commit with a `Stw-Id` line is given only to the
+/// change the line names, and to none when it has lines of two changes. Without a line the single change counts,
+/// none among several. A record that cannot be read is left out.
 pub(crate) fn ending_at(dir: &Path, shas: &BTreeSet<ObjectId>) -> BTreeMap<ObjectId, String> {
     let Ok(ctx) = Ctx::open(dir) else {
         return BTreeMap::new();
@@ -45,17 +47,13 @@ pub(crate) fn ending_at(dir: &Path, shas: &BTreeSet<ObjectId>) -> BTreeMap<Objec
     found
         .into_iter()
         .filter_map(|(sha, ids)| {
-            let id = match ids.as_slice() {
-                [one] => one.clone(),
-                many => {
-                    let commit = ctx.repo.find_commit(sha).ok()?;
-                    let message = commit.message_raw().ok()?.to_string();
-                    many.iter()
-                        .find(|id| message.lines().any(|l| l == format!("Stw-Id: {id}")))?
-                        .clone()
-                }
-            };
-            Some((sha, id))
+            let commit = ctx.repo.find_commit(sha).ok()?;
+            let lines = key_lines(commit.message_raw().ok()?);
+            let mut named = ids.iter().filter(|id| match lines.first() {
+                Some(line) => lines.len() == 1 && *line == canonical_line(id),
+                None => ids.len() == 1,
+            });
+            Some((sha, named.next()?.clone()))
         })
         .collect()
 }

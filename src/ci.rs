@@ -1,21 +1,26 @@
 //! `stw ci`: the tested commits of the default branch of a repository with a GitHub origin, newest first. A commit is
 //! tested when it has an Actions run on that branch (pull request events are left out). The class of a commit is read
-//! as `stw status` reads `ci_main` (`status_ci::read_class`); the workflows and jobs explain it. Read-only (GET).
-//! What was not read is `unknown` or an error with its cause, never green.
+//! as `stw status` reads `ci_main` (`status_ci::read_class`) and made stricter by the listed runs
+//! (`status_ci::with_runs`); the workflows and jobs explain it. Read-only (GET). What was not read is `unknown` or an
+//! error with its cause, never green.
 //!
-//! Requests of a run: the repository, one page of 100 runs, per commit the check runs and statuses (and the Actions
-//! runs of the commit when check runs are refused), and the jobs of at most `MAX_JOB_READS` runs.
+//! Requests of a run: the repository, at most `BRANCH_RUN_PAGES` pages of 100 runs, per commit the check runs and
+//! statuses (and the Actions runs of the commit when check runs are refused), and at most `MAX_JOB_READS` job
+//! lists.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::github::reads::{Budget, Job, Read, WorkflowRun};
+use crate::github::reads::{Budget, Job, Read, WorkflowRun, BRANCH_RUN_PAGES};
 use crate::github::{parse_utc, Client};
-use crate::status_ci::read_class;
+use crate::status_ci::{read_class, with_runs};
 
 /// The most job lists of one run of the command.
 pub const MAX_JOB_READS: usize = 40;
+
+/// A job without a runner counts as lost by the system only after this wait; a shorter one was likely cancelled.
+const NO_RUNNER_AFTER: i64 = 600;
 
 fn whole<T>(what: &str, r: crate::error::Result<Read<T>>) -> Result<Vec<T>, String> {
     match r.map_err(|e| e.to_string())? {
@@ -26,15 +31,6 @@ fn whole<T>(what: &str, r: crate::error::Result<Read<T>>) -> Result<Vec<T>, Stri
         Read::Denied { message, .. } => Err(message),
         Read::NotFound => Err(format!("{what}: not found")),
         Read::Failed(m) => Err(m),
-    }
-}
-
-/// The runs of the branch and whether older ones were left out.
-fn branch_runs(c: &Client, slug: &str, branch: &str) -> Result<(Vec<WorkflowRun>, bool), String> {
-    match c.branch_runs(slug, branch).map_err(|e| e.to_string())? {
-        Read::Observed(o) if o.items.len() >= 100 => Ok((o.items, true)),
-        Read::Denied { message, .. } => Err(format!("{message}; it needs Actions: Read")),
-        other => whole("Actions runs", Ok(other)).map(|runs| (runs, false)),
     }
 }
 
@@ -71,44 +67,71 @@ fn tested(runs: &[WorkflowRun], cut: bool) -> Vec<(String, Vec<&WorkflowRun>)> {
         .collect()
 }
 
-/// A job with its wait: from its creation to its start, or to now while no runner took it. A job that completed
-/// without ever getting a runner says so (`no_runner`): that is not a failed test.
+/// A job with its wait: from its creation to its start, or to now while it is queued for a runner. A completed job
+/// without a runner and a step never started; only a long such wait before the cancellation is called `no_runner`.
+/// What the answer does not show is null.
 fn job_json(j: &Job, now: i64) -> Value {
     let done = j.status == "completed";
-    let no_runner =
-        done && !j.ran && !matches!(j.conclusion.as_deref(), Some("success" | "skipped"));
-    let started = j.started_at.as_deref().filter(|_| j.ran);
-    let until = if j.ran {
+    let ended_badly = done && !matches!(j.conclusion.as_deref(), Some("success" | "skipped"));
+    let never_started = match j.ran {
+        Some(ran) => Some(ended_badly && !ran),
+        None => (!ended_badly).then_some(false),
+    };
+    let ran = j.ran == Some(true);
+    let started = j.started_at.as_deref().filter(|_| ran);
+    let until = if ran {
         started.and_then(parse_utc)
-    } else if done {
-        j.completed_at
-            .as_deref()
-            .and_then(parse_utc)
-            .filter(|_| no_runner)
+    } else if never_started == Some(true) {
+        j.completed_at.as_deref().and_then(parse_utc)
     } else {
-        Some(now)
+        (j.status == "queued").then_some(now)
     };
     let waited = parse_utc(&j.created_at)
         .zip(until)
         .map(|(from, to)| to - from)
         .filter(|s| *s >= 0);
+    let no_runner = never_started.map(|never| {
+        never
+            && j.conclusion.as_deref() == Some("cancelled")
+            && waited.is_some_and(|s| s >= NO_RUNNER_AFTER)
+    });
     json!({
         "name": j.name, "status": j.status, "conclusion": j.conclusion, "created_at": j.created_at,
-        "started_at": started, "completed_at": j.completed_at, "waited_seconds": waited, "no_runner": no_runner,
+        "started_at": started, "completed_at": j.completed_at, "waited_seconds": waited,
+        "never_started": never_started, "no_runner": no_runner,
     })
 }
 
-fn commits(
-    c: &Client,
-    slug: &str,
-    dir: &Path,
-    limit: usize,
-    now: i64,
-) -> Result<(String, Vec<Value>), String> {
+/// What a run of the command asks for.
+pub struct Ask {
+    /// The most tested commits.
+    pub limit: usize,
+    /// Read the job lists of green runs too.
+    pub all_jobs: bool,
+}
+
+struct Listed {
+    branch: String,
+    commits: Vec<Value>,
+    truncated: Option<String>,
+}
+
+fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Listed, String> {
     let branch = c.default_branch(slug).map_err(|e| e.to_string())?;
-    let (runs, cut) = branch_runs(c, slug, &branch)?;
-    let mut tested = tested(&runs, cut);
-    tested.truncate(limit);
+    let (runs, more) = c
+        .branch_runs(slug, &branch, |runs| tested(runs, true).len() >= ask.limit)
+        .map_err(|e| e.to_string())?;
+    let mut tested = tested(&runs, more);
+    let truncated = (more && tested.len() < ask.limit).then(|| {
+        format!(
+            "only the newest {} runs of the branch were read",
+            BRANCH_RUN_PAGES * 100
+        )
+    });
+    if let (true, Some(why)) = (tested.is_empty(), &truncated) {
+        return Err(format!("no commit is complete: {why}"));
+    }
+    tested.truncate(ask.limit);
     let ids: BTreeSet<gix::ObjectId> = tested
         .iter()
         .filter_map(|(sha, _)| gix::ObjectId::from_hex(sha.as_bytes()).ok())
@@ -123,6 +146,7 @@ fn commits(
                 Err(limited())
             } else {
                 read_class(c, slug, &sha)
+                    .and_then(|(class, source)| Ok((with_runs(class, &runs)?, source)))
             };
             let (class, source, reason) = match class {
                 Ok((class, source)) => (class, Some(source), None),
@@ -131,22 +155,32 @@ fn commits(
             let workflows: Vec<Value> = runs
                 .iter()
                 .map(|r| {
-                    let jobs = if c.rate_limited() {
-                        Err(limited())
+                    // the jobs of a green run explain nothing about the class
+                    let needed = ask.all_jobs
+                        || r.status != "completed"
+                        || !matches!(r.conclusion.as_deref(), Some("success" | "skipped" | "neutral"));
+                    let jobs = if !needed {
+                        None
+                    } else if c.rate_limited() {
+                        Some(Err(limited()))
                     } else if job_reads >= MAX_JOB_READS {
-                        Err(format!("not read: more than {MAX_JOB_READS} runs"))
+                        Some(Err(format!("not read: more than {MAX_JOB_READS} job lists")))
                     } else {
                         job_reads += 1;
-                        whole("jobs", c.run_jobs(slug, r.id, &Budget::default()))
+                        Some(whole("jobs", c.run_jobs(slug, r.id, &Budget::default())))
                     };
                     let (jobs, jobs_error) = match jobs {
-                        Ok(jobs) => (Some(jobs.iter().map(|j| job_json(j, now)).collect::<Vec<_>>()), None),
-                        Err(why) => (None, Some(why.chars().take(200).collect::<String>())),
+                        Some(Ok(jobs)) => (Some(jobs.iter().map(|j| job_json(j, now)).collect::<Vec<_>>()), None),
+                        Some(Err(why)) => (None, Some(why.chars().take(200).collect::<String>())),
+                        None => (None, None),
                     };
+                    // only an https page of GitHub is passed on: a viewer links it
+                    let url = Some(r.html_url.as_str()).filter(|u| u.starts_with("https://github.com/"));
                     json!({
                         "name": r.name, "event": r.event, "status": r.status, "conclusion": r.conclusion,
-                        "attempt": r.run_attempt, "url": r.html_url, "created_at": r.created_at,
+                        "attempt": r.run_attempt, "url": url, "created_at": r.created_at,
                         "updated_at": r.updated_at, "jobs": jobs, "jobs_error": jobs_error,
+                        "jobs_not_read": !needed,
                     })
                 })
                 .collect();
@@ -159,7 +193,11 @@ fn commits(
             })
         })
         .collect();
-    Ok((branch, out))
+    Ok(Listed {
+        branch,
+        commits: out,
+        truncated,
+    })
 }
 
 /// The document of `stw ci`. `slug` is `None` for a repository without a GitHub origin (nothing to read);
@@ -168,23 +206,27 @@ pub fn document(
     dir: &Path,
     slug: Option<&str>,
     client: Result<&Client, String>,
-    limit: usize,
+    ask: &Ask,
     now: i64,
 ) -> Value {
-    let (branch, list, error, requests) = match (slug, client) {
-        (None, _) => (None, Vec::new(), None, 0),
-        (Some(_), Err(why)) => (None, Vec::new(), Some(why), 0),
-        (Some(slug), Ok(c)) => match commits(c, slug, dir, limit, now) {
-            Ok((branch, list)) => (Some(branch), list, None, c.stats().requests),
+    let (listed, error, requests) = match (slug, client) {
+        (None, _) => (None, None, 0),
+        (Some(_), Err(why)) => (None, Some(why), 0),
+        (Some(slug), Ok(c)) => match commits(c, slug, dir, ask, now) {
+            Ok(listed) => (Some(listed), None, c.stats().requests),
             Err(why) => {
                 let why = why.chars().take(300).collect::<String>();
-                (None, Vec::new(), Some(why), c.stats().requests)
+                (None, Some(why), c.stats().requests)
             }
         },
     };
+    let (branch, list, truncated) = match listed {
+        Some(l) => (Some(l.branch), l.commits, l.truncated),
+        None => (None, Vec::new(), None),
+    };
     json!({
         "schema_version": 1, "command": "ci", "repository": slug, "branch": branch, "read": error.is_none(),
-        "error": error, "read_at": now, "requests": requests, "commits": list,
+        "error": error, "truncated": truncated, "read_at": now, "requests": requests, "commits": list,
     })
 }
 
@@ -204,9 +246,13 @@ pub fn render(doc: &Value) -> String {
         let why = crate::github::reads::escape_untrusted(why, 300).0;
         return format!("CI unknown: {why}\n");
     }
+    if let Some(why) = doc["truncated"].as_str() {
+        out.push_str(&format!("list cut: {why}\n"));
+    }
     let list = doc["commits"].as_array().map_or(&[][..], Vec::as_slice);
     if list.is_empty() {
-        return "no tested commit\n".into();
+        out.push_str("no tested commit\n");
+        return out;
     }
     for c in list {
         let short: String = text(&c["sha"]).chars().take(10).collect();
@@ -231,8 +277,11 @@ pub fn render(doc: &Value) -> String {
                 w["attempt"],
                 text(&w["url"])
             ));
-            if w["jobs"].is_null() {
-                out.push_str("    jobs not read\n");
+            if w["jobs_not_read"] == true {
+                out.push_str("    jobs not read (--jobs all)\n");
+            } else if let Some(why) = w["jobs_error"].as_str() {
+                let why = crate::github::reads::escape_untrusted(why, 200).0;
+                out.push_str(&format!("    jobs not read: {why}\n"));
             }
             for j in w["jobs"].as_array().into_iter().flatten() {
                 let state = j["conclusion"]
@@ -242,6 +291,8 @@ pub fn render(doc: &Value) -> String {
                 out.push_str(&format!("    {}: {state}", text(&j["name"])));
                 if j["no_runner"] == true {
                     out.push_str(", no runner");
+                } else if j["never_started"] == true {
+                    out.push_str(", never started");
                 }
                 if let Some(s) = j["waited_seconds"].as_i64() {
                     out.push_str(&format!(", waited {}", wait_text(s)));

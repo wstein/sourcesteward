@@ -9,6 +9,12 @@ pub(super) struct CiArgs {
     /// The most tested commits, 1 to 20
     #[arg(long, value_name = "N", default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=20))]
     limit: u32,
+    /// Which runs get their job list: needed (not completed or not successful) or all
+    #[arg(long, value_name = "WHICH", default_value = "needed", value_parser = ["needed", "all"])]
+    jobs: String,
+    /// Do not talk to GitHub: the CI is then unknown
+    #[arg(long)]
+    offline: bool,
     /// Print one JSON object
     #[arg(long)]
     json: bool,
@@ -24,7 +30,7 @@ pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
         .and_then(|p| repo::top_level(&p))
         .ok_or_else(|| Error::usage("PATH is not inside a repository"))?;
     let slug = repo::slug(&repo::open(&top)?);
-    let gh = GithubState::discover(false);
+    let gh = GithubState::discover(a.offline);
     if let Some(client) = gh.client() {
         client.arm_deadline(DEADLINE);
     }
@@ -35,7 +41,10 @@ pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
         &top,
         slug.as_deref(),
         client,
-        a.limit as usize,
+        &crate::ci::Ask {
+            limit: a.limit as usize,
+            all_jobs: a.jobs == "all",
+        },
         crate::tidy::now_secs(),
     );
     if a.json {
@@ -43,7 +52,8 @@ pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
     } else {
         print!("{}", crate::ci::render(&doc));
     }
-    Ok(if doc["read"] == true {
+    // unknown because `--offline` was asked for is no failure
+    Ok(if doc["read"] == true || a.offline {
         exit::OK
     } else {
         exit::FAILED

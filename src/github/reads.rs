@@ -45,6 +45,9 @@ impl Default for Budget {
     }
 }
 
+/// The most pages of 100 runs `branch_runs` reads.
+pub const BRANCH_RUN_PAGES: usize = 5;
+
 /// Why the token was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Denial {
@@ -198,8 +201,9 @@ pub struct Job {
     pub created_at: String,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
-    /// A runner was assigned or a step is listed.
-    pub ran: bool,
+    /// A runner was assigned or a step is listed; `None` when the answer lacks `runner_id` or `steps` and shows
+    /// neither.
+    pub ran: Option<bool>,
 }
 
 fn parse_job(v: &Value, _b: &Budget) -> Option<Job> {
@@ -213,8 +217,12 @@ fn parse_job(v: &Value, _b: &Budget) -> Option<Job> {
         created_at: esc(&v["created_at"], 40),
         started_at: esc_opt(&v["started_at"], 40),
         completed_at: esc_opt(&v["completed_at"], 40),
-        ran: v["runner_id"].as_u64().is_some_and(|id| id > 0)
-            || v["steps"].as_array().is_some_and(|s| !s.is_empty()),
+        ran: match (v["runner_id"].as_u64(), v["steps"].as_array()) {
+            (Some(id), _) if id > 0 => Some(true),
+            (_, Some(steps)) if !steps.is_empty() => Some(true),
+            (Some(_), Some(_)) => Some(false),
+            _ => None,
+        },
     })
 }
 
@@ -659,24 +667,52 @@ impl Client {
         ))
     }
 
-    /// The newest Actions runs of a branch, one page of 100. A full page is `incomplete` (older runs are not read).
-    pub fn branch_runs(&self, slug: &str, branch: &str) -> Result<Read<WorkflowRun>> {
+    /// The Actions runs of a branch, newest first, page by page until `enough` says so, the list ends or
+    /// `BRANCH_RUN_PAGES` pages are read. The flag says that older runs were not read. A page that fails or has a
+    /// malformed entry fails the read.
+    pub fn branch_runs(
+        &self,
+        slug: &str,
+        branch: &str,
+        enough: impl Fn(&[WorkflowRun]) -> bool,
+    ) -> Result<(Vec<WorkflowRun>, bool)> {
         Self::check_slug(slug)?;
         if !plain_branch_name(branch) {
             return Err(Error::usage(format!(
                 "not a usable branch name: {branch:?}"
             )));
         }
-        let budget = Budget {
-            max_pages: 1,
-            ..Budget::default()
-        };
-        Ok(self.list(
-            &format!("/repos/{slug}/actions/runs?branch={branch}"),
-            &budget,
-            |v| v["workflow_runs"].as_array(),
-            parse_workflow_run,
-        ))
+        let mut runs = Vec::new();
+        for page in 1..=BRANCH_RUN_PAGES {
+            let url = format!(
+                "{}/repos/{slug}/actions/runs?branch={branch}&per_page=100&page={page}",
+                self.base
+            );
+            let v = match self.page(&url, Duration::from_secs(30)) {
+                Page::Json(v) => v,
+                Page::Denied(Denial::Forbidden, _, m) => {
+                    return Err(Error::github(format!("{m}; it needs Actions: Read")))
+                }
+                Page::Denied(_, _, m) | Page::Failed(m) => return Err(Error::github(m)),
+                Page::NotFound => return Err(Error::github("Actions runs: not found")),
+            };
+            let items = v["workflow_runs"]
+                .as_array()
+                .ok_or_else(|| Error::github("Actions runs: unexpected response shape"))?;
+            for item in items {
+                runs.push(
+                    parse_workflow_run(item, &Budget::default())
+                        .ok_or_else(|| Error::github("Actions runs: a malformed entry"))?,
+                );
+            }
+            if items.len() < 100 {
+                return Ok((runs, false));
+            }
+            if enough(&runs) {
+                break;
+            }
+        }
+        Ok((runs, true))
     }
 
     /// The jobs of the latest attempt of a workflow run.
