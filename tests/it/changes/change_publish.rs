@@ -863,6 +863,24 @@ fn a_landed_change_is_published_from_its_closed_record_and_stays_landed() {
 }
 
 #[test]
+fn a_change_rebased_at_land_needs_review_of_the_landed_head() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "landed work");
+    let old = commit(&ws, "work", "work\n", "work");
+    cleared(&fx, &id, &ws, &old, true);
+    commit(&fx.path, "upstream", "upstream\n", "upstream");
+    let landed = json(&fx.path, &["land", &id], 0);
+    assert_eq!(landed["rebased"][0]["old"], old, "{landed}");
+    assert_ne!(git(&fx.path, &["rev-parse", "main"]), old);
+    let refused = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
+    assert_eq!(refused["error"]["code"], "review-required", "{refused}");
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["status"], "landed", "{shown}");
+    assert_eq!(shown["change"]["published"], j!(null), "{shown}");
+}
+
+#[test]
 fn a_landed_change_without_an_independent_clear_is_not_published() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "unreviewed");
