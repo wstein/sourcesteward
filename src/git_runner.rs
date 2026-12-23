@@ -871,6 +871,7 @@ impl Op {
             | Op::CommitSubmodule { .. }
             | Op::SyncMerge { .. }
             | Op::LandFastForward { .. }
+            | Op::Worktree(WorktreeOp::RefreshIndex)
             | Op::ResetKeep { .. } => Version(2, 36, 0),
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
@@ -2100,23 +2101,6 @@ impl Runner {
         input: Option<&[u8]>,
         within: Option<Duration>,
     ) -> std::result::Result<Output, GitError> {
-        let mut within = within;
-        if matches!(op, Op::Worktree(WorktreeOp::MoveHead { .. })) {
-            // A clean worktree can have stale index stat data. Refresh it without staging content;
-            // an actual change or a failed refresh must still stop the move.
-            let start = Instant::now();
-            self.run_limited(repo, Op::Worktree(WorktreeOp::RefreshIndex), None, within)?;
-            if let Some(timeout) = within {
-                within = Some(
-                    timeout
-                        .checked_sub(start.elapsed())
-                        .filter(|remaining| !remaining.is_zero())
-                        .ok_or(GitError::Timeout {
-                            secs: timeout.as_secs().max(1),
-                        })?,
-                );
-            }
-        }
         let argv = self.argv(repo, op.clone())?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
         // `within` covers the version read too
@@ -2148,6 +2132,26 @@ impl Runner {
             refuse_config(&sub, &|section, sub_name, key| {
                 runs_a_command(section, sub_name, key) || section == "filter"
             })?;
+        }
+        let mut within = within;
+        if matches!(
+            op,
+            Op::Worktree(WorktreeOp::MoveHead { .. }) | Op::ResetKeep { .. }
+        ) {
+            // A clean worktree can have stale index stat data. Refresh it without staging content;
+            // an actual change or a failed refresh must still stop the move.
+            let start = Instant::now();
+            self.run_limited(repo, Op::Worktree(WorktreeOp::RefreshIndex), None, within)?;
+            if let Some(timeout) = within {
+                within = Some(
+                    timeout
+                        .checked_sub(start.elapsed())
+                        .filter(|remaining| !remaining.is_zero())
+                        .ok_or(GitError::Timeout {
+                            secs: timeout.as_secs().max(1),
+                        })?,
+                );
+            }
         }
         let mut cmd = Command::new(exe);
         cmd.args(argv).current_dir(repo);

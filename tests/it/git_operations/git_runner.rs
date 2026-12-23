@@ -1495,6 +1495,22 @@ fn change_move_refuses_when_index_refresh_reports_changed_file() {
 }
 
 #[test]
+fn change_move_reset_keep_refreshes_index_metadata() {
+    let (t, runner, repo) = pipe_fixture("exit 0", Duration::from_secs(5));
+    fake_git(&t.path().join("bin"), "2.36.0", "exit 0");
+    let target = stw::git_runner::Hex40::parse(&"a".repeat(40)).unwrap();
+    runner.run(&repo, Op::ResetKeep { target }).unwrap();
+    let log = std::fs::read_to_string(t.path().join("bin/calls.log")).unwrap();
+    let argv: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("ARGV "))
+        .collect();
+    assert_eq!(argv.len(), 2, "expected refresh and then reset");
+    assert!(argv[0].ends_with(" update-index --refresh"), "{}", argv[0]);
+    assert!(argv[1].contains(" reset --keep --quiet "), "{}", argv[1]);
+}
+
+#[test]
 fn a_worktree_diff_accepts_exit_zero_and_one() {
     for code in [0, 1] {
         let (_t, runner, repo) = pipe_fixture(
