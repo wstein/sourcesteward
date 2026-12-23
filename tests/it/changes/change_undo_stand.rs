@@ -656,3 +656,25 @@ fn a_moved_submodule_and_a_touched_file_stop_no_undo() {
     assert_eq!(head(&sub), moved);
     assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "");
 }
+
+// macOS refuses such a file name
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_name_that_is_not_utf8_stops_no_undo() {
+    use std::os::unix::ffi::OsStrExt;
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let odd = ws.join(std::ffi::OsStr::from_bytes(b"n\xff"));
+    fs::write(&odd, "one\n").unwrap();
+    commit(&ws, "f", "one\n", "feat: f");
+    save(&fx, &id);
+    let first = head(&ws);
+    fs::write(&odd, "two\n").unwrap();
+    commit(&ws, "g", "g\n", "feat: g");
+    save(&fx, &id);
+    touch(&odd);
+    run(&ws, &["undo"], 0);
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+    assert_eq!(reference(&fx, &id, "head"), head(&ws));
+    assert_eq!(fs::read(&odd).unwrap(), b"one\n");
+}
