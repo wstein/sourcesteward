@@ -429,13 +429,18 @@ fn groups_of_run(terminal: bool, controlling: bool) -> (String, String) {
             cmd.stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped());
         }
+        // Apple declares TIOCSCTTY as c_uint, while ioctl takes c_ulong.
+        #[cfg(target_vendor = "apple")]
+        let request = libc::c_ulong::from(libc::TIOCSCTTY);
+        #[cfg(not(target_vendor = "apple"))]
+        let request = libc::TIOCSCTTY;
         // SAFETY: pre_exec uses only the session and tty syscalls, with an owned slave descriptor.
         unsafe {
             cmd.pre_exec(move || {
                 if libc::setsid() == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if controlling && libc::ioctl(slave.as_raw_fd(), libc::TIOCSCTTY, 0) == -1 {
+                if controlling && libc::ioctl(slave.as_raw_fd(), request, 0) == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
