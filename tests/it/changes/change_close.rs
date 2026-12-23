@@ -945,3 +945,26 @@ fn only_the_owner_abandons_with_discard_and_the_output_names_one_period() {
     );
     assert!(!text.contains("14 days"), "{text}");
 }
+
+#[test]
+fn abandon_preview_shows_the_reason_without_recording_it() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let args = [
+        "abandon",
+        &id,
+        "--reason",
+        "finished experiment",
+        "--dry-run",
+    ];
+    let doc = json(&fx.path, &args, 0);
+    assert_eq!(doc["reason"], "finished experiment", "{doc}");
+    assert_eq!(doc["writes"], j!([]), "{doc}");
+    let out = stw(&fx.path, &args);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("reason: finished experiment"));
+    assert!(live(&fx, &id));
+    assert!(ws.is_dir());
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
+}

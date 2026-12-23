@@ -41,6 +41,7 @@ pub(super) fn abandon(
             .here()
             .map(|_| trash::fresh_path(ctx, &cid))
             .transpose()?;
+        report.field("reason", json!(reason));
         report.field("trash", json!(to.as_deref().map(p2s)));
         report.field("uncommitted", json!(uncommitted));
         report.text = format!(
@@ -52,6 +53,9 @@ pub(super) fn abandon(
             )),
             uncommitted_text(&uncommitted, "would go"),
         );
+        if let Some(reason) = &reason {
+            let _ = writeln!(report.text, "reason: {reason}");
+        }
         return Ok(report);
     }
     let change = write_update(ctx, &change, &update)?;
