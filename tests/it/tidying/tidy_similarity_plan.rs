@@ -168,6 +168,44 @@ fn unmatched_commits_are_the_branch_commits_without_a_patch_partner_on_main() {
     assert_eq!(unmatched(&w, "merged"), (0, vec![]));
 }
 
+#[test]
+fn unmatched_commits_sort_repeated_patch_ids() {
+    let mut w = world();
+    let changed = text("repeat", &[]);
+    let baseline = base_file();
+    let first = w.on(
+        None,
+        &[("g0.txt", Some(&changed))],
+        "feat: first",
+        T0 - 2 * DAY,
+    );
+    let revert = w.on(
+        Some(first),
+        &[("g0.txt", Some(&baseline))],
+        "revert",
+        T0 - 2 * DAY + 60,
+    );
+    let second = (0..1000)
+        .map(|n| {
+            w.on(
+                Some(revert),
+                &[("g0.txt", Some(&changed))],
+                &format!("feat: again {n}"),
+                T0 - 2 * DAY + 120,
+            )
+        })
+        .find(|id| *id > first)
+        .expect("a repeated patch with an ID larger than the first");
+    w.fx.branch("repeated", second);
+    w.land(&[("g9.txt", Some("other\n"))], "unrelated", T0 - DAY);
+
+    let (with_patch, commits) = unmatched(&w, "repeated");
+    let mut expected = vec![first, revert, second];
+    expected.sort();
+    assert_eq!(with_patch, 3);
+    assert_eq!(commits, expected);
+}
+
 /// The scenarios of the plan tests, one branch each (the commits of a branch are two days old, those on main one day):
 /// `sim` two cherry-picks with a conflict resolution of one line each (97.5 %), `eq` an equal patch, `mod` 90 %,
 /// `part` the same subject with other content, `squash` two commits landed as one, `empty` an empty commit.
@@ -250,6 +288,41 @@ fn a_cherry_pick_with_a_conflict_resolution_is_similar_patches_and_review() {
     assert_eq!(s.report.class, Class::Landed);
     assert_eq!((s.report.plus_commits, s.report.at_or_above), (2, 2));
     assert_eq!((s.high, s.low), (95, 70));
+}
+
+#[test]
+fn similarity_detail_distinguishes_the_minimum_and_median() {
+    let mut w = world();
+    let first = text("n", &[]);
+    let second = text("m", &[]);
+    let a = w.on(None, &[("g0.txt", Some(&first))], "feat: one", T0 - 2 * DAY);
+    let b = w.on(
+        Some(a),
+        &[("g1.txt", Some(&second))],
+        "feat: two",
+        T0 - 2 * DAY + 60,
+    );
+    w.fx.branch("unequal", b);
+    w.land(
+        &[("g0.txt", Some(&text("n", &[5, 6])))],
+        "feat: one",
+        T0 - DAY,
+    );
+    w.land(
+        &[("g1.txt", Some(&text("m", &[7])))],
+        "feat: two",
+        T0 - DAY + 60,
+    );
+
+    let p = plan(&w);
+    let row = get(&p, "unequal");
+    assert_eq!(row.proof, "similar-patches");
+    assert!(row.detail.contains("min 95.0 %"), "{}", row.detail);
+    assert!(row.detail.contains("median 96.3 %"), "{}", row.detail);
+    let json = plan_json(&w, &[]);
+    let figures = &branch_json(&json, "unequal")["similarity"];
+    assert_eq!(figures["min"], 95.0);
+    assert_eq!(figures["median"], 96.3);
 }
 
 #[test]
