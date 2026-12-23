@@ -26,10 +26,17 @@ fn refs_below(repo: &gix::Repository, prefix: &str) -> Vec<String> {
 }
 
 #[test]
-fn ids_have_one_form_and_a_sync_run_gives_one() {
+fn readers_accept_two_id_widths_and_writers_keep_the_old_form() {
     let id = journal::new_id("tidy");
     assert!(journal::valid_id(&id), "{id}");
     assert!(id.starts_with("tidy-"));
+    assert_eq!(id.rsplit_once("Z-").unwrap().1.len(), 4);
+    for good in [
+        "tidy-20261111T123456Z-0a1b",
+        "tidy-20261111T123456Z-0a1b2c3d4e5f",
+    ] {
+        assert!(journal::valid_id(good), "{good}");
+    }
     assert_eq!(
         journal::id_from_run("sync", "20261111T123456123456Z-0a1b2c3d"),
         "sync-20261111T123456Z-0a1b"
@@ -39,11 +46,79 @@ fn ids_have_one_form_and_a_sync_run_gives_one() {
         "tidy",
         "tidy-20261111T123456Z-zzzz",
         "tidy-20261111T123456Z-0a1",
+        "tidy-20261111T123456Z-0a1b2",
+        "tidy-20261111T123456Z-0a1b2c3d",
+        "tidy-20261111T123456Z-0a1b2c3d4e5",
+        "tidy-20261111T123456Z-0a1b2c3d4e5ff",
+        "tidy-20261111T123456Z-0a1b2c3d4e5F",
         "../x-20261111T123456Z-0a1b",
         "Tidy-20261111T123456Z-0a1b",
         "-20261111T123456Z-0a1b",
     ] {
         assert!(!journal::valid_id(bad), "{bad}");
+    }
+}
+
+#[test]
+fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
+    use crate::absorption::absorb_fx::Fx as CliFx;
+    use crate::history::undo::json;
+
+    let fx = CliFx::new();
+    let repo = gix::open(&fx.r).unwrap();
+    let dir = journal::dir_of(&repo);
+    std::fs::create_dir_all(&dir).unwrap();
+    let legacy = "tidy-20261111T123456Z-aaaa";
+    let extended = "tidy-20261111T123456Z-aaaa01234567";
+    let first = "tidy-20261111T123456Z-ffff01234567";
+    let time = 1_794_401_696_000_000u64;
+    for (id, started_us) in [(extended, time + 1), (legacy, time + 1), (first, time)] {
+        let record = serde_json::json!({
+            "type": "operation", "id": id, "command": "tidy",
+            "started_us": started_us, "worktree": fx.r, "state": STATE_COMPLETED,
+            "refs": []
+        });
+        std::fs::write(dir.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+    let (records, damaged) = journal::list_checked(&repo).unwrap();
+    assert!(damaged.is_empty(), "{damaged:?}");
+    assert_eq!(
+        records.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        [first, legacy, extended]
+    );
+    for id in [legacy, extended, first] {
+        assert_eq!(journal::load(&repo, id).unwrap().unwrap().id, id);
+    }
+
+    let out = fx.stw(&["oplog", "operations", "--limit", "1", "--json"]);
+    assert_eq!(out.rc, 0, "{}\n{}", out.out, out.err);
+    let doc = json(&out);
+    assert_eq!(doc["total"], 3);
+    assert_eq!(doc["operations"][0]["id"], extended);
+    assert_eq!(doc["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["writes"], serde_json::json!([]));
+
+    // Empty records let the dry-run test name resolution without any ref changes.
+    let prefix = "tidy-20261111T123456Z-aaa";
+    let out = fx.stw(&["undo", prefix, "--dry-run", "--json"]);
+    assert_eq!(out.rc, 1, "{}\n{}", out.out, out.err);
+    let doc = json(&out);
+    assert_eq!(doc["error"]["code"], "ambiguous-id");
+    assert_eq!(doc["writes"], serde_json::json!([]));
+    for (typed, expected) in [
+        (legacy, legacy),
+        (extended, extended),
+        ("tidy-20261111T123456Z-aaaa0", extended),
+    ] {
+        let out = fx.stw(&["undo", typed, "--dry-run", "--json"]);
+        assert_eq!(out.rc, 1, "{}\n{}", out.out, out.err);
+        let doc = json(&out);
+        assert_eq!(doc["error"]["code"], "nothing-to-undo");
+        assert_eq!(
+            doc["error"]["message"],
+            format!("{expected} changed no ref")
+        );
+        assert_eq!(doc["writes"], serde_json::json!([]));
     }
 }
 

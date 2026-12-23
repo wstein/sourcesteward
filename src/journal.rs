@@ -2,8 +2,9 @@
 //! `stw undo` and `stw redo`. Design: `spikes/stw/cli/README.md`, section 6.4.
 //!
 //! - Place: `<git common dir>/stw/journal/<operation id>.json`, shared by all linked worktrees (directories `0700`,
-//!   files `0600`, no symbolic link). The ID is `<command>-<YYYYMMDD>T<HHMMSS>Z-<4 hex>`. A workspace run writes one
-//!   record per repository with the same ID.
+//!   files `0600`, no symbolic link). An ID has the form `<command>-<YYYYMMDD>T<HHMMSS>Z-<hex>`. Readers accept
+//!   four or twelve lowercase hex digits; writers currently emit four. A workspace run writes one record per
+//!   repository with the same ID.
 //! - Order of a change, as in the journal of `sync`: the hold ref of the old value (`refs/stw/op/<id>/<n>`), the record
 //!   with the ref entry in state `prepared`, the change, then the hold ref of the new value (`refs/stw/op/<id>/<n>-after`)
 //!   and the record with the entry in state `completed` or `failed`. A crash leaves a `prepared` entry and the hold of
@@ -258,7 +259,7 @@ impl Record {
     }
 }
 
-/// A valid operation id: `<command>-<YYYYMMDD>T<HHMMSS>Z-<4 hex>`; the form that reaches a path and a ref name.
+/// A valid operation id: `<command>-<YYYYMMDD>T<HHMMSS>Z-<hex>` with four or twelve lowercase hex digits.
 pub fn valid_id(id: &str) -> bool {
     let Some((head, hex)) = id.rsplit_once("Z-") else {
         return false;
@@ -275,7 +276,7 @@ pub fn valid_id(id: &str) -> bool {
             .bytes()
             .enumerate()
             .all(|(i, b)| i == 8 || b.is_ascii_digit())
-        && hex.len() == 4
+        && matches!(hex.len(), 4 | 12)
         && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
