@@ -242,7 +242,12 @@ fn execute(
                 expect,
                 dry_run,
             };
-            let saved = if options.dry_run { None } else { autosave(&ctx, &id)? };
+            let saved = if options.dry_run {
+                None
+            } else {
+                publish::check_destination_before_save(&ctx, &id, &options)?;
+                autosave(&ctx, &id)?
+            };
             // every step after the auto-save goes through `with_autosave`: a refusal reports the save
             let result = (|| {
                 let cid = ctx.resolve_for_write(&id)?;

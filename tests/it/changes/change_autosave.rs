@@ -215,6 +215,18 @@ fn a_publish_refused_before_any_push_step_reports_the_save() {
 }
 
 #[test]
+fn a_publish_to_main_refuses_before_saving_the_worktree() {
+    let fx = fixture();
+    let (id, ws, saved, new) = amended(&fx);
+    let doc = change(&fx.path, &["publish", &id, "--branch", "main"], 1);
+    assert_eq!(doc["error"]["code"], "default-branch", "{doc}");
+    no_auto_save(&doc);
+    assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
+    assert_eq!(saved_head(&fx, &id), saved);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
+}
+
+#[test]
 fn a_review_start_that_refuses_its_arguments_reports_the_save() {
     let fx = fixture();
     let (id, _ws, saved, new) = amended(&fx);

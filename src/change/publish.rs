@@ -165,6 +165,24 @@ fn require_publishable(change: &Change) -> Result<()> {
 }
 
 /// Check pure input and local configuration before taking the Change lock.
+/// Reject an explicit integration destination before an open Change is auto-saved.
+/// The ordinary preflight still checks the destination again and handles all other refusals.
+pub(super) fn check_destination_before_save(ctx: &Ctx, typed: &str, options: &Options) -> Result<()> {
+    let Some(branch) = options.branch.as_deref() else {
+        return Ok(());
+    };
+    let Ok(cid) = ctx.resolve_for_write(typed) else {
+        return Ok(());
+    };
+    let Ok(change) = ctx.load(&cid) else {
+        return Ok(());
+    };
+    if change.closed || change.moved_outside() {
+        return Ok(());
+    }
+    check_destination(ctx, &cid, branch, &remote_name(&change, options))
+}
+
 pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
     let change = ctx.load(cid)?;
     require_publishable(&change)?;
