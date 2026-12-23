@@ -1972,6 +1972,20 @@ fn token_stays_out_of_refused_reads() {
 }
 
 #[test]
+fn a_move_named_with_userinfo_in_the_location_gives_the_new_name() {
+    let routes = vec![serde_json::json!({
+        "uri": "repos/o/r/pulls/9",
+        "status": 301,
+        "headers": {"location": "https://u@api.github.com/repos/n/m"},
+    })];
+    let forge = Forge::start(&routes);
+    let reader = WatchHttp::new(TOKEN.into(), forge.base.clone(), "api.github.com".into());
+    let err = reader.pull_detail("o/r", 9, "").unwrap_err();
+    assert_eq!(err.code, Code::RepoMoved);
+    assert_eq!(err.new_name, "n/m");
+}
+
+#[test]
 fn the_reader_has_no_write_path() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/watch_reader");
     for e in std::fs::read_dir(dir).unwrap() {
