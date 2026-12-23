@@ -1,6 +1,28 @@
 //! Command arguments for the Change entry point.
 use super::*;
 
+const ABSORB_HELP: &str = "\
+New in stw (no Go counterpart); limits: docs/worktrees-and-handoff.md, section `stw change absorb`. Without --apply,
+computes the PLAN of folding the staged changes into the commits that own the changed lines (the method of
+git-absorb: the newest commit of the stack whose changes do not commute with the hunk) and writes nothing. --apply
+folds that plan, and only when --plan-sum is the plan's checksum: an op log backup ref is written first. The way back
+is `stw undo ID` (named in the output; index and files are not touched). Git only: a jj or GitButler checkout is
+refused.
+
+Where it works:
+  in the detached worktree of an open change: the stack is the base of the change up to HEAD (no --base and no
+  --max-stack); run `stw change save` afterwards
+  on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
+  no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
+It refuses on the default branch (main, master, the branch origin names), with a detached HEAD outside a change and
+in the worktree of a closed change.
+
+Exit codes:
+  0  a plan was produced (also when every hunk is skipped), or --apply folded the plan
+  1  refused with a typed error code (default-branch, detached-head, change-closed, nothing-staged,
+     plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
+  2  usage error";
+
 #[derive(Args)]
 pub(crate) struct ChangeArgs {
     #[command(subcommand)]
@@ -99,7 +121,8 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         amend: bool,
     },
-    /// Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+    /// Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
+    #[command(after_help = ABSORB_HELP)]
     Absorb {
         /// The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
         #[arg(long)]
@@ -113,6 +136,13 @@ pub(super) enum ChangeCommand {
         /// A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
         #[arg(long)]
         ambiguous_newest: bool,
+        /// Topic branch only: the stack is REV..HEAD (REV an ancestor of HEAD) and the limit does not apply; commits
+        /// of the default branch stay out
+        #[arg(long, value_name = "REV")]
+        base: Option<String>,
+        /// Topic branch only: at most N commits in the stack, without --base [default: 10]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100_000))]
+        max_stack: Option<u32>,
         /// Print the human list (the default)
         #[arg(long, conflicts_with = "json")]
         human: bool,

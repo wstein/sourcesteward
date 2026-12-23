@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2 AND BSD-3-Clause
-//! `stw absorb` (new behavior, no Go counterpart): the read-only PLAN of folding the staged changes into the unpushed
+//! `stw change absorb` (new behavior, no Go counterpart): the read-only PLAN of folding the staged changes into the unpushed
 //! commits that own the changed lines. It computes and writes nothing: no add, commit, rebase, ref, file or index refresh.
 //!
 //! The method is that of git-absorb 0.9.0 (BSD 3-Clause, Copyright (c) 2018 Stephen Jung; see `absorb_commute`): the stack
@@ -7,7 +7,7 @@
 //! contains, up to a merge commit, a commit by another author or the limit; a staged hunk belongs to the newest stack
 //! commit whose changes do not commute with it. The stack and target rules follow `src/stack.rs` and `src/lib.rs` of
 //! git-absorb through the accepted Python spike `spikes/stw/absorb/stw-absorb-plan`, which this module is compared with
-//! (`tests/it/absorption/absorb_oracle.rs`); deviations are listed in README.md, section `stw absorb plan`.
+//! (`tests/it/absorption/absorb_oracle.rs`); deviations are listed in docs/worktrees-and-handoff.md.
 //!
 //! Git boundary: everything is read through gix (refs, commits, trees, the index, blobs, the hunks of a zero-context
 //! Myers diff). The only `git` call is `blame` (`Op::BlameLines`, `via: git`) for the lines a hunk removes: gix has no
@@ -45,6 +45,9 @@ pub struct Options {
     /// (the stack is base..HEAD), HEAD may be detached, and a hunk whose lines come from a commit outside the stack is
     /// skipped as `outside-change`.
     pub change: Option<String>,
+    /// Commits that are never part of the stack, with `--base` too, with everything they reach: the tips of the
+    /// default branches when the command runs on a topic branch.
+    pub protected: Vec<ObjectId>,
 }
 
 /// A refusal with a typed code.
@@ -353,11 +356,11 @@ fn detect_backend(repo: &gix::Repository, top: &Path, start: &Path) -> Result<()
         ),
         (true, false) => fail(
             "unsupported-backend",
-            "jj workspace (.jj found): stw absorb supports Git only and never falls back to Git writes",
+            "jj workspace (.jj found): stw change absorb supports Git only and never falls back to Git writes",
         ),
         (false, true) => fail(
             "unsupported-backend",
-            "GitButler-managed repository: stw absorb supports Git only and never falls back to Git writes",
+            "GitButler-managed repository: stw change absorb supports Git only and never falls back to Git writes",
         ),
         (false, false) => Ok(()),
     }
@@ -681,8 +684,13 @@ impl Planner<'_> {
     /// git-absorb).
     fn walk(&mut self) -> Result<(), Fail> {
         self.remote = self.closure(self.tips("refs/remotes/", None)?)?;
+        let protected = self.closure(self.opts.protected.clone())?;
         let hidden = match self.base {
-            Some(b) => self.closure(vec![b])?,
+            Some(b) => {
+                let mut hidden = self.closure(vec![b])?;
+                hidden.extend(&protected);
+                hidden
+            }
             None => {
                 let heads = self.tips("refs/heads/", Some(&self.ref_name))?;
                 self.closure(heads)?
@@ -746,6 +754,7 @@ impl Planner<'_> {
         self.stack_end = match stack.last().and_then(|r| r.parents.first().copied()) {
             None => "root",
             Some(next) if self.remote.contains(&next) => "published",
+            Some(next) if protected.contains(&next) => "branch",
             Some(next) => {
                 let r = self.rec(next)?;
                 if r.parents.len() > 1 {

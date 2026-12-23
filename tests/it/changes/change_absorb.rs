@@ -84,7 +84,16 @@ fn a_hunk_of_a_commit_below_the_base_is_outside_the_change_and_skipped() {
     assert_eq!(h["assignment"], "skipped", "{doc}");
     assert_eq!(h["reason"], "outside-change", "{doc}");
     assert_eq!(doc["summary"]["absorbed"], 0, "{doc}");
-    let out = stw(&ws, &["absorb", "--apply", "--plan-sum", doc["plan_sum"].as_str().unwrap(), "--json"]);
+    let out = stw(
+        &ws,
+        &[
+            "absorb",
+            "--apply",
+            "--plan-sum",
+            doc["plan_sum"].as_str().unwrap(),
+            "--json",
+        ],
+    );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(err["error"]["code"], "nothing-to-apply", "{err}");
@@ -119,14 +128,22 @@ fn apply_rewrites_only_the_commits_of_the_change_and_moves_the_worktree_head() {
     assert_eq!(done["new_head"], after.as_str(), "{done}");
     assert_ne!(after, before);
     assert_eq!(git(&ws, &["rev-parse", "HEAD~2"]), base, "the base is kept");
-    assert_eq!(git(&ws, &["log", "--format=%s", &format!("{base}..HEAD")]), "own2\nown1");
+    assert_eq!(
+        git(&ws, &["log", "--format=%s", &format!("{base}..HEAD")]),
+        "own2\nown1"
+    );
     assert_eq!(git(&ws, &["show", "HEAD:f"]), new.trim_end());
     assert!(
         git(&ws, &["show", "HEAD~1:f"]).contains("l03 folded"),
         "own1 holds line 3"
     );
     assert!(git(&ws, &["status", "--porcelain"]).is_empty());
-    assert!(done["next"].to_string().contains(&format!("stw change save {id}")), "{done}");
+    assert!(
+        done["next"]
+            .to_string()
+            .contains(&format!("stw change save {id}")),
+        "{done}"
+    );
     // the record is untouched until `stw change save`
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["change"]["head"], before.as_str(), "{shown}");
@@ -151,26 +168,190 @@ fn a_wrong_checksum_and_a_missing_one_write_nothing() {
     assert!(git(&ws, &["for-each-ref", "refs/stw/backup"]).is_empty());
 }
 
-#[test]
-fn outside_the_worktree_of_a_change_it_refuses_and_names_stw_absorb() {
-    let (fx, _id, _ws, _text) = two_commit_change();
-    let doc = json(&fx.path, &["absorb"], 1);
-    assert_eq!(doc["error"]["code"], "not-a-change", "{doc}");
-    assert_eq!(doc["error"]["next"], "stw absorb", "{doc}");
+/// A repository whose branch `topic` holds two commits of the user above `main`.
+fn topic() -> (Fx, String) {
+    let fx = fixture();
+    commit(&fx.path, "f", TEN, "main: f");
+    git(&fx.path, &["switch", "-q", "-c", "topic"]);
+    let text = with_line(TEN, 3, "l03 by one");
+    commit(&fx.path, "f", &text, "one");
+    let text = with_line(&text, 8, "l08 by two");
+    commit(&fx.path, "f", &text, "two");
+    (fx, text)
+}
+
+fn state(dir: &Path) -> String {
+    git(dir, &["for-each-ref"]) + &git(dir, &["ls-files", "-s"]) + &git(dir, &["rev-parse", "HEAD"])
+}
+
+fn refused(dir: &Path, args: &[&str], code: &str, exit: i32) -> Value {
+    let before = state(dir);
+    let doc = json(dir, args, exit);
+    assert_eq!(doc["error"]["code"], code, "{doc}");
     assert_eq!(doc["outcome"], "refused", "{doc}");
+    assert_eq!(state(dir), before, "{args:?} changed the repository");
+    doc
 }
 
 #[test]
-fn base_and_max_stack_are_not_offered() {
+fn on_a_topic_branch_without_a_change_it_folds_into_the_own_unpublished_commits() {
+    let (fx, text) = topic();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let new = with_line(&text, 3, "l03 folded");
+    stage(&fx.path, "f", &new);
+    let doc = plan(&fx.path, &[]);
+    assert_eq!(doc["command"], "change absorb", "{doc}");
+    assert_eq!(
+        (&doc["branch"], &doc["stack_end"]),
+        (&Value::from("topic"), &Value::from("branch")),
+        "{doc}"
+    );
+    assert!(doc["change"].is_null(), "{doc}");
+    assert_eq!(doc["max_stack"], 10, "{doc}");
+    assert_eq!(hunk(&doc, 3)["target"]["subject"], "one", "{doc}");
+    let sum = doc["plan_sum"].as_str().unwrap().to_string();
+    assert_eq!(
+        doc["next"][0]["command"],
+        format!("stw change absorb --apply --plan-sum {sum}"),
+        "{doc}"
+    );
+    let before = git(&fx.path, &["rev-parse", "HEAD"]);
+    let done = json(&fx.path, &["absorb", "--apply", "--plan-sum", &sum], 0);
+    assert_eq!(done["outcome"], "done", "{done}");
+    assert_eq!(done["writes"], serde_json::json!(["local-ref"]), "{done}");
+    assert_eq!(git(&fx.path, &["symbolic-ref", "HEAD"]), "refs/heads/topic");
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
+    assert_eq!(git(&fx.path, &["show", "HEAD:f"]), new.trim_end());
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", done["backup_ref"].as_str().unwrap()]
+        ),
+        before
+    );
+}
+
+#[test]
+fn a_base_below_the_default_branch_does_not_make_its_commits_targets() {
+    let (fx, text) = topic();
+    stage(&fx.path, "f", &with_line(&text, 3, "l03 folded"));
+    let root = git(&fx.path, &["rev-list", "--max-parents=0", "HEAD"]);
+    let doc = plan(&fx.path, &["--base", &root]);
+    let stack: Vec<&str> = doc["stack"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["subject"].as_str().unwrap())
+        .collect();
+    assert_eq!(stack, ["two", "one"], "{doc}");
+    assert_eq!(doc["stack_end"], "branch", "{doc}");
+    let sum = doc["plan_sum"].as_str().unwrap();
+    assert_eq!(
+        doc["next"][0]["command"],
+        format!("stw change absorb --base {root} --apply --plan-sum {sum}"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn on_the_default_branch_it_refuses() {
+    let (fx, _text) = topic();
+    git(&fx.path, &["switch", "-q", "main"]);
+    stage(&fx.path, "f", &with_line(TEN, 3, "x"));
+    refused(&fx.path, &["absorb"], "default-branch", 1);
+    refused(
+        &fx.path,
+        &["absorb", "--apply", "--plan-sum", &"a".repeat(64)],
+        "default-branch",
+        1,
+    );
+    for name in ["master", "Main"] {
+        git(&fx.path, &["switch", "-q", "-c", "tmp"]);
+        git(&fx.path, &["branch", "-q", "-M", "main", "old"]);
+        git(&fx.path, &["branch", "-q", "-m", "tmp", name]);
+        refused(&fx.path, &["absorb"], "default-branch", 1);
+        git(&fx.path, &["branch", "-q", "-m", name, "tmp"]);
+        git(&fx.path, &["branch", "-q", "-m", "old", "main"]);
+        git(&fx.path, &["switch", "-q", "main"]);
+        git(&fx.path, &["branch", "-q", "-D", "tmp"]);
+    }
+}
+
+#[test]
+fn on_the_branch_that_origin_names_as_default_it_refuses() {
+    let (fx, text) = topic();
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/topic", "main"],
+    );
+    git(
+        &fx.path,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/topic",
+        ],
+    );
+    stage(&fx.path, "f", &with_line(&text, 3, "x"));
+    refused(&fx.path, &["absorb"], "default-branch", 1);
+}
+
+#[test]
+fn a_branch_that_is_an_alias_of_the_default_branch_is_refused() {
+    let (fx, _text) = topic();
+    git(
+        &fx.path,
+        &["symbolic-ref", "refs/heads/alias", "refs/heads/main"],
+    );
+    git(&fx.path, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
+    refused(&fx.path, &["absorb"], "default-branch", 1);
+}
+
+#[test]
+fn a_detached_head_outside_a_change_is_refused() {
+    let (fx, text) = topic();
+    git(&fx.path, &["switch", "-q", "--detach"]);
+    stage(&fx.path, "f", &with_line(&text, 3, "x"));
+    let doc = refused(&fx.path, &["absorb"], "detached-head", 1);
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("worktree of a change"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_closed_change_is_refused() {
+    let (fx, id, ws, _text) = two_commit_change();
+    let admin = PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    let marker = fs::read(admin.join("stw-change-marker")).unwrap();
+    json(&fx.path, &["abandon", &id, "--discard"], 0);
+    let other = fx.path.join(".worktrees/left");
+    git(
+        &fx.path,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    let admin = PathBuf::from(git(&other, &["rev-parse", "--absolute-git-dir"]));
+    fs::write(admin.join("stw-change-marker"), marker).unwrap();
+    let doc = json(&other, &["absorb"], 1);
+    assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
+}
+
+#[test]
+fn base_and_max_stack_are_refused_in_the_worktree_of_a_change() {
     let (_fx, _id, ws, _text) = two_commit_change();
     for flag in [&["--base", "HEAD~1"][..], &["--max-stack", "3"][..]] {
         let mut args = vec!["absorb"];
         args.extend_from_slice(flag);
-        let out = stw(&ws, &args);
-        assert_eq!(out.status.code(), Some(2), "{flag:?}: {out:?}");
+        let doc = refused(&ws, &args, "usage", 2);
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("unexpected argument"),
-            "{out:?}"
+            doc["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("topic branch"),
+            "{doc}"
         );
     }
 }
@@ -242,7 +423,10 @@ fn a_fold_into_an_unsaved_commit_leaves_no_second_work_head() {
     let saved = json(&ws, &["save"], 0);
     assert_eq!(saved["change"]["head"], after, "{saved}");
     let kept = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
-    assert!(!kept.contains(&unsaved), "the unsaved commit is replaced: {kept}");
+    assert!(
+        !kept.contains(&unsaved),
+        "the unsaved commit is replaced: {kept}"
+    );
     let landed = json(&fx.path, &["land", &id, "--dry-run"], 0);
     assert_eq!(landed["outcome"], "planned", "{landed}");
 }
@@ -270,7 +454,12 @@ fn two_folds_and_one_save_leave_one_work_head() {
 fn a_fold_then_a_commit_then_one_save_leave_one_work_head() {
     let (fx, id, ws, text) = two_commit_change();
     fold(&ws, &with_line(&text, 3, "l03 first"));
-    commit(&ws, "f", &with_line(&current(&ws), 9, "l09 by own3"), "own3");
+    commit(
+        &ws,
+        "f",
+        &with_line(&current(&ws), 9, "l09 by own3"),
+        "own3",
+    );
     json(&ws, &["save"], 0);
     land_plans(&fx, &id);
 }
@@ -279,7 +468,12 @@ fn a_fold_then_a_commit_then_one_save_leave_one_work_head() {
 fn a_fold_a_commit_and_a_second_fold_then_one_save_leave_one_work_head() {
     let (fx, id, ws, text) = two_commit_change();
     fold(&ws, &with_line(&text, 3, "l03 first"));
-    commit(&ws, "f", &with_line(&current(&ws), 9, "l09 by own3"), "own3");
+    commit(
+        &ws,
+        "f",
+        &with_line(&current(&ws), 9, "l09 by own3"),
+        "own3",
+    );
     fold(&ws, &with_line(&current(&ws), 8, "l08 second"));
     json(&ws, &["save"], 0);
     land_plans(&fx, &id);
@@ -292,7 +486,12 @@ fn a_save_between_the_folds_and_a_commit_before_the_fold_stay_one_head() {
     json(&ws, &["save"], 0);
     fold(&ws, &with_line(&current(&ws), 8, "l08 second"));
     json(&ws, &["save"], 0);
-    commit(&ws, "f", &with_line(&current(&ws), 9, "l09 by own3"), "own3");
+    commit(
+        &ws,
+        "f",
+        &with_line(&current(&ws), 9, "l09 by own3"),
+        "own3",
+    );
     fold(&ws, &with_line(&current(&ws), 9, "l09 folded"));
     json(&ws, &["save"], 0);
     land_plans(&fx, &id);
@@ -319,7 +518,12 @@ fn rebasable(conflict: bool) -> (Fx, String, PathBuf, String, String) {
     own(&ws, "f", &text, "own2");
     json(&ws, &["save"], 0);
     let onto = if conflict {
-        commit(&fx.path, "f", &with_line(TEN, 3, "l03 by main"), "main: line 3")
+        commit(
+            &fx.path,
+            "f",
+            &with_line(TEN, 3, "l03 by main"),
+            "main: line 3",
+        )
     } else {
         commit(&fx.path, "g", "g\n", "main: g")
     };

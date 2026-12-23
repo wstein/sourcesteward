@@ -1,15 +1,27 @@
-//! `stw change absorb`: fold the staged changes into the commits of the current change only.
+//! `stw change absorb`: fold the staged changes into the own commits of a change or of a topic branch.
 //!
-//! The planner and the fold are those of `stw absorb` (`absorb`, `absorb_apply`). What differs is the stack: it is the
-//! base of the change up to the HEAD of its detached worktree, whatever a remote-tracking branch or another local branch
-//! contains; there is no `--base` and no `--max-stack`. A hunk whose lines come from a commit outside the change is
-//! skipped as `outside-change`. The fold moves the detached HEAD of the worktree and leaves the record of the change
-//! alone: `stw change save` is a separate step.
+//! In the worktree of a change the stack is the base of the change up to the HEAD of its detached worktree, whatever a
+//! remote-tracking branch or another local branch contains; there is no `--base` and no `--max-stack`. A hunk whose
+//! lines come from a commit outside the change is skipped as `outside-change`. The fold moves the detached HEAD of the
+//! worktree and leaves the record of the change alone: `stw change save` is a separate step.
+//!
+//! On a topic branch without a change the stack is the commits of the user that no remote-tracking branch and no other
+//! local branch contains (`absorb`); the default branch is never written and its commits are never targets.
+use gix::ObjectId;
 use serde_json::Value;
 
-use super::{id, trailer, Ctx, Refusal, Report, Result};
-use crate::absorb::{self, Fail, Options};
+use super::{id, publish, trailer, Ctx, Refusal, Report, Result};
+use crate::absorb::{self, Fail, Options, Plan};
 use crate::git_runner;
+
+/// The arguments of the command.
+pub(super) struct Request {
+    pub apply: bool,
+    pub plan_sum: Option<String>,
+    pub ambiguous_newest: bool,
+    pub base: Option<String>,
+    pub max_stack: Option<u32>,
+}
 
 /// A refusal of the planner or of the fold, with the code it names.
 fn refused(fail: Fail, next: &str) -> Refusal {
@@ -17,78 +29,193 @@ fn refused(fail: Fail, next: &str) -> Refusal {
 }
 
 /// The id in the marker of the worktree this runs in; a checkout without one is no change.
-fn current(ctx: &Ctx) -> Result<String> {
+fn current(ctx: &Ctx) -> Option<String> {
     let lines = ctx
         .admin_dir(&ctx.top)
         .map(|admin| Ctx::marker(&admin))
         .unwrap_or_default();
     match lines.as_slice() {
-        [kind, cid, ..] if kind == "stw-change" && id::is_canonical(cid) => Ok(cid.clone()),
-        _ => Err(Refusal::new(
-            "not-a-change",
-            "stw change absorb works inside the detached worktree of a change; this is not one. For commits outside a change use `stw absorb`",
-            "stw absorb",
-        )),
+        [kind, cid, ..] if kind == "stw-change" && id::is_canonical(cid) => Some(cid.clone()),
+        _ => None,
     }
 }
 
-pub(super) fn run(
-    ctx: &Ctx,
-    apply: bool,
-    plan_sum: Option<&str>,
-    ambiguous_newest: bool,
-) -> Result<Report> {
-    let cid = current(ctx)?;
-    let _lock = apply.then(|| ctx.lock(&cid)).transpose()?;
-    // the same checks as `change commit`: an open change, its recorded worktree, a detached HEAD, no Git operation
-    let admin = trailer::worktree(ctx, &cid)?;
-    trailer::detached_head(ctx, &admin)?;
-    let change = ctx.load(&cid)?;
+fn cwd() -> std::path::PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    std::fs::canonicalize(&cwd).unwrap_or(cwd)
+}
+
+pub(super) fn run(ctx: &Ctx, request: Request) -> Result<Report> {
     if let Some(fail) = absorb::environment_override() {
         return Err(refused(fail, "stw change absorb"));
     }
+    match current(ctx) {
+        Some(cid) => in_change(ctx, &cid, &request),
+        None => on_topic(ctx, &request),
+    }
+}
+
+fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
+    if request.base.is_some() || request.max_stack.is_some() {
+        return Err(Refusal::usage(
+            "usage",
+            "--base and --max-stack belong to a topic branch; the stack of a change is its base up to HEAD",
+            "stw change absorb",
+        ));
+    }
+    let _lock = request.apply.then(|| ctx.lock(cid)).transpose()?;
+    // the same checks as `change commit`: an open change, its recorded worktree, a detached HEAD, no Git operation
+    let admin = trailer::worktree(ctx, cid)?;
+    trailer::detached_head(ctx, &admin)?;
+    let change = ctx.load(cid)?;
     let opts = Options {
         base: Some(change.base()?.to_string()),
         max_stack: absorb::DEFAULT_MAX_STACK as usize,
-        ambiguous_newest,
-        change: Some(cid.clone()),
+        ambiguous_newest: request.ambiguous_newest,
+        change: Some(cid.to_string()),
+        protected: Vec::new(),
     };
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+    let mut report = fold_or_plan(ctx, request, &opts, &["local-ref", "worktree-head"])?;
+    if request.apply {
+        report.next(
+            format!("stw change save {cid}"),
+            "record the new worktree head",
+        );
+    }
+    Ok(report)
+}
+
+/// The branch HEAD is on and every branch it is an alias of, as short names; a detached HEAD is refused.
+fn branch_names(ctx: &Ctx) -> Result<Vec<String>> {
+    let detached = || {
+        Refusal::new(
+            "detached-head",
+            "HEAD is not on a branch; stw change absorb works on a topic branch or in the worktree of a change",
+            "git switch -c NAME",
+        )
+    };
+    let head = ctx
+        .repo
+        .head()
+        .map_err(|e| Refusal::failed(e.to_string()))?;
+    let mut name = head.referent_name().ok_or_else(detached)?.to_owned();
+    let mut out = Vec::new();
+    // git follows a chain of symbolic refs up to five steps
+    for _ in 0..6 {
+        let full = name.as_bstr().to_string();
+        out.push(
+            full.strip_prefix("refs/heads/")
+                .ok_or_else(detached)?
+                .to_string(),
+        );
+        let Some(reference) = ctx.repo.try_find_reference(name.as_ref())? else {
+            return Ok(out);
+        };
+        match reference.target() {
+            gix::refs::TargetRef::Symbolic(next) => name = next.to_owned(),
+            gix::refs::TargetRef::Object(_) => return Ok(out),
+        }
+    }
+    Err(detached())
+}
+
+/// The tips of the local default branches: `main`, `master` and the branch `origin/HEAD` names.
+fn default_tips(ctx: &Ctx) -> Result<Vec<ObjectId>> {
+    let mut out = Vec::new();
+    for found in ctx.repo.references()?.prefixed("refs/heads/")? {
+        let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+        let name = found.name().as_bstr().to_string();
+        let short = name.strip_prefix("refs/heads/").unwrap_or_default();
+        if publish::integration_destination(ctx, short, "origin") {
+            if let Ok(id) = found.peel_to_id() {
+                out.push(id.detach());
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn on_topic(ctx: &Ctx, request: &Request) -> Result<Report> {
+    // a jj or GitButler checkout is named as such, whatever its HEAD is
+    absorb::open_repository(&ctx.top, &cwd()).map_err(|f| refused(f, "stw change absorb"))?;
+    for name in branch_names(ctx)? {
+        if publish::integration_destination(ctx, &name, "origin") {
+            return Err(Refusal::new(
+                "default-branch",
+                format!(
+                    "{} is a default or integration branch; stw change absorb never rewrites it",
+                    absorb::sanitize(&name)
+                ),
+                "git switch -c NAME",
+            ));
+        }
+    }
+    let opts = Options {
+        base: request.base.clone(),
+        max_stack: request.max_stack.unwrap_or(absorb::DEFAULT_MAX_STACK) as usize,
+        ambiguous_newest: request.ambiguous_newest,
+        change: None,
+        protected: default_tips(ctx)?,
+    };
+    fold_or_plan(ctx, request, &opts, &["local-ref"])
+}
+
+/// `word` as one shell argument.
+fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./~^@".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// The command that folds the plan with the options it was made with.
+fn apply_command(request: &Request, plan: &Plan) -> String {
+    let mut command = String::from("stw change absorb");
+    if let Some(base) = &request.base {
+        command += &format!(" --base {}", quoted(base));
+    }
+    if let Some(max) = request.max_stack {
+        command += &format!(" --max-stack {max}");
+    }
+    if request.ambiguous_newest {
+        command += " --ambiguous-newest";
+    }
+    let sum = plan.to_json()["plan_sum"].as_str().unwrap_or_default();
+    format!("{command} --apply --plan-sum {sum}")
+}
+
+fn fold_or_plan(
+    ctx: &Ctx,
+    request: &Request,
+    opts: &Options,
+    writes: &[&'static str],
+) -> Result<Report> {
     let next = "stw change absorb";
-    if apply {
-        let Some(sum) = plan_sum else {
+    if request.apply {
+        let Some(sum) = request.plan_sum.as_deref() else {
             return Err(Refusal::new(
                 "plan-sum-required",
                 "--apply requires --plan-sum of the plan just printed; nothing was written",
                 next,
             ));
         };
-        let done = crate::absorb_apply::apply(&ctx.top, &cwd, git_runner::shared(), &opts, sum)
+        let done = crate::absorb_apply::apply(&ctx.top, &cwd(), git_runner::shared(), opts, sum)
             .map_err(|f| refused(f, next))?;
         let mut report = Report::new("done");
-        report.writes = vec!["local-ref", "worktree-head"];
+        report.writes = writes.to_vec();
         merge(&mut report, done.to_json());
         report.text = done.render_human();
-        report.next(
-            format!("stw change save {cid}"),
-            "record the new worktree head",
-        );
         return Ok(report);
     }
-    let plan = absorb::plan(&ctx.top, &cwd, git_runner::shared(), &opts)
-        .map_err(|f| refused(f, next))?;
+    let plan =
+        absorb::plan(&ctx.top, &cwd(), git_runner::shared(), opts).map_err(|f| refused(f, next))?;
     let mut report = Report::new("planned");
     merge(&mut report, plan.to_json().clone());
     report.text = plan.render_human();
     if plan.to_json()["summary"]["absorbed"] != 0 {
-        report.next(
-            format!(
-                "stw change absorb --apply --plan-sum {}",
-                plan.to_json()["plan_sum"].as_str().unwrap_or_default()
-            ),
-            "fold the plan",
-        );
+        report.next(apply_command(request, &plan), "fold the plan");
     }
     Ok(report)
 }

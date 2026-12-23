@@ -208,8 +208,19 @@ fn execute(
             apply,
             plan_sum,
             ambiguous_newest,
+            base,
+            max_stack,
             ..
-        }) => absorb::run(&ctx, apply, plan_sum.as_deref(), ambiguous_newest),
+        }) => {
+            let request = absorb::Request {
+                apply,
+                plan_sum,
+                ambiguous_newest,
+                base,
+                max_stack,
+            };
+            absorb::run(&ctx, request)
+        }
         Some(ChangeCommand::Check { id, base }) => trailer::check(&ctx, id.as_deref(), &base),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
         Some(ChangeCommand::Abandon {

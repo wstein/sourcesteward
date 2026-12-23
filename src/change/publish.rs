@@ -130,7 +130,7 @@ fn head_branch(ctx: &Ctx, remote: &str) -> Option<String> {
 /// `publish` never writes the default or an integration branch, whatever the lease says: `main` and `master`
 /// (the targets of `land`), and what the HEAD of `origin` or of the chosen remote names. Case is ignored, as a
 /// remote may ignore it.
-fn integration_destination(ctx: &Ctx, branch: &str, remote: &str) -> bool {
+pub(super) fn integration_destination(ctx: &Ctx, branch: &str, remote: &str) -> bool {
     let mut protected = vec!["main".to_string(), "master".to_string()];
     protected.extend(head_branch(ctx, "origin"));
     protected.extend(head_branch(ctx, remote));
