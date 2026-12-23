@@ -634,6 +634,24 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_file_returned_between_looks_is_not_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        gix::init(tmp.path()).unwrap();
+        let repo = crate::repo::open(tmp.path()).unwrap();
+        let dir = repo.common_dir().join("stw/stale-refs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let returned = dir.join("refs%2Fheads%2Freturned.1.0");
+        let remaining = dir.join("refs%2Fheads%2Fremaining.1.0");
+        std::fs::write(&returned, "example\n").unwrap();
+        std::fs::write(&remaining, "example\n").unwrap();
+        let result = moved_files(&RealFs, &repo, None, || {
+            std::fs::remove_file(&returned).unwrap();
+        });
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].0.refname, "refs/heads/remaining");
+    }
+
+    #[test]
     fn a_ref_that_is_there_at_the_second_look_is_not_reported() {
         let tmp = tempfile::tempdir().unwrap();
         gix::init(tmp.path()).unwrap();

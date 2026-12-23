@@ -435,7 +435,14 @@ fn a_moved_file_that_was_not_put_back_is_reported_with_the_way_back() {
     // nothing is repaired by itself
     assert!(file.exists() && lock.exists() && !r.git.join(MAIN).exists());
     let repair = report["repair"].as_str().unwrap();
-    assert!(repair.contains(" && ln ") && message.contains(repair));
+    let source = super::super::word(file.to_str().unwrap()).unwrap();
+    let target = r.git.join(MAIN);
+    let target = super::super::word(target.to_str().unwrap()).unwrap();
+    assert!(
+        repair.contains(&format!(" && ln {source} {target} && rm ")),
+        "{repair}"
+    );
+    assert!(message.contains(repair));
 }
 
 #[test]
