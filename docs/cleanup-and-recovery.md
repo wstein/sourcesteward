@@ -87,7 +87,8 @@ staged afterwards. Both are refused, and nothing changes:
 
 The reflog entries are `undo: stw undo` and `redo: stw redo`: `change save` drops the undone step, so it is no second
 work head. A record of the `HEAD` of one worktree stops no `undo` or `redo` in another one, also not of a branch; in its
-own worktree a later `change commit` or `change absorb` ends the redo, as other operations do. An older `stw` does not know the `.head.json` records and leaves them and their holds alone; a `save` of an
+own worktree a later `change commit` or `change absorb` ends the redo, as other operations do. A branch operation in
+another worktree still ends the redo of a Change worktree. An older `stw` does not know the `.head.json` records and leaves them and their holds alone; a `save` of an
 older `stw` after an undo keeps the undone commit. `stw oplog undo` moves local branches only.
 
 ## `stw redo`
