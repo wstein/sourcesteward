@@ -1286,6 +1286,31 @@ fn leased_apply_refuses_a_fast_forward_over_a_local_change_and_changes_nothing()
 }
 
 #[test]
+fn leased_apply_refuses_an_untracked_file_at_a_parent_path() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    fs::create_dir(ws.join("parent")).unwrap();
+    let head = commit(&ws, "parent/child", "mine\n", "Add child");
+    json(&ws, &["save"], 0);
+    let base = main_head(&fx);
+    put(&fx.path, "parent", "untracked\n");
+    let args = leased(&id, &head, &base);
+    let doc = refused(&fx, &ws, &args[1..], "target-worktree-dirty");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(": parent;"),
+        "{doc}"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.path.join("parent")).unwrap(),
+        "untracked\n"
+    );
+    assert_eq!(main_head(&fx), base);
+}
+
+#[test]
 fn leased_apply_to_a_checked_out_target_that_moved_is_refused() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");
