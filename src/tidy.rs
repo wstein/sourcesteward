@@ -524,6 +524,7 @@ fn plan_inner(r: &RepoRef, proof: PrProof, opts: &PlanOpts, plan: &mut RepoPlan)
             unmatched,
             pr_moved: pr_other,
             plus: None,
+            similarity_failure: None,
         });
     }
     let mut sim_cache = tidy_similarity::SimCache::default();
@@ -557,7 +558,12 @@ fn plan_inner(r: &RepoRef, proof: PrProof, opts: &PlanOpts, plan: &mut RepoPlan)
         proof.api,
         &mut rows,
     );
-    for Row { mut bp, .. } in rows {
+    for Row {
+        mut bp,
+        similarity_failure,
+        ..
+    } in rows
+    {
         let br = bp.branch.clone();
         if let (Some(gap), "unmerged") = (bp.shallow, bp.proof) {
             bp.decision = "review";
@@ -593,6 +599,9 @@ fn plan_inner(r: &RepoRef, proof: PrProof, opts: &PlanOpts, plan: &mut RepoPlan)
             bp.proof = "in-worktree";
             bp.detail = format!("checked out in {}", worktrees::show(dir));
         }
+        if let Some(failure) = similarity_failure {
+            bp.detail += &format!("; {failure}");
+        }
         plan.branches.push(bp);
     }
     Ok(())
@@ -625,8 +634,8 @@ fn similarity_stage(
     cache: &mut tidy_similarity::SimCache,
     rows: &mut [Row],
 ) {
-    let fail = |bp: &mut BranchPlan, e: &Error| {
-        bp.detail += &format!("; similarity evidence not computed ({e})");
+    let fail = |row: &mut Row, e: &Error| {
+        row.similarity_failure = Some(format!("similarity evidence not computed ({e})"));
     };
     let lim = tidy_similarity::Limits::default();
     let mut oldest: Option<i64> = None;
@@ -642,7 +651,7 @@ fn similarity_stage(
                     branch_oldest = Some(branch_oldest.map_or(t, |o| o.min(t)));
                 }
                 Err(e) => {
-                    fail(&mut row.bp, &e);
+                    fail(row, &e);
                     row.plus = None;
                     break;
                 }
@@ -666,13 +675,12 @@ fn similarity_stage(
         Ok(index) => index,
         Err(e) => {
             for row in rows.iter_mut().filter(|row| row.plus.is_some()) {
-                fail(&mut row.bp, &e);
+                fail(row, &e);
             }
             return;
         }
     };
     for row in rows.iter_mut() {
-        let bp = &mut row.bp;
         let Some(plus) = row.plus.as_ref() else {
             continue;
         };
@@ -681,10 +689,11 @@ fn similarity_stage(
         ) {
             Ok(report) => report,
             Err(e) => {
-                fail(bp, &e);
+                fail(row, &e);
                 continue;
             }
         };
+        let bp = &mut row.bp;
         if report.class == tidy_similarity::Class::Landed {
             let shown = |p: u32| tidy_similarity::fmt_permille(p);
             let min = report.min.map(|m| m.shown_in(th.high, th.low)).unwrap_or(0);
@@ -828,6 +837,8 @@ struct Row {
     pr_moved: Option<u64>,
     /// The commits the similarity stage judges; None where it does not.
     plus: Option<Vec<ObjectId>>,
+    /// A failed similarity read is appended after the final branch decision and detail are set.
+    similarity_failure: Option<String>,
 }
 
 /// The proofs the later stages may replace: where the branch would be `review` or `keep` for want of anything better.
@@ -1411,6 +1422,7 @@ mod tests {
             unmatched: None,
             pr_moved: None,
             plus: Some(vec![id]),
+            similarity_failure: None,
         };
         let mut rows = [row(missing), row(valid), row(no_tree), row(valid)];
         let mut cache = tidy_similarity::SimCache::default();
@@ -1424,9 +1436,9 @@ mod tests {
         );
         assert!(
             rows[0]
-                .bp
-                .detail
-                .contains("similarity evidence not computed"),
+                .similarity_failure
+                .as_deref()
+                .is_some_and(|note| note.contains("similarity evidence not computed")),
             "{}",
             rows[0].bp.detail
         );
@@ -1436,12 +1448,13 @@ mod tests {
         );
         assert!(rows[0].bp.similarity.is_none());
         assert_eq!(rows[1].bp.detail, "original detail");
+        assert!(rows[1].similarity_failure.is_none());
         assert!(rows[1].bp.similarity.is_some());
         assert!(
             rows[2]
-                .bp
-                .detail
-                .contains("similarity evidence not computed"),
+                .similarity_failure
+                .as_deref()
+                .is_some_and(|note| note.contains("similarity evidence not computed")),
             "{}",
             rows[2].bp.detail
         );
@@ -1462,9 +1475,9 @@ mod tests {
         );
         assert!(
             rows[0]
-                .bp
-                .detail
-                .contains("similarity evidence not computed"),
+                .similarity_failure
+                .as_deref()
+                .is_some_and(|note| note.contains("similarity evidence not computed")),
             "{}",
             rows[0].bp.detail
         );
@@ -1504,6 +1517,7 @@ mod tests {
             unmatched: None,
             pr_moved: None,
             plus: None,
+            similarity_failure: None,
         };
         let mut rows = [row(missing), row(healthy)];
         squash_stage(

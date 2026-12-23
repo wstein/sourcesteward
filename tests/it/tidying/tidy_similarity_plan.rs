@@ -940,3 +940,51 @@ fn tidy_apply_leaves_a_similar_patches_branch_alone_fresh_and_with_a_plan_file()
         "the equal patch branch is deleted by the first run"
     );
 }
+
+#[test]
+fn a_checked_out_branch_keeps_the_similarity_read_error() {
+    let mut w = world();
+    let common = w.land(&[("g0.txt", Some("common\n"))], "common", T0 - 27 * DAY);
+    let tip = w.on(
+        Some(common),
+        &[("g1.txt", Some("branch\n"))],
+        "branch",
+        T0 - 25 * DAY,
+    );
+    w.fx.branch("work", tip);
+    w.land(&[("g2.txt", Some("main\n"))], "main", T0 - 24 * DAY);
+    add_worktree(&w.fx, "wt-work", "work", true, false);
+    // The divergent ranges are readable, but the older shared tree cannot be indexed for similarity.
+    let repo = w.fx.repo();
+    let tree = repo
+        .find_commit(w.c0)
+        .unwrap()
+        .tree_id()
+        .unwrap()
+        .to_string();
+    std::fs::remove_file(
+        w.fx.path
+            .join(".git/objects")
+            .join(&tree[..2])
+            .join(&tree[2..]),
+    )
+    .unwrap();
+    let p = plan_with(
+        &w,
+        None,
+        &PlanOpts {
+            rebase: false,
+            ..opts(Some(Similarity::default()))
+        },
+    );
+    assert!(p.error.is_none(), "{:?}", p.error);
+    let b = get(&p, "work");
+    assert_eq!((b.decision, b.proof), ("keep", "in-worktree"));
+    assert!(b.similarity.is_none());
+    assert!(b.detail.contains("checked out in"), "{}", b.detail);
+    assert!(
+        b.detail.contains("similarity evidence not computed"),
+        "{}",
+        b.detail
+    );
+}
