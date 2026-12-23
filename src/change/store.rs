@@ -824,6 +824,24 @@ mod lock_tests {
     }
 
     #[test]
+    fn a_replaced_lock_clears_an_earlier_vanished_file_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.flock");
+        let other = dir.path().join("other");
+        let (calls, result) = scripted(&path, |call, path| {
+            if call == 1 {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            let file = real(path)?;
+            real(&other)?;
+            fs::rename(&other, path)?;
+            Ok(file)
+        });
+        assert!(taken(result).is_none());
+        assert_eq!(calls, LOCK_ATTEMPTS);
+    }
+
+    #[test]
     fn a_held_lock_is_reported_after_a_vanished_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.flock");
