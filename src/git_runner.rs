@@ -2334,22 +2334,22 @@ impl Runner {
                 let _ = stdin.write_all(&bytes);
             });
         }
-        let (tx, rx) = mpsc::channel::<(bool, Chunk)>();
-        let streams: [(bool, Option<Box<dyn Read + Send>>); 2] = [
-            (false, child.stdout.take().map(|s| Box::new(s) as _)),
-            (true, child.stderr.take().map(|s| Box::new(s) as _)),
-        ];
-        for (is_err, stream) in streams {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let Some(r) = stream else {
-                    let _ = tx.send((is_err, Chunk::End));
-                    return;
-                };
-                pump(r, |chunk| tx.send((is_err, chunk)).is_ok());
-            });
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        // Read stderr in the thread making the grace-time decision. An idle channel can otherwise mean
+        // that its reader thread has not run yet, even if the child already wrote the diagnostic.
+        use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+        if let Err(e) =
+            fcntl_getfl(&stderr).and_then(|flags| fcntl_setfl(&stderr, flags | OFlags::NONBLOCK))
+        {
+            kill_child(&mut child, own_group);
+            let _ = child.wait();
+            return Err(GitError::Spawn(redact(&e.to_string(), &self.secrets)));
         }
-        drop(tx);
+        let (tx, rx) = mpsc::channel::<Chunk>();
+        let stdout_stream = child.stdout.take().expect("stdout is piped");
+        std::thread::spawn(move || {
+            pump(stdout_stream, |chunk| tx.send(chunk).is_ok());
+        });
         let deadline = Instant::now() + limits.timeout;
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut stdout = Stdout::Open;
@@ -2362,29 +2362,22 @@ impl Runner {
         loop {
             let mut idle = false;
             match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok((is_err, Chunk::Data(chunk))) => {
-                    let (buf, max, name) = if is_err {
-                        (&mut err, limits.max_stderr, "stderr")
-                    } else {
-                        (&mut out, limits.max_stdout, "stdout")
-                    };
-                    buf.extend_from_slice(&chunk);
-                    if buf.len() > max {
+                Ok(Chunk::Data(chunk)) => {
+                    out.extend_from_slice(&chunk);
+                    if out.len() > limits.max_stdout {
                         kill_child(&mut child, own_group);
                         let _ = child.wait();
                         return Err(GitError::OutputLimit {
-                            stream: name,
-                            limit: max,
+                            stream: "stdout",
+                            limit: limits.max_stdout,
                         });
                     }
                 }
-                Ok((false, Chunk::End)) => stdout = Stdout::Complete,
-                Ok((false, Chunk::Failed(m))) => stdout = Stdout::Broken(m),
-                Ok((true, _)) => stderr_done = true,
+                Ok(Chunk::End) => stdout = Stdout::Complete,
+                Ok(Chunk::Failed(m)) => stdout = Stdout::Broken(m),
                 Err(mpsc::RecvTimeoutError::Timeout) => idle = true,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     idle = true;
-                    stderr_done = true;
                     if matches!(stdout, Stdout::Open) {
                         stdout = Stdout::Broken("the reader stopped".into());
                     }
@@ -2395,6 +2388,37 @@ impl Runner {
             if exited.is_none() {
                 if let Ok(Some(st)) = child.try_wait() {
                     exited = Some((st, Instant::now()));
+                }
+            }
+            // Drain the kernel pipe after observing the exit too. All bytes written by git are now
+            // readable, regardless of thread scheduling; a helper can still keep the pipe open.
+            if !stderr_done {
+                let mut buf = [0u8; 8192];
+                loop {
+                    match stderr.read(&mut buf) {
+                        Ok(0) => {
+                            stderr_done = true;
+                            break;
+                        }
+                        Ok(n) => {
+                            idle = false;
+                            err.extend_from_slice(&buf[..n]);
+                            if err.len() > limits.max_stderr {
+                                kill_child(&mut child, own_group);
+                                let _ = child.wait();
+                                return Err(GitError::OutputLimit {
+                                    stream: "stderr",
+                                    limit: limits.max_stderr,
+                                });
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            stderr_done = true;
+                            break;
+                        }
+                    }
                 }
             }
             match exited {

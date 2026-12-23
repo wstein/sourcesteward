@@ -1777,6 +1777,30 @@ fn a_helper_holding_stderr_only_is_not_an_error() {
     );
 }
 
+#[test]
+fn a_failed_git_reports_available_stderr_even_with_a_held_pipe() {
+    let (_t, r, repo) = pipe_fixture(
+        "printf 'fixture diagnostic\\n' >&2\nsleep 2 >/dev/null &\nexit 128",
+        Duration::from_secs(30),
+    );
+    let start = std::time::Instant::now();
+    let error = r
+        .run(&repo, Op::Worktree(WorktreeOp::RevParseHead))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            GitError::Exit { code: Some(128), stderr } if stderr.contains("fixture diagnostic")
+        ),
+        "{error}"
+    );
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
 fn push_fast_forward() -> Op {
     let id = stw::git_runner::Hex40::parse(&"a".repeat(40)).unwrap();
     Op::PushFastForward {
