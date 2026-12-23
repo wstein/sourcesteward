@@ -424,12 +424,15 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
         // the remote's record must be well formed before it is taken
         let events = entries(&ctx.repo, Some(*incoming))?;
         let old = ctx.reference(&local)?;
-        if let Some(old) = old {
-            if old == *incoming || descends(&ctx.repo, old, *incoming)? {
-                continue;
-            }
+        if old == Some(*incoming) {
+            continue;
         }
         if record_size(&ctx.repo, &events)? > RECORD_LIMIT {
+            if let Some(old) = old {
+                if descends(&ctx.repo, old, *incoming)? {
+                    continue;
+                }
+            }
             fetched.oversized.push(rest.to_string());
             continue;
         }
@@ -438,6 +441,7 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
             Some(old) if descends(&ctx.repo, *incoming, old)? => {
                 edits.push((local, Some(old), Some(*incoming)))
             }
+            Some(old) if descends(&ctx.repo, old, *incoming)? => continue,
             Some(_) => {
                 divergent.push(rest.to_string());
                 continue;
