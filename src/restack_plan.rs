@@ -1395,3 +1395,31 @@ impl Plan {
         b
     }
 }
+
+#[cfg(test)]
+mod attribute_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_attribute_lines_keep_merge_checks_conservative() {
+        let paths = BTreeSet::from([gix::bstr::BString::from("shared.txt")]);
+        let case = gix::glob::pattern::Case::Sensitive;
+        for (text, expected) in [
+            (b"!shared.txt merge\n".as_slice(), true),
+            (b"!shared.txt -merge\n".as_slice(), true),
+            (b"!shared.txt merge=union\n".as_slice(), true),
+            (b"!shared.txt binary\n".as_slice(), true),
+            (b"!shared.txt text\n".as_slice(), false),
+        ] {
+            assert!(
+                gix::attrs::parse::Lines::new(text).any(|line| line.is_err()),
+                "{text:?}"
+            );
+            assert_eq!(
+                mentions_merge(text, b"", &paths, case),
+                expected,
+                "{text:?}"
+            );
+        }
+    }
+}
