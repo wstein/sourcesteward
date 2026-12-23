@@ -1,8 +1,10 @@
-//! The text of a conflict: an n-way line merge of the sides of a [`Merge`] formula and its view with marker blocks.
-//! The method follows Jujutsu's (Apache-2.0, <https://github.com/jj-vcs/jj>): the lines that no side changed against
-//! the first removed side are context, every gap between them is reduced on its own, and a gap that stays open is one
-//! block that shows one side in full and every further step as a diff. Implemented from that description; no jj source
-//! is used. The view is never an input of a merge.
+//! The text of a conflict: an n-way line merge of the sides of a [`Merge`] formula, its view with marker blocks, and
+//! the check of an edited view. The method follows Jujutsu's (Apache-2.0, <https://github.com/jj-vcs/jj>): the lines
+//! that no side changed against the first removed side are context, every gap between them is reduced on its own, and
+//! a gap that stays open is one block that shows one side in full and every further step as a diff. Implemented from
+//! that description; no jj source is used. The view is never an input of a merge.
+use std::collections::HashMap;
+
 use gix::diff::blob::{Algorithm, Diff, InternedInput};
 
 use super::Merge;
@@ -287,5 +289,186 @@ impl Document {
             }
         }
         out
+    }
+}
+
+/// Why an edited view is not taken as the resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// These blocks (from 0) stand as they were; the rest of the file is in order.
+    Open(Vec<usize>),
+    /// The context changed, a marker line is damaged, moved or doubled, or a new one appeared.
+    Mismatch,
+}
+
+/// The first start of `needle` in `haystack` (Knuth, Morris, Pratt over lines): linear also for a file of equal lines.
+fn first_occurrence<T: PartialEq>(haystack: &[T], needle: &[T]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let mut back = vec![0; needle.len()];
+    let mut matched = 0;
+    for i in 1..needle.len() {
+        while matched > 0 && needle[i] != needle[matched] {
+            matched = back[matched - 1];
+        }
+        matched += usize::from(needle[i] == needle[matched]);
+        back[i] = matched;
+    }
+    matched = 0;
+    for (i, item) in haystack.iter().enumerate() {
+        while matched > 0 && *item != needle[matched] {
+            matched = back[matched - 1];
+        }
+        matched += usize::from(*item == needle[matched]);
+        if matched == needle.len() {
+            return Some(i + 1 - matched);
+        }
+    }
+    None
+}
+
+/// A line of an edited view: text, or a whole untouched block.
+#[derive(Clone, Copy, PartialEq)]
+enum Token<'a> {
+    Line(&'a [u8]),
+    Frame,
+}
+
+impl Document {
+    /// A line that a side of an open gap or the context holds.
+    fn holds(&self, line: &[u8]) -> bool {
+        self.segments.iter().any(|segment| match segment {
+            Segment::Text(text) => lines(text).contains(&line),
+            Segment::Block(block) => block.terms.terms().iter().any(|t| lines(t).contains(&line)),
+        })
+    }
+
+    /// A line that is a marker of this view, or what is left of one. A line of a side is neither.
+    fn is_marker(&self, line: &[u8]) -> bool {
+        if !line.first().is_some_and(|c| b"<>+%".contains(c)) {
+            return false;
+        }
+        let run = run(line);
+        let rest = &line[run..];
+        let labels: [&[u8]; 4] = [
+            b" STW conflict ",
+            b" STW side ",
+            b" STW diff ",
+            b" STW end ",
+        ];
+        run >= self.width
+            || (labels.iter().any(|label| rest.starts_with(label)) && !self.holds(line))
+    }
+
+    /// Take `edited` as the resolution of all blocks: the context stands unchanged and in order, and no marker is
+    /// left. The result is the edited text itself; which of its lines answer which block is not asked.
+    pub fn read_back(&self, edited: &[u8]) -> Result<Vec<u8>, Refused> {
+        if self.blocks().next().is_none() {
+            return if edited == self.render() {
+                Ok(edited.to_vec())
+            } else {
+                Err(Refused::Mismatch)
+            };
+        }
+        // untouched blocks first: their lines are no context. Each starts with its own numbered marker line.
+        let frames = self.frames();
+        let frames: Vec<_> = frames.iter().map(|frame| lines(frame)).collect();
+        let heads: HashMap<&[u8], usize> = frames
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| (frame[0], index))
+            .collect();
+        let rows = lines(edited);
+        let mut tokens = Vec::new();
+        // where each block stands untouched, if it does
+        let mut standing = vec![None; frames.len()];
+        let mut row = 0;
+        while row < rows.len() {
+            match heads.get(rows[row]) {
+                Some(&index) if rows[row..].starts_with(&frames[index]) => {
+                    if standing[index].replace(tokens.len()).is_some() {
+                        return Err(Refused::Mismatch);
+                    }
+                    tokens.push(Token::Frame);
+                    row += frames[index].len();
+                }
+                _ => {
+                    tokens.push(Token::Line(rows[row]));
+                    row += 1;
+                }
+            }
+        }
+
+        let mut cursor = 0;
+        let mut block = 0;
+        // where the next context has to start: right behind an untouched block, or at the top of the file
+        let mut start = Some(0);
+        let mut context = vec![false; tokens.len()];
+        let mut open = Vec::new();
+        let mut segments = self.segments.iter().enumerate().peekable();
+        while let Some((i, segment)) = segments.next() {
+            match segment {
+                Segment::Block(_) => {
+                    if let Some(at) = standing[block] {
+                        if at < cursor || start.is_some_and(|start| start != at) {
+                            return Err(Refused::Mismatch);
+                        }
+                        open.push(block);
+                        cursor = at + 1;
+                        start = Some(cursor);
+                    } else {
+                        start = None;
+                    }
+                    block += 1;
+                }
+                Segment::Text(text) => {
+                    let wanted: Vec<_> = lines(text).into_iter().map(Token::Line).collect();
+                    let last = i + 1 == self.segments.len();
+                    // an untouched block that follows fixes the end of this context
+                    let before_frame = match segments.peek() {
+                        Some((_, Segment::Block(_))) => standing[block],
+                        _ => None,
+                    };
+                    let end = if last {
+                        Some(tokens.len())
+                    } else {
+                        before_frame
+                    };
+                    let at = match (start, end) {
+                        (Some(at), _) => Some(at),
+                        (None, Some(end)) => end.checked_sub(wanted.len()),
+                        (None, None) => {
+                            first_occurrence(&tokens[cursor..], &wanted).map(|found| cursor + found)
+                        }
+                    };
+                    let at = at.filter(|&at| {
+                        at >= cursor
+                            && tokens.get(at..at + wanted.len()) == Some(&wanted[..])
+                            && end.is_none_or(|end| end == at + wanted.len())
+                    });
+                    let Some(at) = at else {
+                        return Err(Refused::Mismatch);
+                    };
+                    context[at..at + wanted.len()].fill(true);
+                    cursor = at + wanted.len();
+                    start = None;
+                }
+            }
+        }
+        // a view that ends in an untouched block ends there
+        if start.is_some_and(|start| start != tokens.len()) {
+            return Err(Refused::Mismatch);
+        }
+        let stray = tokens.iter().zip(&context).any(|(token, context)| {
+            matches!(token, Token::Line(line) if !context && self.is_marker(line))
+        });
+        if stray || open.len() != standing.iter().flatten().count() {
+            Err(Refused::Mismatch)
+        } else if open.is_empty() {
+            Ok(edited.to_vec())
+        } else {
+            Err(Refused::Open(open))
+        }
     }
 }

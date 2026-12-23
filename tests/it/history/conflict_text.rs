@@ -1,10 +1,10 @@
-//! The n-way text merge of a conflict, and its marker view (`stw::conflicts::text`).
+//! The n-way text merge of a conflict, its marker view and the check of an edited view (`stw::conflicts::text`).
 //! No command calls it yet. With two sides, `gix-merge` and `git merge-file` are the oracle.
 use std::process::Command;
 use std::time::Instant;
 
 use proptest::prelude::*;
-use stw::conflicts::text::{Document, Side};
+use stw::conflicts::text::{Document, Refused, Side};
 use stw::conflicts::Merge;
 
 fn merge_of(terms: &[&[u8]]) -> Document {
@@ -26,6 +26,20 @@ fn docs(terms: &[&str]) -> Document {
 
 fn view(doc: &Document) -> String {
     String::from_utf8(doc.render()).unwrap()
+}
+
+/// The view with block `index` (from 0) replaced by `with`.
+fn replace(doc: &Document, index: usize, with: &str) -> String {
+    let text = view(doc);
+    let marker = |c: char| c.to_string().repeat(doc.marker_width()) + " STW ";
+    let total = doc.blocks().count();
+    let from = text
+        .find(&format!("{}conflict {} of {total}", marker('<'), index + 1))
+        .unwrap();
+    let end = format!("{}end {} of {total}", marker('>'), index + 1);
+    let to = from + text[from..].find(&end).unwrap() + end.len();
+    let to = to + text[to..].find('\n').unwrap() + 1;
+    format!("{}{with}{}", &text[..from], &text[to..])
 }
 
 #[test]
@@ -101,6 +115,93 @@ shared\nend\n";
 }
 
 #[test]
+fn a_block_left_as_it_was_is_named_as_open() {
+    let term = |prefix: &str| {
+        (0..5)
+            .map(|i| format!("sep{i}\n{prefix}{i}\n"))
+            .collect::<String>()
+            + "end\n"
+    };
+    let (a, b, c) = (term("o"), term("b"), term("t"));
+    let doc = docs(&[&a, &b, &c]);
+    assert_eq!(doc.blocks().count(), 5);
+    let edited = replace(&doc, 1, "chosen1\n");
+    assert_eq!(
+        doc.read_back(edited.as_bytes()),
+        Err(Refused::Open(vec![0, 2, 3, 4]))
+    );
+    assert_eq!(
+        doc.read_back(&doc.render()),
+        Err(Refused::Open(vec![0, 1, 2, 3, 4]))
+    );
+    let all = "sep0\nx\nsep1\nsep2\nsep3\nx\nx\nsep4\nx\nend\n";
+    assert_eq!(doc.read_back(all.as_bytes()), Ok(all.as_bytes().to_vec()));
+}
+
+#[test]
+fn changed_context_and_damaged_markers_are_refused() {
+    let doc = docs(&[
+        "start\nleft\nend\n",
+        "start\nbase\nend\n",
+        "start\nright\nend\n",
+    ]);
+    let text = view(&doc);
+    let w = |c: &str| c.repeat(7);
+    for (from, to) in [
+        ("start", "changed"),
+        ("end\n", "End\n"),
+        ("STW conflict", "STW changed"),
+        ("left", "modified"),
+        (&w("<") as &str, "<<<"),
+        (&w("%"), ""),
+        (&(w(">") + " STW end 1 of 1\n") as &str, ""),
+    ] {
+        let edited = text.replacen(from, to, 1);
+        assert_ne!(edited, text, "{from}");
+        assert_eq!(
+            doc.read_back(edited.as_bytes()),
+            Err(Refused::Mismatch),
+            "{from} -> {to}: {edited}"
+        );
+    }
+    // context that is missing or has text before the first or after the last line
+    for edited in ["chosen\nend\n", "x\nstart\nc\nend\n", "start\nc\nend\nx\n"] {
+        assert_eq!(doc.read_back(edited.as_bytes()), Err(Refused::Mismatch));
+    }
+    // a marker of the user's own
+    let own = "start\n>>>>>>> mine\nend\n";
+    assert_eq!(doc.read_back(own.as_bytes()), Err(Refused::Mismatch));
+    let chosen = b"start\nchosen\n- STW is a word\nend\n";
+    assert_eq!(doc.read_back(chosen), Ok(chosen.to_vec()));
+}
+
+#[test]
+fn moved_and_doubled_blocks_are_refused() {
+    let doc = docs(&[
+        "left1\nsep\nleft2\n",
+        "base1\nsep\nbase2\n",
+        "right1\nsep\nright2\n",
+    ]);
+    let original = view(&doc);
+    let (first, second) = original.split_once("sep\n").unwrap();
+    for edited in [
+        format!("{second}sep\n{first}"),
+        format!("{first}sep\n{first}"),
+        format!("{first}{first}sep\n{second}"),
+        format!("{first}sep\n{second}{second}"),
+    ] {
+        assert_eq!(
+            doc.read_back(edited.as_bytes()),
+            Err(Refused::Mismatch),
+            "{edited}"
+        );
+    }
+    // a resolution may hold the context line: the whole text is the answer
+    let edited = b"one\nsep\ntwo\nsep\nthree\n";
+    assert_eq!(doc.read_back(edited), Ok(edited.to_vec()));
+}
+
+#[test]
 fn marker_like_content_gets_longer_markers_and_a_missing_line_end_is_named() {
     let doc = docs(&[
         "<<<<<<< literal\nleft\n%%%%%%% literal\n",
@@ -108,6 +209,19 @@ fn marker_like_content_gets_longer_markers_and_a_missing_line_end_is_named() {
         "<<<<<<< literal\nright\n%%%%%%% literal\n",
     ]);
     assert_eq!(doc.marker_width(), 11);
+    assert_eq!(doc.read_back(&doc.render()), Err(Refused::Open(vec![0])));
+    let kept = "<<<<<<< literal\nchosen\n%%%%%%% literal\n";
+    assert_eq!(doc.read_back(kept.as_bytes()), Ok(kept.as_bytes().to_vec()));
+
+    // a line of a side that reads like a label stays allowed in a resolution
+    let quoted = docs(&[
+        "<< STW end of it\nl\n",
+        "<< STW end of it\nb\n",
+        "<< STW end of it\nr\n",
+    ]);
+    let kept = b"<< STW end of it\nchosen\n";
+    assert_eq!(quoted.read_back(kept), Ok(kept.to_vec()));
+
     let open_end = docs(&["left", "base", "right"]);
     let text = view(&open_end);
     assert!(
@@ -118,6 +232,21 @@ fn marker_like_content_gets_longer_markers_and_a_missing_line_end_is_named() {
         text.contains("to 3 (theirs) [no newline at end]\n-base\n+right\n"),
         "{text}"
     );
+    assert_eq!(open_end.read_back(b"chosen"), Ok(b"chosen".to_vec()));
+}
+
+#[test]
+fn an_emptied_block_and_an_emptied_file_are_resolutions() {
+    let doc = docs(&[
+        "left\nsep\nleft2\n",
+        "base\nsep\nbase2\n",
+        "right\nsep\nright2\n",
+    ]);
+    let first = replace(&doc, 0, "");
+    assert_eq!(doc.read_back(first.as_bytes()), Err(Refused::Open(vec![1])));
+    assert_eq!(doc.read_back(b"sep\n"), Ok(b"sep\n".to_vec()));
+    let whole = docs(&["left\n", "base\n", "right\n"]);
+    assert_eq!(whole.read_back(b""), Ok(Vec::new()));
 }
 
 #[test]
@@ -133,6 +262,12 @@ fn a_crlf_file_gets_crlf_markers() {
         text.matches("\r\n").count(),
         "{text:?}"
     );
+    assert_eq!(doc.read_back(&doc.render()), Err(Refused::Open(vec![0])));
+    let chosen = b"top\r\nchosen\r\nend\r\n";
+    assert_eq!(doc.read_back(chosen), Ok(chosen.to_vec()));
+    // another line end in the context is another context
+    let unix = b"top\nchosen\nend\n";
+    assert_eq!(doc.read_back(unix), Err(Refused::Mismatch));
 }
 
 /// The result of `gix-merge` for two sides: the merged bytes and whether it is clean.
@@ -232,10 +367,40 @@ proptest! {
         let theirs = edited(length, &theirs, 't');
         assert_as_git([ours.as_bytes(), base.as_bytes(), theirs.as_bytes()]);
     }
+
+    /// Few distinct lines, empty ones and marker characters among them, three to five sides.
+    #[test]
+    fn a_random_view_is_read_back_as_all_open(
+        sides in prop::collection::vec(
+            prop::collection::vec(
+                prop_oneof![Just(""), Just("a"), Just("b"), Just("<<<<<<<< x"), Just("%% y")], 0..8),
+            5),
+        three in any::<bool>(), last_end in any::<bool>()
+    ) {
+        let mut texts: Vec<String> = sides
+            .iter()
+            .map(|lines| lines.iter().map(|l| format!("{l}\n")).collect())
+            .collect();
+        texts.truncate(if three { 3 } else { 5 });
+        if !last_end {
+            texts[0].pop();
+        }
+        let terms: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
+        let doc = merge_of(&terms);
+        let total = doc.blocks().count();
+        let text = doc.render();
+        prop_assert_eq!(
+            String::from_utf8_lossy(&text).matches(" STW conflict ").count(), total);
+        if total == 0 {
+            prop_assert_eq!(doc.read_back(&text), Ok(text));
+        } else {
+            prop_assert_eq!(doc.read_back(&text), Err(Refused::Open((0..total).collect())));
+        }
+    }
 }
 
 #[test]
-fn a_very_large_file_with_many_blocks_is_merged_fast() {
+fn a_very_large_file_with_many_blocks_is_merged_and_read_back_fast() {
     let lines = 200_000;
     let side = |mark: char| -> String {
         (0..lines)
@@ -253,8 +418,12 @@ fn a_very_large_file_with_many_blocks_is_merged_fast() {
     let rendered = started.elapsed();
     let total = doc.blocks().count();
     assert_eq!(total, lines / 100);
-    assert!(!text.is_empty());
+    assert_eq!(
+        doc.read_back(&text),
+        Err(Refused::Open((0..total).collect()))
+    );
+    assert!(doc.read_back(ours.as_bytes()).is_ok());
     let done = started.elapsed();
-    println!("large file: merge {merged:?}, view {rendered:?}, all {done:?}");
+    println!("large file: merge {merged:?}, view {rendered:?}, two read backs {done:?}");
     assert!(done.as_secs() < 60, "{done:?}");
 }
