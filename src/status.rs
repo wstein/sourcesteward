@@ -1563,11 +1563,19 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
                 format!("{name}: issues not read ({})", esc(e)),
             ));
         }
-        if let Some(e) = &s.ci_error {
+        let unknown = s.ci_main.as_ref().and_then(|m| m.reason.as_ref());
+        let gap = unknown
+            .map(|e| format!("unknown ({})", esc(e)))
+            .or_else(|| {
+                s.ci_error
+                    .as_ref()
+                    .map(|e| format!("not read ({})", esc(e)))
+            });
+        if let Some(gap) = gap {
             notices.push(one(
                 "ci-not-read",
                 "ci",
-                format!("{name}: default branch CI not read ({})", esc(e)),
+                format!("{name}: default branch CI {gap}"),
             ));
         }
         notices.extend(status_review::notices(s));
@@ -1734,11 +1742,12 @@ pub fn to_json(
 }
 
 /// The `ci_main` member of a repository: `read` says whether the CI of the head of the default branch was read;
-/// without a read `error` is the cause (null when nothing was asked: `--offline`, no token, no GitHub origin).
+/// without a read `error` is the cause (null when nothing was asked: `--offline`, no token, no GitHub origin). With a
+/// read, `error` is set only for the class `unknown`.
 /// `source` is `check-runs` or `actions-runs`.
 fn ci_main_json(s: &RepoStatus) -> Value {
     match &s.ci_main {
-        Some(m) => json!({"read": true, "error": null, "branch": m.branch,
+        Some(m) => json!({"read": true, "error": m.reason.as_deref().map(esc), "branch": m.branch,
                           "head": m.head, "class": m.class, "source": m.source}),
         None => json!({"read": false, "error": s.ci_error.as_deref().map(esc),
                        "branch": null, "head": null, "class": null, "source": null}),

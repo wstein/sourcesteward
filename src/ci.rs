@@ -42,9 +42,13 @@ fn whole<T>(what: &str, r: crate::error::Result<Read<T>>) -> Result<Vec<T>, Stri
 
 /// The tested commits, the one tested last first, each with the run of every workflow and event whose current attempt
 /// started last, and every other run of the commit that is not completed.
-fn tested(runs: &[WorkflowRun], cut: bool) -> Vec<(String, Vec<&WorkflowRun>)> {
+fn tested<'a>(
+    runs: &'a [WorkflowRun],
+    branch: &str,
+    cut: bool,
+) -> Vec<(String, Vec<&'a WorkflowRun>)> {
     let mut commits: BTreeMap<&str, Vec<&WorkflowRun>> = BTreeMap::new();
-    for r in runs.iter().filter(|r| counts(r)) {
+    for r in runs.iter().filter(|r| counts(r, branch)) {
         if let Some(sha) = r.head_sha.as_deref() {
             commits.entry(sha).or_default().push(r);
         }
@@ -120,9 +124,11 @@ struct Listed {
 fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Listed, String> {
     let branch = c.default_branch(slug).map_err(|e| e.to_string())?;
     let read = c
-        .branch_runs(slug, &branch, |runs| tested(runs, true).len() >= ask.limit)
+        .branch_runs(slug, &branch, |runs| {
+            tested(runs, &branch, true).len() >= ask.limit
+        })
         .map_err(|e| e.to_string())?;
-    let mut tested = tested(&read.runs, read.more);
+    let mut tested = tested(&read.runs, &branch, read.more);
     let bound = (read.more && tested.len() < ask.limit).then(|| {
         format!(
             "only the newest {} runs of the branch were read",

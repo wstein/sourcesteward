@@ -929,11 +929,119 @@ fn a_run_list_that_does_not_allow_green_gives_no_class() {
             (200, json!({"total_count": 500, "workflow_runs": [ok]})),
         ),
         ("500", (500, json!({}))),
-        ("refused", forbidden()),
     ];
     for (label, runs) in cases {
         let (v, api) = not_read(green_checks_and(runs));
         assert!(ci(&v)["error"].is_string(), "{label}: {v}");
         assert!(hits_of(&api, "/actions/runs?head_sha=") >= 1, "{label}");
+    }
+}
+
+fn on(branch: &str, mut run: Value) -> Value {
+    run["head_branch"] = json!(branch);
+    run
+}
+
+#[test]
+fn only_the_runs_of_the_default_branch_make_the_class_stricter() {
+    let ten = "2026-11-17T10:00:00Z";
+    let later = "2026-11-17T11:00:00Z";
+    let main = |status, conclusion| on("main", run_at(1, ten, ten, status, conclusion));
+    let topic = |status, conclusion| on("topic", run_at(2, later, later, status, conclusion));
+    let cases = [
+        (
+            "a later run on a topic branch hides nothing",
+            vec![
+                main("completed", Some("startup_failure")),
+                topic("completed", Some("success")),
+            ],
+            "red",
+        ),
+        (
+            "a topic branch still runs",
+            vec![
+                main("completed", Some("success")),
+                topic("in_progress", None),
+            ],
+            "green",
+        ),
+        (
+            "a topic branch failed",
+            vec![
+                main("completed", Some("success")),
+                topic("completed", Some("failure")),
+            ],
+            "green",
+        ),
+    ];
+    for (label, runs, want) in cases {
+        let s = green_checks_and(actions(runs));
+        assert_eq!(class_via(s).0, want, "{label}");
+    }
+}
+
+#[test]
+fn the_stricter_rule_holds_after_a_403_on_check_runs_too() {
+    // the newest created run passed; the older one is run again
+    let s = Scn {
+        check_runs: forbidden(),
+        actions: actions(vec![
+            run_at(
+                2,
+                "2026-11-17T10:00:00Z",
+                "2026-11-17T10:00:00Z",
+                "completed",
+                Some("success"),
+            ),
+            run_at(
+                1,
+                "2026-11-17T09:00:00Z",
+                "2026-11-17T12:00:00Z",
+                "in_progress",
+                None,
+            ),
+        ]),
+        ..Scn::default()
+    };
+    assert_eq!(class_via(s), ("pending".to_string(), "actions-runs".into()));
+}
+
+#[test]
+fn without_the_right_for_actions_runs_green_and_none_are_unknown_with_the_cause() {
+    let cases = [
+        (vec![cr("a", "completed", Some("success"))], "unknown"),
+        (vec![], "unknown"),
+        (vec![cr("a", "completed", Some("failure"))], "red"),
+        (vec![cr("a", "in_progress", None)], "pending"),
+    ];
+    for (runs, want) in cases {
+        let s = Scn {
+            check_runs: checks(runs),
+            actions: forbidden(),
+            ..Scn::default()
+        };
+        let api = fake(s);
+        let (v, code) = json_of(&api, &[]);
+        assert_eq!(code, 0, "{v}");
+        let c = ci(&v);
+        assert_eq!(
+            (&c["read"], &c["class"]),
+            (&json!(true), &json!(want)),
+            "{c}"
+        );
+        let unknown = want == "unknown";
+        assert_eq!(
+            c["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Actions: Read")),
+            unknown,
+            "{c}"
+        );
+        let noticed = v["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["code"] == "ci-not-read");
+        assert_eq!(noticed, unknown, "{v}");
     }
 }

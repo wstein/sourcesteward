@@ -285,7 +285,7 @@ would_fast_forward, skipped, errors}.
   | `fetch-failed` | `fetch` | the repository | 1 | `--fetch` failed for it; the cause is in `message` |
   | `prs-not-read` | `pulls` | the repository | 1 | the open pull requests could not be read (401, 403, 404, 429, 5xx, unreadable answer, `deadline:` of `--timeout`); the cause is in `message` |
   | `issues-not-read` | `issues` | the repository | 1 | the open issues could not be read; same causes |
-  | `ci-not-read` | `ci` | the repository | 1 | the CI of the default branch could not be read (denied: 403 on check runs and on Actions runs, 401, 404, 429, 5xx, an unusable or incomplete answer, `deadline:`); the cause is in `message` (Go: a notice per error code, "forbidden: default branch CI of 2 repositories not read") |
+  | `ci-not-read` | `ci` | the repository | 1 | the CI of the default branch could not be read (denied: 403 on check runs and on Actions runs, 401, 404, 429, 5xx, an unusable or incomplete answer, `deadline:`), or its class is `unknown` because the token cannot read the Actions runs; the cause is in `message` (Go: a notice per error code, "forbidden: default branch CI of 2 repositories not read") |
   | `review-not-read` | `reviews` | the repository | pull requests whose comments were not read | `--review`: review state `?` for them (denied, missing, over a bound, `--timeout`); first cause in `message` |
   | `review-limit` | `reviews` | the repository | pull requests beyond the limit of 200 | `--review`: not read because of the limit |
   | `rate-limited` | `reviews` | none | reads not started | `--review`: a rate limit stopped the comment reads (Go reason `rate-limited`) |
@@ -572,12 +572,14 @@ state, is not read (no class): partial evidence could hide a failure.
 Which runs are read depends on the answer of GitHub, never on the kind of the token:
 
 1. `GET /repos/OWNER/NAME/commits/SHA/check-runs` (needs `Checks: Read`; a classic token with the scope `repo` has it). `source` is `check-runs`.
-2. Only when that answers 403 (not 401, 404, 429, 5xx, not a rate limit): `GET /repos/OWNER/NAME/actions/runs?head_sha=SHA&per_page=100`
+2. In place of it, only when that answers 403 (not 401, 404, 429, 5xx, not a rate limit): `GET /repos/OWNER/NAME/actions/runs?head_sha=SHA&per_page=100`
    (`Actions: Read`). GitHub documents private check-run access for classic tokens with `repo` and GitHub App tokens with `Checks: Read`; it lists no fine-grained personal access token for this endpoint ([GitHub REST reference](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)). Per workflow and event the newest run of
    that commit counts (`created_at`, then `run_attempt`, then `id`); a run of another commit is ignored; the run is classified
    like a check run. No run is the class `none`: that says there is no Actions run for the head, not that there is no CI (see
    "What the two ways see"); it is not an error and no finding. `source` is `actions-runs`.
 3. `GET /repos/OWNER/NAME/commits/SHA/statuses` in both ways, as Go.
+4. When the check runs were read, the list of step 2 is read too: the Actions runs of the default branch at the head can
+   make the class stricter (see "CI runs of the tested commits"), never weaker.
 
 What the two ways see differs, and the `source` says which one was used:
 
@@ -599,7 +601,7 @@ Output. Text, under the repository: `main CI green (main@163ada585103, via check
 `main-red`); `--long` explains it without a command. A read that failed is the notice `ci-not-read` (source `ci`), and exit 0.
 JSON, per repository `ci_main{read,error,branch,head,class,source}`: `read` true with `branch`, `head` (full commit id), `class`
 and `source` (`check-runs` or `actions-runs`). The class is made stricter by the Actions runs of the head as in "CI runs of
-the tested commits" (one request more when check runs were read; a run list that was refused, failed or cut is `read` false); `read` false with `error` (the cause, null when nothing was asked: `--offline`, no
+the tested commits" (one request more when check runs were read; a run list that failed or was cut is `read` false). A token that is refused the run list but not the check runs gets `red` or `pending` as read, and the class `unknown` with `error` in place of `none` or `green`, with the notice `ci-not-read`; `read` false with `error` (the cause, null when nothing was asked: `--offline`, no
 token, no GitHub origin) and the rest null. `schema_version` stays `2` (additive, see "Output for agents"). `status PATH..` reads
 the same source and carries it in the JSON, in the notices and in the attention mark; its one-line row adds ` | main red` for a red head and
 nothing for the other classes. The requests are counted as `ci-main` in `--stats` and `--verbose`. `ready-check` is unchanged: it
@@ -768,7 +770,7 @@ creates). The token is never printed or logged. Without a token everything works
 (and the notes say so) and fetching private repositories (the error says to set `GH_TOKEN` or `GITHUB_TOKEN`).
 Only `github.com` remotes are used for REST; the fetch offers the token to `github.com` over https only, as user
 `x-access-token`. HTTPS from `ureq` uses the platform trust store (on Linux, the system CA bundle). Certificate
-verification stays on. The Mozilla roots bundled with ureq are not used. The check class of a head needs `Checks: Read` (`ready-check`, and `status` first; a classic token has it with the scope `repo`; GitHub App tokens can have `Checks: Read`, and the documented check-run endpoint does not list fine-grained personal access tokens), or `Actions: Read`, which `status` (not `ready-check`) tries when GitHub answers 403 for check runs (see "CI of the default branch in `stw status`"). Both ways also read `/statuses`, which needs `Commit statuses: Read`. `STW_GITHUB_API_URL` points the REST calls at another base URL (tests, GitHub Enterprise).
+verification stays on. The Mozilla roots bundled with ureq are not used. The check class of a head needs `Checks: Read` for `ready-check` and `status` (a classic token has it with the scope `repo`; GitHub App tokens can have `Checks: Read`, and the documented check-run endpoint does not list fine-grained personal access tokens). `status` also needs `Actions: Read` for `green` and `none`, and reads the Actions runs in place of the check runs when GitHub answers 403 for those (see "CI of the default branch in `stw status`"). Both ways also read `/statuses`, which needs `Commit statuses: Read`. `STW_GITHUB_API_URL` points the REST calls at another base URL (tests, GitHub Enterprise).
 
 ## stw add
 

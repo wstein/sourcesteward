@@ -193,6 +193,8 @@ pub struct WorkflowRun {
     /// None while not completed.
     pub conclusion: Option<String>,
     pub head_sha: Option<String>,
+    /// The branch (or tag) the run was started for; None when the answer has none.
+    pub head_branch: Option<String>,
     pub created_at: String,
     /// Which attempt of the run this is (1 when the answer has none).
     pub run_attempt: u64,
@@ -415,6 +417,7 @@ pub(crate) fn parse_workflow_run(v: &Value, _b: &Budget) -> Option<WorkflowRun> 
         status: esc(&v["status"], 40),
         conclusion: esc_opt(&v["conclusion"], 40),
         head_sha: hex_id(&v["head_sha"]),
+        head_branch: esc_opt(&v["head_branch"], 255),
         created_at: esc(&v["created_at"], 40),
         run_attempt: v["run_attempt"].as_u64().unwrap_or(1),
         run_started_at: esc(
@@ -672,8 +675,9 @@ impl Client {
         ))
     }
 
-    /// Actions runs of one commit (`actions/runs?head_sha=`), newest first as GitHub sends them. The fallback of the
-    /// default branch CI when a token cannot read check runs: it needs `Actions: read`. Read-only.
+    /// Actions runs of one commit (`actions/runs?head_sha=`), newest first as GitHub sends them, of every branch. The CI
+    /// of the default branch reads them to make its class stricter, and in place of the check runs when a token cannot
+    /// read those: it needs `Actions: read`. Read-only.
     pub fn workflow_runs(
         &self,
         slug: &str,

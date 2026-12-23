@@ -8,7 +8,8 @@
 //! for the check runs: per workflow and event the newest run counts. Which way was taken is `source`; the choice is
 //! made by the answer of GitHub only, never by the kind of the token. When both are refused the read is `forbidden`.
 //! The runs of the head then make the class stricter as in `stw ci` (`with_runs`): one request more when check runs were
-//! read. A run list that was not read completely is no class at all.
+//! read. A run list that was not read completely is no class at all. A token that may read the check runs but not the
+//! Actions runs still learns `red` or `pending`; `none` and `green` become `unknown` with the cause.
 //! Read-only (GET), bounded by the `Budget` of the list reads.
 use std::collections::BTreeMap;
 
@@ -30,10 +31,12 @@ pub struct CiMain {
     pub branch: String,
     /// The full commit id of the head.
     pub head: String,
-    /// `none` (no check, no run, no status), `pending`, `green` or `red`.
+    /// `none` (no check, no run, no status), `pending`, `green`, `red`, or `unknown` with a `reason`.
     pub class: &'static str,
     /// `check-runs` or `actions-runs`.
     pub source: &'static str,
+    /// Why the class is `unknown`, else None.
+    pub reason: Option<String>,
 }
 
 impl CiMain {
@@ -99,9 +102,11 @@ fn as_check(r: &WorkflowRun) -> CheckRun {
     }
 }
 
-/// Whether a run of a commit counts for the branch: runs of pull request events are left out.
-pub(crate) fn counts(run: &WorkflowRun) -> bool {
+/// Whether a run of a commit counts for `branch`: runs of pull request events and runs of another branch or a tag are
+/// left out. A run that names no branch counts.
+pub(crate) fn counts(run: &WorkflowRun, branch: &str) -> bool {
     !run.event.starts_with("pull_request")
+        && run.head_branch.as_deref().is_none_or(|of| of == branch)
 }
 
 /// The runs that decide about one commit: of every workflow and event the run whose current attempt started last, and
@@ -110,9 +115,9 @@ pub(crate) fn current_runs<'a>(of: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
     let mut newest: BTreeMap<(u64, &str), &'a WorkflowRun> = BTreeMap::new();
     for &r in of {
         let rank = |r: &WorkflowRun| (r.run_started_at.clone(), r.run_attempt, r.id);
-        let key = (r.workflow_id, r.event.as_str());
-        if newest.get(&key).is_none_or(|old| rank(r) > rank(old)) {
-            newest.insert(key, r);
+        let pair = (r.workflow_id, r.event.as_str());
+        if newest.get(&pair).is_none_or(|held| rank(r) > rank(held)) {
+            newest.insert(pair, r);
         }
     }
     let mut current: Vec<_> = newest.into_values().collect();
@@ -167,33 +172,39 @@ pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
     let (branch, head) = c.default_branch_head(slug).map_err(|e| e.to_string())?;
     let (class, source, listed) = read_class(c, slug, &head)?;
     let listed = match listed {
-        Some(runs) => runs,
+        Some(runs) => Some(runs),
         None => {
             let actions = c
                 .workflow_runs(slug, &head, &Budget::default())
                 .map_err(|e| e.to_string())?;
             match whole("Actions runs", actions) {
-                Ok(runs) => runs,
-                Err(Gap::Forbidden) => {
-                    return Err(
-                        "forbidden: the token cannot read Actions runs; it needs Actions: Read"
-                            .into(),
-                    )
-                }
+                Ok(runs) => Some(runs),
+                Err(Gap::Forbidden) => None,
                 Err(Gap::Other(m)) => return Err(m),
             }
         }
     };
-    let of: Vec<&WorkflowRun> = listed
-        .iter()
-        .filter(|r| r.head_sha.as_deref() == Some(head.as_str()) && counts(r))
-        .collect();
-    let class = with_runs(class, &current_runs(&of))?;
+    let (class, reason) = match listed {
+        Some(runs) => {
+            let of: Vec<&WorkflowRun> = runs
+                .iter()
+                .filter(|r| r.head_sha.as_deref() == Some(head.as_str()) && counts(r, &branch))
+                .collect();
+            (with_runs(class, &current_runs(&of))?, None)
+        }
+        // the runs can only make a class stricter, so `red` and `pending` hold without them
+        None if matches!(class, "red" | "pending") => (class, None),
+        None => (
+            "unknown",
+            Some("forbidden: the token cannot read Actions runs; it needs Actions: Read".into()),
+        ),
+    };
     Ok(CiMain {
         branch,
         head,
         class,
         source,
+        reason,
     })
 }
 
