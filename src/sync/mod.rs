@@ -470,13 +470,7 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
             }
         }
     }
-    reason += &pruned_reason(rec);
-    if let Some(note) = &rec.data {
-        reason += &format!("; {note}");
-    }
-    if rec.reconciled > 0 {
-        reason += &format!("; reconciled {} changes", rec.reconciled);
-    }
+    append_outcome_notes(&mut reason, rec);
     rec.branch = facts.branch.clone();
     rec.upstream = facts.upstream.short.clone();
     rec.ahead = facts.ahead;
@@ -486,6 +480,17 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
     rec.reason = reason;
     rec.err = err;
     Ok(())
+}
+
+/// Keep the same outcome notes when either the main or submodule step sets the reason.
+fn append_outcome_notes(reason: &mut String, rec: &SyncRec) {
+    reason.push_str(&pruned_reason(rec));
+    if let Some(note) = &rec.data {
+        reason.push_str(&format!("; {note}"));
+    }
+    if rec.reconciled > 0 {
+        reason.push_str(&format!("; reconciled {} changes", rec.reconciled));
+    }
 }
 
 /// The prune note follows the result even when a later submodule step replaces the main reason.

@@ -51,15 +51,10 @@ fn sh(id: &str) -> &str {
 }
 
 /// Set the outcome of the submodule step on the record.
-fn put(rec: &mut SyncRec, result: &str, reason: String, sub: SubRec) {
+fn put(rec: &mut SyncRec, result: &str, mut reason: String, sub: SubRec) {
     rec.result = result.to_string();
-    rec.reason = reason + &super::pruned_reason(rec);
-    if let Some(note) = &rec.data {
-        rec.reason += &format!("; {note}");
-    }
-    if rec.reconciled > 0 {
-        rec.reason += &format!("; reconciled {} changes", rec.reconciled);
-    }
+    super::append_outcome_notes(&mut reason, rec);
+    rec.reason = reason;
     rec.submodule = Some(sub);
 }
 
