@@ -1,5 +1,6 @@
 //! `stw undo [ID]`: take back one operation of the common journal (`crate::journal`). Design: `spikes/stw/cli/README.md`,
-//! section 6 (D-20261214-08). Covered: `sync`, `tidy`, `absorb`, `restack` (the commands that write the journal).
+//! section 6 (D-20261214-08). Covered: `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb` (the
+//! commands that write the journal; the last two move the HEAD of a change worktree).
 //!
 //! - Without an ID: the newest operation of this worktree that is not undone and changed a ref. With an ID: that one,
 //!   also an older one, when every ref of it still stands where the operation left it. An operation of another
@@ -76,10 +77,14 @@ impl Cmd {
 }
 
 pub(crate) const HELP: &str = "\
-Changes the repository: takes back an operation of `sync`, `tidy`, `absorb` or `restack` (the journal in
-<git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it undoes the newest operation of
-this worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
+Changes the repository: takes back an operation of `sync`, `tidy`, `absorb` or `restack`, and an unsaved `change commit`
+or `change absorb` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
+undoes the newest operation of this
+worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
 ref of it is still where the operation left it. `--dry-run` shows what would happen and writes nothing.
+
+In the worktree of a change only the detached HEAD moves; index and files stay. A stand that `change save` recorded is
+refused with `saved-since`, another worktree with `foreign-operation` also with `--force`.
 
 A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is

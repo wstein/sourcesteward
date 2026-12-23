@@ -54,8 +54,9 @@ does not check it.
 
 ## `stw undo`
 
-`sync`, `tidy apply`, `absorb --apply` and `restack apply` write an operation record before they change a ref
-(`<git dir>/stw/journal/<id>.json`). For a ref entry with an old value (`Some(before)`),
+`sync`, `tidy apply`, `absorb --apply`, `restack apply`, `change commit` and `change absorb --apply` write an operation
+record before they change a ref (`<git dir>/stw/journal/<id>.json`, for the `HEAD` of a Change worktree
+`<id>.head.json` with holds below `refs/stw/op-head/`; see below). For a ref entry with an old value (`Some(before)`),
 `refs/stw/op/<id>/<n>` holds that value. A completed entry with a new value (`Some(after)`)
 has `refs/stw/op/<id>/<n>-after`; a deletion has no after hold ref.
 `<n>` is the ref entry number.
@@ -70,10 +71,23 @@ lists them. Records older than 30 days go, but the newest 50 stay.
 - An undo that was killed leaves a record that the next `stw undo` finishes; nothing is lost, both values stay held.
   When a ref moved and nothing of it was done, it is closed as failed; `stw undo --abort` closes it in any case.
 - Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
-  `change land`, `change abandon`, `change absorb` (a detached HEAD, not a branch) and `commit` are not covered yet.
-  `stw change absorb --apply` moves the detached HEAD of a Change worktree. `stw undo` and `stw oplog undo` move local
-  branches only, so that fold writes no journal record; it writes a backup ref (`refs/stw/backup/<run>/1`) and an op log
-  line, and the way back is `git reset --soft OLD` in the worktree (the output names OLD; the staged hunks stay staged).
+  `change land`, `change abandon`, `change save` and plain `git commit` or `git rebase` are not covered.
+
+### The HEAD of a Change worktree
+
+`stw change commit` (also `--amend`) and `stw change absorb --apply` move the detached `HEAD` of the worktree. `stw undo`
+moves only that `HEAD` back, `stw redo` puts it forward again; index and files stay, so the content of an undone commit is
+staged afterwards. Both are refused, and nothing changes:
+
+- `saved-since`: `change save` recorded the stand (also `review start`, `prepare`, `land` and `publish` save first). A
+  saved stand is never taken back; commit the correction on top.
+- `foreign-operation`: the command runs in another worktree; `--force` does not override this one.
+- `moved-since`, `operation-in-progress`, `worktree-on-branch`: the HEAD moved, a Git operation runs or the worktree is
+  on a branch.
+
+The reflog entries are `undo: stw undo` and `redo: stw redo`: `change save` drops the undone step, so it is no second
+work head. An older `stw` does not know the `.head.json` records and leaves them and their holds alone; a `save` of an
+older `stw` after an undo keeps the undone commit. `stw oplog undo` moves local branches only.
 
 ## `stw redo`
 

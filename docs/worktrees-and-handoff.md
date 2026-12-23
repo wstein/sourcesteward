@@ -324,9 +324,9 @@ stw change save
 - Options as for `stw absorb`: the plan is the default (`--plan` is accepted), `--apply --plan-sum SUM` folds it,
   `--ambiguous-newest`, `--json` or `--human`. The plan and the fold are the code of `stw absorb`.
 - The fold writes `refs/stw/backup/<run>/1`, the op log and the detached HEAD of the worktree (reflog entry
-  `absorb: ...`). It does not touch the index or the files. `stw undo` and `stw oplog undo` move local branches only,
-  so the fold has no journal record; the way back is `git reset --soft OLD` in the worktree (the output names it): HEAD
-  moves, the staged hunks stay staged.
+  `absorb: ...`). It does not touch the index or the files. The way back is `stw undo` in the worktree (the output
+  names the operation): HEAD moves, the staged hunks stay staged. It is refused once `stw change save` recorded the
+  fold. See [the HEAD of a Change worktree](cleanup-and-recovery.md#the-head-of-a-change-worktree).
 - `stw change save` is a separate step and is named in the output. Until it runs, the record keeps the old head and
   `stw change show` lists the new one as `unsaved_head`. The save reads the fold (reflog entry `absorb: ...`) as a
   rewrite that replaces the old head: the edge `old head -> new head` has `supersedes`, the old head stays a predecessor,
