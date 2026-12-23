@@ -115,7 +115,7 @@ longer prefix that no closed Change fits. A full id and a prefix with no closed 
 
 ## Closed output
 
-`stw … | head -1` ends quietly: when the reader of standard output or standard error has gone, `stw` drops the rest of
+Piping into `head -1` is no error: when the reader of standard output or standard error has gone, `stw` drops the rest of
 the output, finishes its work and exits with the code of its own result (not 141 as after SIGPIPE), so a write is never
 left half done. Two commands whose work is the delivery exit 1 instead and give the same again on the next run:
 [`stw watch`](review-and-watch.md) with an event that could not be written, and `stw message read`, which also says
