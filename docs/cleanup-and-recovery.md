@@ -111,8 +111,9 @@ is requested and not answered), `claimed-by-other`, `foreign-operation`, `moved-
 head, or a later save), `dirty-worktree` (a tracked file is changed), `file-in-the-way`, `operation-in-progress`,
 `worktree-on-branch`. An interrupted run is finished by the next `stw undo` (or `stw redo`); it runs the same checks of
 the files first. `--abort` closes it only while the saved head has not moved; once it has, `--abort` finishes the run,
-so that saved head, worktree and local state agree. Both are for the owner of a claimed change. An older `stw` does not
-read these records.
+so that saved head, worktree and local state agree. Both are for the owner of a claimed change. Before the saved head
+moves, the cached file data of the index is refreshed (a new time stamp alone is no change); a held index lock, or a ref
+lock left by a killed run, is refused with the name of the file. An older `stw` does not read these records.
 
 ## `stw redo`
 
