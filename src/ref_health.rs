@@ -222,7 +222,8 @@ fn moved_finding(
         std::path::absolute(repo.common_dir()).unwrap_or_else(|_| repo.common_dir().into());
     let path = common.join(&refname);
     let lock = common.join(format!("{refname}.lock"));
-    let missing = matches!(fs.lstat(&path), Err(e) if e.kind() == ErrorKind::NotFound);
+    let entry = fs.lstat(&path);
+    let missing = matches!(&entry, Err(e) if e.kind() == ErrorKind::NotFound);
     let locked = lock.symlink_metadata().is_ok();
     let file = std::path::absolute(&file).unwrap_or(file);
     let value = read_start(&file, 1024)
@@ -265,11 +266,7 @@ fn moved_finding(
             None => text + &format!("; move it back to {} yourself", shown(&path)),
         }
     } else {
-        let mut text = format!(
-            "{name} has a file again, and stw still holds one it had moved away: {}{held}. Compare the two values, \
-             then delete the moved file",
-            shown(&file)
-        );
+        let mut text = occupied_moved_message(&name, &shown(&file), &held, entry.ok());
         if locked {
             text += &format!("; the lock {} is there too", shown(&lock));
         }
@@ -286,6 +283,17 @@ fn moved_finding(
         message: Some(message),
     };
     (broken, missing)
+}
+
+fn occupied_moved_message(name: &str, file: &str, held: &str, entry: Option<Kind>) -> String {
+    if entry == Some(Kind::Dir) {
+        return format!(
+            "{name} has a directory at its path, and stw still holds the file it moved away: {file}{held}. Inspect the directory and the held file before making changes"
+        );
+    }
+    format!(
+        "{name} has a file again, and stw still holds one it had moved away: {file}{held}. Compare the two values, then delete the moved file"
+    )
 }
 
 /// A finding counts when it is there twice: Git writes the reflog of a new branch before it renames the ref
@@ -572,6 +580,16 @@ fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_occupied_directory_is_named_as_a_directory() {
+        let text = occupied_moved_message("entry", "saved item", "", Some(Kind::Dir));
+        assert!(text.contains("directory"), "{text}");
+        assert!(!text.contains("has a file again"), "{text}");
+        assert!(!text.contains("delete"), "{text}");
+        let file = occupied_moved_message("entry", "saved item", "", Some(Kind::File));
+        assert!(file.contains("has a file again"), "{file}");
+    }
 
     #[test]
     fn a_ref_that_is_there_at_the_second_look_is_not_reported() {
