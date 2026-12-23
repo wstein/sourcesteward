@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 const TOKEN: &str = "SECRETTOKEN-0123456789";
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
+const LOST: &str = "The job was not acquired by Runner of type hosted even after multiple attempts";
 
 fn run_of(
     id: u64,
@@ -84,6 +85,13 @@ impl Gh {
             json!({"total_count": runs.len(), "check_runs": runs}),
         )
         .set(&format!("/commits/{sha}/statuses"), 200, json!([]))
+    }
+    fn annotations(self, job: u64, message: &str) -> Gh {
+        self.set(
+            &format!("/check-runs/{job}/annotations"),
+            200,
+            json!([{"annotation_level": "failure", "message": message}]),
+        )
     }
     fn jobs(self, run: u64, jobs: Vec<Value>) -> Gh {
         self.set(
@@ -189,6 +197,7 @@ fn two_commits() -> Gh {
                 ),
             ],
         )
+        .annotations(7, LOST)
         .jobs(
             10,
             vec![job(
@@ -384,9 +393,9 @@ fn the_requests_are_bounded_by_the_limit_and_counted() {
     let (v, code, hits) = doc_of(&status_fixture(), two_commits(), &["--limit", "1"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["commits"].as_array().unwrap().len(), 1);
-    // the repository, the run list, check runs, statuses, the jobs of one run
-    assert_eq!(hits.len(), 5, "{hits:?}");
-    assert_eq!(v["requests"], 5);
+    // the repository, the run list, check runs, statuses, the jobs of one run, the annotations of the lost job
+    assert_eq!(hits.len(), 6, "{hits:?}");
+    assert_eq!(v["requests"], 6);
     assert!(hits.iter().all(|h| h.starts_with("GET ")));
     for bad in ["0", "21"] {
         let o = stw("http://127.0.0.1:1", Some(TOKEN), &["ci", "--limit", bad]);
@@ -605,13 +614,13 @@ fn job_lists_are_read_only_for_runs_that_are_not_green_unless_all_are_asked_for(
         "{v}"
     );
     assert_eq!(v["commits"][0]["workflows"][0]["jobs_not_read"], false);
-    assert_eq!(hits.len(), 7, "{hits:?}");
+    assert_eq!(hits.len(), 8, "{hits:?}");
     let (v, _, hits) = doc_of(&status_fixture(), two_commits(), &["--jobs", "all"]);
     assert_eq!(
         v["commits"][1]["workflows"][0]["jobs"][0]["name"], "linux",
         "{v}"
     );
-    assert_eq!(hits.len(), 8, "{hits:?}");
+    assert_eq!(hits.len(), 9, "{hits:?}");
 }
 
 #[test]
@@ -791,4 +800,117 @@ fn offline_reads_nothing_and_says_unknown() {
     );
     assert!(v["error"].as_str().unwrap().contains("--offline"), "{v}");
     assert!(api.hits().is_empty());
+}
+
+#[test]
+fn an_older_run_that_is_run_again_prevents_green_and_stands_in_the_list() {
+    for (older_start, listed) in [("2026-11-17T12:00:00Z", 1), ("2026-11-17T09:00:00Z", 2)] {
+        let newer = run_of(
+            51,
+            1,
+            NEW,
+            "push",
+            "2026-11-17T10:00:00Z",
+            "completed",
+            Some("success"),
+        );
+        let mut older = run_of(
+            50,
+            1,
+            NEW,
+            "push",
+            "2026-11-17T09:00:00Z",
+            "in_progress",
+            None,
+        );
+        older["run_started_at"] = json!(older_start);
+        let gh = Gh::new()
+            .runs(vec![newer, older])
+            .commit(NEW, vec![cr(NEW, "completed", Some("success"))])
+            .jobs(50, vec![]);
+        let v = doc(gh);
+        let c = &v["commits"][0];
+        assert_eq!(c["class"], "pending", "{v}");
+        let w = c["workflows"].as_array().unwrap();
+        assert_eq!(w.len(), listed, "{v}");
+        assert_eq!(w[0]["status"], "in_progress", "{v}");
+    }
+}
+
+#[test]
+fn no_runner_needs_the_word_of_github() {
+    let waited = || {
+        job(
+            "a",
+            "completed",
+            Some("cancelled"),
+            0,
+            "2026-11-17T10:00:00Z",
+            "2026-11-17T10:00:00Z",
+        )
+    };
+    let gh = || one("completed", Some("cancelled"), vec![], vec![waited()]);
+    let of = |gh: Gh| doc(gh)["commits"][0]["workflows"][0]["jobs"][0]["no_runner"].clone();
+    // cancelled while it waited for an approval, or by a person
+    assert_eq!(
+        of(gh().annotations(7, "The operation was canceled.")),
+        json!(false)
+    );
+    assert_eq!(of(gh().annotations(7, LOST)), json!(true));
+    // the annotations cannot be read
+    assert_eq!(of(gh()), Value::Null);
+}
+
+#[test]
+fn a_stale_or_unknown_result_of_a_run_is_never_green() {
+    for (conclusion, class) in [
+        ("stale", "unknown"),
+        ("something_new", "unknown"),
+        ("neutral", "green"),
+        ("skipped", "green"),
+    ] {
+        let checks = vec![cr(NEW, "completed", Some("success"))];
+        let v = doc(one("completed", Some(conclusion), checks, vec![]));
+        assert_eq!(v["commits"][0]["class"], class, "{conclusion}: {v}");
+    }
+}
+
+#[test]
+fn a_list_shorter_than_its_total_count_is_said_to_be_cut() {
+    let run = run_of(
+        1,
+        1,
+        NEW,
+        "push",
+        "2026-11-17T10:00:00Z",
+        "completed",
+        Some("failure"),
+    );
+    let gh = Gh::new()
+        .set(
+            "/actions/runs",
+            200,
+            json!({"total_count": 500, "workflow_runs": [run]}),
+        )
+        .set(
+            &format!("/commits/{NEW}/check-runs"),
+            200,
+            json!({"total_count": 500, "check_runs": []}),
+        )
+        .set(&format!("/commits/{NEW}/statuses"), 200, json!([]))
+        .set(
+            "/actions/runs/1/jobs",
+            200,
+            json!({"total_count": 500, "jobs": []}),
+        );
+    let v = doc(gh);
+    assert!(v["truncated"].as_str().unwrap().contains("500"), "{v}");
+    assert_eq!(v["commits"][0]["class"], "unknown", "{v}");
+    assert!(
+        v["commits"][0]["workflows"][0]["jobs_error"]
+            .as_str()
+            .unwrap()
+            .contains("500"),
+        "{v}"
+    );
 }

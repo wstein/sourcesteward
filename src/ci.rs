@@ -5,8 +5,8 @@
 //! error with its cause, never green.
 //!
 //! Requests of a run: the repository, at most `BRANCH_RUN_PAGES` pages of 100 runs, per commit the check runs and
-//! statuses (and the Actions runs of the commit when check runs are refused), and at most `MAX_JOB_READS` job
-//! lists.
+//! statuses (and the Actions runs of the commit when check runs are refused), at most `MAX_JOB_READS` job
+//! lists and at most `MAX_ANNOTATION_READS` annotation lists.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -19,7 +19,13 @@ use crate::status_ci::{read_class, with_runs};
 /// The most job lists of one run of the command.
 pub const MAX_JOB_READS: usize = 40;
 
-/// A job without a runner counts as lost by the system only after this wait; a shorter one was likely cancelled.
+/// The most annotation lists of one run of the command.
+pub const MAX_ANNOTATION_READS: usize = 10;
+
+/// What GitHub writes on a job it cancelled because no runner took it.
+const NOT_ACQUIRED: &str = "was not acquired by Runner";
+
+/// A job that waited shorter for a runner is not asked about: it was cancelled, not lost.
 const NO_RUNNER_AFTER: i64 = 600;
 
 fn whole<T>(what: &str, r: crate::error::Result<Read<T>>) -> Result<Vec<T>, String> {
@@ -34,7 +40,8 @@ fn whole<T>(what: &str, r: crate::error::Result<Read<T>>) -> Result<Vec<T>, Stri
     }
 }
 
-/// The tested commits, the one tested last first, each with the newest run of every workflow and event.
+/// The tested commits, the one tested last first, each with the run of every workflow and event whose current attempt
+/// started last, and every other run of the commit that is not completed.
 fn tested(runs: &[WorkflowRun], cut: bool) -> Vec<(String, Vec<&WorkflowRun>)> {
     let mut commits: BTreeMap<&str, Vec<&WorkflowRun>> = BTreeMap::new();
     for r in runs.iter().filter(|r| !r.event.starts_with("pull_request")) {
@@ -53,24 +60,30 @@ fn tested(runs: &[WorkflowRun], cut: bool) -> Vec<(String, Vec<&WorkflowRun>)> {
         .into_iter()
         .map(|(sha, of)| {
             let mut newest: BTreeMap<(u64, &str), &WorkflowRun> = BTreeMap::new();
-            for r in of {
-                let rank = |r: &WorkflowRun| (r.created_at.clone(), r.run_attempt, r.id);
+            for &r in &of {
+                let rank = |r: &WorkflowRun| (r.run_started_at.clone(), r.run_attempt, r.id);
                 let key = (r.workflow_id, r.event.as_str());
                 if newest.get(&key).is_none_or(|old| rank(r) > rank(old)) {
                     newest.insert(key, r);
                 }
             }
             let mut newest: Vec<_> = newest.into_values().collect();
-            newest.sort_by(|a, b| (&a.name, &a.event).cmp(&(&b.name, &b.event)));
+            let others: Vec<_> = of
+                .into_iter()
+                .filter(|r| r.status != "completed" && !newest.iter().any(|n| n.id == r.id))
+                .collect();
+            newest.extend(others);
+            newest.sort_by(|a, b| (&a.name, &a.event, a.id).cmp(&(&b.name, &b.event, b.id)));
             (sha.to_string(), newest)
         })
         .collect()
 }
 
 /// A job with its wait: from its creation to its start, or to now while it is queued for a runner. A completed job
-/// without a runner and a step never started; only a long such wait before the cancellation is called `no_runner`.
+/// without a runner and a step never started. It is `no_runner` only when it was cancelled after a long such wait and
+/// `lost` finds GitHub's own word for it: a job cancelled by a person, also while it waited for an approval, is not.
 /// What the answer does not show is null.
-fn job_json(j: &Job, now: i64) -> Value {
+fn job_json(j: &Job, now: i64, lost: impl FnOnce() -> Option<bool>) -> Value {
     let done = j.status == "completed";
     let ended_badly = done && !matches!(j.conclusion.as_deref(), Some("success" | "skipped"));
     let never_started = match j.ran {
@@ -90,10 +103,15 @@ fn job_json(j: &Job, now: i64) -> Value {
         .zip(until)
         .map(|(from, to)| to - from)
         .filter(|s| *s >= 0);
-    let no_runner = never_started.map(|never| {
-        never
+    let no_runner = never_started.and_then(|never| {
+        let asked = never
             && j.conclusion.as_deref() == Some("cancelled")
-            && waited.is_some_and(|s| s >= NO_RUNNER_AFTER)
+            && waited.is_some_and(|s| s >= NO_RUNNER_AFTER);
+        if asked {
+            lost()
+        } else {
+            Some(false)
+        }
     });
     json!({
         "name": j.name, "status": j.status, "conclusion": j.conclusion, "created_at": j.created_at,
@@ -118,16 +136,20 @@ struct Listed {
 
 fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Listed, String> {
     let branch = c.default_branch(slug).map_err(|e| e.to_string())?;
-    let (runs, more) = c
+    let read = c
         .branch_runs(slug, &branch, |runs| tested(runs, true).len() >= ask.limit)
         .map_err(|e| e.to_string())?;
-    let mut tested = tested(&runs, more);
-    let truncated = (more && tested.len() < ask.limit).then(|| {
+    let mut tested = tested(&read.runs, read.more);
+    let bound = (read.more && tested.len() < ask.limit).then(|| {
         format!(
             "only the newest {} runs of the branch were read",
             BRANCH_RUN_PAGES * 100
         )
     });
+    let short = read
+        .short_of
+        .map(|total| format!("total_count is {total}, {} runs were read", read.runs.len()));
+    let truncated = bound.or(short);
     if let (true, Some(why)) = (tested.is_empty(), &truncated) {
         return Err(format!("no commit is complete: {why}"));
     }
@@ -138,6 +160,16 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
         .collect();
     let changes = crate::change::ending_at(dir, &ids);
     let mut job_reads = 0;
+    let mut annotation_reads = 0;
+    // whether GitHub says that no runner took the job; `None` when that was not read
+    let mut lost = |job: u64| {
+        if job == 0 || c.rate_limited() || annotation_reads >= MAX_ANNOTATION_READS {
+            return None;
+        }
+        annotation_reads += 1;
+        let messages = whole("annotations", c.annotations(slug, job)).ok()?;
+        Some(messages.iter().any(|m| m.contains(NOT_ACQUIRED)))
+    };
     let out = tested
         .into_iter()
         .map(|(sha, runs)| {
@@ -170,7 +202,7 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
                         Some(whole("jobs", c.run_jobs(slug, r.id, &Budget::default())))
                     };
                     let (jobs, jobs_error) = match jobs {
-                        Some(Ok(jobs)) => (Some(jobs.iter().map(|j| job_json(j, now)).collect::<Vec<_>>()), None),
+                        Some(Ok(jobs)) => (Some(jobs.iter().map(|j| job_json(j, now, || lost(j.id))).collect::<Vec<_>>()), None),
                         Some(Err(why)) => (None, Some(why.chars().take(200).collect::<String>())),
                         None => (None, None),
                     };

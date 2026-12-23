@@ -48,6 +48,15 @@ impl Default for Budget {
 /// The most pages of 100 runs `branch_runs` reads.
 pub const BRANCH_RUN_PAGES: usize = 5;
 
+/// What `branch_runs` read.
+pub struct BranchRuns {
+    pub runs: Vec<WorkflowRun>,
+    /// Older runs were not read: the page bound, or enough was asked.
+    pub more: bool,
+    /// The list ended with fewer runs than its `total_count` names: that count.
+    pub short_of: Option<u64>,
+}
+
 /// Why the token was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Denial {
@@ -187,6 +196,8 @@ pub struct WorkflowRun {
     pub created_at: String,
     /// Which attempt of the run this is (1 when the answer has none).
     pub run_attempt: u64,
+    /// When the current attempt started; `created_at` when the answer has none.
+    pub run_started_at: String,
     /// When the run last changed, and its page on the web; empty when the answer has none.
     pub updated_at: String,
     pub html_url: String,
@@ -195,6 +206,8 @@ pub struct WorkflowRun {
 /// One job of the latest attempt of a workflow run (`actions/runs/{id}/jobs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
+    /// The id of the job, which is the id of its check run; 0 when the answer has none.
+    pub id: u64,
     pub name: String,
     pub status: String,
     pub conclusion: Option<String>,
@@ -211,6 +224,7 @@ fn parse_job(v: &Value, _b: &Budget) -> Option<Job> {
         return None;
     }
     Some(Job {
+        id: v["id"].as_u64().unwrap_or(0),
         name: esc(&v["name"], 200),
         status: esc(&v["status"], 40),
         conclusion: esc_opt(&v["conclusion"], 40),
@@ -403,6 +417,14 @@ pub(crate) fn parse_workflow_run(v: &Value, _b: &Budget) -> Option<WorkflowRun> 
         head_sha: hex_id(&v["head_sha"]),
         created_at: esc(&v["created_at"], 40),
         run_attempt: v["run_attempt"].as_u64().unwrap_or(1),
+        run_started_at: esc(
+            if v["run_started_at"].is_string() {
+                &v["run_started_at"]
+            } else {
+                &v["created_at"]
+            },
+            40,
+        ),
         updated_at: esc(&v["updated_at"], 40),
         html_url: esc(&v["html_url"], 300),
     })
@@ -493,6 +515,8 @@ impl Client {
         let mut out: Vec<T> = Vec::new();
         let mut incomplete: Option<String> = None;
         let mut pages = 0;
+        // entries seen, and the number the answer names (`total_count`)
+        let (mut seen, mut total) = (0u64, 0u64);
         'pages: for page in 1.. {
             if pages >= budget.max_pages {
                 incomplete = Some(format!("page budget of {} reached", budget.max_pages));
@@ -542,6 +566,8 @@ impl Client {
             };
             pages += 1;
             let n = items.len();
+            seen += n as u64;
+            total = total.max(v["total_count"].as_u64().unwrap_or(0));
             for item in items {
                 if out.len() >= budget.max_items {
                     incomplete = Some(format!("item budget of {} reached", budget.max_items));
@@ -555,6 +581,9 @@ impl Client {
             if n < per_page {
                 break;
             }
+        }
+        if incomplete.is_none() && total > seen {
+            incomplete = Some(format!("total_count is {total}, {seen} were read"));
         }
         Read::Observed(Observed {
             items: out,
@@ -668,14 +697,13 @@ impl Client {
     }
 
     /// The Actions runs of a branch, newest first, page by page until `enough` says so, the list ends or
-    /// `BRANCH_RUN_PAGES` pages are read. The flag says that older runs were not read. A page that fails or has a
-    /// malformed entry fails the read.
+    /// `BRANCH_RUN_PAGES` pages are read. A page that fails or has a malformed entry fails the read.
     pub fn branch_runs(
         &self,
         slug: &str,
         branch: &str,
         enough: impl Fn(&[WorkflowRun]) -> bool,
-    ) -> Result<(Vec<WorkflowRun>, bool)> {
+    ) -> Result<BranchRuns> {
         Self::check_slug(slug)?;
         if !plain_branch_name(branch) {
             return Err(Error::usage(format!(
@@ -706,13 +734,22 @@ impl Client {
                 );
             }
             if items.len() < 100 {
-                return Ok((runs, false));
+                let total = v["total_count"].as_u64().filter(|t| *t > runs.len() as u64);
+                return Ok(BranchRuns {
+                    runs,
+                    more: false,
+                    short_of: total,
+                });
             }
             if enough(&runs) {
                 break;
             }
         }
-        Ok((runs, true))
+        Ok(BranchRuns {
+            runs,
+            more: true,
+            short_of: None,
+        })
     }
 
     /// The jobs of the latest attempt of a workflow run.
@@ -723,6 +760,17 @@ impl Client {
             budget,
             |v| v["jobs"].as_array(),
             parse_job,
+        ))
+    }
+
+    /// The annotation messages of a check run (the id of an Actions job).
+    pub fn annotations(&self, slug: &str, check_run: u64) -> Result<Read<String>> {
+        Self::check_slug(slug)?;
+        Ok(self.list(
+            &format!("/repos/{slug}/check-runs/{check_run}/annotations"),
+            &Budget::default(),
+            Value::as_array,
+            |v, _| v["message"].as_str().map(|m| escape_untrusted(m, 300).0),
         ))
     }
 

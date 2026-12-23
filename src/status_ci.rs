@@ -99,7 +99,9 @@ fn as_check(r: &WorkflowRun) -> CheckRun {
 
 /// The stricter of a class from check runs and statuses and the class of the listed runs of the same commit: `red`
 /// before `pending` before `green` before `none`. Check runs alone miss a job that does not exist yet and a workflow
-/// that failed without a job. `stw ci` uses it; `stw status` (`ci_main`) reads the runs only after a 403.
+/// that failed without a job. A commit is not `green` beside a completed run whose result is not `success`, `skipped`
+/// or `neutral` (`stale`, an unknown one): that is an error. `stw ci` uses it; `stw status` (`ci_main`) reads the runs
+/// only after a 403.
 pub(crate) fn with_runs(
     class: &'static str,
     runs: &[&WorkflowRun],
@@ -111,11 +113,25 @@ pub(crate) fn with_runs(
             .iter()
             .position(|x| *x == c)
     };
-    Ok(if rank(of_runs) > rank(class) {
+    let class = if rank(of_runs) > rank(class) {
         of_runs
     } else {
         class
-    })
+    };
+    let odd = runs.iter().find(|r| {
+        r.status == "completed"
+            && !matches!(
+                r.conclusion.as_deref(),
+                Some("success" | "skipped" | "neutral")
+            )
+    });
+    match odd {
+        Some(r) if matches!(class, "none" | "green") => Err(format!(
+            "a run ended with the result {}",
+            r.conclusion.as_deref().unwrap_or_default()
+        )),
+        _ => Ok(class),
+    }
 }
 
 /// Read the CI of the default branch of `slug`. The `Err` is the cause for the notice, already cut to one line.
