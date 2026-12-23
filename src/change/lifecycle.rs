@@ -18,6 +18,7 @@ pub(super) fn abandon(
         repair::require_owner(ctx, &cid, "abandons it with --discard")?;
     }
     let mut change = change;
+    let mut resolve_kept = None;
     let mut place = close::place(ctx, &change)?;
     // a resolve has no way on without its folder: it is left first, as `resolve --abort` does
     if matches!(place, close::Place::Gone { .. }) && change.local.contains_key(resolve::NOTE) {
@@ -25,7 +26,7 @@ pub(super) fn abandon(
             change.local.remove(resolve::NOTE);
             place = close::Place::Gone { admin: None };
         } else {
-            resolve::close_gone(ctx, change)?;
+            resolve_kept = resolve::close_gone(ctx, change)?;
             change = ctx.load(&cid)?;
             place = close::place(ctx, &change)?;
         }
@@ -107,6 +108,13 @@ pub(super) fn abandon(
             conflicts.join(", ")
         );
         report.field("conflicts", json!(conflicts));
+    }
+    if let Some(kept) = resolve_kept {
+        let _ = writeln!(
+            report.text,
+            "what the gone worktree held is kept in {kept}: git show {kept}"
+        );
+        report.field("resolve_kept", json!(kept.to_string()));
     }
     // over unsaved work the one period that counts is that of the trash, named above
     if uncommitted.is_empty() {

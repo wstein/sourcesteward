@@ -493,6 +493,12 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
             "undo: stw undo {operation} (earlier heads are kept as predecessors)"
         );
     }
+    if plan.kept.iter().any(|one| !one.open.is_empty()) {
+        report.next(
+            format!("stw change resolve {cid}"),
+            "open the oldest conflict",
+        );
+    }
     report.next(look, "the new commits and what is open");
     Ok(report)
 }

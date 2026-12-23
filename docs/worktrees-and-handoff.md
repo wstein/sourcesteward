@@ -1005,7 +1005,8 @@ conflict: it ends with `rebased, N conflicts` in the first line and exit code 0.
 marker blocks of all of them. Any other file (binary, deleted on one side, a submodule, a file against a folder) is the version of the new base; your version is then in no file, and the output names it with
 `git show <oid>`. `--onto` defaults to the local default branch; with more than one, name it. The command refuses
 unsaved work, a base that is not on the target (a stack is not rebased yet: land the Change below first), merge
-commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing.
+commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing. After a
+conflict the first command under `next` is `stw change resolve ID`.
 
 A correction by hand in a further commit, an amend, a squash, an absorb or a `git rebase` does not lift the block: the
 conflict belongs to the Change, and every new head of it keeps it. `stw change resolve` lifts it (below), and so does
@@ -1046,7 +1047,8 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
   it. A commit that also changes other files is refused with the command that takes it apart.
 - Uncommitted work in other files stays and is no part of the resolution. Refused, with nothing touched: a staged
   change that differs from its file (`resolve-staged`), and a file of one's own where the commits or an old name of
-  a conflict file would be written (`resolve-in-the-way`).
+  a conflict file would be written (`resolve-in-the-way`). No step removes a file of your own: `--abort` leaves it
+  in the folder and names it.
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
   `refs/stw/resolve-backup/`; the ten newest of a Change stay.
 - `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave

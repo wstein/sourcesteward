@@ -600,8 +600,27 @@ fn a_missing_worktree_folder_has_a_way_out() {
     assert_eq!(saved_head(&fx, &id), saved);
     assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
     change(&fx.path, &["abandon", &id], 0);
-    let head = |id: &str, fx: &Fx| change(&fx.path, &["show", id], 0)["change"]["head"].clone();
-    assert_eq!(head(&id, &fx), saved.as_str());
+    let shown_head = |id: &str, fx: &Fx| change(&fx.path, &["show", id], 0)["change"]["head"].clone();
+    assert_eq!(shown_head(&id, &fx), saved.as_str());
+
+    // what the gone folder held is kept and named by abandon
+    for json in [true, false] {
+        let (fx, id, ws) = conflicted();
+        change(&fx.path, &["resolve", &id], 0);
+        solve(&ws, "f", "own\n");
+        git(&ws, &["commit", "-qam", "Mine"]);
+        let own = head(&ws);
+        std::fs::remove_dir_all(&ws).unwrap();
+        let shown = if json {
+            let done = change(&fx.path, &["abandon", &id], 0);
+            done["resolve_kept"].as_str().unwrap().to_string()
+        } else {
+            let out = text(&stw(&fx.path, &["abandon", &id]));
+            let (_, after) = out.split_once("is kept in ").unwrap();
+            after.split(':').next().unwrap().to_string()
+        };
+        assert_eq!(git(&fx.path, &["rev-parse", &format!("{shown}^1")]), own);
+    }
 
     for discard in [false, true] {
         let (fx, id, ws) = conflicted();
@@ -734,4 +753,109 @@ fn backups_take_the_next_free_number_and_only_ten_stay() {
     let left = backups(&fx, &id);
     assert_eq!(left.len(), 10, "{left:?}");
     assert!(left.iter().any(|name| name.ends_with("/13")), "{left:?}");
+}
+
+/// A rename conflict that is open and solved, with a file of one's own under the old name.
+fn renamed() -> (Fx, String, PathBuf) {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "g", "both\n");
+    (fx, id, ws)
+}
+
+fn record_refs(fx: &Fx) -> String {
+    git(&fx.path, &["for-each-ref", "refs/stw/data/conflicts"])
+}
+
+#[test]
+fn abort_leaves_a_file_of_ones_own_under_an_old_name() {
+    for staged in [false, true] {
+        let (fx, id, ws) = renamed();
+        std::fs::write(ws.join("f"), "my own file\n").unwrap();
+        if staged {
+            git(&ws, &["add", "f"]);
+        }
+        let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+        assert_eq!(read(&ws, "f"), "my own file\n", "{staged}: {done}");
+        assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+    }
+}
+
+#[test]
+fn done_with_a_file_of_ones_own_writes_no_record() {
+    let (fx, id, ws) = renamed();
+    std::fs::write(ws.join("f"), "my own file\n").unwrap();
+    let before = record_refs(&fx);
+    refused(&fx.path, &["resolve", &id, "--done"], "resolve-in-the-way");
+    assert_eq!(record_refs(&fx), before);
+    assert_eq!(read(&ws, "f"), "my own file\n");
+}
+
+#[test]
+fn a_stopped_done_leaves_a_file_of_ones_own() {
+    let (fx, id, ws) = renamed();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "resolve-after-note")
+        .args(["change", "resolve", &id, "--done"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    std::fs::write(ws.join("f"), "my own file\n").unwrap();
+    refused(&fx.path, &["resolve", &id], "resolve-in-the-way");
+    assert_eq!(read(&ws, "f"), "my own file\n");
+    std::fs::remove_file(ws.join("f")).unwrap();
+    change(&fx.path, &["resolve", &id], 0);
+    assert_eq!(read(&ws, "g"), FILE.replace("two", "both"));
+    // undo and redo of the finished step keep it too
+    std::fs::write(ws.join("f"), "my own file\n").unwrap();
+    for verb in ["undo", "redo"] {
+        Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&ws)
+            .arg(verb)
+            .output()
+            .unwrap();
+        assert_eq!(read(&ws, "f"), "my own file\n", "{verb}");
+    }
+}
+
+#[test]
+fn an_ignored_file_of_ones_own_is_not_overwritten_by_opening() {
+    let fx = repo();
+    let (id, ws) = super::change::start(&fx.path);
+    commit(&ws, "extra", "one\n", "Add extra");
+    commit(&ws, "f", &FILE.replace("two", "mine"), "Work");
+    commit(&ws, ".gitignore", "extra\n", "Ignore");
+    git(&ws, &["rm", "-q", "--cached", "extra"]);
+    std::fs::remove_file(ws.join("extra")).unwrap();
+    git(&ws, &["commit", "-qm", "Drop extra"]);
+    change(&ws, &["save", &id], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    std::fs::write(ws.join("extra"), "ignored own\n").unwrap();
+    change(&fx.path, &["resolve", &id], 1);
+    assert_eq!(read(&ws, "extra"), "ignored own\n");
+}
+
+#[test]
+fn a_rebase_with_a_conflict_names_resolve_first() {
+    let fx = repo();
+    let (id, _, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    let done = change(&fx.path, &["rebase", &id], 0);
+    let command = format!("stw change resolve {id}");
+    assert_eq!(done["next"][0]["command"], command.as_str(), "{done}");
+
+    let (fx, id, _) = {
+        let fx = repo();
+        let (id, ws, head) = saved(&fx, "work", "work\n");
+        upstream(&fx, "up", "up\n");
+        (fx, id, (ws, head))
+    };
+    let out = text(&stw(&fx.path, &["rebase", &id]));
+    assert!(!out.contains("change resolve"), "{out}");
 }
