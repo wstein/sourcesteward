@@ -141,13 +141,20 @@ fn sync_plan_fetching_a_local_remote_starts_no_program_named_by_the_repository()
 }
 
 /// Imports that would let `gix::discover`, `gix::open`, `gix::open_opts` or `gix::ThreadSafeRepository` be called
-/// under a short or another name (`use gix::discover;`, `use gix::{open_opts as o}`, `use gix as g;`): the text search
-/// for the full path does not see those calls. Returns what is wrong in `code` (comments already removed).
+/// under a short or another name (`use gix::discover;`, `use gix::{open_opts as o}`, `use gix as g;`, a glob import or
+/// a type alias): the text search for the full path does not see those calls. Returns what is wrong in `code` (comments already removed).
 fn import_bypasses(code: &str) -> Vec<String> {
     let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = vec![];
     for stmt in flat.split(';') {
         let stmt = stmt.trim();
+        let alias = stmt
+            .split_once("type ")
+            .and_then(|(_, rest)| rest.split_once('='));
+        if alias.is_some_and(|(_, target)| target.contains("gix::ThreadSafeRepository")) {
+            out.push(format!("`{stmt}` aliases ThreadSafeRepository"));
+            continue;
+        }
         let stmt = stmt.strip_prefix("pub ").unwrap_or(stmt);
         let Some(rest) = stmt
             .strip_prefix("use ")
@@ -159,8 +166,12 @@ fn import_bypasses(code: &str) -> Vec<String> {
         if !(rest == "gix" || rest.starts_with("gix ") || rest.starts_with("gix::")) {
             continue;
         }
-        if rest.starts_with("gix as ") || rest == "gix" {
+        if rest.starts_with("gix as ") || rest == "gix" || rest.contains("self as ") {
             out.push(format!("`{stmt}` renames the crate"));
+            continue;
+        }
+        if rest.starts_with("gix::*") || rest.starts_with("gix::{") && rest.contains(", *") {
+            out.push(format!("`{stmt}` imports every name of the crate"));
             continue;
         }
         // `open::Options` and `discover::upwards` name modules; the bare names import the functions too
@@ -193,6 +204,12 @@ fn the_import_check_sees_short_names_and_aliases_of_the_opening_functions() {
         "pub use gix::open;",
         "use gix as g;",
         "extern crate gix as g;",
+        "use gix::*;",
+        "use gix::{self as g};",
+        "use gix::{ObjectId, *};",
+        "type R = gix::ThreadSafeRepository;",
+        "fn f() { type R = ::gix::ThreadSafeRepository; }",
+        "pub(crate) type R<'a> = gix::ThreadSafeRepository;",
     ] {
         assert!(!import_bypasses(bad).is_empty(), "not seen: {bad}");
     }
@@ -203,6 +220,10 @@ fn the_import_check_sees_short_names_and_aliases_of_the_opening_functions() {
         "use gix::ObjectId;",
         "use std::fs::open;",
         "let discover = 1;",
+        "use gix::{bstr::ByteSlice, ObjectId};",
+        "type Id = gix::ObjectId;",
+        "fn f(repo: gix::ThreadSafeRepository) {}",
+        "let kind: Type = Type::of(repo);",
     ] {
         assert_eq!(import_bypasses(good), Vec::<String>::new(), "{good}");
     }
