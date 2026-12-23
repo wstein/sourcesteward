@@ -3443,7 +3443,7 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
         json!({"additions":1,"deletions":0,"files":1})
     );
     // fixed ids: one competing record sorts before every generated id and one after it, in every run
-    for other in ["G00000000102", "Z99999999999"] {
+    for other in ["G00000000102", "ZZZZZZZZZZZZZ"] {
         install(other, &head, false);
         let row = status();
         assert!(row["commit_count"].is_null(), "{other}: {row}");
