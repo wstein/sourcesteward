@@ -3712,7 +3712,11 @@ fn repository_status_asks_each_record_for_its_own_predecessors() {
     for (id, other) in [(&a, &b_head), (&b, &a_head)] {
         git(
             &fx.path,
-            &["update-ref", &format!("refs/stw/changes/{id}/pred/9"), other],
+            &[
+                "update-ref",
+                &format!("refs/stw/changes/{id}/pred/9"),
+                other,
+            ],
         );
     }
     let rows = open_rows(&fx.path);
@@ -3740,7 +3744,13 @@ fn repository_status_does_not_remember_an_unreadable_commit_as_a_root() {
     .unwrap();
     let commit = git(
         &fx.path,
-        &["hash-object", "-t", "commit", "-w", broken.to_str().unwrap()],
+        &[
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            broken.to_str().unwrap(),
+        ],
     );
     git(
         &fx.path,
