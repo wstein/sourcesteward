@@ -10,9 +10,39 @@ use serde_json::json;
 
 use super::proof::{changed_paths, entry};
 use super::store::{Change, Ctx};
-use super::{Refusal, Result};
+use super::Refusal;
 use crate::patch_id::commit_patch_id;
 use crate::repo::{is_ancestor, range_commits};
+
+/// Keep the large command refusal out of each successful history result's stack slot.
+/// The command boundary receives the same refusal, including its exit code and next command.
+pub struct EdgeError(Box<Refusal>);
+
+type Result<T> = std::result::Result<T, EdgeError>;
+
+impl From<Refusal> for EdgeError {
+    fn from(refusal: Refusal) -> Self {
+        Self(Box::new(refusal))
+    }
+}
+
+impl From<EdgeError> for Refusal {
+    fn from(error: EdgeError) -> Self {
+        *error.0
+    }
+}
+
+impl<E: std::error::Error + Send + Sync + 'static> From<E> for EdgeError {
+    fn from(error: E) -> Self {
+        Refusal::from(error).into()
+    }
+}
+
+impl From<crate::error::Error> for EdgeError {
+    fn from(error: crate::error::Error) -> Self {
+        Refusal::from(error).into()
+    }
+}
 
 /// Entries of the HEAD reflog that are read, newest first.
 const REFLOG_LIMIT: usize = 1000;
@@ -840,7 +870,8 @@ pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
                 change.id, change.head
             ),
             format!("stw change show {}", change.id),
-        ));
+        )
+        .into());
     }
     Ok(())
 }
