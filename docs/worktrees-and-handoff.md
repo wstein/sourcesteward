@@ -134,8 +134,8 @@ branches are kept. Nothing prunes while reading.
 `stw change list --json`, `stw change show --json`, and the rows of
 `stw review status --all --json` and `stw status --json`
 (`repos[].open_changes.items[]`) carry `claim`: `null` when nobody holds the
-Change, else `{agent, model, role, since, git_name?}` (`model` is `null`
-without a label; `git_name` only for the agent `human`).
+Change, else `{agent, model, role, since, git_name?, previous?}` (`model` is `null`
+without a label; `git_name` only for the agent `human`; `previous` only after a take-over or hand-over).
 
 ## Clone with the data records: `stw clone`
 
@@ -197,6 +197,14 @@ The fields `work_item` and `topic` (`null` when not set) appear in `stw change l
 (`changes[]`, `change`), in `stw status --json` (`open_changes.items[]`) and in `stw review status --json`
 (`subjects[]`). Text output adds them in short form: `[WI-142 · topic stack-1]` in `list` and `review status`,
 ` · WI-142 · topic stack-1` in `status`, and the lines `work_item` and `topic` in `show`.
+
+`stw change start` also records the author of the Change: the agent of `STW_AGENT` with its model label, `human` for a
+caller at a terminal without it, and none for a caller that cannot be named. No claim, take-over, review, landing or
+reopening changes it, and it is shown only: it gives no rights. `author` is `{agent, model}` or `null` and appears where
+`work_item` does; `show` prints an `author` line. For a Change that was started before the author was recorded, `author`
+is what its claim still tells (the owner of the work behind a reviewer or lander claim, or the holder of an author
+claim), else `null`; nothing is written back. The `claim` object carries `previous` (`{agent, since}`), the holder
+before this one, when there was one.
 
 ## Author and check a Change
 

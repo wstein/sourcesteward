@@ -3,6 +3,7 @@
 //! `abandon` and `reopen`. Names and output follow the accepted command line design (D-20261214-09).
 mod absorb;
 mod args;
+pub(crate) mod author;
 pub(crate) mod claim;
 mod clone_cmd;
 mod close;

@@ -385,6 +385,7 @@ pub(super) fn record_start(
         json!({"v": base.to_string(), "why": "start", "rev": rev}),
     );
     meta::record(&mut change, wi, topic);
+    author::record(&mut change);
     change.local.insert("worktree".into(), json!(p2s(path)));
     change
         .local

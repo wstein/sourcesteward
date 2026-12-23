@@ -393,7 +393,7 @@ Each item contains `id`, `title`, exact saved `head`, `phase`, `workflow`,
 `commit_count`, `net_diff` (`additions`, `deletions`, `files`), `base` (the recorded base commit),
 `worktree` (the path of the Change's worktree, null without one) and `claim` (`null` when nobody works on the
 Change, else `agent`, `model`, `role` (`author`, `reviewer`, `lander`, `human`, or `unknown` for a record from before
-roles), `since` and, for the agent `human`, `git_name`). The target of `land --into` is not part of the
+roles), `since`, for the agent `human`, `git_name`, and `previous`), `author` (who started the Change, or `null`). The target of `land --into` is not part of the
 record, so the item has no target field. The
 review projection is shared with the local review command. A null count
 or statistic is unknown. A truncated list has phase counts for the

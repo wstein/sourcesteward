@@ -37,6 +37,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "unsaved_head": unsaved.map(|u| u.to_string()),
         "published": change.published(),
         "claim": claim::claim_json(ctx, &change.id),
+        "author": author::author_json(ctx, change),
         "reason": change
             .closed
             .then(|| change.facts("closed").last().and_then(|f| f["reason"].as_str()))
@@ -153,10 +154,10 @@ pub(super) fn overview(
         }
         if meta::matches(&doc, wi, topic)
             && labels.iter().all(|value| {
-            doc["labels"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)))
-        })
+                doc["labels"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)))
+            })
         {
             let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
             changes.push((at.unwrap_or(0), doc));
@@ -223,7 +224,12 @@ pub(super) fn overview(
             let mut name = display_text(field("name"));
             if let Some(branch) = c["published"]["branch"].as_str() {
                 let remote = c["published"]["remote"].as_str().unwrap_or("");
-                let _ = write!(name, " -> {}/{}", display_text(remote), display_text(branch));
+                let _ = write!(
+                    name,
+                    " -> {}/{}",
+                    display_text(remote),
+                    display_text(branch)
+                );
             }
             name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
             let _ = writeln!(
@@ -385,6 +391,12 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             names.pop();
             for name in names {
                 let _ = writeln!(text, "  {:<15} {}", "earlier name", display_text(name));
+            }
+            if let Some(agent) = doc["author"]["agent"].as_str() {
+                let model = doc["author"]["model"].as_str();
+                let model =
+                    model.map_or_else(String::new, |model| format!(" ({})", display_text(model)));
+                let _ = writeln!(text, "  {:<15} {}{model}", "author", display_text(agent));
             }
         }
         if key == "status" {

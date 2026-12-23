@@ -2139,6 +2139,7 @@ pub(super) fn status_row(
         "work_item": subject.change.work_item(),
         "topic": subject.change.topic(),
         "claim": crate::change::claim::claim_json(ctx, &subject.change.id),
+        "author": crate::change::author::author_json(ctx, &subject.change),
     });
     // a conflict that is kept in the commits shows whatever the phase is
     if !subject.change.closed {
