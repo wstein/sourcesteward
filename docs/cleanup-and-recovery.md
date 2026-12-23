@@ -454,7 +454,9 @@ the removal is lost with it; the age rule for backups is only as good as the com
 New behavior without a Go counterpart: the three read-only commands over the logs that the accepted spikes
 `spikes/stw/oplog-reflog`, `oplog-hooks` and `oplog-refhook` write. The format is the contract in
 `docs/oplog-format.md` (reviewed CLEAR); this package builds the readers only. Not part of it, each its own package:
-the hook install (stw's own `refs.log` lines and the rotation are the next section, `stw oplog undo` the section after, `stw oplog hooks` the one after that). Nothing is written by these commands (tests compare the repository byte for byte before and
+the hook install (stw's own `refs.log` lines and the rotation are the next section,
+`stw oplog undo` the section after, `stw oplog hooks` the one after that).
+Nothing is written by these commands (tests compare the repository byte for byte before and
 after), no hook is installed and no `git` program runs. `--root PATH` and `--repo NAME` as for `stw prove`; `--json`.
 
 - `stw oplog timeline [--ref GLOB] [--remotes] [--all]`: the reflogs (`HEAD` of the main and the linked worktrees,

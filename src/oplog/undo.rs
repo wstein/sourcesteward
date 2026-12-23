@@ -145,7 +145,8 @@ fn nonce() -> String {
     format!("{}-{nanos}", std::process::id())
 }
 
-/// Take the next run number: the larger of the counter and the highest run that exists, plus one. Read the counter, write a new blob `<run> <pid>-<nanos>` and update the counter ref with a
+/// Take the next run number: the larger of the counter and the highest run that exists, plus one. Read
+/// the counter, write a new blob `<run> <pid>-<nanos>` and update the counter ref with a
 /// compare-and-swap. A lost race (another run took the number) reads the counter again; after `tries` tries it fails.
 /// `between` is called after the counter was read and before the update (the tests make another writer win here).
 /// Returns the run and the counter update (old blob, new blob) for the log.
@@ -204,7 +205,8 @@ pub fn take_run_with(
     ))
 }
 
-/// Create the backup ref at `value`. Create-only: gix lets `MustNotExist` pass when the ref already holds the same value
+/// Create the backup ref at `value`. Create-only: gix lets `MustNotExist` pass when the ref already holds
+/// the same value
 /// (gix-ref `prepare.rs`), so the ref is looked up first and an existing one, with any value, is an error.
 #[doc(hidden)]
 pub fn create_backup_with(
@@ -234,7 +236,8 @@ pub fn create_backup_with(
     )
 }
 
-/// A run number or `k` as written by stw: a canonical decimal number, positive, no sign and no leading zero. `u64::parse`
+/// A run number or `k` as written by stw: a canonical decimal number, positive, no sign and no leading
+/// zero. `u64::parse`
 /// alone also takes `+1` and `01`; such names are no runs and stay untouched.
 fn canonical(s: &str) -> Option<u64> {
     let b = s.as_bytes();
@@ -275,7 +278,8 @@ fn backup_refs(
 #[doc(hidden)]
 pub type Pruned = (Vec<(String, ObjectId)>, Vec<String>);
 
-/// Delete the refs of all runs but the `RETAINED_RUNS` highest and the run `own` that this call was made for (the newest
+/// Delete the refs of all runs but the `RETAINED_RUNS` highest and the run `own` that this call was made
+/// for (the newest
 /// run of the caller is protected by this call, even if other writers have taken higher numbers. A later call can
 /// remove it once ten higher runs exist. The counter ref is outside the prefix and stays.
 /// Returns the deleted refs (name, old value) and the failures.
@@ -307,7 +311,8 @@ pub fn undo_with(ctx: &Ctx, req: &Request, before_update: &mut dyn FnMut()) -> R
     undo_hooked(ctx, req, &mut |_| {}, before_update)
 }
 
-/// `undo_with` and a hook for the counter: `between` is called after the counter was read and before it is updated, once
+/// `undo_with` and a hook for the counter: `between` is called after the counter was read and before it
+/// is updated, once
 /// per try (the tests let another writer win there, through the same path the command takes).
 #[doc(hidden)]
 pub fn undo_hooked(
@@ -474,9 +479,12 @@ pub fn undo_hooked(
     })))
 }
 
-/// The `--keep` update: the branch, the index and the work tree are moved by `git reset --keep <old>` in the worktree of
-/// `repo`. The ref is read again right before (it must still hold `expect` and HEAD must still be on it: git's own update
-/// has no compare-and-swap, so a change inside git's own run is not caught). A failed git leaves the branch where it was;
+/// The `--keep` update: the branch, the index and the work tree are moved by `git reset --keep <old>` in
+/// the worktree of
+/// `repo`. The ref is read again right before (it must still hold `expect` and HEAD must still be on it:
+/// git's own update
+/// has no compare-and-swap, so a change inside git's own run is not caught). A failed git leaves the
+/// branch where it was;
 /// the backup stays.
 #[allow(clippy::too_many_arguments)]
 fn keep_update(
@@ -639,7 +647,8 @@ impl Done {
     }
 }
 
-/// Run numbers present below the backup prefix with their refs (used by the tests and `--json` readers of the namespace).
+/// Run numbers present below the backup prefix with their refs (used by the tests and `--json` readers of
+/// the namespace).
 pub fn runs(repo: &gix::Repository) -> std::result::Result<BTreeMap<u64, Vec<String>>, String> {
     let mut m: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     for (run, name, _) in backup_refs(repo)? {
