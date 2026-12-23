@@ -1383,6 +1383,87 @@ fn plan_sum_binds_head_and_hunk_body() {
 }
 
 #[test]
+fn publication_rechecks_the_index_under_the_lock() {
+    let repo = Repo::new();
+    seed(&repo);
+    repo.write("f.txt", b"changed\n");
+    let listed = list(&repo);
+    let id = listed["hunks"][0]["id"].as_str().unwrap();
+    let (code, plan, raw) = stw(
+        repo.path(),
+        &[
+            "worktree",
+            "commit-plan",
+            "--source",
+            "worktree",
+            "--hunk",
+            id,
+        ],
+    );
+    assert_eq!(code, 0, "{raw}");
+    let plan_path = plan_file(&repo);
+    fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
+    let head = git(repo.path(), &["rev-parse", "HEAD"]);
+    let index = repo.path().join(".git/index");
+    let before = fs::read(&index).unwrap();
+
+    // Stage the selected file just before publication's GitDir lookup returns.
+    // The first recheck has already succeeded. No sleeps or scheduling race.
+    let bin = repo.plans.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink(super::absorb_fx::which_git(), bin.join("real-git")).unwrap();
+    let wrapper = bin.join("git");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+set -eu
+real="${0%/*}/real-git"
+previous=
+for arg in "$@"; do
+    if [ "$arg" = ls-files ] && [ -f .git/index.lock ]; then
+        touch "${0%/*}/checked-while-locked"
+    fi
+    if [ "$previous" = rev-parse ] && [ "$arg" = --git-dir ]; then
+        test -f .git/index
+        test ! -e .git/index.lock
+        "$real" add -- f.txt
+        cp .git/index "${0%/*}/staged-index"
+        break
+    fi
+    previous="$arg"
+done
+exec "$real" "$@"
+"#,
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.clone())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let out = fixture_command(env!("CARGO_BIN_EXE_stw"), repo.path())
+        .env("PATH", path)
+        .args(["worktree", "commit-apply"])
+        .arg(&plan_path)
+        .args(["--message", "selected", "--json", "--repo"])
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    let staged = fs::read(bin.join("staged-index")).expect("the index was staged before locking");
+    assert_ne!(before, staged);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["error"]["code"], "stale-index", "{doc}");
+    assert!(bin.join("checked-while-locked").exists());
+    assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(&index).unwrap(), staged);
+    assert_eq!(fs::read(repo.path().join("f.txt")).unwrap(), b"changed\n");
+    assert!(!repo.path().join(".git/index.lock").exists());
+}
+
+#[test]
 fn plan_without_plan_sum_or_with_edited_hunk_text_is_refused() {
     let repo = Repo::new();
     seed(&repo);
