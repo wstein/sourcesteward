@@ -140,6 +140,43 @@ fn a_rewrite_onto_a_merge_of_no_branch_keeps_the_base_and_names_the_command() {
 }
 
 #[test]
+fn a_backdated_change_keeps_its_ancestor_base_on_save() {
+    use crate::common::Stamp;
+
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let base_time = git(&fx.path, &["log", "-1", "--format=%ct", &base])
+        .parse::<i64>()
+        .unwrap();
+    let (id, ws) = start(&fx.path);
+    own(&ws, &id, "one", "1\n", "initial work");
+    json(&fx.path, &["save", &id], 0);
+    // Rewrite the Change into a long line whose timestamps are all three years older than its base.
+    let mut parent = gix::ObjectId::from_hex(base.as_bytes()).unwrap();
+    for n in 0..100 {
+        let stamp = Stamp::new("T", "t@example.com", base_time - 3 * 365 * 86_400 + n);
+        parent = fx.commit_at(
+            Some(parent),
+            &[("one", Some(&format!("work {n}\n")))],
+            format!("work {n}\n\nStw-Id: {id}"),
+            stamp,
+            stamp,
+        );
+    }
+    let head = parent.to_string();
+    git(&ws, &["checkout", "-q", "--detach", &head]);
+    git(&ws, &["merge-base", "--is-ancestor", &base, &head]);
+    let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
+    assert!(
+        !codes(&doc).contains(&"base-off-the-head".to_string()),
+        "{doc}"
+    );
+    assert_eq!(doc["change"]["base"], base.as_str(), "{doc}");
+    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
+    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+}
+
+#[test]
 fn save_base_leaves_no_warning() {
     let (fx, id, _ws, onto) = rebased_onto_a_merge_of_no_branch();
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
