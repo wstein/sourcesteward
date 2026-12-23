@@ -230,7 +230,11 @@ fn a_publish_to_main_refuses_before_saving_the_worktree() {
 fn a_publish_with_a_full_integration_ref_refuses_before_saving() {
     let fx = fixture();
     let (id, ws, saved, new) = amended(&fx);
-    let doc = change(&fx.path, &["publish", &id, "--branch", "refs/heads/main"], 2);
+    let doc = change(
+        &fx.path,
+        &["publish", &id, "--branch", "refs/heads/main"],
+        2,
+    );
     assert_eq!(doc["error"]["code"], "bad-branch", "{doc}");
     no_auto_save(&doc);
     assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
