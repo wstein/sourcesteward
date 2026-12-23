@@ -1000,6 +1000,34 @@ fn an_inaccessible_submodule_is_reported_by_the_command() {
 }
 
 #[test]
+fn an_inaccessible_submodule_is_ignored_when_diff_ignore_submodules_is_all() {
+    let s = setup();
+    s.w.git(&s.c, &["config", "diff.ignoreSubmodules", "all"]);
+    let Some(report) = status_with_an_inaccessible_submodule(&s) else {
+        return;
+    };
+    assert_eq!(report.code, 0, "{}{}", report.out, report.err);
+    let doc = report.json();
+    let parent = &doc["repos"][0];
+    assert_eq!(parent["state"], "ok", "{doc}");
+    assert!(
+        !parent["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("changes-unknown")),
+        "{doc}"
+    );
+    assert!(
+        doc["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|notice| notice["code"] != "submodule-unreadable"),
+        "{doc}"
+    );
+}
+
+#[test]
 fn an_uninitialized_submodule_is_not_an_unreadable_checkout() {
     let s = setup();
     s.w.git(&s.c, &["submodule", "deinit", "--", "n"]);
