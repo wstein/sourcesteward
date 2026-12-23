@@ -49,24 +49,6 @@ pub struct Ctx {
     pub(super) conflicts: super::conflict_gate::Cache,
 }
 
-/// The main work tree of the repository. The git dir of a submodule (`.git/modules/<path>`) names it in
-/// `core.worktree` of its own config; from a linked worktree `main_repo()` does not follow that, so it is read here.
-fn main_work_tree(repo: &gix::Repository, common: &Path) -> Option<PathBuf> {
-    let named =
-        gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
-            .ok()
-            .and_then(|cfg| cfg.string("core.worktree").map(|v| v.to_string()));
-    if let Some(named) = named {
-        let path = common.join(named);
-        if let Ok(path) = path.canonicalize() {
-            if path.is_dir() {
-                return Some(path);
-            }
-        }
-    }
-    repo.main_repo().ok()?.workdir()?.canonicalize().ok()
-}
-
 impl Ctx {
     pub fn open(dir: &Path) -> Result<Ctx> {
         let not_a_repository = || {
@@ -83,7 +65,7 @@ impl Ctx {
             .canonicalize()?;
         let repo = crate::repo::open(&top)?;
         let common = repo.common_dir().canonicalize()?;
-        let main = main_work_tree(&repo, &common).ok_or_else(not_a_repository)?;
+        let main = crate::repo::worktrees::main_work_tree(&repo).ok_or_else(not_a_repository)?;
         Ok(Ctx {
             repo,
             common,

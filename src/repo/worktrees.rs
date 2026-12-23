@@ -2,8 +2,8 @@
 //! `.git/worktrees/<id>` registrations point to a directory that is gone.
 //!
 //! gix provides `Repository::worktrees()` with `Proxy::{base, is_locked, is_prunable, lock_reason}`.
-//! The one thing it does not expose is the registration's HEAD, which is read from `<git_dir>/HEAD`
-//! here. That is the only direct file access in this module.
+//! HEAD files are read from the common directory and linked registrations; the local common-directory
+//! config supplies the main checkout path for submodules.
 use std::path::PathBuf;
 
 use crate::error::Result;
@@ -87,18 +87,34 @@ fn normalize(p: &std::path::Path) -> PathBuf {
     out
 }
 
+/// The main work tree of the repository. The git dir of a submodule (`.git/modules/<path>`) names it in
+/// `core.worktree` of its own config; from a linked worktree `main_repo()` does not follow that, so it is read here.
+pub(crate) fn main_work_tree(repo: &gix::Repository) -> Option<PathBuf> {
+    let common = repo.common_dir().canonicalize().ok()?;
+    let named =
+        gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
+            .ok()
+            .and_then(|cfg| cfg.string("core.worktree").map(|v| v.to_string()));
+    if let Some(named) = named {
+        let path = common.join(named);
+        if let Ok(path) = path.canonicalize() {
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    repo.main_repo().ok()?.workdir()?.canonicalize().ok()
+}
+
 pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
     let mut w = Worktrees::default();
     // main worktree: its own HEAD and directory, also when `repo` was opened at a linked worktree (there
     // `repo.workdir()` and `repo.head_name()` describe the linked checkout, which `worktrees()` lists)
-    let main = repo.main_repo()?;
-    if let Some(dir) = main.workdir() {
-        if let Ok(Some(name)) = main.head_name() {
-            if let Some(b) = crate::repo::branch_short(name.as_ref()) {
-                w.in_use.push((b, dir.to_path_buf()));
-            }
+    if let Some(dir) = main_work_tree(repo) {
+        if let Some(branch) = head_branch(&repo.common_dir().join("HEAD")) {
+            w.in_use.push((branch, dir.clone()));
         }
-        w.main_dir = Some(dir.to_path_buf());
+        w.main_dir = Some(dir);
     }
     for p in repo.worktrees()? {
         let id = p.id().map(|i| i.to_string()).unwrap_or_default();

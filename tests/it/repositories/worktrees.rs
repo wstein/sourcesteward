@@ -77,3 +77,54 @@ fn scan_from_a_linked_root_sees_the_main_checkout() {
     assert_eq!(w.main_dir.as_ref(), Some(&fx.path));
     assert_eq!(w.linked.len(), 1, "the linked root is listed once: {w:?}");
 }
+
+fn linked_submodule(relative: &str) -> (Fx, Fx, std::path::PathBuf, std::path::PathBuf) {
+    use crate::changes::change::git;
+
+    let inner = fixture();
+    let outer = fixture();
+    git(
+        &outer.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.path.to_str().unwrap(),
+            relative,
+        ],
+    );
+    let sub = outer.path.join(relative).canonicalize().unwrap();
+    let linked = sub.join(".worktrees/linked");
+    git(
+        &sub,
+        &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
+    );
+    (inner, outer, sub, linked)
+}
+
+#[test]
+fn a_linked_submodule_root_resolves_the_main_worktree() {
+    for relative in ["sub", "projects/sub"] {
+        let (_inner, _outer, sub, linked) = linked_submodule(relative);
+        let repo = stw::repo::open(&linked).unwrap();
+        let w = worktrees::scan(&repo).unwrap();
+        assert_eq!(w.main_dir.as_ref(), Some(&sub), "{relative}: {w:?}");
+        assert_eq!(w.branch_dir("main"), Some(&sub));
+        assert_eq!(w.branch_dir("linked"), Some(&linked));
+    }
+}
+
+#[test]
+fn tidy_recognizes_the_worktrees_directory_of_a_submodule() {
+    for relative in ["sub", "projects/sub"] {
+        let (_inner, _outer, sub, linked) = linked_submodule(relative);
+        let repo = stw::repo::open(&linked).unwrap();
+        assert!(
+            !stw::tidy::outside_worktrees_dir(&repo, &linked),
+            "{relative}"
+        );
+        assert!(stw::tidy::outside_worktrees_dir(&repo, &sub), "{relative}");
+    }
+}
