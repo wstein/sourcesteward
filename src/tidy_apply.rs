@@ -343,16 +343,16 @@ pub(crate) fn worktree_blocker(
             return Some(format!("contains the worktree {}", worktrees::show(o)));
         }
     }
+    for sub in repo::submodule_paths(&l.dir) {
+        if l.dir.join(&sub).join(".git").exists() {
+            return Some(format!("contains the checked-out submodule {sub}"));
+        }
+    }
     if let Some(n) = nested_git(&l.dir) {
         return Some(format!(
             "contains the git repository {}",
             worktrees::show(&n)
         ));
-    }
-    for sub in repo::submodule_paths(&l.dir) {
-        if l.dir.join(&sub).join(".git").exists() {
-            return Some(format!("contains the checked-out submodule {sub}"));
-        }
     }
     let wt_repo = match repo::open(&l.dir) {
         Ok(r) => r,

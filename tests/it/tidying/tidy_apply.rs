@@ -647,6 +647,28 @@ fn a_git_repository_below_a_removable_worktree_blocks_its_removal() {
     assert!(a.join(".worktrees/clone/work.txt").is_file());
 }
 
+/// An initialized gitlink has its own blocker; both the checkout and its branch stay.
+#[test]
+fn a_checked_out_submodule_blocks_worktree_removal() {
+    let w = build();
+    let wt = real_worktree_at(&w.fx, "a", "merged-a", &w.fx.path.join(".worktrees/a"));
+    let sub = "deps/example";
+    std::fs::create_dir_all(wt.join(sub).join(".git")).unwrap();
+    stage_gitlink_in(&wt, sub);
+    let plan = plan(&w);
+    let candidate = plan
+        .branches
+        .iter()
+        .find(|b| b.branch == "merged-a")
+        .unwrap();
+    assert_eq!(
+        candidate.worktree.as_ref().unwrap().blocker.as_deref(),
+        Some("contains the checked-out submodule deps/example")
+    );
+    assert_worktree_stays(&w, &wt, "contains the checked-out submodule deps/example");
+    assert!(wt.join(sub).join(".git").is_dir());
+}
+
 /// Documented: ignored files are not changes; they go with the directory.
 #[test]
 fn ignored_files_go_with_the_removed_worktree() {
