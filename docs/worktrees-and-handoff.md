@@ -824,13 +824,14 @@ the real index only for the selected paths. The plan's `plan_sum` is required
 id is refused (`hunk-id-mismatch`). A stale plan is refused and leaves
 the branch, the index and the work tree unchanged (`stale-branch`,
 `stale-worktree`, `stale-index`, and the other reasons named in the JSON).
-A symbolic link is refused (`symlink`) and its target is not read. A path
-Git quotes, including a non-ASCII name, stays that path after the quotes are
-removed, including a mode change or a pure rename. Both come from the header of
-the diff (`rename from`, `rename to`, `old mode`, `new mode`), so a compact rename
-(`d/{a => b}`) and a name that contains ` => ` keep their paths. A rename with a
-mode change is one entry that carries both. A path that is not UTF-8 is refused (`non-utf8-path`). A path that contains a
-tab is refused (`tab-in-path`). Hunk text that is not UTF-8 is refused at
+A symbolic link is refused (`symlink`) and its target is not read. Git-quoted
+UTF-8 paths, including non-ASCII names, are decoded from the `diff --git` header
+for a mode change and from `rename from` and `rename to` for a pure rename.
+Mode changes use `old mode` and `new mode`. The compact summary form
+(`d/{a => b}`) is not parsed, so a name that contains ` => ` keeps its path.
+A rename with a mode change is one entry that carries both. A path that is
+not UTF-8 is refused (`non-utf8-path`). A path that contains a tab is refused
+(`tab-in-path`). Hunk text that is not UTF-8 is refused at
 list time (`non-utf8-text`), so a plan never stores a lossy copy. An empty
 untracked file is committed with no hunk body. A file that ends in a lone CR
 keeps that byte. An untracked executable is committed as mode 100755. A path
