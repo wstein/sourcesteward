@@ -561,3 +561,17 @@ fn a_carry_already_made_over_a_conflict_does_not_count() {
     assert_eq!(code(&landing), "conflicted-rebase", "{landing}");
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), target);
 }
+
+/// Without a default branch an old marker line counts as new: the refusal says how to name the branch.
+#[test]
+fn a_marker_line_without_a_default_branch_names_the_way_to_set_it() {
+    let fx = lines_fixture();
+    git(&fx.path, &["branch", "-M", "trunk"]);
+    commit(&fx.path, "left.txt", "<<<<<<< STW conflict 1 of 1\n", "Left");
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "work.txt", "work\n", "Work");
+    change(&ws, &["save", &id], 0);
+    let report = review(&fx.path, "terra-1", &["start", &id], 1);
+    assert_eq!(code(&report), "conflict-markers", "{report}");
+    assert!(report.to_string().contains("git remote set-head"), "{report}");
+}

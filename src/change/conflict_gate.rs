@@ -497,11 +497,18 @@ fn look(
     let files = new_markers(ctx, base, tip)?;
     if !files.is_empty() {
         let from = base.map_or_else(String::new, |base| format!("{} ", &base.to_string()[..12]));
+        // without a default branch more commits count as new than the work of the Change
+        let unknown = if default_tips(ctx, &default_names(ctx)?)?.is_empty() {
+            ". No default branch is known: if the Change never touched such a file, name it with `git remote \
+             set-head origin <branch>`"
+        } else {
+            ""
+        };
         return Ok(Some((
             "conflict-markers",
             format!(
                 "brings conflict marker lines of stw in {}; resolve them. An example of such a line passes when \
-                 it is indented, or when anything else stands on the line",
+                 it is indented, or when anything else stands on the line{unknown}",
                 files.join(", ")
             ),
             format!("git diff {from}{}", &tip.to_string()[..12]),
