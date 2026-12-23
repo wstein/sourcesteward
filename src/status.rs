@@ -2419,7 +2419,7 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
                 number(&row["net_diff"]["files"]),
                 esc(&title)
             ));
-            for part in crate::change::meta::parts(&row["work_item"], &row["topic"]) {
+            for part in crate::change::meta::unmasked_parts(&row["work_item"], &row["topic"]) {
                 out.push_str(&format!(" · {}", esc(&part)));
             }
             for (field, label) in [("blocking_count", "blocking"), ("nit_count", "nits")] {

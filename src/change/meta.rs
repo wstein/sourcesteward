@@ -114,11 +114,15 @@ impl Change {
 
 /// `["WI-7", "topic stack"]` for a text line: what the Change has. A stored value is not trusted.
 pub(crate) fn parts(work_item: &Value, topic: &Value) -> Vec<String> {
+    let parts = unmasked_parts(work_item, topic);
+    parts.iter().map(|part| display_text(part)).collect()
+}
+
+/// `parts` without the mask, for a caller that escapes the text itself.
+pub(crate) fn unmasked_parts(work_item: &Value, topic: &Value) -> Vec<String> {
     [
-        work_item.as_str().map(display_text),
-        topic
-            .as_str()
-            .map(|topic| format!("topic {}", display_text(topic))),
+        work_item.as_str().map(str::to_owned),
+        topic.as_str().map(|topic| format!("topic {topic}")),
     ]
     .into_iter()
     .flatten()

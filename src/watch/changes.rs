@@ -359,7 +359,8 @@ impl State {
     }
 }
 
-/// The text of a `--changes` event for `--human`: the facts of its detail, each escaped.
+/// The text of a `--changes` event for `--human`. The strings of a detail are escaped where the event is built, so they
+/// are not escaped again here; only a control or invisible character that is still raw is masked.
 pub(super) fn summary(d: &ChangeEvent) -> String {
     let mut parts = Vec::new();
     if !d.actor.is_empty() {
@@ -378,7 +379,7 @@ pub(super) fn summary(d: &ChangeEvent) -> String {
                 Value::Null => continue,
                 other => other.to_string(),
             };
-            parts.push(format!("{key}={}", clean(&text)));
+            parts.push(format!("{key}={}", crate::change::display_text(&text)));
         }
     }
     parts.join(" ")

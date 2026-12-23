@@ -365,6 +365,19 @@ fn stored_values_are_escaped_in_every_text_output() {
     facts.push(json!({"k":"topic","v":"odd\u{1b}\u{202e}"}));
     let file = fx.path.join("record.json");
     std::fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+    let state = fx.path.parent().unwrap().join("watch-state-escape");
+    let watch = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env_remove("STW_AGENT")
+            .env_remove("STW_MODEL")
+            .args(["watch", "--changes", "--once", "--human", "--state-dir"])
+            .arg(&state)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    watch();
     let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
     git(&fx.path, &["update-ref", &meta, &blob]);
 
@@ -379,10 +392,21 @@ fn stored_values_are_escaped_in_every_text_output() {
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.contains("odd"), "{args:?}: {text:?}");
         assert!(!text.contains(['\u{1b}', '\u{202e}']), "{args:?}: {text:?}");
+        text
     };
     safe(&["change", "list"]);
     safe(&["change", "show", &id]);
-    safe(&["status", "--root", fx.path.to_str().unwrap(), "--offline"]);
+    // escaped exactly once
+    let events = watch();
+    for change in [
+        r" old= new=odd\u{1b}\u{202e}",
+        r" old= new=WI-1\u{1b}\u{202e}",
+    ] {
+        assert!(events.contains(change), "{events}");
+    }
+    let status = safe(&["status", "--root", fx.path.to_str().unwrap(), "--offline"]);
+    let parts = r" · WI-1\u{1b}\u{202e} · topic odd\u{1b}\u{202e}";
+    assert!(status.contains(parts), "{status}");
     safe(&["review", "status", &id]);
     safe(&["change", "set", &id, "--wi", "WI-2"]);
 }

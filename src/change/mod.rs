@@ -36,6 +36,7 @@ mod stand;
 mod trailer;
 mod trash;
 mod view;
+pub(crate) use view::display_text;
 
 use std::fs;
 use std::path::PathBuf;

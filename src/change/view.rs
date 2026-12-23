@@ -52,7 +52,7 @@ pub(super) fn printable(text: &str) -> String {
 }
 
 /// Escape control and invisible format characters in a stored value shown as text.
-pub(super) fn display_text(text: &str) -> String {
+pub(crate) fn display_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_control() {
