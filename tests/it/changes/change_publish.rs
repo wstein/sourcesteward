@@ -331,6 +331,41 @@ fn assert_publish_refused(
 }
 
 #[test]
+fn invalid_full_branch_advice_respects_the_integration_destination() {
+    let (fx, _dir, bare) = published_repo();
+    let (id, ws) = named(&fx, "work");
+    commit(&ws, "one", "1\n", "one");
+    git(
+        &fx.path,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        ],
+    );
+    for (branch, suggests_short_name) in [
+        ("refs/heads/main", false),
+        ("refs/heads/trunk", false),
+        ("refs/heads/topic/work", true),
+    ] {
+        let doc = assert_publish_refused(
+            &fx,
+            &bare,
+            &["publish", &id, "--branch", branch, "--dry-run"],
+            "bad-branch",
+            2,
+        );
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert_eq!(
+            message.contains("give the branch without refs/heads/"),
+            suggests_short_name,
+            "{doc}"
+        );
+        assert!(!message.contains("refs/stw/ is local state"), "{doc}");
+    }
+}
+
+#[test]
 fn publish_refuses_stw_targets_in_every_form() {
     let (fx, _dir, bare) = published_repo();
     let (id, ws) = named(&fx, "!!!");
@@ -365,15 +400,16 @@ fn publish_refuses_stw_targets_in_every_form() {
             }
             let doc = assert_publish_refused(&fx, &bare, &args, "bad-branch", 2);
             let lower = branch.to_ascii_lowercase();
-            if lower.starts_with("refs/") || lower == "stw" || lower.starts_with("stw/") {
-                assert!(
-                    doc["error"]["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("refs/stw/ is local state and never pushed"),
-                    "{doc}"
-                );
-            }
+            let message = doc["error"]["message"].as_str().unwrap();
+            let is_stw = lower == "refs/stw"
+                || lower.starts_with("refs/stw/")
+                || lower == "stw"
+                || lower.starts_with("stw/");
+            assert_eq!(
+                message.contains("refs/stw/ is local state and never pushed"),
+                is_stw,
+                "{doc}"
+            );
         }
     }
     for remote in ["refs/stw/x", "--mirror"] {

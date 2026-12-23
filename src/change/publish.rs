@@ -54,18 +54,23 @@ fn branch_ref(branch: &str) -> Option<BranchRef> {
     BranchRef::parse(&format!("refs/heads/{branch}")).filter(|_| !reserved)
 }
 
-fn checked_branch(cid: &str, branch: &str) -> Result<BranchRef> {
+fn checked_branch(ctx: &Ctx, cid: &str, branch: &str, remote: &str) -> Result<BranchRef> {
     branch_ref(branch).ok_or_else(|| {
-        // a full name of a branch that could be published gets its short name, not the text about refs/stw/
-        let short = branch
-            .strip_prefix("refs/heads/")
-            .filter(|short| branch_ref(short).is_some());
+        // Give a short name only if it is an admissible destination.
+        let short = branch.strip_prefix("refs/heads/").filter(|short| {
+            branch_ref(short).is_some() && !integration_destination(ctx, short, remote)
+        });
+        let lower = branch.to_ascii_lowercase();
         let reason = if let Some(short) = short {
             format!(
                 ": give the branch without refs/heads/, as {}",
                 printable(short)
             )
-        } else if reserved_branch(branch) {
+        } else if lower == "refs/stw"
+            || lower.starts_with("refs/stw/")
+            || lower == "stw"
+            || lower.starts_with("stw/")
+        {
             ": refs/stw/ is local state and never pushed".to_owned()
         } else {
             String::new()
@@ -78,7 +83,12 @@ fn checked_branch(cid: &str, branch: &str) -> Result<BranchRef> {
     })
 }
 
-fn select_branch(change: &super::Change, branch: Option<&str>) -> Result<BranchRef> {
+fn select_branch(
+    ctx: &Ctx,
+    change: &super::Change,
+    branch: Option<&str>,
+    remote: &str,
+) -> Result<BranchRef> {
     let cid = &change.id;
     let branch = branch.ok_or_else(|| {
         Refusal::usage(
@@ -87,13 +97,13 @@ fn select_branch(change: &super::Change, branch: Option<&str>) -> Result<BranchR
             format!("stw change publish {cid} --branch NAME"),
         )
     })?;
-    let reference = checked_branch(cid, branch)?;
+    let reference = checked_branch(ctx, cid, branch, remote)?;
     if let Some(recorded) = change
         .published()
         .as_ref()
         .and_then(|p| p["branch"].as_str())
     {
-        checked_branch(cid, recorded)?;
+        checked_branch(ctx, cid, recorded, remote)?;
     }
     Ok(reference)
 }
@@ -200,7 +210,7 @@ pub(super) fn check_destination_before_save(
     if let Some(short) = branch.strip_prefix("refs/heads/") {
         if integration_destination(ctx, short, &remote) {
             // A full ref is still an invalid branch argument, even here.
-            checked_branch(&cid, branch)?;
+            checked_branch(ctx, &cid, branch, &remote)?;
         }
     }
     check_destination(ctx, &cid, branch, &remote)
@@ -210,9 +220,10 @@ pub(super) fn check_destination_before_save(
 pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
     let change = ctx.load(cid)?;
     require_publishable(&change)?;
-    select_branch(&change, options.branch.as_deref())?;
+    let remote = remote_name(&change, options);
+    select_branch(ctx, &change, options.branch.as_deref(), &remote)?;
     let branch = options.branch.as_deref().unwrap_or_default();
-    check_destination(ctx, cid, branch, &remote_name(&change, options))?;
+    check_destination(ctx, cid, branch, &remote)?;
     checked_expect(cid, options.expect.as_deref())?;
     check_config(ctx, cid)
 }
@@ -231,9 +242,9 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     require_publishable(&change)?;
     let look = format!("stw change show {cid}");
-    let reference = select_branch(&change, options.branch.as_deref())?;
-    let explicit = checked_expect(cid, options.expect.as_deref())?;
     let remote = remote_name(&change, &options);
+    let reference = select_branch(ctx, &change, options.branch.as_deref(), &remote)?;
+    let explicit = checked_expect(cid, options.expect.as_deref())?;
     let asked = options.branch.as_deref().unwrap_or_default();
     check_destination(ctx, cid, asked, &remote)?;
     check_config(ctx, cid)?;
