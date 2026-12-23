@@ -1155,6 +1155,52 @@ fn without_a_usable_pull_request_the_plan_falls_back_to_the_local_evidence_and_s
 }
 
 #[test]
+fn a_pull_request_with_incomplete_local_history_leaves_the_local_rebase_report() {
+    let m = moved(|w, l| *w.land_resolved(l, MERGE_SECS).last().unwrap());
+    // The PR head is present, but part of its separate history has not been fetched.
+    let remote_commits = cs(8, 2);
+    let remote_ids = m.w.commits_on(None, &remote_commits);
+    let missing = remote_ids[0].to_string();
+    std::fs::remove_file(
+        m.w.fx
+            .path
+            .join(".git/objects")
+            .join(&missing[..2])
+            .join(&missing[2..]),
+    )
+    .unwrap();
+    let body = commits_body(&remote_ids, &remote_commits);
+    let routes = FakeRoutes::start(move |_, _| (200, vec![], body.clone()));
+    let c = client(&routes);
+    let pr = merged_pr(
+        "feat",
+        5,
+        remote_ids[1].to_string(),
+        m.w.main.to_string(),
+        MERGE_SECS,
+    );
+    let local = plan_api(
+        &m.w,
+        vec![pr.clone()],
+        PrApi::Off(ApiReason::Offline),
+        &no_sim(),
+    );
+    let p = plan_api(&m.w, vec![pr], PrApi::Client(&c), &no_sim());
+    assert!(p.error.is_none(), "{:?}", p.error);
+    assert_eq!(
+        api_of(&p, "feat"),
+        (
+            Some(ApiReason::EvaluateFailed),
+            LandedKind::Unknown,
+            Strength::None
+        )
+    );
+    assert_eq!(proof_of(&p, "feat"), proof_of(&local, "feat"));
+    assert_eq!(report(&p, "feat").mapped, report(&local, "feat").mapped);
+    assert_eq!(routes.hits().len(), 1);
+}
+
+#[test]
 fn a_strong_local_proof_and_a_head_proof_do_not_ask_the_api() {
     let mut w = world();
     w.fx.set_origin_url("https://github.com/o/r.git");
