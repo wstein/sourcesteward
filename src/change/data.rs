@@ -179,6 +179,16 @@ pub(super) fn stage(
     events: &[Vec<u8>],
     message: &str,
 ) -> Result<ObjectId> {
+    let size = record_size(repo, &have)?;
+    let total = events
+        .iter()
+        .try_fold(size, |size, event| size.checked_add(event.len() as u64))
+        .ok_or_else(|| invalid("record event size overflow"))?;
+    if total > RECORD_LIMIT {
+        return Err(invalid(format!(
+            "record event bytes {total} exceed limit {RECORD_LIMIT}"
+        )));
+    }
     let mut previous = tip;
     for event in events {
         if have.len() >= EVENT_LIMIT {
@@ -352,16 +362,12 @@ impl Fetched {
 }
 
 /// Count event bytes from object headers without decoding the event bodies.
-fn within_record_limit(repo: &gix::Repository, events: &[Entry]) -> Result<bool> {
-    let mut remaining = RECORD_LIMIT;
-    for event in events {
-        let size = repo.find_header(event.oid)?.size();
-        let Some(left) = remaining.checked_sub(size) else {
-            return Ok(false);
-        };
-        remaining = left;
-    }
-    Ok(true)
+fn record_size(repo: &gix::Repository, events: &[Entry]) -> Result<u64> {
+    events.iter().try_fold(0_u64, |total, event| {
+        total
+            .checked_add(repo.find_header(event.oid)?.size())
+            .ok_or_else(|| invalid("record event size overflow"))
+    })
 }
 
 /// Is `ancestor` the commit `tip` or one of its ancestors?
@@ -417,18 +423,21 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
         }
         // the remote's record must be well formed before it is taken
         let events = entries(&ctx.repo, Some(*incoming))?;
-        if !within_record_limit(&ctx.repo, &events)? {
+        let old = ctx.reference(&local)?;
+        if let Some(old) = old {
+            if old == *incoming || descends(&ctx.repo, old, *incoming)? {
+                continue;
+            }
+        }
+        if record_size(&ctx.repo, &events)? > RECORD_LIMIT {
             fetched.oversized.push(rest.to_string());
             continue;
         }
-        match ctx.reference(&local)? {
+        match old {
             None => edits.push((local, None, Some(*incoming))),
-            Some(old) if old == *incoming => continue,
             Some(old) if descends(&ctx.repo, *incoming, old)? => {
                 edits.push((local, Some(old), Some(*incoming)))
             }
-            // ahead of the remote: an event that was not sent yet stays
-            Some(old) if descends(&ctx.repo, old, *incoming)? => continue,
             Some(_) => {
                 divergent.push(rest.to_string());
                 continue;

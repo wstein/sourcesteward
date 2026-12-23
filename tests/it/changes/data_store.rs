@@ -140,3 +140,42 @@ fn integral_json_numbers_have_the_same_canonical_bytes_regardless_of_spelling() 
     );
     assert_eq!(saved, serde_json::to_string_pretty(&json!({"a": [json!(1),json!(100),json!(0),json!(0.125)],"big": u64::MAX,"negative": i64::MIN})).unwrap());
 }
+
+/// Add an event to a disposable legacy record made before the append limit.
+pub(crate) fn legacy_large_event(dir: &Path, id: &str) {
+    let name = format!("refs/stw/data/backlog/{id}");
+    let previous = git(dir, &["rev-parse", &name]);
+    git(dir, &["read-tree", &previous]);
+    let body = json!({"x": "x".repeat(1024 * 1024)});
+    std::fs::write(
+        dir.join("000002.json"),
+        serde_json::to_string_pretty(&body).unwrap() + "\n",
+    )
+    .unwrap();
+    git(dir, &["add", "000002.json"]);
+    let tree = git(dir, &["write-tree"]);
+    let tip = git(
+        dir,
+        &["commit-tree", &tree, "-p", &previous, "-m", "legacy record"],
+    );
+    git(dir, &["update-ref", &name, &tip, &previous]);
+}
+
+#[test]
+fn append_checks_the_total_before_writing_objects_or_refs() {
+    let fx = fixture();
+    let event = json!({"x": "x".repeat(512 * 1024)}).to_string();
+    assert_eq!(data(&fx.path, &["append", "backlog", "BOUND"], &event).0, 0);
+    let name = "refs/stw/data/backlog/BOUND";
+    let before = git(&fx.path, &["rev-parse", name]);
+    let objects = git(&fx.path, &["count-objects", "-v"]);
+    let (code, doc) = data(&fx.path, &["append", "backlog", "BOUND"], &event);
+    assert_ne!(code, 0, "{doc}");
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("1048576") && message.contains("1048604"),
+        "{message}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", name]), before);
+    assert_eq!(git(&fx.path, &["count-objects", "-v"]), objects);
+}

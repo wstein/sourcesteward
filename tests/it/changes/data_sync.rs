@@ -188,17 +188,12 @@ fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
     );
     assert_eq!(doc["oversized"], json!([]), "{doc}");
     let prior = git(&two, &["rev-parse", "refs/stw/data/backlog/above"]);
-    assert_eq!(
-        data(
-            &one.path,
-            &["append", "backlog", "above"],
-            &event(LIMIT / 2 + 1)
-        )
-        .0,
-        0
-    );
+    super::data_store::legacy_large_event(&one.path, "above");
     assert_eq!(data(&one.path, &["append", "backlog", "other"], "{}").0, 0);
     assert_eq!(data(&one.path, &["push"], "").0, 0);
+    let (code, doc) = data(&one.path, &["fetch"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["oversized"], json!([]), "{doc}");
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["updated"], json!(["backlog/other"]), "{doc}");
