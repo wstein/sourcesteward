@@ -92,9 +92,24 @@ fn add_text(segments: &mut Vec<Segment>, bytes: &[u8]) {
 ///
 /// Added sides that agree while a removed side differs resolve a gap, as in Git, with up to two added sides. With more
 /// steps the alignment of a later one against the first base can drop its removal in one gap and keep its addition in
-/// another: there a gap resolves only when everything cancels down to one term.
-fn add_gap(segments: &mut Vec<Segment>, chunks: Vec<Vec<u8>>) {
+/// another: there a gap resolves only when everything cancels down to one term, and with `strict` only when no side
+/// differs at all.
+fn add_gap(segments: &mut Vec<Segment>, chunks: Vec<Vec<u8>>, strict: bool) {
     let many = chunks.len() > 3;
+    if strict && chunks.iter().any(|chunk| *chunk != chunks[0]) {
+        let source_indices = (0..chunks.len()).collect();
+        if let Ok(terms) = Merge::new(chunks.clone()) {
+            let (reduced, _) = terms.clone().simplify_with_mapping();
+            // a gap that stays a block anyway is shown reduced, below
+            if reduced.terms().len() == 1 {
+                segments.push(Segment::Block(Block {
+                    terms,
+                    source_indices,
+                }));
+                return;
+            }
+        }
+    }
     let Ok(formula) = Merge::new(chunks) else {
         return;
     };
@@ -113,6 +128,45 @@ fn add_gap(segments: &mut Vec<Segment>, chunks: Vec<Vec<u8>>) {
             source_indices,
         }));
     }
+}
+
+/// The unchanged lines of the first removed side and, between them, what each side has there. With `strict`, a line
+/// is unchanged only when every side has it exactly once: which of several equal lines a step means is a guess.
+fn aligned(input: &[Vec<&[u8]>], matches: &[Vec<Option<usize>>], strict: bool) -> Vec<Segment> {
+    let mut segments = Vec::new();
+    let count = input[1].len();
+    let mut start = vec![0; input.len()];
+    for anchor in 0..=count {
+        let end: Option<Vec<usize>> = if anchor == count {
+            Some(input.iter().map(Vec::len).collect())
+        } else {
+            matches.iter().map(|map| map[anchor]).collect()
+        };
+        let Some(end) = end else { continue };
+        if strict && anchor < count && !once_in_every_side(input, input[1][anchor]) {
+            continue;
+        }
+        // an unchanged line that follows another one closes an empty gap
+        if start != end {
+            let chunks = input
+                .iter()
+                .zip(start.iter().zip(&end))
+                .map(|(side, (&from, &to))| side[from..to].concat())
+                .collect();
+            add_gap(&mut segments, chunks, strict);
+        }
+        if anchor < count {
+            add_text(&mut segments, input[1][anchor]);
+            start = end.iter().map(|i| i + 1).collect();
+        }
+    }
+    segments
+}
+
+fn once_in_every_side(input: &[Vec<&[u8]>], line: &[u8]) -> bool {
+    input
+        .iter()
+        .all(|side| side.iter().filter(|other| **other == line).count() == 1)
 }
 
 /// The merge of one step onto `onto`, when it is clean.
@@ -183,8 +237,8 @@ impl Document {
             .unwrap_or_default()
             .saturating_add(4)
             .clamp(7, MAX_WIDTH);
-        let mut segments = Vec::new();
         if let [only] = sides {
+            let mut segments = Vec::new();
             add_text(&mut segments, &only.text);
             return Self {
                 segments,
@@ -199,30 +253,15 @@ impl Document {
             .iter()
             .map(|side| matching(&sides[1].text, &side.text, count))
             .collect();
-        let mut start = vec![0; sides.len()];
-        for anchor in 0..=count {
-            let end: Option<Vec<usize>> = if anchor == count {
-                Some(input.iter().map(Vec::len).collect())
+        let mut segments = aligned(&input, &matches, false);
+        if sides.len() > 3 {
+            // a line that alignment alone keeps may be wrong: beside a block it would stand fixed, and without one
+            // the steps have to confirm it
+            if segments.iter().any(|s| matches!(s, Segment::Block(_))) {
+                segments = aligned(&input, &matches, true);
             } else {
-                matches.iter().map(|map| map[anchor]).collect()
-            };
-            let Some(end) = end else { continue };
-            // an unchanged line that follows another one closes an empty gap
-            if start != end {
-                let chunks = input
-                    .iter()
-                    .zip(start.iter().zip(&end))
-                    .map(|(side, (&from, &to))| side[from..to].concat())
-                    .collect();
-                add_gap(&mut segments, chunks);
+                segments = confirmed(sides, segments);
             }
-            if anchor < count {
-                add_text(&mut segments, input[1][anchor]);
-                start = end.iter().map(|i| i + 1).collect();
-            }
-        }
-        if sides.len() > 3 && !segments.iter().any(|s| matches!(s, Segment::Block(_))) {
-            segments = confirmed(sides, segments);
         }
         Self {
             segments,
@@ -238,7 +277,8 @@ impl Document {
         })
     }
 
-    /// The length of the marker runs of the view: longer than any such run at the start of a line of a side.
+    /// The length of the marker runs of the view: longer than any such run at the start of a line of a side, up to 64.
+    /// Past that, a line of the content is told from a marker by the whole line.
     pub fn marker_width(&self) -> usize {
         self.width
     }

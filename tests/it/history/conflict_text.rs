@@ -8,7 +8,7 @@ use stw::conflicts::text::{Document, Refused, Side};
 use stw::conflicts::Merge;
 
 fn merge_of(terms: &[&[u8]]) -> Document {
-    let names = ["ours", "base", "theirs", "base2", "more"];
+    let names = ["ours", "base", "theirs", "base2", "more", "base3", "last"];
     let sides = terms
         .iter()
         .enumerate()
@@ -441,6 +441,29 @@ fn a_gap_that_only_alignment_would_resolve_stays_open_next_to_a_block() {
     assert!(!text.starts_with(&rows("3 } } 36")), "{text}");
 }
 
+/// One order of the steps gives what the alignment gives, the other one does not.
+#[test]
+fn steps_that_end_differently_in_the_other_order_stay_open() {
+    let terms = ["3 }", "}", "} a", "} a", "} b"].map(rows);
+    let doc = docs(&terms.each_ref().map(String::as_str));
+    assert!(doc.blocks().count() > 0, "{}", view(&doc));
+}
+
+/// The first lines cancel in the formula, but one order of the steps leaves a blank line there: beside a block that
+/// gap is a block too.
+#[test]
+fn a_gap_that_cancels_is_open_beside_a_block() {
+    let terms: Vec<String> = ["", "", "\n", "\n", ""]
+        .iter()
+        .enumerate()
+        .map(|(i, first)| format!("{first}s1\ns2\nc{i}\n"))
+        .collect();
+    let doc = docs(&terms.iter().map(String::as_str).collect::<Vec<_>>());
+    for right in ["s1\ns2\nsolved\n", "\ns1\ns2\nsolved\n"] {
+        assert!(doc.read_back(right.as_bytes()).is_ok(), "{}", view(&doc));
+    }
+}
+
 /// A fixed generator: the cases are the same on every run and their number is known.
 struct Random(u64);
 
@@ -552,6 +575,73 @@ fn two_steps_never_merge_cleanly_against_both_orders_of_git() {
         }
     }
     assert!(compared > 500, "{compared} of {clean}");
+}
+
+/// Several steps with repeated lines, and apart from them a block: the lines that stay fixed beside the block are
+/// those of the right solution, else that solution is refused.
+#[test]
+fn the_context_beside_a_block_accepts_the_right_solution() {
+    let mut random = Random(0x6a09_e667_f3bc_c909);
+    let names = ["c0\n", "c1\n", "c2\n", "c3\n", "c4\n", "c5\n", "c6\n"];
+    let mut checked = 0;
+    for case in 0..6_000 {
+        let steps = 2 + case % 2;
+        let r0 = random.file();
+        let mut parts = vec![random.edit(&r0).concat()];
+        let mut last = r0.clone();
+        for step in 0..steps {
+            let base = if step > 0 && random.below(2) == 0 {
+                random.edit(&r0)
+            } else {
+                last.clone()
+            };
+            last = random.edit(&base);
+            parts.push(base.concat());
+            parts.push(last.concat());
+        }
+        // the right result of these lines: what every order of the steps gives
+        let orders: &[&[usize]] = match steps {
+            2 => &[&[0, 1], &[1, 0]],
+            _ => &[
+                &[0, 1, 2],
+                &[0, 2, 1],
+                &[1, 0, 2],
+                &[1, 2, 0],
+                &[2, 0, 1],
+                &[2, 1, 0],
+            ],
+        };
+        let results: Vec<_> = orders
+            .iter()
+            .map(|order| {
+                order
+                    .iter()
+                    .try_fold(parts[0].clone().into_bytes(), |onto, step| {
+                        let (base, then) = (&parts[1 + 2 * step], &parts[2 + 2 * step]);
+                        let (out, clean) = gix_merge([&onto, base.as_bytes(), then.as_bytes()]);
+                        clean.then_some(out)
+                    })
+            })
+            .collect();
+        let Some(Some(right)) = results.first() else {
+            continue;
+        };
+        if results.iter().any(|result| result.as_ref() != Some(right)) {
+            continue;
+        }
+        let terms: Vec<String> = parts
+            .iter()
+            .zip(names)
+            .map(|(part, own)| format!("{part}s1\ns2\n{own}"))
+            .collect();
+        let doc = docs(&terms.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(doc.blocks().count() > 0, "{terms:?}");
+        checked += 1;
+        let mut solved = right.clone();
+        solved.extend_from_slice(b"s1\ns2\nsolved\n");
+        assert!(doc.read_back(&solved).is_ok(), "{terms:?}\n{}", view(&doc));
+    }
+    assert!(checked > 500, "{checked}");
 }
 
 #[test]
