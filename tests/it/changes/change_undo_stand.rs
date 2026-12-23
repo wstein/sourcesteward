@@ -625,11 +625,26 @@ fn a_review_requested_after_the_saved_head_moved_does_not_stop_the_rerun() {
 }
 
 #[test]
-fn a_rerun_with_a_changed_tracked_file_is_dirty() {
-    let (fx, id, ws, _, _) = two_stands();
-    killed(&ws, &["undo"], "stand-between");
-    fs::write(ws.join("g"), "changed\n").unwrap();
-    refused(&ws, &["undo"], "dirty-worktree", &fx, &id, &ws);
+fn a_rerun_with_a_changed_tracked_file_is_dirty_and_the_named_reset_finishes_it() {
+    for args in [&["undo"][..], &["undo", "--abort"]] {
+        let (fx, id, ws, first, _) = two_stands();
+        killed(&ws, &["undo"], "stand-between");
+        // as a `git reset` that was stopped between two files leaves it
+        fs::write(ws.join("g"), "half\n").unwrap();
+        refused(&ws, &["undo"], "dirty-worktree", &fx, &id, &ws);
+        let no = run(&ws, args, 1);
+        let message = no["error"]["message"].as_str().unwrap();
+        let chosen = reference(&fx, &id, "head");
+        assert!(
+            message.contains(&format!("`git reset --hard {chosen}`")),
+            "{message}"
+        );
+        assert!(!message.contains("commit"), "{message}");
+        git(&ws, &["reset", "-q", "--hard", &chosen]);
+        run(&ws, args, 0);
+        assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first), "{args:?}");
+        save(&fx, &id);
+    }
 }
 
 #[test]

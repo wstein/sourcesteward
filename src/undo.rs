@@ -712,10 +712,17 @@ fn plan_for(
             }
             let ch = status::changes_opts(&r, false, true).map_err(failed)?;
             if ch.dirty_paths > 0 || ch.conflicts > 0 {
+                let way = match (&resume, to) {
+                    // a run stopped while git moved the files leaves a part of them changed
+                    (Some(_), Some(to)) => format!(
+                        "if you edited none of them, the stopped run left them so: `git reset --hard {to}` there; else `git stash` your changes"
+                    ),
+                    _ => "commit or stash them".to_string(),
+                };
                 return Err(refuse(
                     "dirty-worktree",
                     format!(
-                        "{} tracked file(s) in {} are changed and the {} moves the branch and its files there; commit or stash them, then run the same command again",
+                        "{} tracked file(s) in {} are changed and the {} moves the branch and its files there; {way}, then run the same command again",
                         ch.dirty_paths + ch.conflicts,
                         worktrees::show(dir),
                         cmd.name(),
