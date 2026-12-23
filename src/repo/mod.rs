@@ -575,14 +575,120 @@ pub fn is_ancestor(repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<b
     if a == b {
         return Ok(true);
     }
-    // Reachability follows parents; commit dates are not necessarily monotonic.
-    // A hidden walk can stop before it reaches an older-dated descendant's parent.
+    // Grafted or replaced history can change without changing a commit id. Use the actual walk
+    // for such repositories. A missing candidate is also left to the ordinary walk.
+    let replacement_refs = repo.references().map_or(true, |refs| {
+        refs.prefixed("refs/replace/")
+            .map_or(true, |mut refs| refs.next().is_some())
+    });
+    if repo.shallow_commits()?.is_some()
+        || replacement_refs
+        || !repo.has_object(a)
+        || !repo.has_object(b)
+    {
+        return walk_ancestor(repo, a, b);
+    }
+    let cached = ANCESTRY.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let path = repo.common_dir();
+        if cache.as_ref().is_none_or(|graph| graph.path != path) {
+            *cache = Some(AncestryGraph {
+                path: path.to_path_buf(),
+                nodes: Default::default(),
+            });
+        }
+        cache
+            .as_mut()
+            .expect("graph initialized")
+            .contains(repo, a, b)
+    });
+    // An incomplete graph can still answer a query that reaches its ancestor before the error.
+    cached.or_else(|_| walk_ancestor(repo, a, b))
+}
+
+fn walk_ancestor(repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<bool> {
     for info in repo.rev_walk([b]).all()? {
         if info?.id == a {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The immutable commit graph for the current repository on this command's thread. Cache only
+/// complete nodes, so failed object reads cannot leave a partial generation in the graph.
+struct AncestryGraph {
+    path: PathBuf,
+    nodes: std::collections::HashMap<ObjectId, AncestryNode>,
+}
+
+struct AncestryNode {
+    parents: Vec<ObjectId>,
+    generation: usize,
+}
+
+thread_local! {
+    static ANCESTRY: std::cell::RefCell<Option<AncestryGraph>> = const { std::cell::RefCell::new(None) };
+}
+
+impl AncestryGraph {
+    /// A topological generation is one more than the maximum parent's generation. Calculate it
+    /// bottom-up with an explicit stack (a long linear history must not consume the call stack).
+    fn load(&mut self, repo: &gix::Repository, tip: ObjectId) -> Result<()> {
+        let mut pending = vec![(tip, None::<Vec<ObjectId>>)];
+        while let Some((id, parents)) = pending.pop() {
+            if self.nodes.contains_key(&id) {
+                continue;
+            }
+            if let Some(parents) = parents {
+                let generation = parents
+                    .iter()
+                    .map(|p| self.nodes[p].generation)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                self.nodes.insert(
+                    id,
+                    AncestryNode {
+                        parents,
+                        generation,
+                    },
+                );
+                continue;
+            }
+            let parents: Vec<_> = repo
+                .find_commit(id)?
+                .parent_ids()
+                .map(|p| p.detach())
+                .collect();
+            pending.push((id, Some(parents.clone())));
+            pending.extend(
+                parents
+                    .into_iter()
+                    .filter(|p| !self.nodes.contains_key(p))
+                    .map(|p| (p, None)),
+            );
+        }
+        Ok(())
+    }
+
+    fn contains(&mut self, repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<bool> {
+        self.load(repo, b)?;
+        self.load(repo, a)?;
+        let minimum = self.nodes[&a].generation;
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![b];
+        while let Some(id) = pending.pop() {
+            if id == a {
+                return Ok(true);
+            }
+            let node = &self.nodes[&id];
+            if node.generation > minimum && seen.insert(id) {
+                pending.extend(node.parents.iter().copied());
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// Local branches: (short name, tip).
@@ -733,6 +839,87 @@ mod ancestry_tests {
         })
         .unwrap()
         .detach()
+    }
+
+    #[test]
+    #[ignore = "extended native Git parity and timing fixture"]
+    fn ancestry_extended_graph_parity_and_timing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let mut seed = 0x1234_5678_u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+        let mut nodes = Vec::new();
+        for n in 0..120 {
+            let parents: Vec<ObjectId> = if n < 4 {
+                vec![]
+            } else {
+                let a = nodes[next() % n];
+                let b = nodes[next() % n];
+                if n % 3 == 0 && a != b {
+                    vec![a, b]
+                } else {
+                    vec![a]
+                }
+            };
+            let who = gix::actor::Signature {
+                name: "T".into(),
+                email: "t@example.com".into(),
+                time: gix::date::Time::new(1_500_000_000 + (next() % 200_000_000) as i64, 0),
+            };
+            nodes.push(
+                repo.write_object(&gix::objs::Commit {
+                    tree: repo.empty_tree().id,
+                    parents: parents.into_iter().collect(),
+                    author: who.clone(),
+                    committer: who,
+                    encoding: None,
+                    message: format!("node {n}").into(),
+                    extra_headers: Vec::new(),
+                })
+                .unwrap()
+                .detach(),
+            );
+        }
+        for _ in 0..1440 {
+            let (a, b) = (nodes[next() % nodes.len()], nodes[next() % nodes.len()]);
+            let code = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args([
+                    "merge-base",
+                    "--is-ancestor",
+                    &a.to_string(),
+                    &b.to_string(),
+                ])
+                .status()
+                .unwrap()
+                .code();
+            assert!(matches!(code, Some(0 | 1)));
+            assert_eq!(is_ancestor(&repo, a, b).unwrap(), code == Some(0));
+        }
+        let mut tip = commit(&repo, None, 1_700_000_000, "long base");
+        for n in 0..20_000 {
+            tip = commit(&repo, Some(tip), 1_700_000_001 + n, "history");
+        }
+        let changes: Vec<_> = (0..12)
+            .map(|n| commit(&repo, Some(tip), 1_700_030_000, &format!("change {n}")))
+            .collect();
+        let branches: Vec<_> = (0..5)
+            .map(|n| commit(&repo, Some(tip), 1_700_030_001, &format!("branch {n}")))
+            .collect();
+        let start = std::time::Instant::now();
+        for change in changes {
+            for branch in &branches {
+                assert!(!is_ancestor(&repo, change, *branch).unwrap());
+                assert!(!is_ancestor(&repo, *branch, change).unwrap());
+            }
+        }
+        eprintln!(
+            "20k commits / 12 changes / 5 branches / 120 queries: {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
