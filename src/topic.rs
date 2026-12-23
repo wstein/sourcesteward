@@ -1,8 +1,8 @@
 //! `stw topic plan`: read the state of a topic branch and write the plan of its fast-forward landing on `main`.
 //!
 //! The plan is one JSON file: the state of the world (branch heads, commits, reviews, pull request, checks) and the
-//! steps that `stw topic apply` would take. `plan` reads and writes the plan file only. The state is read by one
-//! function that `apply` calls again, so that both see the same fields (`topic_apply`).
+//! steps that `stw topic apply` would take. `plan` fetches the remote state and writes the plan file. The state is
+//! read by one function that `apply` calls again, so that both see the same fields (`topic_apply`).
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -51,7 +51,7 @@ impl Stop {
             steps: Vec::new(),
         }
     }
-    /// Refused before anything was written (exit 2).
+    /// Refused before the planned operation (exit 2); a preceding fetch may have updated local refs.
     pub fn refused(
         code: &'static str,
         message: impl Into<String>,
