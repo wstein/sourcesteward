@@ -237,3 +237,55 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
     run(&ws, &["undo"], 1);
     assert_eq!(head(&ws), at);
 }
+
+/// Stage a change of `file` in the main worktree and fold it into the commit that made it: an operation on a branch.
+fn absorb_in_main(fx: &Fx) {
+    commit(&fx.path, "m", "one\n", "main: m");
+    fs::write(fx.path.join("m"), "two\n").unwrap();
+    git(&fx.path, &["add", "m"]);
+    let plan = run(&fx.path, &["absorb"], 0);
+    let sum = plan["plan_sum"].as_str().unwrap().to_string();
+    run(&fx.path, &["absorb", "--apply", "--plan-sum", &sum], 0);
+}
+
+#[test]
+fn a_commit_in_another_worktree_does_not_end_the_redo_of_a_branch() {
+    let (fx, _id, ws) = saved();
+    absorb_in_main(&fx);
+    let folded = head(&fx.path);
+    run(&fx.path, &["undo"], 0);
+    commit(&ws, "g", "g\n", "feat: g");
+    run(&fx.path, &["redo"], 0);
+    assert_eq!(head(&fx.path), folded);
+    // nor does an interrupted undo of that worktree stop an undo here, also with --force
+    let o = top(&ws, &["undo"], &[("STW_UNDO_KILL_AT", "after-prepare")]);
+    assert!(!o.status.success(), "{o:?}");
+    run(&fx.path, &["undo", "--force"], 0);
+}
+
+#[test]
+fn two_worktrees_take_turns_and_only_their_own_commit_ends_the_redo() {
+    let (fx, _id, one) = saved();
+    let (_, two) = start(&fx.path);
+    let first = commit(&one, "g", "g\n", "feat: g");
+    run(&one, &["undo"], 0);
+    let second = commit(&two, "h", "h\n", "feat: h");
+    run(&one, &["redo"], 0);
+    assert_eq!(head(&one), first);
+    run(&two, &["undo"], 0);
+    run(&one, &["undo"], 0);
+    run(&two, &["redo"], 0);
+    assert_eq!(head(&two), second);
+    run(&one, &["redo"], 0);
+    assert_eq!(head(&one), first);
+
+    let undone = run(&one, &["undo"], 0)["operation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    git(&one, &["reset", "-q", "--hard"]);
+    commit(&one, "i", "i\n", "feat: i");
+    run(&one, &["undo"], 0);
+    let no = run(&one, &["redo", &undone], 1);
+    assert_eq!(no["error"]["code"], "moved-since", "{no}");
+}

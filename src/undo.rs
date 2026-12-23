@@ -385,6 +385,12 @@ fn mine(rec: &Record, my: &Path) -> bool {
     same_dir(&rec.worktree, my)
 }
 
+/// A move of the HEAD of another worktree than `at`: it touches no branch and no HEAD of `at`, so it stops neither an
+/// undo nor a redo there.
+fn other_head(rec: &Record, at: &Path) -> bool {
+    rec.is_head() && !mine(rec, at)
+}
+
 /// `rec` is undone: an undo marks it (`undone_by`) and that undo was not redone since (a redone undo leaves the
 /// operation as it was, so it can be undone again). The mark `outside` and a mark whose undo is gone count as undone.
 fn is_undone(records: &[Record], rec: &Record) -> bool {
@@ -1135,6 +1141,7 @@ fn decide(
         .iter()
         .filter(|r| {
             r.is_undo()
+                && !other_head(r, &top)
                 && (r.state == STATE_PREPARED
                     || (r.state == STATE_COMPLETED
                         && r.undone_by.is_empty()
@@ -1424,6 +1431,7 @@ fn decide(
         None => {
             let candidates: Vec<&Record> = records
                 .iter()
+                .filter(|r| !other_head(r, &top))
                 .filter(|r| match cmd {
                     Cmd::Undo => !r.is_undo() && !is_undone(&records, r) && r.state != STATE_FAILED,
                     // an undo that completed and was not redone; a missing operation is refused later, not skipped
@@ -1530,6 +1538,7 @@ fn decide(
 fn later_operation<'a>(records: &'a [Record], u: &Record) -> Option<&'a Record> {
     records.iter().find(|r| {
         !r.is_undo()
+            && !other_head(r, Path::new(&u.worktree))
             && (r.started_us, &r.id) > (u.started_us, &u.id)
             && r.refs
                 .iter()
