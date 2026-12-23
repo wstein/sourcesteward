@@ -1,5 +1,5 @@
 //! What a Change with a conflict may not do: land, be published or go to review while a conflict commit is in its
-//! range, or while the range brings a left-over conflict marker.
+//! range, or while the range brings a left-over conflict marker; and no CLEAR moves over a conflict.
 use std::collections::BTreeMap;
 
 use gix::ObjectId;
@@ -50,6 +50,26 @@ pub(super) fn require_none(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) 
         ));
     }
     Ok(())
+}
+
+/// Whether a conflict arose or was resolved between the reviewed head `from` and `to`. A record of an undone rebase
+/// counts too: the price is one more review.
+pub(super) fn between(ctx: &Ctx, cid: &str, from: ObjectId, to: ObjectId) -> Result<bool> {
+    for record in conflict_records::current(ctx, cid)? {
+        if record.state == State::Dropped {
+            continue;
+        }
+        let resolved_since = match record.resolved_by {
+            Some(by) => is_ancestor(&ctx.repo, by, to)? && !is_ancestor(&ctx.repo, by, from)?,
+            None => false,
+        };
+        let replayed = is_ancestor(&ctx.repo, record.source, from)?
+            && !is_ancestor(&ctx.repo, record.source, to)?;
+        if resolved_since || replayed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A whole marker line: the first or last line of a block, with nothing after the numbers.

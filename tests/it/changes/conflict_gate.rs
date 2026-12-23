@@ -1,4 +1,5 @@
-//! A Change with an open conflict or a left-over marker does not land, is not published and gets no review. No command makes a conflict yet, so the records are written with the product's writer.
+//! A Change with an open conflict or a left-over marker does not land, is not published and gets no review; no CLEAR
+//! moves over a conflict. No command makes a conflict yet, so the records are written with the product's writer.
 use std::path::Path;
 
 use gix::ObjectId;
@@ -9,7 +10,7 @@ use stw::conflicts::{
 };
 
 use super::change::{commit, git, json as change};
-use super::local_review_autocarry::{cleared, lines_fixture, review, run, TARGET};
+use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, TARGET};
 use crate::common::Fx;
 
 fn oid(hex: &str) -> ObjectId {
@@ -220,4 +221,101 @@ fn an_example_and_a_marker_the_base_already_had_pass() {
         0,
     );
     assert_eq!(report["outcome"], "done", "{report}");
+}
+
+/// A cleared Change is rebased cleanly by `prepare`, after a record says that its commit met a conflict on the way.
+fn prepared(conflict: bool) -> (Fx, String, Value) {
+    let fx = with_staging();
+    let (id, _ws, old) = cleared(&fx);
+    let target = advance(&fx, "upstream", "one\n");
+    if conflict {
+        // resolved, so that only the carry is in question; the resolved commit is not in the range any more
+        let mut solved = record(&fx, &id, &target, &old, &target);
+        solved.state = State::Resolved;
+        solved.paths[0].terms = Merge::resolved(solved.paths[0].terms.terms()[0].clone());
+        solved.resolved_by = Some(oid(&target));
+        solved.resolved_at = Some(2);
+        put(&fx, &solved);
+    }
+    let report = run(
+        &fx.path,
+        "terra-1",
+        &[
+            "change",
+            "prepare",
+            &id,
+            "--into",
+            TARGET,
+            "--expect-head",
+            &old,
+            "--expect-target",
+            &target,
+        ],
+        0,
+    );
+    (fx, id, report)
+}
+
+#[test]
+fn no_clear_is_carried_over_a_conflict() {
+    let (_fx, _id, report) = prepared(false);
+    assert_eq!(report["carry"]["carried"], true, "{report}");
+    let (fx, id, report) = prepared(true);
+    assert_eq!(report["carry"]["carried"], false, "{report}");
+    assert_eq!(report["carry"]["reason"], "conflicted-rebase", "{report}");
+    let head = report["head"].as_str().unwrap();
+    let from = review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0]["versions"][0]
+        ["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let by_hand = review(
+        &fx.path,
+        "terra-1",
+        &["carry", "--from", &from, "--to", head],
+        1,
+    );
+    assert_eq!(code(&by_hand), "conflicted-rebase", "{by_hand}");
+    review(&fx.path, "terra-1", &["check", &id], 1);
+}
+
+/// A CLEAR that an older `stw` carried over a conflict: the record is made after the carry, and the landing and the
+/// check refuse the chain.
+#[test]
+fn a_carry_already_made_over_a_conflict_does_not_count() {
+    let (fx, id, report) = prepared(false);
+    let head = report["head"].as_str().unwrap().to_string();
+    let target = git(&fx.path, &["rev-parse", TARGET]);
+    let old = review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0]["versions"][0]
+        ["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut solved = record(&fx, &id, &target, &old, &target);
+    solved.state = State::Resolved;
+    solved.paths[0].terms = Merge::resolved(solved.paths[0].terms.terms()[0].clone());
+    solved.resolved_by = Some(oid(&head));
+    solved.resolved_at = Some(2);
+    put(&fx, &solved);
+    let check = review(&fx.path, "terra-1", &["check", &id], 1);
+    assert_eq!(code(&check), "conflicted-rebase", "{check}");
+    let landing = run(
+        &fx.path,
+        "terra-1",
+        &[
+            "change",
+            "land",
+            &id,
+            "--into",
+            TARGET,
+            "--reviewed",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &target,
+        ],
+        1,
+    );
+    assert_eq!(code(&landing), "conflicted-rebase", "{landing}");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), target);
 }

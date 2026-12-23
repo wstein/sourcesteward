@@ -772,6 +772,18 @@ fn gate_issue(refusal: crate::change::Refusal) -> Issue {
     Issue::new(1, refusal.code, refusal.message)
 }
 
+/// No CLEAR moves over a conflict: whatever was resolved needs its own review.
+fn require_no_conflict_between(ctx: &Ctx, cid: &str, from: PatchSet, to: PatchSet) -> Result<()> {
+    if crate::change::conflict_gate::between(ctx, cid, from.head, to.head).map_err(gate_issue)? {
+        return Err(Issue::new(
+            1,
+            "conflicted-rebase",
+            "a conflict lies between the reviewed head and this one; it needs a new review",
+        ));
+    }
+    Ok(())
+}
+
 /// How a carry treats the commit messages: the patch IDs and range diff of `No`, a message-only rewrite of `Free` (`stw
 /// review carry --msg-only`), or `Stamp`: the new messages are the old ones plus the `Stw-Id` line that `save` adds.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -830,6 +842,7 @@ fn carry_proven(
             "destination has FINDINGS",
         ));
     }
+    require_no_conflict_between(ctx, &subject.change.id, old, new)?;
     let old_base = explicit_base(ctx, None, review.effective_base(old))?;
     let new_base = explicit_base(ctx, base, review.effective_base(new))?;
     let patch_id = if msg_only {
@@ -1642,7 +1655,7 @@ fn submittable(
         ));
     }
     if overview.assessment.verdict == "clear-carried" {
-        carried_chain_clean(&review, &subject, ps)?;
+        carried_chain_clean(ctx, &review, &subject, ps)?;
     }
     Ok((
         subject.change.id.clone(),
@@ -1713,7 +1726,12 @@ pub(in crate::change) fn published_gate(
 /// A carried CLEAR lands only when the whole chain from its direct CLEAR to `ps` is clean: every patch set the
 /// chain passes over (also one that an older manual carry skipped) has no FINDINGS and no open blocker, and so has
 /// every link. A chain that cannot be followed to a direct CLEAR is refused.
-fn carried_chain_clean(review: &Review<'_>, subject: &Subject, ps: PatchSet) -> Result<()> {
+fn carried_chain_clean(
+    ctx: &Ctx,
+    review: &Review<'_>,
+    subject: &Subject,
+    ps: PatchSet,
+) -> Result<()> {
     let broken = |message: &str| Issue::new(1, "review-required", message.to_owned());
     let mut current = ps;
     for _ in 0..=crate::review::MAX_LINKS {
@@ -1740,6 +1758,7 @@ fn carried_chain_clean(review: &Review<'_>, subject: &Subject, ps: PatchSet) -> 
         else {
             return Err(broken("the carried CLEAR has no valid chain"));
         };
+        require_no_conflict_between(ctx, &subject.change.id, old, current)?;
         for between in subject
             .versions
             .iter()
@@ -1788,7 +1807,7 @@ pub(in crate::change) fn reviewed_landing(
             ));
         }
         if overview.assessment.verdict == "clear-carried" {
-            carried_chain_clean(&review, &subject, ps)?;
+            carried_chain_clean(ctx, &review, &subject, ps)?;
         }
         let meta = subject
             .change
