@@ -1,6 +1,34 @@
 //! Change overview, descriptions and detailed display.
 use super::*;
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+fn unsaved_text(change: &Value) -> String {
+    let commits = change["unsaved_commits"].as_u64();
+    let files = change["unsaved_files"].as_u64();
+    if commits == Some(0) && files == Some(0) {
+        // A worktree can also move backwards, adding no commits but changing the saved head.
+        return if change["unsaved_head"].is_string() {
+            "head moved"
+        } else {
+            "no"
+        }
+        .into();
+    }
+    if commits.is_none() && files.is_none() {
+        return "unknown".into();
+    }
+    let mut parts = Vec::new();
+    for (count, singular, plural) in [(commits, "commit", "commits"), (files, "file", "files")] {
+        match count {
+            Some(0) => {}
+            Some(1) => parts.push(format!("1 {singular}")),
+            Some(n) => parts.push(format!("{n} {plural}")),
+            None => parts.push(format!("{plural} unknown")),
+        }
+    }
+    parts.join(", ")
+}
 
 /// The fields of one change, the same in every command.
 pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
@@ -99,7 +127,7 @@ pub(super) fn overview(
                 continue;
             }
         };
-        let doc = match describe(ctx, &change) {
+        let mut doc = match describe(ctx, &change) {
             Ok(mut doc) => {
                 doc["short_id"] = json!(index.short(&change.id));
                 doc
@@ -109,6 +137,8 @@ pub(super) fn overview(
                 continue;
             }
         };
+        let mut worktree_head = None;
+        let mut worktree_path = None;
         if !change.closed {
             if change.moved_outside() {
                 find(
@@ -119,13 +149,16 @@ pub(super) fn overview(
             }
             match ctx.worktree_state(&change) {
                 Worktree::Ok { admin, path } => {
-                    if let (_, Some(branch)) = ctx.head_of(&admin)? {
+                    let (head, branch) = ctx.head_of(&admin)?;
+                    worktree_head = head;
+                    if let Some(branch) = branch {
                         find(
                             "worktree-on-branch",
                             cid,
                             format!("{} is on {branch}; worktrees stay detached", path.display()),
                         );
                     }
+                    worktree_path = Some(path);
                     if doc["unsaved_head"].is_string() {
                         find(
                             "unsaved-commits",
@@ -159,8 +192,20 @@ pub(super) fn overview(
                     .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(value)))
             })
         {
+            let commits = if change.closed {
+                Some(0)
+            } else {
+                worktree_head.and_then(|head| {
+                    if head == change.head {
+                        Some(0)
+                    } else {
+                        crate::repo::range_len(&ctx.repo, head, change.head).ok()
+                    }
+                })
+            };
+            doc["unsaved_commits"] = json!(commits);
             let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
-            changes.push((at.unwrap_or(0), doc));
+            changes.push((at.unwrap_or(0), doc, worktree_path, change.closed));
         }
     }
     // a start that was interrupted leaves a marked worktree without a change
@@ -191,7 +236,21 @@ pub(super) fn overview(
         }
     }
     changes.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
-    let changes: Vec<Value> = changes.into_iter().map(|c| c.1).collect();
+    // Just the rows displayed, with the same bounded concurrency and time budget as status.
+    let dirs: Vec<_> = changes.iter().map(|(_, _, path, _)| path.clone()).collect();
+    let dirty = local_review::dirty_files_in(&dirs, Instant::now() + Duration::from_secs(3));
+    let changes: Vec<Value> = changes
+        .into_iter()
+        .zip(dirty)
+        .map(|((_, mut doc, _, closed), files)| {
+            doc["unsaved_files"] = if closed {
+                json!(0)
+            } else {
+                files["count"].clone()
+            };
+            doc
+        })
+        .collect();
 
     let open = changes
         .iter()
@@ -214,12 +273,19 @@ pub(super) fn overview(
             .max()
             .unwrap_or(0)
             .max("ID".len());
+        let unsaved: Vec<String> = changes.iter().map(unsaved_text).collect();
+        let unsaved_width = unsaved
+            .iter()
+            .map(String::len)
+            .max()
+            .unwrap_or(0)
+            .max("UNSAVED".len());
         let _ = writeln!(
             text,
-            "\n{:<width$}  {:<9}  {:<7}  {:<7}  NAME",
+            "\n{:<width$}  {:<9}  {:<7}  {:<unsaved_width$}  NAME",
             "ID", "STATE", "HEAD", "UNSAVED"
         );
-        for c in &changes {
+        for (c, unsaved) in changes.iter().zip(&unsaved) {
             let field = |key: &str| c[key].as_str().unwrap_or("");
             let mut name = display_text(field("name"));
             if let Some(branch) = c["published"]["branch"].as_str() {
@@ -234,15 +300,10 @@ pub(super) fn overview(
             name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
             let _ = writeln!(
                 text,
-                "{:<width$}  {:<9}  {:<7}  {:<7}  {name}",
+                "{:<width$}  {:<9}  {:<7}  {unsaved:<unsaved_width$}  {name}",
                 field("short_id"),
                 display_text(field("status")),
                 &field("head")[..7],
-                if c["unsaved_head"].is_string() {
-                    "yes"
-                } else {
-                    "no"
-                },
             );
         }
     }

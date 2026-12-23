@@ -82,7 +82,7 @@ pub(super) fn dir_of(ctx: &Ctx, change: &crate::change::store::Change) -> Option
 }
 
 /// `dirty_files` of each directory, at most `PARALLEL` read at once, in the order of `dirs`; null for none.
-pub(super) fn dirty_files_in(dirs: &[Option<PathBuf>], deadline: Instant) -> Vec<Value> {
+pub(in crate::change) fn dirty_files_in(dirs: &[Option<PathBuf>], deadline: Instant) -> Vec<Value> {
     crate::repo::par_map(dirs, PARALLEL, |dir| {
         dir.as_deref()
             .map_or(Value::Null, |dir| dirty_files(dir, deadline))

@@ -14,6 +14,7 @@ mod versions;
 pub(crate) mod watch;
 pub(crate) use repository_status::open_changes;
 mod worktrees;
+pub(super) use worktrees::dirty_files_in;
 pub(crate) use worktrees::{has_dirty_change, report as worktrees_report};
 
 use serde_json::{json, Value};

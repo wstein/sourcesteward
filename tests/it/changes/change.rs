@@ -703,6 +703,93 @@ fn the_overview_and_list_read_and_name_findings() {
     assert_eq!(state(&fx), before);
 }
 
+#[test]
+fn list_counts_unsaved_commits_and_files_separately() {
+    let fx = fixture();
+    let (clean, _) = start(&fx.path);
+    let (dirty, dirty_ws) = start(&fx.path);
+    let (ahead, ahead_ws) = start(&fx.path);
+    let (both, both_ws) = start(&fx.path);
+    let (missing, missing_ws) = start(&fx.path);
+    let (moved, moved_ws) = start(&fx.path);
+    fs::write(dirty_ws.join("untracked"), "file only").unwrap();
+    commit(&ahead_ws, "committed", "1\n", "one");
+    let saved = commit(&both_ws, "old", "one\n", "saved");
+    json(&fx.path, &["save", &both], 0);
+    commit(&both_ws, "one", "1\n", "one");
+    let tip = commit(&both_ws, "two", "2\n", "two");
+    git(&both_ws, &["mv", "old", "renamed"]);
+    fs::write(both_ws.join("one"), "staged\n").unwrap();
+    git(&both_ws, &["add", "one"]);
+    fs::write(both_ws.join("one"), "unstaged too\n").unwrap();
+    fs::write(both_ws.join("untracked"), "file\n").unwrap();
+    fs::rename(&missing_ws, missing_ws.with_extension("away")).unwrap();
+    let old = git(&moved_ws, &["rev-parse", "HEAD"]);
+    commit(&moved_ws, "saved", "saved\n", "saved");
+    json(&fx.path, &["save", &moved], 0);
+    git(&moved_ws, &["checkout", "--detach", &old]);
+
+    let before = state(&fx);
+    let doc = json(&fx.path, &["list"], 0);
+    let row = |id: &str| {
+        doc["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+    };
+    let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
+    let line = |id: &str| {
+        shown
+            .lines()
+            .find(|line| line.starts_with(row(id)["short_id"].as_str().unwrap()))
+            .unwrap()
+    };
+    assert!(line(&dirty).contains("1 file  "), "{shown}");
+    assert!(line(&ahead).contains("1 commit  "), "{shown}");
+    assert!(line(&both).contains("2 commits, 3 files"), "{shown}");
+    assert!(line(&clean).contains("  no  "), "{shown}");
+    assert!(line(&missing).contains("unknown"), "{shown}");
+    assert!(line(&moved).contains("head moved"), "{shown}");
+    for (id, commits, files) in [
+        (clean, 0, 0),
+        (dirty.clone(), 0, 1),
+        (ahead, 1, 0),
+        (both.clone(), 2, 3),
+        (moved.clone(), 0, 0),
+    ] {
+        assert_eq!(row(&id)["unsaved_commits"], commits, "{doc}");
+        assert_eq!(row(&id)["unsaved_files"], files, "{doc}");
+    }
+    assert!(row(&dirty)["unsaved_head"].is_null(), "{doc}");
+    assert_eq!(row(&both)["head"], saved, "{doc}");
+    assert_eq!(row(&both)["unsaved_head"], tip, "{doc}");
+    assert!(row(&missing)["unsaved_files"].is_null(), "{doc}");
+    assert!(row(&missing)["unsaved_commits"].is_null(), "{doc}");
+    assert_eq!(row(&moved)["unsaved_head"], old, "{doc}");
+    assert_eq!(state(&fx), before);
+
+    let fake = fx.path.join("fake-status");
+    fs::create_dir(&fake).unwrap();
+    let path = fake_git(
+        &fake,
+        "case \"$*\" in *'status --porcelain'*) exit 7;; esac",
+    );
+    let failed = json_with_path(&fx.path, &["list"], &path, 0);
+    let row = failed["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == dirty)
+        .unwrap();
+    assert_eq!(row["unsaved_commits"], 0, "{failed}");
+    assert!(row["unsaved_files"].is_null(), "{failed}");
+    let shown = String::from_utf8(run_with_path(&fx.path, &["list"], &path).stdout).unwrap();
+    assert!(shown.contains("files unknown"), "{shown}");
+    assert_eq!(state(&fx), before);
+}
+
 /// The record layout of the accepted spike: a change that a slot holds, and a closed one.
 #[test]
 fn records_of_the_spike_are_read() {
