@@ -504,6 +504,19 @@ fn plan_for(
                 ));
             }
         }
+        if let (Some(stand), Cmd::Undo, false, Some(was)) = (&stand, cmd, done, &was) {
+            if e.name == "HEAD" && stand.is_saved(was) {
+                return Err(refuse(
+                    "saved-since",
+                    format!(
+                        "{} is a saved stand of change {}: an undo would drop it; commit the correction on top, then save",
+                        short(was),
+                        stand.cid
+                    ),
+                    format!("stw change show {}", stand.cid),
+                ));
+            }
+        }
         let mut kind = Kind::RefOnly;
         if !done {
             if let Some(branch) = e.name.strip_prefix("refs/heads/") {

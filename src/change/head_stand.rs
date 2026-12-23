@@ -1,12 +1,23 @@
 //! What `stw undo` and `stw redo` need before they move the detached HEAD of a change worktree: the change of the
-//! worktree, locked.
+//! worktree, locked, and the stands that `save` recorded. A recorded stand is never taken back.
 use std::path::Path;
+
+use gix::ObjectId;
 
 use super::store::{Ctx, Lock, Worktree};
 use super::{close, current_id, Refusal, Result};
 
 pub(crate) struct HeadStand {
+    pub(crate) cid: String,
+    saved: Vec<ObjectId>,
     _lock: Lock,
+}
+
+impl HeadStand {
+    /// Is `head` a stand that the change records?
+    pub(crate) fn is_saved(&self, head: &str) -> bool {
+        ObjectId::from_hex(head.as_bytes()).is_ok_and(|head| self.saved.contains(&head))
+    }
 }
 
 /// The open change of the worktree `top`, with a detached HEAD and no Git operation. A refusal is `(code, message,
@@ -51,5 +62,13 @@ fn read(top: &Path) -> Result<HeadStand> {
             look,
         ));
     }
-    Ok(HeadStand { _lock: lock })
+    let oid = |v: &serde_json::Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
+    let mut saved = vec![change.head];
+    saved.extend(change.facts("edge").filter_map(|e| oid(&e["new"])));
+    saved.extend(change.facts("kept").filter_map(|f| oid(&f["v"])));
+    Ok(HeadStand {
+        cid,
+        saved,
+        _lock: lock,
+    })
 }

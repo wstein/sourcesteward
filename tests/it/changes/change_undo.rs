@@ -96,6 +96,18 @@ fn after_undo_and_a_new_commit_land_sees_one_work_head() {
 }
 
 #[test]
+fn a_saved_stand_is_refused_and_nothing_moves() {
+    let (fx, id, ws) = saved();
+    fold(&ws);
+    json(&fx.path, &["save", &id], 0);
+    let at = head(&ws);
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "saved-since", "{no}");
+    assert_eq!(no["error"]["next"], format!("stw change show {id}"), "{no}");
+    assert_eq!(head(&ws), at);
+}
+
+#[test]
 fn another_worktree_a_moved_head_a_branch_and_an_operation_are_refused() {
     let (fx, _id, ws) = saved();
     let done = fold(&ws);
