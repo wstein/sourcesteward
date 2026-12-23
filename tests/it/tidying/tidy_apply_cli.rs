@@ -235,6 +235,15 @@ fn bare_tidy_shows_usage_and_yes_is_not_a_flag() {
 
 #[test]
 fn plan_file_then_apply_then_restore() {
+    apply_plan_file_then_restore(false);
+}
+
+#[test]
+fn positional_plan_file_then_apply_then_restore() {
+    apply_plan_file_then_restore(true);
+}
+
+fn apply_plan_file_then_restore(positional: bool) {
     let fx = build();
     let home = scratch();
     let r = path_str(&fx.path);
@@ -249,21 +258,12 @@ fn plan_file_then_apply_then_restore() {
     // merged-b moves after the plan
     let u = fx.tip("unmerged");
     fx.branch("merged-b", u);
-    let o = stw(
-        home.path(),
-        &[
-            "tidy",
-            "apply",
-            "--json",
-            "--offline",
-            "--root",
-            &r,
-            "--plan",
-            &f,
-            "--manifest-dir",
-            &md,
-        ],
-    );
+    let mut args = vec!["tidy", "apply", "--json", "--offline", "--root", &r];
+    if !positional {
+        args.push("--plan");
+    }
+    args.extend([f.as_str(), "--manifest-dir", md.as_str()]);
+    let o = stw(home.path(), &args);
     assert_eq!(o.status.code(), Some(0));
     let j = json(&o);
     assert_eq!(j["summary"]["deleted"], 1);
