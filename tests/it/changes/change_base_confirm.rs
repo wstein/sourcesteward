@@ -4,7 +4,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, gcommit, git, json, record, start, state};
+use super::change::{
+    commit, fake_git, fixture, gcommit, git, json, json_with_path, record, start, state,
+};
 use super::change_save_base::{conflicting, rebase_with_conflict};
 
 /// Two saved commits of a new change above `main`. Returns (fixture, id, worktree, base).
@@ -239,4 +241,21 @@ fn a_commit_on_the_default_branch_of_the_remote_is_not_confirmed_above_the_base(
         &["update-ref", "refs/remotes/upstream/trunk", &landed],
     );
     squash_above(&repo, &ws, &id, &landed);
+}
+
+/// Every commit above the base is checked without a git process of its own.
+#[test]
+fn the_check_runs_no_git_per_commit() {
+    let (fx, id, ws, base) = two_commits();
+    squash(&ws, &id, &base);
+    let shim = tempfile::tempdir().unwrap();
+    let calls = shim.path().join("calls");
+    let body = format!(
+        "case \"$*\" in *interpret-trailers*) echo >>'{}';; esac",
+        calls.display()
+    );
+    let path = fake_git(shim.path(), &body);
+    let doc = json_with_path(&fx.path, &["save", &id, "--dry-run"], &path, 0);
+    assert_eq!(doc["recorded_base"], base.as_str(), "{doc}");
+    assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
 }

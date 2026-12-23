@@ -246,7 +246,8 @@ pub(super) fn own_commits(
 
 /// Is `base` proven to bound the work of `head`? It lies on the first-parent line of `head`, every commit above it is a
 /// single-parent commit of the Change (`own_commits`) with its `Stw-Id` lines, and none of them is on a default branch
-/// or landed (`defaults`). `pending` are commits that a save stamps and, with `--dry-run`, has not stamped yet.
+/// or landed (`defaults`). `pending` are commits that a save stamps and, with `--dry-run`, has not stamped yet. The
+/// messages are read in this process: no git runs per commit.
 pub(super) fn bounds_work(
     ctx: &Ctx,
     cid: &str,
@@ -264,7 +265,7 @@ pub(super) fn bounds_work(
                 _ => Ok(false),
             };
         }
-        if !pending.contains(&at) && !super::save::carries_id(ctx, cid, at)? {
+        if !pending.contains(&at) && !names_only(ctx, cid, at)? {
             return Ok(false);
         }
         let commit = ctx.repo.find_commit(at)?;
