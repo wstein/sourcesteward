@@ -693,3 +693,55 @@ fn a_file_name_that_is_not_utf8_stops_no_undo() {
     assert_eq!(reference(&fx, &id, "head"), head(&ws));
     assert_eq!(fs::read(&odd).unwrap(), b"one\n");
 }
+
+/// A `git` first on `PATH` that fails every `update-index` and passes all else on.
+fn failing_refresh() -> (tempfile::TempDir, std::ffi::OsString) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let shim = tempfile::tempdir().unwrap();
+    let file = shim.path().join("git");
+    fs::write(
+        &file,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = update-index ] && {{ echo 'g: needs update'; exit 1; }}; done\nexec \"{}\" \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(shim.path().to_owned()).chain(std::env::split_paths(&path));
+    let joined = std::env::join_paths(dirs).unwrap();
+    (shim, joined)
+}
+
+#[test]
+fn a_failing_refresh_stops_the_undo_before_anything_moves() {
+    let (fx, id, ws, first, _) = two_stands();
+    let (_shim, path) = failing_refresh();
+    let (at, saved) = (head(&ws), reference(&fx, &id, "head"));
+    let no = run_as(
+        &ws,
+        "author-1",
+        &["undo"],
+        &[("PATH", path.to_str().unwrap())],
+        1,
+    );
+    assert!(
+        no["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("needs update"),
+        "{no}"
+    );
+    assert_eq!(
+        (head(&ws), reference(&fx, &id, "head")),
+        (at, saved),
+        "{no}"
+    );
+    run(&ws, &["undo"], 0);
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+}
