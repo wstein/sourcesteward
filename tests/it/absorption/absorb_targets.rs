@@ -11,7 +11,7 @@ fn target(h: &Value) -> Option<&str> {
 
 #[test]
 fn single_hunk_goes_to_the_owner_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "l03 fixed"));
     let p = fx.plan(&[]);
@@ -30,7 +30,7 @@ fn single_hunk_goes_to_the_owner_commit() {
 
 #[test]
 fn two_hunks_go_to_two_commits_and_keep_order() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, c3, t3) = fx.base10(false);
     fx.stage1(
         "a.txt",
@@ -50,7 +50,7 @@ fn two_hunks_go_to_two_commits_and_keep_order() {
 
 #[test]
 fn line_numbers_shift_through_newer_commits() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(6);
     let c1 = fx.commit1("a.txt", &t, "feat: one");
     let t2 = format!("new top\n{t}");
@@ -65,7 +65,7 @@ fn line_numbers_shift_through_newer_commits() {
 fn overlap_is_found_after_newer_commits_moved_the_lines() {
     // the removed side of the hunk moves with the newer commits (31 of 123 oracle scenarios differ without it)
     for kind in ["replace", "replace2", "delete"] {
-        let fx = Fx::new();
+        let fx = Fx::on_topic();
         let t0 = l(14);
         fx.commit1("a.txt", &t0, "chore: init");
         fx.publish("HEAD");
@@ -104,7 +104,7 @@ fn three_commits(fx: &Fx) -> (String, String, String) {
 
 #[test]
 fn hunk_over_two_commits_is_ambiguous() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (c2, c3, t3) = three_commits(&fx);
     fx.stage1("a.txt", &replace_line(&replace_line(&t3, 2, "x2"), 3, "x3"));
     let p = fx.plan(&[]);
@@ -133,7 +133,7 @@ fn hunk_over_two_commits_is_ambiguous() {
 
 #[test]
 fn ambiguous_newest_flag_takes_the_newest() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c2, c3, t3) = three_commits(&fx);
     fx.stage1("a.txt", &replace_line(&replace_line(&t3, 2, "x2"), 3, "x3"));
     let p = fx.plan(&["--ambiguous-newest"]);
@@ -147,7 +147,7 @@ fn ambiguous_newest_flag_takes_the_newest() {
 
 #[test]
 fn lines_of_a_commit_and_of_an_older_one_beyond_the_stack_are_ambiguous() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(6);
     let c1 = fx.commit1("a.txt", &t1, "feat: one");
     let t2 = replace_line(&t1, 3, "l03 by c2");
@@ -173,7 +173,7 @@ fn lines_of_a_commit_and_of_an_older_one_beyond_the_stack_are_ambiguous() {
 
 #[test]
 fn pure_insertion_away_from_changes_has_no_candidate() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(true);
     fx.stage1("a.txt", &insert_after(&t3, 5, "inserted"));
     let p = fx.plan(&[]);
@@ -187,7 +187,7 @@ fn pure_insertion_away_from_changes_has_no_candidate() {
 
 #[test]
 fn insertion_touching_a_changed_line_goes_to_that_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &insert_after(&t3, 3, "inserted after line 3"));
     assert_eq!(target(hunk(&fx.plan(&[]), 0)), Some(c2.as_str()));
@@ -198,7 +198,7 @@ fn insertion_touching_a_changed_line_goes_to_that_commit() {
 
 #[test]
 fn insertion_one_line_away_commutes() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(true);
     fx.stage1("a.txt", &insert_after(&t3, 4, "inserted after line 4"));
     assert_eq!(hunk(&fx.plan(&[]), 0)["reason"], "no-candidate");
@@ -206,7 +206,7 @@ fn insertion_one_line_away_commutes() {
 
 #[test]
 fn deleted_lines_go_to_their_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, c3, t3) = fx.base10(false);
     let mut ls: Vec<&str> = t3.split('\n').collect();
     ls.remove(7);
@@ -222,7 +222,7 @@ fn deleted_lines_go_to_their_commit() {
 
 #[test]
 fn file_added_by_a_commit_is_its_target_for_any_hunk() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", &l(3), "feat: base");
     let t = lines(20, "n");
     let c2 = fx.commit1("n.txt", &t, "feat: new file");
@@ -236,7 +236,7 @@ fn file_added_by_a_commit_is_its_target_for_any_hunk() {
 
 #[test]
 fn hunks_of_one_file_use_the_offsets_of_the_hunks_before_them() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(12);
     fx.commit1("a.txt", &t1, "chore: init");
     fx.publish("HEAD");
@@ -257,7 +257,7 @@ fn hunks_of_one_file_use_the_offsets_of_the_hunks_before_them() {
 
 #[test]
 fn second_hunk_insertion_uses_isolated_coordinates() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(12);
     fx.commit1("a.txt", &t1, "chore: init");
     fx.publish("HEAD");
@@ -276,7 +276,7 @@ fn second_hunk_insertion_uses_isolated_coordinates() {
 
 #[test]
 fn untouched_files_commute_and_other_files_are_independent() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let c1 = fx.commit(
         &[("a.txt", Some(&l(5))), ("b.txt", Some(&lines(5, "b")))],
         "feat: one",
@@ -300,7 +300,7 @@ fn untouched_files_commute_and_other_files_are_independent() {
 
 #[test]
 fn whitespace_change_is_a_change() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "l03 by c2 "));
     assert_eq!(target(hunk(&fx.plan(&[]), 0)), Some(c2.as_str()));
@@ -308,7 +308,7 @@ fn whitespace_change_is_a_change() {
 
 #[test]
 fn crlf_lines() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(6).replace('\n', "\r\n");
     let c1 = fx.commit1("a.txt", &t, "feat: crlf");
     fx.commit1("b.txt", "x\n", "feat: other");
@@ -318,7 +318,7 @@ fn crlf_lines() {
 
 #[test]
 fn no_newline_at_end_of_file() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let c1 = fx.commit1("a.txt", "one\ntwo\nthree", "feat: no eol");
     fx.commit1("b.txt", "x\n", "feat: other");
     fx.stage1("a.txt", "one\ntwo\nthree fixed");
@@ -330,7 +330,7 @@ fn no_newline_at_end_of_file() {
 
 #[test]
 fn paths_with_spaces_quotes_and_non_ascii_stay_exact() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let names = ["dir/a b.txt", "q\"uote.txt", "üä.txt"];
     let files: Vec<(&str, Option<&str>)> = names
         .iter()
@@ -364,7 +364,7 @@ fn paths_with_spaces_quotes_and_non_ascii_stay_exact() {
 
 #[test]
 fn one_fixup_per_target_with_the_subject_of_a_unique_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, c3, t3) = fx.base10(false);
     fx.stage1(
         "a.txt",
@@ -379,7 +379,7 @@ fn one_fixup_per_target_with_the_subject_of_a_unique_commit() {
 
 #[test]
 fn two_hunks_of_one_commit_share_a_fixup() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(12);
     let c1 = fx.commit1("a.txt", &t1, "feat: one");
     fx.commit1("b.txt", "x\n", "feat: two");
@@ -397,7 +397,7 @@ fn two_hunks_of_one_commit_share_a_fixup() {
 
 #[test]
 fn a_subject_that_is_not_unique_in_the_stack_uses_the_full_sha() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(6);
     let c1 = fx.commit1("a.txt", &t1, "fix: same");
     fx.commit1("b.txt", "x\n", "fix: same");
@@ -407,7 +407,7 @@ fn a_subject_that_is_not_unique_in_the_stack_uses_the_full_sha() {
 
 #[test]
 fn two_targets_with_the_same_subject_get_separate_fixups() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let text = l(6);
     let first = fx.commit1("a.txt", &text, "fix: same");
     let second = fx.commit1("b.txt", &text, "fix: same");
@@ -425,7 +425,7 @@ fn two_targets_with_the_same_subject_get_separate_fixups() {
 
 #[test]
 fn the_fixup_subject_trims_each_line_of_the_first_paragraph() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let text = l(6);
     fx.stage1("a.txt", &text);
     fx.g(&["commit", "-q", "--cleanup=verbatim", "-m", "feat: first  \ncontinued\t  \n\nbody"]);
@@ -436,13 +436,13 @@ fn the_fixup_subject_trims_each_line_of_the_first_paragraph() {
 
 #[test]
 fn rewrite_counts_the_target_and_its_descendants() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let p = fx.plan(&[]);
     assert_eq!(
         p["rewrite"],
-        json!({"count": 2, "commits": [c2, c3], "ref": "refs/heads/main", "new_shas": null})
+        json!({"count": 2, "commits": [c2, c3], "ref": "refs/heads/topic", "new_shas": null})
     );
     assert_eq!(
         p["summary"],
@@ -452,7 +452,7 @@ fn rewrite_counts_the_target_and_its_descendants() {
 
 #[test]
 fn nothing_absorbed_rewrites_nothing() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(true);
     fx.stage1("a.txt", &insert_after(&t3, 5, "x"));
     let p = fx.plan(&[]);
@@ -472,7 +472,7 @@ fn is_sha256(s: &Value) -> bool {
 
 #[test]
 fn plan_sum_is_stable_and_follows_the_plan() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let (a, b) = (fx.plan(&[]), fx.plan(&[]));
@@ -484,7 +484,7 @@ fn plan_sum_is_stable_and_follows_the_plan() {
 
 #[test]
 fn plan_sum_binds_the_options_the_ref_and_the_result() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(6);
     fx.commit1("a.txt", &t1, "chore: init");
     fx.publish("HEAD");
@@ -514,7 +514,7 @@ fn plan_sum_binds_the_options_the_ref_and_the_result() {
 #[test]
 fn plan_sum_binds_the_index_digest() {
     // a staged binary file is skipped with the same reason whatever its content: only the digest tells the two plans apart
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", &l(4), "feat: one");
     fx.write("bin.dat", [0u8, 1, 2]);
     fx.g(&["add", "bin.dat"]);
@@ -532,7 +532,7 @@ fn plan_sum_binds_the_index_digest() {
 
 #[test]
 fn two_runs_give_identical_bytes() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&replace_line(&t3, 8, "f8"), 3, "f3"));
     let (a, b) = (fx.run(&["--json"]), fx.run(&["--json"]));
@@ -546,7 +546,7 @@ fn two_runs_give_identical_bytes() {
 
 #[test]
 fn origins_count_the_lines_of_each_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(8);
     fx.commit1("a.txt", &t1, "feat: one");
     let t2 = replace_line(&replace_line(&t1, 3, "l03 by c2"), 4, "l04 by c2");
@@ -563,7 +563,7 @@ fn origins_count_the_lines_of_each_commit() {
 
 #[test]
 fn origins_come_in_the_order_of_the_first_line_of_each_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(8);
     fx.commit1("a.txt", &t1, "feat: one");
     let t2 = replace_line(&t1, 4, "l04 by c2");

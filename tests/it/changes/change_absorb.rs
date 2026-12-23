@@ -357,6 +357,49 @@ fn base_and_max_stack_are_refused_in_the_worktree_of_a_change() {
 }
 
 #[test]
+fn the_top_level_command_is_removed_and_changes_nothing() {
+    let (fx, text) = topic();
+    stage(&fx.path, "f", &with_line(&text, 3, "x"));
+    let before = state(&fx.path);
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["absorb"][..],
+        &["absorb", "--plan"],
+        &["absorb", "--apply", "--plan-sum", "a"],
+        &["absorb", "--base=main", "--max-stack", "3"],
+        &["absorb", "--help"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("command-removed") && err.contains("stw change absorb"),
+            "{err}"
+        );
+    }
+    let out = run(&["absorb", "--apply", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["command"], "absorb", "{doc}");
+    assert_eq!(doc["error"]["code"], "command-removed", "{doc}");
+    assert_eq!(doc["error"]["next"], "stw change absorb", "{doc}");
+    assert_eq!(state(&fx.path), before);
+    let help = run(&["--help"]);
+    let help = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        !help.lines().any(|l| l.trim_start().starts_with("absorb ")),
+        "{help}"
+    );
+}
+
+#[test]
 fn unsaved_commits_of_the_worktree_are_part_of_the_stack() {
     let (_fx, _id, ws, text) = two_commit_change();
     let text = with_line(&text, 9, "l09 by own3");

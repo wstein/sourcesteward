@@ -4,7 +4,7 @@ use super::absorb_fx::*;
 
 #[test]
 fn nothing_staged() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     let d = fx.error("nothing-staged", &[]);
     assert!(d["error"]["message"]
@@ -18,7 +18,7 @@ fn nothing_staged() {
 
 #[test]
 fn no_commits() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.write("a.txt", "x\n");
     fx.g(&["add", "a.txt"]);
     fx.error("no-commits", &[]);
@@ -26,7 +26,7 @@ fn no_commits() {
 
 #[test]
 fn detached_head() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.g(&["checkout", "-q", "--detach"]);
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
@@ -35,7 +35,7 @@ fn detached_head() {
 
 #[test]
 fn no_identity() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
     std::fs::write(&fx.cfg, "[init]\n\tdefaultBranch = main\n").unwrap();
@@ -54,7 +54,7 @@ fn no_identity() {
 
 #[test]
 fn not_a_repository_is_a_usage_error() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let plain = fx.s.join("plain");
     std::fs::create_dir(&plain).unwrap();
     let o = fx.stw_in(&plain, &[], &[]);
@@ -64,7 +64,7 @@ fn not_a_repository_is_a_usage_error() {
 
 #[test]
 fn usage_errors_exit_2() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     for args in [
         vec!["--nope"],
@@ -81,7 +81,7 @@ fn usage_errors_exit_2() {
 
 #[test]
 fn sparse_index_is_refused_before_planning() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a/file.txt", "first\nsecond\n", "feat: a");
     fx.commit1("b/file.txt", "other\n", "feat: b");
     fx.g(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
@@ -98,12 +98,12 @@ fn sparse_index_is_refused_before_planning() {
 
 #[test]
 fn unmerged_index_is_refused() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(6);
     fx.commit1("a.txt", &t, "feat: one");
     fx.g(&["checkout", "-q", "-b", "side"]);
     fx.commit1("a.txt", &replace_line(&t, 2, "side"), "feat: side");
-    fx.g(&["checkout", "-q", "main"]);
+    fx.g(&["checkout", "-q", "topic"]);
     fx.commit1("a.txt", &replace_line(&t, 2, "main"), "feat: main");
     fx.g_ok(&["merge", "side"]);
     assert!(
@@ -115,7 +115,7 @@ fn unmerged_index_is_refused() {
 
 #[test]
 fn an_index_entry_at_only_stage_one_is_refused() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "base\n", "feat: base");
     let blob = fx.g(&["rev-parse", "HEAD:a.txt"]);
     fx.index_info(format!("0 {}\ta.txt\n100644 {blob} 1\ta.txt\n", "0".repeat(40)).as_bytes());
@@ -125,7 +125,7 @@ fn an_index_entry_at_only_stage_one_is_refused() {
 
 #[test]
 fn git_environment_overrides_are_refused() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
     let r = fx.r.to_str().unwrap();
@@ -147,7 +147,7 @@ fn git_environment_overrides_are_refused() {
 
 #[test]
 fn plan_flag_is_accepted_and_the_default() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
     let a = fx.run(&["--plan"]);
@@ -158,7 +158,7 @@ fn plan_flag_is_accepted_and_the_default() {
 
 #[test]
 fn subdirectory_as_working_directory_works() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.commit1("sub/x.txt", "x\n", "feat: sub");
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
@@ -168,7 +168,7 @@ fn subdirectory_as_working_directory_works() {
 
 #[test]
 fn max_stack_default_ignores_git_config_absorb_max_stack() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_shas, t) = fx.many(12);
     let mut cfg = std::fs::read_to_string(&fx.cfg).unwrap();
     cfg.push_str("[absorb]\n\tmaxStack = 50\n");
@@ -179,7 +179,7 @@ fn max_stack_default_ignores_git_config_absorb_max_stack() {
 
 #[test]
 fn the_error_document_is_written_for_json_only() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     let o = fx.run(&[]);
     assert_eq!(o.rc, 1);
@@ -203,7 +203,7 @@ fn subs(fx: &Fx, log: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn jj_directory_is_unsupported_and_no_git_runs() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     fx.stage1("a.txt", "changed\n");
     std::fs::create_dir(fx.r.join(".jj")).unwrap();
@@ -215,7 +215,7 @@ fn jj_directory_is_unsupported_and_no_git_runs() {
 
 #[test]
 fn jj_in_an_ancestor_up_to_the_git_boundary() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     fx.stage1("a.txt", "changed\n");
     std::fs::create_dir(fx.r.join(".jj")).unwrap();
@@ -230,7 +230,7 @@ fn jj_in_an_ancestor_up_to_the_git_boundary() {
 
 #[test]
 fn jj_above_the_git_boundary_does_not_count() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     std::fs::create_dir(fx.s.join(".jj")).unwrap();
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
@@ -239,7 +239,7 @@ fn jj_above_the_git_boundary_does_not_count() {
 
 #[test]
 fn jj_marker_of_the_wrong_type_is_invalid_metadata() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     fx.write(".jj", "not a directory");
     fx.error("invalid-metadata", &[]);
@@ -247,7 +247,7 @@ fn jj_marker_of_the_wrong_type_is_invalid_metadata() {
 
 #[test]
 fn gitbutler_markers() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "f"));
     let log = fx.logged_git();
@@ -276,7 +276,7 @@ fn gitbutler_markers() {
 
 #[test]
 fn jj_and_gitbutler_together_are_ambiguous() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     fx.stage1("a.txt", "changed\n");
     std::fs::create_dir(fx.r.join(".jj")).unwrap();
@@ -286,7 +286,7 @@ fn jj_and_gitbutler_together_are_ambiguous() {
 
 #[test]
 fn refusal_reads_no_index_and_runs_no_git() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     fx.stage1("a.txt", "changed\n");
     std::fs::create_dir(fx.r.join(".git/gitbutler")).unwrap();

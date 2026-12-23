@@ -1,4 +1,4 @@
-//! Fixtures of the `stw absorb` tests: throwaway repositories under the temp directory, built with the git binary and a
+//! Fixtures of the `stw change absorb` tests: throwaway repositories under the temp directory, built with the git binary and a
 //! test-owned global config (identity, default branch; the user's own config is never read or written), and a runner for
 //! the `stw` binary with a cleared environment. Every helper refuses a path outside the scratch directory.
 #![allow(dead_code)]
@@ -85,6 +85,13 @@ impl Fx {
             tick: Cell::new(0),
         };
         fx.g(&["init", "-q"]);
+        fx
+    }
+
+    /// A new repository whose unborn branch is `topic`: `stw change absorb` never writes `main`.
+    pub fn on_topic() -> Fx {
+        let fx = Fx::new();
+        fx.g(&["symbolic-ref", "HEAD", "refs/heads/topic"]);
         fx
     }
 
@@ -292,7 +299,7 @@ impl Fx {
     pub fn stw_in(&self, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
         let o = self
             .base_command(Path::new(env!("CARGO_BIN_EXE_stw")), cwd)
-            .arg("absorb")
+            .args(["change", "absorb"])
             .args(args)
             .envs(env.iter().copied())
             .output_bounded()
@@ -367,12 +374,12 @@ impl Fx {
         self.stw_in(&self.r, args, env)
     }
 
-    /// `stw absorb` with this PATH (for example one without git).
+    /// `stw change absorb` with this PATH (for example one without git).
     pub fn run_with_path(&self, args: &[&str], path: &str) -> Out {
         let o = self
             .base_command(Path::new(env!("CARGO_BIN_EXE_stw")), &self.r)
             .env("PATH", path)
-            .arg("absorb")
+            .args(["change", "absorb"])
             .args(args)
             .output_bounded()
             .unwrap();
@@ -397,7 +404,7 @@ impl Fx {
         serde_json::from_str(&o.out).unwrap_or_else(|e| panic!("{e}: {}", o.out))
     }
 
-    /// A refusal: exit `rc`, the error document on stdout with `code`, the message also on stderr.
+    /// A refusal: exit `rc`, the error document on stdout with `code`.
     pub fn error_rc(&self, code: &str, args: &[&str], env: &[(&str, &str)], rc: i32) -> Value {
         let mut a = vec!["--json"];
         a.extend_from_slice(args);
@@ -406,9 +413,8 @@ impl Fx {
         assert!(!o.out.trim().is_empty(), "no output (stderr: {})", o.err);
         let d: Value = serde_json::from_str(&o.out).unwrap();
         assert_eq!(d["error"]["code"], code, "{}", o.out);
-        assert_eq!(d["schema_version"], 1);
-        assert_eq!(d["command"], "absorb");
-        assert!(!o.err.trim().is_empty(), "message also on stderr");
+        assert_eq!(d["schema_version"], 3);
+        assert_eq!(d["command"], "change absorb");
         d
     }
 

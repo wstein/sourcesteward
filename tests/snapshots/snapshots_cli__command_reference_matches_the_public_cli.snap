@@ -21,7 +21,6 @@ Commands:
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
   prove        Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)
-  absorb       Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
   undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
@@ -1065,69 +1064,6 @@ Exit codes:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw absorb`
-
-```text
-Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
-
-Usage: stw absorb [OPTIONS]
-
-Options:
-      --json
-          Print one JSON object instead of text
-
-      --human
-          Print the human list (the default)
-
-      --plan
-          The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
-
-      --apply
-          Fold the staged changes of the plan. Requires `--plan-sum`. Writes a backup ref first
-
-      --plan-sum <SUM>
-          SHA-256 `plan_sum` of the plan this fold must match
-
-      --base <REV>
-          The stack is REV..HEAD (REV an ancestor of HEAD); the stack limit does not apply [default: the commits no remote-tracking branch contains]
-
-      --max-stack <N>
-          At most N commits in the stack (without --base)
-
-          [default: 10]
-
-      --ambiguous-newest
-          A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
-
-      --root <PATH>
-          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
-
-      --repo <NAME>
-          Repository of the workspace (name as printed by stw) [default: the repository of the current directory]
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-New in stw (no Go counterpart); specification and limits: README.md, section `stw absorb plan`. Without --apply,
-computes the PLAN of folding the staged changes into the unpushed commits that own the changed lines (the method of
-git-absorb: the newest commit of the stack whose changes do not commute with the hunk) and writes nothing. --apply
-folds that plan, and only when --plan-sum is the plan's checksum: an op log backup ref is written first, then the
-fixup commits, then `git rebase --autosquash`. The way back is `stw undo ID` (named in the output; index and files are not touched by absorb). Git only: a jj
-or GitButler checkout is refused. The stack: the first-parent commits of HEAD that no remote-tracking branch (and,
-without --base, no other local branch) contains, by the author of `user.name` and `user.email`, up to a merge commit.
-A hunk that cannot be placed is skipped with its reason (no-candidate, ambiguous, conflict, outside-range, published,
-foreign). The plan's only git program is `git blame` for the removed lines (read-only, GIT_NO_LAZY_FETCH=1).
-
-Exit codes:
-  0  a plan was produced (also when every hunk is skipped), or --apply folded the plan
-  1  refused with a typed error code (nothing-staged, plan-sum-mismatch, nothing-to-apply, not-owned, published,
-     unmerged-index, environment-override, partial-clone-unsupported, blame-failed, unsupported-backend, ...);
-     with --json the error is the document
-  2  usage error
-
-For AI agents: https://wstein.github.io/sourcesteward/agents/
-```
-
 ## `stw restack`
 
 ```text
@@ -2065,7 +2001,7 @@ Commands:
   save       Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair     Changes a change: judge the stored edges again and mark those that replaced their old head
   commit     Changes the worktree: commit staged files with the Change's Stw-Id trailer
-  absorb     Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+  absorb     Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
   check      Reads the worktree: verify Change trailers above an exact base and print the review head
   list       Reads the open changes (the same as `stw change`)
   prepare    Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
@@ -2116,9 +2052,10 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
-`absorb` (in the worktree of a change) folds the staged hunks into the commits of that change only: the stack is its base up to the
-worktree HEAD, a hunk of an older commit is skipped as `outside-change`, there is no --base and no --max-stack; a plan by default,
-`--apply --plan-sum SUM` folds it. It moves the detached HEAD and leaves the record alone: run `save` afterwards.
+`absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
+a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
+--max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
+the stack is your unpublished commits of the branch; it never runs on the default branch.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
@@ -2332,7 +2269,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change absorb`
 
 ```text
-Changes the worktree: fold the staged changes into the commits of this change (a plan; --apply folds)
+Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
 
 Usage: stw change absorb [OPTIONS]
 
@@ -2348,6 +2285,12 @@ Options:
 
       --ambiguous-newest
           A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
+
+      --base <REV>
+          Topic branch only: the stack is REV..HEAD (REV an ancestor of HEAD) and the limit does not apply; commits of the default branch stay out
+
+      --max-stack <N>
+          Topic branch only: at most N commits in the stack, without --base [default: 10]
 
       --human
           Print the human list (the default)
@@ -2366,6 +2309,27 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+
+New in stw (no Go counterpart); limits: docs/worktrees-and-handoff.md, section `stw change absorb`. Without --apply,
+computes the PLAN of folding the staged changes into the commits that own the changed lines (the method of
+git-absorb: the newest commit of the stack whose changes do not commute with the hunk) and writes nothing. --apply
+folds that plan, and only when --plan-sum is the plan's checksum: an op log backup ref is written first. The way back
+is `stw undo ID` (named in the output; index and files are not touched). Git only: a jj or GitButler checkout is
+refused.
+
+Where it works:
+  in the detached worktree of an open change: the stack is the base of the change up to HEAD (no --base and no
+  --max-stack); run `stw change save` afterwards
+  on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
+  no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
+It refuses on the default branch (main, master, the branch origin names), with a detached HEAD outside a change and
+in the worktree of a closed change.
+
+Exit codes:
+  0  a plan was produced (also when every hunk is skipped), or --apply folded the plan
+  1  refused with a typed error code (default-branch, detached-head, change-closed, nothing-staged,
+     plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
+  2  usage error
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

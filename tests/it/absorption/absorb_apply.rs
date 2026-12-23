@@ -6,7 +6,7 @@ use super::absorb_fx::Fx;
 
 #[test]
 fn apply_is_known_and_the_plan_stays_a_dry_run() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage1("a.txt", "one\ntwo\n");
     let before = fx.g(&["rev-parse", "HEAD"]);
@@ -25,7 +25,7 @@ fn apply_is_known_and_the_plan_stays_a_dry_run() {
 
 #[test]
 fn a_wrong_checksum_writes_nothing() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage1("a.txt", "one\ntwo\n");
     let before = fx.g(&["rev-parse", "HEAD"]);
@@ -41,7 +41,7 @@ fn a_wrong_checksum_writes_nothing() {
 
 #[test]
 fn apply_snapshots_the_oplog_and_undo_restores_the_branch() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let original = "one\n";
     fx.commit1("a.txt", original, "feat: one");
     let before = fx.g(&["rev-parse", "HEAD"]);
@@ -71,7 +71,7 @@ fn apply_snapshots_the_oplog_and_undo_restores_the_branch() {
     let undo = fx.stw(&[
         "oplog",
         "undo",
-        "refs/heads/main",
+        "refs/heads/topic",
         "--to",
         &before,
         "--expect",
@@ -86,7 +86,7 @@ fn apply_snapshots_the_oplog_and_undo_restores_the_branch() {
 
 #[test]
 fn apply_keeps_an_unstaged_worktree_and_clears_the_index() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "A\n", "feat: one");
     fx.stage1("a.txt", "B\n");
     fx.write("a.txt", "C\n");
@@ -112,7 +112,7 @@ fn apply_keeps_an_unstaged_worktree_and_clears_the_index() {
 
 #[test]
 fn a_file_that_was_not_absorbed_stays_staged() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "A\n", "feat: one");
     fx.stage(&[("a.txt", Some("B\n")), ("b.txt", Some("new\n"))]);
     let plan = fx.plan(&[]);
@@ -137,7 +137,7 @@ fn a_file_that_was_not_absorbed_stays_staged() {
 
 #[test]
 fn apply_leaves_a_skipped_hunk_in_the_same_file_staged() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let base: String = (1..=20).map(|n| format!("line {n}\n")).collect();
     fx.commit1("a.txt", &base, "base");
     fx.g(&["branch", "keep"]);
@@ -164,7 +164,7 @@ fn apply_leaves_a_skipped_hunk_in_the_same_file_staged() {
 
 #[test]
 fn apply_refuses_a_locked_index() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage1("a.txt", "one\ntwo\n");
     let before = fx.g(&["rev-parse", "HEAD"]);
@@ -181,7 +181,7 @@ fn apply_refuses_a_locked_index() {
 
 #[test]
 fn apply_patches_each_target_at_its_historical_line() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let base: String = (1..=20).map(|n| format!("line {n}\n")).collect();
     fx.commit1("a.txt", &base, "base");
     fx.g(&["branch", "keep"]);
@@ -208,7 +208,7 @@ fn apply_patches_each_target_at_its_historical_line() {
 
 #[test]
 fn apply_distinguishes_an_unreadable_path_from_an_empty_file() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage1("a.txt", "");
     let before = fx.g(&["rev-parse", "HEAD"]);

@@ -67,6 +67,21 @@ fn compare(fx: &Fx, spike: &std::path::Path, name: &str, args: &[&str]) {
         assert_eq!(a["error"]["code"], b["error"]["code"], "{name} {args:?}");
         return;
     }
+    // the spike has the plan alone: drop the envelope of the change report
+    let a: Value = Value::Object(
+        a.as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| {
+                !["outcome", "writes", "operation", "undo", "next"].contains(&k.as_str())
+            })
+            .map(|(k, v)| match k.as_str() {
+                "schema_version" => (k.clone(), 1.into()),
+                "command" => (k.clone(), "absorb".into()),
+                _ => (k.clone(), v.clone()),
+            })
+            .collect(),
+    );
     assert_eq!(
         serde_json::to_string(&a).unwrap(),
         serde_json::to_string(&b).unwrap(),
@@ -212,7 +227,7 @@ fn named() -> Vec<(&'static str, Scenario)> {
             fx.commit1("a.txt", &l(6), "feat: one");
             fx.g(&["checkout", "-q", "-b", "side"]);
             fx.commit1("s.txt", "s\n", "feat: side");
-            fx.g(&["checkout", "-q", "main"]);
+            fx.g(&["checkout", "-q", "topic"]);
             fx.commit1("m.txt", "m\n", "feat: main");
             fx.g(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
             fx.g(&["branch", "-q", "-D", "side"]);
@@ -386,7 +401,7 @@ fn plans_equal_the_spike_on_named_scenarios() {
     };
     let mut n = 0;
     for (name, build) in named() {
-        let fx = Fx::new();
+        let fx = Fx::on_topic();
         let extra = build(&fx);
         let mut variants: Vec<Vec<String>> = vec![vec![], vec!["--ambiguous-newest".into()]];
         variants.extend(extra);
@@ -407,7 +422,7 @@ fn plans_equal_the_spike_on_random_repositories() {
     };
     let mut n = 0;
     for seed in 1..=60u64 {
-        let fx = Fx::new();
+        let fx = Fx::on_topic();
         random_scenario(seed, &fx);
         for args in [vec![], vec!["--ambiguous-newest"], vec!["--max-stack", "3"]] {
             compare(&fx, &spike, &format!("seed {seed}"), &args);

@@ -238,14 +238,19 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
     assert_eq!(head(&ws), at);
 }
 
-/// Stage a change of `file` in the main worktree and fold it into the commit that made it: an operation on a branch.
+/// Commit on a topic branch of the main worktree and fold a change of `m` into that commit: an operation on a branch.
 fn absorb_in_main(fx: &Fx) {
+    git(&fx.path, &["switch", "-q", "-c", "topic"]);
     commit(&fx.path, "m", "one\n", "main: m");
     fs::write(fx.path.join("m"), "two\n").unwrap();
     git(&fx.path, &["add", "m"]);
-    let plan = run(&fx.path, &["absorb"], 0);
+    let plan = run(&fx.path, &["change", "absorb"], 0);
     let sum = plan["plan_sum"].as_str().unwrap().to_string();
-    run(&fx.path, &["absorb", "--apply", "--plan-sum", &sum], 0);
+    run(
+        &fx.path,
+        &["change", "absorb", "--apply", "--plan-sum", &sum],
+        0,
+    );
 }
 
 #[test]

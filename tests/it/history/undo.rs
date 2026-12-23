@@ -49,23 +49,23 @@ pub(crate) fn holds(fx: &Fx) -> Vec<String> {
         .collect()
 }
 
-/// A repository whose `main` has one commit; `a.txt` is staged with a second line and `new.txt` is staged as a file
+/// A repository whose branch `topic` has one commit; `a.txt` is staged with a second line and `new.txt` is staged as a file
 /// that absorb leaves staged. Returns the commit before the absorb.
 pub(crate) fn leftover() -> (Fx, String) {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let before = fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage(&[("a.txt", Some("one\ntwo\n")), ("new.txt", Some("new\n"))]);
     (fx, before)
 }
 
-/// `stw absorb --apply` in `cwd`; the JSON of the apply.
+/// `stw change absorb --apply` in `cwd`; the JSON of the apply.
 pub(crate) fn absorb(fx: &Fx, cwd: &Path) -> Value {
-    let o = fx.stw_at(cwd, &["absorb", "--json"], &[]);
+    let o = fx.stw_at(cwd, &["change", "absorb", "--json"], &[]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     let sum = json(&o)["plan_sum"].as_str().unwrap().to_string();
     let o = fx.stw_at(
         cwd,
-        &["absorb", "--json", "--apply", "--plan-sum", &sum],
+        &["change", "absorb", "--json", "--apply", "--plan-sum", &sum],
         &[],
     );
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
@@ -136,7 +136,7 @@ fn the_dry_run_shows_the_plan_and_writes_nothing() {
 
 #[test]
 fn a_bare_undo_goes_one_operation_further_back_each_time() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let c0 = fx.commit1("a.txt", "A\n", "feat: one");
     fx.stage1("a.txt", "B\n");
     absorb(&fx, &fx.r);
@@ -248,11 +248,11 @@ fn when_the_record_cannot_be_written_the_branch_does_not_move() {
     // `stw/journal` is a file: no record can be created
     std::fs::create_dir_all(fx.r.join(".git/stw")).unwrap();
     std::fs::write(journal_dir(&fx), "x").unwrap();
-    let o = fx.stw(&["absorb", "--json"]);
+    let o = fx.stw(&["change", "absorb", "--json"]);
     let sum = json(&o)["plan_sum"].as_str().unwrap().to_string();
-    let o = fx.stw(&["absorb", "--json", "--apply", "--plan-sum", &sum]);
+    let o = fx.stw(&["change", "absorb", "--json", "--apply", "--plan-sum", &sum]);
     assert_eq!(o.rc, 1, "{}\n{}", o.out, o.err);
-    assert!(o.err.contains("journal-failed"), "{}", o.err);
+    assert_eq!(json(&o)["error"]["code"], "journal-failed", "{}", o.out);
     assert_eq!(rev(&fx, "HEAD"), before, "the branch did not move");
 }
 
@@ -894,11 +894,17 @@ fn parallel_undos_of_different_operations_all_end_up_done() {
 fn parallel_syncs_and_absorbs_in_different_worktrees_keep_separate_records() {
     let (fx, wt, _) = with_linked_worktree();
     let (a, b) = {
-        let o = fx.stw_at(&wt, &["absorb", "--json"], &[]);
+        let o = fx.stw_at(&wt, &["change", "absorb", "--json"], &[]);
         let sum = json(&o)["plan_sum"].as_str().unwrap().to_string();
         let sum = sum.as_str();
-        let c1 = fx.stw_spawn(&wt, &["absorb", "--json", "--apply", "--plan-sum", sum]);
-        let c2 = fx.stw_spawn(&wt, &["absorb", "--json", "--apply", "--plan-sum", sum]);
+        let c1 = fx.stw_spawn(
+            &wt,
+            &["change", "absorb", "--json", "--apply", "--plan-sum", sum],
+        );
+        let c2 = fx.stw_spawn(
+            &wt,
+            &["change", "absorb", "--json", "--apply", "--plan-sum", sum],
+        );
         let mut o = wait_all(vec![c1, c2]);
         (o.remove(0), o.remove(0))
     };

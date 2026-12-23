@@ -23,13 +23,13 @@ fn hold(fx: &Fx, id: &str, suffix: &str) -> String {
 
 #[test]
 fn absorb_writes_one_entry_that_moved_the_ref_only() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let before = fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage(&[("a.txt", Some("one\ntwo\n")), ("new.txt", Some("new\n"))]);
-    let o = fx.stw(&["absorb", "--json"]);
+    let o = fx.stw(&["change", "absorb", "--json"]);
     let doc: Value = serde_json::from_str(&o.out).unwrap();
     let sum = doc["plan_sum"].as_str().unwrap().to_string();
-    let o = fx.stw(&["absorb", "--json", "--apply", "--plan-sum", &sum]);
+    let o = fx.stw(&["change", "absorb", "--json", "--apply", "--plan-sum", &sum]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     let done: Value = serde_json::from_str(&o.out).unwrap();
     let after = fx.g(&["rev-parse", "HEAD"]);
@@ -41,7 +41,7 @@ fn absorb_writes_one_entry_that_moved_the_ref_only() {
     assert_eq!(r["state"], "completed");
     assert_eq!(r["worktree"], fx.r.to_str().unwrap());
     let e = &r["refs"][0];
-    assert_eq!(e["ref"], "refs/heads/main");
+    assert_eq!(e["ref"], "refs/heads/topic");
     assert_eq!(
         (e["before"].as_str().unwrap(), e["after"].as_str().unwrap()),
         (before.as_str(), after.as_str())
@@ -206,10 +206,10 @@ fn sync_writes_one_entry_for_the_checked_out_branch_that_moved_files_too() {
 
 #[test]
 fn a_run_without_a_change_writes_no_record() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", "one\n", "feat: one");
     fx.stage1("a.txt", "one\ntwo\n");
-    let o = fx.stw(&["absorb", "--json"]);
+    let o = fx.stw(&["change", "absorb", "--json"]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     assert!(records(&fx).is_empty(), "a plan writes no journal");
     assert!(!fx.r.join(".git/stw/journal").exists());

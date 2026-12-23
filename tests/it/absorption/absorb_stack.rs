@@ -26,7 +26,7 @@ fn reasons(p: &Value) -> Vec<Value> {
 
 #[test]
 fn stack_limit_defaults_to_ten_and_reports_it() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (shas, t) = fx.many(12);
     fx.stage1("a.txt", &replace_line(&t, 1, "fixed"));
     let p = fx.plan(&[]);
@@ -45,7 +45,7 @@ fn stack_limit_defaults_to_ten_and_reports_it() {
 
 #[test]
 fn max_stack_reaches_further() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (shas, t) = fx.many(12);
     fx.stage1("a.txt", &replace_line(&t, 3, "fixed"));
     assert_eq!(hunk(&fx.plan(&[]), 0)["reason"], "outside-range");
@@ -56,7 +56,7 @@ fn max_stack_reaches_further() {
 
 #[test]
 fn a_stack_of_exactly_the_limit_ends_at_the_root_not_at_the_limit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_shas, t) = fx.many(3);
     fx.stage1("a.txt", &replace_line(&t, 3, "fixed"));
     let p = fx.plan(&["--max-stack", "3"]);
@@ -73,7 +73,7 @@ fn a_stack_of_exactly_the_limit_ends_at_the_root_not_at_the_limit() {
 
 #[test]
 fn base_ignores_the_limit_and_hides_older_commits() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (shas, t) = fx.many(14);
     fx.stage1("a.txt", &replace_line(&t, 5, "fixed"));
     let p = fx.plan(&["--base", &shas[1]]);
@@ -89,7 +89,7 @@ fn base_ignores_the_limit_and_hides_older_commits() {
 
 #[test]
 fn base_may_be_a_revision_expression() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (shas, t) = fx.many(4);
     fx.stage1("a.txt", &replace_line(&t, 5, "fixed"));
     let p = fx.plan(&["--base", "HEAD~2"]);
@@ -99,11 +99,11 @@ fn base_may_be_a_revision_expression() {
 
 #[test]
 fn bad_base_is_refused() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (shas, t) = fx.many(3);
     fx.g(&["checkout", "-q", "-b", "other", &shas[0]]);
     let c = fx.commit1("b.txt", "b\n", "feat: other branch");
-    fx.g(&["checkout", "-q", "main"]);
+    fx.g(&["checkout", "-q", "topic"]);
     fx.stage1("a.txt", &replace_line(&t, 3, "fixed"));
     fx.error("bad-base", &["--base", "no-such-rev"]);
     fx.error("bad-base", &["--base", &c]);
@@ -114,7 +114,7 @@ fn merge_fixture(fx: &Fx) {
     fx.commit1("a.txt", &l(6), "feat: one");
     fx.g(&["checkout", "-q", "-b", "side"]);
     fx.commit1("s.txt", "s\n", "feat: side");
-    fx.g(&["checkout", "-q", "main"]);
+    fx.g(&["checkout", "-q", "topic"]);
     fx.commit1("m.txt", "m\n", "feat: main");
     fx.g(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
     fx.g(&["branch", "-q", "-D", "side"]);
@@ -122,7 +122,7 @@ fn merge_fixture(fx: &Fx) {
 
 #[test]
 fn merge_commit_ends_the_stack() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     merge_fixture(&fx);
     let t3 = replace_line(&l(6), 5, "by c3");
     let c3 = fx.commit1("a.txt", &t3, "feat: after merge");
@@ -135,7 +135,7 @@ fn merge_commit_ends_the_stack() {
 
 #[test]
 fn a_hidden_merge_commit_after_the_stack_is_named() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     merge_fixture(&fx);
     fx.g(&["branch", "keep"]);
     fx.commit1("b.txt", "b\n", "feat: after merge");
@@ -149,7 +149,7 @@ fn a_hidden_merge_commit_after_the_stack_is_named() {
 
 #[test]
 fn foreign_commit_in_the_middle_ends_the_stack_and_is_classified() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     fx.commit1("a.txt", &t, "feat: mine");
     let t2 = replace_line(&t, 2, "l02 foreign");
@@ -170,7 +170,7 @@ fn foreign_commit_in_the_middle_ends_the_stack_and_is_classified() {
 
 #[test]
 fn same_name_other_email_is_foreign() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(4);
     fx.commit1_by("a.txt", &t, "feat: x", ("Test", "other@example.invalid"));
     fx.commit1("b.txt", "b\n", "feat: y");
@@ -184,7 +184,7 @@ fn same_name_other_email_is_foreign() {
 
 #[test]
 fn branch_name_and_ref_are_masked() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(4);
     fx.commit1("a.txt", &t, "feat: one");
     fx.g(&["checkout", "-q", "-b", "feat/\u{202e}x"]);
@@ -201,7 +201,7 @@ fn branch_name_and_ref_are_masked() {
 
 #[test]
 fn head_by_another_author_is_not_owned() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1_by("a.txt", &l(4), "feat: theirs", OTHER);
     fx.stage1("a.txt", &format!("{}x\n", l(4)));
     fx.error("not-owned", &[]);
@@ -209,7 +209,7 @@ fn head_by_another_author_is_not_owned() {
 
 #[test]
 fn published_head_is_refused() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("a.txt", &l(4), "feat: one");
     fx.publish("HEAD");
     fx.stage1("a.txt", &format!("{}x\n", l(4)));
@@ -218,7 +218,7 @@ fn published_head_is_refused() {
 
 #[test]
 fn published_ancestors_end_the_stack_and_are_classified() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     let c1 = fx.commit1("a.txt", &t, "feat: one");
     fx.publish(&c1);
@@ -233,7 +233,7 @@ fn published_ancestors_end_the_stack_and_are_classified() {
 
 #[test]
 fn published_wins_over_foreign_in_the_priority() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     let c1 = fx.commit1_by("a.txt", &t, "feat: one", OTHER);
     fx.publish(&c1);
@@ -244,7 +244,7 @@ fn published_wins_over_foreign_in_the_priority() {
 
 #[test]
 fn commits_of_another_local_branch_end_the_stack() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     fx.commit1("a.txt", &t, "feat: one");
     fx.g(&["branch", "other"]);
@@ -263,7 +263,7 @@ fn commits_of_another_local_branch_end_the_stack() {
 
 #[test]
 fn explicit_base_does_not_hide_other_local_branches() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     let c1 = fx.commit1("a.txt", &t, "feat: one");
     let t2 = replace_line(&t, 2, "l02 mine");
@@ -283,7 +283,7 @@ fn explicit_base_does_not_hide_other_local_branches() {
 
 #[test]
 fn the_current_branch_does_not_hide_itself_and_a_branch_at_head_hides_everything() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     fx.commit1("a.txt", &t, "feat: one");
     fx.g(&["branch", "twin"]);

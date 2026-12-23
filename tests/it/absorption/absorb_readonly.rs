@@ -27,7 +27,7 @@ fn set_mtime(path: &std::path::Path, secs: u64) {
 
 #[test]
 fn repository_tree_is_identical_after_a_plan() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     scenario(&fx);
     let before = Fx::snapshot(&fx.r);
     for args in [
@@ -46,7 +46,7 @@ fn repository_tree_is_identical_after_a_plan() {
 
 #[test]
 fn repository_tree_is_identical_after_refusals() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     scenario(&fx);
     std::fs::create_dir(fx.r.join(".git/gitbutler")).unwrap();
     let before = Fx::snapshot(&fx.r);
@@ -61,7 +61,7 @@ fn repository_tree_is_identical_after_refusals() {
 
 #[test]
 fn a_stale_stat_cache_is_not_refreshed() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     scenario(&fx);
     set_mtime(&fx.r.join("a.txt"), 1_000_000_000);
     fx.write("b.txt", "untracked\n");
@@ -77,7 +77,7 @@ fn a_stale_stat_cache_is_not_refreshed() {
 #[test]
 fn the_status_command_would_have_written_the_index() {
     // proof that the previous test can fail: git status does refresh a stale index in this fixture
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     scenario(&fx);
     set_mtime(&fx.r.join("a.txt"), 1_000_000_000);
     fx.g_ok(&["update-index", "--refresh"]);
@@ -89,7 +89,7 @@ fn the_status_command_would_have_written_the_index() {
 
 #[test]
 fn only_blame_runs_with_the_lock_setting_no_lazy_fetch_and_fsmonitor_off() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     scenario(&fx);
     let log = fx.logged_git();
     assert_eq!(fx.run(&["--json"]).rc, 0);
@@ -120,7 +120,7 @@ fn only_blame_runs_with_the_lock_setting_no_lazy_fetch_and_fsmonitor_off() {
 
 #[test]
 fn blame_is_asked_for_removed_lines_only_and_at_the_head_commit() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, c3, t3) = fx.base10(true);
     // one replaced line (blame) and one pure insertion (no blame)
     fx.stage1(
@@ -145,7 +145,7 @@ fn blame_is_asked_for_removed_lines_only_and_at_the_head_commit() {
 
 #[test]
 fn external_diff_textconv_and_hooks_never_run() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, _c3, t3) = fx.base10(false);
     let marker = fx.s.join("marker");
     for name in ["ext", "conv", "hook"] {
@@ -188,7 +188,7 @@ fn external_diff_textconv_and_hooks_never_run() {
 
 #[test]
 fn repository_diff_settings_do_not_change_the_plan() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let reference = fx.run(&["--json"]);
@@ -201,7 +201,7 @@ fn repository_diff_settings_do_not_change_the_plan() {
 
 #[test]
 fn a_dirty_working_tree_is_not_read() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let reference = fx.plan(&[]);
@@ -217,7 +217,7 @@ fn a_dirty_working_tree_is_not_read() {
 fn partial_clone_is_refused_and_nothing_is_fetched() {
     // a blob:none clone of a throwaway source repository (the source gets uploadpack.allowFilter: a config change in a
     // scratch repository only); the clone keeps the blobs of HEAD, older blobs are missing and a lazy fetch would load them
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let mut t = l(10);
     fx.commit1("a.txt", &t, "feat: one");
     t = replace_line(&t, 3, "l03 by c2");
@@ -283,7 +283,7 @@ fn partial_clone_is_refused_and_nothing_is_fetched() {
 
 #[test]
 fn a_failing_blame_is_an_error_and_never_a_plan() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     fx.install_git_wrapper(&format!(
@@ -302,7 +302,7 @@ fn a_failing_blame_is_an_error_and_never_a_plan() {
 
 #[test]
 fn a_missing_git_program_is_blame_failed_too() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let empty = fx.s.join("bin");

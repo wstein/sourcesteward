@@ -12,7 +12,7 @@ fn keys(v: &Value) -> Vec<&str> {
 
 #[test]
 fn json_document_has_the_keys_of_the_model() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (c1, c2, c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let p = fx.plan(&[]);
@@ -21,6 +21,11 @@ fn json_document_has_the_keys_of_the_model() {
         [
             "schema_version",
             "command",
+            "outcome",
+            "writes",
+            "operation",
+            "undo",
+            "next",
             "mode",
             "head",
             "branch",
@@ -40,10 +45,10 @@ fn json_document_has_the_keys_of_the_model() {
     );
     assert_eq!(
         (&p["schema_version"], &p["command"], &p["mode"]),
-        (&json!(1), &json!("absorb"), &json!("plan"))
+        (&json!(3), &json!("change absorb"), &json!("plan"))
     );
     assert_eq!((&p["max_stack"], &p["base"]), (&json!(10), &Value::Null));
-    assert_eq!((&p["head"], &p["branch"]), (&json!(c3), &json!("main")));
+    assert_eq!((&p["head"], &p["branch"]), (&json!(c3), &json!("topic")));
     assert_eq!(
         p["index_digest"],
         stw::sha256::hex(&fx.g_raw(&["ls-files", "-s", "-z"]))
@@ -88,7 +93,7 @@ fn json_document_has_the_keys_of_the_model() {
 
 #[test]
 fn json_is_one_compact_line() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(false);
     fx.stage1("a.txt", &replace_line(&t3, 3, "fixed"));
     let o = fx.run(&["--json"]);
@@ -106,7 +111,7 @@ fn json_is_one_compact_line() {
 
 #[test]
 fn text_output_agrees_with_json() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, c2, c3, t3) = fx.base10(true);
     fx.stage1(
         "a.txt",
@@ -119,7 +124,7 @@ fn text_output_agrees_with_json() {
     assert_eq!(
         lines[0],
         format!(
-            "absorb plan (read-only): head {} on main, stack 3 commit(s), ends at published",
+            "absorb plan (read-only): head {} on topic, stack 3 commit(s), ends at published",
             &c3[..7]
         )
     );
@@ -139,15 +144,22 @@ fn text_output_agrees_with_json() {
             &c2[..7]
         )
     );
-    assert_eq!(lines.len(), 5);
-    assert!(!o.out.contains("git "), "no command for the caller to type");
+    assert_eq!(&lines[5..7], ["", "next"]);
+    assert!(lines[7]
+        .trim_start()
+        .starts_with("stw change absorb --apply --plan-sum "));
+    assert_eq!(lines.len(), 8);
+    assert!(
+        !o.out.contains("git "),
+        "no git command for the caller to type"
+    );
     let h = fx.run(&["--human"]);
     assert_eq!(h.out, o.out, "--human is the default");
 }
 
 #[test]
 fn text_output_without_absorbed_hunks() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let (_c1, _c2, _c3, t3) = fx.base10(true);
     fx.stage1("a.txt", &insert_after(&t3, 5, "x"));
     let o = fx.run(&[]);
@@ -165,7 +177,7 @@ fn text_output_without_absorbed_hunks() {
 
 #[test]
 fn human_and_json_cannot_be_combined() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.base10(false);
     let o = fx.run(&["--human", "--json"]);
     assert_eq!(o.rc, 2);
@@ -174,7 +186,7 @@ fn human_and_json_cannot_be_combined() {
 
 #[test]
 fn control_and_bidi_characters_are_masked() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t1 = l(4);
     let name = "a\u{1b}\u{202e}b.txt";
     fx.commit1(name, &t1, "feat: evil \u{202e}\u{7} subject\u{200b} end");
@@ -199,7 +211,7 @@ fn control_and_bidi_characters_are_masked() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_path_that_is_not_utf8_has_no_blame_and_is_refused_with_a_masked_message() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     // `git add` takes the name as an argument: build the file name from bytes
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::OsStr::from_bytes(b"k\xffl.txt");
@@ -218,7 +230,7 @@ fn a_path_that_is_not_utf8_has_no_blame_and_is_refused_with_a_masked_message() {
 
 #[test]
 fn files_that_are_not_modified_text_are_reported() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.write("bin.dat", [0u8, 1, 2]);
     fx.commit(
         &[
@@ -275,7 +287,7 @@ fn files_that_are_not_modified_text_are_reported() {
 
 #[test]
 fn typechange_is_reported() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit(
         &[("a.txt", Some(&l(4))), ("t", Some("file\n"))],
         "feat: base",
@@ -291,7 +303,7 @@ fn typechange_is_reported() {
 
 #[test]
 fn mode_change_together_with_a_content_change_still_has_the_hunk() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(5);
     let c1 = fx.commit1("a.sh", &t, "feat: script");
     fx.commit1("b.txt", "b\n", "feat: other");
@@ -305,7 +317,7 @@ fn mode_change_together_with_a_content_change_still_has_the_hunk() {
 
 #[test]
 fn renamed_file_is_delete_plus_add_and_not_followed() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     fx.commit1("old.txt", &l(8), "feat: one");
     fx.commit1("x.txt", "x\n", "feat: two");
     fx.g(&["mv", "old.txt", "new.txt"]);
@@ -318,7 +330,7 @@ fn renamed_file_is_delete_plus_add_and_not_followed() {
 
 #[test]
 fn rename_with_an_edit_in_the_index_is_not_followed_either() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     fx.commit1("old.txt", &t, "feat: one");
     fx.commit1("x.txt", "x\n", "feat: two");
@@ -329,7 +341,7 @@ fn rename_with_an_edit_in_the_index_is_not_followed_either() {
 
 #[test]
 fn a_file_renamed_in_the_stack_is_found_under_its_new_name_only_as_added() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(8);
     fx.commit1("old.txt", &t, "feat: one");
     fx.g(&["mv", "old.txt", "new.txt"]);
@@ -343,7 +355,7 @@ fn a_file_renamed_in_the_stack_is_found_under_its_new_name_only_as_added() {
 
 #[test]
 fn the_subject_is_the_first_paragraph_on_one_line() {
-    let fx = Fx::new();
+    let fx = Fx::on_topic();
     let t = l(6);
     fx.commit1(
         "a.txt",

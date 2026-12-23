@@ -142,8 +142,8 @@ enum Command {
     /// Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)
     #[command(after_help = PROVE_HELP)]
     Prove(ProveArgs),
-    /// Plan where the staged changes would go: the unpushed commit that owns each hunk (read-only, writes nothing)
-    #[command(after_help = ABSORB_HELP)]
+    /// Removed: use `stw change absorb`
+    #[command(hide = true, disable_help_flag = true)]
     Absorb(AbsorbArgs),
     /// Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
     #[command(subcommand_required = true, arg_required_else_help = true, after_help = EXIT_CODES)]
