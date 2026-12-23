@@ -81,4 +81,4 @@ diff <SCRATCH>/refs-before.txt <SCRATCH>/refs-after.txt
 
 ## Current guards
 
-A damaged record blocks only its own Change; unrelated operations report a warning for it. `stw change save` refuses an edge that would repeat a head at another patch-set position. These guards are implemented, not planned follow-ups.
+A damaged record blocks operations on its own Change and checks of stacked Changes that depend on it; unrelated operations report a warning for it. `stw change save` refuses an edge that would repeat a head at another patch-set position. These guards are implemented, not planned follow-ups.
