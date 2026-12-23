@@ -822,3 +822,15 @@ fn a_landed_saved_head_takes_no_stand_back() {
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!(head(&ws), second);
 }
+
+/// The stand to bring back is the published one, and that is merged: the reword was local only.
+#[test]
+fn an_undo_to_a_merged_stand_is_refused() {
+    let (fx, id, ws, [_, second, _]) = published();
+    apply(&ws, &second, "feat: reworded");
+    merge_into_origin_main(&fx);
+    let at = (head(&ws), reference(&fx, &id, "head"));
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "commit-landed", "{no}");
+    assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
+}
