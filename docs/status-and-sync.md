@@ -425,8 +425,9 @@ the attention reason `changes-unknown`; the exit code is that of any other atten
 tree (`land`, `sync`, `restack`, `undo`, `tidy`) read the changes without this limit.
 
 The time budget never removes a row: every open Change (at most 100) is read first with its claim, phase and basic facts.
-The statistics follow within 3 s for each repository and 8 s for the whole run, in this order: the closed records with the
-commit counts and net diffs (row by row in the order of the list), the changed files of the worktrees, the landed work.
+The statistics follow within 3 s for each repository and 8 s for the whole run: the closed records with the
+commit counts and net diffs (row by row in the order of the list) and, beside them, the changed files of the worktrees
+(at most four `git status` at once, in the order of the list); then the landed work.
 A `git status` that has started gets what is left of the budget and is then stopped. What the budget does not reach is null or marked: `commit_count` and
 `net_diff` with `stats_reason` `time-budget`, `dirty_files` with `state` `partial`, `landed_unpushed_complete` false.
 `dirty_files` has `state` `unknown` when git failed; `reason` is `time-budget` or `git-failed`. The repository `state` is `partial` when a row is missing, has no

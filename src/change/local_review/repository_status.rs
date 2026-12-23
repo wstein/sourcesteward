@@ -355,9 +355,14 @@ pub(crate) fn open_changes(
             (index, row)
         })
         .collect::<Vec<_>>();
-    // The statistics follow in the order of the list, so the rows at the top get them first: the counts of every
-    // row, then the changed files, then the landed work. `git status` of one worktree can use up the budget alone.
+    // The statistics follow in the order of the list, so the rows at the top get them first. `git status` of the
+    // worktrees takes the longest: it runs beside the counts, so that neither uses up the time of the other.
     rows.sort_by(|a, b| row_order(&a.1, &b.1));
+    let dirs = rows
+        .iter()
+        .map(|(index, _)| worktrees::dir_of(&ctx, &subjects[*index].change))
+        .collect::<Vec<_>>();
+    let dirty = std::thread::spawn(move || worktrees::dirty_files_in(&dirs, deadline));
     let mut closed = Vec::new();
     let mut closed_complete = false;
     if let Ok(ids) = ctx.ids(CLOSED) {
@@ -407,8 +412,12 @@ pub(crate) fn open_changes(
             None => Value::Null,
         };
     }
-    for (index, row) in &mut rows {
-        row["dirty_files"] = worktrees::dirty_files_of(&ctx, &subjects[*index].change, deadline);
+    // only a panic of the reader leaves the join without a value
+    let dirty = dirty
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    for ((_, row), files) in rows.iter_mut().zip(dirty) {
+        row["dirty_files"] = files;
         row["dirty_action"] = worktrees::dirty_action(&row["dirty_files"]);
     }
     // Last: the landed work is only a number, the changed files are a reason for attention.

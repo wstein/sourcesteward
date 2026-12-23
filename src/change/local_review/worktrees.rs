@@ -13,6 +13,8 @@ use crate::git_runner::{self, Op, WorktreeOp};
 const MAX_DIRTY_ITEMS: usize = 50;
 /// A worktree without a Change and without changed files is shown from this age on.
 pub(crate) const STALE_DAYS: u64 = 7;
+/// Worktrees of open Changes whose `git status` runs at once; each one mostly waits for the disk.
+const PARALLEL: usize = 4;
 /// The status of a repository may spend this long on worktrees (the shared deadline of status still applies).
 const BUDGET: Duration = Duration::from_secs(3);
 
@@ -71,16 +73,20 @@ pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
     json!({"state":"ok","count":count,"items":items,"truncated":count > items.len()})
 }
 
-/// `dirty_files` of the worktree of an open Change; null when it has no usable worktree.
-pub(super) fn dirty_files_of(
-    ctx: &Ctx,
-    change: &crate::change::store::Change,
-    deadline: Instant,
-) -> Value {
+/// The usable worktree of an open Change.
+pub(super) fn dir_of(ctx: &Ctx, change: &crate::change::store::Change) -> Option<PathBuf> {
     match ctx.worktree_state(change) {
-        Worktree::Ok { path, .. } => dirty_files(&path, deadline),
-        _ => Value::Null,
+        Worktree::Ok { path, .. } => Some(path),
+        _ => None,
     }
+}
+
+/// `dirty_files` of each directory, at most `PARALLEL` read at once, in the order of `dirs`; null for none.
+pub(super) fn dirty_files_in(dirs: &[Option<PathBuf>], deadline: Instant) -> Vec<Value> {
+    crate::repo::par_map(dirs, PARALLEL, |dir| {
+        dir.as_deref()
+            .map_or(Value::Null, |dir| dirty_files(dir, deadline))
+    })
 }
 
 /// The attention reason `dirty`: some open Change has changed files in its worktree.

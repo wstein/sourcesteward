@@ -3541,6 +3541,12 @@ fn repository_status_keeps_every_open_change_and_its_claim_when_the_time_runs_ou
 /// A `git` on a PATH of its own whose `status` alone outlasts the time budget of the projection.
 #[cfg(unix)]
 fn stuck_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
+    slow_git_status("30")
+}
+
+/// A `git` on a PATH of its own whose `status` first sleeps for `seconds`.
+#[cfg(unix)]
+fn slow_git_status(seconds: &str) -> (tempfile::TempDir, std::ffi::OsString) {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap();
     let real = std::env::split_paths(&path)
@@ -3552,7 +3558,7 @@ fn stuck_git_status() -> (tempfile::TempDir, std::ffi::OsString) {
     fs::write(
         &slow,
         format!(
-            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && sleep 30; done\nexec \"{}\" \"$@\"\n",
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && sleep {seconds}; done\nexec \"{}\" \"$@\"\n",
             real.display()
         ),
     )
@@ -3578,6 +3584,38 @@ fn status_with_path(repo: &Path, path: &std::ffi::OsStr) -> Value {
         .output()
         .unwrap();
     serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0].clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn repository_status_reads_the_changed_files_of_several_changes_at_once() {
+    let fx = fixture();
+    for _ in 0..4 {
+        let (_, worktree) = start(&fx.path);
+        fs::write(worktree.join("dirty.txt"), "uncommitted\n").unwrap();
+    }
+    let dirty = |path: &std::ffi::OsStr| {
+        let repo = status_with_path(&fx.path, path);
+        repo["open_changes"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["dirty_files"].clone())
+            .collect::<Vec<_>>()
+    };
+    // One after the other these take 4.8 s, more than the budget.
+    let (_shim, path) = slow_git_status("1.2");
+    for files in dirty(&path) {
+        assert_eq!(files["state"], "ok", "{files}");
+        assert_eq!(files["count"], 1, "{files}");
+    }
+    // What does not answer in time stays unknown, never 0.
+    let (_shim, path) = stuck_git_status();
+    for files in dirty(&path) {
+        assert_eq!(files["state"], "partial", "{files}");
+        assert_eq!(files["reason"], "time-budget", "{files}");
+        assert!(files["count"].is_null(), "{files}");
+    }
 }
 
 #[cfg(unix)]
@@ -3623,10 +3661,10 @@ fn repository_status_reads_the_changed_files_before_the_landed_work() {
 #[test]
 fn repository_status_gives_the_top_row_its_statistics_first() {
     let fx = fixture();
-    let mut changes = [start(&fx.path), start(&fx.path)];
+    let mut changes = [(); 5].map(|()| start(&fx.path));
     changes.sort_by(|a, b| a.0.cmp(&b.0));
-    // Work that is not saved puts the change with the later ID at the top of the list.
-    let (top, worktree) = &changes[1];
+    // Work that is not saved puts the change with the latest ID at the top of the list.
+    let (top, worktree) = &changes[4];
     commit(
         worktree,
         "notes.txt",
@@ -3641,8 +3679,17 @@ fn repository_status_gives_the_top_row_its_statistics_first() {
     let rows = &repo["open_changes"]["items"];
     assert_eq!(rows[0]["id"], *top, "{repo}");
     let calls = fs::read_to_string(log).unwrap();
-    let first = calls.lines().next().unwrap_or_default();
-    assert!(first.ends_with(top.as_str()), "{calls} {repo}");
+    // Four are read at once, in any order; the last row of the list is asked after them.
+    let first = calls.lines().take(4).collect::<Vec<_>>();
+    let last = rows[4]["id"].as_str().unwrap();
+    assert!(
+        first.iter().any(|call| call.ends_with(top.as_str())),
+        "{calls} {repo}"
+    );
+    assert!(
+        !first.iter().any(|call| call.ends_with(last)),
+        "{calls} {repo}"
+    );
 }
 
 /// A `PATH` whose `git status` appends its directory to `log`.
@@ -3658,7 +3705,7 @@ fn logging_git_status(shim: &Path, log: &Path) -> std::ffi::OsString {
     fs::write(
         &logged,
         format!(
-            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && pwd -P >> \"{}\"; done\nexec \"{}\" \"$@\"\n",
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = status ] && pwd -P >> \"{}\" && sleep 0.5; done\nexec \"{}\" \"$@\"\n",
             log.display(),
             real.display()
         ),
