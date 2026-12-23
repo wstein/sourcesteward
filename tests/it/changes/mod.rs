@@ -25,6 +25,7 @@ pub(crate) mod topic;
 pub(crate) mod clone;
 pub(crate) mod claim;
 pub(crate) mod claim_lifecycle;
+pub(crate) mod closed_output;
 pub(crate) mod local_review;
 pub(crate) mod review_owners;
 pub(crate) mod local_review_autocarry;
