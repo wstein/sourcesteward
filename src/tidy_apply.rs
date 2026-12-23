@@ -345,7 +345,10 @@ pub(crate) fn worktree_blocker(
     }
     for sub in repo::submodule_paths(&l.dir) {
         if l.dir.join(&sub).join(".git").exists() {
-            return Some(format!("contains the checked-out submodule {sub}"));
+            return Some(format!(
+                "contains the checked-out submodule {}",
+                crate::status::escape_for_text(&sub)
+            ));
         }
     }
     if let Some(n) = nested_git(&l.dir) {

@@ -669,6 +669,22 @@ fn a_checked_out_submodule_blocks_worktree_removal() {
     assert!(wt.join(sub).join(".git").is_dir());
 }
 
+/// A literal backslash in a submodule path is visible in the blocker.
+#[test]
+#[cfg(unix)]
+fn a_submodule_blocker_escapes_a_backslash() {
+    let w = build();
+    let wt = real_worktree_at(&w.fx, "a", "merged-a", &w.fx.path.join(".worktrees/a"));
+    let sub = r"deps/with\slash";
+    std::fs::create_dir_all(wt.join(sub).join(".git")).unwrap();
+    stage_gitlink_in(&wt, sub);
+    assert_worktree_stays(
+        &w,
+        &wt,
+        r"contains the checked-out submodule deps/with\\slash",
+    );
+}
+
 /// Documented: ignored files are not changes; they go with the directory.
 #[test]
 fn ignored_files_go_with_the_removed_worktree() {
