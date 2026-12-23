@@ -296,8 +296,9 @@ parent Change.
 A save that records a `rewrite` edge and leaves the base where it is writes a base fact for that base again (`why`
 `rewrite`, in the same write as the edge), because readers do not assume the old base behind such an edge. It does so only
 when the base is proven: it lies on the first-parent line of the head, and every commit above it has one parent, carries
-this Change's `Stw-Id` (a commit that the save stamps counts) and is not on `main` or `master` or another branch this
-worktree did not make. Otherwise, for example with a merge or another's commit above the base, no base fact is written;
+this Change's `Stw-Id` (a commit that the save stamps counts), and none is on a default branch (`main`, `master`,
+`init.defaultBranch`, the HEAD of a remote; local or remote-tracking), on what a Change was landed into, or on another
+branch this worktree did not make. Otherwise, for example with a merge or another's commit above the base, no base fact is written;
 `save --base REV` names the base and records it, also when it is the recorded one. A save without `--base` that writes
 the recorded base again has the JSON field `recorded_base` and the text line `base SHA recorded again`, with `--dry-run`
 too.

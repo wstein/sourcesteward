@@ -40,6 +40,24 @@ pub(super) fn default_tips(ctx: &Ctx, names: &[String]) -> Result<Vec<ObjectId>>
     Ok(out)
 }
 
+/// The tips of the remote-tracking default branches.
+pub(super) fn remote_default_tips(ctx: &Ctx, names: &[String]) -> Result<Vec<ObjectId>> {
+    let mut out = Vec::new();
+    for found in ctx.repo.references()?.prefixed("refs/remotes/")? {
+        let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+        let name = found.name().as_bstr().to_string();
+        let short = name
+            .strip_prefix("refs/remotes/")
+            .and_then(|rest| rest.split_once('/'));
+        if short.is_some_and(|(_, branch)| named(names, branch)) {
+            if let Ok(id) = found.peel_to_id() {
+                out.push(id.detach());
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// What the records of the Changes say has landed.
 #[derive(Default)]
 pub(super) struct Landed {

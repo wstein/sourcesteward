@@ -164,3 +164,79 @@ fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
     let again = json(&fx.path, &["save", &id, "--base", &base], 0);
     assert_eq!(again["outcome"], "unchanged", "{again}");
 }
+
+/// A clone, with the remote `upstream`, of a repository whose default branch is `trunk`.
+fn trunk_clone() -> (crate::common::Fx, std::path::PathBuf) {
+    let fx = fixture();
+    git(&fx.path, &["branch", "-m", "trunk"]);
+    let clone = fx.path.join("clone");
+    git(
+        &fx.path,
+        &[
+            "clone",
+            "-q",
+            "-o",
+            "upstream",
+            ".",
+            clone.to_str().unwrap(),
+        ],
+    );
+    git(&clone, &["config", "user.name", "T"]);
+    git(&clone, &["config", "user.email", "t@example.com"]);
+    (fx, clone)
+}
+
+fn facts_of(repo: &Path, id: &str) -> Vec<String> {
+    let blob = git(
+        repo,
+        &["cat-file", "blob", &format!("refs/stw/changes/{id}/meta")],
+    );
+    let meta: Value = serde_json::from_str(&blob).unwrap();
+    meta["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == "edge" || f["k"] == "base")
+        .map(|f| format!("{} {}", f["k"].as_str().unwrap(), f["kind"]))
+        .collect()
+}
+
+/// Two more commits on top of `onto` (the landed one), saved and squashed into one.
+fn squash_above(repo: &Path, ws: &Path, id: &str, onto: &str) {
+    commit(ws, "two", "2\n", "two");
+    commit(ws, "three", "3\n", "three");
+    json(repo, &["save", id], 0);
+    squash(ws, id, onto);
+    let doc = json(repo, &["save", id], 0);
+    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        facts_of(repo, id).pop().unwrap(),
+        "edge \"rewrite\"",
+        "a landed commit lies above the recorded base"
+    );
+}
+
+#[test]
+fn a_commit_that_landed_on_trunk_is_not_confirmed_above_the_base() {
+    let (_fx, repo) = trunk_clone();
+    let (id, ws) = start(&repo);
+    let landed = commit(&ws, "one", "1\n", "one");
+    json(&repo, &["save", &id], 0);
+    json(&repo, &["land", &id, "--into", "trunk"], 0);
+    json(&repo, &["reopen", &id], 0);
+    squash_above(&repo, &ws, &id, &landed);
+}
+
+#[test]
+fn a_commit_on_the_default_branch_of_the_remote_is_not_confirmed_above_the_base() {
+    let (_fx, repo) = trunk_clone();
+    let (id, ws) = start(&repo);
+    let landed = commit(&ws, "one", "1\n", "one");
+    json(&repo, &["save", &id], 0);
+    // landed elsewhere and fetched: no record says so
+    git(
+        &repo,
+        &["update-ref", "refs/remotes/upstream/trunk", &landed],
+    );
+    squash_above(&repo, &ws, &id, &landed);
+}

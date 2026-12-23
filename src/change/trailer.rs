@@ -6,7 +6,7 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, lookup::TRAILER, require_open, shortid, Ctx, Refusal, Report, Result,
+    close, current_id, defaults, lookup::TRAILER, require_open, shortid, Ctx, Refusal, Report, Result,
     Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
@@ -244,9 +244,9 @@ pub(super) fn own_commits(
     Ok(out)
 }
 
-/// Is `base` proven to bound the work of `head`? It lies on the first-parent line of `head`, and every commit above it
-/// is a single-parent commit of the Change (`own_commits`: no `main` or `master` has it) with its `Stw-Id`; `pending`
-/// are commits that a save stamps and, with `--dry-run`, has not stamped yet.
+/// Is `base` proven to bound the work of `head`? It lies on the first-parent line of `head`, every commit above it is a
+/// single-parent commit of the Change (`own_commits`) with its `Stw-Id` lines, and none of them is on a default branch
+/// or landed (`defaults`). `pending` are commits that a save stamps and, with `--dry-run`, has not stamped yet.
 pub(super) fn bounds_work(
     ctx: &Ctx,
     cid: &str,
@@ -256,9 +256,13 @@ pub(super) fn bounds_work(
 ) -> Result<bool> {
     let own = own_commits(ctx, cid, base, head, None)?;
     let mut at = head;
+    let mut lowest = None;
     for above in 0..=own.len() {
         if at == base {
-            return Ok(above > 0 && above == own.len());
+            return match lowest {
+                Some(lowest) if above == own.len() => Ok(!landed(ctx, lowest)?),
+                _ => Ok(false),
+            };
         }
         if !pending.contains(&at) && !super::save::carries_id(ctx, cid, at)? {
             return Ok(false);
@@ -266,8 +270,25 @@ pub(super) fn bounds_work(
         let commit = ctx.repo.find_commit(at)?;
         let mut parents = commit.parent_ids();
         match (parents.next(), parents.next()) {
-            (Some(parent), None) => at = parent.detach(),
+            (Some(parent), None) => (lowest, at) = (Some(at), parent.detach()),
             _ => break,
+        }
+    }
+    Ok(false)
+}
+
+/// Is `commit` on a default branch, local or remote-tracking, or on what a Change was landed into? A record that cannot
+/// be read proves nothing: then it counts as landed.
+fn landed(ctx: &Ctx, commit: ObjectId) -> Result<bool> {
+    let names = defaults::default_names(ctx)?;
+    let mut tips = defaults::default_tips(ctx, &names)?;
+    tips.extend(defaults::remote_default_tips(ctx, &names)?);
+    let Ok(recorded) = defaults::Landed::read(ctx) else {
+        return Ok(true);
+    };
+    for tip in tips.into_iter().chain(recorded.tips) {
+        if crate::repo::is_ancestor(&ctx.repo, commit, tip)? {
+            return Ok(true);
         }
     }
     Ok(false)
