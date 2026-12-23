@@ -179,23 +179,87 @@ fn report_changes(
     Ok(found)
 }
 
-/// A submodule walker can return no status for an unavailable checkout or stop at a changed HEAD before reading its
-/// objects and index. Check only the existing index-based inventory of initialized checkouts, for reporting alone.
+/// A submodule walker can return no status for an unavailable checkout or stop before reading its objects and index.
+/// Follow accepted gitlinks for reporting alone, respecting the parent's ignore configuration.
 fn unreadable_checkouts(repo: &gix::Repository, interrupt: &AtomicBool) -> BTreeSet<PathBuf> {
-    let Some(root) = repo.workdir() else {
-        return BTreeSet::new();
-    };
-    repo::list_repos(root)
-        .into_iter()
-        .skip(1)
-        .take_while(|_| !interrupt.load(Ordering::SeqCst))
-        .filter_map(|r| {
-            let readable = repo::open(&r.path).is_ok_and(|child| {
-                child.head_tree_id_or_empty().is_ok() && child.index_or_empty().is_ok()
-            });
-            (!readable).then_some(r.path)
-        })
-        .collect()
+    use gix::submodule::config::Ignore;
+    let mut pending = vec![repo.clone()];
+    let mut unreadable = BTreeSet::new();
+    let mut remaining = repo::REPO_LIMIT;
+    while let Some(parent) = pending.pop() {
+        let Some(root) = parent.workdir() else {
+            continue;
+        };
+        let override_ignore = parent
+            .config_snapshot()
+            .string("diff.ignoreSubmodules")
+            .map(|value| Ignore::try_from(value.as_ref()).unwrap_or_default());
+        if override_ignore == Some(Ignore::All) {
+            continue;
+        }
+        let ignored: BTreeSet<_> = if override_ignore.is_none() {
+            parent
+                .submodules()
+                .ok()
+                .flatten()
+                .into_iter()
+                .flatten()
+                .filter(|module| module.ignore().ok().flatten() == Some(Ignore::All))
+                .filter_map(|module| module.try_path().ok().flatten())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        for path in repo::submodule_paths(root) {
+            if remaining == 0 || interrupt.load(Ordering::SeqCst) {
+                return unreadable;
+            }
+            let Some(name) = repo::accepted_name(root, &path) else {
+                continue;
+            };
+            if ignored.contains(&BString::from(name.as_bytes())) {
+                continue;
+            }
+            let checkout = root.join(name);
+            match checkout_marker(checkout.join(".git").try_exists()) {
+                CheckoutMarker::Absent => continue,
+                CheckoutMarker::Unavailable => {
+                    unreadable.insert(checkout);
+                    remaining -= 1;
+                    continue;
+                }
+                CheckoutMarker::Present => {}
+            }
+            remaining -= 1;
+            match repo::open(&checkout) {
+                Ok(child)
+                    if child.head_tree_id_or_empty().is_ok() && child.index_or_empty().is_ok() =>
+                {
+                    pending.push(child)
+                }
+                _ => {
+                    unreadable.insert(checkout);
+                }
+            }
+        }
+    }
+    unreadable
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CheckoutMarker {
+    Absent,
+    Present,
+    Unavailable,
+}
+
+/// Absence is an uninitialized checkout; a failed metadata read does not establish absence.
+fn checkout_marker(marker: std::io::Result<bool>) -> CheckoutMarker {
+    match marker {
+        Ok(false) => CheckoutMarker::Absent,
+        Ok(true) => CheckoutMarker::Present,
+        Err(_) => CheckoutMarker::Unavailable,
+    }
 }
 
 fn summarize_changes(
@@ -1545,6 +1609,16 @@ mod unreadable_notice_tests {
     use super::*;
 
     #[test]
+    fn failed_marker_read_is_not_absence() {
+        assert_eq!(checkout_marker(Ok(false)), CheckoutMarker::Absent);
+        assert_eq!(checkout_marker(Ok(true)), CheckoutMarker::Present);
+        assert_eq!(
+            checkout_marker(Err(std::io::ErrorKind::PermissionDenied.into())),
+            CheckoutMarker::Unavailable
+        );
+    }
+
+    #[test]
     fn notice_names_only_the_deepest_unreadable_checkout() {
         let mut row = blank("root".into(), "workspace".into());
         row.changes.unreadable_submodules.extend([
@@ -2047,7 +2121,11 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             if s.changes_unknown {
                 ch = " changes unknown".into();
             } else if !c.unreadable_submodules.is_empty() {
-                ch += " submodule changes unknown";
+                ch += if ch.is_empty() {
+                    " submodule changes unknown"
+                } else {
+                    "; submodule changes unknown"
+                };
             } else if ch.is_empty() {
                 ch = " clean".into();
             }

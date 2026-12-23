@@ -456,7 +456,7 @@ fn dirty_cell(s: &RepoStatus) -> String {
         return "unknown".into();
     }
     let c = &s.changes;
-    let mut parts: Vec<String> = [
+    let parts: Vec<String> = [
         (c.conflicts, "conflicts"),
         (c.staged, "staged"),
         (c.unstaged, "unstaged"),
@@ -467,7 +467,11 @@ fn dirty_cell(s: &RepoStatus) -> String {
     .map(|(n, w)| format!("{n} {w}"))
     .collect();
     if !c.unreadable_submodules.is_empty() {
-        parts.push("submodule changes unknown".into());
+        return if parts.is_empty() {
+            "submodule changes unknown".into()
+        } else {
+            format!("{}; submodule changes unknown", parts.join(" "))
+        };
     }
     if parts.is_empty() {
         "clean".into()

@@ -756,6 +756,18 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
     assert!(ls
         .iter()
         .any(|row| row.starts_with("! c ") && row.contains("unknown")));
+    assert!(
+        r.out.contains("unstaged; submodule changes unknown"),
+        "{}",
+        r.out
+    );
+    let standard = run(&s.w, &s.ws, None, &["status", "--repo", "ws", "--offline"]);
+    assert_eq!(standard.code, 1);
+    assert!(
+        standard.out.contains("unstaged; submodule changes unknown"),
+        "{}",
+        standard.out
+    );
     for key in [".", "c"] {
         assert_ne!(repo(&v, key)["state"], "error", "{key}");
         assert!(repo(&v, key)["error"].is_null(), "{key}");
