@@ -2956,7 +2956,7 @@ m LR6 'the plan refuses a rebase because of the merge options' src/sync/mod.rs \
   '    if !o.apply && action == "merge" {' '    if !o.apply && (action == "merge" || action == "rebase") {' \
   sync_pull a_plan_does_not_promise_a_merge_that_the_merge_options_of_the_branch_refuse
 m LR7 'the import check does not see an alias of the crate' tests/it/git_operations/hostile_repo.rs \
-  '        if rest.starts_with("gix as ") || rest == "gix" {' '        if false {' \
+  $'        if rest.starts_with("gix as ")\n            || rest == "gix"' $'        if false\n            && rest == "gix"' \
   hostile_repo the_import_check_sees_short_names_and_aliases_of_the_opening_functions
 m LR8 'the import check flags a module path such as open::Options' tests/it/git_operations/hostile_repo.rs \
   '        let rest = rest.replace("open::", "").replace("discover::", "");' '        let rest = rest.replace("discover::", "");' \
@@ -3671,7 +3671,7 @@ m CM14 'the forbidden cause does not name the Actions right' src/status_ci.rs \
   $' or Actions: Read";' $'";' \
   status_ci_main both_ways_refused_stays_forbidden_and_names_both_rights
 m CM15 'the Actions way is labeled as check runs' src/status_ci.rs \
-  $'Ok(runs) => (latest_runs(&runs, &head), VIA_ACTIONS_RUNS),' $'Ok(runs) => (latest_runs(&runs, &head), VIA_CHECK_RUNS),' \
+  $'(latest, VIA_ACTIONS_RUNS)' $'(latest, VIA_CHECK_RUNS)' \
   status_ci_main a_403_on_check_runs_falls_back_to_the_actions_runs_of_the_head
 m CM16 'a partial list gives a class' src/status_ci.rs \
   $'Read::Observed(o) if o.incomplete.is_none() => Ok(o.items),' $'Read::Observed(o) => Ok(o.items),' \
