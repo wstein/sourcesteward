@@ -1312,6 +1312,32 @@ fn own_mode_puts_git_in_its_own_group_and_foreground_mode_keeps_ours() {
 }
 
 #[test]
+fn a_reset_that_moves_files_has_its_own_group_also_at_a_terminal() {
+    let t = tmp();
+    let bin = t.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let repo = t.path().join("repo");
+    gix::init(&repo).unwrap();
+    let out = t.path().join("pgid");
+    fake_git(
+        &bin,
+        "2.47.3",
+        &format!(
+            "for a; do [ \"$a\" = reset ] && ps -o pgid= -p $$ > '{}'; done\nexit 0",
+            out.display()
+        ),
+    );
+    let target = stw::git_runner::Hex40::parse(&"a".repeat(40)).unwrap();
+    // `Foreground` is what `Auto` chooses at a terminal, where Ctrl-C would stop git between two files
+    runner_with(&bin, &[])
+        .group_mode(GroupMode::Foreground)
+        .run(&repo, Op::ResetKeep { target })
+        .unwrap();
+    let theirs = std::fs::read_to_string(&out).unwrap().trim().to_string();
+    assert_ne!(theirs, pgid_of(&std::process::id().to_string()));
+}
+
+#[test]
 fn foreground_mode_kills_only_git_on_timeout_and_never_its_own_group() {
     let t = tmp();
     let bin = t.path().join("bin");

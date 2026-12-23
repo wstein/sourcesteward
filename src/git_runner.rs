@@ -2174,7 +2174,7 @@ impl Runner {
                 ..self.limits
             },
             // Moving or refreshing a large change worktree, or sending its objects, takes longer than a read.
-            // ResetKeep and its submodule-tolerant refresh retain the normal operation limit.
+            // ResetKeep moves files too; only its submodule-tolerant refresh retains the normal operation limit.
             Op::Worktree(
                 WorktreeOp::RemoveWorktree { .. }
                 | WorktreeOp::MoveWorktree { .. }
@@ -2183,6 +2183,7 @@ impl Runner {
                     ignore_submodules: false,
                 },
             )
+            | Op::ResetKeep { .. }
             | Op::LandFastForward { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
@@ -2209,6 +2210,7 @@ impl Runner {
                 | WorktreeOp::MoveWorktree { .. }
                 | WorktreeOp::MoveHead { .. },
             )
+            | Op::ResetKeep { .. }
             | Op::LandFastForward { .. } => GroupMode::Own,
             _ => self.group,
         };
