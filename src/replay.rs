@@ -95,6 +95,8 @@ pub struct Step {
     pub conflicts: Vec<Conflict>,
     /// Actual unmerged index stages, captured only for a handoff report.
     pub(crate) conflict_stages: Vec<(BString, [Option<ConflictStage>; 3])>,
+    /// Set for `Conflicted` only: the tree as the merge left it, for a replay that goes on past the conflict.
+    pub(crate) conflicted_tree: Option<ObjectId>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -272,7 +274,7 @@ fn replay_range_impl(
 }
 
 /// The commits of `old_base..tip`, oldest first, all with exactly one parent.
-fn chain(
+pub(crate) fn chain(
     repo: &gix::Repository,
     old_base: ObjectId,
     tip: ObjectId,
@@ -315,7 +317,7 @@ pub fn replay_commit(
     replay_commit_impl(repo, commit, new_parent, committer, false)
 }
 
-fn replay_commit_impl(
+pub(crate) fn replay_commit_impl(
     repo: &gix::Repository,
     commit: ObjectId,
     new_parent: ObjectId,
@@ -345,6 +347,7 @@ fn replay_commit_impl(
         status,
         conflicts: vec![],
         conflict_stages: vec![],
+        conflicted_tree: None,
     };
     if own_tree == base_tree {
         let new = write_commit(
@@ -441,6 +444,7 @@ fn replay_commit_impl(
             status: Status::Conflicted,
             conflicts,
             conflict_stages: stages.into_iter().collect(),
+            conflicted_tree: Some(outcome.tree.write().map_err(git_err)?.detach()),
         });
     }
     // Keep the conservative directory-move check for additions the merge engine did not flag.
@@ -474,6 +478,7 @@ fn replay_commit_impl(
             status: Status::Conflicted,
             conflicts,
             conflict_stages,
+            conflicted_tree: Some(outcome.tree.write().map_err(git_err)?.detach()),
         });
     }
     let merged = outcome.tree.write().map_err(git_err)?.detach();
@@ -628,7 +633,7 @@ fn kind_of(c: &gix::merge::plumbing::tree::Conflict) -> &'static str {
 }
 
 /// Writes the replayed commit, or returns `original` when tree and parent do not change.
-fn write_commit(
+pub(crate) fn write_commit(
     repo: &gix::Repository,
     original: &gix::Commit<'_>,
     tree: ObjectId,

@@ -6,6 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod record;
+pub(crate) mod replay;
 pub mod text;
 
 /// One more positive term than negative terms, alternating `[+, -, +, ...]`.
