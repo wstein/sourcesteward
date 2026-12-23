@@ -676,55 +676,52 @@ fn published() -> (Fx, String, PathBuf, [String; 3]) {
 #[test]
 fn a_published_reword_is_undone_and_the_difference_is_said() {
     let (fx, id, ws, [_, second, third]) = published();
-    let differs = |doc: &Value| doc["published_differs"].as_str().map(str::to_string);
-    let planned = plan(&ws, &second, "feat: reworded");
-    let note = differs(&planned).unwrap_or_else(|| panic!("{planned}"));
-    assert!(
-        note.contains("origin/topic") && note.contains(&third[..8]),
-        "{note}"
-    );
-    let done = apply(&ws, &second, "feat: reworded");
-    assert!(differs(&done).is_some(), "{done}");
-    // back to the published work: no note, in the dry run, the undo and its text
-    let dry = run(&ws, &["undo", "--dry-run"], 0);
-    assert_eq!(differs(&dry), None, "{dry}");
-    let undone = run(&ws, &["undo"], 0);
-    assert_eq!(differs(&undone), None, "{undone}");
+    let differs = |doc: &Value| {
+        doc["published_differs"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let says = |doc: &Value, what: &str| {
+        let note = differs(doc);
+        for part in [
+            "origin/topic",
+            &third[..8],
+            what,
+            "stw change publish",
+            "--branch topic",
+        ] {
+            assert!(note.contains(part), "{part} missing: {doc}");
+        }
+    };
+    says(&plan(&ws, &second, "feat: reworded"), "will differ");
+    says(&apply(&ws, &second, "feat: reworded"), "head differs");
+    says(&run(&ws, &["undo", "--dry-run"], 0), "will differ");
+    // the work is the published one again, under new commit ids
+    says(&run(&ws, &["undo"], 0), "head differs");
     assert_eq!(message(&ws, "HEAD~1"), format!("feat: g\n\nStw-Id: {id}"));
     assert_eq!(reference(&fx, &id, "head"), head(&ws));
-    let redone = run(&ws, &["redo"], 0);
-    assert!(
-        differs(&redone).unwrap().contains("origin/topic"),
-        "{redone}"
-    );
-    let text = run_as(&ws, "author-1", &["undo"], &[]);
-    assert!(text.status.success(), "{text:?}");
-    assert!(!String::from_utf8(text.stdout)
-        .unwrap()
-        .contains("published"));
-    let text = run_as(&ws, "author-1", &["redo"], &[]);
-    let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.contains("note: published as origin/topic"), "{text}");
+    says(&run(&ws, &["redo"], 0), "head differs");
+    for command in ["undo", "redo"] {
+        let text = run_as(&ws, "author-1", &[command], &[]);
+        let text = String::from_utf8(text.stdout).unwrap();
+        assert!(text.contains("note: published as origin/topic"), "{text}");
+        assert!(
+            text.contains(&format!("stw change publish {id} --branch topic")),
+            "{text}"
+        );
+    }
 }
 
 #[test]
-fn a_reword_back_to_the_published_message_and_an_unpublished_change_say_nothing() {
-    let (_fx, _, ws, [_, second, _]) = published();
-    apply(&ws, &second, "feat: reworded");
-    let back = plan(&ws, "HEAD~1", "feat: g");
-    assert!(back["published_differs"].is_null(), "{back}");
-    let text = run_as(
-        &ws,
-        "author-1",
-        &["change", "rewrite", "reword", "HEAD~1", "-m", "feat: other"],
-        &[],
-    );
-    assert!(String::from_utf8(text.stdout)
-        .unwrap()
-        .contains("note: published as origin/topic"));
+fn an_unpublished_change_says_nothing_about_a_branch() {
     let (_fx, _, ws, [_, second, _]) = three();
     let planned = plan(&ws, &second, "feat: reworded");
     assert!(planned["published_differs"].is_null(), "{planned}");
+    let done = apply(&ws, &second, "feat: reworded");
+    assert!(done["published_differs"].is_null(), "{done}");
+    let undone = run(&ws, &["undo"], 0);
+    assert!(undone["published_differs"].is_null(), "{undone}");
 }
 
 /// Commits that stw wrote itself and that a remote branch holds are still the Change's own.

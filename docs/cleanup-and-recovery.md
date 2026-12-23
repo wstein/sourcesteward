@@ -114,10 +114,10 @@ After the undo of a commit and then of a save, `stw redo` brings back the save o
 A published change keeps its saved stands, with one exception: two stands with the same files (a reword) go back and
 forth also then; a landed change does not, and neither does one whose record is still open while its commits are on a
 default branch already (`commit-landed`, for `redo` too; a squash or a cherry-pick that no landing record names is not
-seen). When the work that is saved afterwards is not the published one, `stw change
-rewrite reword` (already in its plan), `stw undo` and `stw redo` say so (`note: published as REMOTE/BRANCH`,
-`published_differs` with `--json`). Work counts as the same when trees, authors and messages agree, also under a new
-commit id; the remote is not asked, and nothing is pushed: `stw change publish` updates the branch.
+seen). When the head afterwards is not the published commit, also if only its id differs,
+`stw change rewrite reword`, `stw undo` and `stw redo` say so and name the `stw change publish` command (`note:
+published as REMOTE/BRANCH`, `published_differs` with `--json`; a plan and `--dry-run` say `will differ`). The remote is
+not asked, and nothing is pushed.
 
 Refused, and nothing changes: `change-closed` (landed or abandoned), `published` (other files), `commit-landed`, `review-running` (a review of the head
 is requested and not answered), `claimed-by-other`, `foreign-operation`, `moved-since` (a commit on top of the saved

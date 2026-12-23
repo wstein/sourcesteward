@@ -212,7 +212,7 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
         .to_string()
         .as_bytes(),
     );
-    let published = stand::published_note(ctx, &change, head, Some((target, &new_message)));
+    let published = stand::published_note(&change, None);
     let mut signed = 0;
     for &oid in &chain {
         let commit = ctx.repo.find_commit(oid)?;
@@ -325,7 +325,7 @@ pub(super) fn run(ctx: &Ctx, request: Request) -> Result<Report> {
         });
         report.field("carry", row);
     }
-    if let Some(note) = &plan.published {
+    if let Some(note) = stand::published_note(&ctx.load(cid)?, Some(new_head)) {
         report.text.push_str(&format!("note: {note}\n"));
         report.field("published_differs", json!(note));
     }

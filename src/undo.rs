@@ -849,9 +849,9 @@ fn values(plan: &Plan, s: &Step) -> (Option<String>, Option<String>) {
 }
 
 /// A saved stand that leaves the published branch behind (or ahead).
-fn published_note(plan: &Plan) -> Option<String> {
+fn published_note(plan: &Plan, done: bool) -> Option<String> {
     plan.steps.iter().find_map(|s| match &s.kind {
-        Kind::Stand(back) => back.published_note(),
+        Kind::Stand(back) => back.published_note(done),
         _ => None,
     })
 }
@@ -885,7 +885,7 @@ fn describe(plan: &Plan, verb: &str) -> String {
             if s.done { "; already there" } else { "" }
         );
     }
-    if let Some(note) = published_note(plan) {
+    if let Some(note) = published_note(plan, !verb.starts_with("would")) {
         let _ = writeln!(out, "note: {note}");
     }
     out
@@ -1221,7 +1221,7 @@ fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: S
     );
     let not_undone: Vec<&String> = plan.notes.iter().chain(plan.target.notes.iter()).collect();
     fields.insert("not_undone".into(), json!(not_undone));
-    if let Some(note) = published_note(plan) {
+    if let Some(note) = published_note(plan, outcome != "planned") {
         fields.insert("published_differs".into(), json!(note));
     }
     Report {
