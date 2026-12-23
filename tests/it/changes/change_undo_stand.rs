@@ -614,3 +614,20 @@ fn a_left_over_ref_lock_is_named() {
     run(&ws, &["undo"], 0);
     assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
 }
+
+#[test]
+fn a_review_requested_after_the_saved_head_moved_does_not_stop_the_rerun() {
+    let (fx, id, ws, first, _) = two_stands();
+    killed(&ws, &["undo"], "stand-after-reset");
+    run(&fx.path, &["review", "start", &id], 0);
+    run(&ws, &["undo"], 0);
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+}
+
+#[test]
+fn a_rerun_with_a_changed_tracked_file_is_dirty() {
+    let (fx, id, ws, _, _) = two_stands();
+    killed(&ws, &["undo"], "stand-between");
+    fs::write(ws.join("g"), "changed\n").unwrap();
+    refused(&ws, &["undo"], "dirty-worktree", &fx, &id, &ws);
+}
