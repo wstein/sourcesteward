@@ -128,3 +128,73 @@ fn tidy_recognizes_the_worktrees_directory_of_a_submodule() {
         assert!(stw::tidy::outside_worktrees_dir(&repo, &sub), "{relative}");
     }
 }
+
+#[test]
+fn a_non_bare_main_checkout_with_unknown_location_is_not_treated_as_absent() {
+    use crate::changes::change::git;
+
+    for own_work in [false, true] {
+        let tmp = tempdir();
+        let root = tmp.path().canonicalize().unwrap();
+        let checkout = root.join("checkout");
+        let common = root.join("metadata");
+        let linked = root.join("linked");
+        std::fs::create_dir(&checkout).unwrap();
+        git(
+            &checkout,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                "--separate-git-dir",
+                common.to_str().unwrap(),
+            ],
+        );
+        git(&checkout, &["commit", "-qm", "initial", "--allow-empty"]);
+        git(
+            &checkout,
+            &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
+        );
+        if own_work {
+            git(&linked, &["commit", "-qm", "work", "--allow-empty"]);
+        }
+
+        let repo = stw::repo::open(&linked).unwrap();
+        let scanned = worktrees::scan(&repo);
+        assert!(scanned.is_err(), "unknown main checkout: {scanned:?}");
+    }
+}
+
+#[test]
+fn main_checkout_named_in_worktree_config_is_resolved_or_reported_missing() {
+    let (_inner, _outer, sub, linked) = linked_submodule("sub");
+    let repo = stw::repo::open(&linked).unwrap();
+    let common = repo.common_dir().canonicalize().unwrap();
+    let config = common.join("config");
+    let contents = std::fs::read_to_string(&config).unwrap();
+    let without_path = contents
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("worktree ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(
+        &config,
+        format!("{without_path}\n[extensions]\n\tworktreeConfig = true\n"),
+    )
+    .unwrap();
+    let private = common.join("config.worktree");
+    std::fs::write(
+        &private,
+        format!("[core]\n\tworktree = {}\n", sub.display()),
+    )
+    .unwrap();
+
+    let scan = worktrees::scan(&stw::repo::open(&linked).unwrap()).unwrap();
+    assert_eq!(scan.main_dir.as_ref(), Some(&sub));
+    assert_eq!(scan.branch_dir("main"), Some(&sub));
+
+    std::fs::write(&private, "[core]\n\tworktree = missing-directory\n").unwrap();
+    let scan = worktrees::scan(&stw::repo::open(&linked).unwrap());
+    assert!(scan.is_err(), "missing main checkout: {scan:?}");
+}

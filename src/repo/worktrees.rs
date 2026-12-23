@@ -6,7 +6,7 @@
 //! config supplies the main checkout path for submodules.
 use std::path::PathBuf;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 #[derive(Clone, Debug)]
 pub struct StaleRegistration {
@@ -59,6 +59,10 @@ impl Worktrees {
 
 fn head_branch(head_file: &std::path::Path) -> Option<String> {
     let s = std::fs::read_to_string(head_file).ok()?;
+    head_branch_text(&s)
+}
+
+fn head_branch_text(s: &str) -> Option<String> {
     let r = s.trim().strip_prefix("ref:")?.trim();
     r.strip_prefix("refs/heads/").map(str::to_string)
 }
@@ -87,31 +91,77 @@ fn normalize(p: &std::path::Path) -> PathBuf {
     out
 }
 
-/// The main work tree of the repository. The git dir of a submodule (`.git/modules/<path>`) names it in
-/// `core.worktree` of its own config; from a linked worktree `main_repo()` does not follow that, so it is read here.
-pub(crate) fn main_work_tree(repo: &gix::Repository) -> Option<PathBuf> {
-    let common = repo.common_dir().canonicalize().ok()?;
-    let named =
-        gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
-            .ok()
-            .and_then(|cfg| cfg.string("core.worktree").map(|v| v.to_string()));
-    if let Some(named) = named {
-        let path = common.join(named);
-        if let Ok(path) = path.canonicalize() {
-            if path.is_dir() {
-                return Some(path);
-            }
-        }
+fn local_config(path: PathBuf, source: gix::config::Source) -> Result<gix::config::File> {
+    match std::fs::metadata(&path) {
+        Ok(_) => gix::config::File::from_path_no_includes(path, source)
+            .map_err(|e| Error::repository(e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(gix::config::File::default()),
+        Err(e) => Err(e.into()),
     }
-    repo.main_repo().ok()?.workdir()?.canonicalize().ok()
+}
+
+/// A bare repository has no main work tree. In a non-bare repository an unreadable or unknown main
+/// checkout is an error, since assuming it is absent would leave its checked-out branch unprotected.
+fn checked_main_work_tree(repo: &gix::Repository) -> Result<Option<PathBuf>> {
+    let common = repo.common_dir().canonicalize()?;
+    let config = local_config(common.join("config"), gix::config::Source::Local)?;
+    let private = if config
+        .boolean("extensions.worktreeConfig")?
+        .unwrap_or(false)
+    {
+        local_config(
+            common.join("config.worktree"),
+            gix::config::Source::Worktree,
+        )?
+    } else {
+        gix::config::File::default()
+    };
+    if private
+        .boolean("core.bare")?
+        .or(config.boolean("core.bare")?)
+        .unwrap_or_else(|| repo.is_bare())
+    {
+        return Ok(None);
+    }
+
+    // The main checkout of a submodule or separate git dir may be named explicitly. Read its own
+    // config.worktree, never the linked checkout's private config, and interpret the path at the common dir.
+    let named = private
+        .string("core.worktree")
+        .or_else(|| config.string("core.worktree"));
+    let unknown =
+        || Error::repository("could not locate the main worktree of a non-bare repository");
+    let dir = if let Some(named) = named {
+        common.join(named.to_string()).canonicalize()?
+    } else {
+        let main = repo.main_repo()?;
+        let dir = main.workdir().ok_or_else(unknown)?.canonicalize()?;
+        // When opened in a linked worktree, gix can infer the linked checkout instead of the main
+        // one. An implicit main checkout must be anchored by its own .git directory.
+        if repo.kind() == gix::repository::Kind::LinkedWorkTree
+            && dir.join(".git").canonicalize().ok().as_ref() != Some(&common)
+        {
+            return Err(unknown());
+        }
+        dir
+    };
+    if !dir.is_dir() {
+        return Err(unknown());
+    }
+    Ok(Some(dir))
+}
+
+pub(crate) fn main_work_tree(repo: &gix::Repository) -> Option<PathBuf> {
+    checked_main_work_tree(repo).ok().flatten()
 }
 
 pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
     let mut w = Worktrees::default();
     // main worktree: its own HEAD and directory, also when `repo` was opened at a linked worktree (there
     // `repo.workdir()` and `repo.head_name()` describe the linked checkout, which `worktrees()` lists)
-    if let Some(dir) = main_work_tree(repo) {
-        if let Some(branch) = head_branch(&repo.common_dir().join("HEAD")) {
+    if let Some(dir) = checked_main_work_tree(repo)? {
+        let head = std::fs::read_to_string(repo.common_dir().join("HEAD"))?;
+        if let Some(branch) = head_branch_text(&head) {
             w.in_use.push((branch, dir.clone()));
         }
         w.main_dir = Some(dir);
