@@ -8,7 +8,7 @@ use gix::bstr::ByteSlice;
 use gix::ObjectId;
 
 use super::defaults::{default_names, default_tips, named, Landed};
-use super::store::{Change, Ctx};
+use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{conflict_records, Refusal, Result};
 use crate::conflicts::record::{decode_path, Record, State};
 use crate::repo::is_ancestor;
@@ -16,7 +16,7 @@ use crate::repo::is_ancestor;
 /// What one command has already read and answered; `status` asks about the same heads more than once.
 #[derive(Default)]
 pub(super) struct Cache {
-    records: OnceCell<Vec<Record>>,
+    records: OnceCell<Vec<Known>>,
     known: OnceCell<Vec<ObjectId>>,
     #[allow(clippy::type_complexity)]
     answers: RefCell<BTreeMap<(Vec<ObjectId>, ObjectId), Option<(&'static str, String, String)>>>,
@@ -59,33 +59,107 @@ pub(super) fn known_targets(ctx: &Ctx) -> Result<Vec<ObjectId>> {
     Ok(ctx.conflicts.known.get_or_init(|| found).clone())
 }
 
-fn records(ctx: &Ctx) -> Result<&[Record]> {
+/// A record with the commits that stand for the ones it names: `stw undo` and `stw redo` bring a saved stand back as
+/// a new commit of the same tree and parents (the `restores` of an edge), and the conflict is in that one too.
+struct Known {
+    record: Record,
+    commits: Vec<ObjectId>,
+    sources: Vec<ObjectId>,
+    resolutions: Vec<ObjectId>,
+}
+
+/// `commit` and every copy of it, or commit that it is a copy of.
+fn copies(pairs: &[(ObjectId, ObjectId)], commit: ObjectId) -> Vec<ObjectId> {
+    let mut found = vec![commit];
+    let mut next = 0;
+    while next < found.len() {
+        let at = found[next];
+        for (copy, original) in pairs {
+            for (one, other) in [(copy, original), (original, copy)] {
+                if *one == at && !found.contains(other) {
+                    found.push(*other);
+                }
+            }
+        }
+        next += 1;
+    }
+    found
+}
+
+fn restored(ctx: &Ctx, cid: &str) -> Result<Vec<(ObjectId, ObjectId)>> {
+    let mut recorded = false;
+    for namespace in [LIVE, CLOSED] {
+        recorded |= ctx.reference(&format!("{namespace}{cid}/meta"))?.is_some();
+    }
+    if !recorded {
+        return Ok(Vec::new());
+    }
+    let oid = |v: &serde_json::Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
+    let change = ctx.load(cid)?;
+    Ok(change
+        .facts("edge")
+        .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
+        .collect())
+}
+
+fn records(ctx: &Ctx) -> Result<&[Known]> {
     if let Some(records) = ctx.conflicts.records.get() {
         return Ok(records);
     }
-    let records = conflict_records::all(ctx)?;
-    Ok(ctx.conflicts.records.get_or_init(|| records))
+    let mut changes: BTreeMap<String, Vec<(ObjectId, ObjectId)>> = BTreeMap::new();
+    let mut known = Vec::new();
+    for record in conflict_records::all(ctx)? {
+        if !changes.contains_key(&record.change) {
+            changes.insert(record.change.clone(), restored(ctx, &record.change)?);
+        }
+        let pairs = &changes[&record.change];
+        known.push(Known {
+            commits: copies(pairs, record.commit),
+            sources: copies(pairs, record.source),
+            resolutions: record
+                .resolved_by
+                .map_or_else(Vec::new, |by| copies(pairs, by)),
+            record,
+        });
+    }
+    Ok(ctx.conflicts.records.get_or_init(|| known))
 }
 
-/// Whether the target has none of it yet.
-fn arrives(ctx: &Ctx, commit: ObjectId, targets: &[ObjectId], tip: ObjectId) -> Result<bool> {
-    // a record may name a commit that is gone
-    if ctx.repo.try_find_header(commit)?.is_none() || !is_ancestor(&ctx.repo, commit, tip)? {
-        return Ok(false);
-    }
-    for target in targets {
-        if is_ancestor(&ctx.repo, commit, *target)? {
-            return Ok(false);
+/// Whether one of `commits` is in the history of `tip`; a record may name a commit that is gone.
+fn held(ctx: &Ctx, commits: &[ObjectId], tip: ObjectId) -> Result<Option<ObjectId>> {
+    for commit in commits {
+        if ctx.repo.try_find_header(*commit)?.is_some() && is_ancestor(&ctx.repo, *commit, tip)? {
+            return Ok(Some(*commit));
         }
     }
-    Ok(true)
+    Ok(None)
+}
+
+/// The conflict commit that `tip` would bring to the targets: none when the target has it, or a copy of it.
+fn arrives(
+    ctx: &Ctx,
+    known: &Known,
+    targets: &[ObjectId],
+    tip: ObjectId,
+) -> Result<Option<ObjectId>> {
+    let Some(commit) = held(ctx, &known.commits, tip)? else {
+        return Ok(None);
+    };
+    for target in targets {
+        if ctx.repo.try_find_header(*target)?.is_some()
+            && held(ctx, &known.commits, *target)?.is_some()
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(commit))
 }
 
 /// Unresolved as long as `tip` does not hold the resolution.
-fn open_at(ctx: &Ctx, record: &Record, tip: ObjectId) -> Result<bool> {
-    Ok(match (record.state, record.resolved_by) {
+fn open_at(ctx: &Ctx, known: &Known, tip: ObjectId) -> Result<bool> {
+    Ok(match (known.record.state, known.record.resolved_by) {
         (State::Dropped, _) => false,
-        (State::Resolved, Some(by)) => !is_ancestor(&ctx.repo, by, tip)?,
+        (State::Resolved, Some(_)) => held(ctx, &known.resolutions, tip)?.is_none(),
         _ => true,
     })
 }
@@ -94,10 +168,11 @@ fn open_at(ctx: &Ctx, record: &Record, tip: ObjectId) -> Result<bool> {
 /// still one of the Change that made it.
 pub(super) fn open_paths(ctx: &Ctx, change: &Change) -> Result<Vec<String>> {
     let mut found = BTreeSet::new();
-    for record in records(ctx)? {
+    for known in records(ctx)? {
+        let record = &known.record;
         if record.change == change.id
-            && open_at(ctx, record, change.head)?
-            && arrives(ctx, record.commit, &[], change.head)?
+            && open_at(ctx, known, change.head)?
+            && arrives(ctx, known, &[], change.head)?.is_some()
         {
             let paths = record.paths.iter().filter_map(|p| decode_path(&p.path));
             found.extend(paths.map(|p| String::from_utf8_lossy(&p).into_owned()));
@@ -149,15 +224,21 @@ fn look(
     }
     let mut open = Vec::new();
     let mut first = None;
-    for record in records(ctx)? {
-        if open_at(ctx, record, tip)? && arrives(ctx, record.commit, targets, tip)? {
+    for known in records(ctx)? {
+        let record = &known.record;
+        let arriving = if open_at(ctx, known, tip)? {
+            arrives(ctx, known, targets, tip)?
+        } else {
+            None
+        };
+        if let Some(arriving) = arriving {
             let paths: Vec<String> = record
                 .paths
                 .iter()
                 .filter_map(|p| decode_path(&p.path))
                 .map(|p| String::from_utf8_lossy(&p).into_owned())
                 .collect();
-            let commit = record.commit.to_string()[..12].to_string();
+            let commit = arriving.to_string()[..12].to_string();
             open.push(format!("{} in commit {commit}", paths.join(", ")));
             first.get_or_insert(commit);
         }
@@ -199,19 +280,14 @@ fn look(
 /// Whether a conflict arose or was resolved between the reviewed head `from` and `to`. A record of an undone rebase
 /// counts too: the price is one more review.
 pub(super) fn between(ctx: &Ctx, from: ObjectId, to: ObjectId) -> Result<bool> {
-    for record in records(ctx)? {
-        if record.state == State::Dropped {
+    for known in records(ctx)? {
+        if known.record.state == State::Dropped {
             continue;
         }
-        if ctx.repo.try_find_header(record.source)?.is_none() {
-            continue;
-        }
-        let resolved_since = match record.resolved_by {
-            Some(by) => is_ancestor(&ctx.repo, by, to)? && !is_ancestor(&ctx.repo, by, from)?,
-            None => false,
-        };
-        let replayed = is_ancestor(&ctx.repo, record.source, from)?
-            && !is_ancestor(&ctx.repo, record.source, to)?;
+        let resolved_since = held(ctx, &known.resolutions, to)?.is_some()
+            && held(ctx, &known.resolutions, from)?.is_none();
+        let replayed =
+            held(ctx, &known.sources, from)?.is_some() && held(ctx, &known.sources, to)?.is_none();
         if resolved_since || replayed {
             return Ok(true);
         }
