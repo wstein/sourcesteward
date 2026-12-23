@@ -299,6 +299,18 @@ fn a_nested_checkout_belongs_to_the_top_level_superproject() {
 }
 
 #[test]
+fn a_repository_below_an_unchecked_gitlink_has_its_own_root() {
+    let t = setup();
+    t.gitlink("uninitialized");
+    t.clone_at("uninitialized/independent");
+    let independent = t.ws.join("uninitialized/independent");
+    assert_eq!(stw::repo::topmost_superproject(&independent), independent);
+    t.clone_at("checked");
+    t.w.git(&t.ws, &["add", "checked"]);
+    assert_eq!(stw::repo::topmost_superproject(&t.ws.join("checked")), t.ws);
+}
+
+#[test]
 fn accepted_gitlink_names_drop_a_trailing_separator() {
     let t = setup();
     std::fs::create_dir_all(t.ws.join("a/b")).unwrap();
