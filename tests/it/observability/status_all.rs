@@ -9,8 +9,12 @@
 use crate::common::FixtureCommand as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{json, Value};
+use stw::auth::TokenSource;
+use stw::error::Class;
+use stw::github::Client;
 
 use crate::common::*;
 use crate::synchronization::sync_flags::World;
@@ -918,31 +922,68 @@ fn a_submodule_named_like_the_root_directory_has_its_own_key() {
     );
 }
 
+/// The error of reading the pull requests from a server that answers every request with `status` and `body`.
+fn class_of(status: u16, body: &'static str) -> Class {
+    let api = FakeRoutes::start(move |_, _| (status, vec![], body.into()));
+    class_at(&api.url, None)
+}
+
+fn class_at(url: &str, deadline: Option<Duration>) -> Class {
+    let client = Client::with_base(TOKEN.into(), TokenSource::Env, url.into());
+    if let Some(total) = deadline {
+        client.arm_deadline(total);
+    }
+    client.open_prs("test/ws").unwrap_err().class()
+}
+
 #[test]
-fn the_class_of_a_failed_read_comes_from_the_start_of_the_message() {
-    use stw::status_all::classify;
+fn a_401_is_unauthorized() {
+    assert_eq!(class_of(401, "{}").word(), "unauthorized");
+}
+
+#[test]
+fn a_403_is_forbidden() {
+    assert_eq!(class_of(403, "{}").word(), "forbidden");
+}
+
+#[test]
+fn a_404_is_not_found() {
+    assert_eq!(class_of(404, "{}").word(), "not-found");
+}
+
+#[test]
+fn a_429_is_rate_limited() {
+    assert_eq!(class_of(429, "{}").word(), "rate-limited");
+}
+
+#[test]
+fn another_status_is_an_error() {
+    assert_eq!(class_of(500, "{}").word(), "error");
+}
+
+#[test]
+fn an_answer_that_is_no_json_or_has_the_wrong_shape_is_unreadable() {
+    assert_eq!(class_of(200, "not json").word(), "unreadable");
+    assert_eq!(class_of(200, "{}").word(), "unreadable");
+}
+
+#[test]
+fn a_server_that_cannot_be_reached_is_unreachable() {
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let url = format!("http://127.0.0.1:{port}");
+    assert_eq!(class_at(&url, None).word(), "unreachable");
+}
+
+#[test]
+fn a_read_past_the_deadline_is_a_timeout() {
+    let api = FakeRoutes::start(|_, _| (200, vec![], "[]".into()));
     assert_eq!(
-        classify("GitHub API HTTP 404 for /repos/a/unreachable/pulls: x"),
-        "not-found"
+        class_at(&api.url, Some(Duration::ZERO)).word(),
+        "timeout"
     );
-    assert_eq!(
-        classify("GitHub API HTTP 500 for /repos/a/unexpected/pulls"),
-        "error"
-    );
-    assert_eq!(
-        classify("GitHub API HTTP 403 for /repos/a/b/pulls: forbidden or rate limited"),
-        "forbidden"
-    );
-    assert_eq!(
-        classify("GitHub API unreachable for /repos/a/b/pulls: x"),
-        "unreachable"
-    );
-    assert_eq!(
-        classify("GitHub API sent an unexpected pulls response"),
-        "unreadable"
-    );
-    assert_eq!(classify("deadline: the --timeout of 1s passed"), "timeout");
-    assert_eq!(classify("something else HTTP 404"), "error");
 }
 
 #[test]

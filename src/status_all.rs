@@ -394,32 +394,6 @@ pub fn add_json(doc: &mut Value, list: &[RepoStatus], scan: Option<&ScanOpts>) {
     }
 }
 
-/// Why a GitHub read failed, as one word (the Rust client has no typed error: the class is read from its message).
-pub fn classify(message: &str) -> &'static str {
-    if message.starts_with("deadline:") {
-        return "timeout";
-    }
-    // only the start of the message is read: the rest names the request path (a slug can contain any word)
-    let Some(m) = message.strip_prefix("GitHub API ") else {
-        return "error";
-    };
-    if m.starts_with("HTTP 401") {
-        "unauthorized"
-    } else if m.starts_with("HTTP 403") {
-        "forbidden"
-    } else if m.starts_with("HTTP 404") {
-        "not-found"
-    } else if m.starts_with("HTTP 429") {
-        "rate-limited"
-    } else if m.starts_with("sent unreadable JSON") || m.starts_with("sent an unexpected") {
-        "unreadable"
-    } else if m.starts_with("unreachable") {
-        "unreachable"
-    } else {
-        "error"
-    }
-}
-
 fn number(s: Source) -> String {
     match s {
         Source::Read {
@@ -439,8 +413,8 @@ fn github_cell(s: &RepoStatus, note_code: Option<&str>) -> String {
         cell += " | main red";
     }
     let reason = match (c.prs, c.issues) {
-        (Source::Failed, _) => s.pr_error.as_deref().map(classify),
-        (_, Source::Failed) => s.issue_error.as_deref().map(classify),
+        (Source::Failed, _) => Some(s.pr_error_class.word()),
+        (_, Source::Failed) => Some(s.issue_error_class.word()),
         (Source::NoRemote, _) => Some("no-github-origin"),
         (Source::NotRead, _) | (_, Source::NotRead) => Some(note_code.unwrap_or("not-read")),
         _ => None,

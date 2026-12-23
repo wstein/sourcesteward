@@ -613,11 +613,13 @@ pub struct RepoStatus {
     pub slug: Option<String>,
     pub prs: Vec<OpenPr>,
     pub pr_error: Option<String>,
+    pub pr_error_class: crate::error::Class,
     pub pr_read: bool,
     /// `--review` took part in this repository: its pull requests have a review state or are counted as not read.
     pub review_read: bool,
     pub issues: Option<IssueCounts>,
     pub issue_error: Option<String>,
+    pub issue_error_class: crate::error::Class,
     /// Full open-issue list from GraphQL. None when it was not asked (no token, no GitHub origin).
     pub issue_list: Option<crate::issue_list::Listed>,
     /// The CI of the head of the default branch (`ci-main`); None when it was not read or could not be.
@@ -693,10 +695,12 @@ fn blank(name: String, path: String) -> RepoStatus {
         slug: None,
         prs: vec![],
         pr_error: None,
+        pr_error_class: Default::default(),
         pr_read: false,
         review_read: false,
         issues: None,
         issue_error: None,
+        issue_error_class: Default::default(),
         issue_list: None,
         ci_main: None,
         ci_error: None,
@@ -817,11 +821,17 @@ pub fn read_remote(s: &mut RepoStatus, gh: Option<&Client>) {
                 s.prs = p;
                 s.pr_read = true;
             }
-            Err(e) => s.pr_error = Some(e.to_string().chars().take(200).collect()),
+            Err(e) => {
+                s.pr_error_class = e.class();
+                s.pr_error = Some(e.to_string().chars().take(200).collect());
+            }
         }
         match c.open_issues(&slug) {
             Ok(i) => s.issues = Some(i),
-            Err(e) => s.issue_error = Some(e.to_string().chars().take(200).collect()),
+            Err(e) => {
+                s.issue_error_class = e.class();
+                s.issue_error = Some(e.to_string().chars().take(200).collect());
+            }
         }
         match status_ci::read_ci_main(c, &slug) {
             Ok(m) => s.ci_main = Some(m),

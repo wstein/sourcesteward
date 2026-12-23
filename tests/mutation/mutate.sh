@@ -128,8 +128,8 @@ m L1 "the slug is taken from any URL that contains github.com" src/repo/mod.rs \
   '    if !url.host()?.eq_ignore_ascii_case("github.com") {' '    if false {' \
   slug slug_is_read_from_github_hosts_only
 m O1 "the token is printed in a GitHub error message" src/github.rs \
-  'code => Err(Error::github(format!("GitHub API HTTP {code} for {path}"))),' \
-  'code => Err(Error::github(format!("GitHub API HTTP {code} for {path} (token {})", self.token))),' \
+  'format!("GitHub API HTTP {code} for {path}"),' \
+  'format!("GitHub API HTTP {code} for {path} (token {})", self.token),' \
   github the_token_is_sent_but_never_printed_on_any_status_path
 m O2 "--offline still asks GitHub" src/github.rs \
   '    pub fn discover(offline: bool) -> GithubState {
@@ -2623,8 +2623,8 @@ m AL12 'a failed read gives a total of ? instead of n/a' src/status_all.rs \
 m AL13 'a full page is shown as an exact count' src/status_all.rs \
   '        } => format!("{open}{}", if truncated { "+" } else { "" }),' '        } => format!("{open}{}", if truncated && false { "+" } else { "" }),' \
   status_all a_full_page_is_a_lower_bound
-m AL14 'HTTP 403 is not told from other errors' src/status_all.rs \
-  '    } else if m.starts_with("HTTP 403") {' '    } else if m.starts_with("HTTP 4030") {' \
+m AL14 'HTTP 403 is not told from other errors' src/github.rs \
+  'Class::Forbidden,' 'Class::Other,' \
   status_all github_counts_failed_reads_and_totals
 m AL15 'no repository has an attention mark' src/status_all.rs \
   '        let mark = if status::reasons(s).is_empty() {' '        let mark = if true {' \
@@ -2836,9 +2836,9 @@ m OW45 'oplog write: lock_within reports a lock it did not get as taken' src/opl
 m AL28 'the depth of a repository is not the one of its target' src/cli/status.rs \
   '            s.depth = t.depth;' '            s.depth = 0;' \
   status_all a_submodule_named_like_the_root_directory_has_its_own_key
-m AL29 'the class of a failed read is found anywhere in the message' src/status_all.rs \
-  'm.starts_with("sent an unexpected")' 'message.contains("unexpected")' \
-  status_all the_class_of_a_failed_read_comes_from_the_start_of_the_message
+m AL29 'an unreadable answer is told as any other error' src/error.rs \
+  'Class::Unreadable => "unreadable",' 'Class::Unreadable => "error",' \
+  status_all an_answer_that_is_no_json_or_has_the_wrong_shape_is_unreadable
 m AL30 'a gitlink without a checkout counts for the depth bound' src/repo/mod.rs \
   'subs.iter().any(|p| dir.join(p).join(".git").exists())' '!subs.is_empty()' \
   status_all a_gitlink_without_a_checkout_is_no_depth_limit_notice
@@ -2846,7 +2846,7 @@ m AL31 'the reason of the run is not named in the row' src/status_all.rs \
   'Some(note_code.unwrap_or("not-read"))' 'Some("not-read")' \
   status_all the_row_names_why_github_was_not_read_and_which_read_failed
 m AL32 'the reason of a failed issue read is not named in the row' src/status_all.rs \
-  '(_, Source::Failed) => s.issue_error.as_deref().map(classify),' '(_, Source::Failed) => None,' \
+  '(_, Source::Failed) => Some(s.issue_error_class.word()),' '(_, Source::Failed) => None,' \
   status_all the_row_names_why_github_was_not_read_and_which_read_failed
 m AL33 'a PATH is allowed with --stats' src/cli/status.rs \
   '"review", "stats", "verbose"])]' '"review", "verbose"])]' \

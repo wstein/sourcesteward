@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::auth::{self, TokenSource};
-use crate::error::{Error, Result};
+use crate::error::{Class, Error, Result};
 
 pub mod lint_reads;
 pub mod reads;
@@ -449,7 +449,9 @@ impl Client {
     /// GET returning the JSON body, or `None` for 404 (the one status callers treat as an answer).
     fn get_optional(&self, url: &str) -> Result<Option<Value>> {
         let path = url.trim_start_matches(self.base.as_str());
-        let timeout = self.time_left().map_err(Error::github)?;
+        let timeout = self
+            .time_left()
+            .map_err(|e| Error::github_class(Class::Timeout, e))?;
         let started = Instant::now();
         let sent = self
             .agent
@@ -462,8 +464,11 @@ impl Client {
             .header("X-GitHub-Api-Version", "2022-11-28")
             .call()
             .map_err(|e| match self.deadline_passed() {
-                Some(total) => Error::github(deadline_message(total)),
-                None => Error::github(format!("GitHub API unreachable for {path}: {e}")),
+                Some(total) => Error::github_class(Class::Timeout, deadline_message(total)),
+                None => Error::github_class(
+                    Class::Unreachable,
+                    format!("GitHub API unreachable for {path}: {e}"),
+                ),
             });
         let rate = sent.as_ref().ok().and_then(|r| rate_from(r.headers()));
         self.record(path, started.elapsed(), rate);
@@ -473,16 +478,28 @@ impl Client {
         }
         match resp.status().as_u16() {
             200 => Ok(Some(resp.body_mut().read_json::<Value>().map_err(|e| {
-                Error::github(format!("GitHub API sent unreadable JSON for {path}: {e}"))
+                Error::github_class(
+                    Class::Unreadable,
+                    format!("GitHub API sent unreadable JSON for {path}: {e}"),
+                )
             })?)),
             404 => Ok(None),
-            401 => Err(Error::github(format!(
-                "GitHub API HTTP 401 for {path}: token rejected; set a valid GH_TOKEN or log in to GitHub with gh"
-            ))),
-            403 => Err(Error::github(format!(
-                "GitHub API HTTP 403 for {path}: forbidden or rate limited; retry later or check the token scopes"
-            ))),
-            code => Err(Error::github(format!("GitHub API HTTP {code} for {path}"))),
+            401 => Err(Error::github_class(
+                Class::Unauthorized,
+                format!("GitHub API HTTP 401 for {path}: token rejected; set a valid GH_TOKEN or log in to GitHub with gh"),
+            )),
+            403 => Err(Error::github_class(
+                Class::Forbidden,
+                format!("GitHub API HTTP 403 for {path}: forbidden or rate limited; retry later or check the token scopes"),
+            )),
+            code => Err(Error::github_class(
+                if code == 429 {
+                    Class::RateLimited
+                } else {
+                    Class::Other
+                },
+                format!("GitHub API HTTP {code} for {path}"),
+            )),
         }
     }
 
@@ -550,10 +567,13 @@ impl Client {
 
     fn get(&self, url: &str) -> Result<Value> {
         self.get_optional(url)?.ok_or_else(|| {
-            Error::github(format!(
-                "GitHub API HTTP 404 for {}: not found, or the token has no access to it",
-                url.trim_start_matches(self.base.as_str())
-            ))
+            Error::github_class(
+                Class::NotFound,
+                format!(
+                    "GitHub API HTTP 404 for {}: not found, or the token has no access to it",
+                    url.trim_start_matches(self.base.as_str())
+                ),
+            )
         })
     }
 
@@ -568,9 +588,12 @@ impl Client {
         let list = self.get(&format!(
             "{api}/repos/{slug}/pulls?state=open&per_page={PAGE}"
         ))?;
-        let items = list
-            .as_array()
-            .ok_or_else(|| Error::github("GitHub API sent an unexpected pulls response"))?;
+        let items = list.as_array().ok_or_else(|| {
+            Error::github_class(
+                Class::Unreadable,
+                "GitHub API sent an unexpected pulls response",
+            )
+        })?;
         let mut prs: Vec<OpenPr> = items
             .iter()
             .map(|p| OpenPr {
@@ -628,9 +651,12 @@ impl Client {
         let v = self.get(&format!(
             "{api}/repos/{slug}/issues?state=open&per_page={PAGE}"
         ))?;
-        let items = v
-            .as_array()
-            .ok_or_else(|| Error::github("GitHub API sent an unexpected issues response"))?;
+        let items = v.as_array().ok_or_else(|| {
+            Error::github_class(
+                Class::Unreadable,
+                "GitHub API sent an unexpected issues response",
+            )
+        })?;
         let issues: Vec<&Value> = items
             .iter()
             .filter(|i| i.get("pull_request").is_none())
@@ -663,9 +689,12 @@ impl Client {
             let v = self.get(&format!(
                 "{api}/repos/{slug}/pulls?state=all&sort=created&direction=desc&per_page=100&page={page}"
             ))?;
-            let items = v
-                .as_array()
-                .ok_or_else(|| Error::github("GitHub API sent an unexpected pulls response"))?;
+            let items = v.as_array().ok_or_else(|| {
+                Error::github_class(
+                    Class::Unreadable,
+                    "GitHub API sent an unexpected pulls response",
+                )
+            })?;
             if items.is_empty() {
                 break;
             }
@@ -707,12 +736,20 @@ impl Client {
             "{api}/repos/{slug}/pulls/{number}/commits?per_page={PAGE}"
         ))?;
         let items = v.as_array().ok_or_else(|| {
-            Error::github("GitHub API sent an unexpected pull request commits response")
+            Error::github_class(
+                Class::Unreadable,
+                "GitHub API sent an unexpected pull request commits response",
+            )
         })?;
         if items.len() >= PAGE {
             return Ok(PrCommitsRead::TooMany);
         }
-        let bad = || Error::github("GitHub API sent an unreadable pull request commit");
+        let bad = || {
+            Error::github_class(
+                Class::Unreadable,
+                "GitHub API sent an unreadable pull request commit",
+            )
+        };
         let mut out = Vec::with_capacity(items.len());
         for c in items {
             let id = c["sha"]

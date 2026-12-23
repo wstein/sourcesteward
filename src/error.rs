@@ -12,9 +12,41 @@ pub enum Kind {
     Usage,
 }
 
+/// Why a GitHub read failed; `stw status PATH..` shows it as one word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Class {
+    #[default]
+    Other,
+    /// The `--timeout` of the run passed.
+    Timeout,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    RateLimited,
+    /// The answer was no JSON or did not have the expected shape.
+    Unreadable,
+    Unreachable,
+}
+
+impl Class {
+    pub fn word(self) -> &'static str {
+        match self {
+            Class::Other => "error",
+            Class::Timeout => "timeout",
+            Class::Unauthorized => "unauthorized",
+            Class::Forbidden => "forbidden",
+            Class::NotFound => "not-found",
+            Class::RateLimited => "rate-limited",
+            Class::Unreadable => "unreadable",
+            Class::Unreachable => "unreachable",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Error {
     kind: Kind,
+    class: Class,
     message: String,
 }
 
@@ -24,6 +56,7 @@ impl Error {
     pub fn new(kind: Kind, message: impl Into<String>) -> Error {
         Error {
             kind,
+            class: Class::Other,
             message: message.into(),
         }
     }
@@ -33,11 +66,21 @@ impl Error {
     pub fn github(message: impl Into<String>) -> Error {
         Error::new(Kind::GitHub, message)
     }
+    /// A failed GitHub read whose cause is known.
+    pub fn github_class(class: Class, message: impl Into<String>) -> Error {
+        Error {
+            class,
+            ..Error::github(message)
+        }
+    }
     pub fn usage(message: impl Into<String>) -> Error {
         Error::new(Kind::Usage, message)
     }
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+    pub fn class(&self) -> Class {
+        self.class
     }
 }
 
