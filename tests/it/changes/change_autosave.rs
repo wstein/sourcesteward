@@ -237,7 +237,7 @@ fn a_publish_with_a_full_integration_ref_refuses_before_saving() {
     );
     assert_eq!(doc["error"]["code"], "bad-branch", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
-    assert!(message.ends_with("without refs/heads/, as main"), "{doc}");
+    assert_eq!(message, "branch name refs/heads/main is not allowed", "{doc}");
     no_auto_save(&doc);
     assert_eq!(doc["writes"], serde_json::json!([]), "{doc}");
     assert_eq!(saved_head(&fx, &id), saved);
