@@ -2111,10 +2111,17 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
         out.push_str(&format!("      {summary}\n"));
     }
     if let Some(rows) = changes["items"].as_array() {
+        // ids have different lengths: the column is as wide as the longest one shown
+        let width = rows
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .map(str::len)
+            .fold("Stw-Id".len(), usize::max);
         if !rows.is_empty() {
-            out.push_str(
-                "      Stw-Id       Phase               CR  Commits   +LOC   -LOC Files  Title\n",
-            );
+            out.push_str(&format!(
+                "      {:width$} Phase               CR  Commits   +LOC   -LOC Files  Title\n",
+                "Stw-Id"
+            ));
         }
         for row in rows {
             let number = |value: &Value| {
@@ -2149,7 +2156,7 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
                 .take(70)
                 .collect();
             out.push_str(&format!(
-                "      {:12} {:19} {:>3}  {:>6} {:>6} {:>6} {:>5}  {}",
+                "      {:width$} {:19} {:>3}  {:>6} {:>6} {:>6} {:>5}  {}",
                 row["id"].as_str().unwrap_or("?"),
                 row["phase"].as_str().unwrap_or("unknown"),
                 vote,

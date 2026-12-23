@@ -684,3 +684,26 @@ fn an_unread_entry_of_the_worktree_list_alone_is_a_reason() {
     read.worktree_list.as_mut().unwrap()[0].unread = true;
     assert!(stw::status::reasons(&read).contains(&unknown));
 }
+
+#[test]
+fn the_id_column_of_the_open_changes_fits_ids_of_12_and_13_characters() {
+    let fx = fixture();
+    let (long, _) = saved_change(&fx.path);
+    let short = "K7M39QW2X4TB";
+    crate::changes::change_id_length::record(&fx, short);
+    let out = status_args(&fx.path, &[]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let header = text.lines().find(|l| l.contains("Stw-Id ")).unwrap();
+    // the column of the phase: the first character after the id and its padding
+    let phase = |id: &str| {
+        let row = text.lines().find(|l| l.trim_start().starts_with(id)).unwrap();
+        let after = row.find(id).unwrap() + id.len();
+        after + row[after..].len() - row[after..].trim_start().len()
+    };
+    assert_eq!(long.len(), 13);
+    assert_eq!(
+        (phase(&long), phase(short)),
+        (header.find("Phase").unwrap(), header.find("Phase").unwrap()),
+        "{text}"
+    );
+}
