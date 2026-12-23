@@ -54,7 +54,7 @@ does not check it.
 
 ## `stw undo`
 
-`sync`, `tidy apply`, `absorb --apply`, `restack apply`, `change commit` and `change absorb --apply` write an operation
+`sync`, `tidy apply`, `restack apply`, `change commit` and `change absorb --apply` write an operation
 record before they change a ref (`<git dir>/stw/journal/<id>.json`, for the `HEAD` of a Change worktree
 `<id>.head.json` with holds below `refs/stw/op-head/`; see below). For a ref entry with an old value (`Some(before)`),
 `refs/stw/op/<id>/<n>` holds that value. A completed entry with a new value (`Some(after)`)

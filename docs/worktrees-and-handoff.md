@@ -303,8 +303,9 @@ on top, or start a new Change from the earlier head. A first reset to the base o
 
 ### Fold into a Change: `stw change absorb`
 
-`stw absorb` puts the staged hunks into the unpushed commits that own the changed lines. In the worktree of a Change
-the same job has a narrower scope: `stw change absorb` folds only into the commits of this Change.
+`stw change absorb` puts the staged hunks into the commits that own the changed lines. In the worktree of a Change it
+folds only into the commits of this Change; on a topic branch without a Change see
+[the plan and the fold](#stw-change-absorb-the-plan-and-the-fold).
 
 ```sh
 git add -- path/to/file
@@ -315,14 +316,14 @@ stw change save
 
 - The stack is the base of the Change (its record) up to the HEAD of the worktree, the first-parent chain, also the
   commits not saved yet. A remote-tracking branch or another local branch does not cut it, and there is no `--base`
-  and no `--max-stack`: the border is the Change. A merge commit or a commit of another author ends the stack, as in
-  `stw absorb`.
+  and no `--max-stack`: the border is the Change. A merge commit or a commit of another author ends the stack, as on a
+  topic branch.
 - A commit that is reachable only through a merge (its second parent) is not in the stack: a hunk of such a commit is
   `outside-change`, and a merge commit ends the stack.
 - A hunk whose removed lines come from a commit outside the stack (the base, the target, any older commit) is not
   folded: the plan names it `outside-change` and skips it. It stays staged.
-- Options as for `stw absorb`: the plan is the default (`--plan` is accepted), `--apply --plan-sum SUM` folds it,
-  `--ambiguous-newest`, `--json` or `--human`. The plan and the fold are the code of `stw absorb`.
+- The plan is the default (`--plan` is accepted), `--apply --plan-sum SUM` folds it, `--ambiguous-newest`, `--json` or
+  `--human`.
 - The fold writes `refs/stw/backup/<run>/1`, the op log and the detached HEAD of the worktree (reflog entry
   `absorb: ...`). It does not touch the index or the files. The way back is `stw undo` in the worktree (the output
   names the operation): HEAD moves, the staged hunks stay staged. It is refused once `stw change save` recorded the
@@ -333,7 +334,7 @@ stw change save
   and there is one work head, so `stw change land` sees no second tip. Several folds, and commits between them, before one
   save are followed through the reflog the same way. Commits made after the last save and folded into
   are replaced as well. Without the save the record is not changed and has no second tip either.
-- Outside the detached worktree of a Change the command refuses with `not-a-change` and names `stw absorb`.
+- A closed (landed or abandoned) Change is refused with `change-closed`; `--base` and `--max-stack` are a usage error.
 `stw change save` stores for each new head whether it replaces the old one (`supersedes`). A rewrite that the save
 did not recognise at that time (for example a rebase with conflict resolution followed by commits) leaves the old head
 as a second work head, and `stw change land` then refuses with `review-outdated` or `several-work-heads`. Later saves
@@ -504,10 +505,10 @@ JSON (schema 2): `schema_version`, `command: "prove"`, `verdict`, `proved`, `pr`
 resolve), `input[]` and `checks[]` (each `{id,state,via,reasons[],detail,items[]}`), `reasons[]` (all reasons that apply),
 `hint` (the `--base` hint or null) and `line` (the `Carried-over:` line for `proved`, else null).
 
-## `stw absorb plan`
+## `stw change absorb`: the plan and the fold
 
 **Purpose.** After review feedback or a late fix, the staged hunks belong back into the commits that introduced the lines.
-`stw absorb` computes the PLAN of that: for every staged hunk the commit that owns it (or why none does), the `fixup!`
+`stw change absorb` computes the PLAN of that: for every staged hunk the commit that owns it (or why none does), the `fixup!`
 commits that would fold the hunks in (one per target commit, hunks named) and how many commits would get new SHAs. It folds
 nothing: no add, commit, rebase, ref, file, object or index refresh, no network, no hook, no editor. `--apply --plan-sum SUM`
 folds that plan: the checksum is recomputed and a mismatch writes nothing (exit 1, `plan-sum-mismatch`). A match rewrites the commits in memory. Before the branch ref moves, the new tip tree must equal the
@@ -515,25 +516,30 @@ old HEAD tree plus exactly the absorbed hunks, and the index must already be the
 (absorbed paths no longer staged, every other staged path still staged). Apply does not write the
 work tree, so an unstaged edit stays byte for byte. Then HEAD is copied to `refs/stw/backup/<run>/1`
 and that update is appended to the op log, and the branch ref moves. The output names
-`stw oplog undo <ref> --to <old> --expect <new> [--keep] --yes` (`--keep` only when the work tree
-matched the index). `--apply` without `--plan-sum` is
+`stw undo <id>` (the operation of the journal). `--apply` without `--plan-sum` is
 `plan-sum-required` (exit 1), not an unknown flag. New behavior without a Go counterpart; the specification, the 64 counter-proofs
 of the Python spike and the comparison with git-absorb are in `spikes/stw/absorb/README.md` (continuation of Spec 018,
 "Fix up"); decisions D-20261119-07 to D-20261119-11 and D-20261119-12 to D-20261119-20 (`dayboard/DECISIONS.md`): git-absorb is parked (-12); the later apply is native in Rust, fixups written with gix, rewrite by `git rebase --autosquash` with `GIT_SEQUENCE_EDITOR=true`, an op log snapshot first, git-absorb is never called, the BSD-3 notice stays (-13); no flag is the read-only plan, writing only with `--apply` and the plan checksum (Q1, -14); nothing staged is exit 1 `nothing-staged` (Q2, -15); an ambiguous hunk is skipped, `--ambiguous-newest` takes the newest (Q4, -16); one fixup per target commit (Q8, -17); a partial clone with missing objects is `partial-clone-unsupported`, no lazy fetch (Q11, -18); Q3, Q5, Q6, Q7, Q9, Q10, Q12 and Q13 follow the recommendations of the spike README (-19); order: live acceptance of the spike first, this read-only port in parallel, the apply only after the owner accepted the spike and the answers (-20).
 
+**Where it works.** In the detached worktree of an open Change (see "Fold into a Change" above), and on a topic branch
+without a Change. On a topic branch it refuses the default and integration branches (`main`, `master` and the branch
+`origin/HEAD` names, case ignored, also through a symbolic alias) with `default-branch`, a detached HEAD with
+`detached-head`; the commits of a local default branch are never targets, with `--base` too. The top-level `stw absorb`
+was removed: it exits 2 with `command-removed`, names `stw change absorb` and changes nothing.
+
 ```
-stw absorb [--plan] [--apply --plan-sum SUM] [--base REV] [--max-stack N] [--ambiguous-newest] [--human | --json] [--root PATH] [--repo NAME]
+stw change absorb [--plan] [--apply --plan-sum SUM] [--base REV] [--max-stack N] [--ambiguous-newest] [--human | --json] [-C PATH] [--root PATH] [--repo NAME]
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | (none), `--plan`, `--human` | the plan as text, one line per fact (the default); `--plan` is accepted next to `--apply` |
-| `--apply --plan-sum SUM` | fold the plan whose `plan_sum` is SUM. A mismatch writes nothing. The output names the backup ref and `stw oplog undo` |
+| `--apply --plan-sum SUM` | fold the plan whose `plan_sum` is SUM. A mismatch writes nothing. The output names the backup ref and `stw undo` |
 | `--json` | the plan as one JSON document (not with `--human`) |
-| `--base REV` | the stack is `REV..HEAD`; REV must be an ancestor of HEAD; the stack limit does not apply |
-| `--max-stack N` | at most N commits in the stack, default 10 (the default of git-absorb; its `absorb.maxStack` is not read) |
+| `--base REV` | topic branch only: the stack is `REV..HEAD`; REV must be an ancestor of HEAD; the stack limit does not apply |
+| `--max-stack N` | topic branch only: at most N commits in the stack, default 10 (the default of git-absorb; its `absorb.maxStack` is not read) |
 | `--ambiguous-newest` | a hunk whose lines come from several commits goes to the newest of them (the behavior of git-absorb) instead of being skipped as `ambiguous` |
-| `--root PATH`, `--repo NAME` | as for `prove` and `restack plan`: the repository is the one of the current directory unless `--repo` names another of the workspace |
+| `-C PATH`, `--root PATH`, `--repo NAME` | as for the other `change` commands and `prove` and `restack plan`: the repository is the one of the current directory unless `--repo` names another of the workspace |
 
 There is no `--offline`: nothing leaves the machine. Git only; `jj` and GitButler checkouts are refused.
 
@@ -551,8 +557,9 @@ here), `ambiguous` (the removed lines come from two or more commits; the target 
 the stack), `published` (from a commit a remote-tracking branch contains), `foreign` (from a commit by another author;
 priority published, foreign, outside-range).
 
-**Output** (`schema_version` 1; keys are added, never renamed). Keys in this order, all always present: `schema_version`,
-`command` (`absorb`), `mode` (`plan`), `head`, `branch`, `index_digest` (SHA-256 of `git ls-files -s -z`), `base` (as given or
+**Output** (`schema_version` 3, the envelope of the `change` commands; keys are added, never renamed). Keys in this order,
+all always present: `schema_version`, `command` (`change absorb`), `outcome`, `writes`, `operation`, `undo`, `next`,
+`mode` (`plan`), `head`, `branch`, `index_digest` (SHA-256 of `git ls-files -s -z`), `base` (as given or
 null), `max_stack`, `stack` (`sha`, `subject`, newest first), `stack_end` (`root`, `merge`, `foreign`, `limit`, `base`,
 `published`, `branch`), `hunks` (`id` `h1`.., `path`, `old` and `new` `{start, count}` as in `@@ -a,b +c,d @@`, `assignment`
 `absorbed`|`skipped`, `target` `{sha, subject}`|null, `basis`, `reason`, `origins` `[{sha, subject, lines}]`), `files_skipped`
@@ -560,19 +567,20 @@ null), `max_stack`, `stack` (`sha`, `subject`, newest first), `stack_end` (`root
 `subject` `fixup! <subject>` or `fixup! <full SHA>` when the subject is not unique in the stack, `hunks`), `rewrite` (`count`,
 `commits`: the old SHAs of the target commits and all their descendants, oldest first; `ref`; `new_shas`: null, the successors
 are unknown before the fold), `summary`, `effects` (`writes: []`, `index_refresh`, `network`, `hooks`, `prompts`: all empty or
-false), `plan_sum`. `plan_sum` is the SHA-256 over the whole document (ref, index digest, hunks with assignment and reason,
+false), `plan_sum`. In the worktree of a Change the plan also has `change`. `plan_sum` is the SHA-256 over the whole plan (ref, index digest, hunks with assignment and reason,
 fixups, rewrite), the options and the paths unmasked, as sorted-key compact JSON with ASCII escapes (the encoding of the spike,
 `absorb::canonical_json`); a fold would recompute the plan and refuse on another checksum. The unmasked paths add nothing a
 changed path does not already change in the document (the index digest covers them); they are in the sum as specified. Paths,
 subjects and the branch name are masked in text and JSON: control, bidi and zero-width characters, line and paragraph
 separators and every byte of an invalid UTF-8 sequence become `?`. The text lists the same facts (`absorb plan (read-only): head
 .. on .. , stack n commit(s), ends at ..`, `h1 path -3,1 +3,2 -> sha7 subject (basis)` or `.. skipped: reason`, `file path
-skipped: reason`, `fixup! subject <- h1, h3`, `rewrite: n commit(s) get new SHAs (oldest sha7); nothing was written`) and names no
-command. The same state gives the same bytes (no time, no random, `LC_ALL=C` for blame).
+skipped: reason`, `fixup! subject <- h1, h3`, `rewrite: n commit(s) get new SHAs (oldest sha7); nothing was written`), then,
+when a hunk can be folded, the `next` command with the checksum. The same state gives the same bytes (no time, no random, `LC_ALL=C` for blame).
 
 **Exit codes and error codes.** 0: a plan was produced, also when every hunk is skipped. 1: a refusal with a typed code (on stderr
-as `stw absorb: <code>: <message>`; with `--json` also the document `{"schema_version":1,"command":"absorb","error":{"code","message"}}`
-on stdout). 2: usage error (unknown flag, `--plan-sum` without `--apply`, `--max-stack 0`, no repository). `--apply` without `--plan-sum` is exit 1 `plan-sum-required`.
+as `error: <code>: <message>`; with `--json` instead the document with `outcome` and `error` `{"code","message","next"}`
+on stdout). 2: usage error (unknown flag, `--plan-sum` without `--apply`, `--max-stack 0`, `--base` or `--max-stack` in a
+Change, no repository). `--apply` without `--plan-sum` is exit 1 `plan-sum-required`.
 
 | Code | Meaning |
 | --- | --- |
@@ -581,6 +589,7 @@ on stdout). 2: usage error (unknown flag, `--plan-sum` without `--apply`, `--max
 | `sparse-index-unsupported` | the index has sparse directory entries; expand the index before planning |
 | `not-owned` | HEAD itself is by another author |
 | `published` | HEAD itself is contained in a remote-tracking branch |
+| `default-branch`, `change-closed` | HEAD is on the default branch; the worktree belongs to a closed Change |
 | `no-commits`, `detached-head`, `no-identity`, `bad-base` | no commit yet; HEAD on no branch; `user.name` or `user.email` unset; `--base` is no commit or no ancestor of HEAD |
 | `environment-override` | `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or `GIT_OBJECT_DIRECTORY` is set and not empty |
 | `unsupported-backend`, `ambiguous-backend`, `invalid-metadata` | a `.jj` directory (in the working directory or above it up to the repository root) or GitButler metadata (`.git/gitbutler`, `refs/gitbutler/*`, `refs/heads/gitbutler/workspace`); both; a `.jj` that is no directory. Detected first; no fallback to Git writes |

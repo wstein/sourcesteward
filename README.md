@@ -15,8 +15,8 @@ hand off work without losing the difference between staged and unstaged
 changes.
 
 > **Experimental software, provided without warranty.** Preview commands
-> such as `stw absorb` and `stw restack plan` leave the repository untouched.
-> Commands such as `stw absorb --apply` can rewrite Git history. Review the
+> such as `stw change absorb` and `stw restack plan` leave the repository untouched.
+> Commands such as `stw change absorb --apply` can rewrite Git history. Review the
 > plan and try write operations on a disposable clone first.
 
 ## Motivation
@@ -40,13 +40,14 @@ stw --version
 ### Put staged fixes into the commits they belong to
 
 ```sh
-stw absorb --json
+stw change absorb
 ```
 
-Stage the intended edits first. `absorb` shows which local, unpublished
-commit would receive each hunk, which hunks it would skip, and how many
+Stage the intended edits first, on a topic branch or in the worktree of a
+Change. `change absorb` shows which of your unpublished
+commits would receive each hunk, which hunks it would skip, and how many
 commit SHAs would change. To apply the reviewed plan, pass its checksum to
-`stw absorb --apply --plan-sum <sum>`. Apply rechecks the plan and the
+`stw change absorb --apply --plan-sum <sum>`. Apply rechecks the plan and the
 resulting tree, leaves unstaged edits in place, and records a backup ref and
 an undo command.
 

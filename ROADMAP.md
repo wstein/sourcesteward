@@ -41,6 +41,7 @@ Last reviewed: 2026-12-21 (after [PR #80](https://github.com/wstein/sourcestewar
 | Automatic sparse worktrees | Sparse checkout is [not covered by tests](docs/development.md) and is refused by `stw oplog undo --keep`. |
 | Rule filtering by path glob | It belongs to the agent rules, not to a Git tool. |
 | `stw change land --squash` | `land` stays fast-forward only. The tool offers the mechanics; the history policy is up to the people and the rules (D-20261221-12). |
+| A top-level `stw absorb` | Removed. `stw change absorb` does its work in the worktree of a change and on a topic branch; the old name exits 2 and names it. |
 | A top-level `stw amend` | `stw change commit --amend`, `stw change absorb` and `stw change rewrite` (reword) cover it inside a change (D-20261221-13). |
 | Automatic retargeting of child pull requests | It writes to GitHub. `watch` reports the event; a person or an agent runs the command. |
 

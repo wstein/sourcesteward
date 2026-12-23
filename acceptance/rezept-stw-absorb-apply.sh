@@ -13,7 +13,7 @@ git config maintenance.auto false
 awk 'BEGIN {for(i=1;i<=20;i++) print "line " i}' > a.txt
 git add a.txt
 git commit -qm base
-git branch keep
+git switch --quiet -c topic
 sed '1s/.*/topic/' a.txt > "$temp/topic"
 cp "$temp/topic" a.txt
 git commit -qam topic
@@ -27,9 +27,9 @@ printf 'untracked\n' > local.txt
 cp a.txt "$temp/worktree"
 cp local.txt "$temp/untracked"
 cp .git/index "$temp/index"
-"$stw" absorb --json > "$temp/plan.json"
-sum=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema_version"] == 1 and d["summary"]["absorbed"] == d["summary"]["skipped"] == 1, d; print(d["plan_sum"])' "$temp/plan.json")
-"$stw" absorb --apply --plan-sum "$sum" --json | tee "$temp/apply.json"
+"$stw" change absorb --json > "$temp/plan.json"
+sum=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema_version"] == 3 and d["summary"]["absorbed"] == d["summary"]["skipped"] == 1, d; print(d["plan_sum"])' "$temp/plan.json")
+"$stw" change absorb --apply --plan-sum "$sum" --json | tee "$temp/apply.json"
 new=$(git rev-parse HEAD)
 test "$old" != "$new"
 python3 - "$temp/apply.json" "$old" "$new" <<'PY'
