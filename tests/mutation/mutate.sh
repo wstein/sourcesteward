@@ -5669,17 +5669,17 @@ m AB98 'the removed stw absorb exits 0' src/cli/absorb.rs \
 m AB99 'the error document of the removed command is printed without --json' src/cli/absorb.rs \
   'a.args.iter().any(|arg| arg == "--json")' 'true' \
   change_absorb the_top_level_command_is_removed_and_changes_nothing
-# stw change absorb on a topic branch and its refusals (src/change/absorb.rs, the protected commits in src/absorb.rs)
+# stw change absorb on a topic branch and its refusals (src/change/absorb.rs, src/change/defaults.rs, the protected commits in src/absorb.rs)
 m CA1 'change absorb writes the default branch' src/change/absorb.rs \
   'if named(&names, &name) {' 'if false {' \
   change_absorb on_the_default_branch_it_refuses
-m CA2 'only main and master are protected, not the branch a remote HEAD names' src/change/absorb.rs \
+m CA2 'only main and master are protected, not the branch a remote HEAD names' src/change/defaults.rs \
   'out.extend(publish::head_branch(ctx, &remote.to_string()));' 'let _ = remote;' \
   change_absorb on_the_branch_that_origin_names_as_default_it_refuses
-m CA10 'only origin is asked for its default branch' src/change/absorb.rs \
+m CA10 'only origin is asked for its default branch' src/change/defaults.rs \
   'publish::head_branch(ctx, &remote.to_string())' 'publish::head_branch(ctx, &remote.to_string()).filter(|_| remote.to_string() == "origin")' \
   change_absorb the_default_branch_of_a_clone_with_another_remote_name_is_refused
-m CA11 'init.defaultBranch is no default branch' src/change/absorb.rs \
+m CA11 'init.defaultBranch is no default branch' src/change/defaults.rs \
   'out.extend(configured.map(|name| name.to_string()));' 'let _ = configured;' \
   change_absorb the_configured_default_branch_is_refused
 m CA16 'a reopened change folds its landed commits' src/change/absorb.rs \
