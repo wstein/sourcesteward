@@ -153,3 +153,20 @@ fn an_interrupted_undo_is_finished_by_the_next_one() {
         run(&ws, &["redo"], 0);
     }
 }
+
+#[test]
+fn undo_of_an_absorb_returns_the_head_before_the_fold() {
+    let (_fx, _id, ws) = saved();
+    let before = head(&ws);
+    let done = fold(&ws);
+    let op = done["operation"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{done}"));
+    assert_eq!(done["way_back"], format!("stw undo {op}"), "{done}");
+    let folded = head(&ws);
+    run(&ws, &["undo", op], 0);
+    assert_eq!(head(&ws), before);
+    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "f");
+    run(&ws, &["redo"], 0);
+    assert_eq!(head(&ws), folded);
+}

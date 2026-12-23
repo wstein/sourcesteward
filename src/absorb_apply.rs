@@ -61,11 +61,7 @@ impl Applied {
     }
 
     fn way_back(&self) -> String {
-        if self.change.is_some() {
-            way_back_change(&self.old_head)
-        } else {
-            way_back(&self.operation)
-        }
+        way_back(&self.operation)
     }
 
     pub fn render_human(&self) -> String {
@@ -91,16 +87,10 @@ impl Applied {
     }
 }
 
-/// The way back: the operation is in the common journal, `stw undo` moves the branch only (index and files are not
+/// The way back: the operation is in the common journal, `stw undo` moves the branch or HEAD only (index and files are not
 /// touched by an absorb), so a staged change that is left over does not matter.
 fn way_back(operation: &str) -> String {
     format!("stw undo {operation}")
-}
-
-/// The way back of a fold in a change worktree: only the detached HEAD moves, so a soft reset to the old head is the undo
-/// (index and files are not touched).
-fn way_back_change(old_head: &str) -> String {
-    format!("git reset --soft {old_head}")
 }
 
 fn fail(code: &'static str, message: impl Into<String>) -> Fail {
@@ -214,32 +204,39 @@ pub fn apply(
             "the index changed while apply ran; the branch was not moved",
         ));
     }
-    // `stw undo` and `stw oplog undo` move local branches only: the detached HEAD of a change has no journal record
+    // the detached HEAD of a change is recorded with its worktree: `stw undo` moves it only there
     let workdir = repo.workdir().unwrap_or(dir).to_path_buf();
-    let mut journal = None;
-    if change.is_none() {
-        let mut j = crate::journal::Journal::begin(
+    let mut j = crate::journal::Journal::begin(
+        &repo,
+        crate::journal::new_id("absorb"),
+        "absorb",
+        &workdir,
+        "",
+    );
+    j.rec.change = change.clone().unwrap_or_default();
+    let head_worktree = if change.is_some() {
+        crate::output::p2s(&workdir)
+    } else {
+        String::new()
+    };
+    let entry = j
+        .prepare_ref(
             &repo,
-            crate::journal::new_id("absorb"),
-            "absorb",
-            &workdir,
-            "",
-        );
-        let entry = j
-            .prepare_ref(&repo, reference, Some(old_head), Some(tip), false, "")
-            .map_err(|e| {
-                fail(
-                    "journal-failed",
-                    format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
-                )
-            })?;
-        journal = Some((j, entry));
-    }
+            reference,
+            Some(old_head),
+            Some(tip),
+            false,
+            &head_worktree,
+        )
+        .map_err(|e| {
+            fail(
+                "journal-failed",
+                format!("the branch was not moved ({e}); the backup {backup_ref} stays"),
+            )
+        })?;
     if let Err(e) = move_branch(&repo, reference, old_head, tip, change.is_some()) {
-        if let Some((j, entry)) = journal.as_mut() {
-            let _ = j.finish_ref(&repo, *entry, crate::journal::STATE_FAILED, None);
-            let _ = j.finish();
-        }
+        let _ = j.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
+        let _ = j.finish();
         return Err(fail(
             "apply-failed",
             format!(
@@ -267,10 +264,8 @@ pub fn apply(
                         new: Some(old_head),
                     },
                 );
-                if let Some((j, entry)) = journal.as_mut() {
-                    let _ = j.finish_ref(&repo, *entry, crate::journal::STATE_FAILED, None);
-                    let _ = j.finish();
-                }
+                let _ = j.finish_ref(&repo, entry, crate::journal::STATE_FAILED, None);
+                let _ = j.finish();
                 format!("the branch was moved back to {}", old_head)
             }
             Err(error) => format!("could not move the branch back to {} ({error})", old_head),
@@ -280,19 +275,16 @@ pub fn apply(
             format!("{reason}; {outcome}; backup {backup_ref}"),
         ));
     }
-    let mut operation = String::new();
-    if let Some((j, entry)) = journal.as_mut() {
-        j.finish_ref(&repo, *entry, crate::journal::STATE_COMPLETED, Some(tip))
-            .and_then(|()| j.finish())
-            .map_err(|e| {
-                fail(
-                    "journal-failed",
-                    format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
-                )
-            })?;
-        crate::journal::retain(&repo, crate::journal::now_secs());
-        operation = j.id().to_string();
-    }
+    j.finish_ref(&repo, entry, crate::journal::STATE_COMPLETED, Some(tip))
+        .and_then(|()| j.finish())
+        .map_err(|e| {
+            fail(
+                "journal-failed",
+                format!("the branch moved to {tip}, but its record stays unfinished: {e}"),
+            )
+        })?;
+    crate::journal::retain(&repo, crate::journal::now_secs());
+    let operation = j.id().to_string();
     Ok(Applied {
         operation,
         old_head: old_head.to_string(),

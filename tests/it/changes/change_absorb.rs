@@ -138,21 +138,6 @@ fn apply_rewrites_only_the_commits_of_the_change_and_moves_the_worktree_head() {
 }
 
 #[test]
-fn the_named_way_back_restores_the_head_and_leaves_the_staged_change() {
-    let (_fx, _id, ws, text) = two_commit_change();
-    let before = git(&ws, &["rev-parse", "HEAD"]);
-    stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
-    let sum = plan(&ws, &[])["plan_sum"].as_str().unwrap().to_string();
-    let done = json(&ws, &["absorb", "--apply", "--plan-sum", &sum], 0);
-    let back = done["way_back"].as_str().unwrap();
-    assert_eq!(back, format!("git reset --soft {before}"), "{done}");
-    assert!(git(&ws, &["diff", "--cached", "--name-only"]).is_empty(), "the fold took the staged hunk");
-    git(&ws, &["reset", "--soft", &before]);
-    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
-    assert_eq!(git(&ws, &["diff", "--cached", "--name-only"]), "f");
-}
-
-#[test]
 fn a_wrong_checksum_and_a_missing_one_write_nothing() {
     let (_fx, _id, ws, text) = two_commit_change();
     let before = git(&ws, &["rev-parse", "HEAD"]);
