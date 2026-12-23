@@ -244,6 +244,35 @@ pub(super) fn own_commits(
     Ok(out)
 }
 
+/// Is `base` proven to bound the work of `head`? It lies on the first-parent line of `head`, and every commit above it
+/// is a single-parent commit of the Change (`own_commits`: no `main` or `master` has it) with its `Stw-Id`; `pending`
+/// are commits that a save stamps and, with `--dry-run`, has not stamped yet.
+pub(super) fn bounds_work(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    head: ObjectId,
+    pending: &[ObjectId],
+) -> Result<bool> {
+    let own = own_commits(ctx, cid, base, head, None)?;
+    let mut at = head;
+    for above in 0..=own.len() {
+        if at == base {
+            return Ok(above > 0 && above == own.len());
+        }
+        if !pending.contains(&at) && !super::save::carries_id(ctx, cid, at)? {
+            return Ok(false);
+        }
+        let commit = ctx.repo.find_commit(at)?;
+        let mut parents = commit.parent_ids();
+        match (parents.next(), parents.next()) {
+            (Some(parent), None) => at = parent.detach(),
+            _ => break,
+        }
+    }
+    Ok(false)
+}
+
 /// Would moving the base from `base` up to `own` take a commit out of the range that may be work of this Change? Every
 /// commit of `base..own` that `main`, `master` or `trunk` (local or remote-tracking) lacks must be provably other
 /// work: no `Stw-Id` line of this Change and, while `base` is on the head (`on_head`), a `Stw-Id` of another open

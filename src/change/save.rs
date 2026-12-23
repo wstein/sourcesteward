@@ -198,10 +198,17 @@ pub(super) fn save(
     }
     edges::refuse_repeat(&change, head)?;
     let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+    // with --dry-run the commits that lack the trailer are not stamped yet
+    if dry_run {
+        update.confirm_base(ctx, &lacking)?;
+    }
     if let Some(base) = explicit {
         update.set_base(base)?;
     }
     let now_base = update.change.base()?;
+    // a base fact of this save that repeats the recorded base
+    let repeated = now_base == change.base()?
+        && update.change.facts("base").count() > change.facts("base").count();
     let mut report = Report::new(match (update.changed || !lacking.is_empty(), dry_run) {
         (false, _) => "unchanged",
         (true, true) => "planned",
@@ -222,6 +229,8 @@ pub(super) fn save(
     }
     if base.is_some() {
         report.field("base", json!(now_base.to_string()));
+    } else if repeated {
+        report.field("recorded_base", json!(now_base.to_string()));
     }
     let mut warnings: Vec<(Value, String)> = Vec::new();
     if explicit.is_none() {
@@ -261,7 +270,11 @@ pub(super) fn save(
         None => "head unchanged\n".to_string(),
     };
     let rebased = if now_base == change.base()? {
-        String::new()
+        if repeated {
+            format!("base {} recorded again\n", short(&now_base.to_string()))
+        } else {
+            String::new()
+        }
     } else {
         format!(
             "base {} -> {}\n",

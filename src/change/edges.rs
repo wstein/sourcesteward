@@ -657,9 +657,29 @@ impl Update {
         self.changed = true;
     }
 
-    /// The owner named the base (`save --base`): a new base fact, unless it is the base already.
+    /// A rewrite edge leaves readers without a base until a base fact follows it: where the recorded one still
+    /// bounds the work (`trailer::bounds_work`), it is written again with the edge.
+    pub fn confirm_base(&mut self, ctx: &Ctx, pending: &[ObjectId]) -> Result<()> {
+        if self.kind == Some("rewrite")
+            && base_unbound(&self.change)
+            && super::trailer::bounds_work(
+                ctx,
+                &self.change.id,
+                self.change.base()?,
+                self.change.head,
+                pending,
+            )?
+        {
+            let base = self.change.base()?.to_string();
+            self.change
+                .add_fact("base", json!({"v": base, "why": "rewrite"}));
+        }
+        Ok(())
+    }
+
+    /// The owner named the base (`save --base`): a new base fact, unless readers know it as the base already.
     pub fn set_base(&mut self, base: ObjectId) -> Result<()> {
-        if self.change.base()? != base {
+        if self.change.base()? != base || base_unbound(&self.change) {
             self.change
                 .add_fact("base", json!({"v": base.to_string(), "why": "explicit"}));
             self.changed = true;
@@ -790,6 +810,20 @@ pub fn refuse_repeat(change: &Change, head: ObjectId) -> Result<()> {
     Ok(())
 }
 
+/// An edge that moves or rewrites the work follows the last base fact: readers do not assume the old base then.
+fn base_unbound(change: &Change) -> bool {
+    change.meta["facts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .take_while(|fact| fact["k"] != "base")
+        .any(|fact| {
+            fact["k"] == "edge"
+                && matches!(fact["kind"].as_str(), Some("move" | "rewrite" | "rebase"))
+        })
+}
+
 /// Where a rewrite or an amend leaves the base.
 enum Base {
     Stays,
@@ -888,11 +922,13 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         preds.push((number, *c));
         number += 1;
     }
-    Ok(Update {
+    let mut update = Update {
         changed: kind.is_some() || !kept.is_empty(),
         change: next,
         kind,
         preds,
         held,
-    })
+    };
+    update.confirm_base(ctx, &[])?;
+    Ok(update)
 }

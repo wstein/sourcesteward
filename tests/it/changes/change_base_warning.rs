@@ -779,7 +779,7 @@ fn a_rebase_onto_a_main_line_that_is_ahead_records_it() {
 }
 
 #[test]
-fn a_return_onto_the_unchanged_base_adds_no_base_fact() {
+fn a_return_onto_the_unchanged_base_records_it_again_and_no_other() {
     let fx = fixture();
     commit(&fx.path, "second", "s\n", "second");
     let second = git(&fx.path, &["rev-parse", "main"]);
@@ -806,11 +806,13 @@ fn a_return_onto_the_unchanged_base_adds_no_base_fact() {
     git(&ws, &["rebase", "-q", "--onto", &onto, &main]);
     rewrite(&ws, &id, "one", "1, changed\n", "one");
     json(&fx.path, &["save", &id], 0);
-    let facts = base_why(&fx, &id);
+    let mut facts = base_why(&fx, &id);
     git(&ws, &["rebase", "-q", "--onto", &main, &onto]);
     rewrite(&ws, &id, "one", "1, changed again\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
+    // the rewrite edges before it left readers without a base
+    facts.push((main, "rewrite".to_string()));
     assert_eq!(base_why(&fx, &id), facts, "{doc}");
 }
 

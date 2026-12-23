@@ -1,6 +1,7 @@
 pub(crate) mod change;
 pub(crate) mod change_absorb;
 pub(crate) mod change_autosave;
+pub(crate) mod change_base_confirm;
 pub(crate) mod change_base_warning;
 pub(crate) mod change_broken_entry;
 pub(crate) mod change_close;
