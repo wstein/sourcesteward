@@ -157,7 +157,7 @@ enum Command {
         #[command(subcommand)]
         command: OplogCommand,
     },
-    /// Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
+    /// Changes the repository: takes back an operation of sync, tidy, restack or change absorb (journal; `redo` puts it back)
     #[command(long_about = crate::undo::HELP)]
     Undo(crate::undo::UndoArgs),
     /// Changes the repository: puts back an operation that `stw undo` took back (journal)
