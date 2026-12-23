@@ -38,7 +38,7 @@ pub(super) fn selected_repo(root: Option<&Path>, name: Option<&str>) -> Result<R
         if let Some(r) = matches.next() {
             if matches.next().is_some() {
                 return Err(Error::usage(format!(
-                    "ambiguous repository {}; use a unique repository name",
+                    "ambiguous repository {}; run from the intended checkout without --repo",
                     escape_name(n)
                 )));
             }
@@ -169,13 +169,15 @@ pub(super) fn workspace(c: &Common, rules_path: Option<&Path>) -> Result<Workspa
                 known.join(", ")
             )));
         }
-        if let Some(ambiguous) = c
-            .repos
-            .iter()
-            .find(|name| known.iter().filter(|known_name| *known_name == *name).count() > 1)
-        {
+        if let Some(ambiguous) = c.repos.iter().find(|name| {
+            known
+                .iter()
+                .filter(|known_name| *known_name == *name)
+                .count()
+                > 1
+        }) {
             return Err(Error::usage(format!(
-                "ambiguous repository {}; use a unique repository name",
+                "ambiguous repository {}; inspect the intended checkout with stw status PATH",
                 escape_name(ambiguous)
             )));
         }

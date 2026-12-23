@@ -477,7 +477,7 @@ fn a_gitlink_is_listed_and_synced_once() {
     assert_eq!(stw::repo::rejected_paths(&t.ws).len(), 1);
 }
 
-fn assert_ambiguous_repo_selector(args: &[&str]) {
+fn assert_ambiguous_repo_selector(args: &[&str], hint: &str) {
     let t = setup();
     t.w.git(&t.w.base, &["clone", "-q", "o.git", "ws/ws"]);
     write_gitmodules(&t.ws, &["ws"]);
@@ -499,18 +499,22 @@ fn assert_ambiguous_repo_selector(args: &[&str]) {
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
         assert!(error.contains("ambiguous repository"), "{error}");
+        assert!(error.contains(hint), "{error}");
         assert!(output.stdout.is_empty());
     }
 }
 
 #[test]
 fn a_workspace_repo_selector_refuses_an_ambiguous_name() {
-    assert_ambiguous_repo_selector(&["status", "--offline", "--repo", "ws"]);
+    assert_ambiguous_repo_selector(&["status", "--offline", "--repo", "ws"], "stw status PATH");
 }
 
 #[test]
 fn a_single_repo_selector_refuses_an_ambiguous_name() {
-    assert_ambiguous_repo_selector(&["oplog", "timeline", "--repo", "ws"]);
+    assert_ambiguous_repo_selector(
+        &["oplog", "timeline", "--repo", "ws"],
+        "from the intended checkout without --repo",
+    );
 }
 
 #[test]
