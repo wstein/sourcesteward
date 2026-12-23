@@ -520,6 +520,8 @@ pub enum WorktreeOp {
     /// `git status --porcelain --untracked-files=all --ignore-submodules=none -z` (`stw change`, before a
     /// worktree is closed). Read-only.
     StatusAll,
+    /// Refresh cached stat data without staging content, before moving a clean worktree.
+    RefreshIndex,
     /// `git reset --keep <target> --` in a clean detached worktree: move it to the rebased commits of
     /// `stw change land`. Own process group, so that Ctrl-C does not stop it halfway.
     MoveHead {
@@ -726,6 +728,7 @@ impl WorktreeOp {
                 args
             }
             Self::MoveWorktree { from, to } => v(&["worktree", "move", "--", from, to]),
+            Self::RefreshIndex => v(&["update-index", "--refresh"]),
             Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
             Self::Materialize { checkpoint, .. } => {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
@@ -2097,6 +2100,23 @@ impl Runner {
         input: Option<&[u8]>,
         within: Option<Duration>,
     ) -> std::result::Result<Output, GitError> {
+        let mut within = within;
+        if matches!(op, Op::Worktree(WorktreeOp::MoveHead { .. })) {
+            // A clean worktree can have stale index stat data. Refresh it without staging content;
+            // an actual change or a failed refresh must still stop the move.
+            let start = Instant::now();
+            self.run_limited(repo, Op::Worktree(WorktreeOp::RefreshIndex), None, within)?;
+            if let Some(timeout) = within {
+                within = Some(
+                    timeout
+                        .checked_sub(start.elapsed())
+                        .filter(|remaining| !remaining.is_zero())
+                        .ok_or(GitError::Timeout {
+                            secs: timeout.as_secs().max(1),
+                        })?,
+                );
+            }
+        }
         let argv = self.argv(repo, op.clone())?;
         let exe = self.find_git().ok_or(GitError::NotFound)?;
         // `within` covers the version read too

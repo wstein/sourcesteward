@@ -1454,6 +1454,45 @@ fn pipe_fixture(script_body: &str, timeout: Duration) -> (tempfile::TempDir, Run
     (t, r, repo)
 }
 
+fn change_move() -> Op {
+    Op::Worktree(WorktreeOp::MoveHead {
+        target: stw::git_runner::Hex40::parse(&"a".repeat(40)).unwrap(),
+    })
+}
+
+#[test]
+fn change_move_refreshes_index_metadata_before_moving() {
+    let (t, runner, repo) = pipe_fixture("exit 0", Duration::from_secs(5));
+    runner.run(&repo, change_move()).unwrap();
+    let log = std::fs::read_to_string(t.path().join("bin/calls.log")).unwrap();
+    let argv: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("ARGV "))
+        .collect();
+    assert_eq!(argv.len(), 2, "expected refresh and then move");
+    assert!(argv[0].ends_with(" update-index --refresh"), "{}", argv[0]);
+    assert!(argv[1].contains(" reset --keep --quiet "), "{}", argv[1]);
+}
+
+#[test]
+fn change_move_refuses_when_index_refresh_reports_changed_file() {
+    let (t, runner, repo) = pipe_fixture(
+        "for arg; do
+ case \"$arg\" in update-index) echo 'file.txt: needs update' >&2; exit 1;; esac
+ done
+ exit 0",
+        Duration::from_secs(5),
+    );
+    assert!(runner.run(&repo, change_move()).is_err());
+    let log = std::fs::read_to_string(t.path().join("bin/calls.log")).unwrap();
+    let argv: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("ARGV "))
+        .collect();
+    assert_eq!(argv.len(), 1, "move must not run after failed refresh");
+    assert!(argv[0].ends_with(" update-index --refresh"), "{}", argv[0]);
+}
+
 #[test]
 fn a_worktree_diff_accepts_exit_zero_and_one() {
     for code in [0, 1] {
