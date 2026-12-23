@@ -200,10 +200,28 @@ pub(super) fn stage_append(
     Ok((name, old, Some(new)))
 }
 
+/// Add the path of any ref lock still present after a failed record transaction.
+fn update_refs(ctx: &Ctx, updates: &[RefUpdate]) -> Result<()> {
+    ctx.update_refs_for(updates, "data").map_err(|mut refusal| {
+        if refusal.code == "moved-since" {
+            for name in updates.iter().map(|(name, ..)| name.as_str()).chain(["packed-refs"]) {
+                let path = ctx.common.join(format!("{name}.lock"));
+                if path.exists() {
+                    refusal.message.push_str(&format!(
+                        "; the lock file {} exists, check that no stw or git is running before removing it",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        refusal
+    })
+}
+
 /// Append one event; the number of the new event.
 pub(super) fn append(ctx: &Ctx, category: &str, id: &str, event: &Value) -> Result<usize> {
     let update = stage_append(ctx, category, id, event)?;
-    ctx.update_refs_for(std::slice::from_ref(&update), "data")?;
+    update_refs(ctx, std::slice::from_ref(&update))?;
     Ok(entries(&ctx.repo, update.2)?.len())
 }
 
@@ -356,7 +374,7 @@ pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
     let cleaned = if cleanup.is_empty() {
         Ok(())
     } else {
-        ctx.update_refs_for(&cleanup, "data")
+        update_refs(ctx, &cleanup)
     };
     let fetched = applied?;
     cleaned?;
@@ -408,7 +426,7 @@ fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
         ));
     }
     if !edits.is_empty() {
-        ctx.update_refs_for(&edits, "data")?;
+        update_refs(ctx, &edits)?;
     }
     fetched.updated.sort();
     fetched.oversized.sort();

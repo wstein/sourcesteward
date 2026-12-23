@@ -104,3 +104,23 @@ fn append_refuses_the_changes_category() {
     let (exit, _) = data(&fx.path, &["append", "backlog", "B-1"], "{}");
     assert_eq!(exit, 0);
 }
+
+#[test]
+fn a_left_over_record_lock_is_named_without_removing_it() {
+    let fx = fixture();
+    let record = "refs/stw/data/backlog/LOCKED";
+    assert_eq!(data(&fx.path, &["append", "backlog", "LOCKED"], "{}").0, 0);
+    let before = git(&fx.path, &["rev-parse", record]);
+    let lock = fx.path.join(".git").join(format!("{record}.lock"));
+    std::fs::write(&lock, "fixture lock\n").unwrap();
+    let (code, doc) = data(&fx.path, &["append", "backlog", "LOCKED"], r#"{"n":1}"#);
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("LOCKED.lock") && message.contains("no stw or git"),
+        "{message}"
+    );
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "fixture lock\n");
+    assert_eq!(git(&fx.path, &["rev-parse", record]), before);
+}
