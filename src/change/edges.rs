@@ -614,6 +614,9 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     Ok(tips)
 }
 
+/// The key of the local record that holds the rebase in progress.
+pub(super) const REBASE_NOTE: &str = "rebase_note";
+
 /// The record of a change after its worktree was looked at, not yet written.
 pub struct Update {
     pub change: Change,
@@ -635,6 +638,28 @@ impl Update {
             preds: Vec::new(),
             changed: false,
             held: None,
+        }
+    }
+
+    /// `change rebase` notes what it is about to do before it moves the worktree. When it was stopped after the move,
+    /// the command that records the new head finds the note and records the rebase as the finished one would have.
+    fn finish_rebase(&mut self, head: ObjectId) {
+        let oid = |v: &serde_json::Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
+        let Some(note) = self.change.local.get(REBASE_NOTE).cloned() else {
+            return;
+        };
+        if self.kind.is_none() || oid(&note["head"]) != Some(head) {
+            return;
+        }
+        let replaced: Vec<ObjectId> = note["replaced"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(oid)
+            .collect();
+        if let Some(onto) = oid(&note["onto"]) {
+            self.mark_rebased(onto, &replaced);
+            self.change.local.remove(REBASE_NOTE);
         }
     }
 
@@ -929,6 +954,7 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
         preds,
         held,
     };
+    update.finish_rebase(head);
     update.confirm_base(ctx, &[])?;
     Ok(update)
 }

@@ -926,6 +926,10 @@ folder) is the version of the new base; your version is then in no file, and the
 unsaved work, a base that is not on the target (a stack is not rebased yet: land the Change below first), merge
 commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing.
 
+`stw undo` in the worktree takes the rebase back like a saved stand: the earlier content comes back as a new commit,
+without the conflict, and `stw redo` brings the conflict back; it blocks as before. When a rebase is stopped after the
+worktree moved, `stw change save ID` records it, and `stw undo` works from there.
+
 They also refuse with `conflict-markers` when those commits bring a new whole marker line of `stw`, with or without a
 record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven characters and nothing after
 the numbers. Resolve the block. An example of such a line in documentation or a test passes when it is indented, or

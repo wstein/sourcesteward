@@ -218,3 +218,108 @@ fn two_default_branches_ask_for_the_target() {
     assert_eq!(refused["error"]["code"], "onto-required", "{refused}");
     change(&fx.path, &["rebase", &id, "--onto", "main"], 0);
 }
+
+fn run_in(ws: &std::path::Path, args: &[&str], kill: Option<&str>) -> std::process::Output {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
+    command
+        .current_dir(ws)
+        .args(args)
+        .stdin(std::process::Stdio::null());
+    if let Some(step) = kill {
+        command.env("STW_UNDO_KILL_AT", step);
+    }
+    command.output().unwrap()
+}
+
+fn undo(ws: &std::path::Path, command: &str) {
+    let out = run_in(ws, &[command], None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+/// `stw undo` returns the stand before the rebase, `redo` the conflict: as a copy of the commit, which still counts.
+fn undo_and_redo(file: &str, mine: &str, upstream_content: Option<&str>) {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, file, mine);
+    match upstream_content {
+        Some(content) => drop(upstream(&fx, file, content)),
+        None => {
+            git(&fx.path, &["rm", "-q", file]);
+            git(&fx.path, &["commit", "-qm", "Upstream"]);
+        }
+    }
+    let done = change(&fx.path, &["rebase", &id], 0);
+    let conflicted = done["head"].as_str().unwrap().to_string();
+
+    undo(&ws, "undo");
+    let back = git(&ws, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        git(&ws, &["rev-parse", "HEAD^{tree}"]),
+        git(&ws, &["rev-parse", &format!("{head}^{{tree}}")])
+    );
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["change"]["head"], back.as_str(), "{shown}");
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!([]),
+        "{shown}"
+    );
+
+    undo(&ws, "redo");
+    let again = git(&ws, &["rev-parse", "HEAD"]);
+    assert_ne!(again, conflicted);
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!([file]),
+        "{shown}"
+    );
+    let refused = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
+    upstream(&fx, "more", "more\n");
+    let refused = change(&fx.path, &["rebase", &id], 1);
+    assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
+}
+
+#[test]
+fn a_binary_conflict_still_blocks_after_undo_and_redo() {
+    undo_and_redo("b", "\0mine", Some("\0upstream"));
+}
+
+#[test]
+fn a_change_against_a_deletion_still_blocks_after_undo_and_redo() {
+    undo_and_redo("f", "one\nmine\n", None);
+}
+
+#[test]
+fn a_rebase_that_was_stopped_can_still_be_taken_back() {
+    for step in ["rebase-before-reset", "rebase-after-reset"] {
+        let fx = repo();
+        let (id, ws, head) = saved(&fx, "f", &FILE.replace("two", "mine"));
+        upstream(&fx, "f", &FILE.replace("two", "upstream"));
+        let out = run_in(&fx.path, &["change", "rebase", &id], Some(step));
+        assert!(!out.status.success(), "{step}: {out:?}");
+        if step == "rebase-before-reset" {
+            // nothing moved: the same command makes it
+            assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+            change(&fx.path, &["rebase", &id], 0);
+        } else {
+            // the worktree moved: the next save records it, with the new base
+            change(&ws, &["save", &id], 0);
+        }
+        let shown = change(&fx.path, &["show", &id], 0);
+        assert_eq!(
+            shown["change"]["conflicts"],
+            serde_json::json!(["f"]),
+            "{step}: {shown}"
+        );
+        assert_eq!(
+            shown["change"]["base"],
+            git(&fx.path, &["rev-parse", "main"]),
+            "{step}: {shown}"
+        );
+        undo(&ws, "undo");
+        assert_eq!(read(&ws, "f"), FILE.replace("two", "mine"), "{step}");
+        undo(&ws, "redo");
+        assert!(read(&ws, "f").contains("STW conflict"), "{step}");
+    }
+}

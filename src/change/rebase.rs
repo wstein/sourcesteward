@@ -13,10 +13,11 @@ use super::defaults::default_names;
 use super::land::{self, Target};
 use super::proof::{proof, work_heads};
 use super::store::{Change, Ctx, LIVE};
-use super::{conflict_records, edges, write_update, Refusal, Report, Result};
+use super::{conflict_gate, conflict_records, edges, stand, write_update, Refusal, Report, Result};
 use crate::conflicts::record::Kind;
 use crate::conflicts::replay::{records, replay_keeping, Kept, Open};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use crate::journal;
 use crate::output::{p2s, short};
 use crate::repo::{is_ancestor, range_commits};
 
@@ -160,9 +161,7 @@ fn plan(
         }
     }
     // a view is no content: replaying it would nest the markers
-    if conflict_records::current(ctx, cid)?.iter().any(|record| {
-        record.state == crate::conflicts::record::State::Open && replaced.contains(&record.commit)
-    }) {
+    if !conflict_gate::open_paths(ctx, change)?.is_empty() {
         return Err(Refusal::new(
             "conflicted",
             format!(
@@ -255,7 +254,13 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
 
 /// Write the objects, then the records, move the worktree, and last the Change: a record of a commit that nothing
 /// reaches has no effect, a conflict commit without its record would.
-fn apply(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: &mut Plan) -> Result<Change> {
+fn apply(
+    ctx: &Ctx,
+    change: &Change,
+    ws: &Path,
+    admin: &Path,
+    plan: &mut Plan,
+) -> Result<Option<String>> {
     let cid = &change.id;
     if let Some(mut objects) = plan.mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
@@ -272,20 +277,34 @@ fn apply(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: &mut Plan) -
     }
     let new = Hex40::parse(&plan.head.to_string())
         .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
-    // `reset --keep` refuses to lose a local change
-    git_runner::shared()
-        .run(ws, Op::Worktree(WorktreeOp::MoveHead { target: new }))
-        .map_err(|e| {
-            Refusal::new(
-                "rebase-failed",
-                format!("the worktree did not move to the rebased commits: {e}"),
-                format!("stw change show {cid}"),
-            )
-        })?;
-    let mut update = edges::update(ctx, change, plan.head, &edges::reflog(admin))?;
     let replaced: Vec<ObjectId> = plan.kept.iter().map(|one| one.old).collect();
-    update.mark_rebased(plan.onto, &replaced);
-    write_update(ctx, change, &update)
+    // for a stop between the move of the worktree and the record: the next save reads this
+    let mut local = change.local.clone();
+    local.insert(
+        edges::REBASE_NOTE.into(),
+        json!({"head": plan.head.to_string(), "onto": plan.onto.to_string(),
+               "replaced": replaced.iter().map(ToString::to_string).collect::<Vec<_>>()}),
+    );
+    ctx.save_local(cid, &local)?;
+    // the journal knows the move before the worktree does, so that `stw undo` can take back the saved stand
+    let (_, operation) = stand::journaled(ctx, change, plan.head, ws, || {
+        journal::kill_point("rebase-before-reset");
+        // `reset --keep` refuses to lose a local change
+        git_runner::shared()
+            .run(ws, Op::Worktree(WorktreeOp::MoveHead { target: new }))
+            .map_err(|e| {
+                Refusal::new(
+                    "rebase-failed",
+                    format!("the worktree did not move to the rebased commits: {e}"),
+                    format!("stw change show {cid}"),
+                )
+            })?;
+        journal::kill_point("rebase-after-reset");
+        let mut update = edges::update(ctx, change, plan.head, &edges::reflog(admin))?;
+        update.mark_rebased(plan.onto, &replaced);
+        write_update(ctx, change, &update)
+    })?;
+    Ok(operation)
 }
 
 pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Result<Report> {
@@ -360,7 +379,7 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
     if crate::signals::stopped() {
         return Err(Refusal::interrupted());
     }
-    apply(ctx, &change, ws, admin, &mut plan)?;
+    let operation = apply(ctx, &change, ws, admin, &mut plan)?;
     report.writes = vec!["local-ref", "worktree", "file"];
     describe(&mut report, cid, &target, &plan, true);
     // a fresh handle: it reads the records that were just written
@@ -370,6 +389,12 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
         report.field("carry", row);
     }
     let _ = writeln!(report.text, "worktree: {}", p2s(ws));
+    if let Some(operation) = operation {
+        let _ = writeln!(
+            report.text,
+            "undo: stw undo {operation} (earlier heads are kept as predecessors)"
+        );
+    }
     report.next(look, "the new commits and what is open");
     Ok(report)
 }
