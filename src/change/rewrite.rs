@@ -550,7 +550,10 @@ mod tests {
             },
         };
         let written = unused_head(&known, &mut committer, |who| Ok((id(who.time.seconds), ())));
-        assert_eq!((written.unwrap().0, committer.time.seconds), (id(7), 7));
+        assert_eq!(
+            (written.ok().map(|w| w.0), committer.time.seconds),
+            (Some(id(7)), 7)
+        );
     }
 
     #[test]

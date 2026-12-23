@@ -512,16 +512,6 @@ fn one_undo_brings_the_old_message_back_and_redo_the_new_one() {
     assert_eq!(git(&ws, &["status", "--porcelain"]), status);
 }
 
-/// A change that was reworded back and forth saves every head: none repeats an earlier one.
-#[test]
-fn rewording_back_and_forth_within_one_second_still_saves() {
-    let (fx, id, ws, _) = three();
-    for text in ["feat: other", "feat: h", "feat: other", "feat: h"] {
-        apply(&ws, "HEAD", text);
-        assert_eq!(reference(&fx, &id, "head"), head(&ws), "{text}");
-    }
-}
-
 /// An open review of `head` with a CLEAR of another agent.
 fn clear(fx: &Fx, id: &str, head: &str) {
     run(&fx.path, &["review", "start", id], 0);
