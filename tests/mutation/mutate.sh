@@ -4739,7 +4739,7 @@ m SQ40 'merge commits of the base are candidates' src/tidy_squash.rs \
   'chain.head(pos).filter(|h| h.parents <= 1)' 'chain.head(pos)' \
   tidy_squash a_merge_commit_on_the_base_is_never_a_candidate
 m SQ41 'the newest of several candidates is taken' src/tidy_squash.rs \
-  '(older, h.key.secs, h.id)' '(older, std::cmp::Reverse(h.key.secs), h.id)' \
+  '(foreign, older, h.key.secs, h.id)' '(foreign, older, std::cmp::Reverse(h.key.secs), h.id)' \
   tidy_squash of_several_commits_with_a_matching_subject_the_oldest_counts
 m SQ42 'the merge commit of the pull request is not the first basis' src/tidy_squash.rs \
   'if let Some(m) = pr.and_then(|p| p.merge_commit) {' 'if let Some(m) = pr.and_then(|p| p.merge_commit).filter(|_| false) {' \
