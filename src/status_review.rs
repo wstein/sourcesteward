@@ -7,12 +7,13 @@
 //! logins of the comments whose `author_association` is OWNER, MEMBER or COLLABORATOR (the trust rule of Go);
 //! the comments of other authors are findings and never decide.
 //!
-//! Hints (`clear-not-ready`, `base-not-default`): derived from the pull request list and the state, no further read.
+//! Hints: `clear-not-ready` and `base-not-default` use the open pull request list.
+//! `parent-merged-retarget` uses a bounded closed pull request list for repositories with stacked PRs.
 //!
 //! Text from the forge (logins, the cut line of a variant) is escaped before it is printed or put into JSON.
 use serde_json::{json, Value};
 
-use crate::github::reads::{escape_untrusted, Budget, Comment, Observed, Read};
+use crate::github::reads::{escape_untrusted, Budget, ClosedParent, Comment, Observed, Read};
 use crate::github::{Client, OpenPr};
 use crate::output::jopt;
 use crate::repo::{par_map, MAX_PARALLEL};
@@ -23,6 +24,101 @@ use crate::status::{escape_for_text, Notice, RepoStatus};
 pub const HINT_CLEAR_NOT_READY: &str = "clear-not-ready";
 /// Hint: the target branch is not the default branch of the repository (Go `base-not-default`).
 pub const HINT_BASE_NOT_DEFAULT: &str = "base-not-default";
+/// Hint: the parent of a stacked PR merged; propose its target branch.
+pub const HINT_PARENT_MERGED_RETARGET: &str = "parent-merged-retarget";
+
+#[derive(Clone, Debug)]
+pub struct Retarget {
+    pub parent: u64,
+    pub target: String,
+}
+
+fn stacked(p: &OpenPr) -> bool {
+    !p.base.is_empty() && !p.default_branch.is_empty() && p.base != p.default_branch
+}
+
+fn candidate(p: &OpenPr, prs: &[OpenPr]) -> bool {
+    stacked(p) && !prs.iter().any(|other| other.head == p.base)
+}
+
+fn proposed_target(p: &OpenPr, slug: &str, closed: &[ClosedParent]) -> Option<Retarget> {
+    let mut matching = closed.iter().filter(|parent| {
+        parent.head_ref == p.base
+            && parent.head_repo.eq_ignore_ascii_case(slug)
+            && (p.base_sha.is_empty() || parent.head_sha == p.base_sha)
+    });
+    let parent = matching.next()?;
+    if matching.next().is_some()
+        || !parent.merged
+        || parent.base_ref.is_empty()
+        || parent.base_ref == p.base
+        || parent.base_ref == p.head
+    {
+        return None;
+    }
+    Some(Retarget {
+        parent: parent.number,
+        target: parent.base_ref.clone(),
+    })
+}
+
+fn read_retargets(s: &RepoStatus, gh: &Client) -> (Vec<(usize, Retarget)>, Option<String>) {
+    let Some(slug) = s.slug.as_deref().filter(|_| s.review_read) else {
+        return (vec![], None);
+    };
+    let candidates: Vec<usize> = s
+        .prs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| candidate(p, &s.prs).then_some(i))
+        .collect();
+    if candidates.is_empty() {
+        return (vec![], None);
+    }
+    let read = if gh.rate_limited() {
+        Read::Failed("rate limit reached".into())
+    } else {
+        match gh.closed_parents(slug, &Budget::default()) {
+            Ok(read) => read,
+            Err(error) => Read::Failed(error.to_string()),
+        }
+    };
+    let problem = match &read {
+        Read::NotFound => Some("closed pull requests not found (HTTP 404)".into()),
+        other => read_problem(other),
+    };
+    let mut targets = Vec::new();
+    if let Read::Observed(observed) = read {
+        for i in candidates {
+            let p = &s.prs[i];
+            // Partial history can support an exact commit match, but not a branch-only match.
+            if observed.is_complete() || is_hex40(&p.base_sha) {
+                if let Some(target) = proposed_target(p, slug, &observed.items) {
+                    targets.push((i, target));
+                }
+            }
+        }
+    }
+    (targets, problem)
+}
+
+pub fn retarget_json(p: &OpenPr) -> Value {
+    p.retarget.as_ref().map_or(Value::Null, |r| {
+        json!({
+            "parent": r.parent, "target": esc_cut(&r.target, 200)
+        })
+    })
+}
+
+pub fn retarget_text(p: &OpenPr) -> Option<String> {
+    p.retarget.as_ref().map(|r| {
+        format!(
+            "hint {HINT_PARENT_MERGED_RETARGET}: parent #{} merged; proposed target {}",
+            r.parent,
+            esc_cut(&r.target, 200)
+        )
+    })
+}
 
 /// Pull requests whose comments are read in one run (Go: `--limit` of the pulls cycle, default 200).
 pub const REVIEW_LIMIT: usize = 200;
@@ -63,7 +159,7 @@ fn trusted_logins(items: &[Comment]) -> Vec<&str> {
         .collect()
 }
 
-fn read_problem(read: &Read<Comment>) -> Option<String> {
+fn read_problem<T>(read: &Read<T>) -> Option<String> {
     match read {
         Read::Observed(o) => o.incomplete.clone(),
         Read::Denied { message, .. } => Some(message.clone()),
@@ -100,7 +196,7 @@ const RATE_LIMIT_SKIP: &str =
     "not read: GitHub had reached the rate limit, no further comment read was started";
 
 /// The hints of one pull request, in the order of Go (`reviewstate.Hints`), from data of the pull request list and its
-/// review state; no further read. `clear-not-ready`: the state is `clear` or `clear-carried` and the pull request is a
+/// review state and (when read) the merged parent. `clear-not-ready`: the state is `clear` or `clear-carried` and the pull request is a
 /// draft. `base-not-default`: base and default branch are both known and differ (exact comparison, as in Go).
 pub fn hints(p: &OpenPr) -> Vec<&'static str> {
     let mut v = Vec::new();
@@ -111,8 +207,11 @@ pub fn hints(p: &OpenPr) -> Vec<&'static str> {
     if clear && p.draft {
         v.push(HINT_CLEAR_NOT_READY);
     }
-    if !p.base.is_empty() && !p.default_branch.is_empty() && p.base != p.default_branch {
+    if stacked(p) {
         v.push(HINT_BASE_NOT_DEFAULT);
+    }
+    if p.retarget.is_some() {
+        v.push(HINT_PARENT_MERGED_RETARGET);
     }
     v
 }
@@ -121,6 +220,7 @@ pub fn hints(p: &OpenPr) -> Vec<&'static str> {
 pub fn hint_lines(p: &OpenPr) -> Vec<String> {
     hints(p)
         .into_iter()
+        .filter(|h| *h != HINT_PARENT_MERGED_RETARGET)
         .map(|h| match h {
             HINT_CLEAR_NOT_READY => {
                 format!(
@@ -133,6 +233,7 @@ pub fn hint_lines(p: &OpenPr) -> Vec<String> {
                 esc_cut(&p.default_branch, 100)
             ),
         })
+        .chain(retarget_text(p))
         .collect()
 }
 
@@ -169,6 +270,13 @@ pub fn read_reviews(list: Vec<RepoStatus>, gh: &Client) -> Vec<RepoStatus> {
     let results = par_map(&jobs, MAX_PARALLEL, |j| read_one(gh, j));
     for (j, r) in jobs.iter().zip(results) {
         list[j.repo].prs[j.pr].review = Some(r);
+    }
+    let targets = par_map(&list, MAX_PARALLEL, |s| read_retargets(s, gh));
+    for (s, (targets, problem)) in list.iter_mut().zip(targets) {
+        s.retarget_error = problem;
+        for (i, target) in targets {
+            s.prs[i].retarget = Some(target);
+        }
     }
     list
 }
@@ -260,6 +368,7 @@ pub struct Tally {
     pub clear_not_ready: usize,
     /// Pull requests with the hint `base-not-default`.
     pub base_not_default: usize,
+    pub parent_merged_retarget: usize,
 }
 
 pub fn tally(prs: &[OpenPr]) -> Tally {
@@ -277,7 +386,8 @@ pub fn tally(prs: &[OpenPr]) -> Tally {
         for h in hints(p) {
             match h {
                 HINT_CLEAR_NOT_READY => t.clear_not_ready += 1,
-                _ => t.base_not_default += 1,
+                HINT_BASE_NOT_DEFAULT => t.base_not_default += 1,
+                _ => t.parent_merged_retarget += 1,
             }
         }
     }
@@ -289,7 +399,7 @@ impl Tally {
         json!({"states": {"clear": self.clear, "clear_carried": self.clear_carried, "findings": self.findings,
                           "no_review": self.no_review, "unverified_author": self.unverified_author,
                           "unknown": self.unknown},
-               "hints": {"clear_not_ready": self.clear_not_ready, "base_not_default": self.base_not_default},
+               "hints": {"clear_not_ready": self.clear_not_ready, "base_not_default": self.base_not_default, "parent_merged_retarget": self.parent_merged_retarget},
                "not_read": self.not_read, "limit": REVIEW_LIMIT})
     }
 
@@ -311,6 +421,7 @@ impl Tally {
         let hints: Vec<String> = [
             (self.clear_not_ready, HINT_CLEAR_NOT_READY),
             (self.base_not_default, HINT_BASE_NOT_DEFAULT),
+            (self.parent_merged_retarget, HINT_PARENT_MERGED_RETARGET),
         ]
         .iter()
         .filter(|(n, _)| *n > 0)
@@ -497,6 +608,18 @@ pub fn notices(s: &RepoStatus) -> Vec<Notice> {
         return out;
     }
     let name = escape_for_text(&s.name);
+    if let Some(why) = &s.retarget_error {
+        out.push(Notice {
+            code: "retarget-not-read",
+            source: "reviews",
+            repos: vec![name.clone()],
+            message: format!(
+                "{name}: merged stack parents not fully read ({})",
+                esc_cut(why, 200)
+            ),
+            count: 1,
+        });
+    }
     let bad: Vec<(&OpenPr, &str)> = s
         .prs
         .iter()

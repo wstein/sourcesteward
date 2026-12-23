@@ -1075,3 +1075,37 @@ impl Client {
         ))
     }
 }
+
+/// A closed pull request that may have been the parent of an open stacked pull request.
+#[derive(Clone, Debug)]
+pub struct ClosedParent {
+    pub number: u64,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub head_repo: String,
+    pub base_ref: String,
+    pub merged: bool,
+}
+
+impl Client {
+    /// Recent closed pull requests, using the same bounded GET reader as the review sources.
+    pub fn closed_parents(&self, slug: &str, budget: &Budget) -> Result<Read<ClosedParent>> {
+        Self::check_slug(slug)?;
+        Ok(self.list(
+            &format!("/repos/{slug}/pulls?state=closed&sort=updated&direction=desc"),
+            budget,
+            Value::as_array,
+            |v, _| {
+                Some(ClosedParent {
+                    number: v["number"].as_u64().filter(|n| *n > 0)?,
+                    head_ref: v["head"]["ref"].as_str()?.into(),
+                    head_sha: v["head"]["sha"].as_str()?.into(),
+                    head_repo: v["head"]["repo"]["full_name"].as_str().unwrap_or("").into(),
+                    base_ref: v["base"]["ref"].as_str()?.into(),
+                    merged: v["state"].as_str() == Some("closed")
+                        && v["merged_at"].as_str().and_then(super::parse_utc).is_some(),
+                })
+            },
+        ))
+    }
+}

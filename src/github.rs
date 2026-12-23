@@ -30,6 +30,10 @@ pub struct OpenPr {
     pub head_sha: String,
     /// The target branch (`base.ref`); empty when the answer had none.
     pub base: String,
+    /// The commit id of the target branch, when supplied.
+    pub base_sha: String,
+    /// Advisory proposed target from a merged stack parent, only read by status --review.
+    pub retarget: Option<crate::status_review::Retarget>,
     /// The default branch of the target repository (`base.repo.default_branch`); empty when the answer had none.
     pub default_branch: String,
     pub draft: bool,
@@ -607,6 +611,8 @@ impl Client {
                 head: p["head"]["ref"].as_str().unwrap_or("").to_string(),
                 head_sha: p["head"]["sha"].as_str().unwrap_or("").to_string(),
                 base: p["base"]["ref"].as_str().unwrap_or("").to_string(),
+                base_sha: p["base"]["sha"].as_str().unwrap_or("").to_string(),
+                retarget: None,
                 default_branch: p["base"]["repo"]["default_branch"]
                     .as_str()
                     .unwrap_or("")

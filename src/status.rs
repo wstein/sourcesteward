@@ -784,6 +784,7 @@ pub struct RepoStatus {
     pub pr_read: bool,
     /// `--review` took part in this repository: its pull requests have a review state or are counted as not read.
     pub review_read: bool,
+    pub retarget_error: Option<String>,
     pub issues: Option<IssueCounts>,
     pub issue_error: Option<String>,
     pub issue_error_class: crate::error::Class,
@@ -866,6 +867,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         pr_error_class: Default::default(),
         pr_read: false,
         review_read: false,
+        retarget_error: None,
         issues: None,
         issue_error: None,
         issue_error_class: Default::default(),
@@ -1680,6 +1682,7 @@ pub fn to_json(
                            "author": p.author, "review": jopt(p.review.as_ref().map(|r| r.label())),
                            "review_state": p.review.as_ref().map_or(Value::Null, status_review::state_json),
                            "hints": status_review::hints_json(p, s.review_read),
+                           "retarget": status_review::retarget_json(p),
                            "base": status_review::esc_opt_cut(&p.base, 200),
                            "default_branch": status_review::esc_opt_cut(&p.default_branch, 200),
                            "merge_state": jopt(p.merge_state.as_deref())})
@@ -2246,6 +2249,11 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
                         format!(" {{{}}}", hints.join(", "))
                     }
                 );
+                if s.review_read && !view.long {
+                    if let Some(line) = status_review::retarget_text(p) {
+                        out += &format!("        {line}\n");
+                    }
+                }
                 if view.long {
                     for l in p.review.iter().flat_map(status_review::evidence_lines) {
                         out += &format!("        {l}\n");

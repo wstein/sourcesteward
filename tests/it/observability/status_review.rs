@@ -776,6 +776,8 @@ fn at_most_the_review_limit_of_pull_requests_is_read_and_the_rest_is_not_read() 
             head: format!("b{n}"),
             head_sha: HEAD.into(),
             base: String::new(),
+            base_sha: String::new(),
+            retarget: None,
             default_branch: String::new(),
             draft: false,
             author: "me".into(),
@@ -834,12 +836,13 @@ type HintPr = (u64, bool, &'static str, &'static str);
 
 fn forge_hints(prs: Vec<HintPr>, answers: Vec<(u64, Answer)>) -> FakeRoutes {
     let answers: Arc<BTreeMap<u64, Answer>> = Arc::new(answers.into_iter().collect());
-    FakeRoutes::start(move |path, _| {
+    FakeRoutes::start(move |path, query| {
         let ok = |v: Value| (200, vec![], v.to_string());
         if let Some(b) = ci_docs(path) {
             return (200, vec![], b);
         }
         match path {
+            "/repos/test/fixture/pulls" if query.contains("state=closed") => ok(json!([])),
             "/repos/test/fixture/pulls" => ok(Value::Array(
                 prs.iter()
                     .map(|(n, draft, base, def)| {
@@ -889,6 +892,123 @@ fn hints_of(prs: &[Value], n: u64) -> Vec<String> {
         .iter()
         .map(|h| h.as_str().unwrap().to_string())
         .collect()
+}
+
+#[test]
+fn parent_merged_retarget_reports_the_parent_target() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let denied = Arc::new(AtomicBool::new(false));
+    let deny_closed = denied.clone();
+    let api = FakeRoutes::start(move |path, query| {
+        let ok = |v: Value| (200, vec![], v.to_string());
+        if let Some(b) = ci_docs(path) {
+            return (200, vec![], b);
+        }
+        let pr = |n, head: &str, base: &str, repo: &str, merged: bool| {
+            json!({"number": n, "title": format!("pr {n}"),
+                   "state": if merged { "closed" } else { "open" },
+                   "merged_at": if merged { json!("2026-03-01T10:00:00Z") } else { Value::Null },
+                   "head": {"ref": head, "sha": HEAD, "repo": {"full_name": repo}},
+                   "base": {"ref": base, "sha": HEAD, "repo": {"default_branch": "main", "full_name": "test/fixture"}}})
+        };
+        match path {
+            "/repos/test/fixture/pulls"
+                if query.contains("state=closed") && deny_closed.load(Ordering::Relaxed) =>
+            {
+                (403, vec![], "{}".into())
+            }
+            "/repos/test/fixture/pulls" if query.contains("state=closed") => ok(json!([
+                pr(10, "parent", "grandparent", "test/fixture", true),
+                pr(11, "fork-parent", "main", "other/fixture", true),
+                pr(12, "still-open", "main", "test/fixture", true),
+                pr(13, "ambiguous", "main", "test/fixture", true),
+                pr(14, "ambiguous", "grandparent", "test/fixture", true),
+                ({
+                    let mut p = pr(15, "abandoned", "main", "test/fixture", false);
+                    p["state"] = json!("closed");
+                    p
+                }),
+                ({
+                    let mut p = pr(16, "reused", "main", "test/fixture", true);
+                    p["head"]["sha"] = json!(OLD);
+                    p
+                })
+            ])),
+            "/repos/test/fixture/pulls" => ok(json!([
+                pr(1, "child", "parent", "test/fixture", false),
+                pr(2, "child2", "fork-parent", "test/fixture", false),
+                pr(3, "child3", "still-open", "test/fixture", false),
+                pr(4, "still-open", "main", "test/fixture", false),
+                pr(5, "child5", "ambiguous", "test/fixture", false),
+                pr(6, "child6", "abandoned", "test/fixture", false),
+                pr(7, "child7", "reused", "test/fixture", false)
+            ])),
+            "/repos/test/fixture/issues" => ok(json!([])),
+            p if p.ends_with("/reviews") || p.ends_with("/comments") => ok(json!([])),
+            p if p.starts_with("/repos/test/fixture/pulls/") => {
+                ok(json!({"mergeable_state": "clean"}))
+            }
+            _ => (404, vec![], "{}".into()),
+        }
+    });
+    let o = run_review(&api, &["--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let prs = prs_json(&o);
+    assert_eq!(
+        hints_of(&prs, 1),
+        ["base-not-default", "parent-merged-retarget"]
+    );
+    assert_eq!(
+        by_number(&prs, 1)["retarget"],
+        json!({"parent": 10, "target": "grandparent"})
+    );
+    for n in [2, 3, 5, 6, 7] {
+        assert_eq!(hints_of(&prs, n), ["base-not-default"]);
+        assert!(by_number(&prs, n)["retarget"].is_null());
+    }
+    assert_eq!(
+        json_of(&o)["repos"][0]["pull_requests"]["review"]["hints"]["parent_merged_retarget"],
+        1
+    );
+    assert_eq!(
+        api.hits()
+            .iter()
+            .filter(|h| h.contains("state=closed"))
+            .count(),
+        1
+    );
+    let text = out(&run_review(&api, &[]));
+    assert!(text.contains("parent-merged-retarget"), "{text}");
+    assert!(
+        text.contains("parent #10 merged; proposed target grandparent"),
+        "{text}"
+    );
+    let fx = status_fixture();
+    let root = path_str(&fx.path);
+    let before = api
+        .hits()
+        .iter()
+        .filter(|h| h.contains("state=closed"))
+        .count();
+    let plain = stw(Some(&api.url), &["status", "--root", &root, "--json"]);
+    assert!(plain.status.success());
+    assert!(by_number(&prs_json(&plain), 1)["retarget"].is_null());
+    assert_eq!(
+        api.hits()
+            .iter()
+            .filter(|h| h.contains("state=closed"))
+            .count(),
+        before
+    );
+    denied.store(true, Ordering::Relaxed);
+    let denied_result = run_review(&api, &["--json"]);
+    assert!(denied_result.status.success());
+    assert!(by_number(&prs_json(&denied_result), 1)["retarget"].is_null());
+    assert!(json_of(&denied_result)["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["code"] == "retarget-not-read"));
 }
 
 /// Go `reviewstate/hints.go` (`clear-not-ready`, `base-not-default`) with the data of the pull request list.
@@ -969,7 +1089,7 @@ fn hints_clear_not_ready_and_base_not_default_in_json_text_and_counts() {
     let rv = &json_of(&o)["repos"][0]["pull_requests"]["review"];
     assert_eq!(
         rv["hints"],
-        json!({"clear_not_ready": 2, "base_not_default": 3})
+        json!({"clear_not_ready": 2, "base_not_default": 3, "parent_merged_retarget": 0})
     );
     let t = out(&run_review(&api, &[]));
     assert!(
@@ -1326,6 +1446,8 @@ fn the_rate_limit_stop_covers_every_repository_of_the_run() {
                 head: format!("b{n}"),
                 head_sha: HEAD.into(),
                 base: String::new(),
+                base_sha: String::new(),
+                retarget: None,
                 default_branch: String::new(),
                 draft: false,
                 author: "me".into(),
