@@ -1361,11 +1361,29 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 git(&worktree, &["cherry-pick", &first, &old]);
             }
             "merge" => {
-                git(&worktree, &["reset", "--hard", &base]);
-                git(&worktree, &["commit", "--allow-empty", "-m", &amended]);
-                let side = git(&worktree, &["rev-parse", "HEAD"]);
-                git(&worktree, &["reset", "--hard", &old]);
-                git(&worktree, &["merge", "--no-ff", "-m", &amended, &side]);
+                // the reviewed commit with a second parent: tree, first parent and metadata stay
+                let raw = git(&worktree, &["cat-file", "commit", &old]);
+                let (headers, _) = raw.split_once("\n\n").unwrap();
+                let parent = format!("parent {first}");
+                let both = format!("{parent}\nparent {base}");
+                let raw = format!("{}\n\n{amended}\n", headers.replacen(&parent, &both, 1));
+                let file = fx.path.join("synthetic-merge");
+                fs::write(&file, raw).unwrap();
+                let oid = git(
+                    &worktree,
+                    &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()],
+                );
+                git(
+                    &worktree,
+                    &[
+                        "update-ref",
+                        "-m",
+                        "commit (amend): synthetic merge",
+                        "HEAD",
+                        &oid,
+                        &old,
+                    ],
+                );
             }
             "base" => {
                 let newer = commit(&fx.path, "upstream", "upstream\n", "Upstream");
@@ -1414,6 +1432,12 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 1,
             );
             assert_eq!(result["code"], "msg-only-unproved", "{mode}: {result}");
+            if mode == "merge" {
+                assert_eq!(
+                    result["message"], "message-only carry requires a linear range",
+                    "{result}"
+                );
+            }
             if mode == "trailer" {
                 assert_eq!(
                     result["message"],
