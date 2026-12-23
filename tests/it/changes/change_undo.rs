@@ -53,6 +53,27 @@ fn fold(ws: &Path) -> Value {
 }
 
 #[test]
+fn older_binaries_do_not_see_the_records_of_a_worktree_head() {
+    let (fx, _id, ws) = saved();
+    fold(&ws);
+    run(&ws, &["undo"], 0);
+    let dir = fx.path.join(".git/stw/journal");
+    let names: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    // every record of a HEAD move ends in `.head.json`, which a stw that only knows branches does not read
+    assert!(
+        !names.is_empty() && names.iter().all(|n| n.ends_with(".head.json")),
+        "{names:?}"
+    );
+    // nor does it sweep their holds: they are not below refs/stw/op/
+    assert!(git(&fx.path, &["for-each-ref", "refs/stw/op"]).is_empty());
+    assert!(!git(&fx.path, &["for-each-ref", "refs/stw/op-head"]).is_empty());
+}
+
+#[test]
 fn after_undo_and_a_new_commit_land_sees_one_work_head() {
     for folded in [false, true] {
         let (fx, id, ws) = saved();

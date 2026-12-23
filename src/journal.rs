@@ -20,6 +20,9 @@
 //!   that a kept `undo` or `redo` names (`undo_of`) stays too, with the chain behind it, so `stw redo` always finds the
 //!   operation and the holds of the undo it redoes.
 //!
+//! - An entry may name `HEAD` instead of a branch: the detached `HEAD` of `worktree` (the worktree of a change). Such a
+//!   record is `<operation id>.head.json` and holds below `refs/stw/op-head/`.
+//!
 //! Everything read from a record is data: the name and the `id` inside agree, ref names are checked, an OID must be 40
 //! lower-case hex digits.
 use std::io::Write;
@@ -31,6 +34,10 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 pub const HOLD_PREFIX: &str = "refs/stw/op/";
+/// The holds and the record files of an operation on a worktree `HEAD` have their own names: a `stw` that knows
+/// branches only reads neither (no `damaged-record`) and its sweep of orphan holds does not reach them.
+pub const HEAD_HOLD_PREFIX: &str = "refs/stw/op-head/";
+const HEAD_SUFFIX: &str = ".head.json";
 pub const STATE_PREPARED: &str = "prepared";
 pub const STATE_COMPLETED: &str = "completed";
 pub const STATE_FAILED: &str = "failed";
@@ -119,10 +126,14 @@ impl RefChange {
         };
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let name = text("ref");
-        // the operations journaled so far move local branches only: a forged record must not name a tag or a hold
-        if !name.starts_with("refs/heads/") || gix::refs::FullName::try_from(name.as_str()).is_err()
+        // the operations journaled so far move local branches and worktree HEADs only: a forged record must not name a
+        // tag or a hold, and a HEAD needs its worktree
+        let head = name == "HEAD" && !text("worktree").is_empty();
+        if !head
+            && (!name.starts_with("refs/heads/")
+                || gix::refs::FullName::try_from(name.as_str()).is_err())
         {
-            return Err("entry field ref is not a local branch".into());
+            return Err("entry field ref is not a local branch or HEAD".into());
         }
         Ok(RefChange {
             n: v.get("n")
@@ -219,6 +230,11 @@ impl Record {
     /// The ref entries that changed something: completed ones.
     pub fn completed(&self) -> impl Iterator<Item = &RefChange> {
         self.refs.iter().filter(|r| r.state == STATE_COMPLETED)
+    }
+
+    /// The record moves a worktree `HEAD`, so its file and holds have their own names.
+    pub fn is_head(&self) -> bool {
+        self.refs.iter().any(|r| r.name == "HEAD")
     }
 
     pub fn is_undo(&self) -> bool {
@@ -344,7 +360,10 @@ pub fn list_checked(repo: &gix::Repository) -> Result<(Vec<Record>, Vec<String>)
         let name = e.file_name();
         let Some(id) = name
             .to_str()
-            .and_then(|n| n.strip_suffix(".json"))
+            .and_then(|n| {
+                n.strip_suffix(HEAD_SUFFIX)
+                    .or_else(|| n.strip_suffix(".json"))
+            })
             .filter(|i| valid_id(i))
         else {
             continue;
@@ -364,7 +383,10 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
     if !valid_id(id) {
         return Err(format!("{id} is not an operation id"));
     }
-    let path = dir_of(repo).join(format!("{id}.json"));
+    let mut path = dir_of(repo).join(format!("{id}.json"));
+    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        path = dir_of(repo).join(format!("{id}{HEAD_SUFFIX}"));
+    }
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() => {}
         Ok(_) => return Err(format!("{id}: the record is not a plain file")),
@@ -384,13 +406,27 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
 }
 
 /// The hold ref of the old value of entry `n`.
-pub fn hold_before(id: &str, n: u32) -> String {
-    format!("{HOLD_PREFIX}{id}/{n}")
+fn record_file(rec: &Record) -> String {
+    let suffix = if rec.is_head() { HEAD_SUFFIX } else { ".json" };
+    format!("{}{suffix}", rec.id)
+}
+
+/// The prefix of the holds of a record entry that names `name`.
+pub fn hold_prefix(name: &str) -> &'static str {
+    if name == "HEAD" {
+        HEAD_HOLD_PREFIX
+    } else {
+        HOLD_PREFIX
+    }
+}
+
+pub fn hold_before(id: &str, n: u32, name: &str) -> String {
+    format!("{}{id}/{n}", hold_prefix(name))
 }
 
 /// The hold ref of the new value of entry `n`.
-pub fn hold_after(id: &str, n: u32) -> String {
-    format!("{HOLD_PREFIX}{id}/{n}-after")
+pub fn hold_after(id: &str, n: u32, name: &str) -> String {
+    format!("{}{id}/{n}-after", hold_prefix(name))
 }
 
 /// Create the ref `name` at `oid` if it does not exist; an existing ref at the same value is fine.
@@ -507,7 +543,7 @@ impl Journal {
     ) -> Result<usize, String> {
         let n = self.rec.refs.len() as u32 + 1;
         if let Some(b) = before {
-            create_hold(repo, &hold_before(&self.rec.id, n), b)?;
+            create_hold(repo, &hold_before(&self.rec.id, n, name), b)?;
         }
         self.rec.refs.push(RefChange {
             n,
@@ -520,7 +556,7 @@ impl Journal {
         });
         if let Err(e) = self.write() {
             self.rec.refs.pop();
-            drop_hold(repo, &hold_before(&self.rec.id, n));
+            drop_hold(repo, &hold_before(&self.rec.id, n, name));
             return Err(e);
         }
         Ok(self.rec.refs.len() - 1)
@@ -538,13 +574,13 @@ impl Journal {
         for (k, p) in entries.iter().enumerate() {
             let n = (first + k) as u32 + 1;
             if let Some(b) = p.before {
-                if let Err(e) = create_hold(repo, &hold_before(&self.rec.id, n), b) {
+                if let Err(e) = create_hold(repo, &hold_before(&self.rec.id, n, &p.name), b) {
                     for h in made {
                         drop_hold(repo, &h);
                     }
                     return Err(e);
                 }
-                made.push(hold_before(&self.rec.id, n));
+                made.push(hold_before(&self.rec.id, n, &p.name));
             }
             kill_point("between-prepare");
             self.rec.refs.push(RefChange {
@@ -575,10 +611,10 @@ impl Journal {
         state: &str,
         after: Option<ObjectId>,
     ) -> Result<(), String> {
-        let n = self.rec.refs[i].n;
+        let (n, name) = (self.rec.refs[i].n, self.rec.refs[i].name.clone());
         if state == STATE_COMPLETED {
             if let Some(a) = after {
-                create_hold(repo, &hold_after(&self.rec.id, n), a)?;
+                create_hold(repo, &hold_after(&self.rec.id, n, &name), a)?;
             }
         }
         let e = &mut self.rec.refs[i];
@@ -623,7 +659,7 @@ impl Journal {
         let fail =
             |what: &str, e: std::io::Error| format!("journal {what} {}: {e}", self.dir.display());
         ensure_dir(&self.dir, true).map_err(|e| fail("directory", e))?;
-        let path = self.dir.join(format!("{id}.json"));
+        let path = self.dir.join(record_file(&self.rec));
         let tmp = self.dir.join(format!("{id}.json.tmp"));
         let mut text = serde_json::to_vec(&self.rec.to_json()).expect("JSON value serializes");
         text.push(b'\n');
@@ -688,10 +724,10 @@ pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
             continue;
         }
         for r in &rec.refs {
-            drop_hold(repo, &hold_before(&rec.id, r.n));
-            drop_hold(repo, &hold_after(&rec.id, r.n));
+            drop_hold(repo, &hold_before(&rec.id, r.n, &r.name));
+            drop_hold(repo, &hold_after(&rec.id, r.n, &r.name));
         }
-        if std::fs::remove_file(dir_of(repo).join(format!("{}.json", rec.id))).is_ok() {
+        if std::fs::remove_file(dir_of(repo).join(record_file(rec))).is_ok() {
             gone.push(rec.id.clone());
         }
     }
@@ -738,15 +774,22 @@ fn sweep_orphan_holds(repo: &gix::Repository, records: &[Record], now_secs: u64)
     let Ok(platform) = repo.references() else {
         return;
     };
-    let Ok(iter) = platform.prefixed(HOLD_PREFIX) else {
-        return;
+    let prefixed = |prefix: &str| {
+        platform
+            .prefixed(prefix)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
     };
+    let iter = prefixed(HOLD_PREFIX).chain(prefixed(HEAD_HOLD_PREFIX));
     let cutoff = stamp(now_secs.saturating_sub(86_400));
     let mut orphans = Vec::new();
-    for r in iter.flatten() {
+    for r in iter {
         let name = r.name().as_bstr().to_string();
         let Some(id) = name
             .strip_prefix(HOLD_PREFIX)
+            .or_else(|| name.strip_prefix(HEAD_HOLD_PREFIX))
             .and_then(|rest| rest.split('/').next())
         else {
             continue;
@@ -754,7 +797,10 @@ fn sweep_orphan_holds(repo: &gix::Repository, records: &[Record], now_secs: u64)
         if !valid_id(id) || records.iter().any(|rec| rec.id == id) {
             continue;
         }
-        if dir_of(repo).join(format!("{id}.json")).exists() {
+        let dir = dir_of(repo);
+        if dir.join(format!("{id}.json")).exists()
+            || dir.join(format!("{id}{HEAD_SUFFIX}")).exists()
+        {
             continue; // a damaged record still owns its holds
         }
         let id_stamp = id
