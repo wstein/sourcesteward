@@ -615,16 +615,11 @@ fn walk_ancestor(repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<boo
     Ok(false)
 }
 
-/// The immutable commit graph for the current repository on this command's thread. Cache only
-/// complete nodes, so failed object reads cannot leave a partial generation in the graph.
+/// Cache the immutable parent lists for the current repository on this command's thread.
+/// Shallow or replaced graphs bypass this cache, and a failed object read is never cached.
 struct AncestryGraph {
     path: PathBuf,
-    nodes: std::collections::HashMap<ObjectId, AncestryNode>,
-}
-
-struct AncestryNode {
-    parents: Vec<ObjectId>,
-    generation: usize,
+    nodes: std::collections::HashMap<ObjectId, Vec<ObjectId>>,
 }
 
 thread_local! {
@@ -632,59 +627,45 @@ thread_local! {
 }
 
 impl AncestryGraph {
-    /// A topological generation is one more than the maximum parent's generation. Calculate it
-    /// bottom-up with an explicit stack (a long linear history must not consume the call stack).
-    fn load(&mut self, repo: &gix::Repository, tip: ObjectId) -> Result<()> {
-        let mut pending = vec![(tip, None::<Vec<ObjectId>>)];
-        while let Some((id, parents)) = pending.pop() {
-            if self.nodes.contains_key(&id) {
-                continue;
-            }
-            if let Some(parents) = parents {
-                let generation = parents
-                    .iter()
-                    .map(|p| self.nodes[p].generation)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
-                self.nodes.insert(
-                    id,
-                    AncestryNode {
-                        parents,
-                        generation,
-                    },
-                );
-                continue;
-            }
-            let parents: Vec<_> = repo
-                .find_commit(id)?
-                .parent_ids()
-                .map(|p| p.detach())
-                .collect();
-            pending.push((id, Some(parents.clone())));
-            pending.extend(
-                parents
-                    .into_iter()
-                    .filter(|p| !self.nodes.contains_key(p))
-                    .map(|p| (p, None)),
-            );
-        }
-        Ok(())
+    fn parents(&mut self, repo: &gix::Repository, id: ObjectId) -> Result<&[ObjectId]> {
+        use std::collections::hash_map::Entry;
+        let parents = match self.nodes.entry(id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                repo.find_commit(id)?
+                    .parent_ids()
+                    .map(|p| p.detach())
+                    .collect(),
+            ),
+        };
+        Ok(parents)
     }
 
     fn contains(&mut self, repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<bool> {
-        self.load(repo, b)?;
-        self.load(repo, a)?;
-        let minimum = self.nodes[&a].generation;
-        let mut seen = std::collections::HashSet::new();
-        let mut pending = vec![b];
-        while let Some(id) = pending.pop() {
+        use std::collections::{HashSet, VecDeque};
+        let mut known_ancestors = HashSet::new();
+        let mut from_a = VecDeque::from([a]);
+        let mut from_b = VecDeque::from([b]);
+        let mut seen_b = HashSet::new();
+        while let Some(id) = from_b.pop_front() {
             if id == a {
                 return Ok(true);
             }
-            let node = &self.nodes[&id];
-            if node.generation > minimum && seen.insert(id) {
-                pending.extend(node.parents.iter().copied());
+            if !seen_b.insert(id) {
+                continue;
+            }
+            // Read at most one more parent list on the a side for each new node on the b side.
+            // A proper ancestor of a cannot reach a in an acyclic commit graph, regardless of dates.
+            if let Some(other) = from_a.pop_front() {
+                for &parent in self.parents(repo, other)? {
+                    if known_ancestors.insert(parent) {
+                        from_a.push_back(parent);
+                    }
+                }
+            }
+            // Prune just this path, since another parent of a merge can still reach a.
+            if !known_ancestors.contains(&id) {
+                from_b.extend(self.parents(repo, id)?.iter().copied());
             }
         }
         Ok(false)
@@ -839,6 +820,33 @@ mod ancestry_tests {
         })
         .unwrap()
         .detach()
+    }
+
+    #[test]
+    fn ancestry_prunes_only_a_path_that_cannot_reach_the_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let root = commit(&repo, None, 1_700_000_000, "root");
+        let a = commit(&repo, Some(root), 1_500_000_000, "candidate");
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::new(1_600_000_000, 0),
+        };
+        let merged = repo
+            .write_object(&gix::objs::Commit {
+                tree: repo.empty_tree().id,
+                parents: [root, a].into_iter().collect(),
+                author: who.clone(),
+                committer: who,
+                encoding: None,
+                message: "merge".into(),
+                extra_headers: Vec::new(),
+            })
+            .unwrap()
+            .detach();
+        assert!(is_ancestor(&repo, a, merged).unwrap());
+        assert!(!is_ancestor(&repo, merged, a).unwrap());
     }
 
     #[test]
