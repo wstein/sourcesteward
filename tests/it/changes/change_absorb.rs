@@ -365,6 +365,8 @@ fn the_default_branch_of_a_clone_with_another_remote_name_is_refused() {
             other.to_str().unwrap(),
         ],
     );
+    // Git 2.56 writes no remote HEAD for `--single-branch --branch`, so it is set here.
+    git(&other, &["remote", "set-head", "upstream", "trunk"]);
     git(&other, &["config", "user.name", "T"]);
     git(&other, &["config", "user.email", "t@example.com"]);
     commit(&other, "f", &with_line(TEN, 3, "l03 by one"), "one");
