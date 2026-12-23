@@ -5466,9 +5466,11 @@ m AB40 'the current branch hides its own commits' src/absorb.rs \
   'self.tips("refs/heads/", Some(&self.ref_name))?' 'self.tips("refs/heads/", None)?' \
   absorb_targets single_hunk_goes_to_the_owner_commit
 m AB41 '--base hides the commits of other local branches' src/absorb.rs \
-  'let mut hidden = self.closure(vec![b])?;' 'let mut tips = self.tips("refs/heads/", Some(&self.ref_name))?;
-                tips.push(b);
-                let mut hidden = self.closure(tips)?;' \
+  'Some(b) => self.closure(vec![b])?,' 'Some(b) => {
+                let mut t = self.tips("refs/heads/", Some(&self.ref_name))?;
+                t.push(b);
+                self.closure(t)?
+            }' \
   absorb_stack explicit_base_does_not_hide_other_local_branches
 m AB42 'a published commit is not named as the reason' src/absorb.rs \
   'if outside.iter().any(|s| self.remote.contains(s)) {' 'if false {' \
@@ -5669,11 +5671,31 @@ m AB99 'the error document of the removed command is printed without --json' src
   change_absorb the_top_level_command_is_removed_and_changes_nothing
 # stw change absorb on a topic branch and its refusals (src/change/absorb.rs, the protected commits in src/absorb.rs)
 m CA1 'change absorb writes the default branch' src/change/absorb.rs \
-  'if publish::integration_destination(ctx, &name, "origin") {' 'if false {' \
+  'if named(&names, &name) {' 'if false {' \
   change_absorb on_the_default_branch_it_refuses
-m CA2 'only main and master are protected, not the branch origin names' src/change/absorb.rs \
-  'if publish::integration_destination(ctx, &name, "origin") {' 'if matches!(name.as_str(), "main" | "master") {' \
+m CA2 'only main and master are protected, not the branch a remote HEAD names' src/change/absorb.rs \
+  'out.push(name);
+            continue;' 'let _ = name;
+            continue;' \
   change_absorb on_the_branch_that_origin_names_as_default_it_refuses
+m CA10 'only origin is asked for its default branch' src/change/absorb.rs \
+  'publish::head_branch(ctx, &remote)' 'publish::head_branch(ctx, "origin")' \
+  change_absorb the_default_branch_of_a_remote_that_is_not_origin_is_refused
+m CA11 'a remote without HEAD has no default branch' src/change/absorb.rs \
+  'if tracked.len() == 1 {' 'if false {' \
+  change_absorb the_default_branch_of_a_remote_that_is_not_origin_is_refused
+m CA12 'a branch that changes land in is written' src/change/absorb.rs \
+  'if landed.targets.contains(&format!("refs/heads/{name}")) {' 'if false {' \
+  change_absorb a_branch_that_changes_land_in_is_refused
+m CA13 'land does not record its target branch' src/change/land.rs \
+  'recorded["target_ref"] = json!(target.refname);' 'let _ = &mut recorded;' \
+  change_absorb a_branch_that_changes_land_in_is_refused
+m CA14 'a landed commit is a target' src/change/absorb.rs \
+  'protected.extend(landed.tips);' 'let _ = landed.tips;' \
+  change_absorb a_landed_commit_is_no_target_on_another_branch
+m CA15 'a topic branch is folded during a Git operation' src/change/absorb.rs \
+  'no_git_operation(ctx.repo.git_dir())?;' '' \
+  change_absorb a_git_operation_on_a_topic_branch_is_refused
 m CA4 'a detached HEAD is left to the planner' src/change/absorb.rs \
   'None => Err(Refusal::new(
             "detached-head",' 'None => Ok(String::new()),
