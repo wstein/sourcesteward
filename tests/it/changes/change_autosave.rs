@@ -244,6 +244,20 @@ fn a_publish_with_a_full_integration_ref_refuses_before_saving() {
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), new);
 }
 
+/// Only the integration branches are refused before the save; another full ref name is refused after it.
+#[test]
+fn a_publish_with_another_full_ref_name_is_refused_after_the_save() {
+    let fx = fixture();
+    let (id, _ws, saved, new) = amended(&fx);
+    let doc = change(
+        &fx.path,
+        &["publish", &id, "--branch", "refs/heads/feature"],
+        2,
+    );
+    assert_eq!(doc["error"]["code"], "bad-branch", "{doc}");
+    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+}
+
 #[test]
 fn a_review_start_that_refuses_its_arguments_reports_the_save() {
     let fx = fixture();
