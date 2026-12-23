@@ -350,3 +350,39 @@ fn a_work_item_recorded_with_leading_zeros_reads_and_filters_like_the_short_form
     let listed = change(&fx.path, &["list", "--wi", "WI-7"], 0);
     assert_eq!(listed["changes"].as_array().unwrap().len(), 1, "{listed}");
 }
+
+/// A record can come from elsewhere or from an older version, so no text output trusts its values.
+#[test]
+fn stored_values_are_escaped_in_every_text_output() {
+    let fx = fixture();
+    let started = started(&fx.path, &[]);
+    let id = started["change"]["id"].as_str().unwrap().to_owned();
+    let meta = format!("refs/stw/changes/{id}/meta");
+    let mut record: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta])).unwrap();
+    let facts = record["facts"].as_array_mut().unwrap();
+    facts.push(json!({"k":"wi","v":"WI-1\u{1b}\u{202e}"}));
+    facts.push(json!({"k":"topic","v":"odd\u{1b}\u{202e}"}));
+    let file = fx.path.join("record.json");
+    std::fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta, &blob]);
+
+    let safe = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_AGENT", "owner")
+            .env_remove("STW_MODEL")
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("odd"), "{args:?}: {text:?}");
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{args:?}: {text:?}");
+    };
+    safe(&["change", "list"]);
+    safe(&["change", "show", &id]);
+    safe(&["status", "--root", fx.path.to_str().unwrap(), "--offline"]);
+    safe(&["review", "status", &id]);
+    safe(&["change", "set", &id, "--wi", "WI-2"]);
+}

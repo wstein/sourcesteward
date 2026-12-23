@@ -2,6 +2,7 @@
 //! A fact `{"k":"wi"|"topic","v":VALUE}`; the last one counts and an empty value removes. One work item per Change.
 use serde_json::{json, Value};
 
+use super::view::display_text;
 use super::{open_change, require_open, Change, Ctx, Refusal, Report, Result, LIVE};
 
 const WI_KIND: &str = "wi";
@@ -111,11 +112,13 @@ impl Change {
     }
 }
 
-/// `["WI-7", "topic stack"]` for a text line: what the Change has.
+/// `["WI-7", "topic stack"]` for a text line: what the Change has. A stored value is not trusted.
 pub(crate) fn parts(work_item: &Value, topic: &Value) -> Vec<String> {
     [
-        work_item.as_str().map(str::to_owned),
-        topic.as_str().map(|topic| format!("topic {topic}")),
+        work_item.as_str().map(display_text),
+        topic
+            .as_str()
+            .map(|topic| format!("topic {}", display_text(topic))),
     ]
     .into_iter()
     .flatten()
