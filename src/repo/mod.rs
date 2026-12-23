@@ -575,8 +575,14 @@ pub fn is_ancestor(repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<b
     if a == b {
         return Ok(true);
     }
-    let mut walk = repo.rev_walk([a]).with_hidden([b]).all()?;
-    Ok(walk.next().is_none())
+    // Reachability follows parents; commit dates are not necessarily monotonic.
+    // A hidden walk can stop before it reaches an older-dated descendant's parent.
+    for info in repo.rev_walk([b]).all()? {
+        if info?.id == a {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Local branches: (short name, tip).
@@ -699,4 +705,68 @@ pub fn for_each_mut<T: Send>(list: Vec<T>, f: impl Fn(&mut T) + Sync) -> Vec<T> 
 /// Run `f` for every repository, at most `MAX_PARALLEL` at a time; results keep the repository order.
 pub fn for_each<T: Send>(list: &[RepoRef], f: impl Fn(&RepoRef) -> T + Sync) -> Vec<T> {
     par_map(list, MAX_PARALLEL, f)
+}
+
+#[cfg(test)]
+mod ancestry_tests {
+    use super::*;
+
+    fn commit(
+        repo: &gix::Repository,
+        parent: Option<ObjectId>,
+        time: i64,
+        message: &str,
+    ) -> ObjectId {
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::new(time, 0),
+        };
+        repo.write_object(&gix::objs::Commit {
+            tree: repo.empty_tree().id,
+            parents: parent.into_iter().collect(),
+            author: who.clone(),
+            committer: who,
+            encoding: None,
+            message: message.into(),
+            extra_headers: Vec::new(),
+        })
+        .unwrap()
+        .detach()
+    }
+
+    #[test]
+    fn ancestry_agrees_with_git_when_descendants_have_older_dates() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let base = commit(&repo, None, 1_700_000_000, "base");
+        let sibling = commit(&repo, Some(base), 1_700_000_001, "sibling");
+        let mut tip = base;
+        for n in 0..300 {
+            tip = commit(&repo, Some(tip), 1_500_000_000 + n, "descendant");
+        }
+        for (a, b, expected) in [
+            (base, tip, true),
+            (tip, base, false),
+            (sibling, tip, false),
+            (tip, tip, true),
+        ] {
+            let git = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args([
+                    "merge-base",
+                    "--is-ancestor",
+                    &a.to_string(),
+                    &b.to_string(),
+                ])
+                .status()
+                .unwrap();
+            assert_eq!(git.code(), Some(if expected { 0 } else { 1 }));
+            assert_eq!(
+                is_ancestor(&repo, a, b).unwrap(),
+                expected,
+                "{a} ancestor of {b}"
+            );
+        }
+    }
 }
