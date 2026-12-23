@@ -2698,6 +2698,45 @@ fn graph_check_rollup_reads_exact_head_and_falls_back_on_partial_data() {
 }
 
 #[test]
+fn a_quiet_wiki_watch_only_treats_forbidden_as_unavailable() {
+    for code in [
+        Code::Forbidden,
+        Code::Unauthorized,
+        Code::RateLimited,
+        Code::Network,
+        Code::Http5xx,
+        Code::Malformed,
+    ] {
+        let mut reader = FakeReader::default();
+        reader
+            .w
+            .errs
+            .insert("wiki".into(), WatchError::new(code, "wiki read failed"));
+        let mut observer =
+            HostObserver::new(reader, Box::new(|| 1_700_000_000), 2000, vec![], vec![])
+                .with_prs(false)
+                .with_wiki(true)
+                .with_unavailable_as_notice(false, true);
+        let observation = observer
+            .observe("o/r", &Hints::default(), None, &AtomicBool::new(false))
+            .unwrap();
+        let notices = observer.take_notices();
+        if code == Code::Forbidden {
+            assert!(observation.activity.is_empty());
+            assert_eq!(notices, ["o/r: not watched: wiki (not readable)"]);
+        } else {
+            assert!(notices.is_empty(), "{code:?}: {notices:?}");
+            let errors: Vec<_> = observation
+                .activity
+                .iter()
+                .map(|(_, result)| result.clone().unwrap_err())
+                .collect();
+            assert_eq!(errors, [format!("wiki-{}", code.as_str())]);
+        }
+    }
+}
+
+#[test]
 fn a_watch_of_everything_names_what_a_repository_does_not_offer_once_and_looks_again_later() {
     use std::sync::atomic::{AtomicI64, Ordering};
     use stw::watch::cycle::{advance_seen, Seen};
