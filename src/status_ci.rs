@@ -7,6 +7,8 @@
 //! `check-runs`. Then the runs of Actions workflows of the head (`actions/runs?head_sha=`, `Actions: read`) stand in
 //! for the check runs: per workflow and event the newest run counts. Which way was taken is `source`; the choice is
 //! made by the answer of GitHub only, never by the kind of the token. When both are refused the read is `forbidden`.
+//! The runs of the head then make the class stricter as in `stw ci` (`with_runs`): one request more when check runs were
+//! read. A run list that was not read completely is no class at all.
 //! Read-only (GET), bounded by the `Budget` of the list reads.
 use std::collections::BTreeMap;
 
@@ -97,11 +99,37 @@ fn as_check(r: &WorkflowRun) -> CheckRun {
     }
 }
 
+/// Whether a run of a commit counts for the branch: runs of pull request events are left out.
+pub(crate) fn counts(run: &WorkflowRun) -> bool {
+    !run.event.starts_with("pull_request")
+}
+
+/// The runs that decide about one commit: of every workflow and event the run whose current attempt started last, and
+/// every other run that is not completed. Sorted by name, event and id.
+pub(crate) fn current_runs<'a>(of: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
+    let mut newest: BTreeMap<(u64, &str), &'a WorkflowRun> = BTreeMap::new();
+    for &r in of {
+        let rank = |r: &WorkflowRun| (r.run_started_at.clone(), r.run_attempt, r.id);
+        let key = (r.workflow_id, r.event.as_str());
+        if newest.get(&key).is_none_or(|old| rank(r) > rank(old)) {
+            newest.insert(key, r);
+        }
+    }
+    let mut current: Vec<_> = newest.into_values().collect();
+    let others: Vec<_> = of
+        .iter()
+        .copied()
+        .filter(|r| r.status != "completed" && !current.iter().any(|n| n.id == r.id))
+        .collect();
+    current.extend(others);
+    current.sort_by(|a, b| (&a.name, &a.event, a.id).cmp(&(&b.name, &b.event, b.id)));
+    current
+}
+
 /// The stricter of a class from check runs and statuses and the class of the listed runs of the same commit: `red`
 /// before `pending` before `green` before `none`. Check runs alone miss a job that does not exist yet and a workflow
 /// that failed without a job. A commit is not `green` beside a completed run whose result is not `success`, `skipped`
-/// or `neutral` (`stale`, an unknown one): that is an error. `stw ci` uses it; `stw status` (`ci_main`) reads the runs
-/// only after a 403.
+/// or `neutral` (`stale`, an unknown one): that is an error. The one rule of `stw ci` and `stw status` (`ci_main`).
 pub(crate) fn with_runs(
     class: &'static str,
     runs: &[&WorkflowRun],
@@ -137,7 +165,30 @@ pub(crate) fn with_runs(
 /// Read the CI of the default branch of `slug`. The `Err` is the cause for the notice, already cut to one line.
 pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
     let (branch, head) = c.default_branch_head(slug).map_err(|e| e.to_string())?;
-    let (class, source) = read_class(c, slug, &head)?;
+    let (class, source, listed) = read_class(c, slug, &head)?;
+    let listed = match listed {
+        Some(runs) => runs,
+        None => {
+            let actions = c
+                .workflow_runs(slug, &head, &Budget::default())
+                .map_err(|e| e.to_string())?;
+            match whole("Actions runs", actions) {
+                Ok(runs) => runs,
+                Err(Gap::Forbidden) => {
+                    return Err(
+                        "forbidden: the token cannot read Actions runs; it needs Actions: Read"
+                            .into(),
+                    )
+                }
+                Err(Gap::Other(m)) => return Err(m),
+            }
+        }
+    };
+    let of: Vec<&WorkflowRun> = listed
+        .iter()
+        .filter(|r| r.head_sha.as_deref() == Some(head.as_str()) && counts(r))
+        .collect();
+    let class = with_runs(class, &current_runs(&of))?;
     Ok(CiMain {
         branch,
         head,
@@ -147,12 +198,14 @@ pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
 }
 
 /// The class of one commit and the way it was read (check runs, or Actions runs after a 403, and the commit statuses):
-/// the one read of `stw status` (the head of the default branch) and `stw ci` (every tested commit).
+/// the one read of `stw status` (the head of the default branch) and `stw ci` (every tested commit). The third value is
+/// the Actions runs of the commit when they had to be read.
 pub(crate) fn read_class(
     c: &Client,
     slug: &str,
     sha: &str,
-) -> Result<(&'static str, &'static str), String> {
+) -> Result<(&'static str, &'static str, Option<Vec<WorkflowRun>>), String> {
+    let mut listed = None;
     let budget = Budget::default();
     let direct = c
         .check_runs(slug, sha, &budget)
@@ -165,7 +218,11 @@ pub(crate) fn read_class(
                 .workflow_runs(slug, sha, &budget)
                 .map_err(|e| e.to_string())?;
             match whole("Actions runs", actions) {
-                Ok(runs) => (latest_runs(&runs, sha), VIA_ACTIONS_RUNS),
+                Ok(runs) => {
+                    let latest = latest_runs(&runs, sha);
+                    listed = Some(runs);
+                    (latest, VIA_ACTIONS_RUNS)
+                }
                 Err(Gap::Forbidden) => return Err(NEEDS_RIGHTS.into()),
                 Err(Gap::Other(m)) => return Err(m),
             }
@@ -181,5 +238,5 @@ pub(crate) fn read_class(
         }
         Err(Gap::Other(m)) => return Err(m),
     };
-    Ok((check_class(&runs, &statuses)?, source))
+    Ok((check_class(&runs, &statuses)?, source, listed))
 }

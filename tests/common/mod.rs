@@ -865,7 +865,7 @@ pub fn stage_gitlinks_in(dir: &Path, rels: &[&str], sort: bool) {
 pub const CI_SHA: &str = "163ada5851030a900b58162e5b47fe15c4c4aac8";
 
 /// The documents the CI of the default branch of a repository `test/NAME` needs: the repository (default branch `main`),
-/// the branch, one successful check run and no commit status. `None` for any other path. A fixture of `stw status` that
+/// the branch, one successful check run, no commit status and no Actions run. `None` for any other path. A fixture of `stw status` that
 /// does not test the CI answers with these, so that the source `ci-main` reads green and adds no notice.
 pub fn ci_docs(path: &str) -> Option<String> {
     let rest = path.strip_prefix("/repos/test/")?;
@@ -879,6 +879,7 @@ pub fn ci_docs(path: &str) -> Option<String> {
         t if t == format!("commits/{CI_SHA}/check-runs") => serde_json::json!({"total_count": 1,
             "check_runs": [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success", "head_sha": CI_SHA}]}),
         t if t == format!("commits/{CI_SHA}/statuses") => serde_json::json!([]),
+        "actions/runs" => serde_json::json!({"total_count": 0, "workflow_runs": []}),
         _ => return None,
     };
     Some(body.to_string())

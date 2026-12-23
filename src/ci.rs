@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::github::reads::{Budget, Job, Read, WorkflowRun, BRANCH_RUN_PAGES};
 use crate::github::{parse_utc, Client};
-use crate::status_ci::{read_class, with_runs};
+use crate::status_ci::{counts, current_runs, read_class, with_runs};
 
 /// The most job lists of one run of the command.
 pub const MAX_JOB_READS: usize = 40;
@@ -44,7 +44,7 @@ fn whole<T>(what: &str, r: crate::error::Result<Read<T>>) -> Result<Vec<T>, Stri
 /// started last, and every other run of the commit that is not completed.
 fn tested(runs: &[WorkflowRun], cut: bool) -> Vec<(String, Vec<&WorkflowRun>)> {
     let mut commits: BTreeMap<&str, Vec<&WorkflowRun>> = BTreeMap::new();
-    for r in runs.iter().filter(|r| !r.event.starts_with("pull_request")) {
+    for r in runs.iter().filter(|r| counts(r)) {
         if let Some(sha) = r.head_sha.as_deref() {
             commits.entry(sha).or_default().push(r);
         }
@@ -58,24 +58,7 @@ fn tested(runs: &[WorkflowRun], cut: bool) -> Vec<(String, Vec<&WorkflowRun>)> {
     }
     commits
         .into_iter()
-        .map(|(sha, of)| {
-            let mut newest: BTreeMap<(u64, &str), &WorkflowRun> = BTreeMap::new();
-            for &r in &of {
-                let rank = |r: &WorkflowRun| (r.run_started_at.clone(), r.run_attempt, r.id);
-                let key = (r.workflow_id, r.event.as_str());
-                if newest.get(&key).is_none_or(|old| rank(r) > rank(old)) {
-                    newest.insert(key, r);
-                }
-            }
-            let mut newest: Vec<_> = newest.into_values().collect();
-            let others: Vec<_> = of
-                .into_iter()
-                .filter(|r| r.status != "completed" && !newest.iter().any(|n| n.id == r.id))
-                .collect();
-            newest.extend(others);
-            newest.sort_by(|a, b| (&a.name, &a.event, a.id).cmp(&(&b.name, &b.event, b.id)));
-            (sha.to_string(), newest)
-        })
+        .map(|(sha, of)| (sha.to_string(), current_runs(&of)))
         .collect()
 }
 
@@ -178,7 +161,7 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
                 Err(limited())
             } else {
                 read_class(c, slug, &sha)
-                    .and_then(|(class, source)| Ok((with_runs(class, &runs)?, source)))
+                    .and_then(|(class, source, _)| Ok((with_runs(class, &runs)?, source)))
             };
             let (class, source, reason) = match class {
                 Ok((class, source)) => (class, Some(source), None),

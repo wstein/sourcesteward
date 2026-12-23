@@ -202,8 +202,14 @@ fn the_json_names_the_branch_the_head_and_the_way() {
         ci(&v),
         &json!({"read": true, "error": null, "branch": "main", "head": SHA, "class": "green", "source": "check-runs"})
     );
-    // check runs read: no Actions request
-    assert_eq!(hits_of(&api, "/actions/"), 0, "{:?}", api.hits());
+    // check runs read: the run list of the head is the one request more
+    assert_eq!(
+        hits_of(&api, "/actions/runs?head_sha="),
+        1,
+        "{:?}",
+        api.hits()
+    );
+    assert_eq!(hits_of(&api, "/actions/"), 1, "{:?}", api.hits());
     assert_eq!(hits_of(&api, "/check-runs"), 1);
     assert_eq!(hits_of(&api, "/statuses"), 1);
 }
@@ -825,4 +831,109 @@ fn the_requests_of_the_source_are_counted_under_ci_main_in_the_stats() {
         .find(|l| l.trim_start().starts_with("ci-main:"))
         .unwrap_or_else(|| panic!("{err}"));
     assert!(line.contains(" 5 reqs"), "{line}");
+}
+
+/// Green check runs beside `runs`, the Actions runs of the head.
+fn green_checks_and(runs: (u16, Value)) -> Scn {
+    Scn {
+        check_runs: checks(vec![cr("a", "completed", Some("success"))]),
+        actions: runs,
+        ..Scn::default()
+    }
+}
+
+fn run_at(id: u64, created: &str, started: &str, status: &str, conclusion: Option<&str>) -> Value {
+    let mut run = wr(id, 7, "push", created, 2, status, conclusion);
+    run["run_started_at"] = json!(started);
+    run
+}
+
+#[test]
+fn an_unfinished_or_failed_run_of_the_head_is_never_green_beside_green_check_runs() {
+    let done = |at: &str| run_at(2, at, at, "completed", Some("success"));
+    let ten = "2026-11-17T10:00:00Z";
+    let cases = [
+        (
+            "a new attempt runs",
+            vec![run_at(1, ten, ten, "in_progress", None)],
+            "pending",
+        ),
+        (
+            "an older run is run again",
+            vec![
+                done(ten),
+                run_at(
+                    1,
+                    "2026-11-17T09:00:00Z",
+                    "2026-11-17T12:00:00Z",
+                    "queued",
+                    None,
+                ),
+            ],
+            "pending",
+        ),
+        (
+            "an older run still runs",
+            vec![
+                done(ten),
+                run_at(
+                    1,
+                    "2026-11-17T09:00:00Z",
+                    "2026-11-17T09:00:00Z",
+                    "in_progress",
+                    None,
+                ),
+            ],
+            "pending",
+        ),
+        (
+            "a workflow failed without a job",
+            vec![run_at(1, ten, ten, "completed", Some("startup_failure"))],
+            "red",
+        ),
+        (
+            "a failed run of a pull request",
+            vec![wr(
+                1,
+                7,
+                "pull_request",
+                ten,
+                1,
+                "completed",
+                Some("failure"),
+            )],
+            "green",
+        ),
+    ];
+    for (label, runs, want) in cases {
+        let s = green_checks_and(actions(runs));
+        assert_eq!(
+            class_via(s),
+            (want.to_string(), "check-runs".into()),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_run_list_that_does_not_allow_green_gives_no_class() {
+    let ten = "2026-11-17T10:00:00Z";
+    let ok = run_at(1, ten, ten, "completed", Some("success"));
+    let cases = [
+        (
+            "stale",
+            actions(vec![run_at(1, ten, ten, "completed", Some("stale"))]),
+        ),
+        (
+            "cut",
+            (200, json!({"total_count": 500, "workflow_runs": [ok]})),
+        ),
+        ("500", (500, json!({}))),
+        ("refused", forbidden()),
+    ];
+    for (label, runs) in cases {
+        let (v, api) = not_read(green_checks_and(runs));
+        assert!(ci(&v)["error"].is_string(), "{label}: {v}");
+        assert!(hits_of(&api, "/actions/runs?head_sha=") >= 1, "{label}");
+    }
 }

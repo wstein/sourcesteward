@@ -598,7 +598,8 @@ Output. Text, under the repository: `main CI green (main@163ada585103, via check
 `main CI not read (cause)`; no line without a read. A red head is the attention reason `main-red` (Go: the red action
 `main-red`); `--long` explains it without a command. A read that failed is the notice `ci-not-read` (source `ci`), and exit 0.
 JSON, per repository `ci_main{read,error,branch,head,class,source}`: `read` true with `branch`, `head` (full commit id), `class`
-and `source` (`check-runs` or `actions-runs`); `read` false with `error` (the cause, null when nothing was asked: `--offline`, no
+and `source` (`check-runs` or `actions-runs`). The class is made stricter by the Actions runs of the head as in "CI runs of
+the tested commits" (one request more when check runs were read; a run list that was refused, failed or cut is `read` false); `read` false with `error` (the cause, null when nothing was asked: `--offline`, no
 token, no GitHub origin) and the rest null. `schema_version` stays `2` (additive, see "Output for agents"). `status PATH..` reads
 the same source and carries it in the JSON, in the notices and in the attention mark; its one-line row adds ` | main red` for a red head and
 nothing for the other classes. The requests are counted as `ci-main` in `--stats` and `--verbose`. `ready-check` is unchanged: it
@@ -633,7 +634,7 @@ Deviations from Go, one by one:
 
 `stw ci [PATH] [--limit N] [--jobs needed|all] [--offline] [--json]` lists the tested commits of the default branch of the GitHub origin of one repository, the one tested last first (`--limit` 1 to 20, default 5). A commit is tested when it has an Actions run on that branch; runs of pull request events are left out. It reads with GET only and writes nothing.
 
-Each commit has its full `sha`, its `class` (`none`, `pending`, `green`, `red`; `unknown` with a `reason` when it was not read), `source`, the `change` whose last commit it is and its `workflows`. The class is read as `ci_main` in `status` and then made stricter by the listed runs: a run that is not completed gives at least `pending`, a failed one gives `red` (`red` before `pending` before `green`), and beside a completed run with another result than `success`, `skipped` or `neutral` (`stale`, an unknown one) a commit is `unknown`, not `green`. So a job that does not exist yet and a workflow that failed without a job are not `green` here; `ci_main` reads the runs only when check runs are refused and can differ.
+Each commit has its full `sha`, its `class` (`none`, `pending`, `green`, `red`; `unknown` with a `reason` when it was not read), `source`, the `change` whose last commit it is and its `workflows`. The class is read as `ci_main` in `status` and then made stricter by the listed runs: a run that is not completed gives at least `pending`, a failed one gives `red` (`red` before `pending` before `green`), and beside a completed run with another result than `success`, `skipped` or `neutral` (`stale`, an unknown one) a commit is `unknown`, not `green`. So a job that does not exist yet and a workflow that failed without a job are not `green`, here and in `ci_main`, which reads the runs of the head for the same rule.
 
 `change` comes from the local change records, else it is null: an abandoned change and a change without a commit of its own do not count, a commit with a `Stw-Id` line is given only to the change it names, a commit with lines of two changes to none.
 
