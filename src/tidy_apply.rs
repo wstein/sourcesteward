@@ -501,7 +501,8 @@ pub(crate) fn ensure_worktrees_excluded(repo: &gix::Repository) -> Option<ItemRe
     })
 }
 
-/// Apply the fresh `plan` of one repository. `wanted` is the list from `--plan FILE` (None: the fresh plan itself).
+/// Apply the fresh `plan` of one repository. `wanted` is the list from positional `FILE` or `--plan FILE`
+/// (None: the fresh plan itself).
 pub fn apply_repo(
     r: &RepoRef,
     fresh: &RepoPlan,
