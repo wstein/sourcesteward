@@ -2,12 +2,7 @@
 use gix::ObjectId;
 use stw::repo::is_ancestor;
 
-fn commit(
-    repo: &gix::Repository,
-    parent: Option<ObjectId>,
-    time: i64,
-    message: &str,
-) -> ObjectId {
+fn commit(repo: &gix::Repository, parent: Option<ObjectId>, time: i64, message: &str) -> ObjectId {
     let who = gix::actor::Signature {
         name: "T".into(),
         email: "t@example.com".into(),
@@ -25,7 +20,6 @@ fn commit(
     .unwrap()
     .detach()
 }
-
 
 #[test]
 fn ancestry_prunes_only_a_path_that_cannot_reach_the_candidate() {
@@ -129,8 +123,15 @@ fn ancestry_extended_graph_parity_and_timing() {
             assert!(!is_ancestor(&repo, *branch, change).unwrap());
         }
     }
+    let ahead = commit(&repo, Some(tip), 1_700_030_002, "ahead 1");
+    let ahead = commit(&repo, Some(ahead), 1_700_030_003, "ahead 2");
+    let ahead = commit(&repo, Some(ahead), 1_700_030_004, "ahead 3");
+    for _ in 0..12 {
+        assert!(!is_ancestor(&repo, ahead, tip).unwrap());
+        assert!(is_ancestor(&repo, tip, ahead).unwrap());
+    }
     eprintln!(
-        "20k commits / 12 changes / 5 branches / 120 queries: {:?}",
+        "20k commits / 12 changes / 5 branches / 144 queries: {:?}",
         start.elapsed()
     );
 }

@@ -654,9 +654,13 @@ impl AncestryGraph {
             if !seen_b.insert(id) {
                 continue;
             }
-            // Read at most one more parent list on the a side for each new node on the b side.
-            // A proper ancestor of a cannot reach a in an acyclic commit graph, regardless of dates.
-            if let Some(other) = from_a.pop_front() {
+            // Advance a twice for each new node on b, so a can catch up on a linear shared
+            // history even when it starts several commits ahead. A proper ancestor of a cannot
+            // reach a in an acyclic commit graph, regardless of dates.
+            for _ in 0..2 {
+                let Some(other) = from_a.pop_front() else {
+                    break;
+                };
                 for &parent in self.parents(repo, other)? {
                     if known_ancestors.insert(parent) {
                         from_a.push_back(parent);
@@ -793,4 +797,3 @@ pub fn for_each_mut<T: Send>(list: Vec<T>, f: impl Fn(&mut T) + Sync) -> Vec<T> 
 pub fn for_each<T: Send>(list: &[RepoRef], f: impl Fn(&RepoRef) -> T + Sync) -> Vec<T> {
     par_map(list, MAX_PARALLEL, f)
 }
-
