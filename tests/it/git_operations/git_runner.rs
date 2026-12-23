@@ -1552,6 +1552,19 @@ fn change_move_reset_keep_refreshes_index_metadata() {
 }
 
 #[test]
+fn change_move_spends_refresh_time_from_the_move_budget() {
+    let (t, runner, repo) = pipe_fixture("sleep 2", Duration::from_secs(5));
+    let err = runner
+        .run_within(&repo, change_move(), Duration::from_secs(3))
+        .unwrap_err();
+    assert!(matches!(err, GitError::Timeout { .. }), "{err}");
+    let log = std::fs::read_to_string(t.path().join("bin/calls.log")).unwrap();
+    assert!(log
+        .lines()
+        .any(|line| line.contains(" reset --keep --quiet ")));
+}
+
+#[test]
 fn a_worktree_diff_accepts_exit_zero_and_one() {
     for code in [0, 1] {
         let (_t, runner, repo) = pipe_fixture(
