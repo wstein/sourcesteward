@@ -357,6 +357,8 @@ fn a_noncanonical_prior_event_is_refused_without_replacing_it() {
         .update_refs(&[(name.clone(), Some(prior), Some(bad))]));
     let before = ok(fx.ctx.reference(&name));
     let refusal = stage(&fx.ctx, &[record]).unwrap_err();
-    assert!(refusal.message.contains("noncanonical prior conflict event"));
+    assert!(refusal
+        .message
+        .contains("noncanonical prior conflict event"));
     assert_eq!(ok(fx.ctx.reference(&name)), before);
 }
