@@ -834,3 +834,21 @@ fn an_undo_to_a_merged_stand_is_refused() {
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
 }
+
+#[test]
+fn an_interrupted_undo_is_not_finished_over_a_merge() {
+    let (fx, id, ws, [_, second, _]) = published();
+    apply(&ws, &second, "feat: reworded");
+    let at = (head(&ws), reference(&fx, &id, "head"));
+    let out = run_as(
+        &ws,
+        "author-1",
+        &["undo"],
+        &[("STW_UNDO_KILL_AT", "stand-before-refs")],
+    );
+    assert_eq!(out.status.code(), None, "{out:?}");
+    merge_into_origin_main(&fx);
+    let no = run(&ws, &["undo"], 1);
+    assert_eq!(no["error"]["code"], "commit-landed", "{no}");
+    assert_eq!((head(&ws), reference(&fx, &id, "head")), at);
+}
