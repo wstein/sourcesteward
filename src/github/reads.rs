@@ -184,6 +184,38 @@ pub struct WorkflowRun {
     pub created_at: String,
     /// Which attempt of the run this is (1 when the answer has none).
     pub run_attempt: u64,
+    /// When the run last changed, and its page on the web; empty when the answer has none.
+    pub updated_at: String,
+    pub html_url: String,
+}
+
+/// One job of the latest attempt of a workflow run (`actions/runs/{id}/jobs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    /// A runner was assigned or a step is listed.
+    pub ran: bool,
+}
+
+fn parse_job(v: &Value, _b: &Budget) -> Option<Job> {
+    if !v["name"].is_string() || !v["status"].is_string() || !string_or_null(&v["conclusion"]) {
+        return None;
+    }
+    Some(Job {
+        name: esc(&v["name"], 200),
+        status: esc(&v["status"], 40),
+        conclusion: esc_opt(&v["conclusion"], 40),
+        created_at: esc(&v["created_at"], 40),
+        started_at: esc_opt(&v["started_at"], 40),
+        completed_at: esc_opt(&v["completed_at"], 40),
+        ran: v["runner_id"].as_u64().is_some_and(|id| id > 0)
+            || v["steps"].as_array().is_some_and(|s| !s.is_empty()),
+    })
 }
 
 /// Escape untrusted text for any output. Cuts at `max_chars` characters first (the flag says so), then
@@ -363,6 +395,8 @@ pub(crate) fn parse_workflow_run(v: &Value, _b: &Budget) -> Option<WorkflowRun> 
         head_sha: hex_id(&v["head_sha"]),
         created_at: esc(&v["created_at"], 40),
         run_attempt: v["run_attempt"].as_u64().unwrap_or(1),
+        updated_at: esc(&v["updated_at"], 40),
+        html_url: esc(&v["html_url"], 300),
     })
 }
 
@@ -625,18 +659,54 @@ impl Client {
         ))
     }
 
+    /// The newest Actions runs of a branch, one page of 100. A full page is `incomplete` (older runs are not read).
+    pub fn branch_runs(&self, slug: &str, branch: &str) -> Result<Read<WorkflowRun>> {
+        Self::check_slug(slug)?;
+        if !plain_branch_name(branch) {
+            return Err(Error::usage(format!(
+                "not a usable branch name: {branch:?}"
+            )));
+        }
+        let budget = Budget {
+            max_pages: 1,
+            ..Budget::default()
+        };
+        Ok(self.list(
+            &format!("/repos/{slug}/actions/runs?branch={branch}"),
+            &budget,
+            |v| v["workflow_runs"].as_array(),
+            parse_workflow_run,
+        ))
+    }
+
+    /// The jobs of the latest attempt of a workflow run.
+    pub fn run_jobs(&self, slug: &str, run: u64, budget: &Budget) -> Result<Read<Job>> {
+        Self::check_slug(slug)?;
+        Ok(self.list(
+            &format!("/repos/{slug}/actions/runs/{run}/jobs?filter=latest"),
+            budget,
+            |v| v["jobs"].as_array(),
+            parse_job,
+        ))
+    }
+
+    /// The default branch of a repository (`GET /repos/{slug}`); only a name that can go into a URL path.
+    pub fn default_branch(&self, slug: &str) -> Result<String> {
+        Self::check_slug(slug)?;
+        let repo = self.get(&format!("{}/repos/{slug}", self.base))?;
+        repo["default_branch"]
+            .as_str()
+            .filter(|b| plain_branch_name(b))
+            .map(str::to_string)
+            .ok_or_else(|| Error::github("the repository answer has no usable default branch"))
+    }
+
     /// The default branch of a repository and the commit its head points to: `GET /repos/{slug}` for the name,
     /// `GET /repos/{slug}/branches/{name}` for the head. The name is put into a path only when it has no character
     /// outside `A-Z a-z 0-9 . _ - /` (and no `..`); anything else is an error, not an escaped request.
     pub fn default_branch_head(&self, slug: &str) -> Result<(String, String)> {
-        Self::check_slug(slug)?;
+        let branch = self.default_branch(slug)?;
         let api = &self.base;
-        let repo = self.get(&format!("{api}/repos/{slug}"))?;
-        let branch = repo["default_branch"]
-            .as_str()
-            .filter(|b| plain_branch_name(b))
-            .ok_or_else(|| Error::github("the repository answer has no usable default branch"))?
-            .to_string();
         let doc = self.get(&format!("{api}/repos/{slug}/branches/{branch}"))?;
         let sha = hex_id(&doc["commit"]["sha"])
             .ok_or_else(|| Error::github("the branch answer has no usable head commit"))?;

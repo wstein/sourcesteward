@@ -98,26 +98,42 @@ pub fn latest_runs(runs: &[WorkflowRun], sha: &str) -> Vec<CheckRun> {
 /// Read the CI of the default branch of `slug`. The `Err` is the cause for the notice, already cut to one line.
 pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
     let (branch, head) = c.default_branch_head(slug).map_err(|e| e.to_string())?;
+    let (class, source) = read_class(c, slug, &head)?;
+    Ok(CiMain {
+        branch,
+        head,
+        class,
+        source,
+    })
+}
+
+/// The class of one commit and the way it was read (check runs, or Actions runs after a 403, and the commit statuses):
+/// the one read of `stw status` (the head of the default branch) and `stw ci` (every tested commit).
+pub(crate) fn read_class(
+    c: &Client,
+    slug: &str,
+    sha: &str,
+) -> Result<(&'static str, &'static str), String> {
     let budget = Budget::default();
     let direct = c
-        .check_runs(slug, &head, &budget)
+        .check_runs(slug, sha, &budget)
         .map_err(|e| e.to_string())?;
     let (runs, source) = match whole("check runs", direct) {
         Ok(runs) => (runs, VIA_CHECK_RUNS),
         Err(Gap::Other(m)) => return Err(m),
         Err(Gap::Forbidden) => {
             let actions = c
-                .workflow_runs(slug, &head, &budget)
+                .workflow_runs(slug, sha, &budget)
                 .map_err(|e| e.to_string())?;
             match whole("Actions runs", actions) {
-                Ok(runs) => (latest_runs(&runs, &head), VIA_ACTIONS_RUNS),
+                Ok(runs) => (latest_runs(&runs, sha), VIA_ACTIONS_RUNS),
                 Err(Gap::Forbidden) => return Err(NEEDS_RIGHTS.into()),
                 Err(Gap::Other(m)) => return Err(m),
             }
         }
     };
     let statuses = c
-        .commit_statuses(slug, &head, &budget)
+        .commit_statuses(slug, sha, &budget)
         .map_err(|e| e.to_string())?;
     let statuses = match whole("commit statuses", statuses) {
         Ok(s) => s,
@@ -126,11 +142,5 @@ pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
         }
         Err(Gap::Other(m)) => return Err(m),
     };
-    let class = check_class(&runs, &statuses)?;
-    Ok(CiMain {
-        branch,
-        head,
-        class,
-        source,
-    })
+    Ok((check_class(&runs, &statuses)?, source))
 }

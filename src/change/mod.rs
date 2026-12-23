@@ -6,6 +6,7 @@ mod args;
 pub(crate) mod claim;
 mod clone_cmd;
 mod close;
+mod ends;
 mod conflict_gate;
 mod conflict_records;
 mod data;
@@ -37,6 +38,8 @@ mod trailer;
 mod trash;
 mod view;
 pub(crate) use view::display_text;
+
+pub(crate) use ends::ending_at;
 
 use std::fs;
 use std::path::PathBuf;

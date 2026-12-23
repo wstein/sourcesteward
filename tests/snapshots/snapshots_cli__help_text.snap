@@ -11,6 +11,7 @@ Commands:
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   add          Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
+  ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
   prove        Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)

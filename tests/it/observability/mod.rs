@@ -1,3 +1,4 @@
+pub(crate) mod ci;
 pub(crate) mod status_all;
 pub(crate) mod status_ci_main;
 pub(crate) mod status_ci_main_text;

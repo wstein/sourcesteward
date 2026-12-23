@@ -629,6 +629,16 @@ Deviations from Go, one by one:
    no second way). Use `source` to tell which one an answer is.
 10. The text line: Go prints `remote: ..., main CI red` as part of one `remote:` line of the repository; Rust prints its own line `main CI red (main@..., via ...)`.
 
+### CI runs of the tested commits: `stw ci`
+
+`stw ci [PATH] [--limit N] [--json]` lists the tested commits of the default branch of the GitHub origin of one repository, the one tested last first (`--limit` 1 to 20, default 5). A commit is tested when it has an Actions run on that branch; runs of pull request events are left out. It reads with GET only and writes nothing.
+
+Each commit has its full `sha`, its `class` (`none`, `pending`, `green`, `red`, read and classified exactly as `ci_main` in `status`; `unknown` with a `reason` when it was not read), `source`, the `change` whose last commit it is (from the local change records, else null; an abandoned change and a change without a commit of its own do not count) and its `workflows`: the newest run of every workflow and event with `status`, `conclusion`, `attempt`, `url`, `created_at`, `updated_at` and the `jobs` of the latest attempt (`jobs_error` when they were not read). A job has `status`, `conclusion`, `created_at`, `started_at`, `completed_at`, `waited_seconds` (creation to start, or until now while it waits for a runner; null when unknown, for example for a job carried over by a re-run) and `no_runner`: it completed without a runner and without a step, so no test ran.
+
+The document has `schema_version`, `command` (`ci`), `repository`, `branch`, `read`, `error`, `read_at` (Unix seconds), `requests` and `commits`. A repository without a GitHub origin or without a run has an empty list and exit 0. No token, or a refused or failed read of the repository or the run list, gives `read: false` with `error`, no commit and exit 1; the run list needs `Actions: Read`, the class needs the rights of `ci_main`.
+
+A run sends one request for the repository, one for the newest 100 runs of the branch (no further page), for each listed commit one for the check runs and one for the commit statuses (one more when check runs are refused), and one for the jobs of each run, for at most 40 runs. It has a deadline of 90 seconds and keeps no cache: every run reads again, without ETags.
+
 ### `stw status PATH`
 
 Port of the spike `spikes/stw/status-all` (new behavior without a Go counterpart; the live acceptance of the spike by the owner is not yet done). It replaces `stw status --all` (owner decision 2026-11-13). `PATH` is an argument of

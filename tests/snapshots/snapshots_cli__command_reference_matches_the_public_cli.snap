@@ -18,6 +18,7 @@ Commands:
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
   add          Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
+  ci           The tested commits of the default branch with their CI runs, jobs and change (read-only)
   ready-check  Check the read-only preconditions for marking a pull request ready
   review       Review saved Changes locally or compare pull-request heads
   prove        Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)
@@ -489,6 +490,32 @@ Exit codes:
   2  usage error or unusable workspace (nothing was done)
 
 --json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw ci`
+
+```text
+The tested commits of the default branch with their CI runs, jobs and change (read-only)
+
+Usage: stw ci [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          A directory of the repository [default: the current directory]
+
+Options:
+      --limit <N>
+          The most tested commits, 1 to 20
+
+          [default: 5]
+
+      --json
+          Print one JSON object
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

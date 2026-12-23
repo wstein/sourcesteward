@@ -32,6 +32,10 @@ use review_cmd::*;
 mod common_cmd;
 use common_cmd::*;
 
+#[path = "cli/ci.rs"]
+mod ci_cmd;
+use ci_cmd::*;
+
 #[path = "cli/ready_check.rs"]
 mod ready_check_cmd;
 use ready_check_cmd::*;
@@ -131,6 +135,8 @@ enum Command {
     /// Bind an existing GitHub repository as a project (git submodule) of the workspace; one local commit
     #[command(after_help = EXIT_CODES)]
     Add(AddArgs),
+    /// The tested commits of the default branch with their CI runs, jobs and change (read-only)
+    Ci(CiArgs),
     /// Check the read-only preconditions for marking a pull request ready
     ReadyCheck(ReadyCheckArgs),
     /// Review saved Changes locally or compare pull-request heads
@@ -275,6 +281,7 @@ fn git_command_label(command: &Command) -> &'static str {
         | Command::Redo(_)
         | Command::Lint { .. }
         | Command::Inspect { .. }
+        | Command::Ci(_)
         | Command::Watch(_)
         | Command::Dev { .. } => "this step",
     }
@@ -305,6 +312,7 @@ fn run(command: Command) -> Result<u8> {
     match command {
         Command::Status(a) => run_status(a),
         Command::ReadyCheck(a) => run_ready_check(a),
+        Command::Ci(a) => run_ci(a),
         Command::Topic { command } => run_topic(command),
         Command::Tidy {
             command: TidyCommand::Plan(a),

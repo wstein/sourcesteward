@@ -1,0 +1,51 @@
+//! CLI arguments, help and handler for ci.
+use super::*;
+
+#[derive(Args)]
+pub(super) struct CiArgs {
+    /// A directory of the repository [default: the current directory]
+    #[arg(value_name = "PATH")]
+    path: Option<PathBuf>,
+    /// The most tested commits, 1 to 20
+    #[arg(long, value_name = "N", default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=20))]
+    limit: u32,
+    /// Print one JSON object
+    #[arg(long)]
+    json: bool,
+}
+
+/// The overall deadline of the reads.
+const DEADLINE: Duration = Duration::from_secs(90);
+
+pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
+    let path = a.path.unwrap_or_else(|| PathBuf::from("."));
+    let top = std::fs::canonicalize(&path)
+        .ok()
+        .and_then(|p| repo::top_level(&p))
+        .ok_or_else(|| Error::usage("PATH is not inside a repository"))?;
+    let slug = repo::slug(&repo::open(&top)?);
+    let gh = GithubState::discover(false);
+    if let Some(client) = gh.client() {
+        client.arm_deadline(DEADLINE);
+    }
+    let client = gh
+        .client()
+        .ok_or_else(|| gh.note.clone().unwrap_or_default());
+    let doc = crate::ci::document(
+        &top,
+        slug.as_deref(),
+        client,
+        a.limit as usize,
+        crate::tidy::now_secs(),
+    );
+    if a.json {
+        println!("{doc}");
+    } else {
+        print!("{}", crate::ci::render(&doc));
+    }
+    Ok(if doc["read"] == true {
+        exit::OK
+    } else {
+        exit::FAILED
+    })
+}
