@@ -1694,7 +1694,7 @@ pub struct Output {
 /// Which process group git runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupMode {
-    /// Own group unless stdin or stderr of stw is a terminal (the default).
+    /// Own group unless stw has a terminal (the default).
     Auto,
     /// Always its own group: a timeout or output limit kills git and the helpers holding its pipes.
     Own,
@@ -1702,11 +1702,21 @@ pub enum GroupMode {
     Foreground,
 }
 
-/// The `Auto` rule: with a terminal on stdin or stderr git stays in the foreground process group, so that
-/// terminal prompts (ssh host key, passphrase) and Ctrl-C work as with plain git; without one (agents, CI)
-/// git gets its own group.
-pub fn own_process_group(stdin_is_tty: bool, stderr_is_tty: bool) -> bool {
-    !(stdin_is_tty || stderr_is_tty)
+/// The `Auto` rule: with a terminal git stays in the foreground process group, so that terminal prompts
+/// (ssh host key, passphrase) and Ctrl-C work as with plain git; without one (agents, CI) git gets its own group.
+pub fn own_process_group(stdin_is_tty: bool, stderr_is_tty: bool, controlling_tty: bool) -> bool {
+    !(stdin_is_tty || stderr_is_tty || controlling_tty)
+}
+
+/// Redirection does not detach a process from its controlling terminal. Check without reading from it.
+fn has_controlling_terminal() -> bool {
+    use rustix::fs::{open, Mode, OFlags};
+    open(
+        "/dev/tty",
+        OFlags::RDONLY | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .is_ok()
 }
 
 pub struct Runner {
@@ -2288,6 +2298,7 @@ impl Runner {
             GroupMode::Auto => own_process_group(
                 std::io::stdin().is_terminal(),
                 std::io::stderr().is_terminal(),
+                has_controlling_terminal(),
             ),
         };
         cmd.stdin(if input.is_some() {

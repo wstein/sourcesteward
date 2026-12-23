@@ -1277,10 +1277,17 @@ fn pgid_of(pid: &str) -> String {
 
 #[test]
 fn the_group_choice_follows_the_terminal() {
-    assert!(own_process_group(false, false), "no terminal: own group");
-    assert!(!own_process_group(true, false));
-    assert!(!own_process_group(false, true));
-    assert!(!own_process_group(true, true));
+    assert!(
+        own_process_group(false, false, false),
+        "no terminal: own group"
+    );
+    assert!(!own_process_group(true, false, false));
+    assert!(!own_process_group(false, true, false));
+    assert!(!own_process_group(true, true, false));
+    assert!(
+        !own_process_group(false, false, true),
+        "redirected streams with a controlling terminal"
+    );
 }
 
 #[test]
