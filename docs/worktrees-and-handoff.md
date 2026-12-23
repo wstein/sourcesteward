@@ -1045,7 +1045,9 @@ uncommitted work, and moves it (detached) to the conflict commit. The saved head
 - Uncommitted work in other files stays and is no part of the resolution.
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
   `refs/stw/resolve-backup/`.
-- While a resolve is open, `save`, `commit`, `rebase`, `land`, `publish`, `abandon`, `absorb`, `stw undo` and `redo`
+- `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave only
+  `stw undo`.
+- While a resolve is open, `rewrite reword`, `save`, `commit`, `rebase`, `land`, `publish`, `abandon`, `absorb`, `stw undo` and `redo`
   refuse the Change with `resolve-open`. A `--done` that was stopped is finished by the next call.
 - `stw undo` takes a `--done` back. Opening and `--abort` save nothing and are no journal step.
 - Refused: a conflict commit or a commit of the rebase that was rewritten since (`resolve-rewritten`), and a later commit

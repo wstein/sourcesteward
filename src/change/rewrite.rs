@@ -136,6 +136,14 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
     // only the holder moves the HEAD, and only in the worktree of the Change, as `undo` and `repair` have it
     let admin = trailer::worktree(ctx, &cid)?;
     super::repair::require_owner(ctx, &cid, "rewords its commits")?;
+    // `change resolve` finds a conflict by its commit: a new id would leave only `stw undo`
+    if !super::conflict_gate::pending(ctx, &change)?.is_empty() {
+        return Err(Refusal::new(
+            "conflicted",
+            format!("{cid} has an open conflict: resolve it with `stw change resolve {cid}`, then reword"),
+            format!("stw change resolve {cid}"),
+        ));
+    }
     let path = ctx.top.clone();
     let head = trailer::detached_head(ctx, &admin)?;
     if change.moved_outside() || head != change.head {
