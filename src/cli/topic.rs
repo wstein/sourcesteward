@@ -284,7 +284,7 @@ fn run_plan(a: TopicPlanArgs) -> u8 {
                 let mut d = doc(
                     "topic plan",
                     if blocked { "blocked" } else { "planned" },
-                    &["file"],
+                    &["local-ref", "file"],
                     &[next],
                 );
                 d["plan_file"] = json!(file.display().to_string());

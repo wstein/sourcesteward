@@ -176,6 +176,14 @@ fn short(sha: &str) -> &str {
 /// Read the whole state. Returns the state (a JSON object) and the blockers: what stops a landing. An `Err` is a
 /// read that did not work (nothing is known), not a blocker.
 pub fn read_state(client: &Client, q: &Query) -> Result<(Value, Vec<String>), String> {
+    read_state_tracking_fetch(client, q, &mut false)
+}
+
+fn read_state_tracking_fetch(
+    client: &Client,
+    q: &Query,
+    fetch_done: &mut bool,
+) -> Result<(Value, Vec<String>), String> {
     let full = format!("refs/heads/{}", q.branch);
     if BranchRef::parse(&full).is_none() {
         return Err(format!("{} is not a usable branch name", q.branch));
@@ -188,6 +196,7 @@ pub fn read_state(client: &Client, q: &Query) -> Result<(Value, Vec<String>), St
             fetched.message().unwrap_or_else(|| fetched.label())
         ));
     }
+    *fetch_done = true;
     // a fresh handle: it reads the refs the fetch wrote
     let repo = open()?;
     let mut blockers = Vec::new();
@@ -491,24 +500,31 @@ pub fn plan(client: &Client, q: &Query, out: &Path) -> Result<Value, Stop> {
             ));
         }
     }
-    let (state, blockers) = read_state(client, q).map_err(|e| {
-        Stop::new(
+    let mut fetch_done = false;
+    let (state, blockers) = read_state_tracking_fetch(client, q, &mut fetch_done).map_err(|e| {
+        let mut stop = Stop::new(
             "read-failed",
             e,
             "stw topic plan BRANCH --pr N --out FILE",
             exit::FAILED,
-        )
+        );
+        if fetch_done {
+            stop.writes.push("local-ref");
+        }
+        stop
     })?;
     let plan = build_plan(state, blockers);
     let mut body = serde_json::to_string_pretty(&plan).expect("a JSON value serializes");
     body.push('\n');
     std::fs::write(out, body).map_err(|e| {
-        Stop::new(
+        let mut stop = Stop::new(
             "plan-not-written",
             format!("cannot write {}: {e}", out.display()),
             "stw topic plan BRANCH --pr N --out FILE",
             exit::FAILED,
-        )
+        );
+        stop.writes.push("local-ref");
+        stop
     })?;
     Ok(plan)
 }

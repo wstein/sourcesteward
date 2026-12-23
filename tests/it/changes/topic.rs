@@ -403,12 +403,51 @@ fn plan_json_names_file_hash_and_next() {
     let d: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(d["command"], "topic plan");
     assert_eq!(d["outcome"], "planned");
-    assert_eq!(d["writes"], json!(["file"]));
+    assert_eq!(d["writes"], json!(["local-ref", "file"]));
     assert_eq!(d["plan_sha256"], w.plan_doc()["plan_sha256"]);
     assert!(d["next"][0]["command"]
         .as_str()
         .unwrap()
         .starts_with("stw topic apply "));
+}
+
+#[test]
+fn plan_json_reports_fetch_even_if_the_file_cannot_be_written() {
+    let w = world(true);
+    // Rewind only the fixture's remote-tracking ref; the bare origin is unchanged.
+    let tracking = "refs/remotes/origin/topic/x";
+    git(&w.fx.path, &["update-ref", tracking, &w.one]);
+    let before = w.remote_refs();
+    let mut args = w.plan_args("topic/x");
+    args[3] = "0".into();
+    args.push("--json".into());
+    let command = |args: &[String]| {
+        w.cmd(
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            None,
+            &[],
+        )
+    };
+    let refused = command(&args);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let d: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(d["writes"], json!([]));
+    assert_eq!(w.local(tracking), w.one);
+
+    args[3] = "7".into();
+    args[7] = w
+        .dir
+        .path()
+        .join("missing-parent/plan.json")
+        .display()
+        .to_string();
+    let failed = command(&args);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let d: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(d["error"]["code"], "plan-not-written");
+    assert_eq!(w.local(tracking), w.two);
+    assert_eq!(before, w.remote_refs());
+    assert_eq!(d["writes"], json!(["local-ref"]));
 }
 
 #[test]
