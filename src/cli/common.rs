@@ -177,7 +177,7 @@ pub(super) fn workspace(c: &Common, rules_path: Option<&Path>) -> Result<Workspa
                 > 1
         }) {
             return Err(Error::usage(format!(
-                "ambiguous repository {}; inspect the intended checkout with stw status PATH",
+                "ambiguous repository {}; inspect with stw status PATH; for sync or tidy, use --root PATH without --repo",
                 escape_name(ambiguous)
             )));
         }

@@ -510,6 +510,18 @@ fn a_workspace_repo_selector_refuses_an_ambiguous_name() {
 }
 
 #[test]
+fn sync_and_tidy_ambiguous_repo_selectors_suggest_a_checkout_root() {
+    assert_ambiguous_repo_selector(
+        &["sync", "--plan", "--offline", "--repo", "ws"],
+        "--root PATH",
+    );
+    assert_ambiguous_repo_selector(
+        &["tidy", "plan", "--offline", "--repo", "ws"],
+        "--root PATH",
+    );
+}
+
+#[test]
 fn a_single_repo_selector_refuses_an_ambiguous_name() {
     assert_ambiguous_repo_selector(
         &["oplog", "timeline", "--repo", "ws"],
