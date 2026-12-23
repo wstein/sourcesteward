@@ -318,6 +318,25 @@ fn an_open_change_item_names_its_base_and_worktree_but_no_target() {
 }
 
 #[test]
+fn an_open_change_without_a_recorded_base_reports_an_explicit_null() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    // Simulate incomplete metadata in an otherwise valid, local draft. Only read status afterwards.
+    let reference = format!("refs/stw/changes/{id}/meta");
+    let mut meta = super::change::record(&fx, &id);
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|fact| fact["k"] != "base");
+    let file = fx.path.join(".git/missing-base.json");
+    fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &reference, &blob]);
+    let item = row(&fx, &id);
+    assert_eq!(item.get("base"), Some(&Value::Null), "{item}");
+}
+
+#[test]
 fn a_new_patch_set_after_a_clear_says_review_outdated() {
     let fx = fixture();
     let (id, ws, first) = cleared(&fx);
