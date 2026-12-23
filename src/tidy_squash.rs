@@ -324,8 +324,9 @@ fn trailer_number(line: &[u8]) -> Option<u64> {
 /// author time is at most `window_secs` older than the oldest commit of the branch (newer is fine). In this order:
 /// the merge commit of the pull request (`pr.merge_commit`); a commit whose subject ends on `(#N)` with the number
 /// of the pull request; a commit whose title equals the title of a commit of the branch. Of several, one with an author
-/// time before that of the youngest commit of the branch ranks behind the others; within a rank the oldest counts (ties
-/// by commit ID). Clocks can be wrong, so the rank excludes nothing. This is no proof that the content landed.
+/// time before that of the youngest commit of the branch ranks behind the others. When a pull request is known,
+/// subjects ending in a different pull request number rank behind all other candidates. Within each rank the oldest
+/// counts (ties by commit ID). The ranks exclude nothing. This is no proof that the content landed.
 pub fn evaluate_subject(
     repo: &gix::Repository,
     idx: &SquashIndex,
@@ -345,9 +346,12 @@ pub fn evaluate_subject(
             .into_iter()
             .filter_map(|p| idx.chain.head(p))
             .min_by_key(|h| {
-                // false sorts first: only a commit made before the youngest of the branch ranks behind
+                // A foreign PR number ranks behind all other candidates, then the existing time rank applies.
+                let foreign = pr.is_some_and(|p| {
+                    pr_number_suffix(&h.key.subject).is_some_and(|n| n != p.number)
+                });
                 let older = bc.youngest_author_secs.is_some_and(|y| h.key.secs < y);
-                (older, h.key.secs, h.id)
+                (foreign, older, h.key.secs, h.id)
             })
             .map(|h| h.id);
         (best, n)

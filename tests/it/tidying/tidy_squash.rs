@@ -490,6 +490,29 @@ fn of_several_commits_with_a_matching_subject_the_oldest_counts() {
 }
 
 #[test]
+fn a_foreign_pull_request_number_ranks_behind_unnumbered_titles_when_the_pr_is_known() {
+    let mut w = world();
+    let ids = w.branch("feat", &cs(0, 3));
+    let pr = PrRef {
+        number: 32,
+        merge_commit: None,
+    };
+    let foreign = on_main(&mut w, "step 0 (#99)", "", T0 + 300, "foreign");
+    let e = subject_of_branch(&w, ids[2], Some(&pr), None);
+    assert_eq!((e.candidate, e.candidates), (Some(foreign), 1));
+    assert_eq!(e.pr_number_in_subject, Some(99));
+
+    let unnumbered = on_main(&mut w, "step 1", "", T0 + 100, "plain");
+    let e = subject_of_branch(&w, ids[2], Some(&pr), None);
+    assert_eq!((e.candidate, e.candidates), (Some(unnumbered), 2));
+    assert_eq!(e.basis, Some(SubjectBasis::Subject));
+    assert_eq!(e.pr_number_in_subject, None);
+    // Without a known PR, the existing time rank still decides.
+    let e = subject_of_branch(&w, ids[2], None, None);
+    assert_eq!((e.candidate, e.candidates), (Some(foreign), 2));
+}
+
+#[test]
 fn the_trailer_must_name_the_pull_request() {
     let mut w = world();
     let list = cs(0, 2);
