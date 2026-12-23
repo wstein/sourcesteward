@@ -580,3 +580,43 @@ fn a_file_that_an_interrupted_run_moved_away_is_reported_and_the_command_puts_it
     assert!(!fx.path.join(".git/refs/heads/main.lock").exists());
     assert_eq!(row(&fx.path)["broken_refs"], Value::Null);
 }
+
+/// `packed-refs` alone would answer for `main`, but the loose file that was moved aside may hold a newer value: the
+/// commands that write refuse until it is back or gone.
+#[test]
+fn change_commands_refuse_while_a_packed_branch_has_a_file_moved_aside() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    fs::write(ws.join("work"), "work\n").unwrap();
+    git(&ws, &["add", "work"]);
+    git(&ws, &["commit", "-qm", "work"]);
+    json(&ws, &["save", &id], 0);
+    git(&fx.path, &["pack-refs", "--all"]);
+    let head = git(&fx.path, &["rev-parse", MAIN]);
+    assert!(!fx.path.join(".git").join(MAIN).exists());
+    fs::create_dir_all(fx.path.join(".git").join(MAIN)).unwrap();
+    let aside = fx.path.join(".git/stw/stale-refs");
+    fs::create_dir_all(&aside).unwrap();
+    let moved = aside.join("refs%2Fheads%2Fmain.1.0");
+    fs::write(&moved, format!("{head}\n")).unwrap();
+
+    for (dir, args) in [
+        (&fx.path, vec!["start", "--name", "another"]),
+        (&ws, vec!["save", id.as_str()]),
+        (
+            &fx.path,
+            vec!["land", id.as_str(), "--into", "main", "--dry-run"],
+        ),
+    ] {
+        let before = tree_snapshot(&fx.path.join(".git"));
+        let report = json(dir, &args, 1);
+        assert_eq!(
+            report["error"]["code"], "ref-unreadable",
+            "{args:?} {report}"
+        );
+        assert_eq!(tree_snapshot(&fx.path.join(".git")), before, "{args:?}");
+    }
+
+    fs::remove_file(moved).unwrap();
+    json(&fx.path, &["start", "--name", "another"], 0);
+}
