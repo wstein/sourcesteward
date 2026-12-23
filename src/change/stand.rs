@@ -190,7 +190,16 @@ fn check(
     let change = ctx.load(&cid)?;
     super::require_open(&change)?;
     super::repair::require_owner(&ctx, &cid, "takes back a saved stand")?;
-    if change.published().is_some() {
+    // a published stand comes back only when the files stay: a reword, never other content
+    let tree = |id| {
+        ctx.repo
+            .find_commit(id)
+            .ok()?
+            .tree_id()
+            .ok()
+            .map(|t| t.detach())
+    };
+    if change.published().is_some() && !tree(was).is_some_and(|t| tree(wanted) == Some(t)) {
         return Err(refuse(
             "published",
             format!("change {cid} is published: its saved stands are not taken back"),
@@ -287,7 +296,79 @@ fn check(
     })
 }
 
+/// What to say when the work at `local` is not the published one. Work is the same when tree, author and message agree
+/// commit by commit down to a shared one: an undo writes a new commit for the same work. `replaced` is a message that a
+/// commit of `local` is about to get. Nothing is asked of the remote.
+pub(super) fn published_note(
+    ctx: &Ctx,
+    change: &Change,
+    local: ObjectId,
+    replaced: Option<(ObjectId, &[u8])>,
+) -> Option<String> {
+    let fact = change.published()?;
+    let sha = oid(&fact["sha"])?;
+    if same_work(ctx, local, sha, replaced).unwrap_or(false) {
+        return None;
+    }
+    let text = |key: &str| super::view::printable(fact[key].as_str().unwrap_or_default());
+    Some(format!(
+        "published as {}/{} at {}: the local head differs from it; `stw change publish {} --branch {}` updates it",
+        text("remote"),
+        text("branch"),
+        &sha.to_string()[..8],
+        change.id,
+        text("branch"),
+    ))
+}
+
+fn same_work(
+    ctx: &Ctx,
+    mut local: ObjectId,
+    mut published: ObjectId,
+    mut replaced: Option<(ObjectId, &[u8])>,
+) -> Option<bool> {
+    for _ in 0..1000 {
+        if local == published {
+            return Some(replaced.is_none());
+        }
+        let (a, b) = (
+            ctx.repo.find_commit(local).ok()?,
+            ctx.repo.find_commit(published).ok()?,
+        );
+        let mut message = a.message_raw().ok()?;
+        if let Some((target, new)) = replaced {
+            if target == local {
+                message = new.into();
+                replaced = None;
+            }
+        }
+        let author = |c: &gix::Commit<'_>| {
+            c.author()
+                .ok()
+                .map(|a| (a.name.to_owned(), a.email.to_owned(), a.time.to_owned()))
+        };
+        if a.tree_id().ok()? != b.tree_id().ok()?
+            || author(&a)? != author(&b)?
+            || message != b.message_raw().ok()?
+        {
+            return Some(false);
+        }
+        let (mut p, mut q) = (a.parent_ids(), b.parent_ids());
+        match (p.next(), p.next(), q.next(), q.next()) {
+            (Some(x), None, Some(y), None) => (local, published) = (x.detach(), y.detach()),
+            _ => return Some(false),
+        }
+    }
+    Some(false)
+}
+
 impl StandReturn {
+    /// The note about the published branch once the stand is back.
+    pub(crate) fn published_note(&self) -> Option<String> {
+        let change = self.ctx.load(&self.cid).ok()?;
+        published_note(&self.ctx, &change, self.wanted, None)
+    }
+
     /// Do both stands hold the same files (a reword)? Then only HEAD moves: index and files stay, changed or not.
     pub(crate) fn same_files(&self) -> bool {
         let tree = |id| Some(self.ctx.repo.find_commit(id).ok()?.tree_id().ok()?.detach());

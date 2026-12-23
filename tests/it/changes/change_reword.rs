@@ -47,7 +47,14 @@ fn save(fx: &Fx, id: &str) {
 
 /// A saved change with the commits `feat: f`, `feat: g` and `feat: h`; returns their ids, oldest first.
 fn three() -> (Fx, String, PathBuf, [String; 3]) {
+    three_with(|_| {})
+}
+
+/// `three` in a repository that `config` sets up before the commits; unsigned unless it says otherwise.
+fn three_with(config: impl FnOnce(&Fx)) -> (Fx, String, PathBuf, [String; 3]) {
     let fx = fixture();
+    git(&fx.path, &["config", "commit.gpgsign", "false"]);
+    config(&fx);
     let (id, ws) = start(&fx.path);
     let mut made = Vec::new();
     for name in ["f", "g", "h"] {
@@ -168,11 +175,171 @@ fn an_older_commit_gets_the_new_message_and_nothing_else_changes() {
 }
 
 #[test]
-fn it_runs_from_the_main_checkout_and_keeps_a_stated_trailer_once() {
+fn a_stated_trailer_stays_once_and_blank_lines_at_the_start_go() {
     let (fx, id, ws, [_, _, third]) = three();
-    apply(&fx.path, &third, &format!("feat: new h\n\nStw-Id: {id}"));
-    assert_eq!(message(&ws, "HEAD"), format!("feat: new h\n\nStw-Id: {id}"));
+    apply(
+        &ws,
+        &third,
+        &format!("\n\nfeat: new h \n\n\n\nbody\n\nStw-Id: {id}"),
+    );
+    assert_eq!(
+        message(&ws, "HEAD"),
+        format!("feat: new h\n\nbody\n\nStw-Id: {id}")
+    );
     assert_eq!(reference(&fx, &id, "head"), head(&ws));
+    apply(&ws, "HEAD", "\n\nfeat: again");
+    let parsed = git(
+        &ws,
+        &["log", "-1", "--format=%(trailers:key=Stw-Id,valueonly)"],
+    );
+    assert_eq!(parsed, id);
+}
+
+#[test]
+fn only_the_holder_rewords_and_only_in_the_worktree_of_the_change() {
+    let (fx, id, ws, [_, second, _]) = three();
+    refused(
+        &fx.path,
+        &fx,
+        &id,
+        &ws,
+        &second,
+        "x",
+        "change-worktree-required",
+    );
+    run(&fx.path, &["claim", &id], 0);
+    let at = head(&ws);
+    let args = ["change", "rewrite", "reword", &second, "-m", "x", "--json"];
+    let out = run_as(&ws, "author-2", &args, &[]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "claimed-by-other", "{doc}");
+    assert_eq!(head(&ws), at);
+}
+
+#[test]
+fn a_closed_change_is_refused_as_closed() {
+    let (fx, id, ws, [_, second, _]) = three();
+    run(&fx.path, &["change", "abandon", &id], 0);
+    let no = run(
+        &fx.path,
+        &["change", "rewrite", "reword", &second, "-m", "x"],
+        1,
+    );
+    assert_eq!(no["error"]["code"], "change-closed", "{no}");
+    assert!(!ws.exists());
+}
+
+/// A commit without the trailer in the line of the change: other work, held by a branch.
+#[test]
+fn a_commit_of_other_work_in_the_line_is_refused() {
+    let (fx, id, ws, [_, _, third]) = three();
+    let tree = format!("{third}^{{tree}}");
+    let other = git(&ws, &["commit-tree", "-m", "theirs", "-p", &third, &tree]);
+    git(&ws, &["branch", "develop", &other]);
+    git(&ws, &["merge", "-q", "--ff-only", &other]);
+    save(&fx, &id);
+    refused(&ws, &fx, &id, &ws, &other, "x", "commit-not-in-change");
+}
+
+#[test]
+fn a_reworded_commit_has_no_encoding_header_and_the_others_keep_theirs() {
+    let (fx, id, ws, _) = three_with(|fx| {
+        git(&fx.path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+    });
+    apply(&ws, "HEAD~1", "feat: Gänse");
+    let raw = |rev: &str| {
+        let out = Command::new("git")
+            .current_dir(&ws)
+            .args(["cat-file", "commit", rev])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let target = raw("HEAD~1");
+    assert!(!target.contains("\nencoding "), "{target}");
+    assert!(target.contains("feat: Gänse"), "{target}");
+    assert!(raw("HEAD").contains("\nencoding ISO-8859-1"));
+    assert_eq!(reference(&fx, &id, "head"), head(&ws));
+}
+
+/// With signed commits the CLEAR carries too; `stw` cannot sign, and the plan says that the signatures go.
+#[test]
+fn a_clear_is_carried_over_a_reword_of_signed_commits() {
+    let (fx, id, ws, [_, second, third]) = three_with(|fx| {
+        let key = fx.path.parent().unwrap().join("signing-key");
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
+            .arg(&key)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        for (name, value) in [
+            ("gpg.format", "ssh"),
+            ("user.signingkey", key.to_str().unwrap()),
+            ("commit.gpgsign", "true"),
+        ] {
+            git(&fx.path, &["config", name, value]);
+        }
+    });
+    let signed = |rev: &str| git(&ws, &["cat-file", "commit", rev]).contains("\ngpgsig ");
+    assert!(signed(&second) && signed(&third));
+    clear(&fx, &id, &third);
+    let planned = plan(&ws, &second, "feat: reworded");
+    assert_eq!(planned["dropped_signatures"], 2, "{planned}");
+    let args = [
+        "change",
+        "rewrite",
+        "reword",
+        &second,
+        "-m",
+        "feat: reworded",
+    ];
+    let text = run_as(&ws, "author-1", &args, &[]);
+    assert!(String::from_utf8(text.stdout)
+        .unwrap()
+        .contains("2 signed commit(s)"));
+    let done = apply(&ws, &second, "feat: reworded");
+    assert_eq!(done["carry"]["carried"], true, "{done}");
+    assert!(!signed("HEAD"));
+}
+
+/// An interrupt while the head moves and is saved leaves no half state.
+#[test]
+fn an_interrupt_while_writing_is_held_off() {
+    for point in [
+        "rewrite-after-objects",
+        "rewrite-after-backup",
+        "rewrite-after-journal",
+        "rewrite-after-head",
+        "rewrite-after-record",
+        "save-after-journal",
+        "save-after-write",
+    ] {
+        let (fx, id, ws, [_, second, _]) = three();
+        let planned = plan(&ws, &second, "feat: reworded");
+        let sum = planned["plan_sum"].as_str().unwrap();
+        let args = [
+            "change",
+            "rewrite",
+            "reword",
+            &second,
+            "-m",
+            "feat: reworded",
+            "--apply",
+            "--plan-sum",
+            sum,
+        ];
+        let out = run_as(&ws, "author-1", &args, &[("STW_UNDO_INT_AT", point)]);
+        assert!(out.status.success(), "{point}: {out:?}");
+        assert_eq!(reference(&fx, &id, "head"), head(&ws), "{point}");
+        assert_eq!(
+            message(&ws, "HEAD~1"),
+            format!("feat: reworded\n\nStw-Id: {id}"),
+            "{point}"
+        );
+        let lock = ws.join(git(&ws, &["rev-parse", "--git-path", "index.lock"]));
+        assert!(!lock.exists(), "{point}");
+    }
 }
 
 #[test]
@@ -355,19 +522,18 @@ fn rewording_back_and_forth_within_one_second_still_saves() {
     }
 }
 
-#[test]
-fn a_clear_is_carried_over_a_reword() {
-    let (fx, id, ws, [_, second, third]) = three();
-    run(&fx.path, &["review", "start", &id], 0);
+/// An open review of `head` with a CLEAR of another agent.
+fn clear(fx: &Fx, id: &str, head: &str) {
+    run(&fx.path, &["review", "start", id], 0);
     let reason = fx.path.parent().unwrap().join("reason.txt");
     fs::write(&reason, "checked the range\n").unwrap();
     let file = reason.to_str().unwrap();
     let args = [
         "review",
         "post",
-        &id,
+        id,
         "--head",
-        &third,
+        head,
         "--vote",
         "Code-Review=+2",
         "--body-file",
@@ -375,6 +541,12 @@ fn a_clear_is_carried_over_a_reword() {
     ];
     let out = run_as(&fx.path, "rev-1", &args, &[]);
     assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn a_clear_is_carried_over_a_reword() {
+    let (fx, id, ws, [_, second, third]) = three();
+    clear(&fx, &id, &third);
     let done = apply(&ws, &second, "feat: reworded");
     assert_eq!(done["carry"]["carried"], true, "{done}");
     assert_eq!(done["carry"]["head"], head(&ws).as_str());
@@ -493,4 +665,102 @@ fn without_an_operation_the_help_is_shown() {
     );
     assert!(text.contains("reword"), "{out:?}");
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+/// A change with a CLEAR, published as `topic` to a bare repository beside the fixture.
+fn published() -> (Fx, String, PathBuf, [String; 3]) {
+    let (fx, id, ws, made) = three();
+    let remote = fx.path.parent().unwrap().join("remote.git");
+    let url = remote.to_str().unwrap();
+    git(&fx.path, &["init", "-q", "--bare", url]);
+    git(&fx.path, &["remote", "set-url", "origin", url]);
+    clear(&fx, &id, &made[2]);
+    run(
+        &fx.path,
+        &["change", "publish", &id, "--branch", "topic"],
+        0,
+    );
+    (fx, id, ws, made)
+}
+
+#[test]
+fn a_published_reword_is_undone_and_the_difference_is_said() {
+    let (fx, id, ws, [_, second, third]) = published();
+    let differs = |doc: &Value| doc["published_differs"].as_str().map(str::to_string);
+    let planned = plan(&ws, &second, "feat: reworded");
+    let note = differs(&planned).unwrap_or_else(|| panic!("{planned}"));
+    assert!(
+        note.contains("origin/topic") && note.contains(&third[..8]),
+        "{note}"
+    );
+    let done = apply(&ws, &second, "feat: reworded");
+    assert!(differs(&done).is_some(), "{done}");
+    // back to the published work: no note, in the dry run, the undo and its text
+    let dry = run(&ws, &["undo", "--dry-run"], 0);
+    assert_eq!(differs(&dry), None, "{dry}");
+    let undone = run(&ws, &["undo"], 0);
+    assert_eq!(differs(&undone), None, "{undone}");
+    assert_eq!(message(&ws, "HEAD~1"), format!("feat: g\n\nStw-Id: {id}"));
+    assert_eq!(reference(&fx, &id, "head"), head(&ws));
+    let redone = run(&ws, &["redo"], 0);
+    assert!(
+        differs(&redone).unwrap().contains("origin/topic"),
+        "{redone}"
+    );
+    let text = run_as(&ws, "author-1", &["undo"], &[]);
+    assert!(text.status.success(), "{text:?}");
+    assert!(!String::from_utf8(text.stdout)
+        .unwrap()
+        .contains("published"));
+    let text = run_as(&ws, "author-1", &["redo"], &[]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("note: published as origin/topic"), "{text}");
+}
+
+#[test]
+fn a_reword_back_to_the_published_message_and_an_unpublished_change_say_nothing() {
+    let (_fx, _, ws, [_, second, _]) = published();
+    apply(&ws, &second, "feat: reworded");
+    let back = plan(&ws, "HEAD~1", "feat: g");
+    assert!(back["published_differs"].is_null(), "{back}");
+    let text = run_as(
+        &ws,
+        "author-1",
+        &["change", "rewrite", "reword", "HEAD~1", "-m", "feat: other"],
+        &[],
+    );
+    assert!(String::from_utf8(text.stdout)
+        .unwrap()
+        .contains("note: published as origin/topic"));
+    let (_fx, _, ws, [_, second, _]) = three();
+    let planned = plan(&ws, &second, "feat: reworded");
+    assert!(planned["published_differs"].is_null(), "{planned}");
+}
+
+/// Commits that stw wrote itself and that a remote branch holds are still the Change's own.
+#[test]
+fn a_reworded_commit_that_was_published_can_be_reworded_again() {
+    let (fx, id, ws, [_, second, _]) = published();
+    let done = apply(&ws, &second, "feat: reworded");
+    assert_eq!(done["carry"]["carried"], true, "{done}");
+    run(
+        &fx.path,
+        &["change", "publish", &id, "--branch", "topic"],
+        0,
+    );
+    apply(&ws, "HEAD~1", "feat: once more");
+    apply(&ws, "HEAD", "feat: the head too");
+    assert_eq!(
+        message(&ws, "HEAD~1"),
+        format!("feat: once more\n\nStw-Id: {id}")
+    );
+    // the head that an undo wrote
+    run(&ws, &["undo"], 0);
+    clear(&fx, &id, &head(&ws));
+    run(
+        &fx.path,
+        &["change", "publish", &id, "--branch", "topic"],
+        0,
+    );
+    apply(&ws, "HEAD", "feat: after undo");
 }

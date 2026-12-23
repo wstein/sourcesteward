@@ -111,7 +111,13 @@ The first saved stand has none before it (`stw change abandon` gives up the chan
 After the undo of a commit and then of a save, `stw redo` brings back the save only: the redo of the commit is refused as
 `moved-since`.
 
-Refused, and nothing changes: `change-closed` (landed or abandoned), `published`, `review-running` (a review of the head
+A published change keeps its saved stands, with one exception: two stands with the same files (a reword) go back and
+forth also then; a landed change does not. When the work that is saved afterwards is not the published one, `stw change
+rewrite reword` (already in its plan), `stw undo` and `stw redo` say so (`note: published as REMOTE/BRANCH`,
+`published_differs` with `--json`). Work counts as the same when trees, authors and messages agree, also under a new
+commit id; the remote is not asked, and nothing is pushed: `stw change publish` updates the branch.
+
+Refused, and nothing changes: `change-closed` (landed or abandoned), `published` (other files), `review-running` (a review of the head
 is requested and not answered), `claimed-by-other`, `foreign-operation`, `moved-since` (a commit on top of the saved
 head, or a later save), `dirty-worktree` (a tracked file is changed), `file-in-the-way`, `operation-in-progress`,
 `worktree-on-branch`. An interrupted run is finished by the next `stw undo` (or `stw redo`); it runs the same checks of

@@ -383,12 +383,17 @@ that the `Stw-Id` of the commit names, else that of the current worktree. Withou
 nothing: the old and the new message, the commits that get new ids (the commit and the ones above it), the trailers of
 the old message that the new one drops, and the `plan_sum`. `--apply --plan-sum SUM` carries that plan out.
 
-`TEXT` is the whole message and is taken as given; only line breaks at its end are trimmed, and the `Stw-Id` trailer is
-added when it lacks. Files, authors and author dates stay, the committer is the one of the Git configuration, and the
+Only the holder of the Change rewords, and only in its worktree (`claimed-by-other`, `change-worktree-required`), as with
+`undo` and `repair`.
+
+`TEXT` is the whole message, read as `git stripspace` reads it (no blank lines at its start or end or twice in a row, no
+white space at the end of a line; `#` lines stay); the `Stw-Id` trailer is added when it lacks. Files, authors and author dates stay, the committer is the one of the Git configuration, and the
 index and the work tree are not touched, so staged and unstaged work stays. Apply copies HEAD to a backup ref, moves the
 detached HEAD and saves the new head like `change save`. A CLEAR carries over it by the message-only proof of
 [`review carry --msg-only`](review-and-watch.md), else the output says why not. `stw undo` in the worktree of the Change
-takes the reword back and `stw redo` brings it again. If a run was cut off after HEAD moved, `stw change save` finishes
+takes the reword back and `stw redo` brings it again. `stw` cannot sign: the commits written again carry no signature
+(as with `change absorb` and `restack`), the plan says how many lose one, and the carry ignores signatures. An
+interrupt (Ctrl-C) while apply writes is ignored, so that the reword is done as a whole. If a run was cut off after HEAD moved, `stw change save` finishes
 it.
 
 Refused, with nothing written: `empty-message`, `nothing-to-reword`, `invalid-change-trailer` (a `Stw-Id` of another

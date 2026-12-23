@@ -1900,7 +1900,7 @@ ref of it is still where the operation left it. `--dry-run` shows what would hap
 
 In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
 stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
-head. It is refused when the change is landed or published, a review is open, or files are changed (a stand with the
+head. It is refused when the change is landed or published (a reword is taken back also then), a review is open, or files are changed (a stand with the
 same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
 `foreign-operation` also with `--force`.
 

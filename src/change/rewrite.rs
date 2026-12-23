@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 
 use super::view::printable;
 use super::{
-    absorb, local_review, require_open, require_readable_refs, save, stamp, trailer, Ctx, Refusal,
-    Report, Result, Worktree,
+    absorb, local_review, require_open, require_readable_refs, save, stamp, stand, trailer, Ctx,
+    Refusal, Report, Result,
 };
 use crate::journal::{self, kill_point};
 use crate::oplog::write::{log_ref_update, RefUpdate};
@@ -38,6 +38,9 @@ struct Plan {
     old_message: Vec<u8>,
     new_message: Vec<u8>,
     dropped: Vec<String>,
+    published: Option<String>,
+    /// Commits of the chain that are signed; the new ones are not (`stw` cannot sign).
+    signed: usize,
     sum: String,
 }
 
@@ -67,6 +70,18 @@ fn says_nothing(message: &str) -> bool {
         .all(|line| line.trim().is_empty() || line.starts_with("Stw-Id:"))
 }
 
+/// The text as `git stripspace` leaves it: no blank lines at its start or end, none twice in a row and no white space
+/// at the end of a line. Blank lines above the subject would hide the trailer from Git.
+fn stripspace(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in text.split('\n').map(str::trim_ascii_end) {
+        if !line.is_empty() || out.last().is_some_and(|last| !last.is_empty()) {
+            out.push(line);
+        }
+    }
+    out.join("\n").trim_end_matches('\n').to_string()
+}
+
 /// The Change of the commit: the one its `Stw-Id` names, else the one of this worktree.
 fn change_of(ctx: &Ctx, message: &[u8]) -> Result<String> {
     let named = String::from_utf8_lossy(message)
@@ -74,7 +89,13 @@ fn change_of(ctx: &Ctx, message: &[u8]) -> Result<String> {
         .rev()
         .find_map(|line| line.strip_prefix("Stw-Id: ").map(str::to_string));
     match named {
-        Some(cid) if ctx.ids(super::store::LIVE)?.contains(&cid) => Ok(cid),
+        // a landed or abandoned Change is found too, to be refused as closed
+        Some(cid)
+            if ctx.ids(super::store::LIVE)?.contains(&cid)
+                || ctx.ids(super::store::CLOSED)?.contains(&cid) =>
+        {
+            Ok(cid)
+        }
         _ => save::current_id(ctx),
     }
 }
@@ -112,13 +133,10 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
     let change = ctx.load(&cid)?;
     require_open(&change)?;
     let look = format!("stw change show {cid}");
-    let Worktree::Ok { path, admin } = ctx.worktree_state(&change) else {
-        return Err(Refusal::new(
-            "worktree-missing",
-            format!("change {cid} has no usable worktree"),
-            look,
-        ));
-    };
+    // only the holder moves the HEAD, and only in the worktree of the Change, as `undo` and `repair` have it
+    let admin = trailer::worktree(ctx, &cid)?;
+    super::repair::require_owner(ctx, &cid, "rewords its commits")?;
+    let path = ctx.top.clone();
     let head = trailer::detached_head(ctx, &admin)?;
     if change.moved_outside() || head != change.head {
         return Err(Refusal::new(
@@ -151,12 +169,14 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
         )
     };
     let chain = chain(ctx, base, head, target)?.ok_or_else(outside)?;
-    if !trailer::own_commits(ctx, &cid, base, head, None)?.contains(&target) {
+    // `save` gave every commit of the Change its Stw-Id line; a commit without it is other work that the line holds.
+    // The reflog does not know the commits that stw wrote itself, so it says nothing here.
+    if !trailer::names_only(ctx, &cid, target)? {
         return Err(outside());
     }
     let old_message = ctx.repo.find_commit(target)?.message_raw()?.to_vec();
-    let given = request.message.trim_end_matches('\n');
-    if says_nothing(given) {
+    let given = stripspace(&request.message);
+    if says_nothing(&given) {
         return Err(Refusal::new(
             "empty-message",
             "the new message says nothing; nothing was written",
@@ -180,7 +200,22 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
         .to_string()
         .as_bytes(),
     );
+    let published = stand::published_note(ctx, &change, head, Some((target, &new_message)));
+    let mut signed = 0;
+    for &oid in &chain {
+        let commit = ctx.repo.find_commit(oid)?;
+        if commit
+            .decode()?
+            .extra_headers
+            .iter()
+            .any(|h| h.0.starts_with(b"gpgsig"))
+        {
+            signed += 1;
+        }
+    }
     Ok(Plan {
+        published,
+        signed,
         cid,
         path,
         head,
@@ -228,6 +263,8 @@ pub(super) fn run(ctx: &Ctx, request: Request) -> Result<Report> {
             "stw change rewrite reword --help",
         ));
     }
+    // from here to the carry nothing stops half way: an interrupt is ignored, by git children too
+    let _held = crate::signals::hold();
     let (new_head, rewritten, backup_ref) = move_to_new(ctx, &plan)?;
     drop(lock);
     let cid = &plan.cid;
@@ -276,6 +313,10 @@ pub(super) fn run(ctx: &Ctx, request: Request) -> Result<Report> {
         });
         report.field("carry", row);
     }
+    if let Some(note) = &plan.published {
+        report.text.push_str(&format!("note: {note}\n"));
+        report.field("published_differs", json!(note));
+    }
     report.next(
         format!("stw change show {cid}"),
         "the change and its history",
@@ -312,6 +353,7 @@ fn planned(plan: &Plan, given: &str) -> Report {
         ),
     );
     report.field("dropped_trailers", json!(plan.dropped));
+    report.field("dropped_signatures", json!(plan.signed));
     report.field("plan_sum", json!(plan.sum));
     let ids: Vec<String> = plan
         .chain
@@ -331,6 +373,16 @@ fn planned(plan: &Plan, given: &str) -> Report {
             "warning: removes the trailer {}\n",
             printable(trailer)
         ));
+    }
+    if plan.signed > 0 {
+        report.text.push_str(&format!(
+            "warning: {} signed commit(s) are written again without a signature (stw cannot sign)\n",
+            plan.signed
+        ));
+    }
+    if let Some(note) = &plan.published {
+        report.text.push_str(&format!("note: {note}\n"));
+        report.field("published_differs", json!(note));
     }
     report.text.push_str("nothing was written\n");
     report.next(
@@ -363,13 +415,8 @@ fn move_to_new(ctx: &Ctx, plan: &Plan) -> Result<Moved> {
         .flatten()
         .map(str::to_string)
         .collect();
-    let (new_head, rewritten) = loop {
-        let written = write_chain(ctx, plan, &committer)?;
-        if !known.contains(&written.0.to_string()) {
-            break written;
-        }
-        committer.time.seconds += 1;
-    };
+    let (new_head, rewritten) =
+        unused_head(&known, &mut committer, |who| write_chain(ctx, plan, who))?;
     kill_point("rewrite-after-objects");
     // the trees are the same, so index and files stay as they are; the index lock keeps a Git command out meanwhile
     let index = repo.index_path();
@@ -427,6 +474,21 @@ fn move_to_new(ctx: &Ctx, plan: &Plan) -> Result<Moved> {
     Ok((new_head, rewritten, backup_ref))
 }
 
+/// The first of the chains that `write` makes whose head is not in `known`: the committer time goes on by a second.
+fn unused_head<T>(
+    known: &BTreeSet<String>,
+    committer: &mut gix::actor::Signature,
+    mut write: impl FnMut(&gix::actor::Signature) -> Result<(ObjectId, T)>,
+) -> Result<(ObjectId, T)> {
+    loop {
+        let written = write(committer)?;
+        if !known.contains(&written.0.to_string()) {
+            return Ok(written);
+        }
+        committer.time.seconds += 1;
+    }
+}
+
 /// Writes the target with the new message and the commits above it on top of one another.
 fn write_chain(
     ctx: &Ctx,
@@ -474,6 +536,31 @@ fn write_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_head_the_change_had_before_is_written_a_second_later() {
+        let id = |seconds: i64| ObjectId::from_hex(format!("{seconds:040x}").as_bytes()).unwrap();
+        let known = BTreeSet::from([id(5).to_string(), id(6).to_string()]);
+        let mut committer = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time {
+                seconds: 5,
+                offset: 0,
+            },
+        };
+        let written = unused_head(&known, &mut committer, |who| Ok((id(who.time.seconds), ())));
+        assert_eq!((written.unwrap().0, committer.time.seconds), (id(7), 7));
+    }
+
+    #[test]
+    fn blank_lines_and_white_space_go_as_with_stripspace() {
+        assert_eq!(
+            stripspace("\n \nsubject \n\n\n\n  indented\n# kept\n\n"),
+            "subject\n\n  indented\n# kept"
+        );
+        assert_eq!(stripspace(" \n\t\n"), "");
+    }
 
     #[test]
     fn only_lines_of_the_last_paragraph_that_are_gone_are_named() {

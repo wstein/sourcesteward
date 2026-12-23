@@ -87,7 +87,7 @@ ref of it is still where the operation left it. `--dry-run` shows what would hap
 
 In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
 stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
-head. It is refused when the change is landed or published, a review is open, or files are changed (a stand with the
+head. It is refused when the change is landed or published (a reword is taken back also then), a review is open, or files are changed (a stand with the
 same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
 `foreign-operation` also with `--force`.
 
@@ -848,6 +848,14 @@ fn values(plan: &Plan, s: &Step) -> (Option<String>, Option<String>) {
     (from, s.made.clone().or_else(|| s.entry.before.clone()))
 }
 
+/// A saved stand that leaves the published branch behind (or ahead).
+fn published_note(plan: &Plan) -> Option<String> {
+    plan.steps.iter().find_map(|s| match &s.kind {
+        Kind::Stand(back) => back.published_note(),
+        _ => None,
+    })
+}
+
 fn describe(plan: &Plan, verb: &str) -> String {
     let t = &plan.subject;
     let mut out = format!("{verb} {} ({}, {})\n", t.id, t.command, t.started);
@@ -876,6 +884,9 @@ fn describe(plan: &Plan, verb: &str) -> String {
             files,
             if s.done { "; already there" } else { "" }
         );
+    }
+    if let Some(note) = published_note(plan) {
+        let _ = writeln!(out, "note: {note}");
     }
     out
 }
@@ -1210,6 +1221,9 @@ fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: S
     );
     let not_undone: Vec<&String> = plan.notes.iter().chain(plan.target.notes.iter()).collect();
     fields.insert("not_undone".into(), json!(not_undone));
+    if let Some(note) = published_note(plan) {
+        fields.insert("published_differs".into(), json!(note));
+    }
     Report {
         outcome,
         writes: Vec::new(),
