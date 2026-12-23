@@ -385,6 +385,101 @@ fn a_branch_is_integration_only_while_it_has_landed_work_not_on_main() {
 }
 
 #[test]
+fn a_branch_with_an_equivalent_landing_is_integration_until_main_has_it() {
+    for kind in ["patch-id", "tree", "reconcile"] {
+        let fx = fixture();
+        let dir = add_wt(&fx.path, "int", "integ");
+        let (id, ws) = saved_change(&fx.path);
+        let first = git(&ws, &["rev-parse", "HEAD"]);
+        let head = commit(&ws, "second", "two\n", "Second file");
+        change(&ws, &["save", &id], 0);
+        gcommit(&dir, "ordinary", "other\n", "Other work");
+        if kind == "tree" {
+            git(&dir, &["merge", "-q", "--squash", &head]);
+            git(&dir, &["commit", "-qm", "Squash both files"]);
+        } else {
+            git(&dir, &["cherry-pick", &first, &head]);
+        }
+        let landed = git(&dir, &["rev-parse", "HEAD"]);
+        assert_ne!(landed, head);
+        if kind == "reconcile" {
+            let doc = change(&fx.path, &["reconcile", &id, "--into", "integ"], 0);
+            assert_eq!(doc["reconciled"], 1, "{doc}");
+            assert_eq!(
+                doc["changes"][0]["evidence"],
+                serde_json::json!(["stw-id+patch-id"])
+            );
+        } else {
+            let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
+            assert_eq!(doc["proof"]["kind"], kind, "{doc}");
+            assert_eq!(doc["moved"], false, "{doc}");
+        }
+        assert_eq!(
+            entry(&repo_json(&fx.path), &dir)["kind"],
+            "integration",
+            "{kind}"
+        );
+        git(&fx.path, &["merge", "--ff-only", "integ"]);
+        gcommit(&dir, "later", "later\n", "Unrelated work");
+        assert_eq!(
+            entry(&repo_json(&fx.path), &dir)["kind"],
+            "unknown",
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn the_old_head_is_not_integration_after_an_equivalent_landing_on_main() {
+    for kind in ["patch-id", "tree", "reconcile"] {
+        let fx = fixture();
+        let dir = add_wt(&fx.path, "old", "old-head");
+        let (id, ws) = saved_change(&fx.path);
+        let first = git(&ws, &["rev-parse", "HEAD"]);
+        let head = commit(&ws, "second", "two\n", "Second file");
+        change(&ws, &["save", &id], 0);
+        git(&dir, &["merge", "--ff-only", &head]);
+        gcommit(&fx.path, "ordinary", "other\n", "Other work");
+        if kind == "tree" {
+            git(&fx.path, &["merge", "-q", "--squash", &head]);
+            git(&fx.path, &["commit", "-qm", "Squash both files"]);
+        } else {
+            git(&fx.path, &["cherry-pick", &first, &head]);
+        }
+        assert_ne!(git(&fx.path, &["rev-parse", "HEAD"]), head);
+        if kind == "reconcile" {
+            let doc = change(&fx.path, &["reconcile", &id, "--into", "main"], 0);
+            assert_eq!(doc["reconciled"], 1, "{doc}");
+            assert_eq!(
+                doc["changes"][0]["evidence"],
+                serde_json::json!(["stw-id+patch-id"])
+            );
+        } else {
+            let doc = change(&fx.path, &["land", &id], 0);
+            assert_eq!(doc["proof"]["kind"], kind, "{doc}");
+            assert_eq!(doc["moved"], false, "{doc}");
+        }
+        assert_eq!(
+            entry(&repo_json(&fx.path), &dir)["kind"],
+            "unknown",
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn without_main_or_master_even_a_branch_with_landed_work_has_unknown_kind() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    git(&fx.path, &["branch", "-m", "trunk"]);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "unknown");
+    git(&fx.path, &["branch", "-m", "master"]);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+}
+
+#[test]
 fn a_branch_with_only_abandoned_work_is_kind_unknown() {
     let fx = fixture();
     let (id, ws) = saved_change(&fx.path);

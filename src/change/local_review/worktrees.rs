@@ -1,6 +1,6 @@
 //! What `stw status` reports about worktrees: the changed files of each open Change and the worktrees of a
 //! repository with the rule that decides which of them are shown.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -134,22 +134,132 @@ struct Row {
     main: bool,
 }
 
-/// Saved heads of landed Changes that are not on the local main line. An unreadable record or
-/// ancestry does not establish that a head is waiting to reach main.
-fn landed_heads_not_on_main(
-    ctx: &Ctx,
-    closed: &BTreeSet<String>,
-    main: gix::ObjectId,
-    deadline: Instant,
-) -> Vec<gix::ObjectId> {
-    closed
-        .iter()
-        .take_while(|_| Instant::now() < deadline)
-        .filter_map(|id| ctx.load_for_status(id).ok())
-        .filter(|change| change.closed && change.status() == "landed")
-        .map(|change| change.head)
-        .filter(|head| matches!(crate::repo::is_ancestor(&ctx.repo, *head, main), Ok(false)))
-        .collect()
+/// An exact target commit that the stored landing proof names as containing all of the work.
+/// For a multi-head landing, every part must name the same target.
+fn landing_target(proof: &Value) -> Option<gix::ObjectId> {
+    let against = |part: &Value| {
+        matches!(
+            part["kind"].as_str(),
+            Some("ancestor" | "patch-id" | "tree")
+        )
+        .then(|| part["against"].as_str())
+        .flatten()
+        .and_then(|sha| gix::ObjectId::from_hex(sha.as_bytes()).ok())
+    };
+    match proof["kind"].as_str()? {
+        "ancestor" | "patch-id" | "tree" => against(proof),
+        "reconcile" => gix::ObjectId::from_hex(proof["target_tip"].as_str()?.as_bytes()).ok(),
+        "each" => {
+            let parts = proof["proofs"].as_array()?;
+            let target = against(parts.first()?)?;
+            parts
+                .iter()
+                .all(|part| against(part) == Some(target))
+                .then_some(target)
+        }
+        _ => None,
+    }
+}
+
+/// Heads of landed Changes still missing from main, plus the ancestry of main. The saved head
+/// and the commit named by its landing proof are alternatives for the same Change: reaching
+/// either on main discharges the whole Change, even if an old branch still has the saved head.
+struct LandedWork {
+    heads: BTreeSet<gix::ObjectId>,
+    main_history: HashSet<gix::ObjectId>,
+}
+
+impl LandedWork {
+    /// Walk main once for all Changes. Stop early if all landed work is accounted for. A plain
+    /// breadth-first walk does not assume chronological commit dates. An unreadable history or
+    /// exhausted deadline cannot establish that a head is absent from main.
+    fn read(
+        ctx: &Ctx,
+        closed: &BTreeSet<String>,
+        main: gix::ObjectId,
+        deadline: Instant,
+    ) -> Option<Self> {
+        let mut candidates = BTreeMap::<gix::ObjectId, Vec<usize>>::new();
+        let mut pending = BTreeSet::new();
+        for (index, id) in closed.iter().enumerate() {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            let Ok(change) = ctx.load_for_status(id) else {
+                continue;
+            };
+            if !change.closed || change.status() != "landed" {
+                continue;
+            }
+            pending.insert(index);
+            candidates.entry(change.head).or_default().push(index);
+            if let Some(target) = change
+                .facts("closed")
+                .last()
+                .and_then(|fact| landing_target(&fact["proof"]))
+            {
+                if target != change.head {
+                    candidates.entry(target).or_default().push(index);
+                }
+            }
+        }
+        let mut main_history = HashSet::new();
+        if !pending.is_empty() {
+            for info in ctx.repo.rev_walk([main]).all().ok()? {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                let id = info.ok()?.id;
+                main_history.insert(id);
+                if let Some(changes) = candidates.get(&id) {
+                    for change in changes {
+                        pending.remove(change);
+                    }
+                }
+                if pending.is_empty() {
+                    return Some(Self {
+                        heads: BTreeSet::new(),
+                        main_history: HashSet::new(),
+                    });
+                }
+            }
+        }
+        let heads = candidates
+            .into_iter()
+            .filter_map(|(id, changes)| {
+                changes
+                    .iter()
+                    .any(|change| pending.contains(change))
+                    .then_some(id)
+            })
+            .collect();
+        Some(Self {
+            heads,
+            main_history,
+        })
+    }
+
+    /// One walk over this branch's commits outside the main ancestry, not one walk per Change.
+    fn on_branch(&self, ctx: &Ctx, tip: gix::ObjectId, deadline: Instant) -> bool {
+        if self.heads.is_empty() || Instant::now() >= deadline {
+            return false;
+        }
+        let Ok(walk) = ctx.repo.rev_walk([tip]).selected(|id| {
+            Instant::now() < deadline && !self.main_history.contains(&id.to_owned())
+        }) else {
+            return false;
+        };
+        for info in walk {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            let Ok(info) = info else { return false };
+            if self.heads.contains(&info.id) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// The worktrees of the repository at `path`: path, kind, head, branch, changed files, unsaved commits (of a
@@ -212,7 +322,7 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
     let main = super::super::land::target(&ctx, None)
         .ok()
         .and_then(|target| ctx.reference(&target.refname).ok().flatten());
-    let mut landed_heads = None;
+    let mut landed_work = None;
     let mut out: Vec<(String, Value)> = Vec::new();
     for row in rows {
         let shown_path = show(&row.dir);
@@ -245,17 +355,13 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
                 .flatten()
                 .is_some_and(|tip| {
                     main.is_some_and(|main| {
-                        // A branch already contained in main cannot have a landed head missing from main.
-                        matches!(crate::repo::is_ancestor(&ctx.repo, tip, main), Ok(false))
-                            && landed_heads
+                        tip != main
+                            && landed_work
                                 .get_or_insert_with(|| {
-                                    landed_heads_not_on_main(&ctx, &closed, main, deadline)
+                                    LandedWork::read(&ctx, &closed, main, deadline)
                                 })
-                                .iter()
-                                .take_while(|_| Instant::now() < deadline)
-                                .any(|head| {
-                                    crate::repo::is_ancestor(&ctx.repo, *head, tip).unwrap_or(false)
-                                })
+                                .as_ref()
+                                .is_some_and(|work| work.on_branch(&ctx, tip, deadline))
                     })
                 })
         }) {
