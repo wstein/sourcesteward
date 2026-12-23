@@ -926,6 +926,11 @@ folder) is the version of the new base; your version is then in no file, and the
 unsaved work, a base that is not on the target (a stack is not rebased yet: land the Change below first), merge
 commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing.
 
+There is no `resolve` command yet. A correction by hand in a further commit, an amend, a squash, an absorb or a
+`git rebase` does not lift the block: the conflict belongs to the Change, and every new head of it keeps it. Only
+`stw undo` lifts it, by returning to a stand from before the rebase (undo later saves first; `redo` brings them back).
+A conflict in a renamed file, or one that would lose a version, is not kept: the command says why and changes nothing.
+
 `stw undo` in the worktree takes the rebase back like a saved stand: the earlier content comes back as a new commit,
 without the conflict, and `stw redo` brings the conflict back; it blocks as before. When a rebase is stopped after the
 worktree moved, `stw change save ID` records it, and `stw undo` works from there.

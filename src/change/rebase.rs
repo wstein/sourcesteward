@@ -13,12 +13,15 @@ use super::defaults::default_names;
 use super::land::{self, Target};
 use super::proof::{proof, work_heads};
 use super::store::{Change, Ctx, LIVE};
+use super::view::display_text;
 use super::{conflict_gate, conflict_records, edges, stand, write_update, Refusal, Report, Result};
 use crate::conflicts::record::Kind;
 use crate::conflicts::replay::{records, replay_keeping, Kept, Open};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
 use crate::journal;
+use crate::oplog::undo_plan::shell_word;
 use crate::output::{p2s, short};
+use crate::replay::ReplayError;
 use crate::repo::{is_ancestor, range_commits};
 
 /// Where the work goes: the named branch, else the one local default branch.
@@ -101,10 +104,15 @@ fn require_base_there(
 
 /// What one path in conflict means for the person: where each version is.
 fn note(open: &Open, onto: &str) -> (String, Value) {
-    let path = open.path.to_string();
+    let raw = open.path.to_string();
+    let path = display_text(&raw);
     // the last added side is the newest version that the Change had
     let own = open.terms.terms().last().and_then(|term| term.side);
-    let see = own.map(|side| format!("git show {}", side.oid));
+    // the commit of a submodule is in the repository of the submodule
+    let see = own.map(|side| match side.mode {
+        0o160000 => format!("git -C {} show {}", shell_word(&path), side.oid),
+        _ => format!("git show {}", side.oid),
+    });
     let text = if open.view {
         format!("  {path}: both versions are in marker blocks in the file")
     } else {
@@ -127,7 +135,7 @@ fn note(open: &Open, onto: &str) -> (String, Value) {
             ),
         }
     };
-    let row = json!({"path": path, "kind": open.kind, "in_worktree": open.view, "own_version": own.map(|s| s.oid.to_string())});
+    let row = json!({"path": raw, "kind": open.kind, "in_worktree": open.view, "own_version": own.map(|s| s.oid.to_string())});
     (text, row)
 }
 
@@ -174,7 +182,19 @@ fn plan(
         crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
             .map_err(|e| Refusal::new("missing-identity", e.to_string(), look.clone()))?;
     let mem = crate::replay::sandbox(&ctx.repo)?;
-    let (kept, tip) = replay_keeping(&mem, onto, base, head, &committer)?;
+    let (kept, tip) = match replay_keeping(&mem, onto, base, head, &committer) {
+        Err(ReplayError::Unsupported(path, why)) => {
+            return Err(Refusal::new(
+                "conflict-not-kept",
+                format!(
+                    "{}: {why}; nothing was changed. Rebase {cid} by hand with `git rebase`",
+                    display_text(&path)
+                ),
+                look,
+            ))
+        }
+        other => other?,
+    };
     if let Some(ws) = ws {
         let reading = Ctx {
             repo: mem.clone(),

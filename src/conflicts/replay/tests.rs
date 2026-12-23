@@ -53,7 +53,12 @@ impl Fx {
     }
 
     /// The work: the commits on `base`; then `onto`: one commit on `base`. Replays the work onto it.
-    fn replay(&self, base: ObjectId, work: &[Files], onto: Files) -> Replayed {
+    fn try_replay(
+        &self,
+        base: ObjectId,
+        work: &[Files],
+        onto: Files,
+    ) -> Result<Replayed, ReplayError> {
         let mut tip = base;
         for (i, files) in work.iter().enumerate() {
             tip = self.commit(&format!("work {}", i + 1), files);
@@ -67,15 +72,27 @@ impl Fx {
             email: "c@example.com".into(),
             time: gix::date::Time::new(1_700_000_000, 0),
         };
-        let (kept, new_tip) = replay_keeping(&mem, onto, base, tip, &committer).unwrap();
-        Replayed {
+        let (kept, new_tip) = replay_keeping(&mem, onto, base, tip, &committer)?;
+        Ok(Replayed {
             mem,
             kept,
             tip: new_tip,
             old_tip: tip,
             onto,
             committer,
+        })
+    }
+
+    /// The path that is named when the replay refuses; nothing of it was written.
+    fn refused(&self, base: ObjectId, work: &[Files], onto: Files) -> String {
+        match self.try_replay(base, work, onto) {
+            Err(ReplayError::Unsupported(path, _)) => path,
+            other => panic!("not refused: {:?}", other.map(|r| r.kept)),
         }
+    }
+
+    fn replay(&self, base: ObjectId, work: &[Files], onto: Files) -> Replayed {
+        self.try_replay(base, work, onto).unwrap()
     }
 }
 
@@ -245,40 +262,6 @@ fn two_new_files_of_one_name_are_shown_together() {
 }
 
 #[test]
-fn a_rename_on_the_new_base_carries_the_conflict_to_the_new_name() {
-    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
-    let own = FILE.replace("two", "mine");
-    let theirs = FILE.replace("two", "upstream");
-    let r = fx.replay(
-        base,
-        &[&[("f", Some(&own))]],
-        &[("f", None), ("g", Some(&theirs))],
-    );
-    assert_eq!(r.files(0), ["g"]);
-    let shown = r.file(0, "g").unwrap();
-    assert!(
-        shown.contains("mine") && shown.contains("upstream"),
-        "{shown}"
-    );
-}
-
-#[test]
-fn a_file_renamed_two_ways_leaves_the_name_of_the_new_base() {
-    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
-    let r = fx.replay(
-        base,
-        &[&[("f", None), ("mine", Some(FILE))]],
-        &[("f", None), ("upstream", Some(FILE))],
-    );
-    assert_eq!(r.files(0), ["upstream"]);
-    assert!(r.kept[0]
-        .open
-        .iter()
-        .any(|o| o.kind == Kind::Rename && !o.view));
-    assert!(r.kept[0].open.iter().any(|o| o.path == "mine"));
-}
-
-#[test]
 fn a_folder_against_a_file_leaves_the_file_of_the_new_base() {
     let (fx, base) = Fx::new(&[("keep", Some("k\n"))]);
     let r = fx.replay(
@@ -302,20 +285,6 @@ fn deleting_a_file_that_is_in_conflict_keeps_it_open() {
     );
     assert_eq!(r.open(1), [row("f", Kind::ModifyDelete, false, 5)]);
     assert_eq!(r.file(1, "f").unwrap(), theirs);
-}
-
-#[test]
-fn a_file_added_to_a_folder_that_moved_is_in_no_file_and_in_the_record() {
-    let (fx, base) = Fx::new(&[("old/a", Some(FILE))]);
-    let r = fx.replay(
-        base,
-        &[&[("old/new", Some("mine\n"))]],
-        &[("old/a", None), ("moved/a", Some(FILE))],
-    );
-    assert_eq!(r.open(0), [row("old/new", Kind::Rename, false, 3)]);
-    assert_eq!(r.files(0), ["moved/a"]);
-    let own = r.kept[0].open[0].terms.terms()[2].side.unwrap();
-    assert_eq!(r.mem.find_blob(own.oid).unwrap().data, b"mine\n");
 }
 
 #[cfg(unix)]
@@ -342,4 +311,270 @@ fn a_link_against_a_file_leaves_what_the_new_base_has_and_no_made_up_name() {
         .unwrap()
         .unwrap();
     assert_eq!(mem.find_blob(now.oid).unwrap().data, b"upstream\n");
+}
+
+#[test]
+fn conflicts_with_a_rename_are_refused_and_name_the_file() {
+    let own = FILE.replace("two", "mine");
+    let theirs = FILE.replace("two", "upstream");
+    // renamed on the new base
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let path = fx.refused(
+        base,
+        &[&[("f", Some(&own))]],
+        &[("f", None), ("g", Some(&theirs))],
+    );
+    assert!(path == "f" || path == "g", "{path}");
+    // renamed to two names
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    fx.refused(
+        base,
+        &[&[("f", None), ("mine", Some(&own))]],
+        &[("f", None), ("upstream", Some(&theirs))],
+    );
+    // a rename of the Change meets another file, and an edit would disappear
+    let other = "a\nb\nc\nd\ne\n";
+    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("b", Some(other))]);
+    fx.refused(
+        base,
+        &[&[("f", Some(&own)), ("b", None), ("r", Some(other))]],
+        &[("f", None), ("r", Some(FILE))],
+    );
+    // a file added to a folder that moved
+    let (fx, base) = Fx::new(&[("old/a", Some(FILE))]);
+    fx.refused(
+        base,
+        &[&[("old/new", Some("mine\n"))]],
+        &[("old/a", None), ("moved/a", Some(FILE))],
+    );
+}
+
+fn last_side(r: &Replayed, path: &str) -> Option<String> {
+    let open = r.kept[0].open.iter().find(|o| o.path == path)?;
+    let side = open.terms.terms().last()?.side?;
+    Some(String::from_utf8_lossy(&r.mem.find_blob(side.oid).unwrap().data).into_owned())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_of_a_file_that_became_a_link_is_in_the_record() {
+    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("keep", Some("k\n"))]);
+    let own = fx.commit("work", &[("f", Some("mine\n"))]);
+    git(fx.dir.path(), &["checkout", "-q", &base.to_string()]);
+    std::fs::remove_file(fx.dir.path().join("f")).unwrap();
+    std::os::unix::fs::symlink("keep", fx.dir.path().join("f")).unwrap();
+    let onto = fx.commit("upstream", &[]);
+    let mem = sandbox(&gix::open(fx.dir.path()).unwrap()).unwrap();
+    let committer = Signature {
+        name: "C".into(),
+        email: "c@example.com".into(),
+        time: gix::date::Time::new(1_700_000_000, 0),
+    };
+    let (kept, _) = replay_keeping(&mem, onto, base, own, &committer).unwrap();
+    let open = kept[0].open.iter().find(|o| o.path == "f").unwrap();
+    let side = open.terms.terms().last().unwrap().side.unwrap();
+    assert_eq!(mem.find_blob(side.oid).unwrap().data, b"mine\n");
+}
+
+#[test]
+fn a_file_against_a_folder_leaves_no_made_up_name() {
+    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("keep", Some("k\n"))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", Some("mine\n"))]],
+        &[("f", None), ("f/in", Some("upstream\n"))],
+    );
+    assert_eq!(r.files(0), ["f/in", "keep"]);
+    assert_eq!(last_side(&r, "f").unwrap(), "mine\n");
+
+    let (fx, base) = Fx::new(&[("f", Some(FILE)), ("keep", Some("k\n"))]);
+    let r = fx.replay(
+        base,
+        &[&[("f", None), ("f/in", Some("mine\n"))]],
+        &[("f", Some("upstream\n"))],
+    );
+    assert_eq!(r.files(0), ["f", "keep"]);
+    assert_eq!(r.file(0, "f").unwrap(), "upstream\n");
+    assert_eq!(last_side(&r, "f/in").unwrap(), "mine\n");
+}
+
+/// A small deterministic generator: the cases are the same in every run.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (self.0 >> 33) % n
+    }
+}
+
+/// One or two changes of the files that `base` has, on disk.
+fn scramble(dir: &Path, random: &mut Random, tag: &str) {
+    for _ in 0..1 + random.below(2) {
+        let name = ["a", "b", "c", "bin", "d/e"][random.below(5) as usize];
+        let path = dir.join(name);
+        let Ok(data) = std::fs::symlink_metadata(&path).map(|m| m.is_file()) else {
+            std::fs::create_dir_all(path.parent().unwrap()).ok();
+            std::fs::write(&path, format!("new {tag}\n")).ok();
+            continue;
+        };
+        if !data {
+            continue;
+        }
+        match random.below(7) {
+            0 | 1 => {
+                let text = std::fs::read(&path).unwrap();
+                let mut text = String::from_utf8_lossy(&text).into_owned();
+                let line = ["two", "six"][random.below(2) as usize];
+                text = text.replace(line, &format!("{line} {tag}"));
+                std::fs::write(&path, text).unwrap();
+            }
+            2 => std::fs::write(&path, format!("\0{tag}")).unwrap(),
+            3 => std::fs::remove_file(&path).unwrap(),
+            4 => {
+                let to = dir.join(format!("moved-{}", random.below(2)));
+                std::fs::rename(&path, to).unwrap();
+            }
+            5 => {
+                std::fs::remove_file(&path).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(tag, &path).unwrap();
+            }
+            _ => {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+                std::fs::write(path.join("in"), format!("in {tag}\n")).unwrap();
+            }
+        }
+    }
+}
+
+/// `path -> "mode oid"` of every file of a tree, as Git lists it.
+fn listing(dir: &Path, tree: &str) -> std::collections::BTreeMap<String, String> {
+    git(dir, &["ls-tree", "-r", tree])
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(entry, path)| {
+            let mut words = entry.split(' ');
+            let mode = words.next().unwrap();
+            let oid = words.nth(1).unwrap();
+            (path.to_string(), format!("{mode} {oid}"))
+        })
+        .collect()
+}
+
+/// A replay without a conflict is the merge of Git. With one, it is refused, or each version of the replayed commit is
+/// in the new tree, in a record under its path, or merged as Git merges it.
+#[test]
+fn random_changes_never_lose_a_version() {
+    let (mut clean, mut kept_conflicts, mut refusals) = (0, 0, 0);
+    let mut failures = Vec::new();
+    for seed in 0..300_u64 {
+        let mut random = Random(seed * 7919 + 1);
+        let other = FILE.replace('e', "E");
+        let (fx, base) = Fx::new(&[
+            ("a", Some(FILE)),
+            ("b", Some(&other)),
+            ("c", Some("x\ntwo\ny\nz\nw\nsix\n")),
+            ("bin", Some("\0base")),
+            ("d/e", Some("p\ntwo\nq\nr\ns\nsix\n")),
+        ]);
+        let dir = fx.dir.path();
+        scramble(dir, &mut random, "mine");
+        let own = fx.commit("work", &[]);
+        git(dir, &["checkout", "-q", &base.to_string()]);
+        scramble(dir, &mut random, "upstream");
+        let onto = fx.commit("upstream", &[]);
+        let merge = Command::new("git")
+            .current_dir(dir)
+            .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+            .arg(format!("--merge-base={base}"))
+            .args([onto.to_string(), own.to_string()])
+            .output()
+            .unwrap();
+        let merge_out = String::from_utf8_lossy(&merge.stdout).into_owned();
+        let mut lines = merge_out.lines();
+        let git_tree = listing(dir, lines.next().unwrap());
+        let git_conflicts: Vec<&str> = lines.collect();
+        let mem = sandbox(&gix::open(dir).unwrap()).unwrap();
+        let committer = Signature {
+            name: "C".into(),
+            email: "c@example.com".into(),
+            time: gix::date::Time::new(1_700_000_000, 0),
+        };
+        let (kept, tip) = match replay_keeping(&mem, onto, base, own, &committer) {
+            Ok(done) => done,
+            Err(ReplayError::Unsupported(..)) => {
+                refusals += 1;
+                if git_conflicts.is_empty() {
+                    failures.push(format!("{seed}: refused a clean case"));
+                }
+                continue;
+            }
+            Err(other) => panic!("{seed}: {other}"),
+        };
+        // the tree of the replay, listed by Git: write its objects out
+        let tree = mem.find_commit(tip).unwrap().tree_id().unwrap().detach();
+        let empty = mem.write_object(gix::objs::Tree::empty()).unwrap().detach();
+        let repo = gix::open(dir).unwrap();
+        let mut now = std::collections::BTreeMap::new();
+        for path in added(&mem, empty, tree).unwrap() {
+            let side = entry(&mem, tree, &path).unwrap().unwrap();
+            now.insert(path.to_string(), format!("{:06o} {}", side.mode, side.oid));
+        }
+        drop(repo);
+        let open = &kept[0].open;
+        if open.is_empty() {
+            clean += 1;
+            if !git_conflicts.is_empty() || now != git_tree {
+                failures.push(format!(
+                    "{seed}: clean here, git: {git_conflicts:?}\n{now:?}\n{git_tree:?}"
+                ));
+            }
+            continue;
+        }
+        kept_conflicts += 1;
+        let before = listing(dir, &base.to_string());
+        for (path, version) in listing(dir, &own.to_string()) {
+            if before.get(&path) == Some(&version) || now.get(&path) == Some(&version) {
+                continue;
+            }
+            let recorded =
+                open.iter().any(|o| {
+                    o.path == path.as_str()
+                        && o.terms.terms().last().unwrap().side.is_some_and(|side| {
+                            format!("{:06o} {}", side.mode, side.oid) == version
+                        })
+                });
+            // at its path, or where a rename of the other side took it
+            let merged = now.iter().any(|(at, blob)| {
+                *blob == version
+                    && !git_conflicts.contains(&at.as_str())
+                    && git_tree.get(at) == Some(blob)
+            }) || (!git_conflicts.contains(&path.as_str())
+                && now.contains_key(&path)
+                && now.get(&path) == git_tree.get(&path));
+            if !recorded && !merged {
+                failures.push(format!("{seed}: {path} {version} is lost: {open:?}"));
+            }
+        }
+        for path in now.keys() {
+            if path.contains('~') {
+                failures.push(format!("{seed}: made-up name {path}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} cases: {:#?}",
+        failures.len(),
+        &failures[..failures.len().min(8)]
+    );
+    assert!(
+        clean > 40 && kept_conflicts > 40 && refusals > 5,
+        "{clean} {kept_conflicts} {refusals}"
+    );
 }

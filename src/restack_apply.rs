@@ -460,6 +460,7 @@ fn replay_error(err: ReplayError) -> Fail {
             "missing Git identity: set user.name and user.email in the repository",
         ),
         ReplayError::Git(m) => fail("replay-failed", m),
+        ReplayError::Unsupported(path, why) => fail("replay-failed", format!("{path}: {why}")),
     }
 }
 

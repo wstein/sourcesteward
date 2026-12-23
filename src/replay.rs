@@ -33,6 +33,8 @@ pub enum ReplayError {
     MergeCommit(ObjectId),
     /// No `committer.*` or `user.*` name and email are configured.
     NoIdentity,
+    /// A replay that keeps conflicts cannot keep this one without losing a version: the path and why.
+    Unsupported(String, &'static str),
     /// Reading or writing objects, or the merge itself, failed.
     Git(String),
 }
@@ -45,6 +47,7 @@ impl fmt::Display for ReplayError {
             ReplayError::NoIdentity => f.write_str(
                 "no committer identity is configured: set user.name and user.email (stw never sets them)",
             ),
+            ReplayError::Unsupported(path, why) => write!(f, "{path}: {why}"),
             ReplayError::Git(m) => f.write_str(m),
         }
     }
