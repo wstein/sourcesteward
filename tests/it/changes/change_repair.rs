@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::change::{fixture, git, json, record, reference, start, state, stw};
+use super::change::{commit, fixture, git, json, record, reference, start, state, stw};
 use super::change_save_base::{conflicting, own, rebase_with_conflict};
 
 /// Writes the record as `save` of an older build left it: every edge of work says `supersedes: false`.
@@ -197,6 +197,26 @@ fn repair_heals_exactly_the_edge_that_the_reflog_walk_affirms() {
         Some(&Value::Bool(false)),
         "the second tip stays: {after:?}"
     );
+}
+
+#[test]
+fn repair_classifies_each_rebase_using_its_recorded_base() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "work", "work\n", "own work");
+    json(&fx.path, &["save", &id], 0);
+    for (name, content) in [("upstream-one", "one\n"), ("upstream-two", "two\n")] {
+        let onto = commit(&fx.path, name, content, name);
+        git(&ws, &["rebase", "-q", &onto]);
+        json(&fx.path, &["save", &id], 0);
+    }
+    as_the_old_save_left_it(&fx, &id);
+    let repaired = json(&fx.path, &["repair", &id], 0);
+    let edges = repaired["edges"].as_array().unwrap();
+    let rebases: Vec<_> = edges.iter().filter(|edge| edge["kind"] == "rebase").collect();
+    assert_eq!(rebases.len(), 2, "{repaired}");
+    assert!(rebases.iter().all(|edge| edge["evidence"] == "same patches"), "{repaired}");
+    assert!(edge_flags(&fx, &id).iter().all(|flag| flag == true));
 }
 
 #[test]
