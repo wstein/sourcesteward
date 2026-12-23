@@ -162,6 +162,33 @@ fn set_replaces_and_an_empty_value_removes() {
 }
 
 #[test]
+fn metadata_history_retains_the_latest_sixteen_facts_of_each_kind() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    for number in 1..=17 {
+        let wi = format!("WI-{number}");
+        let topic = format!("topic-{number}");
+        set(&fx.path, &id, &["--wi", &wi, "--topic", &topic], 0);
+    }
+    let doc = shown(&fx.path, &id);
+    let history = doc["history"].as_array().unwrap();
+    for (kind, prefix) in [("wi", "WI-"), ("topic", "topic-")] {
+        let values: Vec<&str> = history
+            .iter()
+            .filter(|fact| fact["k"] == kind)
+            .map(|fact| fact["v"].as_str().unwrap())
+            .collect();
+        let expected: Vec<String> = (2..=17).map(|number| format!("{prefix}{number}")).collect();
+        assert_eq!(
+            values, expected,
+            "{kind} history must retain the latest sixteen values"
+        );
+    }
+    assert_eq!(doc["work_item"], "WI-17");
+    assert_eq!(doc["topic"], "topic-17");
+}
+
+#[test]
 fn set_needs_a_field_dry_run_writes_nothing_and_a_closed_change_is_refused() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
