@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::store::{Change, Ctx, Lock, Worktree, LIVE};
 use super::{close, current_id, id, local_review, Refusal, Result};
-use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use crate::git_runner::{self, BlamePath, Hex40, Op, WorktreeOp};
 use crate::journal;
 
 /// The ref that a stand entry of the journal names.
@@ -92,6 +92,7 @@ pub(crate) struct StandReturn {
     pub(crate) from: ObjectId,
     /// The stand whose content comes back.
     pub(crate) wanted: ObjectId,
+    index: PathBuf,
     _lock: Lock,
 }
 
@@ -278,6 +279,7 @@ fn check(
         head,
         from: change.head,
         wanted,
+        index: admin.join("index"),
         _lock: lock,
         ctx,
     })
@@ -348,6 +350,10 @@ impl StandReturn {
         let ctx = &self.ctx;
         let cid = &self.cid;
         let change = ctx.load(cid)?;
+        // before anything is written: `reset --keep` takes a new time stamp for a change
+        if self.head != to {
+            self.refresh_index(to)?;
+        }
         if change.head != to {
             let mut next = change.clone();
             next.add_fact(
@@ -364,11 +370,13 @@ impl StandReturn {
             let pred = super::edges::next_pred(&change);
             let meta = ctx.write_record(&next.meta)?;
             journal::kill_point("stand-before-refs");
-            ctx.update_refs(&[
+            let updates = [
                 (stand_ref(cid), Some(change.head), Some(to)),
                 (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
                 (format!("{LIVE}{cid}/pred/{pred}"), None, Some(change.head)),
-            ])?;
+            ];
+            ctx.update_refs(&updates)
+                ?;
         }
         journal::kill_point("stand-after-refs");
         // an interrupted run can have moved the ref without this write
@@ -388,6 +396,63 @@ impl StandReturn {
                 .map_err(|e| Refusal::failed(format!("the worktree did not move: {e}")))?;
         }
         journal::kill_point("stand-after-reset");
+        Ok(())
+    }
+
+    /// Bring the cached file data of the index up to date for the files that the move to `to` changes or removes. The
+    /// worktree was found clean, so no content is staged.
+    fn refresh_index(&self, to: ObjectId) -> Result<()> {
+        use gix::diff::tree_with_rewrites::Change as Diff;
+        // `update-index` fails on a held index only when it has to write, `reset --keep` always
+        let lock = self.index.with_extension("lock");
+        if lock.exists() {
+            return Err(Refusal::failed(format!(
+                "the index lock {} exists, nothing was moved; remove it if no other git command runs",
+                lock.display()
+            )));
+        }
+        let repo = &self.ctx.repo;
+        let tree = |commit| -> Result<_> { Ok(repo.find_commit(commit)?.tree()?) };
+        let options = gix::diff::Options::default().with_rewrites(None);
+        let changes = repo
+            .diff_tree_to_tree(&tree(self.head)?, &tree(to)?, options)
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        for change in &changes {
+            let (location, mode) = match change {
+                Diff::Modification {
+                    location,
+                    previous_entry_mode,
+                    ..
+                } => (location, previous_entry_mode),
+                Diff::Deletion {
+                    location,
+                    entry_mode,
+                    ..
+                } => (location, entry_mode),
+                _ => continue,
+            };
+            if mode.is_tree() || mode.is_commit() {
+                continue;
+            }
+            let path = BlamePath::parse(location)
+                .ok_or_else(|| Refusal::failed(format!("unsupported file name {location}")))?;
+            // for a missing file `--remove` would drop the entry
+            let file = self.worktree.join(path.as_str()).symlink_metadata();
+            if !file.is_ok_and(|m| !m.is_dir()) {
+                continue;
+            }
+            let index = self.index.clone();
+            git_runner::shared()
+                .run(
+                    &self.worktree,
+                    Op::Worktree(WorktreeOp::UpdateIndexRemove { index, path }),
+                )
+                .map_err(|e| {
+                    Refusal::failed(format!(
+                        "the index could not be refreshed, nothing was moved: {e}"
+                    ))
+                })?;
+        }
         Ok(())
     }
 }

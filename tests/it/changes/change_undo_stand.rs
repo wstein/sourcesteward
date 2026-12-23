@@ -540,3 +540,55 @@ fn the_report_and_the_oplog_name_the_new_commit() {
         before = now;
     }
 }
+
+/// A new time stamp with the same content.
+fn touch(file: &Path) {
+    assert!(file.is_absolute(), "unconfined");
+    let done = Command::new("touch")
+        .args(["-t", "200101010000"])
+        .arg(file)
+        .status()
+        .unwrap();
+    assert!(done.success(), "{file:?}");
+}
+
+#[test]
+fn a_touched_file_stops_no_undo_redo_or_rerun() {
+    let (fx, id, ws, first, second) = two_stands();
+    for (cmd, of) in [("undo", &first), ("redo", &second)] {
+        // `f` stays, `g` is removed by the undo; `g` is back before the redo
+        for file in ["f", "g"] {
+            if ws.join(file).exists() {
+                touch(&ws.join(file));
+            }
+        }
+        run(&ws, &[cmd], 0);
+        assert_eq!(tree(&ws, "HEAD"), tree(&ws, of), "{cmd}");
+        assert_eq!(reference(&fx, &id, "head"), head(&ws), "{cmd}");
+        assert_eq!(git(&ws, &["status", "--porcelain"]), "", "{cmd}");
+        save(&fx, &id);
+    }
+    for args in [&["undo"][..], &["undo", "--abort"]] {
+        let (fx, id, ws, first, _) = two_stands();
+        killed(&ws, &["undo"], "stand-between");
+        touch(&ws.join("g"));
+        run(&ws, args, 0);
+        assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first), "{args:?}");
+        assert_eq!(reference(&fx, &id, "head"), head(&ws), "{args:?}");
+        save(&fx, &id);
+    }
+}
+
+#[test]
+fn a_held_index_stops_the_undo_before_anything_moves() {
+    let (fx, id, ws, _, _) = two_stands();
+    let index = git(
+        &ws,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    );
+    let lock = PathBuf::from(format!("{index}.lock"));
+    fs::write(&lock, "").unwrap();
+    refused(&ws, &["undo"], "failed", &fx, &id, &ws);
+    fs::remove_file(&lock).unwrap();
+    run(&ws, &["undo"], 0);
+}
