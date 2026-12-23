@@ -999,6 +999,44 @@ mod esc_tests {
     }
 
     #[test]
+    fn similar_repository_names_remain_distinguishable_in_status() {
+        let names = ["projects/sourcesteward", "projects/sourcesteward-go"];
+        let rows: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let mut row = super::blank(name.to_string(), name.to_string());
+                row.error = Some("unreadable".into());
+                row
+            })
+            .collect();
+        let output = super::render_human(
+            &[],
+            &rows,
+            "",
+            &super::View {
+                icons: super::Icons::Ascii,
+                long: false,
+                diagnostics: "",
+            },
+        );
+        for heading in ["Needs action (", "Repositories ("] {
+            let block = output
+                .split("\n\n")
+                .find(|block| block.starts_with(heading))
+                .unwrap();
+            for name in names {
+                assert!(
+                    block
+                        .lines()
+                        .any(|line| line.split_whitespace().any(|part| part == name)
+                            || line.starts_with(&format!("!{name} "))),
+                    "{block}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn long_repository_names_have_bounded_table_columns() {
         let name = "n".repeat(200);
         let mut row = super::blank(name.clone(), name.clone());
@@ -1017,7 +1055,7 @@ mod esc_tests {
         assert!(count.contains(&format!("{}…", "n".repeat(39))), "{count}");
         assert!(!output.contains(&name), "{output}");
         let needs = output.split("Needs action (").nth(1).unwrap();
-        assert!(needs.contains(&format!("{}…", "n".repeat(17))), "{needs}");
+        assert!(needs.contains(&format!("{}…", "n".repeat(39))), "{needs}");
     }
 }
 
@@ -1716,7 +1754,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
         let rs = reasons(s);
         if !rs.is_empty() {
             attention += 1;
-            todo += &format!("  {:<18} {}\n", table_name(&s.name, 18), rs.join(", "));
+            todo += &format!("  {:<40} {}\n", table_name(&s.name, 40), rs.join(", "));
             if view.long {
                 for r in &rs {
                     todo += &format!("    - {r}: {}\n", explain(s, r));
@@ -1798,8 +1836,8 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             l
         };
         out += &format!(
-            "{mark}{:<18} {:<30} {line}\n",
-            table_name(&s.name, 18),
+            "{mark}{:<40} {:<30} {line}\n",
+            table_name(&s.name, 40),
             esc(&where_)
         );
         for broken in &s.broken_refs {
