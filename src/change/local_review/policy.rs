@@ -722,6 +722,11 @@ fn merges_to(ctx: &Ctx, entries: [Option<(EntryKind, ObjectId)>; 4]) -> Result<b
     Ok(resolution == gix::merge::blob::Resolution::Complete && merged == data(got.1)?)
 }
 
+/// `git range-diff` is the only check that said no: the one case in which `same_commits` may carry.
+fn only_range_diff(reasons: &[crate::carryover::Reason]) -> bool {
+    reasons == [crate::carryover::Reason::RangeDiffNotEqual]
+}
+
 /// The commits of two ranges, pair by pair: each has a patch ID, the same one, and the same message, author and
 /// changed lines, and the old one replays to the tree of the new one. `git range-diff` also marks a pair that differs
 /// only in the context of its hunks (the heading line); this is what still carries then.
@@ -815,7 +820,7 @@ pub(super) fn compare(
     }
     // only the range-diff said no: the patch ID of the whole range is equal and there is no merge. What cannot be
     // read or replayed does not carry
-    let context_only = evidence.reasons == [crate::carryover::Reason::RangeDiffNotEqual]
+    let context_only = only_range_diff(&evidence.reasons)
         && same_commits(ctx, &ranges[0], &ranges[1]).unwrap_or(false);
     if !evidence.carry_over && !context_only {
         let code = evidence
@@ -839,6 +844,18 @@ pub(super) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_lone_range_diff_refusal_opens_the_context_only_carry() {
+        use crate::carryover::Reason;
+        assert!(only_range_diff(&[Reason::RangeDiffNotEqual]));
+        assert!(!only_range_diff(&[]));
+        assert!(!only_range_diff(&[
+            Reason::PatchIdDiffers,
+            Reason::RangeDiffNotEqual
+        ]));
+        assert!(!only_range_diff(&[Reason::PatchIdDiffers]));
+    }
 
     #[test]
     fn msg_only_signature_headers_allow_regeneration_not_type_or_presence_changes() {
