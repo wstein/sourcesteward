@@ -176,6 +176,83 @@ fn changed_context_and_damaged_markers_are_refused() {
 }
 
 #[test]
+fn what_is_left_of_a_marker_is_refused_wherever_it_stands() {
+    let doc = docs(&[
+        "start\nleft\nend\n",
+        "start\nbase\nend\n",
+        "start\nright\nend\n",
+    ]);
+    for line in [
+        "<<< STW end 1 of 1",
+        "    <<<<<<< STW conflict 1 of 1",
+        "> >>>>>>> STW end 1 of 1",
+        "<<<<<<<",
+    ] {
+        let edited = format!("start\n{line}\nend\n");
+        assert_eq!(
+            doc.read_back(edited.as_bytes()),
+            Err(Refused::Mismatch),
+            "{line}"
+        );
+    }
+    // the whole view indented by an editor, markers included
+    let shifted = view(&doc)
+        .lines()
+        .skip(1)
+        .take_while(|line| *line != "end")
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
+    let edited = format!("start\n{shifted}end\n");
+    assert_eq!(doc.read_back(edited.as_bytes()), Err(Refused::Mismatch));
+    // a line that a side holds is not a marker, also when it is shortened or long
+    let held = "<< STW end of it";
+    let long = "%".repeat(200);
+    let held_doc = docs(&[&format!("a\n{held}\n{long}\nl\n"), "a\nb\n", "a\nr\n"]);
+    assert_eq!(held_doc.marker_width(), 64);
+    let kept = format!("a\n{held}\n{long}\nchosen\n");
+    assert_eq!(held_doc.read_back(kept.as_bytes()), Ok(kept.clone().into()));
+    assert!(held_doc.render().len() < 2_000);
+}
+
+#[test]
+fn the_context_around_blocks_has_to_stand_to_both_ends() {
+    let middle = docs(&[
+        "start\nleft\nend\n",
+        "start\nbase\nend\n",
+        "start\nright\nend\n",
+    ]);
+    // the last context ends the file, also when the resolution holds its line
+    let edited = b"start\nc\nend\nmore\nend\n";
+    assert_eq!(middle.read_back(edited), Ok(edited.to_vec()));
+    let after = b"start\nc\nend\nx\n";
+    assert_eq!(middle.read_back(after), Err(Refused::Mismatch));
+    // a view that ends in a block ends there
+    let last = docs(&["top\nleft\n", "top\nbase\n", "top\nright\n"]);
+    let trailing = format!("{}x\n", view(&last));
+    assert_eq!(last.read_back(trailing.as_bytes()), Err(Refused::Mismatch));
+}
+
+#[test]
+fn a_line_end_that_an_editor_adds_at_the_end_is_taken_off() {
+    for (end, eol) in [("end", "\n"), ("end", "\r\n")] {
+        let doc = docs(&[
+            &format!("s{eol}l{eol}{end}"),
+            &format!("s{eol}b{eol}{end}"),
+            &format!("s{eol}r{eol}{end}"),
+        ]);
+        let chosen = format!("s{eol}c{eol}{end}");
+        assert_eq!(
+            doc.read_back(format!("{chosen}{eol}").as_bytes()),
+            Ok(chosen.clone().into())
+        );
+        assert_eq!(
+            doc.read_back(format!("{chosen}{eol}{eol}").as_bytes()),
+            Err(Refused::Mismatch)
+        );
+    }
+}
+
+#[test]
 fn moved_and_doubled_blocks_are_refused() {
     let doc = docs(&[
         "left1\nsep\nleft2\n",
@@ -318,6 +395,163 @@ fn assert_as_git(terms: [&[u8]; 3]) {
             assert_eq!(doc.render(), merged, "{name}: {shown:?}");
         }
     }
+}
+
+/// One item per line, `_` for a blank line.
+fn rows(items: &str) -> String {
+    items
+        .split(' ')
+        .map(|item| format!("{}\n", if item == "_" { "" } else { item }))
+        .collect()
+}
+
+#[test]
+fn a_line_that_both_sides_add_is_not_doubled() {
+    for terms in [
+        ["25 10 _ _", "10 _", "10 _ _"],
+        ["23 } }", "} } 23 }", "} } 23 } }"],
+    ] {
+        let terms = terms.map(rows);
+        assert_as_git([&terms[0], &terms[1], &terms[2]].map(|t| t.as_bytes()));
+    }
+}
+
+#[test]
+fn a_line_that_is_only_context_of_a_later_step_does_not_get_into_the_result() {
+    let terms = ["} 36", "} 36 _", "} 36", "} } 36", "3 } } 36"].map(rows);
+    let doc = docs(&terms.each_ref().map(String::as_str));
+    // both orders of git give "3 } 36"
+    if doc.blocks().count() == 0 {
+        assert_eq!(view(&doc), rows("3 } 36"));
+    }
+}
+
+#[test]
+fn a_gap_that_only_alignment_would_resolve_stays_open_next_to_a_block() {
+    let step = ["} 36", "} 36 _", "} 36", "} } 36", "3 } } 36"];
+    let conflict = ["x", "y", "z", "y", "y"];
+    let terms: Vec<String> = step
+        .iter()
+        .zip(conflict)
+        .map(|(a, b)| rows(a) + "s1\ns2\n" + &rows(b))
+        .collect();
+    let doc = docs(&terms.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(doc.blocks().count() > 0);
+    let text = view(&doc);
+    assert!(!text.starts_with(&rows("3 } } 36")), "{text}");
+}
+
+/// A fixed generator: the cases are the same on every run and their number is known.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    /// Lines that repeat, as closing braces and blank lines do in code.
+    fn line(&mut self) -> &'static str {
+        ["a\n", "b\n", "}\n", "\n", "3\n", "36\n"][self.below(6)]
+    }
+
+    fn file(&mut self) -> Vec<&'static str> {
+        (0..self.below(9)).map(|_| self.line()).collect()
+    }
+
+    /// Up to three lines of `base` added, removed or replaced.
+    fn edit(&mut self, base: &[&'static str]) -> Vec<&'static str> {
+        let mut out = base.to_vec();
+        for _ in 0..self.below(4) {
+            let at = self.below(out.len() + 1);
+            match self.below(3) {
+                0 => out.insert(at, self.line()),
+                1 if at < out.len() => drop(out.remove(at)),
+                _ if at < out.len() => out[at] = self.line(),
+                _ => out.push(self.line()),
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn repeated_lines_never_merge_cleanly_to_another_result_than_git() {
+    let mut random = Random(0x2545_f491_4f6c_dd1d);
+    let (mut clean, mut agreed) = (0, 0);
+    for _ in 0..10_000 {
+        let base = random.file();
+        let terms = [random.edit(&base), base.clone(), random.edit(&base)].map(|t| t.concat());
+        let terms = terms.each_ref().map(String::as_bytes);
+        let doc = merge_of(&terms);
+        if doc.blocks().count() == 0 {
+            clean += 1;
+            let merged = doc.render();
+            let shown = terms.map(String::from_utf8_lossy);
+            assert_eq!(
+                gix_merge(terms),
+                (merged.clone(), true),
+                "gix-merge: {shown:?}"
+            );
+            // `git merge-file` diffs with Myers and may leave a conflict here; where it is clean it must agree
+            let (theirs, theirs_clean) = git_merge_file(terms);
+            if theirs_clean {
+                agreed += 1;
+                assert_eq!(merged, theirs, "git merge-file: {shown:?}");
+            }
+        }
+    }
+    assert!(clean > 3_000 && agreed > 3_000, "{clean} {agreed}");
+}
+
+#[test]
+fn two_steps_never_merge_cleanly_against_both_orders_of_git() {
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let (mut compared, mut clean) = (0, 0);
+    for _ in 0..10_000 {
+        let r0 = random.file();
+        let a0 = random.edit(&r0);
+        let a1 = random.edit(&r0);
+        let r1 = if random.below(2) == 0 {
+            a1.clone()
+        } else {
+            random.edit(&r0)
+        };
+        let a2 = random.edit(&r1);
+        let terms = [a0, r0, a1, r1, a2].map(|t| t.concat());
+        let t = terms.each_ref().map(String::as_bytes);
+        let doc = merge_of(&t);
+        if doc.blocks().count() != 0 {
+            continue;
+        }
+        clean += 1;
+        // one step after the other, in both orders
+        let both = |merge: fn([&[u8]; 3]) -> (Vec<u8>, bool)| {
+            [[1, 2, 3, 4], [3, 4, 1, 2]].map(|[base, first, then_base, then]| {
+                let (middle, ok) = merge([t[0], t[base], t[first]]);
+                let (end, ok_too) = merge([&middle, t[then_base], t[then]]);
+                (ok && ok_too).then_some(end)
+            })
+        };
+        // git itself is asked for a part of the cases, a process each
+        let oracles: &[fn([&[u8]; 3]) -> (Vec<u8>, bool)] = if clean % 8 == 0 {
+            &[gix_merge, git_merge_file]
+        } else {
+            &[gix_merge]
+        };
+        for merge in oracles {
+            if let [Some(one), Some(other)] = both(*merge) {
+                if one == other {
+                    compared += 1;
+                    let shown = t.map(String::from_utf8_lossy);
+                    assert_eq!(doc.render(), one, "{shown:?}");
+                }
+            }
+        }
+    }
+    assert!(compared > 500, "{compared} of {clean}");
 }
 
 #[test]

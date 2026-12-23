@@ -37,6 +37,9 @@ pub struct Document {
     width: usize,
 }
 
+/// A longer run in a side does not make every marker as long: a marker is still told apart by its whole line.
+const MAX_WIDTH: usize = 64;
+
 /// Lines with their line ends.
 fn lines(bytes: &[u8]) -> Vec<&[u8]> {
     bytes.split_inclusive(|byte| *byte == b'\n').collect()
@@ -52,7 +55,9 @@ fn run(line: &[u8]) -> usize {
 /// For every line of `base` the line of `side` that keeps it unchanged.
 fn matching(base: &[u8], side: &[u8], count: usize) -> Vec<Option<usize>> {
     let input = InternedInput::new(base, side);
-    let diff = Diff::compute(Algorithm::Histogram, &input);
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    // a repeated line can be matched in several places: move every hunk to one of them, as `gix-merge` does
+    diff.postprocess_no_heuristic(&input);
     let mut result = vec![None; count];
     let (mut before, mut after) = (0, 0);
     for hunk in diff.hunks() {
@@ -84,7 +89,12 @@ fn add_text(segments: &mut Vec<Segment>, bytes: &[u8]) {
 }
 
 /// Reduce the formula of one gap on its own: what cancels or agrees there is no part of the block.
+///
+/// Added sides that agree while a removed side differs resolve a gap, as in Git, with up to two added sides. With more
+/// steps the alignment of a later one against the first base can drop its removal in one gap and keep its addition in
+/// another: there a gap resolves only when everything cancels down to one term.
 fn add_gap(segments: &mut Vec<Segment>, chunks: Vec<Vec<u8>>) {
+    let many = chunks.len() > 3;
     let Ok(formula) = Merge::new(chunks) else {
         return;
     };
@@ -93,7 +103,8 @@ fn add_gap(segments: &mut Vec<Segment>, chunks: Vec<Vec<u8>>) {
         .terms()
         .iter()
         .step_by(2)
-        .all(|term| *term == reduced.terms()[0]);
+        .all(|term| *term == reduced.terms()[0])
+        && (!many || reduced.terms().len() == 1);
     if same {
         add_text(segments, &reduced.terms()[0]);
     } else {
@@ -102,6 +113,57 @@ fn add_gap(segments: &mut Vec<Segment>, chunks: Vec<Vec<u8>>) {
             source_indices,
         }));
     }
+}
+
+/// The merge of one step onto `onto`, when it is clean.
+fn clean_step(onto: &[u8], from: &Side, to: &Side) -> Option<Vec<u8>> {
+    let side = |text: &[u8]| Side {
+        label: String::new(),
+        text: text.to_vec(),
+    };
+    let formula = Merge::new(vec![side(onto), side(&from.text), side(&to.text)]).ok()?;
+    let merged = Document::merge(&formula);
+    let clean = merged.blocks().next().is_none();
+    clean.then(|| merged.render())
+}
+
+/// Lines are aligned against the first removed side only, which can place a repeated line of a later step wrongly. A
+/// clean result of several steps therefore stands only when applying the steps one after the other, in both orders,
+/// gives it too; else the whole file is one open block.
+fn confirmed(sides: &[Side], segments: Vec<Segment>) -> Vec<Segment> {
+    let merged: &[u8] = match &segments[..] {
+        [Segment::Text(text)] => text,
+        _ => &[],
+    };
+    let steps: Vec<_> = sides[1..].chunks(2).collect();
+    let gives = |mut order: Vec<&[Side]>, reverse: bool| {
+        if reverse {
+            order.reverse();
+        }
+        let mut onto = sides[0].text.clone();
+        for step in order {
+            match clean_step(&onto, &step[0], &step[1]) {
+                Some(next) => onto = next,
+                None => return false,
+            }
+        }
+        onto == merged
+    };
+    if gives(steps.clone(), false) && gives(steps, true) {
+        return segments;
+    }
+    let texts = sides.iter().map(|side| side.text.clone()).collect();
+    let Ok(formula) = Merge::new(texts) else {
+        return segments;
+    };
+    let (terms, source_indices) = formula.simplify_with_mapping();
+    if terms.terms().len() == 1 {
+        return segments;
+    }
+    vec![Segment::Block(Block {
+        terms,
+        source_indices,
+    })]
 }
 
 impl Document {
@@ -120,7 +182,7 @@ impl Document {
             .max()
             .unwrap_or_default()
             .saturating_add(4)
-            .max(7);
+            .clamp(7, MAX_WIDTH);
         let mut segments = Vec::new();
         if let [only] = sides {
             add_text(&mut segments, &only.text);
@@ -158,6 +220,9 @@ impl Document {
                 add_text(&mut segments, input[1][anchor]);
                 start = end.iter().map(|i| i + 1).collect();
             }
+        }
+        if sides.len() > 3 && !segments.iter().any(|s| matches!(s, Segment::Block(_))) {
+            segments = confirmed(sides, segments);
         }
         Self {
             segments,
@@ -344,26 +409,50 @@ impl Document {
         })
     }
 
-    /// A line that is a marker of this view, or what is left of one. A line of a side is neither.
+    /// A line that is a marker of this view, or what is left of one, also with text before it. A line of a side is
+    /// neither.
     fn is_marker(&self, line: &[u8]) -> bool {
-        if !line.first().is_some_and(|c| b"<>+%".contains(c)) {
-            return false;
-        }
-        let run = run(line);
-        let rest = &line[run..];
+        const BYTES: &[u8] = b"<>+%";
+        let starts = line.first().is_some_and(|c| BYTES.contains(c));
         let labels: [&[u8]; 4] = [
             b" STW conflict ",
             b" STW side ",
             b" STW diff ",
             b" STW end ",
         ];
-        run >= self.width
-            || (labels.iter().any(|label| rest.starts_with(label)) && !self.holds(line))
+        let shortened = starts
+            && labels
+                .iter()
+                .any(|label| line[run(line)..].starts_with(label));
+        // a whole marker run in front of a label, wherever on the line: an indented or quoted block
+        let inside = (1..line.len()).any(|at| {
+            let last = line[at - 1];
+            line[at..].starts_with(b" STW ")
+                && BYTES.contains(&last)
+                && line[..at].iter().rev().take_while(|c| **c == last).count() >= self.width
+        });
+        (starts && run(line) >= self.width || shortened || inside) && !self.holds(line)
+    }
+
+    /// `edited` without the line end that an editor added behind a last context line that has none.
+    fn without_added_line_end<'a>(&self, edited: &'a [u8]) -> &'a [u8] {
+        let Some(Segment::Text(last)) = self.segments.last() else {
+            return edited;
+        };
+        let Some(cut) = edited.strip_suffix(b"\n") else {
+            return edited;
+        };
+        let cut = cut.strip_suffix(b"\r").unwrap_or(cut);
+        match lines(last).last() {
+            Some(line) if !line.ends_with(b"\n") && cut.ends_with(line) => cut,
+            _ => edited,
+        }
     }
 
     /// Take `edited` as the resolution of all blocks: the context stands unchanged and in order, and no marker is
     /// left. The result is the edited text itself; which of its lines answer which block is not asked.
     pub fn read_back(&self, edited: &[u8]) -> Result<Vec<u8>, Refused> {
+        let edited = self.without_added_line_end(edited);
         if self.blocks().next().is_none() {
             return if edited == self.render() {
                 Ok(edited.to_vec())
@@ -463,7 +552,7 @@ impl Document {
         let stray = tokens.iter().zip(&context).any(|(token, context)| {
             matches!(token, Token::Line(line) if !context && self.is_marker(line))
         });
-        if stray || open.len() != standing.iter().flatten().count() {
+        if stray {
             Err(Refused::Mismatch)
         } else if open.is_empty() {
             Ok(edited.to_vec())
