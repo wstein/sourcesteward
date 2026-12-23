@@ -1199,13 +1199,14 @@ fn label_state_is_derived_in_array_order() {
         serde_json::json!({"k":"label","v":"bad\n","op":"add","at":0,"by":"human"}),
         serde_json::json!({"k":"label","v":"b","op":"toggle","at":0,"by":"human"}),
         serde_json::json!({"k":"label","v":"c","op":"add"}),
+        serde_json::json!({"k":"label","v":"d","op":"add","at":0,"by":"invalid agent"}),
     ]);
     label_write_fixture_record(&fx, &id, &meta);
     let listed = label(&fx.path, &id, &["list"], "sol-1", 0);
     assert_eq!(listed["labels"], serde_json::json!(["b"]));
     assert_eq!(
         listed["warnings"],
-        serde_json::json!([{"code":"bad-label-fact","count":3}])
+        serde_json::json!([{"code":"bad-label-fact","count":4}])
     );
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["change"]["labels"], serde_json::json!(["b"]));
