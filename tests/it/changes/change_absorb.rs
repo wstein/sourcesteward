@@ -307,6 +307,142 @@ fn a_branch_that_is_an_alias_of_the_default_branch_is_refused() {
     refused(&fx.path, &["absorb"], "default-branch", 1);
 }
 
+/// A Change from `main` with one commit of `f`, saved and landed into the new branch `target`.
+fn landed_into(target: &str) -> (Fx, String) {
+    let fx = fixture();
+    commit(&fx.path, "f", TEN, "main: f");
+    git(&fx.path, &["branch", target]);
+    let (id, ws) = start(&fx.path);
+    let text = with_line(TEN, 3, "l03 landed");
+    commit(&ws, "f", &text, "landed work");
+    json(&fx.path, &["save", &id], 0);
+    let doc = json(&fx.path, &["land", &id, "--into", target], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    (fx, text)
+}
+
+#[test]
+fn a_branch_that_changes_land_in_is_refused() {
+    for target in ["trunk", "rel"] {
+        let (fx, text) = landed_into(target);
+        git(&fx.path, &["switch", "-q", target]);
+        stage(&fx.path, "f", &with_line(&text, 3, "l03 again"));
+        refused(&fx.path, &["absorb"], "landing-target", 1);
+        refused(&fx.path, &["absorb", "--base", "main"], "landing-target", 1);
+    }
+}
+
+#[test]
+fn a_landed_commit_is_no_target_on_another_branch() {
+    let (fx, text) = landed_into("rel");
+    git(&fx.path, &["switch", "-q", "-c", "topic", "rel"]);
+    git(&fx.path, &["branch", "-q", "-D", "rel"]);
+    stage(&fx.path, "f", &with_line(&text, 3, "l03 again"));
+    let root = git(&fx.path, &["rev-list", "--max-parents=0", "HEAD"]);
+    for args in [&[][..], &["--base", &root][..]] {
+        let doc = plan(&fx.path, args);
+        assert_eq!(doc["summary"]["absorbed"], 0, "{doc}");
+        assert_eq!(doc["stack"].as_array().unwrap().len(), 0, "{doc}");
+    }
+}
+
+#[test]
+fn the_default_branch_of_a_remote_that_is_not_origin_is_refused() {
+    let (fx, text) = topic();
+    git(
+        &fx.path,
+        &["remote", "add", "upstream", "/nonexistent/upstream.git"],
+    );
+    git(&fx.path, &["switch", "-q", "-c", "trunk"]);
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/upstream/trunk", "main"],
+    );
+    stage(&fx.path, "f", &with_line(&text, 3, "x"));
+    // without a HEAD the only tracked branch is the default one
+    refused(&fx.path, &["absorb"], "default-branch", 1);
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/upstream/other", "main"],
+    );
+    git(
+        &fx.path,
+        &[
+            "symbolic-ref",
+            "refs/remotes/upstream/HEAD",
+            "refs/remotes/upstream/trunk",
+        ],
+    );
+    refused(&fx.path, &["absorb"], "default-branch", 1);
+}
+
+#[test]
+fn a_git_operation_on_a_topic_branch_is_refused() {
+    for (command, marker) in [
+        (
+            &["merge", "--no-commit", "--no-ff", "-q", "side"][..],
+            "MERGE_HEAD",
+        ),
+        (&["cherry-pick", "side"][..], "CHERRY_PICK_HEAD"),
+        (&["revert", "--no-commit", "HEAD"][..], "REVERT_HEAD"),
+    ] {
+        let (fx, text) = topic();
+        git(&fx.path, &["switch", "-q", "-c", "side", "main"]);
+        commit(&fx.path, "g", "side\n", "side");
+        git(&fx.path, &["switch", "-q", "topic"]);
+        if marker == "CHERRY_PICK_HEAD" {
+            commit(&fx.path, "g", "topic\n", "topic: g");
+            let out = std::process::Command::new("git")
+                .current_dir(&fx.path)
+                .args(command)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "a conflict: {out:?}");
+            fs::write(fx.path.join("g"), "both\n").unwrap();
+            git(&fx.path, &["add", "g"]);
+        } else {
+            git(&fx.path, command);
+        }
+        assert!(fx.path.join(".git").join(marker).exists(), "{marker}");
+        stage(&fx.path, "f", &with_line(&text, 3, "x"));
+        let doc = refused(&fx.path, &["absorb"], "operation-in-progress", 1);
+        assert!(
+            doc["error"]["message"].as_str().unwrap().contains(marker),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn a_fold_that_conflicts_with_a_later_commit_moves_nothing() {
+    let fx = fixture();
+    // without a text merge for `f`, two commits that change it conflict, however far apart the lines are
+    commit(&fx.path, ".gitattributes", "f -merge\n", "main: attributes");
+    commit(&fx.path, "f", TEN, "main: f");
+    git(&fx.path, &["switch", "-q", "-c", "topic"]);
+    let text = with_line(TEN, 3, "l03 by one");
+    commit(&fx.path, "f", &text, "one");
+    let text = with_line(&text, 8, "l08 by two");
+    commit(&fx.path, "f", &text, "two");
+    stage(&fx.path, "f", &with_line(&text, 3, "l03 folded"));
+    let doc = plan(&fx.path, &[]);
+    assert_eq!(hunk(&doc, 3)["target"]["subject"], "one", "{doc}");
+    let sum = doc["plan_sum"].as_str().unwrap();
+    let doc = refused(
+        &fx.path,
+        &["absorb", "--apply", "--plan-sum", sum],
+        "apply-failed",
+        1,
+    );
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("conflicted"),
+        "{doc}"
+    );
+}
+
 #[test]
 fn a_detached_head_outside_a_change_is_refused() {
     let (fx, text) = topic();

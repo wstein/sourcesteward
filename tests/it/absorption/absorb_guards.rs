@@ -110,6 +110,8 @@ fn unmerged_index_is_refused() {
         fx.g(&["status", "--short"]).starts_with("UU"),
         "fixture has an unmerged path"
     );
+    fx.error("operation-in-progress", &[]);
+    std::fs::remove_file(fx.r.join(".git/MERGE_HEAD")).unwrap();
     fx.error("unmerged-index", &[]);
 }
 

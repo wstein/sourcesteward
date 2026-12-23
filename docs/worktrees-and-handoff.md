@@ -522,9 +522,13 @@ of the Python spike and the comparison with git-absorb are in `spikes/stw/absorb
 "Fix up"); decisions D-20261119-07 to D-20261119-11 and D-20261119-12 to D-20261119-20 (`dayboard/DECISIONS.md`): git-absorb is parked (-12); the later apply is native in Rust, fixups written with gix, rewrite by `git rebase --autosquash` with `GIT_SEQUENCE_EDITOR=true`, an op log snapshot first, git-absorb is never called, the BSD-3 notice stays (-13); no flag is the read-only plan, writing only with `--apply` and the plan checksum (Q1, -14); nothing staged is exit 1 `nothing-staged` (Q2, -15); an ambiguous hunk is skipped, `--ambiguous-newest` takes the newest (Q4, -16); one fixup per target commit (Q8, -17); a partial clone with missing objects is `partial-clone-unsupported`, no lazy fetch (Q11, -18); Q3, Q5, Q6, Q7, Q9, Q10, Q12 and Q13 follow the recommendations of the spike README (-19); order: live acceptance of the spike first, this read-only port in parallel, the apply only after the owner accepted the spike and the answers (-20).
 
 **Where it works.** In the detached worktree of an open Change (see "Fold into a Change" above), and on a topic branch
-without a Change. On a topic branch it refuses the default and integration branches (`main`, `master` and the branch
-`origin/HEAD` names, case ignored, also through a symbolic alias) with `default-branch`, a detached HEAD with
-`detached-head`; the commits of a local default branch are never targets, with `--base` too. The top-level `stw absorb`
+without a Change. On a topic branch it refuses the default branches with `default-branch` (`main`, `master`, and for
+every remote the branch its `HEAD` names, or its only tracked branch while no `HEAD` is set; case ignored, also through
+a symbolic alias), a branch that a Change was landed into with `landing-target`, a merge, rebase, cherry-pick, revert or
+bisect with `operation-in-progress`, and a detached HEAD with `detached-head`. With `--base` too, nothing is a target
+that a local default branch, a landing target, a landed head or the target commit of a landing proof reaches; a record
+that cannot be read refuses the command. A landing by an older `stw` names no target branch in its record: its commits
+stay out, the branch itself is not refused. The top-level `stw absorb`
 was removed: it exits 2 with `command-removed`, names `stw change absorb` and changes nothing.
 
 ```
@@ -589,7 +593,9 @@ Change, no repository). `--apply` without `--plan-sum` is exit 1 `plan-sum-requi
 | `sparse-index-unsupported` | the index has sparse directory entries; expand the index before planning |
 | `not-owned` | HEAD itself is by another author |
 | `published` | HEAD itself is contained in a remote-tracking branch |
-| `default-branch`, `change-closed` | HEAD is on the default branch; the worktree belongs to a closed Change |
+| `default-branch`, `landing-target`, `change-closed` | HEAD is on a default branch; on a branch that Changes land in; the worktree belongs to a closed Change |
+| `operation-in-progress` | a merge, rebase, cherry-pick, revert or bisect is under way |
+| `apply-failed` | replaying a later commit onto the folded one conflicts; the branch is not moved |
 | `no-commits`, `detached-head`, `no-identity`, `bad-base` | no commit yet; HEAD on no branch; `user.name` or `user.email` unset; `--base` is no commit or no ancestor of HEAD |
 | `environment-override` | `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` or `GIT_OBJECT_DIRECTORY` is set and not empty |
 | `unsupported-backend`, `ambiguous-backend`, `invalid-metadata` | a `.jj` directory (in the working directory or above it up to the repository root) or GitButler metadata (`.git/gitbutler`, `refs/gitbutler/*`, `refs/heads/gitbutler/workspace`); both; a `.jj` that is no directory. Detected first; no fallback to Git writes |

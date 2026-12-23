@@ -32,7 +32,8 @@ pub(super) fn worktree(ctx: &Ctx, cid: &str) -> Result<PathBuf> {
     ))
 }
 
-pub(super) fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
+/// Refuse while the git dir `admin` of a worktree holds a merge, a rebase or another Git operation.
+pub(super) fn no_git_operation(admin: &Path) -> Result<()> {
     if let Some(marker) = close::OPERATION_MARKERS
         .iter()
         .find(|m| admin.join(m).exists())
@@ -43,6 +44,11 @@ pub(super) fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
             "git status",
         ));
     }
+    Ok(())
+}
+
+pub(super) fn detached_head(ctx: &Ctx, admin: &Path) -> Result<ObjectId> {
+    no_git_operation(admin)?;
     match ctx.head_of(admin)? {
         (Some(head), None) => Ok(head),
         _ => Err(Refusal::new(

@@ -1115,6 +1115,9 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             Some(removal) if !update.changed => removal,
             _ => close::preflight(ctx, &change, &place, false)?,
         };
+        // the record keeps the target: `change absorb` never rewrites a branch that Changes land in
+        let mut recorded = proof.clone();
+        recorded["target_ref"] = json!(target.refname);
         let closed = close::close(
             ctx,
             change,
@@ -1122,7 +1125,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             removal,
             close::Ending {
                 status: "landed",
-                proof: Some(proof.clone()),
+                proof: Some(recorded),
                 reason: None,
                 expires_days: options.expires_days,
             },

@@ -6,10 +6,15 @@
 //! worktree and leaves the record of the change alone: `stw change save` is a separate step.
 //!
 //! On a topic branch without a change the stack is the commits of the user that no remote-tracking branch and no other
-//! local branch contains (`absorb`); the default branch is never written and its commits are never targets.
+//! local branch contains (`absorb`). A default branch and a branch that Changes land in are never written, and nothing
+//! they reach, nor a landed commit of the records, is a target.
+use std::collections::BTreeSet;
+
 use gix::ObjectId;
 use serde_json::Value;
 
+use super::store::{CLOSED, LIVE};
+use super::trailer::no_git_operation;
 use super::{id, publish, trailer, Ctx, Refusal, Report, Result};
 use crate::absorb::{self, Fail, Options, Plan};
 use crate::git_runner;
@@ -102,14 +107,43 @@ fn branch_name(ctx: &Ctx) -> Result<String> {
     }
 }
 
-/// The tips of the local default branches: `main`, `master` and the branch `origin/HEAD` names.
-fn default_tips(ctx: &Ctx) -> Result<Vec<ObjectId>> {
+/// The names no `absorb` writes: `main`, `master`, and for every remote the branch its HEAD names, or, while no HEAD
+/// is set, its only tracked branch.
+fn default_names(ctx: &Ctx) -> Result<Vec<String>> {
+    let mut out = vec!["main".to_string(), "master".to_string()];
+    for remote in ctx.repo.remote_names() {
+        let remote = remote.to_string();
+        if let Some(name) = publish::head_branch(ctx, &remote) {
+            out.push(name);
+            continue;
+        }
+        let prefix = format!("refs/remotes/{remote}/");
+        let mut tracked = Vec::new();
+        for found in ctx.repo.references()?.prefixed(prefix.as_str())? {
+            let found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            let full = found.name().as_bstr().to_string();
+            tracked.extend(full.strip_prefix(&prefix).map(str::to_string));
+        }
+        if tracked.len() == 1 {
+            out.extend(tracked);
+        }
+    }
+    Ok(out)
+}
+
+/// Case is ignored, as a remote or a file system may ignore it.
+fn named(names: &[String], branch: &str) -> bool {
+    names.iter().any(|name| name.eq_ignore_ascii_case(branch))
+}
+
+/// The tips of the local default branches.
+fn default_tips(ctx: &Ctx, names: &[String]) -> Result<Vec<ObjectId>> {
     let mut out = Vec::new();
     for found in ctx.repo.references()?.prefixed("refs/heads/")? {
         let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
         let name = found.name().as_bstr().to_string();
         let short = name.strip_prefix("refs/heads/").unwrap_or_default();
-        if publish::integration_destination(ctx, short, "origin") {
+        if named(names, short) {
             if let Ok(id) = found.peel_to_id() {
                 out.push(id.detach());
             }
@@ -118,26 +152,84 @@ fn default_tips(ctx: &Ctx) -> Result<Vec<ObjectId>> {
     Ok(out)
 }
 
+/// What the records of the Changes say has landed.
+#[derive(Default)]
+struct Landed {
+    /// Landed heads, and the target commits that the landing proofs name. Nothing they reach is rewritten.
+    tips: Vec<ObjectId>,
+    /// The full names of the branches that a Change was landed into.
+    targets: BTreeSet<String>,
+}
+
+impl Landed {
+    /// From every record, open ones too: a reopened Change stays in its target. A record that cannot be read is an
+    /// error, as it may name landed commits.
+    fn read(ctx: &Ctx) -> Result<Landed> {
+        let mut out = Landed::default();
+        let mut ids = ctx.ids(LIVE)?;
+        ids.extend(ctx.ids(CLOSED)?);
+        for cid in ids {
+            let change = ctx.load(&cid)?;
+            if change.status() == "landed" {
+                out.tips.push(change.head);
+            }
+            for fact in change.facts("closed").filter(|f| f["status"] == "landed") {
+                let proof = &fact["proof"];
+                let each = proof["proofs"].as_array().into_iter().flatten();
+                for part in std::iter::once(proof).chain(each) {
+                    for key in ["against", "target_tip"] {
+                        let id = part[key].as_str();
+                        out.tips
+                            .extend(id.and_then(|id| ObjectId::from_hex(id.as_bytes()).ok()));
+                    }
+                }
+                if let Some(target) = proof["target_ref"].as_str() {
+                    out.targets.insert(target.to_string());
+                }
+            }
+        }
+        // what a later run has collected cannot be rewritten either
+        out.tips.retain(|id| ctx.repo.find_commit(*id).is_ok());
+        for target in &out.targets {
+            if let Some(tip) = ctx.reference(target)? {
+                out.tips.push(tip);
+            }
+        }
+        Ok(out)
+    }
+}
+
 fn on_topic(ctx: &Ctx, request: &Request) -> Result<Report> {
     // a jj or GitButler checkout is named as such, whatever its HEAD is
     absorb::open_repository(&ctx.top, &cwd()).map_err(|f| refused(f, "stw change absorb"))?;
     let name = branch_name(ctx)?;
-    if publish::integration_destination(ctx, &name, "origin") {
-        return Err(Refusal::new(
-            "default-branch",
+    let names = default_names(ctx)?;
+    let refuse = |code: &'static str, what: &str| {
+        Refusal::new(
+            code,
             format!(
-                "{} is a default or integration branch; stw change absorb never rewrites it",
+                "{} {what}; stw change absorb never rewrites it",
                 absorb::sanitize(&name)
             ),
             "git switch -c NAME",
-        ));
+        )
+    };
+    if named(&names, &name) {
+        return Err(refuse("default-branch", "is a default branch"));
     }
+    let landed = Landed::read(ctx)?;
+    if landed.targets.contains(&format!("refs/heads/{name}")) {
+        return Err(refuse("landing-target", "is a branch that changes land in"));
+    }
+    no_git_operation(ctx.repo.git_dir())?;
+    let mut protected = default_tips(ctx, &names)?;
+    protected.extend(landed.tips);
     let opts = Options {
         base: request.base.clone(),
         max_stack: request.max_stack.unwrap_or(absorb::DEFAULT_MAX_STACK) as usize,
         ambiguous_newest: request.ambiguous_newest,
         change: None,
-        protected: default_tips(ctx)?,
+        protected,
     };
     fold_or_plan(ctx, request, &opts, &["local-ref"])
 }

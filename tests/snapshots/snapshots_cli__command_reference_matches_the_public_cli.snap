@@ -23,7 +23,7 @@ Commands:
   prove        Prove locally that a rewritten branch is the old one rebased and nothing else (read-only, no network)
   restack      Predict a rebase (`plan`, read-only), or replay one branch (`prepare`, `apply`, `undo`)
   oplog        The op log: ref changes (timeline), rewrites of a commit (evolog), undo of one branch and the opt-in git hooks that write it
-  undo         Changes the repository: takes back an operation of sync, tidy, absorb or restack (journal; `redo` puts it back)
+  undo         Changes the repository: takes back an operation of sync, tidy, restack or change absorb (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
   claim        Claim a local branch or Change, or check who holds its claim
@@ -1856,7 +1856,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw undo`
 
 ```text
-Changes the repository: takes back an operation of `sync`, `tidy`, `absorb` or `restack`, and an unsaved `change commit`
+Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and an unsaved `change commit`
 or `change absorb` (the journal in <git dir>/stw/journal, 30 days and at least 50 operations are kept). Without an ID it
 undoes the newest operation of this
 worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
@@ -1931,14 +1931,14 @@ undo, as printed by `stw undo` and listed by `stw oplog operations`). Afterwards
 A ref that moved since the undo (a new commit, another operation) is refused with `moved-since` and nothing is
 written; a redo never overwrites. An undo of another worktree is refused with `foreign-operation`; `--force` overrides
 only that. A branch that is checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not
-override it. A new operation of `stw` after the undo (`sync`, `tidy`, `absorb`, `restack` that moved a ref, or a `change
+override it. A new operation of `stw` after the undo (`sync`, `tidy`, `restack` that moved a ref, or a `change
 commit` or `change absorb` in the same worktree) is refused as
 `moved-since`, with or without an ID. Other refusals: `nothing-to-redo` (no undo to redo), `already-redone`, `not-an-undo`
 (the ID names an operation or a redo), `values-gone` (the commits of the operation are no longer in the repository),
 `file-in-the-way` (an untracked or ignored file stands where `sync` put a file), `unfinished-undo` (an interrupted undo
 is finished by `stw undo` first), `unfinished-redo` (an interrupted redo is finished by `stw redo` first). Only the ref moves, unless the operation moved index and files
 (`sync`): then `git reset --keep` runs in that worktree and a changed tracked file refuses with `dirty-worktree`. The
-operations are the ones `stw undo` covers: `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb`.
+operations are the ones `stw undo` covers: `sync`, `tidy`, `restack`, `change commit`, `change absorb`.
 
 A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/ (for the
 HEAD of a change worktree: refs/stw/op-head/). A redo that can no longer be finished because a ref moved is closed as
@@ -2055,7 +2055,7 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
-the stack is your unpublished commits of the branch; it never runs on the default branch.
+the stack is your unpublished commits of the branch; it never runs on a default branch or a branch that changes land in.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
 refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
@@ -2322,13 +2322,14 @@ Where it works:
   --max-stack); run `stw change save` afterwards
   on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
   no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
-It refuses on the default branch (main, master, the branch origin names), with a detached HEAD outside a change and
-in the worktree of a closed change.
+A landed commit is never a target. It refuses on a default branch (main, master, the branch a remote's HEAD names),
+on a branch that changes were landed in, during a merge, rebase, cherry-pick or revert, with a detached HEAD outside
+a change and in the worktree of a closed change.
 
 Exit codes:
   0  a plan was produced (also when every hunk is skipped), or --apply folded the plan
-  1  refused with a typed error code (default-branch, detached-head, change-closed, nothing-staged,
-     plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
+  1  refused with a typed error code (default-branch, landing-target, operation-in-progress, detached-head,
+     change-closed, nothing-staged, plan-sum-mismatch, nothing-to-apply, not-owned, published, environment-override, ...)
   2  usage error
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/

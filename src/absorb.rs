@@ -46,7 +46,7 @@ pub struct Options {
     /// skipped as `outside-change`.
     pub change: Option<String>,
     /// Commits that are never part of the stack, with `--base` too, with everything they reach: the tips of the
-    /// default branches when the command runs on a topic branch.
+    /// default branches and what has landed, when the command runs on a topic branch.
     pub protected: Vec<ObjectId>,
 }
 
@@ -685,17 +685,14 @@ impl Planner<'_> {
     fn walk(&mut self) -> Result<(), Fail> {
         self.remote = self.closure(self.tips("refs/remotes/", None)?)?;
         let protected = self.closure(self.opts.protected.clone())?;
-        let hidden = match self.base {
-            Some(b) => {
-                let mut hidden = self.closure(vec![b])?;
-                hidden.extend(&protected);
-                hidden
-            }
+        let mut hidden = match self.base {
+            Some(b) => self.closure(vec![b])?,
             None => {
                 let heads = self.tips("refs/heads/", Some(&self.ref_name))?;
                 self.closure(heads)?
             }
         };
+        hidden.extend(&protected);
         let limit = if self.base.is_some() {
             usize::MAX
         } else {
