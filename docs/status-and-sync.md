@@ -504,7 +504,7 @@ dirty_count, unsaved, age_days, shown}`:
 |---|---|---|
 | `main-checkout` | the main working tree | never |
 | `change` | the worktree of an open Change (`change_id`; `unsaved` is true with unsaved commits) | never; it is part of the Change rows |
-| `integration` | no Change, on a branch whose tip contains the base of an open Change | when `dirty_count` is not 0 or `age_days >= 7` |
+| `integration` | no Change, on a branch containing a landed Change head that is not yet on local `main` (`master` if `main` is absent) | when `dirty_count` is not 0 or `age_days >= 7` |
 | `unknown` | no Change, any other branch or detached | same as `integration` |
 | `trash` | below `.worktrees/.trash/` (a closed Change) | always |
 | `closed-change` | the folder is named for a closed Change | always |

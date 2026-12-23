@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-use crate::changes::change::{commit, fixture, git, json as change, start};
+use crate::changes::change::{commit, fixture, gcommit, git, json as change, start};
 
 fn status_args(fx: &Path, extra: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -351,12 +351,49 @@ fn a_worktree_whose_directory_is_gone_is_kind_missing_and_shown() {
 }
 
 #[test]
-fn a_worktree_on_a_branch_that_contains_the_base_of_a_change_is_kind_integration() {
+fn a_fresh_branch_is_kind_unknown_even_with_an_open_change() {
     let fx = fixture();
-    let (_, _) = saved_change(&fx.path);
+    let (_, ws) = saved_change(&fx.path);
     let dir = add_wt(&fx.path, "int", "integ");
     let repo = repo_json(&fx.path);
+    assert_eq!(entry(&repo, &dir)["kind"], "unknown");
+
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    git(&dir, &["merge", "--ff-only", &head]);
+    let repo = repo_json(&fx.path);
+    assert_eq!(entry(&repo, &dir)["kind"], "unknown");
+}
+
+#[test]
+fn a_branch_is_integration_only_while_it_has_landed_work_not_on_main() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let plain = add_wt(&fx.path, "plain", "plain");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    let repo = repo_json(&fx.path);
     assert_eq!(entry(&repo, &dir)["kind"], "integration");
+    assert_eq!(entry(&repo, &plain)["kind"], "unknown");
+
+    git(&fx.path, &["merge", "--ff-only", "integ"]);
+    let repo = repo_json(&fx.path);
+    assert_eq!(entry(&repo, &dir)["kind"], "unknown");
+
+    gcommit(&dir, "unrelated", "x\n", "Unrelated work");
+    let repo = repo_json(&fx.path);
+    assert_eq!(entry(&repo, &dir)["kind"], "unknown");
+}
+
+#[test]
+fn a_branch_with_only_abandoned_work_is_kind_unknown() {
+    let fx = fixture();
+    let (id, ws) = saved_change(&fx.path);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let dir = add_wt(&fx.path, "abandoned", "abandoned");
+    git(&dir, &["merge", "--ff-only", &head]);
+    change(&fx.path, &["abandon", &id], 0);
+    let repo = repo_json(&fx.path);
+    assert_eq!(entry(&repo, &dir)["kind"], "unknown");
 }
 
 #[test]

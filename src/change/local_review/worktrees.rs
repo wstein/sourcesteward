@@ -1,6 +1,6 @@
 //! What `stw status` reports about worktrees: the changed files of each open Change and the worktrees of a
 //! repository with the rule that decides which of them are shown.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -134,6 +134,24 @@ struct Row {
     main: bool,
 }
 
+/// Saved heads of landed Changes that are not on the local main line. An unreadable record or
+/// ancestry does not establish that a head is waiting to reach main.
+fn landed_heads_not_on_main(
+    ctx: &Ctx,
+    closed: &BTreeSet<String>,
+    main: gix::ObjectId,
+    deadline: Instant,
+) -> Vec<gix::ObjectId> {
+    closed
+        .iter()
+        .take_while(|_| Instant::now() < deadline)
+        .filter_map(|id| ctx.load_for_status(id).ok())
+        .filter(|change| change.closed && change.status() == "landed")
+        .map(|change| change.head)
+        .filter(|head| matches!(crate::repo::is_ancestor(&ctx.repo, *head, main), Ok(false)))
+        .collect()
+}
+
 /// The worktrees of the repository at `path`: path, kind, head, branch, changed files, unsaved commits (of a
 /// Change), age and whether the owner's rule shows it. Null when the repository cannot be read.
 pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<Instant>) -> Value {
@@ -184,17 +202,17 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
         .unwrap_or_default();
     let closed = ctx.ids(CLOSED).unwrap_or_default();
     let mut owner_of: BTreeMap<String, String> = BTreeMap::new();
-    let mut bases = Vec::new();
     for id in &live {
         if let Ok(change) = ctx.load_for_status(id) {
             if let Some(dir) = ctx.worktree_of(&change) {
                 owner_of.insert(show(&dir), id.clone());
             }
-            if let Ok(base) = change.base() {
-                bases.push(base);
-            }
         }
     }
+    let main = super::super::land::target(&ctx, None)
+        .ok()
+        .and_then(|target| ctx.reference(&target.refname).ok().flatten());
+    let mut landed_heads = None;
     let mut out: Vec<(String, Value)> = Vec::new();
     for row in rows {
         let shown_path = show(&row.dir);
@@ -226,8 +244,18 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
                 .ok()
                 .flatten()
                 .is_some_and(|tip| {
-                    bases.iter().any(|base| {
-                        crate::repo::is_ancestor(&ctx.repo, *base, tip).unwrap_or(false)
+                    main.is_some_and(|main| {
+                        // A branch already contained in main cannot have a landed head missing from main.
+                        matches!(crate::repo::is_ancestor(&ctx.repo, tip, main), Ok(false))
+                            && landed_heads
+                                .get_or_insert_with(|| {
+                                    landed_heads_not_on_main(&ctx, &closed, main, deadline)
+                                })
+                                .iter()
+                                .take_while(|_| Instant::now() < deadline)
+                                .any(|head| {
+                                    crate::repo::is_ancestor(&ctx.repo, *head, tip).unwrap_or(false)
+                                })
                     })
                 })
         }) {
