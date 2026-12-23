@@ -369,7 +369,7 @@ fn the_plan_is_the_same_on_every_run() {
 #[test]
 fn the_index_starts_a_window_before_the_oldest_plus_commit() {
     let mut w = world();
-    // main: an old commit (20 days before T0), one 8 days and one 3 days before T0; the branch commit is at T0
+    // main: an old commit (20 days before T0), one 8 days and one 3 days before T0; the oldest branch commit is at T0
     let a = text("a", &[]);
     let b = text("b", &[]);
     let c = text("c", &[]);
@@ -377,7 +377,14 @@ fn the_index_starts_a_window_before_the_oldest_plus_commit() {
     w.land(&[("g1.txt", Some(&b))], "feat: older", T0 - 8 * DAY);
     w.land(&[("g2.txt", Some(&c))], "feat: newer", T0 - 3 * DAY);
     let x = text("z", &[]);
-    let br = w.on(None, &[("g5.txt", Some(&x))], "feat: unrelated", T0);
+    let first = w.on(None, &[("g5.txt", Some(&x))], "feat: unrelated", T0);
+    let y = text("y", &[]);
+    let br = w.on(
+        Some(first),
+        &[("g6.txt", Some(&y))],
+        "feat: later",
+        T0 + 5 * DAY,
+    );
     w.fx.branch("work", br);
     let p = plan(&w);
     let indexed = get(&p, "work").similarity.as_ref().map(|s| s.indexed);
@@ -434,6 +441,11 @@ fn a_shallow_clone_gives_a_plan_with_the_boundary_skipped() {
     let b = get(&p, "work");
     assert_eq!((b.decision, b.proof), ("review", "similar-patches"));
     assert_eq!(b.similarity.as_ref().map(|s| s.skipped_shallow), Some(1));
+    let json = plan_json(&w, &[]);
+    assert_eq!(
+        branch_json(&json, "work")["similarity"]["skipped"]["shallow"],
+        1
+    );
 }
 
 #[test]
