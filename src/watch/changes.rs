@@ -402,9 +402,12 @@ fn cycle(core: &mut Core, config: &Config, now: i64) -> Result<Vec<Event>, Strin
             })
         };
         let previous = |id: &str| {
-            changes
-                .get(id)
-                .map(|cursor| (cursor.topic.clone(), cursor.work_item.clone()))
+            changes.get(id).map(|cursor| {
+                (
+                    cursor.topic.clone(),
+                    crate::change::meta::canonical_work_item(&cursor.work_item),
+                )
+            })
         };
         source::observe(&Request {
             dir: &config.repo,

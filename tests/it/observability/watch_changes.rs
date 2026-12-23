@@ -1102,3 +1102,27 @@ fn a_legacy_work_item_cursor_is_adopted_without_an_event() {
         json!({"old": "WI-7", "new": "WI-8"})
     );
 }
+
+#[test]
+fn a_legacy_work_item_cursor_matches_previous_filter_after_change() {
+    let (fx, id, _, _) = saved();
+    change(&fx.path, &["set", &id, "--wi", "WI-7"], 0);
+    let dir = state_dir("old-filtered-work-item", &fx);
+    let filter = ["--wi", "WI-7"];
+    let (code, _, err) = once(&fx.path, &dir, &filter);
+    assert_eq!(code, 0, "{err}");
+    let path = dir.join("state.json");
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(old["changes"][id.as_str()]["work_item"], "WI-7");
+    old["changes"][id.as_str()]["work_item"] = json!("WI-0007");
+    fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    change(&fx.path, &["set", &id, "--wi", "WI-8"], 0);
+    let (code, events, err) = once(&fx.path, &dir, &filter);
+    assert_eq!(code, 0, "{err}");
+    let changed = of_kind(&events, "work-item-changed");
+    assert_eq!(changed.len(), 1, "{events:?}");
+    assert_eq!(
+        changed[0]["details"]["detail"],
+        json!({"old": "WI-7", "new": "WI-8"})
+    );
+}
