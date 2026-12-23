@@ -821,10 +821,7 @@ fn abandon_preview_escapes_invisible_reason_characters() {
     let (id, ws) = start(&fx.path);
     let reason = "closed\u{200b}\u{2069} reason";
     let before = snapshot(&fx, &ws);
-    let out = stw(
-        &fx.path,
-        &["abandon", &id, "--reason", reason, "--dry-run"],
-    );
+    let out = stw(&fx.path, &["abandon", &id, "--reason", reason, "--dry-run"]);
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("closed\\u{200b}\\u{2069} reason"), "{text:?}");
