@@ -2262,6 +2262,11 @@ fn hostile_link_headers_are_bounded() {
         http::next_page_from_link("<https://h/x?page=2\n>; rel=next"),
         None
     );
+    // the page number is readable here: only the refusal of control characters stops this target
+    assert_eq!(
+        http::next_page_from_link("<https://h/x?page=2&a=\t>; rel=\"next\""),
+        None
+    );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
 
