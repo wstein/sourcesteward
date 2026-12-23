@@ -3,13 +3,61 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::changes::change::{commit, fixture, git, json as change, start, state};
 use crate::common::Fx;
+
+/// Reap a watcher even if an assertion fails before its normal wait.
+struct WatchChild<'a>(&'a mut Child);
+
+impl Drop for WatchChild<'_> {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[test]
+fn a_watcher_guard_reaps_a_child_before_its_timeout() {
+    let (fx, id, _, _) = saved();
+    let dir = state_dir("guard", &fx);
+    let mut child = stw(&fx.path)
+        .args([
+            "watch",
+            "--changes",
+            "--until-event",
+            &format!("clear:{id}"),
+            "--timeout",
+            "600s",
+            "--state-dir",
+        ])
+        .arg(&dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    {
+        let guard = WatchChild(&mut child);
+        let mut output = BufReader::new(guard.0.stdout.take().unwrap());
+        let mut first = String::new();
+        output.read_line(&mut first).unwrap();
+        assert!(first.contains("snapshot"), "{first:?}");
+        assert!(guard.0.try_wait().unwrap().is_none());
+    }
+    let status = child.try_wait().unwrap();
+    // Also reap the process on a failed assertion (e.g. if the cleanup is removed).
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(status.is_some(), "watcher still running after guard drop");
+}
 
 fn stw(repo: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
@@ -331,13 +379,14 @@ fn until_clear_meets_the_present_state_a_later_event_and_times_out() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let guard = WatchChild(&mut child);
+    let mut output = BufReader::new(guard.0.stdout.take().unwrap());
     let mut first = String::new();
     output.read_line(&mut first).unwrap();
     assert!(first.contains("snapshot"), "{first:?}");
     clear(&fx.path, "rev-1", &head);
     output.read_to_end(&mut Vec::new()).unwrap();
-    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert_eq!(guard.0.wait().unwrap().code(), Some(0));
     // The present state: a new watcher with a new state directory ends in its first cycle. The interval is the
     // whole timeout, so a second cycle would end with exit 4.
     let output = stw(&fx.path)
