@@ -138,9 +138,7 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
     };
     match result {
         Ok(code) => Ok(code),
-        Err(err) => {
-            Ok(report_watch_error(err))
-        }
+        Err(err) => Ok(report_watch_error(err)),
     }
 }
 
