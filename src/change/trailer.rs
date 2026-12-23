@@ -6,7 +6,8 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, lookup::TRAILER, require_open, shortid, Ctx, Refusal, Report, Result, Worktree,
+    close, current_id, lookup::TRAILER, require_open, shortid, Ctx, Refusal, Report, Result,
+    Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
