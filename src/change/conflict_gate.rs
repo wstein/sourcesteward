@@ -1,36 +1,68 @@
 //! What a conflict blocks. Every way of work to a target asks [`require_none`] about all commits that would arrive
 //! there, whatever Change they belong to: none may be a conflict commit, and none may bring a left-over conflict
 //! marker. And no CLEAR moves over a conflict.
-use std::collections::BTreeMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 
 use gix::ObjectId;
 
+use super::defaults::{default_names, default_tips, named, Landed};
 use super::{conflict_records, store::Ctx, Refusal, Result};
 use crate::conflicts::record::{decode_path, Record, State};
 use crate::repo::is_ancestor;
 
-/// The branches that work is integrated into, seen from `remote`: its main, master and HEAD branch, else the local
-/// main and master.
-pub(super) fn integration_tips(ctx: &Ctx, remote: &str) -> Result<Vec<ObjectId>> {
-    let tips = |names: &[String]| -> Result<Vec<ObjectId>> {
-        let mut found = Vec::new();
-        for name in names {
-            // a symbolic HEAD of a remote names one of the other two, or nothing that is here
-            if let Ok(Some(tip)) = ctx.reference(name) {
-                found.push(tip);
+/// What one command has already read and answered; `status` asks about the same heads more than once.
+#[derive(Default)]
+pub(super) struct Cache {
+    records: OnceCell<Vec<Record>>,
+    known: OnceCell<Vec<ObjectId>>,
+    #[allow(clippy::type_complexity)]
+    answers: RefCell<BTreeMap<(Vec<ObjectId>, ObjectId), Option<(&'static str, String, String)>>>,
+}
+
+/// Where work is known to have arrived: the default branches, local and of every remote. Without one, the heads and
+/// targets of the landed Changes; with none of those either, nothing, and then every commit of the work is looked at.
+pub(super) fn known_targets(ctx: &Ctx) -> Result<Vec<ObjectId>> {
+    if let Some(known) = ctx.conflicts.known.get() {
+        return Ok(known.clone());
+    }
+    let names = default_names(ctx)?;
+    let mut found = default_tips(ctx, &names)?;
+    for reference in ctx.repo.references()?.prefixed("refs/remotes/")? {
+        let mut reference = reference.map_err(|e| Refusal::failed(e.to_string()))?;
+        let name = reference.name().as_bstr().to_string();
+        let branch = name["refs/remotes/".len()..].split_once('/');
+        if branch.is_some_and(|(_, branch)| named(&names, branch)) {
+            if let Ok(tip) = reference.peel_to_id() {
+                found.push(tip.detach());
             }
         }
-        Ok(found)
-    };
-    let remote = ["HEAD", "main", "master"].map(|name| format!("refs/remotes/{remote}/{name}"));
-    let found = tips(&remote)?;
-    if !found.is_empty() {
-        return Ok(found);
     }
-    tips(&[
-        "refs/heads/main".to_string(),
-        "refs/heads/master".to_string(),
-    ])
+    if found.is_empty() {
+        let landed = Landed::read(ctx)?;
+        found = landed.tips;
+        for target in &landed.targets {
+            found.extend(ctx.reference(target)?);
+        }
+        let mut here = Vec::new();
+        for tip in found {
+            if ctx.repo.try_find_header(tip)?.is_some() {
+                here.push(tip);
+            }
+        }
+        found = here;
+    }
+    let mut seen = BTreeSet::new();
+    found.retain(|tip| seen.insert(*tip));
+    Ok(ctx.conflicts.known.get_or_init(|| found).clone())
+}
+
+fn records(ctx: &Ctx) -> Result<&[Record]> {
+    if let Some(records) = ctx.conflicts.records.get() {
+        return Ok(records);
+    }
+    let records = conflict_records::all(ctx)?;
+    Ok(ctx.conflicts.records.get_or_init(|| records))
 }
 
 /// Whether the target has none of it yet.
@@ -64,10 +96,43 @@ pub(super) fn require_none(
     targets: &[ObjectId],
     tip: ObjectId,
 ) -> Result<()> {
+    let key = (targets.to_vec(), tip);
+    let known = ctx.conflicts.answers.borrow().get(&key).cloned();
+    if let Some(answer) = known {
+        return match answer {
+            Some((code, message, next)) => {
+                Err(Refusal::new(code, format!("{cid} {message}"), next))
+            }
+            None => Ok(()),
+        };
+    }
+    let answer = look(ctx, targets, tip)?;
+    ctx.conflicts
+        .answers
+        .borrow_mut()
+        .insert(key, answer.clone());
+    match answer {
+        Some((code, message, next)) => Err(Refusal::new(code, format!("{cid} {message}"), next)),
+        None => Ok(()),
+    }
+}
+
+/// What stands in the way: the code, the message without its subject, and the next command.
+fn look(
+    ctx: &Ctx,
+    targets: &[ObjectId],
+    tip: ObjectId,
+) -> Result<Option<(&'static str, String, String)>> {
+    // a tip that a target holds brings nothing
+    for target in targets {
+        if ctx.repo.try_find_header(*target)?.is_some() && is_ancestor(&ctx.repo, tip, *target)? {
+            return Ok(None);
+        }
+    }
     let mut open = Vec::new();
     let mut first = None;
-    for record in conflict_records::all(ctx)? {
-        if open_at(ctx, &record, tip)? && arrives(ctx, record.commit, targets, tip)? {
+    for record in records(ctx)? {
+        if open_at(ctx, record, tip)? && arrives(ctx, record.commit, targets, tip)? {
             let paths: Vec<String> = record
                 .paths
                 .iter()
@@ -80,11 +145,11 @@ pub(super) fn require_none(
         }
     }
     if let Some(commit) = first {
-        return Err(Refusal::new(
+        return Ok(Some((
             "conflicted",
-            format!("{cid} has an open conflict: {}", open.join("; ")),
+            format!("has an open conflict: {}", open.join("; ")),
             format!("git show {commit}"),
-        ));
+        )));
     }
     // what the target lacks, against the closest commit it shares with the work
     let mut base: Option<ObjectId> = None;
@@ -100,23 +165,23 @@ pub(super) fn require_none(
     let files = new_markers(ctx, base, tip)?;
     if !files.is_empty() {
         let from = base.map_or_else(String::new, |base| format!("{} ", &base.to_string()[..12]));
-        return Err(Refusal::new(
+        return Ok(Some((
             "conflict-markers",
             format!(
-                "{cid} brings conflict marker lines of stw in {}; resolve them. An example of such a line passes when \
+                "brings conflict marker lines of stw in {}; resolve them. An example of such a line passes when \
                  it is indented, or when anything else stands on the line",
                 files.join(", ")
             ),
             format!("git diff {from}{}", &tip.to_string()[..12]),
-        ));
+        )));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Whether a conflict arose or was resolved between the reviewed head `from` and `to`. A record of an undone rebase
 /// counts too: the price is one more review.
 pub(super) fn between(ctx: &Ctx, from: ObjectId, to: ObjectId) -> Result<bool> {
-    for record in conflict_records::all(ctx)? {
+    for record in records(ctx)? {
         if record.state == State::Dropped {
             continue;
         }

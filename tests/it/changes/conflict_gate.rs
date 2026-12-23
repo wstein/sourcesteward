@@ -9,7 +9,7 @@ use stw::conflicts::{
     Merge,
 };
 
-use super::change::{commit, git, json as change};
+use super::change::{commit, git, json as change, start};
 use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, vote, TARGET};
 use crate::common::Fx;
 
@@ -325,6 +325,121 @@ fn a_record_that_cannot_be_read_stops_the_way_and_is_named() {
     );
     assert_eq!(code(&report), "invalid-conflict-record", "{report}");
     assert!(report.to_string().contains(&name), "{report}");
+}
+
+/// A parent and a child Change in a repository whose default branch is `trunk`, with a conflict in the parent.
+fn stacked_on_trunk() -> (Fx, String, std::path::PathBuf, String) {
+    let fx = lines_fixture();
+    git(&fx.path, &["branch", "-M", "trunk"]);
+    let trunk = git(&fx.path, &["rev-parse", "trunk"]);
+    let (below, ws) = start(&fx.path);
+    let head_below = commit(&ws, "below.txt", "below\n", "Below");
+    change(&ws, &["save", &below], 0);
+    let started = change(
+        &fx.path,
+        &["start", "--name", "above", "--base", &head_below],
+        0,
+    );
+    let above = started["change"]["id"].as_str().unwrap().to_string();
+    let ws = std::path::PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&ws, "above.txt", "above\n", "Above");
+    change(&ws, &["save", &above], 0);
+    put(&fx, &record(&fx, &below, &head_below, &head_below, &trunk));
+    (fx, above, ws, trunk)
+}
+
+#[test]
+fn a_default_branch_of_another_name_is_known_by_the_head_of_the_remote() {
+    let (fx, above, _ws, trunk) = stacked_on_trunk();
+    let dir = crate::common::tempdir();
+    let bare = dir.path().join("remote.git");
+    let bare = bare.to_str().unwrap();
+    git(&fx.path, &["init", "-q", "--bare", "-b", "trunk", bare]);
+    fx.set_origin_url(bare);
+    git(&fx.path, &["push", "-q", "origin", "trunk"]);
+    git(&fx.path, &["remote", "set-head", "origin", "trunk"]);
+    // the local branch is gone: only the head of the remote says where work arrives
+    git(&fx.path, &["checkout", "-q", "-b", "other", &trunk]);
+    git(&fx.path, &["branch", "-q", "-D", "trunk"]);
+    let report = review(&fx.path, "terra-1", &["start", &above], 1);
+    assert_eq!(code(&report), "conflicted", "{report}");
+    let report = run(
+        &fx.path,
+        "terra-1",
+        &["change", "publish", &above, "--branch", "topic"],
+        1,
+    );
+    assert_eq!(code(&report), "conflicted", "{report}");
+}
+
+#[test]
+fn without_a_known_target_every_commit_of_the_work_is_looked_at() {
+    let (fx, above, _ws, _trunk) = stacked_on_trunk();
+    let report = review(&fx.path, "terra-1", &["start", &above], 1);
+    assert_eq!(code(&report), "conflicted", "{report}");
+}
+
+/// Local `main` and `origin/main` differ: the closer one says what is new, whichever of the two it is.
+#[test]
+fn only_what_no_default_branch_has_is_new() {
+    for local_ahead in [true, false] {
+        let fx = lines_fixture();
+        let dir = crate::common::tempdir();
+        let bare = dir.path().join("remote.git");
+        let bare = bare.to_str().unwrap();
+        git(&fx.path, &["init", "-q", "--bare", "-b", "main", bare]);
+        fx.set_origin_url(bare);
+        let old = git(&fx.path, &["rev-parse", "main"]);
+        let marked = commit(
+            &fx.path,
+            "left.txt",
+            "<<<<<<< STW conflict 1 of 1\n",
+            "Left",
+        );
+        let remote = if local_ahead { &old } else { &marked };
+        git(
+            &fx.path,
+            &["push", "-q", "origin", &format!("{remote}:refs/heads/main")],
+        );
+        git(&fx.path, &["fetch", "-q", "origin"]);
+        let started = change(&fx.path, &["start", "--name", "work", "--base", &marked], 0);
+        let id = started["change"]["id"].as_str().unwrap().to_string();
+        let ws = std::path::PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+        commit(&ws, "work.txt", "work\n", "Work");
+        change(&ws, &["save", &id], 0);
+        if !local_ahead {
+            git(&fx.path, &["reset", "-q", "--hard", &old]);
+        }
+        review(&fx.path, "terra-1", &["start", &id], 0);
+    }
+}
+
+/// The record says that the reviewed commit met a conflict when it was replayed elsewhere: the record is open and its
+/// conflict commit is not in the way of anything.
+#[test]
+fn no_clear_is_carried_off_a_commit_that_met_a_conflict() {
+    let fx = with_staging();
+    let (id, _ws, old) = cleared(&fx);
+    let target = advance(&fx, "upstream", "one\n");
+    put(&fx, &record(&fx, &id, &target, &old, &target));
+    let report = run(
+        &fx.path,
+        "terra-1",
+        &[
+            "change",
+            "prepare",
+            &id,
+            "--into",
+            TARGET,
+            "--expect-head",
+            &old,
+            "--expect-target",
+            &target,
+        ],
+        0,
+    );
+    assert_eq!(report["carry"]["carried"], false, "{report}");
+    assert_eq!(report["carry"]["reason"], "conflicted-rebase", "{report}");
 }
 
 /// A cleared Change is rebased cleanly by `prepare`, after a record says that its commit met a conflict on the way.

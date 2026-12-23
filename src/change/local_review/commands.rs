@@ -771,8 +771,8 @@ fn gate_issue(refusal: crate::change::Refusal) -> Issue {
     Issue::new(1, refusal.code, refusal.message)
 }
 
-/// Refuse what `land` would refuse for a conflict on the way of `head` to `targets`; without any, to the integration
-/// branches.
+/// Refuse what `land` would refuse for a conflict on the way of `head` to `targets`; without any, to every branch
+/// that work is known to arrive on.
 fn require_no_conflict(
     ctx: &Ctx,
     change: &Change,
@@ -781,10 +781,7 @@ fn require_no_conflict(
 ) -> crate::change::Result<()> {
     use crate::change::conflict_gate;
     if targets.is_empty() {
-        targets = conflict_gate::integration_tips(ctx, "origin")?;
-    }
-    if targets.is_empty() {
-        targets.push(change.base()?);
+        targets = conflict_gate::known_targets(ctx)?;
     }
     conflict_gate::require_none(ctx, &change.id, &targets, head)
 }

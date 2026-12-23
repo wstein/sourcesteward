@@ -46,6 +46,7 @@ pub struct Ctx {
     pub top: PathBuf,
     pub main: PathBuf,
     pub(super) status_reads: bool,
+    pub(super) conflicts: super::conflict_gate::Cache,
 }
 
 /// The main work tree of the repository. The git dir of a submodule (`.git/modules/<path>`) names it in
@@ -89,6 +90,7 @@ impl Ctx {
             top,
             main,
             status_reads: false,
+            conflicts: Default::default(),
         })
     }
 
