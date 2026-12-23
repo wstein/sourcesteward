@@ -8,6 +8,9 @@ or when a merge, rebase or similar operation is running; a diverged branch is re
 changes elsewhere are kept. `--rebase` and `--merge` (exclusive) handle a diverged branch with the installed `git`,
 `--autostash` and `--no-autostash` (exclusive) choose the stash, see "`sync --rebase` and `--merge`".
 
+Repository discovery follows SourceSteward's own repository trust rules.
+An invocation-specific Git trust setting does not necessarily apply to SourceSteward.
+
 ## `sync --rebase` and `--merge`
 
 Port of the Go flags (`internal/stwsync/apply.go`, `config.go`). `--rebase` rebases the local commits of a diverged
