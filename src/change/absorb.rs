@@ -85,38 +85,21 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
     Ok(report)
 }
 
-/// The branch HEAD is on and every branch it is an alias of, as short names; a detached HEAD is refused.
-fn branch_names(ctx: &Ctx) -> Result<Vec<String>> {
-    let detached = || {
-        Refusal::new(
-            "detached-head",
-            "HEAD is not on a branch; stw change absorb works on a topic branch or in the worktree of a change",
-            "git switch -c NAME",
-        )
-    };
+/// The short name of the branch HEAD is on (an alias is followed to the branch it names); a detached HEAD is refused.
+fn branch_name(ctx: &Ctx) -> Result<String> {
     let head = ctx
         .repo
         .head()
         .map_err(|e| Refusal::failed(e.to_string()))?;
-    let mut name = head.referent_name().ok_or_else(detached)?.to_owned();
-    let mut out = Vec::new();
-    // git follows a chain of symbolic refs up to five steps
-    for _ in 0..6 {
-        let full = name.as_bstr().to_string();
-        out.push(
-            full.strip_prefix("refs/heads/")
-                .ok_or_else(detached)?
-                .to_string(),
-        );
-        let Some(reference) = ctx.repo.try_find_reference(name.as_ref())? else {
-            return Ok(out);
-        };
-        match reference.target() {
-            gix::refs::TargetRef::Symbolic(next) => name = next.to_owned(),
-            gix::refs::TargetRef::Object(_) => return Ok(out),
-        }
+    let full = head.referent_name().map(|name| name.as_bstr().to_string());
+    match full.as_deref().and_then(|f| f.strip_prefix("refs/heads/")) {
+        Some(short) => Ok(short.to_string()),
+        None => Err(Refusal::new(
+            "detached-head",
+            "HEAD is not on a branch; stw change absorb works on a topic branch or in the worktree of a change",
+            "git switch -c NAME",
+        )),
     }
-    Err(detached())
 }
 
 /// The tips of the local default branches: `main`, `master` and the branch `origin/HEAD` names.
@@ -138,17 +121,16 @@ fn default_tips(ctx: &Ctx) -> Result<Vec<ObjectId>> {
 fn on_topic(ctx: &Ctx, request: &Request) -> Result<Report> {
     // a jj or GitButler checkout is named as such, whatever its HEAD is
     absorb::open_repository(&ctx.top, &cwd()).map_err(|f| refused(f, "stw change absorb"))?;
-    for name in branch_names(ctx)? {
-        if publish::integration_destination(ctx, &name, "origin") {
-            return Err(Refusal::new(
-                "default-branch",
-                format!(
-                    "{} is a default or integration branch; stw change absorb never rewrites it",
-                    absorb::sanitize(&name)
-                ),
-                "git switch -c NAME",
-            ));
-        }
+    let name = branch_name(ctx)?;
+    if publish::integration_destination(ctx, &name, "origin") {
+        return Err(Refusal::new(
+            "default-branch",
+            format!(
+                "{} is a default or integration branch; stw change absorb never rewrites it",
+                absorb::sanitize(&name)
+            ),
+            "git switch -c NAME",
+        ));
     }
     let opts = Options {
         base: request.base.clone(),

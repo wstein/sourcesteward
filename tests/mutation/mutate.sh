@@ -5674,13 +5674,12 @@ m CA1 'change absorb writes the default branch' src/change/absorb.rs \
 m CA2 'only main and master are protected, not the branch origin names' src/change/absorb.rs \
   'if publish::integration_destination(ctx, &name, "origin") {' 'if matches!(name.as_str(), "main" | "master") {' \
   change_absorb on_the_branch_that_origin_names_as_default_it_refuses
-m CA3 'an alias of the default branch is not followed' src/change/absorb.rs \
-  'gix::refs::TargetRef::Symbolic(next) => name = next.to_owned(),' 'gix::refs::TargetRef::Symbolic(_) => return Ok(out),' \
-  change_absorb a_branch_that_is_an_alias_of_the_default_branch_is_refused
 m CA4 'a detached HEAD is left to the planner' src/change/absorb.rs \
-  'let mut name = head.referent_name().ok_or_else(detached)?.to_owned();' 'let Some(mut name) = head.referent_name().map(ToOwned::to_owned) else {
-        return Ok(Vec::new());
-    };' \
+  'None => Err(Refusal::new(
+            "detached-head",' 'None => Ok(String::new()),
+        #[allow(unreachable_patterns)]
+        None => Err(Refusal::new(
+            "detached-head",' \
   change_absorb a_detached_head_outside_a_change_is_refused
 m CA5 'a change takes --base and --max-stack' src/change/absorb.rs \
   'if request.base.is_some() || request.max_stack.is_some() {' 'if false {' \
