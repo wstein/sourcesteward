@@ -1478,12 +1478,13 @@ fn change_move_refreshes_index_metadata_before_moving() {
 fn change_move_refuses_when_index_refresh_reports_changed_file() {
     let (t, runner, repo) = pipe_fixture(
         "for arg; do
- case \"$arg\" in update-index) echo 'file.txt: needs update' >&2; exit 1;; esac
+ case \"$arg\" in update-index) echo 'file.txt: needs update'; exit 1;; esac
  done
  exit 0",
         Duration::from_secs(5),
     );
-    assert!(runner.run(&repo, change_move()).is_err());
+    let err = runner.run(&repo, change_move()).unwrap_err();
+    assert!(err.to_string().contains("file.txt"), "{err}");
     let log = std::fs::read_to_string(t.path().join("bin/calls.log")).unwrap();
     let argv: Vec<_> = log
         .lines()

@@ -2206,10 +2206,11 @@ impl Runner {
             op.stdout_may_stay_open(),
         )?;
         let mut text = String::from_utf8_lossy(&stderr).into_owned();
-        // `push --porcelain` says why a ref was rejected on stdout
+        // `push --porcelain` and `update-index --refresh` report their errors on stdout.
         if matches!(
             op,
-            Op::PublishBranch { .. }
+            Op::Worktree(WorktreeOp::RefreshIndex)
+                | Op::PublishBranch { .. }
                 | Op::DataPush { .. }
                 | Op::PushFastForward { .. }
                 | Op::DeleteRemoteBranch { .. }
