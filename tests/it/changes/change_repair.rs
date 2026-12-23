@@ -213,9 +213,17 @@ fn repair_classifies_each_rebase_using_its_recorded_base() {
     as_the_old_save_left_it(&fx, &id);
     let repaired = json(&fx.path, &["repair", &id], 0);
     let edges = repaired["edges"].as_array().unwrap();
-    let rebases: Vec<_> = edges.iter().filter(|edge| edge["kind"] == "rebase").collect();
+    let rebases: Vec<_> = edges
+        .iter()
+        .filter(|edge| edge["kind"] == "rebase")
+        .collect();
     assert_eq!(rebases.len(), 2, "{repaired}");
-    assert!(rebases.iter().all(|edge| edge["evidence"] == "same patches"), "{repaired}");
+    assert!(
+        rebases
+            .iter()
+            .all(|edge| edge["evidence"] == "same patches"),
+        "{repaired}"
+    );
     assert!(edge_flags(&fx, &id).iter().all(|flag| flag == true));
 }
 

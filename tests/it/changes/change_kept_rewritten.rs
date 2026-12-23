@@ -146,7 +146,8 @@ fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
         let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
         assert_eq!(refused["outcome"], "refused", "{name}: {refused}");
         assert_eq!(
-            refused["error"]["code"], "worktree-not-at-work-head", "{name}: {refused}"
+            refused["error"]["code"], "worktree-not-at-work-head",
+            "{name}: {refused}"
         );
     }
 }

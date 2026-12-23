@@ -858,15 +858,25 @@ fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_sub
 fn a_record_without_a_path_finds_its_worktree_below_the_work_tree_of_a_submodule() {
     for relative in ["sub", "projects/sub"] {
         let (_inner, _outer, _sub, id, ws, common) = submodule_with_change(relative);
-        assert!(common.ends_with(Path::new(".git/modules").join(relative)), "{common:?}");
+        assert!(
+            common.ends_with(Path::new(".git/modules").join(relative)),
+            "{common:?}"
+        );
         let path = common.join("stw/changes").join(format!("{id}.json"));
         let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         doc.as_object_mut().unwrap().remove("worktree");
         fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
         // core.worktree names the actual submodule checkout at either nesting depth.
         let shown = json(&ws, &["show", &id], 0);
-        assert_eq!(shown["change"]["worktree_state"], "ok", "{relative}: {shown}");
-        assert_eq!(shown["change"]["worktree"], ws.to_str().unwrap(), "{relative}: {shown}");
+        assert_eq!(
+            shown["change"]["worktree_state"], "ok",
+            "{relative}: {shown}"
+        );
+        assert_eq!(
+            shown["change"]["worktree"],
+            ws.to_str().unwrap(),
+            "{relative}: {shown}"
+        );
     }
 }
 
