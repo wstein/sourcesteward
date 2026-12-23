@@ -405,7 +405,7 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
         .map_err(|e| format!("{id}: {e}"))
 }
 
-/// The hold ref of the old value of entry `n`.
+/// The file name of a record.
 fn record_file(rec: &Record) -> String {
     let suffix = if rec.is_head() { HEAD_SUFFIX } else { ".json" };
     format!("{}{suffix}", rec.id)
@@ -420,6 +420,7 @@ pub fn hold_prefix(name: &str) -> &'static str {
     }
 }
 
+/// The hold ref of the old value of entry `n`.
 pub fn hold_before(id: &str, n: u32, name: &str) -> String {
     format!("{}{id}/{n}", hold_prefix(name))
 }
