@@ -202,7 +202,8 @@ The fields `work_item` and `topic` (`null` when not set) appear in `stw change l
 caller at a terminal without it, and none for a caller that cannot be named. No claim, take-over, review, landing or
 reopening changes it, and it is shown only: it gives no rights. `author` is `{agent, model}` or `null` and appears where
 `work_item` does; `show` prints an `author` line. A Change that was started before the author was recorded has no
-author (`null`): a claim says who works now, not who started, so nothing is derived from it. The `claim` object carries `previous` (`{agent, since}`), the holder
+author (`null`): a claim says who works now, not who started, so nothing is derived from it. A stored name or model that
+`start` would refuse is left out. The `claim` object carries `previous` (`{agent, since}`), the holder
 before this one, when there was one.
 
 ## Author and check a Change

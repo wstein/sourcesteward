@@ -165,25 +165,52 @@ fn the_claim_names_who_held_it_before() {
     assert!(previous["since"].is_string(), "{previous}");
 }
 
-#[test]
-fn a_stored_author_with_controls_is_escaped_in_the_text() {
-    let fx = fixture();
-    let (id, _) = started(&fx.path, Some("author-1"));
-    let mut record = meta(&fx.path, &id);
+/// Store `value` as `key` of the author fact, as a record from another clone could.
+fn forge_author(repo: &Path, id: &str, key: &str, value: &str) {
+    let mut record = meta(repo, id);
     for fact in record["facts"].as_array_mut().unwrap() {
         if fact["k"] == "author" {
-            fact["v"] = json!("a\u{1b}[31m\u{202e}b");
+            fact[key] = json!(value);
         }
     }
-    let file = fx.path.join(".git/hostile-meta.json");
+    let file = repo.join(".git/hostile-meta.json");
     std::fs::write(&file, record.to_string()).unwrap();
-    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
-    git(&fx.path, &["update-ref", &meta_ref(&id), &blob]);
-    let text = String::from_utf8(stw(&fx.path, None, &["change", "show", &id]).stdout).unwrap();
-    assert!(
-        !text.contains('\u{1b}') && !text.contains('\u{202e}'),
-        "{text:?}"
-    );
+    let blob = git(repo, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(repo, &["update-ref", &meta_ref(id), &blob]);
+}
+
+#[test]
+fn a_stored_name_that_start_would_refuse_is_unknown() {
+    let fx = fixture();
+    let (id, _) = started(&fx.path, Some("author-1"));
+    for name in [
+        "a\u{1b}[31m\u{202e}b".to_owned(),
+        "a".repeat(41),
+        "Upper Case".to_owned(),
+    ] {
+        forge_author(&fx.path, &id, "v", &name);
+        assert_eq!(shown(&fx.path, &id)["author"], Value::Null, "{name:?}");
+        assert_eq!(row(&fx.path, &id)["author"], Value::Null, "{name:?}");
+        let text = String::from_utf8(stw(&fx.path, None, &["change", "show", &id]).stdout).unwrap();
+        assert!(
+            !text.contains(&name) && !text.contains('\u{1b}') && !text.contains('\u{202e}'),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stored_model_that_start_would_refuse_is_left_out() {
+    let fx = fixture();
+    let (id, _) = started(&fx.path, Some("author-1"));
+    for model in ["m".repeat(81), "a\u{1b}b".to_owned(), " padded".to_owned()] {
+        forge_author(&fx.path, &id, "model", &model);
+        assert_eq!(
+            shown(&fx.path, &id)["author"],
+            json!({"agent": "author-1", "model": null}),
+            "{model:?}"
+        );
+    }
 }
 
 #[test]
