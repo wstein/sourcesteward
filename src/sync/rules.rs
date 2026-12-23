@@ -72,6 +72,7 @@ pub struct RulesRec {
     pub fetched_ago: Option<u64>,
     /// `none`, `would-update`, `updated`, `refused` (only meaningful with `--rules`)
     pub action: String,
+    /// Display reason, with untrusted fragments escaped once. Both the text and JSON render it verbatim.
     pub reason: String,
     pub commits: Vec<NewCommit>,
     pub files: Vec<String>,

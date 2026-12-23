@@ -1141,6 +1141,10 @@ fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
     let text = render_human(&rec);
     assert!(text.contains("topic\\u{202e}end is checked out"), "{text}");
     assert!(!text.contains('\u{202e}'), "{text:?}");
+    let json = to_json(&rec);
+    assert_eq!(json["branch"], branch);
+    assert_eq!(json["reason"], rec.reason);
+    assert!(text.contains(json["reason"].as_str().unwrap()), "{text}");
     let missing = fx.path.join("missing\u{1b}[31m");
     let rec = agent_rules(
         fx.path.parent().unwrap(),
@@ -1153,6 +1157,9 @@ fn rules_refusal_escapes_a_hostile_branch_and_checkout_path() {
     let text = render_human(&rec);
     assert!(text.contains("missing\\u{1b}[31m"), "{text}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
+    let json = to_json(&rec);
+    assert_eq!(json["reason"], rec.reason);
+    assert!(text.contains(json["reason"].as_str().unwrap()), "{text}");
 }
 
 fn verify_rules_fetch_tag_choice(apply: bool) {
