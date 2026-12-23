@@ -914,3 +914,40 @@ fn a_list_shorter_than_its_total_count_is_said_to_be_cut() {
         "{v}"
     );
 }
+
+#[test]
+fn at_most_ten_annotation_lists_are_read() {
+    let jobs: Vec<Value> = (101..=112)
+        .map(|id| {
+            let mut lost = job(
+                "a",
+                "completed",
+                Some("cancelled"),
+                0,
+                "2026-11-17T10:00:00Z",
+                "2026-11-17T10:00:00Z",
+            );
+            lost["id"] = json!(id);
+            lost
+        })
+        .collect();
+    let mut gh = one("completed", Some("cancelled"), vec![], jobs);
+    for id in 101..=112 {
+        gh = gh.annotations(id, LOST);
+    }
+    let (v, _, hits) = doc_of(&status_fixture(), gh, &[]);
+    assert_eq!(
+        hits.iter().filter(|h| h.contains("/annotations")).count(),
+        10,
+        "{hits:?}"
+    );
+    let got: Vec<Value> = v["commits"][0]["workflows"][0]["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["no_runner"].clone())
+        .collect();
+    let mut expected = vec![json!(true); 10];
+    expected.extend([Value::Null, Value::Null]);
+    assert_eq!(got, expected, "{v}");
+}
