@@ -146,6 +146,10 @@ fn a_backdated_change_keeps_its_ancestor_base_on_save() {
     let base_time = git(&fx.path, &["log", "-1", "--format=%ct", &base])
         .parse::<i64>()
         .unwrap();
+    // Reflog entries carry the committer date: the automatic maintenance of Git (2.56: `reflog expire` after a commit)
+    // would drop those of the backdated commits, and `save` would take the head for one that only moved there.
+    git(&fx.path, &["config", "maintenance.auto", "false"]);
+    git(&fx.path, &["config", "gc.auto", "0"]);
     let (id, ws) = start(&fx.path);
     own(&ws, &id, "one", "1\n", "initial work");
     json(&fx.path, &["save", &id], 0);
