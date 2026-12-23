@@ -647,6 +647,7 @@ fn a_rerun_with_a_changed_tracked_file_is_dirty_and_stash_leads_out() {
         assert_eq!(no["error"]["code"], "dirty-worktree", "{no}");
         let message = no["error"]["message"].as_str().unwrap();
         assert!(message.contains("`git stash`"), "{message}");
+        assert!(message.contains("`git stash pop`"), "{message}");
         assert!(
             !message.contains("reset") && !message.contains("commit"),
             "{message}"

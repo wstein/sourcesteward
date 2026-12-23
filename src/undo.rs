@@ -716,7 +716,8 @@ fn plan_for(
                 // a run stopped while git moved the files leaves a part of them changed; no way out may discard
                 let way = match &resume {
                     Some(_) => {
-                        "the stopped run may have left them so: `git stash` there, which keeps them"
+                        "the stopped run may have left them so: `git stash` there, which keeps them \
+                         (`git stash pop` brings them back)"
                     }
                     None => "commit or stash them",
                 };
