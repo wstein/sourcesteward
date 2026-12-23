@@ -245,7 +245,7 @@ fn check(
         {
             return Err(moved(format!(
                 "{cid} is at {} and its worktree at {}, neither the stand before nor the one chosen \
-                 (note the commit, then `git reset --keep {}` there)",
+                 (note your commit, `git reset --keep {}` there, run this again, then `git cherry-pick` it)",
                 short(change.head),
                 short(head),
                 short(was)
@@ -376,7 +376,7 @@ impl StandReturn {
                 (format!("{LIVE}{cid}/pred/{pred}"), None, Some(change.head)),
             ];
             ctx.update_refs(&updates)
-                ?;
+                .map_err(|e| self.left_lock(&updates).unwrap_or(e))?;
         }
         journal::kill_point("stand-after-refs");
         // an interrupted run can have moved the ref without this write
@@ -454,5 +454,23 @@ impl StandReturn {
                 })?;
         }
         Ok(())
+    }
+
+    /// The refusal that names the lock file a stopped run left in the way of `updates`.
+    fn left_lock(&self, updates: &[super::store::RefUpdate]) -> Option<Refusal> {
+        let lock = updates
+            .iter()
+            .map(|(name, ..)| name.as_str())
+            .chain(["packed-refs"])
+            .map(|name| self.ctx.common.join(format!("{name}.lock")))
+            .find(|path| path.exists())?;
+        Some(Refusal::new(
+            "moved-since",
+            format!(
+                "the ref lock {} exists and nothing was written; remove it if no other stw or git command runs",
+                lock.display()
+            ),
+            format!("stw change show {}", self.cid),
+        ))
     }
 }

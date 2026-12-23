@@ -592,3 +592,25 @@ fn a_held_index_stops_the_undo_before_anything_moves() {
     fs::remove_file(&lock).unwrap();
     run(&ws, &["undo"], 0);
 }
+
+#[test]
+fn a_left_over_ref_lock_is_named() {
+    let (fx, id, ws, first, _) = two_stands();
+    let lock = fx
+        .path
+        .join(format!(".git/refs/stw/changes/{id}/head.lock"));
+    fs::write(&lock, "").unwrap();
+    for _ in 0..2 {
+        let no = run(&ws, &["undo"], 1);
+        assert!(
+            no["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("head.lock"),
+            "{no}"
+        );
+    }
+    fs::remove_file(&lock).unwrap();
+    run(&ws, &["undo"], 0);
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+}
