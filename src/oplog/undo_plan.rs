@@ -310,16 +310,9 @@ pub fn keep_git_check(to: &str) -> std::result::Result<Hex40, String> {
             esc(to)
         )
     })?;
-    let found = git_runner::shared()
-        .version()
+    git_runner::shared()
+        .require_version(&Op::ResetKeep { target })
         .map_err(|e| format!("--keep needs a usable git: {e}"))?;
-    let needed = Op::ResetKeep { target }.min_version();
-    if found < needed {
-        return Err(format!(
-            "--keep needs git {} or newer; the installed git is {found}",
-            needed.short()
-        ));
-    }
     Ok(target)
 }
 

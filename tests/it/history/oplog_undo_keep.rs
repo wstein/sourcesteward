@@ -750,7 +750,7 @@ fn a_target_that_is_not_40_hex_is_refused_before_git_is_asked() {
 #[test]
 fn undo_plan_keep_checks_the_git_version_like_undo() {
     let (fx, _) = keep_fx();
-    let old = fake_git("git version 2.30.0");
+    let old = fake_git("git version 2.30.0.windows.1");
     let p = run_in(
         &fx.path,
         &old.path().to_string_lossy(),
@@ -758,7 +758,7 @@ fn undo_plan_keep_checks_the_git_version_like_undo() {
     );
     assert_eq!(p.code, 1, "{}{}", p.text, p.err);
     assert!(
-        p.text.contains("2.36") && p.text.contains("2.30.0"),
+        p.text.contains("2.36") && p.text.contains("2.30.0.windows.1"),
         "{}",
         p.text
     );
