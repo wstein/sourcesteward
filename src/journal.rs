@@ -56,6 +56,10 @@ pub fn kill_point(step: &str) {
     if std::env::var("STW_UNDO_KILL_AT").is_ok_and(|v| v == step) {
         crate::signals::kill_self();
     }
+    // the tests of a step that holds interrupts off (`signals::hold`)
+    if std::env::var("STW_UNDO_INT_AT").is_ok_and(|v| v == step) {
+        crate::signals::interrupt_self();
+    }
 }
 
 /// `fsync` of a journal file or directory. `STW_TEST_JOURNAL_NO_FSYNC=1` is a TEST-ONLY switch that skips it: only the
