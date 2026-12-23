@@ -592,6 +592,44 @@ mod tests {
     }
 
     #[test]
+    fn the_directory_diagnostic_has_no_repair_action() {
+        struct DirectoryEntry;
+        impl RefFs for DirectoryEntry {
+            fn lstat(&self, _path: &Path) -> std::io::Result<Kind> {
+                Ok(Kind::Dir)
+            }
+            fn read(&self, _path: &Path) -> std::io::Result<Vec<u8>> {
+                unreachable!("diagnosis needs only the entry kind")
+            }
+            fn listed(&self, _path: &Path) -> std::io::Result<bool> {
+                unreachable!("diagnosis needs only the entry kind")
+            }
+            fn rename(&self, _from: &Path, _to: &Path) -> std::io::Result<()> {
+                unreachable!("diagnosis must not rename anything")
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        gix::init(tmp.path()).unwrap();
+        let repo = crate::repo::open(tmp.path()).unwrap();
+        let held = tmp.path().join("held-item");
+        std::fs::write(&held, "example\n").unwrap();
+        let (finding, missing) = moved_finding(
+            &DirectoryEntry,
+            &repo,
+            None,
+            stale::Moved {
+                refname: "refs/heads/topic".into(),
+                file: held,
+            },
+        );
+        assert!(!missing);
+        assert!(finding.repair.is_none());
+        let message = finding.text();
+        assert!(message.contains("directory"), "{message}");
+        assert!(!message.contains("has a file again"), "{message}");
+    }
+
+    #[test]
     fn a_ref_that_is_there_at_the_second_look_is_not_reported() {
         let tmp = tempfile::tempdir().unwrap();
         gix::init(tmp.path()).unwrap();
