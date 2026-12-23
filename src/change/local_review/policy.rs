@@ -535,6 +535,7 @@ pub(super) fn compare_msg_only(
     new: PatchSet,
     new_base: ObjectId,
     stamp: bool,
+    unsigned: bool,
 ) -> Result<String> {
     let refuse = |message| Issue::new(1, "msg-only-unproved", message);
     if old_base != new_base {
@@ -556,11 +557,13 @@ pub(super) fn compare_msg_only(
             || a_writer.name != b_writer.name
             || a_writer.email != b_writer.email
             || a_info.encoding != b_info.encoding
-            || !(if stamp {
-                same_extra_headers_unsigned(&a_info, &b_info)
-            } else {
-                same_extra_headers(&a_info, &b_info)
-            })
+            // a commit below the first rewritten one is the same object, signed or not
+            || !(before == after
+                || if unsigned {
+                    same_extra_headers_unsigned(&a_info, &b_info)
+                } else {
+                    same_extra_headers(&a_info, &b_info)
+                })
         {
             return Err(refuse(
                 "message-only carry changed a tree or commit metadata",

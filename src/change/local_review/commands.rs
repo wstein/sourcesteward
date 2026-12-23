@@ -805,6 +805,8 @@ enum Msg {
     No,
     Free,
     Stamp,
+    /// `stw change rewrite reword`: as `Free`, but `stw` cannot sign, so a lost signature is no difference.
+    Reword,
 }
 
 /// Append the carry action when the proof holds. The only writer of a carry; `extra` adds conditions that are
@@ -877,6 +879,7 @@ fn carry_proven(
             new,
             new_base,
             mode == Msg::Stamp,
+            matches!(mode, Msg::Stamp | Msg::Reword),
         )?
     } else {
         policy::compare(ctx, old, old_base, new, new_base)?
@@ -979,7 +982,7 @@ pub(in crate::change) fn carry_after_stamp(ctx: &Ctx, cid: &str) -> Option<Value
 
 /// The same carry after `stw change rewrite reword`: the message-only proof of `review carry --msg-only`.
 pub(in crate::change) fn carry_after_reword(ctx: &Ctx, cid: &str) -> Option<Value> {
-    carry_after(ctx, cid, Msg::Free)
+    carry_after(ctx, cid, Msg::Reword)
 }
 
 fn carry_after(ctx: &Ctx, cid: &str, mode: Msg) -> Option<Value> {
