@@ -494,6 +494,8 @@ pub enum WorktreeOp {
     Capture {
         index: PathBuf,
         paths: Vec<String>,
+        /// `--force`: take a named file although it is ignored.
+        ignored_too: bool,
     },
     CommitTree {
         tree: Hex40,
@@ -637,8 +639,14 @@ impl WorktreeOp {
             Self::TreeEntries(id) => v(&["ls-tree", "-r", "-z", id.as_str()]),
             Self::WriteTree(_) => v(&["write-tree"]),
             Self::Capture { paths, .. } if paths.is_empty() => v(&["add", "-u", "--", "."]),
-            Self::Capture { paths, .. } => {
-                let mut args = v(&["add", "--"]);
+            Self::Capture {
+                paths, ignored_too, ..
+            } => {
+                let mut args = v(&["add"]);
+                if *ignored_too {
+                    args.push("--force".into());
+                }
+                args.push("--".into());
                 args.extend(paths.iter().cloned());
                 args
             }

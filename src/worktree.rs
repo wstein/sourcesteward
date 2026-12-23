@@ -563,6 +563,7 @@ fn checkpoint(
         Git::Capture {
             index: index.clone(),
             paths: vec![],
+            ignored_too: false,
         },
     )?;
     if !record.included.is_empty() {
@@ -571,6 +572,7 @@ fn checkpoint(
             Git::Capture {
                 index: index.clone(),
                 paths: record.included.iter().cloned().collect(),
+                ignored_too: false,
             },
         )?;
     }

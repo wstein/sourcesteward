@@ -300,7 +300,8 @@ impl Worktree {
         output_id(&self.git(WorktreeOp::WriteTree(self.admin.join("index")))?)
     }
 
-    /// `base` with the files of `paths` as they are in the worktree now, filtered as `git add` does it.
+    /// `base` with the files of `paths` as they are in the worktree now, filtered as `git add` does it. A file is
+    /// taken although it is ignored; a folder brings what is not ignored in it.
     fn tree_with(&self, ctx: &Ctx, base: ObjectId, paths: &BTreeSet<String>) -> Result<ObjectId> {
         let temp = tempfile::tempdir()?;
         let index = temp.path().join("index");
@@ -308,24 +309,35 @@ impl Worktree {
             tree: hex(base)?,
             index: Some(index.clone()),
         })?;
-        // an ignored file is no content of stw, and `git add` refuses it
-        let ignored = self.git(WorktreeOp::Untracked { ignored: true })?;
-        let ignored: BTreeSet<&[u8]> = ignored.split(|b| *b == 0).collect();
-        let mut there = Vec::new();
+        // `git add` refuses a folder that holds nothing but ignored files
+        let untracked = self.git(WorktreeOp::Untracked { ignored: false })?;
+        let (mut files, mut folders) = (Vec::new(), Vec::new());
         for path in paths {
             let tracked = entry(&ctx.repo, base, path)?.is_some();
-            if tracked
-                || (self.path.join(path).symlink_metadata().is_ok()
-                    && !ignored.contains(path.as_bytes()))
-            {
-                there.push(path.clone());
+            match self.path.join(path).symlink_metadata() {
+                Ok(found) if found.is_dir() => {
+                    let below = format!("{path}/");
+                    if tracked
+                        || untracked
+                            .split(|b| *b == 0)
+                            .any(|one| one.starts_with(below.as_bytes()))
+                    {
+                        folders.push(path.clone());
+                    }
+                }
+                Ok(_) => files.push(path.clone()),
+                Err(_) if tracked => files.push(path.clone()),
+                Err(_) => {}
             }
         }
-        if !there.is_empty() {
-            self.git(WorktreeOp::Capture {
-                index: index.clone(),
-                paths: there,
-            })?;
+        for (paths, ignored_too) in [(files, true), (folders, false)] {
+            if !paths.is_empty() {
+                self.git(WorktreeOp::Capture {
+                    index: index.clone(),
+                    paths,
+                    ignored_too,
+                })?;
+            }
         }
         output_id(&self.git(WorktreeOp::WriteTree(index))?)
     }
@@ -861,9 +873,7 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         let saved = tree_of(&ctx.repo, change.head)?;
         for name in &paths {
             let file = worktree.path.join(name);
-            if file.symlink_metadata().is_ok_and(|m| !m.is_dir())
-                && entry(&ctx.repo, saved, name)?.is_none()
-            {
+            if file.symlink_metadata().is_ok() && entry(&ctx.repo, saved, name)?.is_none() {
                 stays.push(name.clone());
             }
         }
@@ -1290,12 +1300,9 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         .map(|path| String::from_utf8_lossy(path).into_owned())
         .filter(|path| !known.contains(path))
         .collect();
-    in_the_way.extend(land::ignored_in_the_way(
-        &reading,
-        &worktree.path,
-        head,
-        new_head,
-    )?);
+    // the files of the conflict are judged below: what is taken from them is in the result
+    let ignored = land::ignored_in_the_way(&reading, &worktree.path, head, new_head)?;
+    in_the_way.extend(ignored.into_iter().filter(|path| !known.contains(path)));
     // a file at another name of a conflict file that is not taken is one's own
     let conflict = tree_of(&ctx.repo, at)?;
     for name in known.iter().filter(|name| !taken.contains_key(*name)) {
@@ -1424,6 +1431,7 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             let paths = names(&files(ctx, &cid, &record, at)?);
             require_staged_fits(&worktree, &written(&ctx.repo, at, &paths)?)?;
             let mut in_the_way = land::ignored_in_the_way(ctx, &worktree.path, head, new)?;
+            in_the_way.retain(|path| !paths.contains(path));
             in_the_way.extend(worktree.own_files(ctx, head, Some(new), &paths)?);
             require_free(&cid, in_the_way, "stw change resolve")?;
             let backup = keep(ctx, &cid, &worktree, head, at, &paths)?;

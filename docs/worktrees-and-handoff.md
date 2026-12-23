@@ -1038,8 +1038,9 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
   and any change outside the blocks or a damaged marker line too (`resolve-parse-mismatch`). Nothing is written
   then.
 - A file without marker blocks (binary, deleted on one side, mode, file against folder) has to be named: `--done
-  PATH...` takes each named file as it is now, or as deleted. A submodule conflict is not opened: `stw undo` takes
-  the rebase back. A named file with a marker line of `stw` that no side has is refused.
+  PATH...` takes each named file as it is now, or as deleted. A file that Git ignores is taken too. A submodule
+  conflict is not opened: `stw undo` takes the rebase back. A named file with a marker line of `stw` that no side
+  has is refused.
 - `--done` writes the conflict commit again and computes the commits above it from the commits that the rebase
   replayed. A conflict that remains is recorded and named as the next one; markers are never nested. After the last
   one the Change can land again, after a review: an older CLEAR does not carry.

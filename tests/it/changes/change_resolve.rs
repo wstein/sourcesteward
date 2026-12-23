@@ -600,7 +600,8 @@ fn a_missing_worktree_folder_has_a_way_out() {
     assert_eq!(saved_head(&fx, &id), saved);
     assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
     change(&fx.path, &["abandon", &id], 0);
-    let shown_head = |id: &str, fx: &Fx| change(&fx.path, &["show", id], 0)["change"]["head"].clone();
+    let shown_head =
+        |id: &str, fx: &Fx| change(&fx.path, &["show", id], 0)["change"]["head"].clone();
     assert_eq!(shown_head(&id, &fx), saved.as_str());
 
     // what the gone folder held is kept and named by abandon
@@ -858,4 +859,76 @@ fn a_rebase_with_a_conflict_names_resolve_first() {
     };
     let out = text(&stw(&fx.path, &["rebase", &id]));
     assert!(!out.contains("change resolve"), "{out}");
+}
+
+/// The Change edits `f`, the new base takes `f` out of Git and ignores it; the conflict is open.
+fn ignored() -> (Fx, String, PathBuf) {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["rm", "-q", "f"]);
+    commit(&fx.path, ".gitignore", "f\n", "Ignore f");
+    change(&fx.path, &["rebase", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    (fx, id, ws)
+}
+
+#[test]
+fn a_named_file_is_taken_although_it_is_ignored() {
+    for staged in [false, true] {
+        let (fx, id, ws) = ignored();
+        std::fs::write(ws.join("f"), "solved\n").unwrap();
+        if staged {
+            git(&ws, &["add", "-f", "f"]);
+        }
+        change(&fx.path, &["resolve", &id, "--done", "f"], 0);
+        assert_eq!(read(&ws, "f"), "solved\n", "{staged}");
+        assert_eq!(git(&ws, &["show", "HEAD:f"]), "solved", "{staged}");
+        assert_eq!(git(&ws, &["status", "--porcelain"]), "", "{staged}");
+    }
+}
+
+#[test]
+fn abort_leads_out_over_an_ignored_file_of_ones_own() {
+    for staged in [false, true] {
+        let (fx, id, ws) = ignored();
+        std::fs::write(ws.join("f"), "own\n").unwrap();
+        if staged {
+            git(&ws, &["add", "-f", "f"]);
+        }
+        let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+        assert_eq!(read(&ws, "f"), "own\n", "{staged}");
+        assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+    }
+}
+
+#[test]
+fn abort_names_a_folder_of_ones_own() {
+    let (fx, id, ws) = ignored();
+    std::fs::create_dir(ws.join("f")).unwrap();
+    std::fs::write(ws.join("f/x"), "own\n").unwrap();
+    let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+    assert_eq!(read(&ws, "f/x"), "own\n");
+    assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+}
+
+#[test]
+fn abort_touches_nothing_when_a_file_of_ones_own_is_in_the_way() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    // the saved head has a file at the old name again, the conflict commit has none
+    commit(&ws, "f", "new\n", "New f");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    let at = head(&ws);
+    std::fs::write(ws.join("f"), "own\n").unwrap();
+    refused(&fx.path, &["resolve", &id, "--abort"], "resolve-in-the-way");
+    assert_eq!(read(&ws, "f"), "own\n");
+    assert_eq!(head(&ws), at);
+    assert!(backups(&fx, &id).is_empty());
+    std::fs::remove_file(ws.join("f")).unwrap();
+    change(&fx.path, &["resolve", &id, "--abort"], 0);
+    assert_eq!(read(&ws, "f"), "new\n");
 }
