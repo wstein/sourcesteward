@@ -1717,6 +1717,31 @@ pub(crate) fn topic_review(repo: &std::path::Path, change: &str) -> TopicReview 
 
 /// The gate of `stw change publish`: the saved head `tip` passes `review check`; the request of a landed
 /// change is closed by the landing, which the gate accepts (the CLEAR on the exact head still decides).
+/// Is a review of the saved head requested and not yet answered with a CLEAR or findings?
+pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change::Result<bool> {
+    let checked = (|| -> Result<bool> {
+        let subject = versions::resolve(ctx, Some(cid))?;
+        let Some(&ps) = subject.versions.last() else {
+            return Ok(false);
+        };
+        let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
+        let review = Review::from_subject(ctx, &subject, &history)?;
+        let view = review.overview(ps);
+        Ok(ps.head == subject.change.head
+            && review.rows(ps.head).iter().any(|row| row["kind"] == "request")
+            && !view.ready()
+            && !view.blocking()
+            && !matches!(view.assessment.verdict, "findings" | "clear" | "clear-carried"))
+    })();
+    checked.map_err(|issue| {
+        crate::change::Refusal::new(
+            "review-unreadable",
+            format!("the review cannot be read ({}: {})", issue.code, issue.message),
+            format!("stw review status {cid}"),
+        )
+    })
+}
+
 pub(in crate::change) fn published_gate(
     ctx: &Ctx,
     cid: &str,
