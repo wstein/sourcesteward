@@ -1,5 +1,6 @@
 //! `stw … | head -1`: a reader of the output that has gone ends the output, not the command. No panic, no message, the
-//! exit code of the command's own result; a write command finishes its work.
+//! exit code of the command's own result; a write command finishes its work. The exceptions are the commands whose work
+//! is the delivery: `watch` (and `message read`, tested in `message.rs`) exit 1 and give the same again later.
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
@@ -150,4 +151,34 @@ fn an_output_that_cannot_be_written_stays_a_failure() {
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("failed printing to stdout"), "{stderr}");
+}
+
+#[test]
+fn a_watcher_without_a_reader_ends_quietly_and_keeps_the_events() {
+    let fx = fixture();
+    start(&fx.path);
+    let dir = fx.path.parent().unwrap().join("closed-output-once");
+    let dir = dir.to_str().unwrap();
+    let once = ["watch", "--changes", "--once", "--state-dir", dir];
+    assert_quiet(&unread(&fx.path, &once), 1);
+    let again = stw(&fx.path, &once).output().unwrap();
+    assert_eq!(again.status.code(), Some(0), "{again:?}");
+    let event: Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(event["kind"], "snapshot");
+}
+
+#[test]
+fn a_stream_ends_at_the_next_event_after_its_reader_left() {
+    let fx = fixture();
+    let dir = fx.path.parent().unwrap().join("closed-output-stream");
+    let dir = dir.to_str().unwrap();
+    let args = ["watch", "--changes", "--stream", "--state-dir", dir];
+    let mut child = stw(&fx.path, &args).spawn().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    drop(reader);
+    assert!(first.contains("snapshot"), "{first:?}");
+    start(&fx.path);
+    assert_quiet(&finish(child), 1);
 }

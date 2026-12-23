@@ -210,7 +210,7 @@ pub(super) fn watch_repo_arg(value: &str) -> Result<String> {
 }
 
 pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
-    use crate::watch::command::{self, StreamLimits, watch_error_exit};
+    use crate::watch::command::{self, StreamLimits, report_watch_error};
     use crate::watch::event::Kind;
     use crate::watch_reader::host::HostObserver;
     use crate::watch_reader::http::WatchHttp;
@@ -278,8 +278,7 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
             return match command::run_status(dir, now, &mut std::io::stdout()) {
                 Ok(code) => Ok(code),
                 Err(err) => {
-                    eprintln!("stw watch: {err}");
-                    Ok(watch_error_exit(err))
+                    Ok(report_watch_error(err))
                 }
             };
         }
@@ -487,8 +486,7 @@ pub(super) fn run_watch(a: WatchArgs) -> Result<u8> {
     match code {
         Ok(code) => Ok(code),
         Err(err) => {
-            eprintln!("stw watch: {err}");
-            Ok(watch_error_exit(err))
+            Ok(report_watch_error(err))
         }
     }
 }

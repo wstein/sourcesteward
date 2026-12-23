@@ -52,6 +52,8 @@ pub enum WatchError {
     Locked(Option<u32>),
     /// A file operation failed.
     Io(String),
+    /// An event could not be written because the reader of the output has gone. The event stays pending.
+    OutputClosed,
 }
 
 impl fmt::Display for WatchError {
@@ -81,6 +83,7 @@ impl fmt::Display for WatchError {
                 f.write_str("another stw watch holds the lock of this state directory")
             }
             WatchError::Io(m) => f.write_str(m),
+            WatchError::OutputClosed => f.write_str("the reader of the output has gone"),
         }
     }
 }

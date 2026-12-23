@@ -74,17 +74,11 @@ impl<W: Write> Output for Lines<'_, W> {
     fn print(&mut self, ev: &Event) -> Result<(), WatchError> {
         if let Some(templates) = &self.templates {
             if let Some(text) = templates.render(ev).map_err(WatchError::Io)? {
-                self.out
-                    .write_all(text.as_bytes())
-                    .map_err(|e| WatchError::Io(e.to_string()))?;
+                self.out.write_all(text.as_bytes()).map_err(unsent)?;
                 if !text.ends_with('\n') {
-                    self.out
-                        .write_all(b"\n")
-                        .map_err(|e| WatchError::Io(e.to_string()))?;
+                    self.out.write_all(b"\n").map_err(unsent)?;
                 }
-                self.out
-                    .flush()
-                    .map_err(|e| WatchError::Io(e.to_string()))?;
+                self.out.flush().map_err(unsent)?;
             }
             return Ok(());
         }
@@ -93,7 +87,16 @@ impl<W: Write> Output for Lines<'_, W> {
         } else {
             ev.to_line()
         };
-        writeln!(self.out, "{line}").map_err(|e| WatchError::Io(e.to_string()))
+        writeln!(self.out, "{line}").map_err(unsent)
+    }
+}
+
+/// Why an event could not be written.
+fn unsent(error: std::io::Error) -> WatchError {
+    if error.kind() == std::io::ErrorKind::BrokenPipe {
+        WatchError::OutputClosed
+    } else {
+        WatchError::Io(error.to_string())
     }
 }
 
@@ -782,6 +785,14 @@ pub fn state_dir_for_changes(git_dir: &str, selection: &str) -> std::path::PathB
     let xdg = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
     statedir::default_state_dir(&id, xdg.as_deref(), home.as_deref())
+}
+
+/// Say why `stw watch` ends, except for a reader that has gone: that ends it quietly. Returns the exit code.
+pub fn report_watch_error(err: WatchError) -> u8 {
+    if err != WatchError::OutputClosed {
+        eprintln!("stw watch: {err}");
+    }
+    watch_error_exit(err)
 }
 
 pub fn watch_error_exit(err: WatchError) -> u8 {

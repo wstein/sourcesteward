@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) fn run(a: WatchArgs) -> Result<u8> {
     use crate::watch::changes;
-    use crate::watch::command::{self, watch_error_exit};
+    use crate::watch::command::{self, report_watch_error};
     let until = !a.until_event.is_empty();
     if [a.once, a.stream, until]
         .into_iter()
@@ -139,8 +139,7 @@ pub(super) fn run(a: WatchArgs) -> Result<u8> {
     match result {
         Ok(code) => Ok(code),
         Err(err) => {
-            eprintln!("stw watch: {err}");
-            Ok(watch_error_exit(err))
+            Ok(report_watch_error(err))
         }
     }
 }
