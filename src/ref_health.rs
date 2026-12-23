@@ -106,7 +106,7 @@ pub(crate) struct Inspection {
     pub broken: Vec<Broken>,
     /// Refs whose stale entry was cleared by this call.
     pub cleared: Vec<String>,
-    /// Moved files of refs that were not asked for, or that have a newer file: for `status` only.
+    /// Moved files of refs that were not asked for, or that have an available file: for `status` only.
     pub aside: Vec<Broken>,
 }
 
@@ -171,9 +171,11 @@ fn inspect_with(
     }
     let line = cleared.line();
     let mut aside = Vec::new();
-    for (found, missing) in moved_files(fs, repo, head.as_deref(), || std::thread::sleep(RECHECK)) {
-        // without its file the ref reads as the older value of `packed-refs`: nothing may build on it
-        if missing && seen.contains(&found.refname) {
+    for (found, unavailable) in
+        moved_files(fs, repo, head.as_deref(), || std::thread::sleep(RECHECK))
+    {
+        // A held ref without an available file must be part of the requested findings.
+        if unavailable && seen.contains(&found.refname) {
             out.retain(|b| b.refname != found.refname);
             out.push(found);
         } else {
@@ -190,7 +192,7 @@ fn inspect_with(
     )
 }
 
-/// The files that were moved out of `refs/` and are still there, each with whether its ref has no file now. Looked
+/// The files that were moved out of `refs/` and are still there, each with whether its ref file is unavailable. Looked
 /// at twice: another stw run may be between its rename and the way back.
 fn moved_files(
     fs: &dyn RefFs,
@@ -224,6 +226,8 @@ fn moved_finding(
     let lock = common.join(format!("{refname}.lock"));
     let entry = fs.lstat(&path);
     let missing = matches!(&entry, Err(e) if e.kind() == ErrorKind::NotFound);
+    // A directory is not an available ref file, but it is occupied and must not get a repair action.
+    let unavailable = missing || matches!(&entry, Ok(Kind::Dir));
     let locked = lock.symlink_metadata().is_ok();
     let file = std::path::absolute(&file).unwrap_or(file);
     let value = read_start(&file, 1024)
@@ -282,7 +286,7 @@ fn moved_finding(
         read_again: None,
         message: Some(message),
     };
-    (broken, missing)
+    (broken, unavailable)
 }
 
 fn occupied_moved_message(name: &str, file: &str, held: &str, entry: Option<Kind>) -> String {
@@ -613,7 +617,7 @@ mod tests {
         let repo = crate::repo::open(tmp.path()).unwrap();
         let held = tmp.path().join("held-item");
         std::fs::write(&held, "example\n").unwrap();
-        let (finding, missing) = moved_finding(
+        let (finding, unavailable) = moved_finding(
             &DirectoryEntry,
             &repo,
             None,
@@ -622,7 +626,7 @@ mod tests {
                 file: held,
             },
         );
-        assert!(!missing);
+        assert!(unavailable);
         assert!(finding.repair.is_none());
         let message = finding.text();
         assert!(message.contains("directory"), "{message}");
