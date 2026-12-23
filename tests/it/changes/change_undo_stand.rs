@@ -289,6 +289,116 @@ fn an_older_save_and_a_resume_after_new_work_are_refused() {
     refused(&ws, &["undo"], "moved-since", &fx, &id, &ws);
 }
 
+/// `stw <args>` as `author-1`, killed at the write point `at`.
+fn killed(ws: &Path, args: &[&str], at: &str) {
+    assert!(ws.is_absolute(), "unconfined");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(ws)
+        .env("STW_AGENT", "author-1")
+        .env("STW_UNDO_KILL_AT", at)
+        .stdin(Stdio::null())
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.code().is_none(), "{at}: not killed: {out:?}");
+}
+
+/// Every place where `undo` and `redo` write, in order; from `stand-after-refs` on the saved head has moved.
+const WRITE_POINTS: [&str; 12] = [
+    "start",
+    "between-prepare",
+    "after-prepare",
+    "stand-before-refs",
+    "stand-after-refs",
+    "stand-between",
+    "stand-after-reset",
+    "before-refs",
+    "after-refs",
+    "before-finish",
+    "after-finish",
+    "after-undone-by",
+];
+
+#[test]
+fn a_kill_at_every_write_point_is_finished_or_aborted_and_save_works() {
+    let moved_from = WRITE_POINTS.iter().position(|p| *p == "stand-after-refs").unwrap();
+    for cmd in ["undo", "redo"] {
+        for (i, at) in WRITE_POINTS.iter().enumerate() {
+            for abort in [false, true] {
+                let case = format!("{cmd} killed at {at}, abort {abort}");
+                let (fx, id, ws, first, second) = two_stands();
+                run(&fx.path, &["claim", &id], 0);
+                let (mut old, mut wanted) = (second.clone(), first.clone());
+                if cmd == "redo" {
+                    run(&ws, &["undo"], 0);
+                    (old, wanted) = (head(&ws), second.clone());
+                }
+                killed(&ws, &[cmd], at);
+                // a run that wrote its record is closed by the owner only
+                if i > 1 && *at != "after-undone-by" {
+                    let other = run_as(&ws, "author-2", &[cmd, "--abort"], &[], 1);
+                    assert_eq!(other["error"]["code"], "claimed-by-other", "{case}: {other}");
+                }
+                let content = if abort {
+                    let recorded = i > 1 && *at != "after-undone-by";
+                    let out = run(&ws, &[cmd, "--abort"], i32::from(!recorded));
+                    if !recorded {
+                        assert_eq!(out["error"]["code"], "nothing-to-abort", "{case}: {out}");
+                    }
+                    if i >= moved_from { &wanted } else { &old }
+                } else {
+                    if *at != "after-undone-by" {
+                        run(&ws, &[cmd], 0);
+                    }
+                    &wanted
+                };
+                let now = head(&ws);
+                assert_eq!(reference(&fx, &id, "head"), now, "{case}");
+                assert_eq!(tree(&ws, &now), tree(&ws, content), "{case}");
+                assert_eq!(git(&ws, &["status", "--porcelain"]), "", "{case}");
+                let saved = run(&fx.path, &["change", "save", &id], 0);
+                assert_eq!(head(&ws), now, "{case}: {saved}");
+                commit(&ws, "z", "z\n", "feat: z");
+                save(&fx, &id);
+                assert_eq!(reference(&fx, &id, "head"), head(&ws), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_redo_overwrites_no_ignored_file() {
+    for at in ["after-prepare", "stand-between"] {
+        let (fx, id, ws, _, second) = two_stands();
+        run(&ws, &["undo"], 0);
+        killed(&ws, &["redo"], at);
+        let exclude = fx.path.join(".git/info/exclude");
+        fs::write(&exclude, "g\n").unwrap();
+        fs::write(ws.join("g"), "mine\n").unwrap();
+        for args in [&["redo"][..], &["redo", "--abort"]] {
+            // nothing moved yet after `after-prepare`: that run is closed, not finished
+            if at == "after-prepare" && args.len() > 1 {
+                continue;
+            }
+            let no = run(&ws, args, 1);
+            assert_eq!(no["error"]["code"], "file-in-the-way", "{at}: {no}");
+            assert_eq!(fs::read_to_string(ws.join("g")).unwrap(), "mine\n", "{at}");
+        }
+        fs::remove_file(ws.join("g")).unwrap();
+        run(&ws, &["redo"], 0);
+        assert_eq!(tree(&ws, "HEAD"), tree(&ws, &second), "{at}");
+        assert_eq!(reference(&fx, &id, "head"), head(&ws), "{at}");
+    }
+}
+
+#[test]
+fn a_review_requested_after_the_kill_stops_a_run_that_moved_nothing() {
+    let (fx, id, ws, _, _) = two_stands();
+    killed(&ws, &["undo"], "after-prepare");
+    run(&fx.path, &["review", "start", &id], 0);
+    refused(&ws, &["undo"], "review-running", &fx, &id, &ws);
+}
+
 #[test]
 fn the_report_and_the_oplog_name_the_new_commit() {
     let (fx, id, ws, _, second) = two_stands();

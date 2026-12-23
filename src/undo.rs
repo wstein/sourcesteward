@@ -689,12 +689,16 @@ fn plan_for(
                 };
                 Some((dir.clone(), s.current.clone(), to.clone()))
             }
-            Kind::Stand(back) if resume.is_none() => Some((
-                back.worktree.clone(),
-                Some(back.head.to_string()),
-                Some(back.wanted.to_string()),
-            )),
-            _ => None,
+            // also an interrupted run moves the worktree only when nothing is in the way
+            Kind::Stand(back) => {
+                let to = match &resume {
+                    Some(_) => s.entry.after.clone(),
+                    None => Some(back.wanted.to_string()),
+                };
+                let head = Some(back.head.to_string());
+                (head != to).then(|| (back.worktree.clone(), head, to))
+            }
+            Kind::RefOnly => None,
         };
         if let (Some((dir, from, to)), false) = (&moving, s.done) {
             let r = crate::repo::open(dir).map_err(failed)?;
@@ -997,7 +1001,8 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     }
     // a saved stand: its refs in their own transaction, then its worktree
     for (i, s) in plan.steps.iter().enumerate() {
-        if let (Kind::Stand(back), false) = (&s.kind, s.done) {
+        // `apply` skips what is done, and completes a run that wrote the ref only
+        if let Kind::Stand(back) = &s.kind {
             let to = undo.rec.refs[i]
                 .after
                 .as_deref()
@@ -1279,7 +1284,20 @@ fn decide(
         Some(typed) => Some(resolve(&records, typed)?),
         None => None,
     };
+    // a saved stand that moved already is not left halfway: `--abort` finishes it, with the checks of a rerun
+    let mut finish_moved = false;
     if args.abort {
+        for u in &unfinished {
+            for e in &u.refs {
+                if let Some(cid) = crate::change::stand_change(&e.name) {
+                    crate::change::stand_owner(&top, cid)
+                        .map_err(|(code, message, next)| refuse(code, message, next))?;
+                    finish_moved |= u.state == STATE_PREPARED && all_at_wanted(repo, u);
+                }
+            }
+        }
+    }
+    if args.abort && !finish_moved {
         if unfinished.is_empty() {
             let mut r = refuse(
                 "nothing-to-abort",
@@ -1468,10 +1486,15 @@ fn decide(
         }
 
         let intro = format!(
-            "an earlier {} of {} ({}) was interrupted; finishing it\n",
+            "an earlier {} of {} ({}) was interrupted; finishing it{}\n",
             cmd.name(),
             target.id,
-            u.id
+            u.id,
+            if args.abort {
+                ": the saved stand moved already and is not left halfway"
+            } else {
+                ""
+            }
         );
         if args.dry_run {
             let text = intro.replace("finishing it", "would finish it")

@@ -143,6 +143,15 @@ fn failure(r: Refusal) -> Failure {
     (r.code, r.message, r.next)
 }
 
+/// Only the owner of a claimed change closes an interrupted return of one of its stands.
+pub(crate) fn stand_owner(top: &Path, cid: &str) -> std::result::Result<(), Failure> {
+    Ctx::open(top)
+        .and_then(|ctx| {
+            super::repair::require_owner(&ctx, cid, "closes an interrupted undo of a saved stand")
+        })
+        .map_err(failure)
+}
+
 /// Checks everything that a return of `wanted` needs. `was` is the saved head that the journal left; `chosen` is the
 /// commit that an interrupted run had chosen. Writes nothing.
 pub(crate) fn stand_return(
@@ -214,14 +223,33 @@ fn check(
     };
     let moved = |what: String| refuse("moved-since", format!("{what}; nothing was written"));
     let short = |c: ObjectId| c.to_string()[..8].to_string();
+    let requested = || -> Result<()> {
+        if !local_review::pending_request(&ctx, &cid)? {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            "review-running",
+            format!(
+                "a review of {} is requested and not answered: finish that review first",
+                short(change.head)
+            ),
+            format!("stw review status {cid}"),
+        ))
+    };
     if let Some(chosen) = chosen {
         // an interrupted run goes on only from where it was or where it went
         if [change.head, head].iter().any(|c| *c != was && *c != chosen) {
             return Err(moved(format!(
-                "{cid} is at {} and its worktree at {}, neither the stand before nor the one chosen",
+                "{cid} is at {} and its worktree at {}, neither the stand before nor the one chosen \
+                 (note the commit, then `git reset --keep {}` there)",
                 short(change.head),
-                short(head)
+                short(head),
+                short(was)
             )));
+        }
+        // the saved head did not move yet: a review may have been requested since
+        if change.head == was {
+            requested()?;
         }
     } else {
         if change.moved_outside() || !stands_for(&change, change.head, was) {
@@ -238,16 +266,7 @@ fn check(
                 short(change.head)
             )));
         }
-        if local_review::pending_request(&ctx, &cid)? {
-            return Err(Refusal::new(
-                "review-running",
-                format!(
-                    "a review of {} is requested and not answered: finish that review first",
-                    short(change.head)
-                ),
-                format!("stw review status {cid}"),
-            ));
-        }
+        requested()?;
     }
     let worktree = ctx.top.clone();
     Ok(StandReturn {
@@ -339,14 +358,18 @@ impl StandReturn {
             }
             let pred = super::edges::next_pred(&change);
             let meta = ctx.write_record(&next.meta)?;
+            journal::kill_point("stand-before-refs");
             ctx.update_refs(&[
                 (stand_ref(cid), Some(change.head), Some(to)),
                 (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
                 (format!("{LIVE}{cid}/pred/{pred}"), None, Some(change.head)),
             ])?;
-            next.local
-                .insert("saved_head".into(), json!(to.to_string()));
-            ctx.save_local(cid, &next.local)?;
+        }
+        journal::kill_point("stand-after-refs");
+        // an interrupted run can have moved the ref without this write
+        let mut local = change.local.clone();
+        if local.insert("saved_head".into(), json!(to.to_string())) != Some(json!(to.to_string())) {
+            ctx.save_local(cid, &local)?;
         }
         journal::kill_point("stand-between");
         if self.head != to {
@@ -359,6 +382,7 @@ impl StandReturn {
                 )
                 .map_err(|e| Refusal::failed(format!("the worktree did not move: {e}")))?;
         }
+        journal::kill_point("stand-after-reset");
         Ok(())
     }
 }

@@ -64,7 +64,7 @@ pub(crate) use message::{run as run_message, watch_messages, MessageArgs};
 use save::*;
 pub(crate) use edges::{REDO_MESSAGE, UNDO_MESSAGE};
 pub(crate) use head_stand::{head_stand, HeadStand};
-pub(crate) use stand::{stand_change, stand_return, StandReturn};
+pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
 pub(crate) use save::autosave;
 use shared::*;
 use lifecycle::*;
