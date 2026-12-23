@@ -326,3 +326,59 @@ fn the_record_carries_the_version_with_the_build_revision() {
     let back = journal::Record::parse(&text, &rec.id).unwrap();
     assert_eq!(back.version, "0.7.0-dev+ab12cd34.dirty");
 }
+
+/// An operation on the HEAD of a worktree, with the holds of both values.
+fn head_record(repo: &gix::Repository, fx: &Fx, n: u32, started_us: u64) -> String {
+    let (a, b) = (oid(fx, n), oid(fx, n + 1000));
+    let id = format!("commit-20260103T0000{:02}Z-{:04x}", n % 60, n);
+    let mut j = Journal::begin(repo, id.clone(), "commit", Path::new("/w"), "");
+    j.rec.started_us = started_us;
+    let i = j
+        .prepare_ref(repo, "HEAD", Some(a), None, false, "/w")
+        .unwrap();
+    j.finish_ref(repo, i, STATE_COMPLETED, Some(b)).unwrap();
+    j.finish().unwrap();
+    id
+}
+
+#[test]
+fn retention_drops_the_records_and_holds_of_a_worktree_head_too() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let now = 1_800_000_000u64;
+    let day = 86_400u64 * 1_000_000;
+    let old = head_record(&repo, &fx, 1, now * 1_000_000 - 40 * day);
+    for n in 0..50 {
+        old_record(&repo, &fx, n + 2, now * 1_000_000 - day + u64::from(n));
+    }
+    assert_eq!(
+        refs_below(&repo, &format!("refs/stw/op-head/{old}/")).len(),
+        2
+    );
+    assert_eq!(journal::retain(&repo, now), [old.clone()]);
+    assert!(journal::load(&repo, &old).unwrap().is_none());
+    assert!(refs_below(&repo, "refs/stw/op-head/").is_empty());
+}
+
+#[test]
+fn orphan_holds_of_a_worktree_head_are_swept_and_owned_ones_stay() {
+    let fx = Fx::new();
+    let repo = fx.repo();
+    let a = oid(&fx, 1);
+    let orphan = "commit-20200101T000000Z-aaaa";
+    journal::create_hold(&repo, &journal::hold_before(orphan, 1, "HEAD"), a).unwrap();
+    let owned = head_record(&repo, &fx, 7, journal::now_secs() * 1_000_000);
+    // a damaged record still owns its holds
+    let damaged = "commit-20200101T000000Z-bbbb";
+    journal::create_hold(&repo, &journal::hold_before(damaged, 1, "HEAD"), a).unwrap();
+    std::fs::write(
+        journal::dir_of(&repo).join(format!("{damaged}.head.json")),
+        "{",
+    )
+    .unwrap();
+    journal::retain(&repo, journal::now_secs());
+    let held = refs_below(&repo, "refs/stw/op-head/");
+    assert!(!held.iter().any(|r| r.contains(orphan)), "{held:?}");
+    assert!(held.iter().any(|r| r.contains(&owned)), "{held:?}");
+    assert!(held.iter().any(|r| r.contains(damaged)), "{held:?}");
+}
