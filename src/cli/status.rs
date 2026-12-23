@@ -330,9 +330,8 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
             )
         );
     }
-    Ok(if list.iter().any(|s| s.error.is_some()) {
-        exit::FAILED
-    } else {
-        exit::OK
-    })
+    let failed = list
+        .iter()
+        .any(|s| s.error.is_some() || !s.changes.unreadable_submodules.is_empty());
+    Ok(if failed { exit::FAILED } else { exit::OK })
 }

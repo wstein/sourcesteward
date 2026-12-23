@@ -1,8 +1,8 @@
 //! `stw status`: where am I in every repository of the workspace. Read-only.
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gix::bstr::BString;
@@ -30,6 +30,8 @@ pub struct Changes {
     pub dirty_paths: usize,
     /// The paths themselves (tracked changes), for the overlap check of a fast-forward.
     pub paths: BTreeSet<BString>,
+    /// Submodules whose status could not be read, only populated by the report reader.
+    pub(crate) unreadable_submodules: BTreeSet<PathBuf>,
 }
 
 /// Run the index/worktree/HEAD status of `repo` through gix. A submodule is looked into: its changed HEAD or work tree
@@ -65,6 +67,15 @@ pub fn changes_until(
     with_untracked: bool,
     deadline: Instant,
 ) -> Result<Option<Changes>> {
+    changes_until_inner(repo, with_untracked, deadline, false)
+}
+
+fn changes_until_inner(
+    repo: &gix::Repository,
+    with_untracked: bool,
+    deadline: Instant,
+    report: bool,
+) -> Result<Option<Changes>> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Ok(None);
@@ -78,7 +89,11 @@ pub fn changes_until(
                 flag.store(true, Ordering::SeqCst);
             }
         });
-        let found = collect_changes(repo, with_untracked, false, &interrupt);
+        let found = if report {
+            report_changes(repo, with_untracked, &interrupt)
+        } else {
+            collect_changes(repo, with_untracked, false, &interrupt)
+        };
         drop(done);
         // a walk that was interrupted ends like a finished one, or with an error of its own
         if interrupt.load(Ordering::SeqCst) {
@@ -94,12 +109,7 @@ fn collect_changes(
     ignore_submodule_changes: bool,
     interrupt: &Arc<AtomicBool>,
 ) -> Result<Changes> {
-    use gix::status::index_worktree::Item as W;
     use gix::status::Item;
-    let mut staged: BTreeSet<BString> = BTreeSet::new();
-    let mut unstaged: BTreeSet<BString> = BTreeSet::new();
-    let mut conflicts: BTreeSet<BString> = BTreeSet::new();
-    let mut untracked_paths: Vec<BString> = Vec::new();
     let mut platform = repo
         .status(gix::progress::Discard)?
         .should_interrupt_owned(interrupt.clone())
@@ -128,12 +138,58 @@ fn collect_changes(
                         with_untracked,
                         ignore_submodule_changes,
                         interrupt,
+                        None,
                     )?
                     .into_iter()
                     .map(Ok),
                 )
             }
         };
+    summarize_changes(repo, items, ignore_submodule_changes, interrupt)
+}
+
+/// Only report readers may recover the parent counts when inspection of a child fails.
+fn report_changes(
+    repo: &gix::Repository,
+    with_untracked: bool,
+    interrupt: &Arc<AtomicBool>,
+) -> Result<Changes> {
+    let original = match collect_changes(repo, with_untracked, false, interrupt) {
+        Ok(changes) => return Ok(changes),
+        Err(err) => err,
+    };
+    if interrupt.load(Ordering::SeqCst) {
+        return Err(original);
+    }
+    let unreadable = Arc::new(Mutex::new(BTreeSet::new()));
+    let items = status_with_refused_module_paths(
+        repo,
+        with_untracked,
+        false,
+        interrupt,
+        Some(unreadable.clone()),
+    )?;
+    let unreadable = unreadable.lock().expect("submodule status lock").clone();
+    if unreadable.is_empty() {
+        return Err(original);
+    }
+    let mut found = summarize_changes(repo, items.into_iter().map(Ok), false, interrupt)?;
+    found.unreadable_submodules = unreadable;
+    Ok(found)
+}
+
+fn summarize_changes(
+    repo: &gix::Repository,
+    items: impl Iterator<Item = gix::Result<gix::status::Item>>,
+    ignore_submodule_changes: bool,
+    interrupt: &AtomicBool,
+) -> Result<Changes> {
+    use gix::status::index_worktree::Item as W;
+    use gix::status::Item;
+    let mut staged: BTreeSet<BString> = BTreeSet::new();
+    let mut unstaged: BTreeSet<BString> = BTreeSet::new();
+    let mut conflicts: BTreeSet<BString> = BTreeSet::new();
+    let mut untracked_paths: Vec<BString> = Vec::new();
     for item in items {
         if interrupt.load(Ordering::SeqCst) {
             break;
@@ -190,6 +246,7 @@ fn collect_changes(
         conflicts: conflicts.len(),
         dirty_paths: paths.len(),
         paths,
+        unreadable_submodules: BTreeSet::new(),
     })
 }
 
@@ -201,6 +258,7 @@ fn status_with_refused_module_paths(
     with_untracked: bool,
     ignore_submodule_changes: bool,
     interrupt: &AtomicBool,
+    unreadable: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
 ) -> gix::Result<Vec<gix::status::Item>> {
     use gix::status::{index_worktree, plumbing, tree_index::TrackRenames, Item};
 
@@ -236,6 +294,7 @@ fn status_with_refused_module_paths(
         AcceptedSubmoduleStatus {
             repo: repo.clone().into_sync(),
             ignore: ignore_submodule_changes,
+            unreadable,
         },
         &mut gix::progress::Discard,
         interrupt,
@@ -254,6 +313,7 @@ fn status_with_refused_module_paths(
 struct AcceptedSubmoduleStatus {
     repo: gix::ThreadSafeRepository,
     ignore: bool,
+    unreadable: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
 }
 
 impl gix::status::plumbing::index_as_worktree::traits::SubmoduleStatus for AcceptedSubmoduleStatus {
@@ -287,7 +347,19 @@ impl gix::status::plumbing::index_as_worktree::traits::SubmoduleStatus for Accep
             Some(value) => Ignore::try_from(value.as_ref()).unwrap_or_default(),
             None => module.ignore()?.unwrap_or_default(),
         };
-        let status = module.status(ignore, true)?;
+        let status = match module.status(ignore, true) {
+            Ok(status) => status,
+            Err(err) => {
+                let Some(unreadable) = &self.unreadable else {
+                    return Err(err.into());
+                };
+                unreadable
+                    .lock()
+                    .expect("submodule status lock")
+                    .insert(root.join(path_str));
+                return Ok(None);
+            }
+        };
         Ok(status.is_dirty().unwrap_or(false).then_some(status))
     }
 }
@@ -593,6 +665,7 @@ pub fn worktree_list(
 pub struct RepoStatus {
     pub name: String,
     pub path: String,
+    checkout_path: PathBuf,
     pub error: Option<String>,
     pub facts: HeadFacts,
     pub changes: Changes,
@@ -678,6 +751,7 @@ pub fn remote_branch_count(repo: &gix::Repository) -> Result<usize> {
 fn blank(name: String, path: String) -> RepoStatus {
     RepoStatus {
         name,
+        checkout_path: PathBuf::from(&path),
         path,
         error: None,
         facts: HeadFacts::default(),
@@ -744,10 +818,10 @@ pub fn collect_local(
         // read before the open Changes: they are basic facts, and the Changes can use up the time of the run.
         // A failure is reported after them, as before.
         let read = match opts.change_deadline {
-            None => changes(&repo, true).map(Some),
+            None => report_changes(&repo, true, &Arc::default()).map(Some),
             Some(shared) => {
                 let deadline = shared.min(Instant::now() + CHANGES_BUDGET);
-                changes_until(&repo, true, deadline)
+                changes_until_inner(&repo, true, deadline, true)
             }
         };
         (s.open_changes, s.hotspots) = crate::change::local_review::open_changes(
@@ -1402,6 +1476,33 @@ pub fn collect_notices(gh: &GithubState, extra: &[Notice], list: &[RepoStatus]) 
             ));
         }
         notices.extend(status_review::notices(s));
+    }
+    let unreadable: BTreeSet<_> = list
+        .iter()
+        .flat_map(|s| s.changes.unreadable_submodules.iter())
+        .collect();
+    for path in &unreadable {
+        if list
+            .iter()
+            .any(|s| s.error.is_some() && s.checkout_path.starts_with(path))
+            || unreadable
+                .iter()
+                .any(|other| other != path && other.starts_with(path))
+        {
+            continue;
+        }
+        let name = p2s(path);
+        notices.push(Notice {
+            code: "submodule-unreadable",
+            source: "submodules",
+            repos: vec![esc(&name)],
+            message: format!(
+                "{}: submodule status unreadable; inspect with stw status {}",
+                esc(&name),
+                esc(&shell_word(&name))
+            ),
+            count: 1,
+        });
     }
     notices.extend(status_review::rate_limit_notice(list));
     notices.extend(extra.iter().cloned());

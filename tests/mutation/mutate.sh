@@ -87,9 +87,7 @@ m R1 "a failed non-https fetch is reported as a plain failure" src/sync/fetch.rs
   '        Some(u) if u.scheme != Scheme::Https => Fetch::Unsupported(format!(' '        Some(u) if false && u.scheme != Scheme::Https => Fetch::Unsupported(format!(' \
   remote_kinds network_remotes_of_gix_fail_typed_without_any_program
 m C1 "an unreadable repository does not change the exit code" src/cli/status.rs \
-  '    Ok(if list.iter().any(|s| s.error.is_some()) {
-        exit::FAILED' '    Ok(if false {
-        exit::FAILED' \
+  '    Ok(if failed { exit::FAILED } else { exit::OK })' '    Ok(if false { exit::FAILED } else { exit::OK })' \
   cli a_repository_that_cannot_be_read_exits_1_in_every_command
 m C2 "unknown --repo names are ignored" src/cli/common.rs \
   "if let Some(bad) = c.repos.iter().find(|n| !known.contains(n)) {" "if let Some(bad) = c.repos.iter().find(|n| false && !known.contains(n)) {" \
@@ -1147,9 +1145,7 @@ m SH9 "refused paths are not a notice of tidy apply" src/cli/tidy.rs \
         print_notices(&ws.rejected);" "print!(\"{}\", tidy_apply::apply_render_human(&aopts.run_id, &list));" \
   submodule_paths tidy_apply_notes_refused_paths_and_does_not_touch_them
 m SH10 "a refused path makes status exit 1" src/cli/status.rs \
-  '    Ok(if list.iter().any(|s| s.error.is_some()) {
-        exit::FAILED' '    Ok(if list.iter().any(|s| s.error.is_some()) || !ws.rejected.is_empty() {
-        exit::FAILED' \
+  '    Ok(if failed { exit::FAILED } else { exit::OK })' '    Ok(if failed || !ws.rejected.is_empty() { exit::FAILED } else { exit::OK })' \
   submodule_paths status_notes_refused_paths_without_a_repository_entry
 m SH11 "sync --apply without --submodules fails on a refused path" src/sync/submodules.rs \
   "        if o.submodules {

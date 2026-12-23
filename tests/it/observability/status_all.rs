@@ -724,6 +724,10 @@ fn a_full_page_is_a_lower_bound() {
 fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
     let s = setup();
     std::fs::write(s.n.join(".git"), "gitdir: /nonexistent/stw/none\n").unwrap();
+    std::fs::write(s.ws.join("ws.txt"), "changed\n").unwrap();
+    // The strict reader used by operations that need a trustworthy worktree stays strict.
+    let root = stw::repo::open(&s.ws).unwrap();
+    assert!(stw::status::changes(&root, true).is_err());
     let r = all(&s, &[]);
     assert_eq!(r.code, 1, "{}{}", r.out, r.err);
     let ls = rows(&r.out);
@@ -740,20 +744,124 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
     assert_eq!(repo(&v, "c/n")["reasons"], json!(["error"]));
     assert_eq!(repo(&v, "c/n")["stack"], Value::Null);
     assert_eq!(repo(&v, "c/n")["kind"], "submodule");
-    // the full check looks into the submodules: the parents of the unreadable submodule cannot be read either
-    for (key, sub) in [(".", "c"), ("c", "n")] {
-        assert_eq!(repo(&v, key)["state"], "error", "{key}");
-        assert_eq!(
-            repo(&v, key)["error"],
-            format!("Could not determine status for submodule at \"{sub}\""),
-            "{key}"
-        );
+    for key in [".", "c"] {
+        assert_ne!(repo(&v, key)["state"], "error", "{key}");
+        assert!(repo(&v, key)["error"].is_null(), "{key}");
     }
+    assert!(repo(&v, ".")["changes"]["unstaged"].as_u64().unwrap() >= 1);
+    for args in [
+        &["status", "--offline", "--json"][..],
+        &["tidy", "plan", "--offline", "--json"][..],
+    ] {
+        let report = run(&s.w, &s.ws, None, args);
+        assert_eq!(report.code, 1, "{}{}", report.out, report.err);
+        let doc = report.json();
+        let by_name = |name| {
+            doc["repos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["name"] == name)
+                .unwrap()
+        };
+        assert!(by_name("ws")["error"].is_null(), "{doc}");
+        assert!(by_name("c")["error"].is_null(), "{doc}");
+        assert!(by_name("c/n")["error"].is_string(), "{doc}");
+    }
+}
+
+#[test]
+fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
+    let (s, _) = grouped();
+    std::fs::write(
+        s.n.join(".git"),
+        format!("gitdir: {}\n", s.w.p("missing").display()),
+    )
+    .unwrap();
+    for (cwd, args) in [
+        (&s.ws, vec!["status", "--repo", "ws", "--offline", "--json"]),
+        (
+            &s.w.base,
+            vec!["status", "grp", "--depth", "1", "--offline", "--json"],
+        ),
+    ] {
+        let report = run(&s.w, cwd, None, &args);
+        assert_eq!(report.code, 1, "{}{}", report.out, report.err);
+        let doc = report.json();
+        assert!(doc["repos"][0]["error"].is_null(), "{doc}");
+        let notices: Vec<_> = doc["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|notice| notice["code"] == "submodule-unreadable")
+            .collect();
+        assert_eq!(notices.len(), 1, "{doc}");
+        assert!(notices[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("stw status"));
+    }
+    let text = run(&s.w, &s.ws, None, &["status", "--repo", "ws", "--offline"]);
+    assert_eq!(text.code, 1);
     assert!(
-        r.out.ends_with("\n\n3 of 3 repositories need attention\n"),
+        text.out.contains("submodule status unreadable"),
         "{}",
-        r.out
+        text.out
     );
+    assert!(text.out.contains("inspect with stw status"), "{}", text.out);
+    let report = run(
+        &s.w,
+        &s.ws,
+        None,
+        &["status", "--repo", "c/n", "--offline", "--json"],
+    );
+    assert_eq!(report.code, 1, "{}{}", report.out, report.err);
+    assert_eq!(report.json()["repos"][0]["state"], "error");
+}
+
+#[test]
+fn two_unreadable_submodules_are_reported_separately() {
+    let s = setup();
+    s.w.git(
+        &s.ws,
+        &[
+            "submodule",
+            "add",
+            "-q",
+            s.w.p("n.git").to_str().unwrap(),
+            "other",
+        ],
+    );
+    s.w.git(&s.ws, &["commit", "-q", "-m", "add other"]);
+    for child in [&s.n, &s.ws.join("other")] {
+        std::fs::write(
+            child.join(".git"),
+            format!("gitdir: {}\n", s.w.p("missing").display()),
+        )
+        .unwrap();
+    }
+    let full = all(&s, &["--json"]);
+    assert_eq!(full.code, 1, "{}{}", full.out, full.err);
+    let doc = full.json();
+    assert!(repo(&doc, ".")["error"].is_null());
+    assert_eq!(repo(&doc, "c/n")["state"], "error");
+    assert_eq!(repo(&doc, "other")["state"], "error");
+    let filtered = run(
+        &s.w,
+        &s.ws,
+        None,
+        &["status", "--repo", "ws", "--offline", "--json"],
+    );
+    assert_eq!(filtered.code, 1, "{}{}", filtered.out, filtered.err);
+    let doc = filtered.json();
+    assert!(doc["repos"][0]["error"].is_null());
+    let notices: Vec<_> = doc["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|notice| notice["code"] == "submodule-unreadable")
+        .collect();
+    assert_eq!(notices.len(), 2, "{doc}");
 }
 
 #[test]
@@ -981,10 +1089,7 @@ fn a_server_that_cannot_be_reached_is_unreachable() {
 #[test]
 fn a_read_past_the_deadline_is_a_timeout() {
     let api = FakeRoutes::start(|_, _| (200, vec![], "[]".into()));
-    assert_eq!(
-        class_at(&api.url, Some(Duration::ZERO)).word(),
-        "timeout"
-    );
+    assert_eq!(class_at(&api.url, Some(Duration::ZERO)).word(), "timeout");
 }
 
 #[test]
@@ -1029,7 +1134,11 @@ fn stack_links_count_configured_local_parents_even_when_a_branch_has_no_tip() {
     let c = &s.c;
     s.w.git(
         c,
-        &["symbolic-ref", "refs/heads/pending", "refs/heads/not-created"],
+        &[
+            "symbolic-ref",
+            "refs/heads/pending",
+            "refs/heads/not-created",
+        ],
     );
     set_parent(&s, c, "pending", "main");
     let repo = stw::repo::open(c).unwrap();
@@ -1439,7 +1548,9 @@ fn a_refused_gitlink_path_is_reported_below_the_key_of_its_repository() {
     );
     let bounded = at(&s, &s.w.base, &["grp"], &["--json", "--depth", "1"]).json();
     assert!(
-        bounded["rejected_paths"].as_array().is_none_or(|paths| paths.is_empty()),
+        bounded["rejected_paths"]
+            .as_array()
+            .is_none_or(|paths| paths.is_empty()),
         "{bounded}"
     );
     let v = at(&s, &s.w.base, &["grp/ws"], &["--json"]).json();

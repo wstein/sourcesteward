@@ -692,8 +692,9 @@ listed`; source `scan`, `<key>: repositories below depth <n> not listed`, for a 
 A refused gitlink path (`rejected_paths`, notice `rejected-path`) is named below the key of its repository, once.
 
 `stw status` (with and without a PATH) looks into the submodules of every repository: a submodule whose HEAD or work tree differs from the gitlink
-of its parent is an `unstaged` path of the parent, and a submodule that cannot be read makes its parent unreadable (its row is an error row).
-`sync` and `sync restore` check submodules as before (see deviation 14).
+of its parent is an `unstaged` path of the parent. An unreadable submodule has its own error row; its parent retains the counts of the paths that could be read.
+When filtering or limiting the view hides the unreadable submodule, a `submodule-unreadable` notice names its path and a command to inspect it.
+The exit code is 1 in either case. `sync`, `sync restore` and `tidy apply` keep their existing checks (see deviation 14).
 
 Deviations from the spike and from Go, one by one:
 
