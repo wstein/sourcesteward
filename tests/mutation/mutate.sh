@@ -2600,6 +2600,9 @@ m AL7 'the links count every branch' src/status_all.rs \
 m AL8 'a cycle of local upstreams is not noticed' src/status_all.rs \
   '        if seen.contains(&parent) {' '        if false && seen.contains(&parent) {' \
   status_all a_cycle_of_local_upstreams_ends_the_chain_with_a_notice
+m AL60 'a cycle outside the current branch is not noticed' src/status_all.rs \
+  '        seen.push(parent.clone());' '        seen.push(branch.to_string());' \
+  status_all a_cycle_that_does_not_pass_the_current_branch_ends_the_chain_at_the_repeated_branch
 m AL9 'the status of a parent does not count its changed submodules' src/status.rs \
   '    if ignore_submodule_changes {
         // `--ignore-submodules=all`: a submodule is not looked into, so one that cannot be read does not make its parent unreadable' '    if true {
