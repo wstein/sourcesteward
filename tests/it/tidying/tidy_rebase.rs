@@ -1472,6 +1472,23 @@ fn similarity_is_not_used_without_the_neighbours_on_both_sides_of_one_free_posit
     let r = run(&fx, last(&g3), last(&br));
     assert_eq!(r.mapped, 2);
     assert_eq!(r.by_similarity, 0);
+    // The first commit has no neighbour before it.
+    let g4 = land(
+        &fx,
+        b,
+        &[C {
+            name: "Other",
+            mail: "o@example.com",
+            subject: b"unrelated".to_vec(),
+            ..list[0].clone()
+        }],
+        MERGE_SECS,
+    );
+    let l4 = land(&fx, last(&g4), &list[1..], MERGE_SECS + 10);
+    let r = run(&fx, last(&l4), last(&br));
+    assert_eq!(r.mapped, 2);
+    assert!(r.mapping[0].main.is_none());
+    assert_eq!(r.by_similarity, 0);
 }
 
 #[test]
