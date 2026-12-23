@@ -1037,6 +1037,34 @@ mod esc_tests {
     }
 
     #[test]
+    fn short_repository_names_use_only_the_needed_column_width() {
+        let rows: Vec<_> = ["a", "abcde"]
+            .iter()
+            .map(|name| {
+                let mut row = super::blank(name.to_string(), name.to_string());
+                row.error = Some("unreadable".into());
+                row
+            })
+            .collect();
+        let output = super::render_human(
+            &[],
+            &rows,
+            "",
+            &super::View {
+                icons: super::Icons::Ascii,
+                long: false,
+                diagnostics: "",
+            },
+        );
+        assert!(
+            output.contains("  a     error\n  abcde error\n"),
+            "{output}"
+        );
+        assert!(output.contains("! a     (detached"), "{output}");
+        assert!(output.contains("! abcde (detached"), "{output}");
+    }
+
+    #[test]
     fn long_repository_names_have_bounded_table_columns() {
         let name = "n".repeat(200);
         let mut row = super::blank(name.clone(), name.clone());
@@ -1746,15 +1774,21 @@ fn card(s: &RepoStatus) -> Vec<String> {
 /// rules block `rules` (already rendered, may be empty), then the summary line.
 pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: &View) -> String {
     let icons = view.icons;
+    let names: Vec<_> = list.iter().map(|s| table_name(&s.name, 40)).collect();
+    let name_width = names
+        .iter()
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0);
     let mut out = counts_block(list);
     out.push('\n');
     let mut attention = 0;
     let mut todo = String::new();
-    for s in list {
+    for (s, name) in list.iter().zip(&names) {
         let rs = reasons(s);
         if !rs.is_empty() {
             attention += 1;
-            todo += &format!("  {:<40} {}\n", table_name(&s.name, 40), rs.join(", "));
+            todo += &format!("  {name:<name_width$} {}\n", rs.join(", "));
             if view.long {
                 for r in &rs {
                     todo += &format!("    - {r}: {}\n", explain(s, r));
@@ -1771,7 +1805,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
     out.push('\n');
     out += &format!("Repositories ({})\n", list.len());
     let mut predictions_left = MAX_PREDICTIONS;
-    for s in list {
+    for (s, name) in list.iter().zip(&names) {
         let rs = reasons(s);
         let attn = !rs.is_empty();
         let mark = if s.error.is_some() {
@@ -1835,11 +1869,7 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
             l += &format!("  {ch}");
             l
         };
-        out += &format!(
-            "{mark}{:<40} {:<30} {line}\n",
-            table_name(&s.name, 40),
-            esc(&where_)
-        );
+        out += &format!("{mark}{name:<name_width$} {:<30} {line}\n", esc(&where_));
         for broken in &s.broken_refs {
             out += &format!("    {}\n", broken.text());
         }
