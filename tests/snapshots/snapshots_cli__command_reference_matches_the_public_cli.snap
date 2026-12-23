@@ -3908,6 +3908,10 @@ Options:
           Print help (see a summary with '-h')
 
 Select --all or one or more categories when polling. --status reads saved state.
+A --stream or --until-event run that ends says on stderr why, what a next run still sees and how to start it again.
+A second Ctrl-C ends it at once.
+With --all, discussions that are switched off and a wiki that cannot be read are named once on stderr, not errors.
+
 Event kinds emitted by the watcher:
   --branch NAME / --all-branches: branch-head-changed
   --prs: new-pr, head-changed, ready-state-changed, base-changed, merged, closed
