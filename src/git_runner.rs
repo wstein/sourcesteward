@@ -2148,17 +2148,18 @@ impl Runner {
             // A clean worktree can have stale index stat data. Refresh it without staging content;
             // an actual change or a failed refresh must still stop the move.
             let remaining = || remaining_move_time(end, Instant::now(), within);
-            self.run_limited(
-                repo,
-                Op::Worktree(WorktreeOp::RefreshIndex {
-                    // ResetKeep callers deliberately tolerate a moved submodule; MoveHead remains strict.
-                    ignore_submodules: matches!(op, Op::ResetKeep { .. }),
-                }),
-                None,
-                remaining()?,
-            )?;
-            // Do not start the move if the shared deadline expired during the refresh.
-            let _ = remaining()?;
+            refresh_before_move(remaining, |budget| {
+                self.run_limited(
+                    repo,
+                    Op::Worktree(WorktreeOp::RefreshIndex {
+                        // ResetKeep callers deliberately tolerate a moved submodule; MoveHead remains strict.
+                        ignore_submodules: matches!(op, Op::ResetKeep { .. }),
+                    }),
+                    None,
+                    budget,
+                )?;
+                Ok(())
+            })?;
         }
         let mut cmd = Command::new(exe);
         cmd.args(argv).current_dir(repo);
@@ -2769,6 +2770,16 @@ fn mask_authorization(s: &str) -> String {
         .collect()
 }
 
+fn refresh_before_move(
+    remaining: impl Fn() -> std::result::Result<Option<Duration>, GitError>,
+    refresh: impl FnOnce(Option<Duration>) -> std::result::Result<(), GitError>,
+) -> std::result::Result<(), GitError> {
+    refresh(remaining()?)?;
+    // Do not start the move if the shared deadline expired during the refresh.
+    let _ = remaining()?;
+    Ok(())
+}
+
 fn remaining_move_time(
     end: Option<Instant>,
     now: Instant,
@@ -2785,7 +2796,8 @@ fn remaining_move_time(
 
 #[cfg(test)]
 mod refresh_deadline {
-    use super::{remaining_move_time, Duration, GitError, Instant};
+    use super::{refresh_before_move, remaining_move_time, Duration, GitError, Instant};
+    use std::cell::Cell;
 
     #[test]
     fn change_move_remaining_budget_for_refresh() {
@@ -2801,6 +2813,22 @@ mod refresh_deadline {
             Some(Duration::from_secs(3))
         );
         assert_eq!(remaining_move_time(None, start, None).unwrap(), None);
+    }
+
+    #[test]
+    fn the_move_refresh_rechecks_the_shared_deadline_after_refresh_returns() {
+        let start = Instant::now();
+        let budget = Duration::from_secs(5);
+        let now = Cell::new(start + Duration::from_secs(2));
+        let result = refresh_before_move(
+            || remaining_move_time(Some(start + budget), now.get(), Some(budget)),
+            |left| {
+                assert_eq!(left, Some(Duration::from_secs(3)));
+                now.set(start + budget);
+                Ok(())
+            },
+        );
+        assert!(matches!(result, Err(GitError::Timeout { secs: 5 })));
     }
 
     #[test]
