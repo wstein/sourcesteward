@@ -1878,8 +1878,9 @@ Not undone, and named in the output: removed worktrees and their ignored files (
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/ (for the HEAD
 of a change worktree: refs/stw/op-head/). An interrupted undo that can no longer be finished because a ref moved is
 closed as failed when nothing of it was done; `--abort` closes it in any case and changes no ref; when every ref stands
-at its value already, `--abort` completes the undo instead (then `stw redo` works). A damaged journal record is named and
-skipped. `stw redo` puts an undone operation back.
+at its value already, `--abort` completes the undo instead (then `stw redo` works). For a saved stand of a change,
+`--abort` finishes the run once the saved head moved. A damaged journal record is named and skipped. `stw redo` puts an
+undone operation back.
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through
@@ -1945,8 +1946,8 @@ operations are the ones `stw undo` covers: `sync`, `tidy`, `restack`, `change co
 A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/ (for the
 HEAD of a change worktree: refs/stw/op-head/). A redo that can no longer be finished because a ref moved is closed as
 failed when nothing of it was done; `--abort` closes it in any case and changes no ref; when every ref stands at its
-value already, `--abort` completes the redo instead. The journal keeps the undo and its operation as long as the undo is
-kept (30 days and at least 50 operations).
+value already, `--abort` completes the redo instead (a saved stand: once the saved head moved). The journal keeps the
+undo and its operation as long as the undo is kept (30 days and at least 50 operations).
 
 Exit codes:
   0  done, also when there was nothing to do; a --dry-run that would go through

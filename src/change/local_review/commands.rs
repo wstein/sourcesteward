@@ -1715,8 +1715,6 @@ pub(crate) fn topic_review(repo: &std::path::Path, change: &str) -> TopicReview 
     }
 }
 
-/// The gate of `stw change publish`: the saved head `tip` passes `review check`; the request of a landed
-/// change is closed by the landing, which the gate accepts (the CLEAR on the exact head still decides).
 /// Is a review of the saved head requested and not yet answered with a CLEAR or findings?
 pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change::Result<bool> {
     let checked = (|| -> Result<bool> {
@@ -1742,6 +1740,8 @@ pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change:
     })
 }
 
+/// The gate of `stw change publish`: the saved head `tip` passes `review check`; the request of a landed
+/// change is closed by the landing, which the gate accepts (the CLEAR on the exact head still decides).
 pub(in crate::change) fn published_gate(
     ctx: &Ctx,
     cid: &str,

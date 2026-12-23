@@ -103,12 +103,16 @@ was given for, so the new head needs its own review.
 
 A commit or absorb of the worktree that is older than a save is part of that saved stand and is not offered on its own.
 The first saved stand has none before it (`stw change abandon` gives up the change).
+After the undo of a commit and then of a save, `stw redo` brings back the save only: the redo of the commit is refused as
+`moved-since`.
 
 Refused, and nothing changes: `change-closed` (landed or abandoned), `published`, `review-running` (a review of the head
 is requested and not answered), `claimed-by-other`, `foreign-operation`, `moved-since` (a commit on top of the saved
 head, or a later save), `dirty-worktree` (a tracked file is changed), `file-in-the-way`, `operation-in-progress`,
-`worktree-on-branch`. An interrupted run is finished by the next `stw undo`; until then a `change save` refuses the old
-head as `head-seen-before`. An older `stw` does not read these records.
+`worktree-on-branch`. An interrupted run is finished by the next `stw undo` (or `stw redo`); it runs the same checks of
+the files first. `--abort` closes it only while the saved head has not moved; once it has, `--abort` finishes the run,
+so that saved head, worktree and local state agree. Both are for the owner of a claimed change. An older `stw` does not
+read these records.
 
 ## `stw redo`
 
@@ -129,7 +133,7 @@ undo named by its ID (`stw redo ID`; the ID is printed by `stw undo` and listed 
 - `sync` redo (and `sync` undo) refuses with `file-in-the-way` when an untracked or ignored file or directory stands
   where the operation puts a file.
 - `stw undo --abort` and `stw redo --abort` complete the interrupted record when every ref stands at its value
-  already, so the way back stays open.
+  already, so the way back stays open. A [saved stand](#a-saved-stand) is different: see there.
 - A redo that was killed leaves a record that the next `stw redo` finishes; `stw redo --abort` closes it and changes
   no ref. An interrupted undo is finished by `stw undo` first, an interrupted redo by `stw redo`.
 - The journal keeps an operation and its undo for as long as a kept undo or redo names them, so the 30 days and
