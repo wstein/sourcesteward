@@ -1099,6 +1099,27 @@ fn a_continued_undo_or_redo_of_a_sync_overwrites_no_ignored_file() {
     }
 }
 
+#[test]
+fn a_continued_undo_or_redo_of_a_sync_refuses_a_changed_tracked_file() {
+    for cmd in ["undo", "redo"] {
+        let (fx, old, new) = behind();
+        sync(&fx);
+        let from = if cmd == "redo" {
+            ok(&undo(&fx, &[]));
+            old
+        } else {
+            new
+        };
+        let o = fx.stw_at(&fx.r, &[cmd], &[("STW_UNDO_KILL_AT", "before-reset")]);
+        assert_eq!(o.rc, -1, "{}\n{}", o.out, o.err);
+        // `reset --keep` alone would carry this change over
+        std::fs::write(fx.r.join("a.txt"), "changed\n").unwrap();
+        refused(&fx.stw_at(&fx.r, &[cmd], &[]), "dirty-worktree");
+        assert_eq!(rev(&fx, "HEAD"), from, "{cmd}");
+        assert_eq!(fs_read(&fx, "a.txt"), "changed\n", "{cmd}");
+    }
+}
+
 fn fs_read(fx: &Fx, p: &str) -> String {
     std::fs::read_to_string(fx.r.join(p)).unwrap()
 }
