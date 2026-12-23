@@ -170,3 +170,49 @@ fn ancestry_agrees_with_git_when_descendants_have_older_dates() {
         );
     }
 }
+
+#[test]
+fn ancestry_respects_a_shallow_boundary_even_with_parent_objects_present() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = gix::init(dir.path()).unwrap();
+    let root = commit(&repo, None, 1, "root");
+    let tip = commit(&repo, Some(root), 2, "tip");
+    assert!(is_ancestor(&repo, root, tip).unwrap());
+    std::fs::write(repo.git_dir().join("shallow"), format!("{tip}\n")).unwrap();
+    let shallow = gix::open(dir.path()).unwrap();
+    assert!(shallow.has_object(root));
+    assert!(!is_ancestor(&shallow, root, tip).unwrap());
+}
+
+#[test]
+fn ancestry_respects_changed_parent_history_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = gix::init(dir.path()).unwrap();
+    let first = commit(&repo, None, 1, "first root");
+    let second = commit(&repo, None, 2, "second root");
+    let tip = commit(&repo, Some(first), 3, "tip");
+    let changed = commit(&repo, Some(second), 4, "changed tip");
+    assert!(is_ancestor(&repo, first, tip).unwrap());
+    let status = std::process::Command::new("git")
+        .current_dir(dir.path())
+        .args(["replace", &tip.to_string(), &changed.to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let reopened = gix::open(dir.path()).unwrap();
+    for (root, expected) in [(first, false), (second, true)] {
+        let code = std::process::Command::new("git")
+            .current_dir(dir.path())
+            .args([
+                "merge-base",
+                "--is-ancestor",
+                &root.to_string(),
+                &tip.to_string(),
+            ])
+            .status()
+            .unwrap()
+            .code();
+        assert_eq!(code, Some(if expected { 0 } else { 1 }));
+        assert_eq!(is_ancestor(&reopened, root, tip).unwrap(), expected);
+    }
+}
