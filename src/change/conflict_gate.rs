@@ -8,7 +8,8 @@ use gix::bstr::ByteSlice;
 use gix::ObjectId;
 
 use super::defaults::{default_names, default_tips, named, Landed};
-use super::{conflict_records, store::Ctx, Refusal, Result};
+use super::store::{Change, Ctx};
+use super::{conflict_records, Refusal, Result};
 use crate::conflicts::record::{decode_path, Record, State};
 use crate::repo::is_ancestor;
 
@@ -87,6 +88,22 @@ fn open_at(ctx: &Ctx, record: &Record, tip: ObjectId) -> Result<bool> {
         (State::Resolved, Some(by)) => !is_ancestor(&ctx.repo, by, tip)?,
         _ => true,
     })
+}
+
+/// The files of `change` that are in conflict at its saved head, sorted. A conflict that the target already has is
+/// still one of the Change that made it.
+pub(super) fn open_paths(ctx: &Ctx, change: &Change) -> Result<Vec<String>> {
+    let mut found = BTreeSet::new();
+    for record in records(ctx)? {
+        if record.change == change.id
+            && open_at(ctx, record, change.head)?
+            && arrives(ctx, record.commit, &[], change.head)?
+        {
+            let paths = record.paths.iter().filter_map(|p| decode_path(&p.path));
+            found.extend(paths.map(|p| String::from_utf8_lossy(&p).into_owned()));
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// Refuse the way of `tip` to a branch that has `targets`, while a conflict commit or a new marker line would arrive

@@ -2132,6 +2132,14 @@ pub(super) fn status_row(
         "topic": subject.change.topic(),
         "claim": crate::change::claim::claim_json(ctx, &subject.change.id),
     });
+    // a conflict that is kept in the commits shows whatever the phase is
+    if !subject.change.closed {
+        match crate::change::conflict_gate::open_paths(ctx, &subject.change) {
+            Ok(paths) if paths.is_empty() => {}
+            Ok(paths) => row["conflicts"] = json!(paths),
+            Err(refusal) => row["conflicts_unknown"] = json!(refusal.message),
+        }
+    }
     // Why the Change does not land as it is: the code, one sentence and the next command. A landable Change has none.
     let mut blocker: Option<(String, String, String)> = land_blocker.map(|code| {
         let (reason, next) = blocker_text(ctx, &subject.change, code);

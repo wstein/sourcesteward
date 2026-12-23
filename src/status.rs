@@ -2436,6 +2436,13 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
                     out.push_str(&format!(" · {count} {label}"));
                 }
             }
+            if let Some(files) = row["conflicts"].as_array() {
+                let files: Vec<String> = files.iter().filter_map(Value::as_str).map(esc).collect();
+                out.push_str(&format!(" · conflict in {}", files.join(", ")));
+            }
+            if let Some(why) = row["conflicts_unknown"].as_str() {
+                out.push_str(&format!(" · conflicts unknown: {}", esc(why)));
+            }
             if row["workflow"]["next_action"] == "save" {
                 out.push_str(" · unsaved work");
             }

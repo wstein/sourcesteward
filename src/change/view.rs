@@ -275,6 +275,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     let mut doc = describe(ctx, &change)?;
     let short_id = shortid::Index::load(ctx)?.short(&change.id).to_string();
     doc["short_id"] = json!(short_id);
+    doc["conflicts"] = json!(super::conflict_gate::open_paths(ctx, &change)?);
     let label_state = change.labels();
     let facts = |kinds: &[&str]| -> Vec<Value> {
         change.meta["facts"]
@@ -380,6 +381,17 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             let values = label_state.labels();
             let _ = writeln!(text, "  {:<15} {}", "labels", values.join(" "));
         }
+    }
+    let conflicted: Vec<String> = doc["conflicts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(display_text)
+        .map(|path| path.to_string())
+        .collect();
+    if !conflicted.is_empty() {
+        let _ = writeln!(text, "  {:<15} {}", "conflict in", conflicted.join(", "));
     }
     if label_state.invalid > 0 {
         let _ = writeln!(
