@@ -521,7 +521,9 @@ pub enum WorktreeOp {
     /// worktree is closed). Read-only.
     StatusAll,
     /// Refresh cached stat data without staging content, before moving a clean worktree.
-    RefreshIndex,
+    RefreshIndex {
+        ignore_submodules: bool,
+    },
     /// `git reset --keep <target> --` in a clean detached worktree: move it to the rebased commits of
     /// `stw change land`. Own process group, so that Ctrl-C does not stop it halfway.
     MoveHead {
@@ -728,7 +730,13 @@ impl WorktreeOp {
                 args
             }
             Self::MoveWorktree { from, to } => v(&["worktree", "move", "--", from, to]),
-            Self::RefreshIndex => v(&["update-index", "--refresh"]),
+            Self::RefreshIndex { ignore_submodules } => {
+                if *ignore_submodules {
+                    v(&["update-index", "--ignore-submodules", "--refresh"])
+                } else {
+                    v(&["update-index", "--refresh"])
+                }
+            }
             Self::MoveHead { target } => v(&["reset", "--keep", "--quiet", target.as_str(), "--"]),
             Self::Materialize { checkpoint, .. } => {
                 v(&["read-tree", "--reset", "-u", checkpoint.as_str()])
@@ -871,7 +879,7 @@ impl Op {
             | Op::CommitSubmodule { .. }
             | Op::SyncMerge { .. }
             | Op::LandFastForward { .. }
-            | Op::Worktree(WorktreeOp::RefreshIndex)
+            | Op::Worktree(WorktreeOp::RefreshIndex { .. })
             | Op::ResetKeep { .. } => Version(2, 36, 0),
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
@@ -2150,7 +2158,10 @@ impl Runner {
             };
             self.run_limited(
                 repo,
-                Op::Worktree(WorktreeOp::RefreshIndex),
+                Op::Worktree(WorktreeOp::RefreshIndex {
+                    // ResetKeep callers deliberately tolerate a moved submodule; MoveHead remains strict.
+                    ignore_submodules: matches!(op, Op::ResetKeep { .. }),
+                }),
                 None,
                 remaining()?,
             )?;
@@ -2217,7 +2228,7 @@ impl Runner {
         // `push --porcelain` and `update-index --refresh` report their errors on stdout.
         if matches!(
             op,
-            Op::Worktree(WorktreeOp::RefreshIndex)
+            Op::Worktree(WorktreeOp::RefreshIndex { .. })
                 | Op::PublishBranch { .. }
                 | Op::DataPush { .. }
                 | Op::PushFastForward { .. }

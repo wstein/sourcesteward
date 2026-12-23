@@ -713,7 +713,9 @@ fn change_move_real_git_refreshes_cached_metadata_and_refuses_changed_content() 
         .set_modified(old)
         .unwrap();
     let runner = real_runner(t.path());
-    let refresh = Op::Worktree(WorktreeOp::RefreshIndex);
+    let refresh = Op::Worktree(WorktreeOp::RefreshIndex {
+        ignore_submodules: false,
+    });
     runner.run(&repo, refresh.clone()).unwrap();
     assert_ne!(std::fs::read(&index).unwrap(), before);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "original\n");
@@ -727,6 +729,47 @@ fn change_move_real_git_refreshes_cached_metadata_and_refuses_changed_content() 
         "ordinary edited content\n"
     );
     assert_eq!(rev(&repo, "HEAD"), head);
+}
+
+#[test]
+fn change_move_real_git_refresh_respects_a_moved_submodule() {
+    if !real_git_available() {
+        eprintln!("git not installed: not run");
+        return;
+    }
+    let t = tmp();
+    let repo = t.path().join("repo");
+    let sub = repo.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&sub, &["init", "-q", "-b", "main"]);
+    std::fs::write(sub.join("note"), "first\n").unwrap();
+    git(&sub, &["add", "note"]);
+    git(&sub, &["commit", "-qm", "first"]);
+    std::fs::write(
+        repo.join(".gitmodules"),
+        "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("file.txt"), "original\n").unwrap();
+    git(&repo, &["add", ".gitmodules", "file.txt", "sub"]);
+    git(&repo, &["commit", "-qm", "base"]);
+    let head = rev(&repo, "HEAD");
+    std::fs::write(sub.join("note"), "second\n").unwrap();
+    git(&sub, &["add", "note"]);
+    git(&sub, &["commit", "-qm", "second"]);
+    let moved = rev(&sub, "HEAD");
+    let runner = real_runner(t.path());
+    let refresh = |ignore_submodules| Op::Worktree(WorktreeOp::RefreshIndex { ignore_submodules });
+    assert!(runner.run(&repo, refresh(false)).is_err());
+    runner.run(&repo, refresh(true)).unwrap();
+    assert_eq!(rev(&repo, "HEAD"), head);
+    assert_eq!(rev(&sub, "HEAD"), moved);
+    std::fs::write(repo.join("file.txt"), "changed content\n").unwrap();
+    let err = runner.run(&repo, refresh(true)).unwrap_err();
+    assert!(err.to_string().contains("file.txt"), "{err}");
+    assert_eq!(rev(&repo, "HEAD"), head);
+    assert_eq!(rev(&sub, "HEAD"), moved);
 }
 
 #[test]
@@ -1547,7 +1590,11 @@ fn change_move_reset_keep_refreshes_index_metadata() {
         .filter(|line| line.starts_with("ARGV "))
         .collect();
     assert_eq!(argv.len(), 2, "expected refresh and then reset");
-    assert!(argv[0].ends_with(" update-index --refresh"), "{}", argv[0]);
+    assert!(
+        argv[0].ends_with(" update-index --ignore-submodules --refresh"),
+        "{}",
+        argv[0]
+    );
     assert!(argv[1].contains(" reset --keep --quiet "), "{}", argv[1]);
 }
 
