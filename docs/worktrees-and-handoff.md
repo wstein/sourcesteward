@@ -896,6 +896,20 @@ was fast-forwarded by hand to the reviewed head, run `land` without `--reviewed`
 to close the Change; `--reviewed` refuses that state with
 `reviewed-land-target-has-head`. Ordinary landing remains available through the existing command.
 
+## What an open conflict blocks
+
+`stw change land` (also with `--dry-run` and `--reviewed`), `stw change prepare`, `stw change publish` and
+`stw review start` refuse a Change with the code `conflicted` while a conflict recorded for it is open in a commit
+between its base and its head. The message names the files and the commit. A record of a commit that is no longer in
+that range, after `stw undo` for example, blocks nothing. No `stw` command records a conflict yet.
+
+They also refuse with `conflict-markers` when the range brings a new whole marker line of `stw`, with or without a
+record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven characters and nothing after
+the numbers. Resolve the block. An example of such a line in documentation or a test passes when it is indented, or
+when anything else stands on the line. A line that the base already had passes, also in another file.
+
+An older `stw` does not know these refusals.
+
 ## Land a topic branch: `stw topic plan` and `stw topic apply`
 
 `stw topic plan BRANCH --pr N --out FILE [--github OWNER/NAME] [-C PATH]` reads and writes one plan file outside the

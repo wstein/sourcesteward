@@ -10,6 +10,8 @@ pub mod add;
 pub mod auth;
 pub mod carryover;
 mod change;
+#[doc(hidden)]
+pub use change::record_conflict;
 mod check_runner;
 pub mod cli;
 pub(crate) mod conflict_report;

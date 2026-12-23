@@ -177,11 +177,22 @@ fn collect_pins(
     Ok(())
 }
 
+/// The last event of every conflict commit of a Change; none when nothing was ever recorded.
+pub(super) fn current(ctx: &Ctx, change: &str) -> Result<Vec<Record>> {
+    let previous = ctx.reference(&format!("{RECORDS}{change}"))?;
+    let mut latest = BTreeMap::new();
+    for entry in existing_entries(&ctx.repo, previous, change)? {
+        let blob = ctx.repo.find_blob(entry.oid)?;
+        let record: Record = serde_json::from_slice(&blob.data)?;
+        latest.insert(record.commit, record);
+    }
+    Ok(latest.into_values().collect())
+}
+
 /// Stage one or more events for a single Change, in order. Returned exact
 /// ref leases must be committed with the Change's head/metadata updates in
 /// `Ctx::update_refs`; do not commit this batch separately in a replay.
 /// Each event gets its own append-only commit and a numbered P0 JSON entry.
-#[allow(dead_code)] // called by the subsequent replay/resolve packages
 pub(super) fn stage(ctx: &Ctx, records: &[Record]) -> Result<Vec<RefUpdate>> {
     let first = records
         .first()

@@ -325,6 +325,7 @@ pub fn publish(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             format!("stw change save {cid}"),
         ));
     }
+    super::conflict_gate::require_none(ctx, cid, change.base()?, tip)?;
     super::local_review::published_gate(ctx, cid, tip)?;
     let base = ["main", "master"]
         .into_iter()

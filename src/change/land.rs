@@ -776,6 +776,9 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let proved = prove_all(ctx, &tips, old)?;
     let contained = proved.is_ok();
     if !contained {
+        for tip in &tips {
+            super::conflict_gate::require_none(ctx, cid, update.change.base()?, *tip)?;
+        }
         // every own commit carries `Stw-Id`; `stw change save` adds a missing one
         let base = update.change.base()?;
         for tip in &tips {
@@ -1336,6 +1339,7 @@ pub fn prepare(
         "already-integrated"
     } else {
         require_reviewed(&tips, Some(change.head), cid)?;
+        super::conflict_gate::require_none(ctx, cid, change.base()?, change.head)?;
         if !target.local {
             return Err(Refusal::new(
                 "not-landed",

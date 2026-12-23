@@ -327,6 +327,14 @@ impl Command {
                 } else {
                     explicit_base(ctx, base.as_deref(), ps.base)?
                 };
+                let change_base = subject.change.base().map_err(gate_issue)?;
+                crate::change::conflict_gate::require_none(
+                    ctx,
+                    &subject.change.id,
+                    change_base,
+                    ps.head,
+                )
+                .map_err(gate_issue)?;
                 let patch_id = policy::patch_id(ctx, base, ps.head)?;
                 let state = if wip { "wip" } else { "open" };
                 let head = ps.head;
@@ -758,6 +766,10 @@ impl Command {
             Self::Prune { apply, .. } => prune(ctx, &refs, apply),
         }
     }
+}
+
+fn gate_issue(refusal: crate::change::Refusal) -> Issue {
+    Issue::new(1, refusal.code, refusal.message)
 }
 
 /// How a carry treats the commit messages: the patch IDs and range diff of `No`, a message-only rewrite of `Free` (`stw

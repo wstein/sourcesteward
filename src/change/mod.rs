@@ -6,6 +6,7 @@ mod args;
 pub(crate) mod claim;
 mod clone_cmd;
 mod close;
+mod conflict_gate;
 mod conflict_records;
 mod data;
 mod data_cmd;
@@ -319,3 +320,15 @@ fn execute(
     }
 }
 
+/// Records a conflict of a Change with the product's writer. For tests of what a conflict blocks: no command makes one
+/// yet.
+#[doc(hidden)]
+pub fn record_conflict(
+    dir: &std::path::Path,
+    record: &crate::conflicts::record::Record,
+) -> std::result::Result<(), String> {
+    let why = |refusal: Refusal| format!("{}: {}", refusal.code, refusal.message);
+    let ctx = store::Ctx::open(dir).map_err(why)?;
+    let updates = conflict_records::stage(&ctx, std::slice::from_ref(record)).map_err(why)?;
+    ctx.update_refs(&updates).map_err(why)
+}
