@@ -260,6 +260,8 @@ struct Step {
     kind: Kind,
     /// Resume: the ref stands at the old value already.
     done: bool,
+    /// The new commit of a saved stand, once the record of this run names it.
+    made: Option<String>,
 }
 
 struct Plan {
@@ -554,6 +556,7 @@ fn plan_for(
                 current,
                 kind: Kind::Stand(std::rc::Rc::new(back)),
                 done,
+                made: None,
             });
             continue;
         }
@@ -646,6 +649,7 @@ fn plan_for(
             current,
             kind,
             done,
+            made: None,
         });
     }
     let all_at_old = steps.iter().all(|s| s.done);
@@ -818,14 +822,24 @@ impl Plan {
     }
 }
 
+/// The values that a step takes its ref from and to. A saved stand goes to a new commit, which only the record of the
+/// run names.
+fn values(plan: &Plan, s: &Step) -> (Option<String>, Option<String>) {
+    if plan.resume.is_some() {
+        return (s.entry.before.clone(), s.entry.after.clone());
+    }
+    let from = match s.kind {
+        Kind::Stand(_) => s.current.clone(),
+        _ => s.entry.after.clone(),
+    };
+    (from, s.made.clone().or_else(|| s.entry.before.clone()))
+}
+
 fn describe(plan: &Plan, verb: &str) -> String {
     let t = &plan.subject;
     let mut out = format!("{verb} {} ({}, {})\n", t.id, t.command, t.started);
     for s in &plan.steps {
-        let (from, to) = match &plan.resume {
-            Some(_) => (&s.entry.before, &s.entry.after),
-            None => (&s.entry.after, &s.entry.before),
-        };
+        let (from, to) = values(plan, s);
         let files = match (&s.kind, s.entry.moved) {
             (Kind::Stand(back), _) => format!(
                 "as a new commit; index and files of {} move with it",
@@ -841,8 +855,8 @@ fn describe(plan: &Plan, verb: &str) -> String {
             out,
             "  {}  {} -> {}  ({}{})",
             shown(&s.entry.name),
-            val(from),
-            val(to),
+            val(&from),
+            val(&to),
             files,
             if s.done { "; already there" } else { "" }
         );
@@ -886,7 +900,7 @@ fn exists_edit(
 }
 
 /// Do the plan. The caller holds the lock.
-fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report, Refusal> {
+fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Report, Refusal> {
     kill_point("start");
     let cmd = plan.cmd;
     let target = &plan.target;
@@ -935,6 +949,11 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
         }
     };
     let undo_id = undo.id().to_string();
+    for (s, e) in plan.steps.iter_mut().zip(&undo.rec.refs) {
+        if matches!(s.kind, Kind::Stand(_)) {
+            s.made = e.after.clone();
+        }
+    }
     kill_point("after-prepare");
     let write_failed = |e: String| {
         refuse(
@@ -1043,11 +1062,8 @@ fn execute_plan(repo: &gix::Repository, plan: Plan, my: &Path) -> Result<Report,
     kill_point("after-refs");
     for s in plan.steps.iter().filter(|s| !s.done) {
         let parse = |v: &Option<String>| v.as_deref().and_then(|x| journal::parse_oid(x).ok());
-        let (old, new) = if plan.resume.is_some() {
-            (parse(&s.entry.before), parse(&s.entry.after))
-        } else {
-            (parse(&s.entry.after), parse(&s.entry.before))
-        };
+        let (from, to) = values(&plan, s);
+        let (old, new) = (parse(&from), parse(&to));
         crate::oplog::write::log_ref_update(
             repo,
             &crate::oplog::write::RefUpdate {
@@ -1167,11 +1183,7 @@ fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: S
             plan.steps
                 .iter()
                 .map(|s| {
-                    let (from, to) = if plan.resume.is_some() {
-                        (&s.entry.before, &s.entry.after)
-                    } else {
-                        (&s.entry.after, &s.entry.before)
-                    };
+                    let (from, to) = values(plan, s);
                     json!({"ref": s.entry.name, "from": from, "to": to,
                            "files": if matches!(s.kind, Kind::RefOnly) {"unchanged"} else {"moved"},
                            "already": s.done})

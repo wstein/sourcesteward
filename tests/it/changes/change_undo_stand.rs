@@ -288,3 +288,18 @@ fn an_older_save_and_a_resume_after_new_work_are_refused() {
     git(&ws, &["commit", "-qm", "feat: i"]);
     refused(&ws, &["undo"], "moved-since", &fx, &id, &ws);
 }
+
+#[test]
+fn the_report_and_the_oplog_name_the_new_commit() {
+    let (fx, id, ws, _, second) = two_stands();
+    let mut before = second;
+    for cmd in ["undo", "redo"] {
+        let done = run(&ws, &[cmd], 0);
+        let now = head(&ws);
+        assert_eq!(done["refs"][0]["from"], before.as_str(), "{cmd}: {done}");
+        assert_eq!(done["refs"][0]["to"], now.as_str(), "{cmd}: {done}");
+        let log = fs::read_to_string(fx.path.join(".git/stw/oplog/refs.log")).unwrap();
+        assert!(log.contains(&format!("\t{before}\t{now}\trefs/stw/changes/{id}/head\t")), "{cmd}: {log}");
+        before = now;
+    }
+}
