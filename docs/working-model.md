@@ -4,7 +4,7 @@
 
 A Change is the unit of work, instead of a branch. People and agents use the same few steps: start a Change, commit in
 its worktree, save, ask for an independent review, land. This page shows the whole path once and links to the guide that
-holds the details of each step. Every command and option is as the `--help` of that command prints it.
+holds the details of each step. Every command and option is as the `--help` of that command prints it. The terms are in the [glossary](glossary.md).
 
 ## The path of a Change
 

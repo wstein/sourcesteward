@@ -124,6 +124,7 @@ activity.
 | Guide | Covers |
 | --- | --- |
 | [The stw working model](docs/working-model.md) | The path of a Change for people and agents: start, save, review, land, claims, undo |
+| [Glossary](docs/glossary.md) | The terms of `stw`, one or two sentences each |
 | [Worktrees and handoff](docs/worktrees-and-handoff.md) | Absorb, restack conflicts, rebase proof, checkpoints, and selective commits |
 | [Status and sync](docs/status-and-sync.md) | Submodules, GitHub issues, JSON output, fast-forward, and sync recovery |
 | [Branch cleanup and recovery](docs/cleanup-and-recovery.md) | Cleanup evidence, applying and restoring plans, backup refs, and the op log |
