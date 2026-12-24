@@ -4765,7 +4765,7 @@ m SQ50 'the JSON shows a subject without a candidate' src/tidy.rs \
   'e.candidate.map(|_| Value::String(e.candidate_subject.clone())).unwrap_or(Value::Null)' 'Value::String(e.candidate_subject.clone())' \
   tidy_squash_plan the_json_names_the_reason_where_the_pull_request_was_not_read_and_leaves_the_rest_null
 m SQ51 'the head repository is read from the wrong field' src/github.rs \
-  'head_repo: p["head"]["repo"]["full_name"]' 'head_repo: p["head"]["repo"]["name"]' \
+  '                    head_repo: p["head"]["repo"]["full_name"]' '                    head_repo: p["head"]["repo"]["name"]' \
   tidy_rebase_api the_pull_list_carries_the_repository_of_the_head
 m SQ52 'the subject of the candidate is not masked' src/tidy_squash.rs \
   'e.candidate_subject = mask_bytes(&subject, RB_SUBJECT_CHARS);' 'e.candidate_subject = String::from_utf8_lossy(&subject).into_owned();' \
