@@ -20,6 +20,7 @@ use super::conflict_gate::{self, copies, Pending};
 use super::land;
 use super::proof::changed_paths;
 use super::store::{Change, Ctx};
+use super::trash;
 use super::view::display_text;
 use super::{conflict_records, edges, stand, write_update, Refusal, Report, Result};
 use crate::conflicts::record::{decode_path, OriginKind, PathRecord, Record, State};
@@ -167,6 +168,58 @@ fn written(
     Ok(found)
 }
 
+fn is_at_or_below(path: &str, top: &str) -> bool {
+    path.strip_prefix(top)
+        .is_some_and(|below| below.is_empty() || below.starts_with('/'))
+}
+
+fn written_by(ctx: &Ctx, from: ObjectId, to: ObjectId) -> Result<BTreeSet<String>> {
+    Ok(changed_paths(ctx, from, to)?
+        .iter()
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect())
+}
+
+/// The refusal for what a move would take away.
+fn in_the_way<'a>(cid: &str, files: impl Iterator<Item = &'a String>, next: String) -> Refusal {
+    let files: Vec<String> = files.map(|p| display_text(p)).collect();
+    Refusal::new(
+        "resolve-in-the-way",
+        format!(
+            "files beside the conflict would be overwritten: {}; move them away first",
+            files.join(", ")
+        ),
+        next,
+    )
+}
+
+/// Move what stands in the way as a whole to a new folder of the trash, after the note has its place.
+fn set_aside(
+    ctx: &Ctx,
+    change: &mut Change,
+    note: &mut Value,
+    worktree: &Worktree,
+    risk: &BTreeMap<String, String>,
+) -> Result<()> {
+    if risk.is_empty() {
+        return Ok(());
+    }
+    let tops: BTreeSet<&String> = risk.values().collect();
+    let to = trash::fresh_path(ctx, &change.id)?;
+    note["moved"] = json!({"to": p2s(&to), "names": tops});
+    set_note(ctx, change, Some(note.clone()))?;
+    for top in tops {
+        // a folder that is moved already took what was below it
+        if worktree.path.join(top).symlink_metadata().is_err() {
+            continue;
+        }
+        let new = to.join(top);
+        std::fs::create_dir_all(new.parent().unwrap_or(&to))?;
+        std::fs::rename(worktree.path.join(top), new)?;
+    }
+    Ok(())
+}
+
 /// Refuse a move of HEAD that would write over files of one's own.
 fn require_free(cid: &str, mut files: Vec<String>, next: &str) -> Result<()> {
     if files.is_empty() {
@@ -300,9 +353,19 @@ impl Worktree {
         output_id(&self.git(WorktreeOp::WriteTree(self.admin.join("index")))?)
     }
 
-    /// `base` with the files of `paths` as they are in the worktree now, filtered as `git add` does it. A file is
-    /// taken although it is ignored; a folder brings what is not ignored in it.
-    fn tree_with(&self, ctx: &Ctx, base: ObjectId, paths: &BTreeSet<String>) -> Result<ObjectId> {
+    /// `base` with the files of `paths` as they are in the worktree now, filtered as `git add` does it. An ignored file
+    /// is taken only when it is `named` or staged, so that no other one gets into a commit; a folder brings what is not
+    /// ignored in it.
+    fn tree_with(
+        &self,
+        ctx: &Ctx,
+        base: ObjectId,
+        paths: &BTreeSet<String>,
+        named: &BTreeSet<String>,
+    ) -> Result<ObjectId> {
+        let staged = self.index_tree()?;
+        let ignored = self.git(WorktreeOp::Untracked { ignored: true })?;
+        let ignored: BTreeSet<&[u8]> = ignored.split(|b| *b == 0).collect();
         let temp = tempfile::tempdir()?;
         let index = temp.path().join("index");
         self.git(WorktreeOp::LoadIndex {
@@ -325,7 +388,15 @@ impl Worktree {
                         folders.push(path.clone());
                     }
                 }
-                Ok(_) => files.push(path.clone()),
+                Ok(_)
+                    if tracked
+                        || named.contains(path)
+                        || !ignored.contains(path.as_bytes())
+                        || entry(&ctx.repo, staged, path)?.is_some() =>
+                {
+                    files.push(path.clone())
+                }
+                Ok(_) => {}
                 Err(_) if tracked => files.push(path.clone()),
                 Err(_) => {}
             }
@@ -352,7 +423,7 @@ impl Worktree {
         paths: &BTreeSet<String>,
     ) -> Result<BTreeSet<String>> {
         let tree = tree_of(&ctx.repo, head)?;
-        let disk = self.tree_with(ctx, tree, paths)?;
+        let disk = self.tree_with(ctx, tree, paths, &BTreeSet::new())?;
         let mut own = BTreeSet::new();
         for path in paths {
             let there = self
@@ -374,6 +445,92 @@ impl Worktree {
         Ok(own)
     }
 
+    /// The paths of `paths` that are folders here and in `tree`.
+    fn kept_folders(
+        &self,
+        repo: &gix::Repository,
+        tree: ObjectId,
+        paths: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>> {
+        let mut found = BTreeSet::new();
+        for path in paths {
+            if self
+                .path
+                .join(path)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+                && entry(repo, tree, path)?.is_some_and(|(mode, _)| mode == 0o040000)
+            {
+                found.insert(path.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// The one rule of what a step may remove or overwrite: what is in the folder where `writes` go must be at HEAD
+    /// with the same content, or be `held` elsewhere with the content that `disk` shows. Returns every other file with
+    /// the topmost path that stands in the way of the write. A folder at a path that `folder` names stays a folder and
+    /// keeps what is in it.
+    fn at_risk(
+        &self,
+        ctx: &Ctx,
+        head: ObjectId,
+        writes: &BTreeSet<String>,
+        disk: ObjectId,
+        folder: &BTreeSet<String>,
+        held: impl Fn(&str, (u16, ObjectId)) -> Result<bool>,
+    ) -> Result<BTreeMap<String, String>> {
+        let tree = tree_of(&ctx.repo, head)?;
+        let mut found = BTreeMap::new();
+        for write in writes {
+            for (file, top) in self.standing(write, !folder.contains(write))? {
+                let now = entry(&ctx.repo, disk, &file)?;
+                let safe = match now {
+                    Some(now) => entry(&ctx.repo, tree, &file)? == Some(now) || held(&file, now)?,
+                    None => false,
+                };
+                if !safe {
+                    found.insert(file, top);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The files and links that a write of `path` meets: a file where a folder above it is wanted, everything in a
+    /// folder at `path` when it is `replaced`, or the file at `path`; each with the topmost path that is in the way.
+    fn standing(&self, path: &str, replaced: bool) -> Result<Vec<(String, String)>> {
+        let mut above = String::new();
+        for part in path.split('/') {
+            if !above.is_empty() {
+                above.push('/');
+            }
+            above.push_str(part);
+            match self.path.join(&above).symlink_metadata() {
+                Err(_) => return Ok(Vec::new()),
+                Ok(found) if !found.is_dir() => return Ok(vec![(above.clone(), above)]),
+                Ok(_) => {}
+            }
+        }
+        let mut found = Vec::new();
+        let mut folders = Vec::new();
+        if replaced {
+            folders.push(path.to_string());
+        }
+        while let Some(folder) = folders.pop() {
+            for one in std::fs::read_dir(self.path.join(&folder))? {
+                let one = one?;
+                let name = format!("{folder}/{}", one.file_name().to_string_lossy());
+                if one.file_type()?.is_dir() {
+                    folders.push(name);
+                } else {
+                    found.push((name, path.to_string()));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Put `paths` back to HEAD, in the index and in the files. Their content has to be kept before this. A file of
     /// one's own stays; one that HEAD lacks goes only when `result` writes the same again.
     fn restore(
@@ -383,7 +540,24 @@ impl Worktree {
         result: Option<ObjectId>,
         paths: &BTreeSet<String>,
     ) -> Result<()> {
-        let own = self.own_files(ctx, head, result, paths)?;
+        // a folder that the result has too stays as it is: only the index is told, so that the move leaves it
+        let mut index_only = BTreeSet::new();
+        if let Some(result) = result {
+            let kept = self.kept_folders(&ctx.repo, tree_of(&ctx.repo, result)?, paths)?;
+            for path in paths {
+                if kept.iter().any(|top| is_at_or_below(path, top)) {
+                    index_only.insert(path.clone());
+                }
+            }
+            if !kept.is_empty() {
+                self.git(WorktreeOp::RestoreIndex {
+                    source: hex(result)?,
+                    paths: kept.into_iter().collect(),
+                })?;
+            }
+        }
+        let paths: BTreeSet<String> = paths.difference(&index_only).cloned().collect();
+        let own = self.own_files(ctx, head, result, &paths)?;
         let tree = tree_of(&ctx.repo, head)?;
         let index = self.index_tree()?;
         let mut known = Vec::new();
@@ -799,7 +973,7 @@ fn keep(
 ) -> Result<Option<(ObjectId, bool)>> {
     let clean = tree_of(&ctx.repo, at)?;
     let index = worktree.index_tree()?;
-    let files = worktree.tree_with(ctx, index, paths)?;
+    let files = worktree.tree_with(ctx, index, paths, &BTreeSet::new())?;
     if head == at && index == clean && files == clean {
         return Ok(None);
     }
@@ -839,6 +1013,7 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         ));
     }
     let head = worktree.head(ctx, &cid)?;
+    let mut note = note.clone();
     let mut kept = None;
     let mut stays = Vec::new();
     if head != change.head || at == change.head {
@@ -847,19 +1022,23 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             .find(|one| one.commit == record)
             .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
         let paths = names(&files(ctx, &cid, &record, at)?);
-        if head != change.head {
-            require_staged_fits(&worktree, &written(&ctx.repo, at, &paths)?)?;
-            let saved = tree_of(&ctx.repo, change.head)?;
-            let mut in_the_way = land::ignored_in_the_way(ctx, &worktree.path, head, change.head)?;
-            for name in worktree.own_files(ctx, head, None, &paths)? {
-                if entry(&ctx.repo, saved, &name)?.is_some() {
-                    in_the_way.push(name);
-                }
-            }
-            require_free(&cid, in_the_way, "stw change resolve")?;
-        }
         kept = keep(ctx, &cid, &worktree, head, at, &paths)?.map(|(kept, _)| kept);
-        worktree.restore(ctx, head, None, &paths)?;
+        // what HEAD's files and the move write; nothing of it goes that is not at HEAD or in the backup
+        let here = tree_of(&ctx.repo, head)?;
+        let mut writes = written(&ctx.repo, head, &paths)?;
+        if head != change.head {
+            writes.extend(written_by(ctx, head, change.head)?);
+        }
+        let backup = tree_of(&ctx.repo, kept.unwrap_or(at))?;
+        let disk = worktree.tree_with(ctx, here, &writes, &BTreeSet::new())?;
+        let risk = worktree.at_risk(ctx, head, &writes, disk, &BTreeSet::new(), |file, now| {
+            Ok(paths.contains(file)
+                && entry(&ctx.repo, here, file)?.is_some()
+                && entry(&ctx.repo, backup, file)? == Some(now))
+        })?;
+        set_aside(ctx, &mut change, &mut note, &worktree, &risk)?;
+        let back: BTreeSet<String> = paths.iter().chain(risk.keys()).cloned().collect();
+        worktree.restore(ctx, head, None, &back)?;
         journal::kill_point("resolve-abort-after-restore");
         if head != change.head {
             worktree.move_beside(change.head).map_err(|refusal| {
@@ -879,7 +1058,30 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         }
     }
     set_note(ctx, &mut change, None)?;
-    left(&mut report, &cid, change.head, kept, &stays);
+    // a stopped `--done` has its backup in the note
+    left(
+        &mut report,
+        &cid,
+        change.head,
+        kept.or(oid(&note["kept"])),
+        &stays,
+    );
+    if let Some(to) = note["moved"]["to"].as_str() {
+        let names: Vec<String> = note["moved"]["names"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(display_text)
+            .collect();
+        let _ = writeln!(
+            report.text,
+            "moved out of the way to {to}: {}",
+            names.join(", ")
+        );
+        report.field("moved_to", json!(to));
+        report.field("moved", note["moved"]["names"].clone());
+    }
     Ok(report)
 }
 
@@ -1217,7 +1419,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     require_own_commits_fit(ctx, &cid, head, at, &known)?;
     require_staged_fits(&worktree, &written(&ctx.repo, at, &known)?)?;
     let named = named_paths(&worktree, &cid, given, &known)?;
-    let tree = worktree.tree_with(ctx, tree_of(&ctx.repo, at)?, &known)?;
+    let tree = worktree.tree_with(ctx, tree_of(&ctx.repo, at)?, &known, &named)?;
     let taken = take(ctx, &cid, &files, &named, tree)?;
 
     // the commits of the rebase, computed again from the originals on top of the solved one
@@ -1291,40 +1493,19 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         status_reads: false,
         conflicts: Default::default(),
     };
-    let written = changed_paths(&reading, head, new_head)?;
-    let mut in_the_way: Vec<String> = worktree
-        .git(WorktreeOp::StatusAll)?
-        .split(|b| *b == 0)
-        .filter_map(|row| row.get(3..))
-        .filter(|path| written.contains(*path))
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .filter(|path| !known.contains(path))
-        .collect();
-    // the files of the conflict are judged below: what is taken from them is in the result
-    let ignored = land::ignored_in_the_way(&reading, &worktree.path, head, new_head)?;
-    in_the_way.extend(ignored.into_iter().filter(|path| !known.contains(path)));
-    // a file at another name of a conflict file that is not taken is one's own
-    let conflict = tree_of(&ctx.repo, at)?;
-    for name in known.iter().filter(|name| !taken.contains_key(*name)) {
-        let there = worktree
-            .path
-            .join(name)
-            .symlink_metadata()
-            .is_ok_and(|m| !m.is_dir());
-        let before = entry(&ctx.repo, conflict, name)?;
-        if (there && before.is_none()) || entry(&ctx.repo, tree, name)? != before {
-            in_the_way.push(name.clone());
-        }
-    }
-    if !in_the_way.is_empty() {
-        return Err(Refusal::new(
-            "resolve-in-the-way",
-            format!(
-                "files beside the conflict would be overwritten: {}; move them away first",
-                in_the_way.join(", ")
-            ),
-            format!("stw change resolve {cid} --done"),
-        ));
+    let mut writes = written_by(&reading, head, new_head)?;
+    writes.extend(known.iter().cloned());
+    let disk = worktree.tree_with(ctx, tree_of(&ctx.repo, head)?, &writes, &named)?;
+    let folders =
+        worktree.kept_folders(&reading.repo, tree_of(&reading.repo, new_head)?, &writes)?;
+    // what is taken from the folder is in the solved commit
+    let risk = worktree.at_risk(ctx, head, &writes, disk, &folders, |file, now| {
+        let taken = taken.keys().any(|top| is_at_or_below(file, top));
+        Ok(taken && entry(&ctx.repo, tree, file)? == Some(now))
+    })?;
+    if !risk.is_empty() {
+        let next = format!("stw change resolve {cid} --done");
+        return Err(in_the_way(&cid, risk.keys(), next));
     }
 
     let _repository = ctx.repo_lock()?;
@@ -1430,12 +1611,27 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
                 .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
             let paths = names(&files(ctx, &cid, &record, at)?);
             require_staged_fits(&worktree, &written(&ctx.repo, at, &paths)?)?;
-            let mut in_the_way = land::ignored_in_the_way(ctx, &worktree.path, head, new)?;
-            in_the_way.retain(|path| !paths.contains(path));
-            in_the_way.extend(worktree.own_files(ctx, head, Some(new), &paths)?);
-            require_free(&cid, in_the_way, "stw change resolve")?;
+            let mut writes = written_by(ctx, head, new)?;
+            writes.extend(paths.iter().cloned());
+            let (here, solved) = (tree_of(&ctx.repo, head)?, tree_of(&ctx.repo, new)?);
+            let disk = worktree.tree_with(ctx, here, &writes, &written(&ctx.repo, new, &paths)?)?;
+            // the files that `--done` took stand as they were solved; they are kept below before they go
+            let folders = worktree.kept_folders(&ctx.repo, solved, &writes)?;
+            let risk = worktree.at_risk(ctx, head, &writes, disk, &folders, |file, now| {
+                Ok(entry(&ctx.repo, solved, file)? == Some(now)
+                    || (paths.contains(file) && entry(&ctx.repo, here, file)?.is_some()))
+            })?;
+            if !risk.is_empty() {
+                let next = format!("stw change resolve {cid}");
+                return Err(in_the_way(&cid, risk.keys(), next));
+            }
             let backup = keep(ctx, &cid, &worktree, head, at, &paths)?;
             kept = backup.filter(|(_, more)| *more).map(|(kept, _)| kept);
+            if let Some((all, _)) = backup {
+                let mut note = note.clone();
+                note["kept"] = json!(all.to_string());
+                set_note(ctx, &mut change, Some(note))?;
+            }
             worktree.restore(ctx, head, Some(new), &paths)?;
             journal::kill_point("resolve-after-restore");
         }

@@ -33,6 +33,8 @@ pub(super) fn abandon(
     }
     // the edge to the worktree head would repeat an earlier head in the record: the same refusal as `save`
     if let Some((_, admin)) = place.here() {
+        // an open resolve stands on an earlier commit: say that, not that the head was seen before
+        resolve::require_closed(ctx, &change)?;
         if !change.moved_outside() {
             if let Some(head) = ctx.head_of(admin)?.0 {
                 super::edges::refuse_repeat(&change, head)?;

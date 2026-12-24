@@ -1046,12 +1046,13 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
   one the Change can land again, after a review: an older CLEAR does not carry.
 - A commit or an amend made while the conflict is open is replaced by the solved commit, and kept: the output names
   it. A commit that also changes other files is refused with the command that takes it apart.
-- Uncommitted work in other files stays and is no part of the resolution. Refused, with nothing touched: a staged
-  change that differs from its file (`resolve-staged`), and a file of one's own where the commits or an old name of
-  a conflict file would be written (`resolve-in-the-way`). No step removes a file of your own: `--abort` leaves it
-  in the folder and names it.
+- Uncommitted work in other files stays and is no part of the resolution.
+- Neither `--done` nor `--abort` removes or writes over anything in the folder that is not at HEAD or saved.
+  `--done` refuses and names it (`resolve-in-the-way`), and refuses a staged change that differs from its file
+  (`resolve-staged`). `--abort` always leads out: what stands in the way goes as a whole to
+  `.worktrees/.trash/<ID>-<time>/`, and the output names it; other files of your own stay where they are.
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
-  `refs/stw/resolve-backup/`; the ten newest of a Change stay.
+  `refs/stw/resolve-backup/`; an ignored file gets there only when it is staged. The ten newest of a Change stay.
 - `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave
   only `stw undo`.
 - While a resolve is open, `rewrite reword`, `save`, `commit`, `rebase`, `land`, `publish`, `abandon`, `absorb`,

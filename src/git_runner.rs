@@ -542,6 +542,11 @@ pub enum WorktreeOp {
     RestorePaths {
         paths: Vec<String>,
     },
+    /// `git restore --source=<source> --staged -- <path>...`: the index of these paths only, no file is touched.
+    RestoreIndex {
+        source: Hex40,
+        paths: Vec<String>,
+    },
     /// `git worktree remove [--force] -- <path>`. Without `force` git refuses a worktree with uncommitted work.
     /// Runs in its own process group, so that Ctrl-C does not stop it halfway.
     RemoveWorktree {
@@ -762,6 +767,13 @@ impl WorktreeOp {
             }
             Self::RestorePaths { paths } => {
                 let mut args = v(&["restore", "--source=HEAD", "--staged", "--worktree", "--"]);
+                args.extend(paths.iter().cloned());
+                args
+            }
+            Self::RestoreIndex { source, paths } => {
+                let mut args = v(&["restore", "--staged"]);
+                args.push(format!("--source={}", source.as_str()).into());
+                args.push("--".into());
                 args.extend(paths.iter().cloned());
                 args
             }
