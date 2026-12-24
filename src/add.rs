@@ -371,7 +371,7 @@ fn run_steps(
         },
     )?;
     ignore_worktrees(&gitdir.join("modules").join(req.path.as_str()))?;
-    let commit = commit_submodule(ws, req, runner)?;
+    let commit = commit_submodule(ws, req, runner, undo)?;
     Ok(Report {
         owner: req.owner.as_str().into(),
         repo: req.repo.as_str().into(),
@@ -385,7 +385,7 @@ fn run_steps(
 
 /// The one commit of the run. Where Git signs (`commit.gpgsign`) stw builds it and moves HEAD only to the signed
 /// commit, so that a signer that fails leaves no commit behind; else `git commit` makes it.
-fn commit_submodule(ws: &Path, req: &Request, runner: &Runner) -> Result<String> {
+fn commit_submodule(ws: &Path, req: &Request, runner: &Runner, undo: &mut Undo) -> Result<String> {
     let repo = crate::repo::open_for_commit(ws)?;
     let signer = crate::commit_write::Signer::load(&repo)?;
     if !signer.on() {
@@ -400,10 +400,15 @@ fn commit_submodule(ws: &Path, req: &Request, runner: &Runner) -> Result<String>
             .map_err(|e| Error::repository(e.to_string()))?;
         return Ok(repo.head_id()?.to_string());
     }
-    // what `git commit -- PATHS` refuses, too
-    if repo.state().is_some() {
+    // from here on this run moves HEAD itself: a HEAD that another process moved holds no commit of this run
+    undo.builds_commit = true;
+    // what `git commit -- PATHS` refuses too; a revert, a rebase stop or a bisect do not stop it
+    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"]
+        .iter()
+        .any(|head| repo.git_dir().join(head).exists())
+    {
         return Err(refused(
-            "a merge, rebase or cherry-pick is in progress: finish or abort it first",
+            "a merge or cherry-pick is in progress: finish or abort it first",
         ));
     }
     let head = repo.head()?;
@@ -795,6 +800,8 @@ struct Undo {
     head_before: Head,
     /// `.git/modules/PATH` was absent right before the absorb, so what exists there afterwards is this run's.
     modules_owned: bool,
+    /// stw builds the commit of this run and moves HEAD to it in one step (signing is on).
+    builds_commit: bool,
 }
 
 /// Bytes of the files the git steps change (`None`: the file did not exist).
@@ -814,6 +821,7 @@ impl Undo {
             created: Vec::new(),
             head_before: head_of(ws),
             modules_owned: false,
+            builds_commit: false,
         })
     }
 
@@ -868,7 +876,15 @@ impl Undo {
             return "HEAD unreadable: state left as is".to_string();
         }
         if self.is_committed(&now) {
-            return "the commit was made; nothing was rolled back".to_string();
+            // The other commit may hold what this run staged, so nothing is taken back.
+            return if self.builds_commit {
+                "HEAD moved while this run was under way, and this run made no commit; nothing was rolled back: \
+                 what it wrote (the clone, its .git/modules directory, .gitmodules and the index) stays, see \
+                 `git status` and `git log`"
+                    .to_string()
+            } else {
+                "the commit was made; nothing was rolled back".to_string()
+            };
         }
         let mut problems = Vec::new();
         let restore = |p: PathBuf, old: &Option<Vec<u8>>, problems: &mut Vec<String>| {

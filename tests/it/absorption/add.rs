@@ -1213,6 +1213,35 @@ fn a_failing_or_silent_check_attr_refuses() {
     }
 }
 
+/// `add` while another commit appears between its look at HEAD and its own move: it is left as the newest one.
+fn add_while_the_signer_commits(head: &str) {
+    let (src, _) = source(&[("a.txt", "a\n")]);
+    let e = env();
+    if head == "unborn" {
+        std::fs::remove_file(e.ws.path.join(".git/refs/heads/main")).unwrap();
+        std::fs::remove_file(e.ws.path.join(".git/index")).unwrap();
+        std::fs::remove_file(e.ws.path.join("README")).unwrap();
+    }
+    let c = local(&src, "octo", "tool");
+    let said = e
+        .run(&c, &req("octo", "tool", "projects/tool"), false)
+        .expect_err(head)
+        .to_string();
+    assert!(said.contains("HEAD moved"), "{head}: {said}");
+    assert!(said.contains("this run made no commit"), "{head}: {said}");
+    let repo = e.ws.repo();
+    let newest = repo.head_commit().unwrap();
+    assert_eq!(
+        newest.message_raw_sloppy().to_string().trim(),
+        "parallel",
+        "{head}: {said}"
+    );
+    assert!(
+        e.ws.exists("projects/tool/a.txt") && e.ws.exists(".gitmodules"),
+        "{head}"
+    );
+}
+
 /// `add` with signing on, in a workspace whose HEAD is `head`: on a branch with a commit, on a branch without one,
 /// detached, or on a branch in the middle of a merge. `signs`: whether the signer works.
 fn add_while_signing(signs: bool, head: &str) {
@@ -1227,6 +1256,8 @@ fn add_while_signing(signs: bool, head: &str) {
         }
         "detached" => e.ws.write(".git/HEAD", &format!("{at}\n")),
         "merging" => e.ws.write(".git/MERGE_HEAD", &format!("{at}\n")),
+        "picking" => e.ws.write(".git/CHERRY_PICK_HEAD", &format!("{at}\n")),
+        "reverting" => e.ws.write(".git/REVERT_HEAD", &format!("{at}\n")),
         _ => {}
     }
     // something else that is staged stays out of the commit
@@ -1240,7 +1271,8 @@ fn add_while_signing(signs: bool, head: &str) {
     let mut before = fingerprint(&e.ws.path);
     let c = local(&src, "octo", "tool");
     let ran = e.run(&c, &req("octo", "tool", "projects/tool"), false);
-    if !signs || head == "merging" {
+    let stopped = head == "merging" || head == "picking";
+    if !signs || stopped {
         let error = ran.expect_err(head);
         let said = error.to_string();
         if signs {
@@ -1317,15 +1349,23 @@ fn add_while_signing(signs: bool, head: &str) {
 fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
     const CASE: &str = "STW_ADD_SIGN_CASE";
     if let Ok(case) = std::env::var(CASE) {
+        if case == "races" {
+            for head in ["branch", "unborn"] {
+                add_while_the_signer_commits(head);
+            }
+            return;
+        }
         for head in ["branch", "unborn", "detached"] {
             add_while_signing(case == "signs", head);
         }
         if case == "signs" {
-            add_while_signing(true, "merging");
+            for head in ["merging", "picking", "reverting"] {
+                add_while_signing(true, head);
+            }
         }
         return;
     }
-    for case in ["signs", "fails"] {
+    for case in ["signs", "fails", "races"] {
         // inside the isolated HOME: the child keeps the config this test gives it
         let home = tempfile::tempdir_in(crate::common::isolate::own_home().unwrap()).unwrap();
         let key = home.path().join("key");
@@ -1335,10 +1375,22 @@ fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        let program = if case == "signs" {
-            "ssh-keygen"
-        } else {
-            "false"
+        let program = match case {
+            "signs" => "ssh-keygen".to_string(),
+            "fails" => "false".to_string(),
+            // another commit appears while the signer runs, then it signs
+            _ => {
+                use std::os::unix::fs::PermissionsExt;
+                let path = home.path().join("committing-signer");
+                std::fs::write(
+                    &path,
+                    "#!/bin/sh\ngit -c commit.gpgsign=false commit -q --allow-empty -m parallel || exit 1\n\
+                     exec ssh-keygen \"$@\"\n",
+                )
+                .unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+                path.display().to_string()
+            }
         };
         let config = home.path().join(".gitconfig");
         std::fs::write(
