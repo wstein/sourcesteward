@@ -1,4 +1,4 @@
-//! `stw change absorb`: fold the staged changes into the own commits of a change or of a topic branch.
+//! `stw change absorb`: fold the staged changes into the own commits of a change or of a branch without one.
 //!
 //! In the worktree of a change the stack is the base of the change up to the HEAD of its detached worktree, whatever a
 //! remote-tracking branch or another local branch contains; there is no `--base` and no `--max-stack`. A hunk whose
@@ -6,7 +6,7 @@
 //! reopened change). The fold moves the detached HEAD of the
 //! worktree and leaves the record of the change alone: `stw change save` is a separate step.
 //!
-//! On a topic branch without a change the stack is the commits of the user that no remote-tracking branch and no other
+//! On a branch without a change the stack is the commits of the user that no remote-tracking branch and no other
 //! local branch contains (`absorb`). A default branch and a branch that Changes land in are never written, and nothing
 //! they reach, nor a landed commit of the records, is a target.
 use serde_json::Value;
@@ -62,7 +62,7 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
     if request.base.is_some() || request.max_stack.is_some() {
         return Err(Refusal::usage(
             "usage",
-            "--base and --max-stack belong to a topic branch; the stack of a change is its base up to HEAD",
+            "--base and --max-stack belong to a branch without a change; the stack of a change is its base up to HEAD",
             "stw change absorb",
         ));
     }
@@ -104,7 +104,7 @@ fn branch_name(ctx: &Ctx) -> Result<String> {
         Some(short) => Ok(short.to_string()),
         None => Err(Refusal::new(
             "detached-head",
-            "HEAD is not on a branch; stw change absorb works on a topic branch or in the worktree of a change",
+            "HEAD is not on a branch; stw change absorb works on your own branch or in the worktree of a change",
             "git switch -c NAME",
         )),
     }

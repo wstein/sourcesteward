@@ -37,7 +37,7 @@ versions, is shown as `postponed` at the end of `list` and is not counted as ope
 `rewrite reword`, `absorb --apply`, `publish`, `review start`, `review check`, `prepare` and `land` refuse it (`postponed`).
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
---max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
+--max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a branch without a change
 the stack is your unpublished commits of the branch; it never runs on a default branch or a branch that changes land in.
 `rewrite reword COMMIT -m TEXT` gives a commit of an open Change a new message; a plan by default, `--apply --plan-sum SUM`
 rewrites it and the commits above it, saves the head and carries a CLEAR; `stw undo` in the worktree takes it back.

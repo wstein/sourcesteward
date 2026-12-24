@@ -2044,7 +2044,7 @@ Commands:
   save              Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair            Changes a change: judge the stored edges again and mark those that replaced their old head
   commit            Changes the worktree: commit staged files with the Change's Stw-Id trailer
-  absorb            Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
+  absorb            Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
   rewrite           Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
   check             Reads the worktree: verify Change trailers above an exact base and print the review head
   list              Reads the open changes (the same as `stw change`)
@@ -2118,7 +2118,7 @@ versions, is shown as `postponed` at the end of `list` and is not counted as ope
 `rewrite reword`, `absorb --apply`, `publish`, `review start`, `review check`, `prepare` and `land` refuse it (`postponed`).
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
---max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
+--max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a branch without a change
 the stack is your unpublished commits of the branch; it never runs on a default branch or a branch that changes land in.
 `rewrite reword COMMIT -m TEXT` gives a commit of an open Change a new message; a plan by default, `--apply --plan-sum SUM`
 rewrites it and the commits above it, saves the head and carries a CLEAR; `stw undo` in the worktree takes it back.
@@ -2344,7 +2344,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change absorb`
 
 ```text
-Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
+Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
 
 Usage: stw change absorb [OPTIONS]
 
@@ -2362,10 +2362,10 @@ Options:
           A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
 
       --base <REV>
-          Topic branch only: the stack is REV..HEAD (REV an ancestor of HEAD) and the limit does not apply; commits of the default branch stay out
+          Branch without a change only: the stack is REV..HEAD (REV an ancestor of HEAD) and the limit does not apply; commits of the default branch stay out
 
       --max-stack <N>
-          Topic branch only: at most N commits in the stack, without --base [default: 10]
+          Branch without a change only: at most N commits in the stack, without --base [default: 10]
 
       --human
           Print the human list (the default)
@@ -2395,7 +2395,7 @@ refused.
 Where it works:
   in the detached worktree of an open change: the stack is the base of the change up to HEAD (no --base and no
   --max-stack); run `stw change save` afterwards
-  on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
+  on a branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
   no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
 A landed commit is never a target. It refuses on a default branch (main, master, init.defaultBranch, the branch a remote's HEAD names),
 on a branch that changes were landed in, during a merge, rebase, cherry-pick or revert, with a detached HEAD outside

@@ -6,7 +6,7 @@ questions, and feature requests. Report vulnerabilities through the
 
 ## Prepare a change
 
-- Create a topic branch from `main`. Fork the repository if needed.
+- Create a branch from `main`. Fork the repository if needed.
 - Make focused [Conventional Commits](https://www.conventionalcommits.org/),
   for example `fix(watch): preserve the branch snapshot on read failure`.
 - Run the relevant tests. For changes that write refs, the index, or the
@@ -37,9 +37,9 @@ for the order of the milestones.
 
 ## Open a pull request
 
-Push your topic branch and open a pull request against `main`. Describe the
+Push your branch and open a pull request against `main`. Describe the
 change, list the checks you ran, and explain any effects on Git state. Give
-the reason for any skipped checks. Address review feedback on the topic branch.
+the reason for any skipped checks. Address review feedback on that branch.
 The repository owner merges pull requests and publishes releases.
 
 For the generated command reference and local site build, see [Documentation site](docs/development.md#documentation-site).

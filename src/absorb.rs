@@ -46,7 +46,7 @@ pub struct Options {
     /// skipped as `outside-change`.
     pub change: Option<String>,
     /// Commits that are never part of the stack, with `--base` too, with everything they reach: the tips of the
-    /// default branches on a topic branch, and what has landed.
+    /// default branches on a branch, and what has landed.
     pub protected: Vec<ObjectId>,
 }
 

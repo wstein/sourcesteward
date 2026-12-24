@@ -12,7 +12,7 @@ refused.
 Where it works:
   in the detached worktree of an open change: the stack is the base of the change up to HEAD (no --base and no
   --max-stack); run `stw change save` afterwards
-  on a topic branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
+  on a branch without a change: the stack is your own commits on the branch that no remote-tracking branch and
   no other local branch contains, up to a merge commit or a foreign commit (--base, --max-stack)
 A landed commit is never a target. It refuses on a default branch (main, master, init.defaultBranch, the branch a remote's HEAD names),
 on a branch that changes were landed in, during a merge, rebase, cherry-pick or revert, with a detached HEAD outside
@@ -131,7 +131,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         amend: bool,
     },
-    /// Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
+    /// Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
     #[command(after_help = ABSORB_HELP)]
     Absorb {
         /// The plan is the default; accepted so that `--apply --plan-sum SUM` reads the same way
@@ -146,11 +146,11 @@ pub(super) enum ChangeCommand {
         /// A hunk whose lines come from several commits goes to the newest of them instead of being skipped as ambiguous
         #[arg(long)]
         ambiguous_newest: bool,
-        /// Topic branch only: the stack is REV..HEAD (REV an ancestor of HEAD) and the limit does not apply; commits
+        /// Branch without a change only: the stack is REV..HEAD (REV an ancestor of HEAD) and the limit does not apply; commits
         /// of the default branch stay out
         #[arg(long, value_name = "REV")]
         base: Option<String>,
-        /// Topic branch only: at most N commits in the stack, without --base [default: 10]
+        /// Branch without a change only: at most N commits in the stack, without --base [default: 10]
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100_000))]
         max_stack: Option<u32>,
         /// Print the human list (the default)

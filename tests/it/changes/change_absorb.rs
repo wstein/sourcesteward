@@ -526,7 +526,7 @@ fn base_and_max_stack_are_refused_in_the_worktree_of_a_change() {
             doc["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("topic branch"),
+                .contains("branch without a change"),
             "{doc}"
         );
     }

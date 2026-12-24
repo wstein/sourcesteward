@@ -338,7 +338,7 @@ conflict resolution). For the second case the base is the parent of the lowest
 commit in the first-parent line of the head that is the Change's. A commit is
 not, when `main` or `master` (local or remote-tracking) has it, when another
 local branch or remote-tracking ref has it and this worktree did not make it
-(`develop`, a colleague's topic; a branch at a commit that the worktree's reflog
+(`develop`, a colleague's branch; a branch at a commit that the worktree's reflog
 shows as its own work does not count), or when it has another Change's `Stw-Id`
 line. What the record lists with this Change's line stays its own when the reflog
 has expired, and a commit without a line that the record of a lower open Change
@@ -360,7 +360,7 @@ The base also stays when moving it would take a commit out of the range that
 may be work of this Change: one that `main`, `master` and `trunk` (local and
 remote-tracking) lack and that carries this Change's `Stw-Id`, or, while the base
 is on the head, any such commit that is not saved work of another open Change.
-So a `git pull --rebase` of a pushed topic branch onto a colleague's commit keeps
+So a `git pull --rebase` of your own pushed branch onto a colleague's commit keeps
 the base below your pushed commits. So does a rebase of one of your commits onto
 a Change that is stacked on an earlier one of them. A commit without a `Stw-Id`,
 for example on `develop`, keeps it too. The save then warns
@@ -406,7 +406,7 @@ on top, or start a new Change from the earlier head. A first reset to the base o
 ### Fold into a Change: `stw change absorb`
 
 `stw change absorb` puts the staged hunks into the commits that own the changed lines. In the worktree of a Change it
-folds only into the commits of this Change; on a topic branch without a Change see
+folds only into the commits of this Change; on your own branch without a Change see
 [the plan and the fold](#stw-change-absorb-the-plan-and-the-fold).
 
 ```sh
@@ -419,7 +419,7 @@ stw change save
 - The stack is the base of the Change (its record) up to the HEAD of the worktree, the first-parent chain, also the
   commits not saved yet. A remote-tracking branch or another local branch does not cut it, and there is no `--base`
   and no `--max-stack`: the border is the Change. A merge commit or a commit of another author ends the stack, as on a
-  topic branch.
+  branch without a Change.
 - A commit that is reachable only through a merge (its second parent) is not in the stack: a hunk of such a commit is
   `outside-change`, and a merge commit ends the stack.
 - A hunk whose removed lines come from a commit outside the stack (the base, the target, any older commit) is not
@@ -694,8 +694,8 @@ and that update is appended to the op log, and the branch ref moves. The output 
 of the Python spike and the comparison with git-absorb are in `spikes/stw/absorb/README.md` (continuation of Spec 018,
 "Fix up"); decisions D-20261119-07 to D-20261119-11 and D-20261119-12 to D-20261119-20 (`dayboard/DECISIONS.md`): git-absorb is parked (-12); the later apply is native in Rust, fixups written with gix, rewrite by `git rebase --autosquash` with `GIT_SEQUENCE_EDITOR=true`, an op log snapshot first, git-absorb is never called, the BSD-3 notice stays (-13); no flag is the read-only plan, writing only with `--apply` and the plan checksum (Q1, -14); nothing staged is exit 1 `nothing-staged` (Q2, -15); an ambiguous hunk is skipped, `--ambiguous-newest` takes the newest (Q4, -16); one fixup per target commit (Q8, -17); a partial clone with missing objects is `partial-clone-unsupported`, no lazy fetch (Q11, -18); Q3, Q5, Q6, Q7, Q9, Q10, Q12 and Q13 follow the recommendations of the spike README (-19); order: live acceptance of the spike first, this read-only port in parallel, the apply only after the owner accepted the spike and the answers (-20).
 
-**Where it works.** In the detached worktree of an open Change (see "Fold into a Change" above), and on a topic branch
-without a Change. On a topic branch it refuses the default branches with `default-branch` (`main`, `master`,
+**Where it works.** In the detached worktree of an open Change (see "Fold into a Change" above), and on your own branch
+without a Change. On a branch it refuses the default branches with `default-branch` (`main`, `master`,
 `init.defaultBranch` and for every remote the branch its `HEAD` names; a remote without `HEAD` adds no name; case
 ignored, also through a symbolic alias), a branch that a Change was landed into with `landing-target`, a merge, rebase, cherry-pick, revert or
 bisect with `operation-in-progress`, and a detached HEAD with `detached-head`. With `--base` too, nothing is a target
@@ -713,8 +713,8 @@ stw change absorb [--plan] [--apply --plan-sum SUM] [--base REV] [--max-stack N]
 | (none), `--plan`, `--human` | the plan as text, one line per fact (the default); `--plan` is accepted next to `--apply` |
 | `--apply --plan-sum SUM` | fold the plan whose `plan_sum` is SUM. A mismatch writes nothing. The output names the backup ref and `stw undo` |
 | `--json` | the plan as one JSON document (not with `--human`) |
-| `--base REV` | topic branch only: the stack is `REV..HEAD`; REV must be an ancestor of HEAD; the stack limit does not apply |
-| `--max-stack N` | topic branch only: at most N commits in the stack, default 10 (the default of git-absorb; its `absorb.maxStack` is not read) |
+| `--base REV` | branch without a Change only: the stack is `REV..HEAD`; REV must be an ancestor of HEAD; the stack limit does not apply |
+| `--max-stack N` | branch without a Change only: at most N commits in the stack, default 10 (the default of git-absorb; its `absorb.maxStack` is not read) |
 | `--ambiguous-newest` | a hunk whose lines come from several commits goes to the newest of them (the behavior of git-absorb) instead of being skipped as `ambiguous` |
 | `-C PATH`, `--root PATH`, `--repo NAME` | as for the other `change` commands and `prove` and `restack plan`: the repository is the one of the current directory unless `--repo` names another of the workspace |
 

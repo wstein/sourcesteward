@@ -43,7 +43,7 @@ stw --version
 stw change absorb
 ```
 
-Stage the intended edits first, on a topic branch or in the worktree of a
+Stage the intended edits first, on your own branch or in the worktree of a
 Change. `change absorb` shows which of your unpublished
 commits would receive each hunk, which hunks it would skip, and how many
 commit SHAs would change. To apply the reviewed plan, pass its checksum to

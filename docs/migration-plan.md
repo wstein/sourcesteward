@@ -294,7 +294,7 @@ The inventory records the decisions under [#32](https://github.com/wstein/whr-an
   `worktree retirement-plan`. Revisit a guided entry point if a concrete
   usability problem warrants it. The ref-recovery check for changes since the
   preview remains pending in [#29](https://github.com/wstein/whr-anchorage/issues/29). [#36](https://github.com/wstein/whr-anchorage/issues/36)
-- **Publication.** In repositories that use PRs, agents can push their own topic
+- **Publication.** In repositories that use PRs, agents can push their own
   branches, open drafts, append commits, and rebase or rewrite branches they
   own or have explicitly taken over. Use `--force-with-lease=<ref>:<observed SHA>`
   for a rewrite and stop to inspect if the remote head has moved. An independent
