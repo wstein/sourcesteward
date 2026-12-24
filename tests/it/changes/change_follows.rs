@@ -423,3 +423,73 @@ fn closed_changes_have_no_distance_as_their_branch_moves() {
         assert!(!out.contains("(behind "), "{out}");
     }
 }
+
+#[test]
+fn an_advanced_branch_in_a_shallow_clone_has_an_unknown_distance() {
+    let fx = fixture();
+    commit(&fx.path, "new", "new\n", "new");
+    let clone = fx.path.parent().unwrap().join("shallow");
+    let url = format!("file://{}", fx.path.display());
+    git(
+        &fx.path,
+        &["clone", "-q", "--depth", "1", &url, clone.to_str().unwrap()],
+    );
+    assert_eq!(
+        git(&clone, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    let doc = change(&clone, &["start", "--name", "shallow"], 0);
+    let id = text(&doc["change"]["id"]);
+    commit(&clone, "next", "next\n", "next");
+    let shown = change(&clone, &["show", &id], 0);
+    assert_eq!(
+        shown["change"]["behind"],
+        json!({"state": "unknown", "commits": null})
+    );
+    assert_eq!(
+        change(&clone, &["list"], 0)["changes"][0]["behind"],
+        shown["change"]["behind"]
+    );
+}
+
+#[test]
+fn list_shows_no_distance_for_a_current_or_unattached_change() {
+    let fx = fixture();
+    let (current, _) = saved(&fx, "current-name", None);
+    git(&fx.path, &["checkout", "-qb", "side"]);
+    let tip = commit(&fx.path, "side", "side\n", "side");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (other, _) = saved(&fx, "loose-name", Some(&tip));
+    assert_eq!(
+        follows(&fx, &current),
+        branch("refs/heads/main", "recorded")
+    );
+    assert_eq!(follows(&fx, &other), Value::Null);
+    let text = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
+    assert!(
+        text.contains("current-name") && text.contains("loose-name"),
+        "{text}"
+    );
+    assert!(!text.contains("(current)"), "{text}");
+    assert!(!text.contains("(behind ?"), "{text}");
+}
+
+#[test]
+fn the_same_tip_has_different_meanings_for_a_branch_and_a_lower_change() {
+    let fx = fixture();
+    let (low, tip) = saved(&fx, "lower", None);
+    let (_, other) = saved(&fx, "other", None);
+    let (first, _) = saved(&fx, "first", Some(&other));
+    let (second, _) = saved(&fx, "second", Some(&other));
+    git(&fx.path, &["branch", "side", &tip]);
+    change(&fx.path, &["set", &first, "--follows", "side"], 0);
+    change(&fx.path, &["set", &second, "--follows", &low], 0);
+    let list = change(&fx.path, &["list"], 0);
+    let rows = list["changes"].as_array().unwrap();
+    let distance = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap()["behind"].clone();
+    assert_eq!(distance(&first), json!({"state": "behind", "commits": 1}));
+    assert_eq!(
+        distance(&second),
+        json!({"state": "rewritten", "commits": null})
+    );
+}
