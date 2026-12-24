@@ -47,6 +47,7 @@ pub struct Ctx {
     pub main: PathBuf,
     pub(super) status_reads: bool,
     pub(super) conflicts: super::conflict_gate::Cache,
+    pub(super) follows: super::follows::Cache,
 }
 
 impl Ctx {
@@ -73,6 +74,7 @@ impl Ctx {
             main,
             status_reads: false,
             conflicts: Default::default(),
+            follows: Default::default(),
         })
     }
 

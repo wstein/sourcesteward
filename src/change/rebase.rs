@@ -298,6 +298,7 @@ fn plan(
             main: ctx.main.clone(),
             status_reads: false,
             conflicts: Default::default(),
+            follows: Default::default(),
         };
         let blocked = land::ignored_in_the_way(&reading, ws, head, tip)?;
         if !blocked.is_empty() {

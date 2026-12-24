@@ -1787,6 +1787,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         main: ctx.main.clone(),
         status_reads: false,
         conflicts: Default::default(),
+        follows: Default::default(),
     };
     let mut writes = written_by(&reading, &cid, head, new_head)?;
     writes.extend(known.iter().cloned());

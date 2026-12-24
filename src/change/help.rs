@@ -29,6 +29,9 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
+A change follows what it sits on: a default branch or the change below it. `start` records it, `set ID --follows BRANCH|ID`
+changes it (an empty value goes back to what the base says), and `show` and `list --json` give it as `follows`; `(derived)`
+marks what no record says and was read from the base.
 `set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
 stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,
 which it names. Set the earlier name to go back.

@@ -16,6 +16,7 @@ mod defaults;
 mod doctor;
 mod edges;
 mod ends;
+mod follows;
 mod head_stand;
 mod run;
 mod id;
@@ -201,6 +202,7 @@ fn execute(
             name,
             wi,
             topic,
+            follows,
             postponed,
             no_postponed,
             dry_run,
@@ -210,6 +212,7 @@ fn execute(
             name.as_deref(),
             wi.as_deref(),
             topic.as_deref(),
+            follows.as_deref(),
             // an empty value ends the state, as for a work item
             postponed.map(Some).or_else(|| no_postponed.then_some(None)),
             dry_run,

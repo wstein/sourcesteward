@@ -52,6 +52,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "warnings": labels.warnings(),
         "work_item": change.work_item(),
         "topic": change.topic(),
+        "follows": follows::json(ctx, change),
         "postponed": change.postponed_json(),
         "name": change.name(),
         "status": change.status(),
@@ -319,6 +320,13 @@ pub(super) fn overview(
                 );
             }
             name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
+            // only a stack needs saying: most changes follow the default branch
+            if let Some(below) = c["follows"]["value"]
+                .as_str()
+                .filter(|_| c["follows"]["kind"] == "change")
+            {
+                let _ = write!(name, " (follows {})", display_text(index.short(below)));
+            }
             let resting = c["postponed"]["reason"].as_str();
             if let Some(reason) = resting {
                 let _ = write!(name, " (postponed: {})", display_text(reason));
@@ -396,6 +404,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "label",
         "wi",
         "topic",
+        "follows",
         "postponed",
     ]));
 
@@ -473,6 +482,11 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     ] {
         if let Some(value) = doc[key].as_str().filter(|v| !v.is_empty()) {
             let _ = writeln!(text, "  {key:<15} {}", display_text(value));
+        }
+        if key == "topic" {
+            if let Some(line) = follows::line(&doc["follows"]) {
+                let _ = writeln!(text, "  {:<15} {line}", "follows");
+            }
         }
         if key == "name" {
             let mut names: Vec<&str> = change

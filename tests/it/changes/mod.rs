@@ -6,6 +6,7 @@ pub(crate) mod change_base_confirm;
 pub(crate) mod change_base_warning;
 pub(crate) mod change_broken_entry;
 pub(crate) mod change_close;
+mod change_follows;
 pub(crate) mod conflict_gate;
 pub(crate) mod change_id_length;
 pub(crate) mod change_kept_rewritten;

@@ -274,6 +274,7 @@ fn plan_rebase(
         main: ctx.main.clone(),
         status_reads: false,
         conflicts: Default::default(),
+        follows: Default::default(),
     };
     let blocked = ignored_in_the_way(&mem, ws, head, replay.tip)?;
     if !blocked.is_empty() {

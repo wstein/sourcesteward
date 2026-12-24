@@ -406,6 +406,9 @@ pub(super) fn record_start(
         "base",
         json!({"v": base.to_string(), "why": "start", "rev": rev}),
     );
+    if let Some(target) = follows::at_start(ctx, cid, base) {
+        change.add_fact(follows::KIND, json!({"v": target.value()}));
+    }
     meta::record(&mut change, wi, topic);
     author::record(&mut change);
     change.local.insert("worktree".into(), json!(p2s(path)));

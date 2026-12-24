@@ -72,7 +72,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
+    /// Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
     Set {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
@@ -85,6 +85,9 @@ pub(super) enum ChangeCommand {
         /// Topic: a short slug such as stack-1
         #[arg(long, value_name = "NAME")]
         topic: Option<String>,
+        /// What the change sits on: a branch or another change; an empty value goes back to what its base says
+        #[arg(long, value_name = "BRANCH|ID")]
+        follows: Option<String>,
         /// Postpone the change, with a short reason; save, rewrite reword, review start and land refuse it until --no-postponed
         #[arg(long, value_name = "REASON", conflicts_with = "no_postponed")]
         postponed: Option<String>,

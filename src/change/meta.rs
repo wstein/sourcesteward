@@ -35,7 +35,9 @@ pub(super) fn validate_work_item(value: &str) -> Result<()> {
         let (path, number) = value.split_once('#')?;
         let (owner, repo) = path.split_once('/')?;
         let owner_ok = (1..=39).contains(&owner.len())
-            && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && owner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
             && !owner.starts_with('-')
             && !owner.ends_with('-');
         let repo_ok = (1..=100).contains(&repo.len())
@@ -108,7 +110,10 @@ pub(super) fn validate(wi: Option<&str>, topic: Option<&str>) -> Result<()> {
 }
 
 /// The filter values of `stw change list` and `stw watch --changes`: the same validation, the message as text.
-pub(crate) fn validate_filters(wi: Option<&str>, topic: Option<&str>) -> std::result::Result<(), String> {
+pub(crate) fn validate_filters(
+    wi: Option<&str>,
+    topic: Option<&str>,
+) -> std::result::Result<(), String> {
     validate(wi, topic).map_err(|refusal| refusal.message)
 }
 
@@ -262,6 +267,19 @@ fn rename(change: &mut Change, name: Option<&str>) -> bool {
     true
 }
 
+/// Record what the Change follows; an empty value removes the record. Returns whether a fact was appended.
+fn follow(ctx: &Ctx, change: &mut Change, typed: &str) -> Result<bool> {
+    let value = match typed {
+        "" => String::new(),
+        typed => super::follows::resolve(ctx, &change.id, typed)?.value(),
+    };
+    if change.value(super::follows::KIND).unwrap_or("") == value {
+        return Ok(false);
+    }
+    add_capped(change, super::follows::KIND, &value);
+    Ok(true)
+}
+
 /// Record a value: no fact when nothing changes. Returns whether a fact was appended.
 pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>) -> bool {
     let mut changed = false;
@@ -286,13 +304,15 @@ pub(super) fn run(
     name: Option<&str>,
     wi: Option<&str>,
     topic: Option<&str>,
+    follows: Option<&str>,
     postponed: Option<Option<String>>,
     dry_run: bool,
 ) -> Result<Report> {
-    if name.is_none() && wi.is_none() && topic.is_none() && postponed.is_none() {
+    let unnamed = name.is_none() && wi.is_none() && topic.is_none() && follows.is_none();
+    if unnamed && postponed.is_none() {
         return Err(Refusal::usage(
             "usage",
-            "name --name TEXT, --wi ID, --topic NAME (an empty value removes these two), --postponed REASON or --no-postponed",
+            "name --name TEXT, --wi ID, --topic NAME (an empty value removes these two), --follows BRANCH|ID, --postponed REASON or --no-postponed",
             "stw change set --help",
         ));
     }
@@ -327,11 +347,15 @@ pub(super) fn run(
     require_open(&change)?;
     let mut updated = change.clone();
     let renamed = rename(&mut updated, name.as_deref());
+    let followed = match follows {
+        Some(typed) => follow(ctx, &mut updated, typed)?,
+        None => false,
+    };
     let recorded = record(&mut updated, wi, topic);
     let rested = postponed
         .as_ref()
         .is_some_and(|reason| postpone(&mut updated, reason.as_deref()));
-    let changed = recorded || renamed || rested;
+    let changed = recorded || renamed || rested || followed;
     let outcome = if !changed {
         "unchanged"
     } else if dry_run {
@@ -358,6 +382,11 @@ pub(super) fn run(
         },
         tag(&doc["work_item"], &doc["topic"])
     );
+    if followed {
+        if let Some(line) = super::follows::line(&doc["follows"]) {
+            report.text.push_str(&format!("follows {line}\n"));
+        }
+    }
     if renamed && !dry_run {
         report.text.push_str(RENAME_NOTE);
     }
