@@ -422,6 +422,7 @@ fn apply(
 ) -> Result<Option<String>> {
     let cid = &change.id;
     sign(ws, plan)?;
+    super::stamp::head_still(ctx, admin, change.head)?;
     if let Some(mut objects) = plan.mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo

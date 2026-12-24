@@ -71,7 +71,6 @@ fn fail(message: impl Into<String>) -> Refusal {
     Refusal::failed(message)
 }
 
-/// Rewrite the commits of `missing` (and, for the parents, the commits above them) and move the worktree. Nothing below
 /// The signing setting of the worktree `ws`.
 pub(super) fn signer(ws: &Path) -> Result<crate::commit_write::Signer> {
     let repo = crate::repo::open_for_commit(ws)
@@ -79,6 +78,20 @@ pub(super) fn signer(ws: &Path) -> Result<crate::commit_write::Signer> {
     Ok(crate::commit_write::Signer::load(&repo)?)
 }
 
+/// A signer may wait long for a passphrase or a touch: a commit made in the worktree meanwhile must not be left behind
+/// by the move that follows. Checked before anything is written.
+pub(super) fn head_still(ctx: &Ctx, admin: &Path, head: ObjectId) -> Result<()> {
+    if ctx.head_of(admin)? == (Some(head), None) {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "worktree-head-moved",
+        format!("the worktree HEAD is no longer {head}; nothing was moved"),
+        "git status",
+    ))
+}
+
+/// Rewrite the commits of `missing` (and, for the parents, the commits above them) and move the worktree. Nothing below
 /// the lowest commit of `missing` is written.
 pub(super) fn apply(
     ctx: &Ctx,

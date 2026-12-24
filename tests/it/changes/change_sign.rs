@@ -1590,3 +1590,51 @@ fn a_conflict_of_a_signed_rebase_is_recorded_for_the_signed_commit() {
     let (code, doc) = s.change(&["resolve", &s.id], &[]);
     assert_eq!(code, 0, "{doc}");
 }
+
+/// A commit made in the worktree while the signer waits is not dropped by the move to the replayed commits.
+#[test]
+fn a_commit_made_while_a_replay_is_signed_stops_the_move() {
+    for verb in ["rebase", "prepare", "land"] {
+        let s = behind_main("m");
+        s.ssh("ed25519");
+        let mark = s.home.path().join("committed");
+        let program = s.program(&format!(
+            "[ -e '{0}' ] || {{ touch '{0}'; env -u GIT_DIR -u GIT_INDEX_FILE git -C '{1}' -c user.name=T \
+             -c user.email=t@example.com commit -q --no-gpg-sign --allow-empty -m meanwhile; }}\n\
+             exec ssh-keygen \"$@\"",
+            mark.display(),
+            s.ws.display()
+        ));
+        s.global(&format!(
+            "[gpg \"ssh\"]\n\tprogram = {}\n",
+            program.display()
+        ));
+        let main = git(&s.fx.path, &["rev-parse", "main"]);
+        let saved = git(&s.fx.path, &["for-each-ref", "refs/stw/changes"]);
+        let (code, doc) = s.replay(verb, &[]);
+        assert_eq!(code, 1, "{verb}: {doc}");
+        assert_eq!(doc["error"]["code"], "worktree-head-moved", "{verb}: {doc}");
+        assert_eq!(git(&s.ws, &["log", "-1", "--format=%s"]), "meanwhile");
+        assert_eq!(git(&s.fx.path, &["rev-parse", "main"]), main, "{verb}");
+        assert_eq!(
+            git(&s.fx.path, &["for-each-ref", "refs/stw/changes"]),
+            saved,
+            "{verb}"
+        );
+    }
+}
+
+/// The parent that a conflict record names is the signed commit too.
+#[test]
+fn a_conflict_record_of_a_signed_rebase_names_the_signed_parent() {
+    let s = behind_main("f");
+    s.ssh("ed25519");
+    let (code, doc) = s.change(&["rebase", &s.id], &[]);
+    assert_eq!(code, 0, "{doc}");
+    let blob = format!("refs/stw/data/conflicts/{}:000001.json", s.id);
+    let record: Value = serde_json::from_str(&git(&s.fx.path, &["show", &blob])).unwrap();
+    assert_eq!(record["commit"], s.head().as_str(), "{record}");
+    let parent = git(&s.ws, &["rev-parse", "HEAD~1"]);
+    assert_eq!(record["parent"], parent.as_str(), "{record}");
+    assert!(s.object(&parent).contains("\ngpgsig "));
+}

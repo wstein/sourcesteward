@@ -353,6 +353,7 @@ fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> 
         .get(&plan.replay.tip)
         .copied()
         .unwrap_or(plan.replay.tip);
+    super::stamp::head_still(ctx, admin, change.head)?;
     if let Some(mut objects) = mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo
