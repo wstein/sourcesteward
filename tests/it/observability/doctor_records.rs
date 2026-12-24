@@ -138,6 +138,23 @@ fn doctor_records_rejects_an_incomplete_packed_inventory() {
 }
 
 #[test]
+fn doctor_records_accepts_a_loose_override_of_a_packed_backup() {
+    let fx = Fx::new();
+    let packed = fx.commit(None, &[], "packed");
+    let loose = fx.commit(None, &[], "loose");
+    let name = "refs/stw/backup/1/1";
+    std::fs::write(
+        fx.path.join(".git/packed-refs"),
+        format!("{packed} {name}\n"),
+    )
+    .unwrap();
+    fx.set_ref(name, loose);
+    let output = doctor(&fx, true);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(report(&output)["refs_checked"], 1);
+}
+
+#[test]
 fn doctor_records_accepts_backup_blobs_and_resolve_commits() {
     let fx = Fx::new();
     let commit = fx.commit(None, &[], "resolve backup");
@@ -233,8 +250,12 @@ fn doctor_records_checks_the_body_of_a_required_base() {
 #[test]
 fn doctor_records_separates_event_size_from_truncation() {
     let fx = Fx::new();
-    let event = serde_json::json!({"value": "a".repeat(1 << 20)}).to_string();
-    let commit = fx.commit(None, &[("000001.json", Some(&event))], "large event");
+    let event = serde_json::json!({"value": "a".repeat(1 << 19)}).to_string();
+    let commit = fx.commit(
+        None,
+        &[("000001.json", Some(&event)), ("000002.json", Some(&event))],
+        "events over the cumulative limit",
+    );
     fx.set_ref("refs/stw/data/backlog/item", commit);
     let output = doctor(&fx, true);
     assert_eq!(output.status.code(), Some(1));
