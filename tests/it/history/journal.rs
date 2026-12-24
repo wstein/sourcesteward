@@ -26,11 +26,15 @@ fn refs_below(repo: &gix::Repository, prefix: &str) -> Vec<String> {
 }
 
 #[test]
-fn readers_accept_two_id_widths_and_writers_keep_the_old_form() {
+fn readers_accept_two_id_widths_and_writers_use_twelve_hex_digits() {
     let id = journal::new_id("tidy");
     assert!(journal::valid_id(&id), "{id}");
     assert!(id.starts_with("tidy-"));
-    assert_eq!(id.rsplit_once("Z-").unwrap().1.len(), 4);
+    let suffix = id.rsplit_once("Z-").unwrap().1;
+    assert_eq!(suffix.len(), 12);
+    assert!(suffix
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
     for good in [
         "tidy-20261111T123456Z-0a1b",
         "tidy-20261111T123456Z-0a1b2c3d4e5f",
@@ -141,6 +145,7 @@ fn an_entry_holds_the_old_value_before_the_record_exists_and_the_new_one_when_co
         vec![format!("refs/stw/op/{id}/1")]
     );
     let rec = journal::load(&repo, &id).unwrap().unwrap();
+    assert_eq!(rec.id, id);
     assert_eq!(rec.refs[0].state, STATE_PREPARED);
     assert_eq!(rec.refs[0].before.as_deref(), Some(a.to_string().as_str()));
     j.finish_ref(&repo, i, STATE_COMPLETED, Some(b)).unwrap();

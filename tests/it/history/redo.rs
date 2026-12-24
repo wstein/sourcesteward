@@ -6,11 +6,11 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::absorption::absorb_fx::{Fx, Out};
 use super::undo::{
     absorb, behind, edit_record, holds, journal_dir, json, leftover, records, restack,
     restack_repo, rev, sync, tidy_two, undo, undo_in, wait_all, with_linked_worktree,
 };
+use crate::absorption::absorb_fx::{Fx, Out};
 
 fn redo_in(fx: &Fx, cwd: &Path, args: &[&str]) -> Out {
     let mut a = vec!["redo"];
@@ -88,6 +88,9 @@ fn a_redo_puts_the_undone_operation_back_and_the_operation_can_be_undone_again()
     );
     assert_eq!(std::fs::read(fx.r.join(".git/index")).unwrap(), index);
     let r = newest(&fx, "redo");
+    for id in [&op, &u, &r] {
+        assert_eq!(id.rsplit_once("Z-").unwrap().1.len(), 12);
+    }
     let rec = record(&fx, &r);
     assert_eq!(rec["undo_of"], u.as_str());
     assert_eq!(rec["state"], "completed");

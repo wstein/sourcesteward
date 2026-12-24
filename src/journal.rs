@@ -292,7 +292,7 @@ fn now_parts() -> (u64, u64) {
     (d.as_secs(), d.as_micros() as u64)
 }
 
-fn random_hex4() -> String {
+fn random_hex12() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
@@ -302,7 +302,7 @@ fn random_hex4() -> String {
             .as_nanos(),
     );
     h.write_u32(std::process::id());
-    format!("{:04x}", h.finish() as u16)
+    format!("{:012x}", h.finish() & 0x0000_ffff_ffff_ffff)
 }
 
 fn stamp(secs: u64) -> String {
@@ -315,7 +315,7 @@ fn stamp(secs: u64) -> String {
 
 /// A new operation id for `command` (lower-case words and dashes only).
 pub fn new_id(command: &str) -> String {
-    let id = format!("{command}-{}Z-{}", stamp(now_parts().0), random_hex4());
+    let id = format!("{command}-{}Z-{}", stamp(now_parts().0), random_hex12());
     debug_assert!(valid_id(&id), "{id}");
     id
 }
