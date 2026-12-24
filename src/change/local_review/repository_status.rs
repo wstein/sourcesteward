@@ -355,11 +355,48 @@ pub(crate) fn open_changes(
         }
     }
     let complete_subjects = (subjects.len() == count).then_some(subjects.as_slice());
+    // A damaged record can affect the parent check only at a base it holds.
+    // Missing heads, incomplete inventories and failed reads remain indeterminate.
+    let mut uncertain = BTreeSet::new();
+    let known = subjects.len() + unavailable.len() == count
+        && unavailable.iter().all(|id| {
+            let Ok(Some(head)) = ctx.reference(&format!("{LIVE}{id}/head")) else {
+                return false;
+            };
+            let Ok(previous) = ctx.refs_below(&format!("{LIVE}{id}/pred/")) else {
+                return false;
+            };
+            uncertain.insert(head);
+            uncertain.extend(previous.into_iter().map(|(_, oid)| oid));
+            // A readable record may still have an invalid patch sequence.
+            if let Ok(change) = ctx.load_for_status(id) {
+                if change.meta["facts"]
+                    .as_array()
+                    .is_none_or(|facts| facts.len() > 2000)
+                {
+                    return false;
+                }
+                for edge in change.facts("edge") {
+                    let Some(tip) = edge["new"]
+                        .as_str()
+                        .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok())
+                    else {
+                        return false;
+                    };
+                    uncertain.insert(tip);
+                }
+            }
+            true
+        });
     let mut rows = subjects
         .iter()
         .enumerate()
         .map(|(index, subject)| {
-            let mut row = commands::status_row(&ctx, subject, complete_subjects)
+            let peers = complete_subjects.or_else(|| {
+                let base = subject.change.base().ok()?;
+                (known && !uncertain.contains(&base)).then_some(subjects.as_slice())
+            });
+            let mut row = commands::status_row(&ctx, subject, peers)
                 .unwrap_or_else(|_| unknown_row(&ctx, &subject.change.id));
             row["base"] = json!(subject.change.base().ok().map(|base| base.to_string()));
             row["worktree"] = json!(ctx

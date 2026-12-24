@@ -3286,6 +3286,15 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
     let ready = status();
     assert_eq!(ready["items"][0]["phase"], "ready-to-land");
     assert_eq!(ready["items"][0]["votes_summary"]["code_review"], 2);
+    // An unreadable record with its own known head cannot hold this Change's base.
+    let other = git(&fx.path, &["rev-parse", "HEAD"]);
+    let tree = git(&fx.path, &["rev-parse", "HEAD^{tree}"]);
+    let unrelated = git(
+        &fx.path,
+        &["commit-tree", &tree, "-p", &other, "-m", "Unrelated"],
+    );
+    let damaged = "refs/stw/changes/G00000000001/head";
+    git(&fx.path, &["update-ref", damaged, &unrelated]);
     let invalid = fx.path.join("invalid-meta");
     fs::write(&invalid, b"unreadable record").unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", invalid.to_str().unwrap()]);
@@ -3293,6 +3302,31 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         &fx.path,
         &["update-ref", "refs/stw/changes/G00000000001/meta", &blob],
     );
+    let partial = status();
+    let ready_row = partial["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == active)
+        .unwrap();
+    assert_eq!(ready_row["phase"], "ready-to-land", "{partial}");
+    assert!(
+        partial["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "G00000000001" && row["phase"] == "unknown")
+    );
+    git(&fx.path, &["update-ref", damaged, &other]);
+    assert!(
+        status()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == active && row["phase"] == "unknown")
+    );
+    // Without a head the broken record might be the base of any Change.
+    git(&fx.path, &["update-ref", "-d", damaged]);
     let incomplete = status();
     let row = incomplete["items"]
         .as_array()
