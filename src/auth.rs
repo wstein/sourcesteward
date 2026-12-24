@@ -24,6 +24,7 @@ impl TokenSource {
 pub struct AuthEnv {
     pub env: Vec<(String, String)>,
     pub hosts_yml: Option<PathBuf>,
+    /// The keychain item to look for on macOS; empty: the keychain is not asked.
     pub keychain_service: String,
 }
 
@@ -61,6 +62,9 @@ pub fn find_token(a: &AuthEnv) -> Option<(String, TokenSource)> {
                 return Some((t, TokenSource::HostsYml));
             }
         }
+    }
+    if a.keychain_service.is_empty() {
+        return None;
     }
     keychain_token(&a.keychain_service).map(|t| (t, TokenSource::Keychain))
 }

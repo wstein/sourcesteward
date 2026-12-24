@@ -47,7 +47,8 @@ fn order_is_gh_token_then_github_token_then_hosts_yml() {
     let dir = crate::common::tempdir();
     let hosts = dir.path().join("hosts.yml");
     std::fs::write(&hosts, HOSTS).unwrap();
-    let svc = "stw-test-no-such-service";
+    // no keychain: this order ends at hosts.yml
+    let svc = "";
     let (t, s) = find_token(&env(
         &[("GH_TOKEN", "a"), ("GITHUB_TOKEN", "b")],
         Some(hosts.clone()),
@@ -73,10 +74,9 @@ fn debug_output_never_contains_the_token() {
 /// through the same code path as gh's item (`gh:github.com`), then deletes it.
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "needs a login keychain: the HOME of the tests has none, and tests leave the user's keychain alone"]
 fn macos_keychain_item_in_gh_format_is_found() {
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
+    use security_framework::passwords::{delete_generic_password, set_generic_password};
     let svc = format!("stw-test-{}", std::process::id());
     let secret = "keychain-test-token";
     use base64::Engine;
@@ -84,15 +84,7 @@ fn macos_keychain_item_in_gh_format_is_found() {
         "go-keyring-base64:{}",
         base64::engine::general_purpose::STANDARD.encode(secret)
     );
-    if set_generic_password(&svc, "tester", stored.as_bytes()).is_err() {
-        eprintln!("keychain not writable in this session: test skipped");
-        return;
-    }
-    if get_generic_password(&svc, "tester").is_err() {
-        let _ = delete_generic_password(&svc, "tester");
-        eprintln!("keychain not readable in this session: test skipped");
-        return;
-    }
+    set_generic_password(&svc, "tester", stored.as_bytes()).expect("a writable keychain");
     let found = find_token(&env(&[], None, &svc));
     let _ = delete_generic_password(&svc, "tester");
     let (t, s) = found.expect("token from keychain");
