@@ -259,6 +259,16 @@ run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.
 
+### Which change a commit belongs to
+
+The records decide; the `Stw-Id` line counts only for a commit that no record lists. A record lists a commit when the
+commit lies on the first-parent line from its head, a predecessor or a kept commit down to a base, or when its change
+landed with it: closing a change as `landed` (by `land` or `reconcile`) writes a fact
+`{"k":"commits","v":[SHA,...],"target":REF,"why":"land"|"reconcile"}` with the numbers its commits have on the target.
+A landed list counts before the saved work of another record. `stw change show HASH`, `reconcile`, `stw topic plan`
+and the worktree report read this order. `save`, `land`, `prepare` and `rewrite` still refuse a commit of the change
+that carries another id.
+
 `stw change save` adds a missing `Stw-Id: ID` trailer to the commits of the open Change, for example those made
 with `git commit` in its worktree. Only the own commits are rewritten: the commits above the base of the record that no
 local or remote-tracking branch contains. The base, commits outside the Change and landed commits stay as they are.
@@ -289,8 +299,11 @@ not, when `main` or `master` (local or remote-tracking) has it, when another
 local branch or remote-tracking ref has it and this worktree did not make it
 (`develop`, a colleague's topic; a branch at a commit that the worktree's reflog
 shows as its own work does not count), or when it has another Change's `Stw-Id`
-line. Commits that lie on such a branch are never counted as the Change's and
-never stamped, by this rule and by the stamping of `save` in general. A commit
+line. What the record lists with this Change's line stays its own when the reflog
+has expired, and a commit without a line that the record of a lower open Change
+lists is that Change's. Commits that lie on such a branch are never counted as
+the Change's and never stamped, by this rule and by the stamping of `save` in
+general; `save` names them in the warning `commits-held-by-a-branch`. A commit
 without a `Stw-Id` line counts as own and is stamped by the same save.
 
 While the recorded base is an ancestor of the new head, it moves only onto new
