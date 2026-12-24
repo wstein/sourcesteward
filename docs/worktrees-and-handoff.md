@@ -480,7 +480,9 @@ leaves the save and reports it: the refusal has
 
 When that save refuses, `review start` refuses with its code and opens no request: a review is not opened on a head that
 the save refused to replace. A worktree with changes or with a Git operation in progress is not saved (above), and there
-`review start` opens on the saved head. `land`, `prepare`, `rebase` and `publish` pass on `commits-held-by-a-branch`; after
+`review start` opens on the saved head. When the worktree is then at a commit of the Change that is not saved, the
+request warns (JSON: `warnings[]`): it names both heads and `stw change save` or, when that would leave commits out,
+the checkout of the saved head. `land`, `prepare`, `rebase` and `publish` pass on `commits-held-by-a-branch`; after
 another refusal of the save they go on and give their own answer.
 
 ### Reword a commit: `stw change rewrite reword`

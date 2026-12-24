@@ -379,6 +379,7 @@ impl Command {
                     doc["claim"] = claim["claim"].clone();
                     doc["handed_over_from"] = claim["handed_over_from"].clone();
                 }
+                warn_left_unsaved(ctx, id, &head, &mut doc);
                 if let Some((row, line)) = saved {
                     doc["auto_save"] = row;
                     if let Some(summary) = doc["summary"].as_str() {
@@ -766,6 +767,25 @@ impl Command {
             Self::Prune { apply, .. } => prune(ctx, &refs, apply),
         }
     }
+}
+
+/// The request is on the saved head: work that no auto-save took is said, not left out in silence.
+fn warn_left_unsaved(ctx: &Ctx, id: &str, head: &ObjectId, doc: &mut Value) {
+    let Some((left, back)) = crate::change::left_unsaved(ctx, id) else {
+        return;
+    };
+    let advice = match back {
+        Some(back) => format!(
+            "it lacks commits of the saved head, which stay in this request. To go back to it, run `{back}`"
+        ),
+        None => format!(
+            "it is not saved and not part of this request. To have it reviewed, finish a Git operation in progress, \
+             run `stw change save {id}`, then `stw review start {id}` again"
+        ),
+    };
+    doc["warnings"] = json!([format!(
+        "the request is on the saved head {head}; the worktree of {id} is at {left}: {advice}"
+    )]);
 }
 
 fn gate_issue(refusal: crate::change::Refusal) -> Issue {

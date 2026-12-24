@@ -514,6 +514,34 @@ pub(crate) fn autosave_for_review(ctx: &Ctx, typed: &str) -> Result<Option<(Valu
     autosave_with(ctx, typed, true)
 }
 
+/// The head of the worktree when it holds work of the change that the saved head lacks: what no auto-save took, because
+/// the worktree has changes or is in a Git operation (or locked). `None` for a checkout of other work, as for the save.
+/// With it the command that goes back to the saved head, when saving that head would leave commits out.
+pub(crate) fn left_unsaved(ctx: &Ctx, typed: &str) -> Option<(ObjectId, Option<String>)> {
+    let change = ctx.load(&ctx.resolve_for_write(typed).ok()?).ok()?;
+    let Worktree::Ok { path, admin } = ctx.worktree_state(&change) else {
+        return None;
+    };
+    let head = match ctx.head_of(&admin) {
+        Ok((Some(head), None)) if head != change.head => head,
+        _ => return None,
+    };
+    if !is_work(ctx, &change, head, &admin) {
+        return None;
+    }
+    // unknown counts as leaving out: then the advice is the one that loses nothing
+    let back = edges::dropped(ctx, &change, head, &admin)
+        .map_or(true, |gone| !gone.is_empty())
+        .then(|| {
+            format!(
+                "git -C {} checkout --detach {}",
+                path.display(),
+                change.head
+            )
+        });
+    Some((head, back))
+}
+
 /// Is `head` a commit of the change's own line below the saved head, or its base?
 fn inside(ctx: &Ctx, change: &Change, head: ObjectId) -> Result<bool> {
     Ok(crate::repo::is_ancestor(&ctx.repo, change.base()?, head)?

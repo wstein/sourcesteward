@@ -93,7 +93,7 @@ pub(crate) use edges::{REDO_MESSAGE, UNDO_MESSAGE};
 pub(crate) use head_stand::{head_stand, HeadStand};
 pub(crate) use run::{apply_refs, lock_change, meta_change, ChangeLock};
 pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
-pub(crate) use save::{autosave, autosave_for_review, require_savable};
+pub(crate) use save::{autosave, autosave_for_review, left_unsaved, require_savable};
 use shared::*;
 use lifecycle::*;
 use view::*;

@@ -1,6 +1,10 @@
 //! `review start`, `change prepare`, `change land` and `change publish` save the work of a change first (S1),
 //! and only a clean, detached worktree outside a Git operation.
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 use super::change::{commit, fixture, git, json as change, record, reference, start};
 use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, TARGET};
@@ -119,7 +123,7 @@ fn publish_saves_an_unsaved_rewrite_first() {
 #[test]
 fn a_dirty_worktree_is_not_saved() {
     let fx = fixture();
-    let (id, ws, saved, _new) = amended(&fx);
+    let (id, ws, saved, new) = amended(&fx);
     fs::write(ws.join("stray"), "x\n").unwrap();
     let doc = change(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "unsaved-commits", "{doc}");
@@ -127,17 +131,77 @@ fn a_dirty_worktree_is_not_saved() {
     let doc = review(&fx.path, "terra-1", &["start", &id], 0);
     no_auto_save(&doc);
     assert_eq!(saved_head(&fx, &id), saved);
+    assert_left_out(&doc, &id, &saved, &new);
+    // the way the warning names works with the changes still there
+    change(&ws, &["save", &id], 0);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 0);
+    assert!(doc.get("warnings").is_none(), "{doc}");
+    let summary = doc["summary"].as_str().unwrap();
+    assert!(summary.contains(&format!("head={new}")), "{doc}");
+}
+
+/// The request is on the saved head and says which head of the worktree it leaves out.
+fn assert_left_out(doc: &serde_json::Value, id: &str, saved: &str, left: &str) {
+    let summary = doc["summary"].as_str().unwrap();
+    assert!(summary.contains(&format!("head={saved}")), "{doc}");
+    let warnings = doc["warnings"].as_array().expect("a warning");
+    assert_eq!(warnings.len(), 1, "{doc}");
+    let warning = warnings[0].as_str().unwrap();
+    assert!(warning.contains(left), "{doc}");
+    assert!(warning.contains(&format!("stw change save {id}")), "{doc}");
+}
+
+#[test]
+fn review_start_prints_the_warning_about_unsaved_commits() {
+    let fx = fixture();
+    let (id, ws, _saved, new) = amended(&fx);
+    fs::write(ws.join("stray"), "x\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_AGENT", "terra-1")
+        .stdin(Stdio::null())
+        .args(["review", "start", &id])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(out.starts_with("Warning: "), "{out}");
+    assert!(out.contains(&new), "{out}");
+}
+
+#[test]
+fn review_start_does_not_warn_without_unsaved_commits() {
+    let fx = fixture();
+    let (id, ws, saved, _new) = amended(&fx);
+    // back on the saved head, with changes that are in no commit
+    git(&ws, &["reset", "-q", "--hard", &saved]);
+    fs::write(ws.join("stray"), "x\n").unwrap();
+    let doc = review(&fx.path, "terra-1", &["start", &id], 0);
+    assert!(doc.get("warnings").is_none(), "{doc}");
+}
+
+#[test]
+fn review_start_does_not_warn_about_a_checkout_of_other_work() {
+    let fx = fixture();
+    let (id, ws, _saved, _new) = amended(&fx);
+    change(&ws, &["save", &id], 0);
+    // a commit of main that the Change never had
+    commit(&fx.path, "elsewhere", "1\n", "Other work");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let doc = review(&fx.path, "terra-1", &["start", &id], 0);
+    assert!(doc.get("warnings").is_none(), "{doc}");
 }
 
 #[test]
 fn a_rebase_in_progress_is_not_saved() {
     let fx = fixture();
-    let (id, ws, saved, _new) = amended(&fx);
+    let (id, ws, saved, new) = amended(&fx);
     let admin = git(&ws, &["rev-parse", "--absolute-git-dir"]);
     fs::create_dir(Path::new(&admin).join("rebase-merge")).unwrap();
     let doc = review(&fx.path, "terra-1", &["start", &id], 0);
     no_auto_save(&doc);
     assert_eq!(saved_head(&fx, &id), saved);
+    assert_left_out(&doc, &id, &saved, &new);
 }
 
 #[test]
@@ -494,6 +558,21 @@ fn rewriting_the_saved_commits_is_saved_as_before() {
         assert_eq!(doc["auto_save"]["new_head"], new.as_str(), "{how}: {doc}");
         assert_eq!(saved_head(&fx, &id), new, "{how}");
     }
+}
+
+#[test]
+fn the_warning_of_a_dirty_worktree_that_lacks_commits_sends_back_and_not_to_save() {
+    let fx = fixture();
+    let (id, ws, saved) = two_saved(&fx);
+    leave_out(&ws, "recommit");
+    fs::write(ws.join("stray"), "x\n").unwrap();
+    let doc = review(&fx.path, "terra-1", &["start", &id], 0);
+    let warning = doc["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.contains(&format!("checkout --detach {saved}")),
+        "{doc}"
+    );
+    assert!(!warning.contains("stw change save"), "{doc}");
 }
 
 /// `reset; commit` is a redo by hand when the new commit changes the same files; it cannot be told from writing
