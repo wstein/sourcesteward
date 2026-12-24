@@ -161,8 +161,16 @@ fn landing_target(proof: &Value) -> Option<gix::ObjectId> {
     }
 }
 
-/// Identify a canonical Change trailer for status display. This is not a content or authorization proof.
-fn display_change_id(ctx: &Ctx, oid: gix::ObjectId) -> Option<Option<String>> {
+/// The Change of a commit for status display: the one whose record lists it, else its canonical trailer. This is
+/// not a content or authorization proof.
+fn display_change_id(
+    ctx: &Ctx,
+    listed: &BTreeMap<gix::ObjectId, String>,
+    oid: gix::ObjectId,
+) -> Option<Option<String>> {
+    if let Some(id) = listed.get(&oid) {
+        return Some(Some(id.clone()));
+    }
     let commit = ctx.repo.find_commit(oid).ok()?;
     let message = commit.message_raw().ok()?;
     let ids = super::super::lookup::trailer_ids(message);
@@ -178,6 +186,8 @@ fn display_change_id(ctx: &Ctx, oid: gix::ObjectId) -> Option<Option<String>> {
 struct LandedWork {
     heads: BTreeSet<gix::ObjectId>,
     ids: BTreeSet<String>,
+    /// The commits that the records of landed Changes list, with the Change; the line of their message does not count.
+    listed: BTreeMap<gix::ObjectId, String>,
     main_history: HashSet<gix::ObjectId>,
 }
 
@@ -194,6 +204,7 @@ impl LandedWork {
         let mut candidates = BTreeMap::<gix::ObjectId, Vec<usize>>::new();
         let mut pending = BTreeSet::new();
         let mut ids = BTreeMap::new();
+        let mut listed = BTreeMap::new();
         for (index, id) in closed.iter().enumerate() {
             if Instant::now() >= deadline {
                 return None;
@@ -215,6 +226,10 @@ impl LandedWork {
                 if target != change.head {
                     candidates.entry(target).or_default().push(index);
                 }
+            }
+            for (commit, _) in super::super::membership::landed_facts(&change) {
+                candidates.entry(commit).or_default().push(index);
+                listed.insert(commit, id.clone());
             }
         }
         let mut main_history = HashSet::new();
@@ -239,6 +254,7 @@ impl LandedWork {
                     return Some(Self {
                         heads: BTreeSet::new(),
                         ids: BTreeSet::new(),
+                        listed: BTreeMap::new(),
                         main_history: HashSet::new(),
                     });
                 }
@@ -251,7 +267,7 @@ impl LandedWork {
                 if Instant::now() >= deadline {
                     return None;
                 }
-                if let Some(name) = display_change_id(ctx, oid)? {
+                if let Some(name) = display_change_id(ctx, &listed, oid)? {
                     if let Some(index) = ids.get(&name) {
                         pending.remove(index);
                     }
@@ -260,6 +276,7 @@ impl LandedWork {
                     return Some(Self {
                         heads: BTreeSet::new(),
                         ids: BTreeSet::new(),
+                        listed: BTreeMap::new(),
                         main_history: HashSet::new(),
                     });
                 }
@@ -284,6 +301,7 @@ impl LandedWork {
         Some(Self {
             heads,
             ids,
+            listed,
             main_history,
         })
     }
@@ -306,7 +324,7 @@ impl LandedWork {
             if self.heads.contains(&info.id) {
                 return true;
             }
-            match display_change_id(ctx, info.id) {
+            match display_change_id(ctx, &self.listed, info.id) {
                 Some(Some(id)) if self.ids.contains(&id) => return true,
                 None => return false,
                 _ => {}

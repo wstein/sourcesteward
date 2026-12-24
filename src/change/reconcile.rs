@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use super::close::{self, Ending, DEFAULT_EXPIRY_DAYS};
 use super::land::{self, Target};
 use super::proof::{head_blocker, work_heads};
-use super::store::{Ctx, LIVE};
+use super::store::{Change, Ctx, LIVE};
 use super::trailer::has_single_canonical_line;
 use super::{Refusal, Report, Result};
 use crate::output::short;
@@ -169,19 +169,23 @@ fn carries_id(ctx: &Ctx, commit: ObjectId, cid: &str) -> Result<bool> {
     Ok(has_single_canonical_line(commit.message_raw()?, cid))
 }
 
+/// A commit of the change itself needs no line: its record lists it. One that names another change never counts.
+fn own_of_record(ctx: &Ctx, commit: ObjectId, cid: &str) -> Result<bool> {
+    Ok(!super::trailer::has_foreign(ctx, cid, commit)?)
+}
+
 /// Both proofs, each on its own.
-fn evidence(
-    ctx: &Ctx,
-    cid: &str,
-    head: ObjectId,
-    base: ObjectId,
-    tip: ObjectId,
-) -> Result<Evidence> {
+fn evidence(ctx: &Ctx, change: &Change, base: ObjectId, tip: ObjectId) -> Result<Evidence> {
+    let (cid, head) = (change.id.as_str(), change.head);
+    // numbers that the record already lists as landed, for a change that was reopened
+    let listed: BTreeSet<ObjectId> = super::membership::landed_facts(change)
+        .map(|(commit, _)| commit)
+        .collect();
     let ancestor = is_ancestor(&ctx.repo, head, tip)?;
     let own = range_commits(&ctx.repo, head, base)?;
     let mut keys: Vec<Option<PatchKey>> = Vec::new();
     for commit in &own {
-        keys.push(if carries_id(ctx, *commit, cid)? {
+        keys.push(if own_of_record(ctx, *commit, cid)? {
             commit_patch_key(&ctx.repo, *commit)?
         } else {
             None
@@ -190,7 +194,7 @@ fn evidence(
     let mut theirs: BTreeSet<PatchKey> = BTreeSet::new();
     if keys.iter().any(Option::is_some) {
         for commit in range_commits(&ctx.repo, tip, base)? {
-            if carries_id(ctx, commit, cid)? {
+            if listed.contains(&commit) || carries_id(ctx, commit, cid)? {
                 theirs.extend(commit_patch_key(&ctx.repo, commit)?);
             }
         }
@@ -254,7 +258,7 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
         let Some(tip) = ctx.reference(&target.refname)? else {
             continue;
         };
-        let found = evidence(ctx, cid, change.head, base, tip)?;
+        let found = evidence(ctx, &change, base, tip)?;
         if found.ancestor || found.by_patch() {
             chosen = Some((target, tip, found));
             break;

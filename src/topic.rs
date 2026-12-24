@@ -92,6 +92,7 @@ fn stw_ids(message: &str) -> Vec<&str> {
 }
 
 fn read_commits(
+    dir: &Path,
     repo: &gix::Repository,
     head: gix::ObjectId,
     base: gix::ObjectId,
@@ -118,6 +119,18 @@ fn read_commits(
                 _ => "multiple".into(),
             },
         });
+    }
+    let shas: Vec<gix::ObjectId> = rows
+        .iter()
+        .filter_map(|row| gix::ObjectId::from_hex(row.sha.as_bytes()).ok())
+        .collect();
+    for (row, recorded) in rows
+        .iter_mut()
+        .zip(crate::change::recorded_changes(dir, &shas))
+    {
+        if let Some(id) = recorded {
+            row.stw_id = id;
+        }
     }
     Ok(rows)
 }
@@ -228,7 +241,7 @@ fn read_state_tracking_fetch(
     if let (Some(h), Some(m)) = (head, local_main) {
         fast_forward = crate::repo::is_ancestor(&repo, m, h)
             .map_err(|e| format!("reading the history failed: {e}"))?;
-        commits = read_commits(&repo, h, m)?;
+        commits = read_commits(q.dir, &repo, h, m)?;
     }
     if !fast_forward {
         blockers.push("topic is not a fast-forward of origin/main".into());

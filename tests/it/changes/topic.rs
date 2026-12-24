@@ -482,6 +482,23 @@ fn plan_blocks_a_commit_without_stw_id() {
 }
 
 #[test]
+fn plan_takes_the_change_of_a_commit_without_a_line_from_its_record() {
+    let w = world(true);
+    let plain = w.push_topic("c", "feat: plain", &[]);
+    git(
+        &w.fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{}/head", w.id),
+            &plain,
+        ],
+    );
+    // blocked for the review of the new head only, not for a missing id
+    let p = w.blocked("review of change");
+    assert_eq!(p["state"]["commits"][2]["stw_id"], w.id.as_str(), "{p}");
+}
+
+#[test]
 fn plan_blocks_two_stw_ids() {
     let w = world(true);
     w.push_topic(

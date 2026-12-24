@@ -4,6 +4,7 @@
 //! A record lists a commit through its `commits` facts (written when it lands: the numbers on the target) or because
 //! the commit lies on a walk from its head, predecessors or kept commits down to a base.
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use gix::ObjectId;
 use serde_json::{json, Value};
@@ -208,4 +209,24 @@ pub(super) fn landed_fact(
     listed.retain(|commit| seen.insert(*commit));
     let shas: Vec<String> = listed.iter().map(ToString::to_string).collect();
     Ok((!shas.is_empty()).then(|| json!({"v": shas, "target": target_ref, "why": why})))
+}
+
+/// For the commits of a topic report: the change that the record decides, else `None` and the line of the message
+/// stays. A record decides when it names one change and, for work that did not land, no line says otherwise.
+pub(super) fn decided(dir: &Path, commits: &[ObjectId]) -> Result<Vec<Option<String>>> {
+    let ctx = Ctx::open(dir)?;
+    let membership = Membership::read(&ctx)?;
+    commits
+        .iter()
+        .map(|commit| {
+            let owner = membership.of(&ctx, *commit)?;
+            let record = match owner.source {
+                Source::Landed | Source::Derived => true,
+                Source::Saved => owner.conflict.is_empty(),
+                Source::Trailer | Source::Unknown => false,
+            };
+            let single = owner.ids.len() == 1;
+            Ok(owner.ids.into_iter().next().filter(|_| record && single))
+        })
+        .collect()
 }

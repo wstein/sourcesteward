@@ -387,6 +387,14 @@ fn execute(
     }
 }
 
+/// The change that the records name for each commit, for `stw topic`; `None`: the `Stw-Id` line decides.
+pub(crate) fn recorded_changes(
+    dir: &std::path::Path,
+    commits: &[gix::ObjectId],
+) -> Vec<Option<String>> {
+    membership::decided(dir, commits).unwrap_or_else(|_| vec![None; commits.len()])
+}
+
 /// Why `tip` may not go to a branch at `target` for a conflict, for `stw topic`; an unreadable record also blocks.
 pub(crate) fn conflict_blocker(
     dir: &std::path::Path,

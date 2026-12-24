@@ -117,6 +117,51 @@ fn reconcile_lists_the_commits_of_a_rebase_merge() {
 }
 
 #[test]
+fn reconcile_needs_no_line_on_a_commit_that_the_record_holds() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let lined = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let tree = git(&ws, &["rev-parse", &format!("{lined}^{{tree}}")]);
+    let plain = git(&ws, &["commit-tree", &tree, "-p", &main, "-m", "one"]);
+    // the record of an older stw, which holds a commit without the line
+    let meta = record(&fx, &id).to_string().replace(&lined, &plain);
+    let file = fx.path.join(".git/record.json");
+    fs::write(&file, meta).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    set_head(&fx, &id, &plain);
+    git(&ws, &["checkout", "-q", "--detach", &plain]);
+    git(&ws, &["reflog", "expire", "--expire=all", "--all"]);
+    // stw no longer remembers the head it wrote, so the moved ref is taken as saved
+    fs::remove_file(fx.path.join(format!(".git/stw/changes/{id}.json"))).unwrap();
+    commit(&fx.path, "other", "o\n", "main moves");
+    // what a forge does: the same patch on the target, now with the line
+    git(&fx.path, &["cherry-pick", &plain]);
+    git(
+        &fx.path,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("one\n\nStw-Id: {id}"),
+        ],
+    );
+    let doc = json(
+        &fx.path,
+        &["reconcile", &id, "--into", "refs/heads/main"],
+        0,
+    );
+    assert_eq!(doc["reconciled"], 1, "{doc}");
+    assert_eq!(landed(&fx, &id), main_commits(&fx, 1));
+}
+
+#[test]
 fn a_landed_list_counts_before_the_saved_work_of_another_record() {
     let fx = fixture();
     let (first, ws) = start(&fx.path);
