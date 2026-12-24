@@ -798,3 +798,21 @@ fn a_follows_link_never_drops_an_unrelated_change_or_a_trailer_alone() {
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
     }
 }
+
+#[test]
+fn a_conflict_carried_in_the_base_does_not_strand_the_upper_change() {
+    let fx = repo();
+    let (lower, ws, first) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (upper, above, _) = on_top(&fx, &first, "above");
+    upstream(&fx, "f", &FILE.replace("two", "theirs"));
+    let bottom = change(&fx.path, &["rebase", &lower], 0);
+    assert_eq!(bottom["conflicted"], true, "{bottom}");
+    change(&fx.path, &["rebase", &upper], 0);
+    change(&fx.path, &["resolve", &lower], 0);
+    std::fs::write(ws.join("f"), FILE.replace("two", "both")).unwrap();
+    let fixed = change(&fx.path, &["resolve", &lower, "--done"], 0);
+    let done = change(&fx.path, &["rebase", &upper], 0);
+    assert_eq!(done["onto_tip"], fixed["head"], "{done}");
+    assert_eq!(read(&above, "f"), FILE.replace("two", "both"));
+    assert_eq!(read(&above, "above"), "upper\n");
+}

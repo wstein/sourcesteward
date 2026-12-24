@@ -358,7 +358,9 @@ fn plan(
         }
     }
     // a view is no content: replaying it would nest the markers
-    if !conflict_gate::open_paths(ctx, change)?.is_empty() {
+    // The previous base can hold a conflict made by the Change below. Its
+    // resolution replaces that base. Only our own conflict needs resolve here.
+    if !conflict_gate::pending(ctx, change)?.is_empty() {
         return Err(Refusal::new(
             "conflicted",
             format!(
