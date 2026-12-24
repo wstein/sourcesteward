@@ -386,9 +386,12 @@ fn run_steps(
 /// The one commit of the run. Where Git signs (`commit.gpgsign`) stw builds it and moves HEAD only to the signed
 /// commit, so that a signer that fails leaves no commit behind; else `git commit` makes it.
 fn commit_submodule(ws: &Path, req: &Request, runner: &Runner, undo: &mut Undo) -> Result<String> {
+    // until `git commit` runs, a HEAD that another process moved holds no commit of this run
+    undo.builds_commit = true;
     let repo = crate::repo::open_for_commit(ws)?;
     let signer = crate::commit_write::Signer::load(&repo)?;
     if !signer.on() {
+        undo.builds_commit = false;
         runner
             .run(
                 ws,
@@ -400,8 +403,6 @@ fn commit_submodule(ws: &Path, req: &Request, runner: &Runner, undo: &mut Undo) 
             .map_err(|e| Error::repository(e.to_string()))?;
         return Ok(repo.head_id()?.to_string());
     }
-    // from here on this run moves HEAD itself: a HEAD that another process moved holds no commit of this run
-    undo.builds_commit = true;
     // what `git commit -- PATHS` refuses too; a revert, a rebase stop or a bisect do not stop it
     if ["MERGE_HEAD", "CHERRY_PICK_HEAD"]
         .iter()

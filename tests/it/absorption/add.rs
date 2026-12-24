@@ -1213,6 +1213,37 @@ fn a_failing_or_silent_check_attr_refuses() {
     }
 }
 
+/// The signing setting is refused after another commit has appeared: the note must not claim a commit of this run.
+fn add_refused_while_head_moved() {
+    let (src, _) = source(&[("a.txt", "a\n")]);
+    let e = env();
+    let (from, ws) = (src.path.clone(), e.ws.path.clone());
+    let c = cloner(move |u, dest| {
+        clone_from_path(&from, dest, u.as_str());
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "parallel",
+            ])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        Ok(())
+    });
+    let said = e
+        .run(&c, &req("octo", "tool", "projects/tool"), false)
+        .expect_err("the setting is refused")
+        .to_string();
+    assert!(said.contains("gpg.format"), "{said}");
+    assert!(said.contains("this run made no commit"), "{said}");
+}
+
 /// `add` while another commit appears between its look at HEAD and its own move: it is left as the newest one.
 fn add_while_the_signer_commits(head: &str) {
     let (src, _) = source(&[("a.txt", "a\n")]);
@@ -1349,6 +1380,10 @@ fn add_while_signing(signs: bool, head: &str) {
 fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
     const CASE: &str = "STW_ADD_SIGN_CASE";
     if let Ok(case) = std::env::var(CASE) {
+        if case == "bad-setting" {
+            add_refused_while_head_moved();
+            return;
+        }
         if case == "races" {
             for head in ["branch", "unborn"] {
                 add_while_the_signer_commits(head);
@@ -1365,7 +1400,7 @@ fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
         }
         return;
     }
-    for case in ["signs", "fails", "races"] {
+    for case in ["signs", "fails", "races", "bad-setting"] {
         // inside the isolated HOME: the child keeps the config this test gives it
         let home = tempfile::tempdir_in(crate::common::isolate::own_home().unwrap()).unwrap();
         let key = home.path().join("key");
@@ -1377,7 +1412,7 @@ fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
         assert!(made.status.success(), "{made:?}");
         let program = match case {
             "signs" => "ssh-keygen".to_string(),
-            "fails" => "false".to_string(),
+            "fails" | "bad-setting" => "false".to_string(),
             // another commit appears while the signer runs, then it signs
             _ => {
                 use std::os::unix::fs::PermissionsExt;
@@ -1393,10 +1428,15 @@ fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
             }
         };
         let config = home.path().join(".gitconfig");
+        let format = if case == "bad-setting" {
+            "no-such-format"
+        } else {
+            "ssh"
+        };
         std::fs::write(
             &config,
             format!(
-                "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = {program}\n\
+                "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = {format}\n[gpg \"ssh\"]\n\tprogram = {program}\n\
                  [user]\n\tsigningkey = {}\n",
                 key.display()
             ),
