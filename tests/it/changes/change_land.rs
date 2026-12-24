@@ -1374,7 +1374,14 @@ fn leased_apply_refuses_a_fast_forward_over_a_local_change_and_changes_nothing()
     put(&fx.path, "a", "local\n");
     let args = leased(&id, &head, &base);
     let doc = refused(&fx, &ws, &args[1..], "target-worktree-dirty");
-    assert!(doc["error"]["message"].as_str().unwrap().contains(": a;"));
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == "  a"),
+        "{doc}"
+    );
     assert_eq!(fs::read_to_string(fx.path.join("a")).unwrap(), "local\n");
     // an untracked file in the way counts, too, and so does the preview
     fs::write(fx.path.join("a"), "a\n").unwrap();
@@ -1403,7 +1410,8 @@ fn leased_apply_refuses_an_untracked_file_at_a_parent_path() {
         doc["error"]["message"]
             .as_str()
             .unwrap()
-            .contains(": parent;"),
+            .lines()
+            .any(|line| line == "  parent"),
         "{doc}"
     );
     assert_eq!(
