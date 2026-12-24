@@ -36,8 +36,13 @@ stw="$work/bin/stw"
 [ -x "$stw" ] || die "stw is not executable"
 
 shown=$("$stw" --version) || die "stw --version failed"
-# Current binaries name the bundled gitoxide version as well; the archive names the stw version.
-[[ $shown =~ ^stw\ ([^[:space:]]+)(\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+\))?$ ]] && [ "${BASH_REMATCH[1]}" = "$version" ] || die "version is '$shown', the name says $version"
+# Current binaries name the bundled gitoxide version as well. A stable archive's name omits the build revision.
+[[ $shown =~ ^stw\ ([^[:space:]]+)(\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+\))?$ ]] || die "version is '$shown', the name says $version"
+built_version=${BASH_REMATCH[1]}
+if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ $built_version =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+[0-9a-f]{1,40}$ ]]; then
+  built_version=${BASH_REMATCH[1]}
+fi
+[ "$built_version" = "$version" ] || die "version is '$shown', the name says $version"
 help=$("$stw" --help) || die "stw --help failed"
 for command in status change review claim undo redo worktree; do
   printf '%s\n' "$help" | grep -qE "^  $command  " || die "stw --help does not list '$command'"

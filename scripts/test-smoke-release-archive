@@ -94,6 +94,12 @@ STUB
 }
 pack_stub_version "stw 9.8.7" "9.8.7"
 chk "a release version without engine information passes" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+pack_stub_version "stw 9.8.7+ab12cd34 (gitoxide 0.91.0)" "9.8.7"
+chk "a stable release archive accepts its build revision" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+pack_stub_version "stw 9.8.7+abcdef.dirty (gitoxide 0.91.0)" "9.8.7"
+EXPECT="the name says 9.8.7"; chk "dirty build is refused for a stable archive" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+pack_stub_version "stw 9.8.7-dev+ab12cd34 (gitoxide 0.91.0)" "9.8.7"
+EXPECT="the name says 9.8.7"; chk "development version is refused for a stable archive" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
 pack_stub_version "stw 9.8.7-dev+ab12cd34.dirty (gitoxide 0.91.0)" "9.8.7-dev+ab12cd34.dirty"
 chk "a dev version with build revision and engine information passes" "$SMOKE" "$T/out/stw_v9.8.7-dev+ab12cd34.dirty_linux_x86_64.tar.gz"
 cp "$T/out/stw_v9.8.7-dev+ab12cd34.dirty_linux_x86_64.tar.gz" "$T/out/stw_v9.8.7-dev+ab12cd34_linux_x86_64.tar.gz"
