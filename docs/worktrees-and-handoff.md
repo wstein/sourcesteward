@@ -515,6 +515,11 @@ the ancestor, patch-ID, or changed-path evidence against the exact target. Apply
 will confirm the proof before closing the Change. A remote-tracking ref can
 supply this proof.
 
+If the work is already in the upstream of a local target that is behind that
+upstream, an ordinary landing fast-forwards the target to the upstream tip and
+closes the Change. Nothing is pushed. A diverged target, `--expect-target`, or
+`--reviewed` prevents this fast-forward and reports `landed-upstream`.
+
 `--expect-target` requires `--expect-head` and a full `--into` ref name. Apply
 refuses a stale target or work head, including when a check moves the target.
 When a ref must move, `lease_apply_supported` requires a local target and a
