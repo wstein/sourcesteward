@@ -638,9 +638,9 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
 
     require_same_head(ctx, &admin, before)?;
     // `git commit` signs here: the same refusals as for stw's own commits, before anything is written
-    let (signer, repo) = crate::repo::open_for_commit(&ctx.top)
+    let signer = crate::repo::open_for_commit(&ctx.top)
         .map_err(|e| Refusal::failed(e.to_string()))
-        .and_then(|repo| Ok((crate::commit_write::Signer::load(&repo)?, repo)))?;
+        .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
     let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
@@ -658,7 +658,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     let writes = vec!["worktree-head", "index"];
     if let Err(error) = result {
         let mut failure = if after == Some(before) {
-            commit_failure(&signer, &repo, &error)
+            commit_failure(&signer, &error)
         } else {
             Refusal::failed(error.to_string())
         };
@@ -694,13 +694,9 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     Ok(report)
 }
 
-/// Why a `git commit` that left HEAD where it was failed. Git says little about a signature that was not made, so the
-/// signer is asked again with a commit that is kept nowhere.
-fn commit_failure(
-    signer: &crate::commit_write::Signer,
-    repo: &gix::Repository,
-    error: &git_runner::GitError,
-) -> Refusal {
+/// Why a `git commit` that left HEAD where it was failed. The signer is not started a second time to find out (it may
+/// ask for a passphrase or a touch of a key), so this reads Git's own words and stays with `failed` where in doubt.
+fn commit_failure(signer: &crate::commit_write::Signer, error: &git_runner::GitError) -> Refusal {
     let mut failure = Refusal::failed(error.to_string());
     if !signer.on() {
         return failure;
@@ -714,13 +710,25 @@ fn commit_failure(
         failure.next = signer.next().to_string();
         return failure;
     }
-    let about_signing = ["failed to write commit object", "user.signingkey"]
-        .iter()
-        .any(|words| failure.message.contains(words));
-    match about_signing.then(|| signer.probe(repo)) {
-        Some(Err(e)) => e.into(),
-        _ => failure,
+    let says = |words: &[&str]| words.iter().any(|w| failure.message.contains(w));
+    // Git could not store an object: the signer may well have worked
+    let object_store = says(&[
+        "insufficient permission for adding an object",
+        "unable to write",
+        "unable to create temporary file",
+    ]);
+    // every signer failure ends a commit with the last but one of these, a missing ssh key with the last
+    if !object_store && says(&["failed to write commit object", "user.signingkey"]) {
+        failure.code = "signing-failed";
+        failure.message = format!(
+            "the commit could not be signed; nothing was changed: {}",
+            failure.message
+        );
+        failure.next = signer.next().to_string();
+    } else {
+        failure.message = format!("{} (signing was on)", failure.message);
     }
+    failure
 }
 
 /// The journal record of a `change commit`: `stw undo` moves the HEAD back. It is written before git runs, so a
@@ -895,7 +903,7 @@ mod signing_tests {
             .ok()
             .expect("the setting is read");
         let timeout = git_runner::GitError::Timeout { secs: 120 };
-        let said = commit_failure(&signer, &repo, &timeout);
+        let said = commit_failure(&signer, &timeout);
         assert!(said.message.contains("signer"), "{}", said.message);
         assert_eq!((said.code, said.next.as_str()), ("failed", "ssh-add"));
     }

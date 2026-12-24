@@ -233,27 +233,6 @@ impl Signer {
         self.0.as_ref().map_or("git fsck", |setup| setup.next())
     }
 
-    /// Sign a commit that is kept nowhere, to learn whether the signer works.
-    pub(crate) fn probe(&self, repo: &gix::Repository) -> Result<(), SignError> {
-        let broken = |e: String| failed(format!("probing the signer: {e}"), "git fsck");
-        let who: gix::actor::Signature = repo
-            .committer()
-            .ok_or_else(|| broken("git has no committer".into()))?
-            .map_err(|e| broken(e.to_string()))?
-            .into();
-        let commit = gix::objs::Commit {
-            tree: repo.empty_tree().id,
-            parents: Default::default(),
-            author: who.clone(),
-            committer: who,
-            encoding: None,
-            message: "probe\n".into(),
-            extra_headers: Vec::new(),
-        };
-        self.write(&repo.clone().with_object_memory(), commit)
-            .map(drop)
-    }
-
     /// Sign the commits one run has just written. `written` are exactly these, parents before children and each once
     /// (the caller's duty, nothing checks it: a child before its parent would keep the unsigned one): each is written
     /// again with its parents translated and a signature, and the result maps every old id to the new one. A commit the

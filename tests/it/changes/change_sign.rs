@@ -1130,6 +1130,9 @@ fn change_commit_leaves_everything_as_it_was_when_the_signer_fails() {
         let (doc, said) = commit_with(&s, amend, 1, &[]);
         assert_eq!(doc["error"]["code"], "signing-failed", "{doc} {said}");
         assert_eq!(s.state(), before, "{amend}");
+        // one start: a second one would ask for the passphrase or the touch again
+        let count = fs::read_to_string(s.home.path().join("count")).unwrap();
+        assert_eq!(count.trim(), "1", "{amend}");
     }
 }
 
