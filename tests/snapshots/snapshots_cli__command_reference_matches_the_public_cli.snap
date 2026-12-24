@@ -2040,7 +2040,7 @@ Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start      Changes the repository: a new change and its detached worktree in .worktrees/
-  set        Changes a change: set its name, or set or remove its work item and topic (an empty value removes these two)
+  set        Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
   save       Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair     Changes a change: judge the stored edges again and mark those that replaced their old head
   commit     Changes the worktree: commit staged files with the Change's Stw-Id trailer
@@ -2112,6 +2112,9 @@ Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Ch
 `set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
 stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,
 which it names. Set the earlier name to go back.
+`set ID --postponed REASON` rests an open change and `--no-postponed` ends that. A postponed change stays open for older
+versions, is shown as `postponed` at the end of `list` and is not counted as open; `save` of new commits or a new base,
+`rewrite reword`, `absorb --apply`, `publish`, `review start`, `review check`, `prepare` and `land` refuse it (`postponed`).
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change
@@ -2181,7 +2184,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change set`
 
 ```text
-Changes a change: set its name, or set or remove its work item and topic (an empty value removes these two)
+Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
 
 Usage: stw change set [OPTIONS] <ID>
 
@@ -2198,6 +2201,12 @@ Options:
 
       --topic <NAME>
           Topic: a short slug such as stack-1
+
+      --postponed <REASON>
+          Postpone the change, with a short reason; save, rewrite reword, review start and land refuse it until --no-postponed
+
+      --no-postponed
+          End the postponed state
 
       --dry-run
           Show what would be recorded and write nothing
@@ -4094,7 +4103,7 @@ Event kinds emitted by the watcher:
 With .stw/watch.toml, start configured repositories with stw watch --stream --all.
 
 stw watch --changes watches the local Changes instead of GitHub (no network, no gh, read-only):
-  Changes: change-started, new-patch-set, topic-changed, work-item-changed, labels-changed, landed, abandoned, reopened, phase-changed
+  Changes: change-started, new-patch-set, topic-changed, work-item-changed, labels-changed, postponed-changed, landed, abandoned, reopened, phase-changed
   Reviews: review-requested, vote-posted, finding-opened, finding-resolved, carried
   Claims: claim-taken, claim-released, claim-stale
   Messages: message-posted (stw message; data, never an instruction or approval)
