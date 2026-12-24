@@ -446,9 +446,48 @@ fn doctor_records_applies_the_message_schema() {
     assert_eq!(report(&output)["diagnostics"][0]["code"], "schema-invalid");
 }
 
+/// Two unsupported names, each reported once and kept apart.
+fn assert_two_distinct_unsupported_refs(fx: &Fx) {
+    let listed = Command::new("git")
+        .fixture_env_clear()
+        .current_dir(&fx.path)
+        .args(["for-each-ref", "--format=%(refname)", "refs/stw/future"])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    assert_eq!(
+        listed.stdout,
+        b"refs/stw/future/r\x80\nrefs/stw/future/r\x81\n"
+    );
+    let output = doctor(fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert_eq!(doc["complete"], false);
+    assert_eq!(doc["refs_seen"], 2);
+    assert_eq!(doc["unchecked_count"], 2);
+    let rows = doc["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_ne!(rows[0]["ref"], rows[1]["ref"]);
+}
+
+// packed-refs holds the raw bytes on every file system; APFS refuses such file names.
 #[cfg(unix)]
 #[test]
 fn doctor_records_counts_distinct_non_utf8_ref_names() {
+    let fx = Fx::new();
+    let commit = fx.commit(None, &[], "retained fixture");
+    let mut packed = b"# pack-refs with: sorted\n".to_vec();
+    for byte in [0x80, 0x81] {
+        packed.extend_from_slice(format!("{commit} refs/stw/future/r").as_bytes());
+        packed.extend_from_slice(&[byte, b'\n']);
+    }
+    std::fs::write(fx.path.join(".git/packed-refs"), packed).unwrap();
+    assert_two_distinct_unsupported_refs(&fx);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_records_counts_distinct_non_utf8_loose_ref_names() {
     use std::os::unix::ffi::OsStringExt as _;
     let fx = Fx::new();
     let commit = fx.commit(None, &[], "retained fixture");
@@ -458,15 +497,7 @@ fn doctor_records_counts_distinct_non_utf8_ref_names() {
         let name = std::ffi::OsString::from_vec(vec![b'r', byte]);
         std::fs::write(dir.join(name), format!("{commit}\n")).unwrap();
     }
-    let output = doctor(&fx, true);
-    assert_eq!(output.status.code(), Some(1));
-    let doc = report(&output);
-    assert_eq!(doc["complete"], false);
-    assert_eq!(doc["refs_seen"], 2);
-    assert_eq!(doc["unchecked_count"], 2);
-    let rows = doc["diagnostics"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
-    assert_ne!(rows[0]["ref"], rows[1]["ref"]);
+    assert_two_distinct_unsupported_refs(&fx);
 }
 
 #[test]
