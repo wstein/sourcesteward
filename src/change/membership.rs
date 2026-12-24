@@ -315,7 +315,7 @@ fn last_landing(facts: &[Value]) -> (Option<ObjectId>, Vec<ObjectId>) {
 }
 
 /// The LAST landing of a closed change is part of `onto`: its tip, or every commit that it listed.
-fn landed_on(ctx: &Ctx, change: &Change, onto: ObjectId) -> Result<bool> {
+pub(super) fn landed_on(ctx: &Ctx, change: &Change, onto: ObjectId) -> Result<bool> {
     let facts = change.meta["facts"].as_array().map(Vec::as_slice);
     let (tip, commits) = last_landing(facts.unwrap_or_default());
     let there = |commit: ObjectId| -> Result<bool> {

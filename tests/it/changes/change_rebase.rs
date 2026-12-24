@@ -193,9 +193,42 @@ fn a_base_that_landed_as_other_commits_counts_as_landed() {
     change(&ws, &["save", &above], 0);
     upstream(&fx, "up", "up\n");
     let landed = upstream(&fx, "below", "below\n");
-    let done = change(&fx.path, &["rebase", &above], 0);
+    let done = change(&fx.path, &["rebase", &above, "--onto", "main"], 0);
     assert_eq!(done["commits"].as_array().unwrap().len(), 1, "{done}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD~1"]), landed);
+}
+
+#[test]
+fn sync_is_the_next_step_when_the_landing_is_already_upstream() {
+    let fx = repo();
+    let (lower, ws, head) = saved(&fx, "lower", "first\n");
+    let started = change(&fx.path, &["start", "--name", "above", "--base", &head], 0);
+    let above = started["change"]["id"].as_str().unwrap();
+    let upper_ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&upper_ws, "above", "above\n", "Above");
+    change(&upper_ws, &["save", above], 0);
+
+    upstream(&fx, "before", "before\n");
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    std::fs::write(ws.join("lower"), "corrected\n").unwrap();
+    git(&ws, &["commit", "-qa", "--amend", "--no-edit"]);
+    change(&ws, &["save", &lower], 0);
+    change(&fx.path, &["land", &lower], 0);
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    git(&fx.path, &["reset", "--hard", &main]);
+    let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    assert_eq!(refused["next"][0]["command"], "stw sync", "{refused}");
+
+    upstream(&fx, "other", "other\n");
+    let diverged = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    assert_eq!(
+        diverged["next"][0]["command"],
+        format!("stw change reopen {lower}"),
+        "{diverged}"
+    );
 }
 
 #[test]

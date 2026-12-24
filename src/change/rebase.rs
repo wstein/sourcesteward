@@ -64,8 +64,31 @@ pub(super) fn require_clear(
     let cid = &change.id;
     match membership::check_below(ctx, cid, change.base()?, change.head, tip)? {
         Ok(passed) => Ok(passed),
-        Err(blocker) => Err(refusal(cid, onto, blocker)),
+        Err(blocker) => {
+            if let Why::Elsewhere(other) = &blocker.why {
+                if onto.local && landed_ahead(ctx, other, &onto.name, tip).unwrap_or(false) {
+                    return Err(Refusal::new(
+                        "base-not-landed",
+                        format!(
+                            "{other} landed on origin/{0}. Sync {0} before moving {cid}",
+                            onto.name
+                        ),
+                        "stw sync",
+                    ));
+                }
+            }
+            Err(refusal(cid, onto, blocker))
+        }
     }
+}
+
+/// Recommend sync only for a fast-forward to a tracking branch with the last landing.
+fn landed_ahead(ctx: &Ctx, cid: &str, name: &str, tip: ObjectId) -> Result<bool> {
+    let Some(upstream) = ctx.reference(&format!("refs/remotes/origin/{name}"))? else {
+        return Ok(false);
+    };
+    let lower = ctx.load(cid)?;
+    Ok(is_ancestor(&ctx.repo, tip, upstream)? && membership::landed_on(ctx, &lower, upstream)?)
 }
 
 fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
