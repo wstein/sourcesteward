@@ -380,17 +380,28 @@ fn run_worktrees<'a>(
 }
 
 /// The entries of an interrupted undo or redo of a run are entries of its target, the other way round.
-fn answers(target: &Record, resume: &Record) -> bool {
+fn answers(repo: &gix::Repository, target: &Record, resume: &Record) -> bool {
+    // a saved stand comes back as a new commit each time: its content says which value it is
+    let content = |v: &Option<String>| {
+        let id = journal::parse_oid(v.as_deref()?).ok()?;
+        Some(repo.find_commit(id).ok()?.tree_id().ok()?.detach())
+    };
     resume.is_run() == target.is_run()
         && resume.refs.iter().all(|u| {
             target.refs.iter().any(|t| {
+                let same = |a: &Option<String>, b: &Option<String>| {
+                    if u.kind == Some(RefKind::Stand) {
+                        content(a).is_some() && content(a) == content(b)
+                    } else {
+                        a == b
+                    }
+                };
                 u.name == t.name
                     && u.kind == t.kind
                     && (!matches!(u.kind, Some(RefKind::Head | RefKind::Stand))
                         || u.worktree == t.worktree)
-                    && (u.before == t.after || u.before == t.before)
-                    // a saved stand goes to a new commit
-                    && (u.kind == Some(RefKind::Stand) || u.after == t.before)
+                    && (same(&u.before, &t.after) || same(&u.before, &t.before))
+                    && same(&u.after, &t.before)
             })
         })
 }
@@ -584,7 +595,7 @@ fn plan_for(
             .into_iter()
             .map(String::from)
             .collect();
-        if let Some(u) = resume.as_ref().filter(|u| !answers(target, u)) {
+        if let Some(u) = resume.as_ref().filter(|u| !answers(repo, target, u)) {
             return Err(refuse(
                 "damaged-record",
                 format!(
@@ -696,13 +707,12 @@ fn plan_for(
                 || lost
                 || current != was && current != now_wanted);
         if left {
-            let why = (current != now_wanted).then(|| {
-                if lost {
-                    "its worktree is gone"
-                } else {
-                    "moved on"
-                }
-            });
+            // without its worktree an entry is not done, also when its ref is where the rerun put it
+            let why = if lost {
+                Some("its worktree is gone")
+            } else {
+                (current != now_wanted).then_some("moved on")
+            };
             if let Some(why) = why {
                 notes.push(format!("{} is left as it is: {why}", shown(&e.name)));
             }

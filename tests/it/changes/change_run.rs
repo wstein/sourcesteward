@@ -597,6 +597,12 @@ fn a_rerun_after_the_refs_moved_only_has_the_worktrees_left() {
                 let done = run(&t.fx.path, &args, None, 0);
                 assert_eq!(done["outcome"], "done", "{way} {what} {again}: {done}");
                 assert_eq!([rev(&t.fx.path, "refs/heads/extra")], side);
+                if what == "worktree" && again == "rerun" {
+                    let said = done["not_undone"].to_string();
+                    assert!(said.contains("its worktree is gone"), "{way}: {said}");
+                    assert!(!done.to_string().contains("already there"), "{done}");
+                    assert!(!done["next"].to_string().contains("stw redo"), "{done}");
+                }
                 // the stand of the first change has its worktree with it
                 let like = if way == "undo" {
                     &t.a.first
@@ -743,4 +749,103 @@ fn a_rerun_leaves_a_head_and_a_checked_out_branch_that_moved_on() {
             "{moved}: {said}"
         );
     }
+}
+
+/// `stw <way>` in the worktree of the run, whatever it answers.
+fn attempt(t: &Fixture, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    (out.status.success(), said)
+}
+
+/// Is every ref and worktree as before the run (`old`) or as after it? Nothing in between.
+fn is_at(t: &Fixture, old: bool) -> bool {
+    let side = usize::from(!old);
+    let stands = [&t.a, &t.b].iter().all(|s| {
+        let now = rev(&s.ws, "HEAD");
+        let like = if old { &s.first } else { &s.second };
+        reference(&t.fx, &s.id, "head") == now
+            && rev(&s.ws, "HEAD^{tree}") == rev(&s.ws, &format!("{like}^{{tree}}"))
+            && git(&s.ws, &["status", "--porcelain"]).is_empty()
+    });
+    stands
+        && rev(&t.fx.path, &meta_ref(&t.other)) == t.meta[side]
+        && rev(&t.fx.path, "refs/heads/extra") == t.branch[side]
+}
+
+/// Whatever point of whatever undo or redo of a chain is killed, the rerun or `--abort` leads to one of the two
+/// valid states, and the chain goes on from there.
+#[test]
+fn no_kill_in_a_chain_of_undo_and_redo_leaves_a_run_without_a_way_out() {
+    let ways = ["undo", "redo", "undo", "redo"];
+    let points = [
+        "start",
+        "after-prepare",
+        "before-refs",
+        "run-after-refs",
+        "run-between-worktrees",
+        "before-finish",
+        "after-finish",
+        "after-undone-by",
+    ];
+    for at in 0..ways.len() {
+        for point in points {
+            for first in ["rerun", "abort"] {
+                let t = setup();
+                for way in &ways[..at] {
+                    run(&t.fx.path, &[way], None, 0);
+                }
+                let way = ways[at];
+                run(&t.fx.path, &[way], Some(point), 0);
+                let case = format!("{way} number {} killed at {point}, {first}", at + 1);
+                let again: &[&str] = if first == "rerun" {
+                    &[way]
+                } else {
+                    &[way, "--abort"]
+                };
+                let (_, said) = attempt(&t, again);
+                let target = way == "undo";
+                if !is_at(&t, target) {
+                    // --abort of a run of which nothing moved closes the record and leaves the run as it was
+                    assert!(is_at(&t, !target), "{case}: half a state: {said}");
+                    let (done, said) = attempt(&t, &[way]);
+                    assert!(done && is_at(&t, target), "{case}: no way out: {said}");
+                }
+                let next = if target { "redo" } else { "undo" };
+                let (done, said) = attempt(&t, &[next]);
+                assert!(done && is_at(&t, !target), "{case}: then {next}: {said}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_record_cannot_give_a_stand_another_content() {
+    let t = setup();
+    run(&t.fx.path, &["undo"], Some("after-prepare"), 0);
+    let path = fs::read_dir(journal(&t.fx))
+        .unwrap()
+        .map(|one| one.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("undo-")
+        })
+        .unwrap();
+    let mut record: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    record["refs"][0]["after"] = json!(rev(&t.fx.path, "HEAD"));
+    fs::write(&path, record.to_string()).unwrap();
+    let before = state(&t);
+    let no = run(&t.fx.path, &["undo"], None, 1);
+    assert_eq!(no["error"]["code"], "damaged-record", "{no}");
+    assert_eq!(state(&t), before);
 }
