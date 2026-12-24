@@ -302,8 +302,18 @@ rewritten commits as `old`/`new`) and `backup_ref`; with `--dry-run` `stamped` l
 and nothing is written. The new head replaces the old one (no second work head). A CLEAR of the old head is carried
 over to the new head when every tree, author and parent is unchanged and each new message is the old one plus the
 `Stw-Id: ID` line of this Change (`proof: stamp`, `compare_msg_only` in `src/change/local_review/policy.rs`); the old
-commits need no trailer. The rewritten commits carry no signature (stw cannot sign; the carry accepts the missing
-`gpgsig` header and no other header change). Any other change of a message or tree, or another trailer, does not carry.
+commits need no trailer. The rewritten commits are signed where Git signs (see "Signing" below); a new or renewed
+signature does not cost the CLEAR, and a missing one is accepted for this stamp. Any other change of a header, a message
+or a tree, or another trailer, does not carry.
+
+**Signing.** With `commit.gpgsign` the commits that the stamp of `save` writes and the copy that `stw undo` or `redo`
+makes of a saved stand are signed with Git's own setting: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
+`gpg.program`, `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`. stw builds the commit and runs only the signer.
+A signing program named in the repository's own config (also through an include) is never started (`refused`). A
+passphrase is asked at a terminal; without one `ssh-agent` or `gpg-agent` must hold the key. A signature that fails
+ends the command with `signing-failed` before any ref, index or file is written. stw's records under `refs/stw/`,
+checkpoints, backups and previews stay unsigned. The other commands that write commits (restack, absorb, reword,
+resolve, ...) do not sign yet.
 
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change

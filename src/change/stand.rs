@@ -389,6 +389,9 @@ impl StandReturn {
             .map_err(|e| Refusal::failed(e.to_string()))?;
         let tree = decoded.tree();
         let parents: Vec<ObjectId> = decoded.parents().collect();
+        let signer = crate::repo::open_for_commit(&self.worktree)
+            .map_err(|e| Refusal::failed(format!("opening the worktree: {e}")))
+            .and_then(|worktree| Ok(crate::commit_write::Signer::load(&worktree)?))?;
         // every round writes another commit, so one of the first `known.len() + 1` is new
         for _ in 0..=known.len() {
             let copy = gix::objs::Commit {
@@ -398,13 +401,10 @@ impl StandReturn {
                 committer: committer.clone(),
                 encoding: decoded.encoding.map(ToOwned::to_owned),
                 message: decoded.message.to_owned(),
-                // a signature would not match the new commit
+                // the signature of the old commit would not match the copy, which is signed anew where Git signs
                 extra_headers: vec![],
             };
-            let written = repo
-                .write_object(&copy)
-                .map_err(|e| Refusal::failed(e.to_string()))?
-                .detach();
+            let written = signer.write(repo, copy)?;
             if !known.contains(&written) {
                 return Ok(written);
             }

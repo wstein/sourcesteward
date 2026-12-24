@@ -88,6 +88,7 @@ pub(super) fn apply(
     let repo = crate::repo::open_for_commit(worktree).map_err(|e| fail(format!("opening the worktree: {e}")))?;
     let committer = crate::replay::configured_committer(&repo, gix::date::Time::now_utc())
         .map_err(|e| fail(format!("the rewrite has no committer: {e}")))?;
+    let signer = crate::commit_write::Signer::load(&repo)?;
     let mut rewritten = Vec::new();
     for oid in own {
         let commit = ctx.repo.find_commit(oid)?;
@@ -117,11 +118,7 @@ pub(super) fn apply(
             message: message.into(),
             extra_headers: vec![],
         };
-        let new = ctx
-            .repo
-            .write_object(&written)
-            .map_err(|e| fail(format!("writing the rewritten commit: {e}")))?
-            .detach();
+        let new = signer.write(&ctx.repo, written)?;
         if lacks {
             rewritten.push((oid, new));
         }

@@ -27,6 +27,7 @@ pub(crate) mod replaced_ref;
 pub(crate) mod change_repair;
 pub(crate) mod change_reword;
 pub(crate) mod change_rewrite_tree;
+pub(crate) mod change_sign;
 pub(crate) mod change_save_base;
 pub(crate) mod change_short_ids;
 pub(crate) mod change_stamp;
