@@ -637,10 +637,17 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     prepared.push(b'\n');
 
     require_same_head(ctx, &admin, before)?;
+    // `git commit` signs here: the same refusals as for stw's own commits, before anything is written
+    let signer = crate::repo::open_for_commit(&ctx.top)
+        .map_err(|e| Refusal::failed(e.to_string()))
+        .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
     let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
-        Op::Worktree(WorktreeOp::CommitChange { amend }),
+        Op::Worktree(WorktreeOp::CommitChange {
+            amend,
+            signing: signer.git_settings(),
+        }),
         Some(&prepared),
     );
     let (after, branch) = ctx.head_of(&admin)?;
@@ -651,6 +658,18 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     let writes = vec!["worktree-head", "index"];
     if let Err(error) = result {
         let mut failure = Refusal::failed(error.to_string());
+        // Git's words for a commit whose signer gave no signature
+        if signer.on()
+            && after == Some(before)
+            && failure.message.contains("failed to write commit object")
+        {
+            failure.code = "signing-failed";
+            failure.message = format!(
+                "the commit could not be signed; nothing was changed: {}",
+                failure.message
+            );
+            failure.next = signer.next().to_string();
+        }
         if let Some(after) = after.filter(|after| *after != before) {
             failure.message = format!("HEAD moved to {after}: {}", failure.message);
             failure.writes = writes;

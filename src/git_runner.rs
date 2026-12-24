@@ -505,6 +505,8 @@ pub enum WorktreeOp {
     InterpretChangeTrailers,
     CommitChange {
         amend: bool,
+        /// `-c` values of the signing setting (`Signer::git_settings`); empty without signing.
+        signing: Vec<OsString>,
     },
     ResolveCommit(String),
     IndexChanges(Hex40),
@@ -670,7 +672,7 @@ impl WorktreeOp {
                 "--parse",
                 "--no-divider",
             ]),
-            Self::CommitChange { amend } => {
+            Self::CommitChange { amend, .. } => {
                 let mut args = v(&["commit", "--cleanup=verbatim", "-F", "-"]);
                 if *amend {
                     args.push("--amend".into());
@@ -2018,6 +2020,11 @@ impl Runner {
             v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));
         }
         v.extend(op.extra_leading().iter().map(OsString::from));
+        if let Op::Worktree(WorktreeOp::CommitChange { signing, .. }) = &op {
+            for pair in signing {
+                v.extend([OsString::from("-c"), pair.clone()]);
+            }
+        }
         v.extend(op.args().iter().map(OsString::from));
         Ok(v)
     }
@@ -2065,6 +2072,15 @@ impl Runner {
                     .map(|p| (n, p))
             })
             .collect();
+        // `git commit` signs itself: its signer gets what one that stw starts gets (the locale of Git stays `C`)
+        if matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
+            out.extend(
+                self.env
+                    .iter()
+                    .filter(|(n, _)| SIGNER_ENV.iter().any(|k| n == OsStr::new(k)))
+                    .cloned(),
+            );
+        }
         let mut set = |k: &str, v: OsString| out.push((OsString::from(k), v));
         set("LC_ALL", "C".into());
         set("GIT_TERMINAL_PROMPT", "0".into());

@@ -1052,3 +1052,108 @@ fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
         }
     }
 }
+
+/// `change commit` in the worktree, with a staged file; `--amend` where `amend`.
+fn commit_with(s: &Signing, amend: bool, exit: i32, env: &[(&str, &Path)]) -> (Value, String) {
+    fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
+    git(&s.ws, &["add", "c"]);
+    let mut command = s.command(&s.ws);
+    command.args(["change", "commit", "-m", "work", "--json"]);
+    if amend {
+        command.arg("--amend");
+    }
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let out = command.output().unwrap();
+    assert_eq!(out.status.code(), Some(exit), "{out:?}");
+    (
+        serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn change_commit_is_signed_with_the_setting_stw_reads() {
+    let s = signing();
+    s.ssh("ed25519");
+    commit_with(&s, false, 0, &[]);
+    s.signed_as_git_does("HEAD", 1);
+    commit_with(&s, true, 0, &[]);
+    s.signed_as_git_does("HEAD", 1);
+}
+
+/// `git commit` gets no `GIT_CONFIG_GLOBAL`: what stw read is what Git signs with.
+#[test]
+fn change_commit_signs_with_a_global_config_that_git_is_not_given() {
+    let s = signing();
+    let key = s.home.path().join("key");
+    ssh_key(&key, "ed25519", "");
+    let other = s.home.path().join("other-config");
+    fs::write(&other, ssh_signing(&key)).unwrap();
+    commit_with(&s, false, 0, &[("GIT_CONFIG_GLOBAL", &other)]);
+    assert!(s
+        .object("HEAD")
+        .contains("\ngpgsig -----BEGIN SSH SIGNATURE-----\n"));
+}
+
+#[test]
+fn the_signer_of_change_commit_gets_the_variables_a_signer_gets() {
+    let s = signing();
+    s.ssh("ed25519");
+    let seen = s.home.path().join("seen");
+    let program = s.program(&format!(
+        "echo \"$GNUPGHOME $GPG_TTY\" > '{}'\nexec ssh-keygen \"$@\"",
+        seen.display()
+    ));
+    s.global(&format!(
+        "[gpg \"ssh\"]\n\tprogram = {}\n",
+        program.display()
+    ));
+    commit_with(&s, false, 0, &[("GPG_TTY", Path::new("/dev/probe"))]);
+    assert_eq!(
+        fs::read_to_string(&seen).unwrap(),
+        format!("{} /dev/probe\n", s.home.path().join("gnupg").display())
+    );
+}
+
+#[test]
+fn change_commit_leaves_everything_as_it_was_when_the_signer_fails() {
+    for amend in [false, true] {
+        let s = signing();
+        s.commit_file(&s.ws, "f", "one\n");
+        s.save(0);
+        s.signing_that_stops_after(0);
+        fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
+        git(&s.ws, &["add", "c"]);
+        let before = s.state();
+        let (doc, said) = commit_with(&s, amend, 1, &[]);
+        assert_eq!(doc["error"]["code"], "signing-failed", "{doc} {said}");
+        assert_eq!(s.state(), before, "{amend}");
+    }
+}
+
+#[test]
+fn change_commit_starts_no_signing_program_of_the_repository() {
+    for key in ["[gpg]\n\tprogram", "[gpg \"ssh\"]\n\tdefaultKeyCommand"] {
+        for amend in [false, true] {
+            let s = signing();
+            s.commit_file(&s.ws, "f", "one\n");
+            s.save(0);
+            s.ssh("ed25519");
+            if key == "[gpg]\n\tprogram" {
+                s.config("[gpg]\n\tformat = openpgp\n");
+            }
+            let mark = s.home.path().join("started");
+            let program = s.program(&format!("touch '{}'", mark.display()));
+            s.config(&format!("{key} = {}\n", program.display()));
+            fs::write(s.ws.join("c"), format!("{amend}\n")).unwrap();
+            git(&s.ws, &["add", "c"]);
+            let before = s.state();
+            let (doc, said) = commit_with(&s, amend, 1, &[]);
+            assert_eq!(doc["error"]["code"], "refused", "{doc} {said}");
+            assert_eq!(s.state(), before, "{key} {amend}");
+            assert!(!mark.exists(), "{key} {amend}");
+        }
+    }
+}

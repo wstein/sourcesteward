@@ -324,6 +324,10 @@ ends the command with `signing-failed` (`--json`: `error.code`) before any ref, 
 under `refs/stw/`, checkpoints, backups and previews stay unsigned. `change rebase`, `prepare`, `land`, `resolve` and
 the merge and rebase of `sync` do not sign yet.
 
+`change commit` (also `--amend`) runs `git commit`, which signs itself and runs its hooks. It signs with the same rules:
+stw reads and checks the setting first and hands it to Git, the signer gets the same environment, and a signature that
+fails ends the command with `signing-failed`, with `HEAD` and the index as they were.
+
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change
 (`foreign-change-trailer`). A Change that the target already contains is not checked.

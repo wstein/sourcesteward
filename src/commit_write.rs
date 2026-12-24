@@ -228,6 +228,42 @@ impl Signer {
         self.0.is_some()
     }
 
+    /// What to try after a signature that was not made.
+    pub(crate) fn next(&self) -> &'static str {
+        self.0.as_ref().map_or("git fsck", |setup| setup.next())
+    }
+
+    /// The setting as read here, as `-c` values for a `git commit` that signs itself, so that Git starts exactly this
+    /// program. Empty without signing.
+    pub(crate) fn git_settings(&self) -> Vec<OsString> {
+        let Some(setup) = &self.0 else {
+            return Vec::new();
+        };
+        let pair = |name: &str, value: &std::ffi::OsStr| {
+            let mut pair = OsString::from(name);
+            pair.push("=");
+            pair.push(value);
+            pair
+        };
+        let format = setup.format.name();
+        let mut out = vec![
+            pair("commit.gpgsign", "true".as_ref()),
+            pair("gpg.format", format.as_ref()),
+        ];
+        // `gpg.program` and `gpg.openpgp.program` are one setting of Git: the later one counts
+        if setup.format == Format::OpenPgp {
+            out.push(pair("gpg.program", &setup.program));
+        }
+        out.push(pair(&format!("gpg.{format}.program"), &setup.program));
+        if let Some(key) = &setup.key {
+            out.push(pair("user.signingkey", key.as_ref()));
+        }
+        if let Some(command) = &setup.key_command {
+            out.push(pair("gpg.ssh.defaultKeyCommand", command.as_ref()));
+        }
+        out
+    }
+
     /// Sign the commits one run has just written. `written` are exactly these, parents before children and each once
     /// (the caller's duty, nothing checks it: a child before its parent would keep the unsigned one): each is written
     /// again with its parents translated and a signature, and the result maps every old id to the new one. A commit the
@@ -323,11 +359,15 @@ impl Setup {
         ))
     }
 
-    fn error(&self, program: &str, why: &str) -> SignError {
-        let next = match self.format {
+    fn next(&self) -> &'static str {
+        match self.format {
             Format::Ssh => "ssh-add",
             _ => "gpg-connect-agent /bye",
-        };
+        }
+    }
+
+    fn error(&self, program: &str, why: &str) -> SignError {
+        let next = self.next();
         let lines: Vec<&str> = why
             .lines()
             .map(str::trim)
