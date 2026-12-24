@@ -531,11 +531,17 @@ fn content_that_another_change_has_is_not_listed() {
     let fx = fixture();
     let base = head(&fx);
     let one = side(&fx, "one", &[("same", "s\n")]);
-    let two = side(&fx, "two", &[("same", "s\n")]);
+    // Backfill matches author and author time too. Copy both even across a second boundary,
+    // with -x so the second commit has a different id even in the same second.
+    git(&fx.path, &["checkout", "-q", "-b", "two"]);
+    git(&fx.path, &["cherry-pick", "-x", &one[0]]);
+    let two = head(&fx);
+    assert_ne!(one[0], two);
+    git(&fx.path, &["checkout", "-q", "main"]);
     on_main(&fx, "moves", "main moves");
     picked(&fx, &one[0]);
     old(&fx, 1, "landed", &[&base], &one[0], MAIN);
-    old(&fx, 2, "landed", &[&base], &two[0], MAIN);
+    old(&fx, 2, "landed", &[&base], &two, MAIN);
     let doc = plan(&fx, &[]);
     for n in [1, 2] {
         assert_eq!(row(&doc, &id(n))["reason"], "claimed-by-other", "{doc}");
