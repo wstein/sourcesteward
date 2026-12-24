@@ -179,15 +179,48 @@ pub(super) enum Why {
 pub(super) struct Passed {
     /// Commits that no change lists or names and that reach the target with the work.
     pub unowned: usize,
-    /// Lower changes that landed in another form than the one this change is built on.
+    /// Recorded earlier forms of lower Changes left out in favor of their new work.
     pub left_out: Vec<String>,
+}
+
+/// Only an open Change that the new target carries may replace its recorded
+/// earlier work. A link to an unrelated head alone is not evidence. Stop at
+/// the first closed Change: from there the proof of landing applies as usual.
+fn stack_below(
+    ctx: &Ctx,
+    own: &str,
+    first: Option<&str>,
+    tip: ObjectId,
+) -> Result<BTreeSet<String>> {
+    let mut stack = BTreeSet::new();
+    let mut next = first.map(str::to_string);
+    while let Some(id) = next {
+        if id == own || stack.contains(&id) {
+            return Err(super::Refusal::new(
+                "follows-cycle",
+                format!("the stack below {own} loops back to {id}"),
+                format!("stw change show {id}"),
+            ));
+        }
+        let below = ctx.load(&id)?;
+        if below.closed || !is_ancestor(&ctx.repo, below.head, tip)? {
+            break;
+        }
+        stack.insert(id);
+        next = match super::follows::of(ctx, &below) {
+            Some((super::follows::Target::Change(cid), _)) => Some(cid),
+            _ => None,
+        };
+    }
+    Ok(stack)
 }
 
 /// The one check of `land`, `prepare` and `rebase` before the work `base..head` of `cid` reaches the target tip
 /// `onto`. Every commit that is not the change's own and would reach the target, or that a replay would leave out,
 /// must belong to a change whose last landing is on `onto`. Such a commit of a landed change may only be left out: one
 /// that would come along is not on the target, so it was no part of the landing. A commit of no change may only come
-/// along.
+/// along. A rebase onto an open Change may also drop recorded predecessors of that
+/// Change and of the open Changes it carries (see [`stack_below`]).
 pub(super) fn check_below(
     ctx: &Ctx,
     cid: &str,
@@ -226,8 +259,10 @@ pub(super) fn check_below(
         return Ok(Ok(passed));
     }
     let membership = Membership::read(ctx)?;
+    let stack = stack_below(ctx, cid, lower, onto)?;
     let mut below = BTreeSet::new();
     for (commit, named, dropped) in checked {
+        let mut replaced = BTreeSet::new();
         let listed: Vec<&str> = membership
             .listed
             .get(&commit)
@@ -254,7 +289,8 @@ pub(super) fn check_below(
                 if !change.closed {
                     // When rebasing onto the Change below, its new head replaces its
                     // own earlier work. A trailer alone never authorizes a drop.
-                    if dropped && lower == Some(id) && listed.contains(&id) {
+                    if dropped && stack.contains(id) && listed.contains(&id) {
+                        replaced.insert(id.to_string());
                         continue;
                     }
                     (0, Why::Open(id.into()))
@@ -284,7 +320,10 @@ pub(super) fn check_below(
             Some((_, why)) => why,
             // the own work of the change: only its record lists it
             None if !dropped && own => continue,
-            None if dropped && lower.is_some_and(|id| listed.contains(&id)) => continue,
+            None if !replaced.is_empty() => {
+                below.extend(replaced);
+                continue;
+            }
             None => match membership.unreadable.first() {
                 Some(id) => Why::Unreadable(id.clone()),
                 None if dropped => Why::Unknown,

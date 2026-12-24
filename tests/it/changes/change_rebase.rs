@@ -731,3 +731,70 @@ fn a_row_names_the_path_where_the_file_of_the_target_is() {
     let out = text(&stw(&fx.path, &["rebase", &id]));
     assert!(out.contains("The file of main is at fu"), "{out}");
 }
+
+fn on_top(fx: &Fx, base: &str, file: &str) -> (String, PathBuf, String) {
+    let started = change(&fx.path, &["start", "--name", file, "--base", base], 0);
+    let id = started["change"]["id"].as_str().unwrap().to_string();
+    let ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    let tip = commit(&ws, file, "upper\n", file);
+    change(&ws, &["save", &id], 0);
+    (id, ws, tip)
+}
+
+#[test]
+fn the_third_change_replaces_the_recorded_earlier_forms_of_both_changes_below() {
+    let fx = repo();
+    let (a, ws, a1) = saved(&fx, "first", "old\n");
+    let (b, _, b1) = on_top(&fx, &a1, "second");
+    let (c, top, _) = on_top(&fx, &b1, "third");
+    std::fs::write(ws.join("first"), "fixed\n").unwrap();
+    git(&ws, &["commit", "-qa", "--amend", "--no-edit"]);
+    change(&ws, &["save", &a], 0);
+    let middle = change(&fx.path, &["rebase", &b], 0);
+    assert_eq!(middle["left_out"], serde_json::json!([a]), "{middle}");
+    let upper = change(&fx.path, &["rebase", &c], 0);
+    let mut replaced = vec![a, b];
+    replaced.sort();
+    assert_eq!(upper["left_out"], serde_json::json!(replaced), "{upper}");
+    assert_eq!(
+        git(&top, &["rev-parse", "HEAD~1"]),
+        middle["head"].as_str().unwrap()
+    );
+    assert_eq!(read(&top, "first"), "fixed\n");
+    assert_eq!(read(&top, "third"), "upper\n");
+}
+
+#[test]
+fn a_follows_link_never_drops_an_unrelated_change_or_a_trailer_alone() {
+    for trailer_only in [false, true] {
+        let fx = repo();
+        let (below, _, _) = saved(&fx, "below", "below\n");
+        let (other, _, head) = saved(&fx, "other", "other\n");
+        let base = if trailer_only {
+            commit(
+                &fx.path,
+                "forged",
+                "forged\n",
+                &format!("Forged\n\nStw-Id: {below}"),
+            )
+        } else {
+            head
+        };
+        let (top, ws, before) = on_top(&fx, &base, "above");
+        change(&fx.path, &["set", &top, "--follows", &below], 0);
+        let refused = change(&fx.path, &["rebase", &top], 1);
+        assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(if trailer_only { &below } else { &other }),
+            "{message}"
+        );
+        assert!(!message.contains("--into"), "{message}");
+        assert_eq!(
+            refused["error"]["next"],
+            format!("stw change show {top}"),
+            "{refused}"
+        );
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
+    }
+}

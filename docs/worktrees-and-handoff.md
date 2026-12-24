@@ -1104,7 +1104,11 @@ does not create a request by itself.
 `stw change prepare`, `land` and `rebase` replay only the own commits of a Change, those above its base. Before
 that, and before a fast-forward, all three check every commit that is not the Change's own: those that would reach the
 target with it, and those below its base that a replay would leave out. A commit that a Change lists or names passes
-only when the LAST landing of that Change is on the target. Else they refuse with `base-not-landed` and name it: the
+only when the LAST landing of that Change is on the target, with one exception. When `rebase` follows an open
+Change, its saved head replaces the earlier work that Change lists. The same holds for each open Change further
+below in the `follows` chain whose current head is on the target. Only commits below the saved base can be left
+out this way. A trailer alone never counts as a record. The report names those Changes in `left_out`.
+Else they refuse with `base-not-landed` and name it: the
 Change is open, abandoned, landed on another branch only, or its record cannot be read. There is no option to skip
 this. A commit that no Change lists or names (a `Stw-Id` without a record names none) comes along with a fast-forward, and the output says how many; a replay
 refuses to drop it. A commit of a landed Change that would come along is refused too: it was no part of that landing.

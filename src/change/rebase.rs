@@ -1,4 +1,4 @@
-//! `stw change rebase`: replay the saved commits of a Change onto a branch. A conflict does not stop it: the commit
+//! `stw change rebase`: replay the saved commits of a Change onto a branch or the Change below it. A conflict does not stop it: the commit
 //! holds a view or the file of the new base, and a record holds the sides. The plan is computed in memory; nothing is
 //! written with `--dry-run`, and the worktree never moves while it holds unsaved work.
 use std::fmt::Write as _;
@@ -138,6 +138,38 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
     } else {
         format!("{cid} brings commit {commit}")
     };
+    if onto.refname.starts_with(super::store::LIVE) {
+        // A Change id is not a branch or a Git revision. No land or git
+        // rebase command can use it in place of a branch name.
+        let (reason, next) = match &blocker.why {
+            Why::Unreadable(other) => (
+                format!("the record of {other} cannot be read"),
+                "stw doctor records".to_string(),
+            ),
+            Why::Abandoned(other) => (
+                format!("{other} was abandoned"),
+                format!("stw change reopen {other}"),
+            ),
+            Why::Unknown => (
+                "no Change lists it".to_string(),
+                format!("stw change show {cid}"),
+            ),
+            Why::Open(other)
+            | Why::Elsewhere(other)
+            | Why::Replaced(other)
+            | Why::Unconfirmed(other) => (
+                format!("the work of {other} is not accounted for on {name}"),
+                format!("stw change show {cid}"),
+            ),
+        };
+        return Refusal::new(
+            "base-not-landed",
+            format!(
+                "{holds}: {reason}. Check the saved base and what {cid} follows before moving it"
+            ),
+            next,
+        );
+    }
     let full = blocker.commit;
     let (message, next) = match blocker.why {
         Why::Open(other) => (
@@ -200,7 +232,7 @@ pub(super) fn note_passed(report: &mut Report, passed: &Passed) {
     for lower in &passed.left_out {
         let _ = writeln!(
             report.text,
-            "note: this change is built on an earlier form of {lower}; only what {lower} landed comes along"
+            "note: this change is built on an earlier form of {lower}; the target supplies its current content"
         );
     }
     if !passed.left_out.is_empty() {
