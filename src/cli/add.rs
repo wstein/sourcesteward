@@ -39,7 +39,20 @@ pub(super) fn run_add(a: AddArgs) -> Result<u8> {
     let cloner = add::GixCloner {
         credentials: github.client().map(|c| c.basic_auth()),
     };
-    let report = add::add(&root, &req, &cloner, git_runner::shared(), a.dry_run)?;
+    let report = match add::add(&root, &req, &cloner, git_runner::shared(), a.dry_run) {
+        Ok(report) => report,
+        Err(e) => match e.refusal() {
+            Some(r) if a.json => {
+                print_json(&serde_json::json!({
+                    "schema_version": 2, "command": "add", "outcome": "refused",
+                    "error": {"code": r.code, "message": r.message, "next": r.next},
+                }));
+                eprintln!("stw: {e}");
+                return Ok(exit::FAILED);
+            }
+            _ => return Err(e),
+        },
+    };
     if a.json {
         print_json(&report.to_json(&output::p2s(&root)));
     } else if report.dry_run {

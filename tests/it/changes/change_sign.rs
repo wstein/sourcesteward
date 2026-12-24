@@ -852,7 +852,7 @@ fn restack_signs_the_commits_it_prepares() {
     s.ssh("ed25519");
     let plan = s.home.path().join("plan");
     let plan = plan.to_str().unwrap();
-    s.stw(
+    let (_, said) = s.stw(
         &s.fx.path,
         &[
             "restack", "prepare", "topic", "--onto", "main", "--out", plan,
@@ -861,6 +861,32 @@ fn restack_signs_the_commits_it_prepares() {
     );
     s.stw(&s.fx.path, &["restack", "apply", plan, "--yes"], 0);
     s.signed_as_git_does("topic", 2);
+    // the plan names the signed commits, those that the branch gets
+    for rev in ["topic~1", "topic"] {
+        let id = git(&s.fx.path, &["rev-parse", rev]);
+        assert!(said.contains(&format!(" {id} ")), "{rev} {id}: {said}");
+    }
+}
+
+#[test]
+fn restack_does_not_sign_the_base_a_dropped_commit_falls_back_to() {
+    let s = to_restack();
+    // the change of the first commit of `topic` is on main already
+    s.commit_file(&s.fx.path, "t1", "1\n");
+    let main = git(&s.fx.path, &["rev-parse", "main"]);
+    s.ssh("ed25519");
+    let plan = s.home.path().join("plan");
+    let plan = plan.to_str().unwrap();
+    s.stw(
+        &s.fx.path,
+        &[
+            "restack", "prepare", "topic", "--onto", "main", "--out", plan,
+        ],
+        0,
+    );
+    s.stw(&s.fx.path, &["restack", "apply", plan, "--yes"], 0);
+    assert_eq!(git(&s.fx.path, &["rev-parse", "topic~1"]), main);
+    s.signed_as_git_does("topic", 1);
 }
 
 #[test]
@@ -916,10 +942,12 @@ fn a_commit_of_selected_paths_is_signed_or_not_made() {
             "--message",
             "selected\n",
         ];
-        let (_, said) = s.stw(&s.fx.path, &args, 1 - good as i32);
+        let args = [&args[..], &["--json"]].concat();
+        let (doc, said) = s.stw(&s.fx.path, &args, 1 - good as i32);
         if good == 1 {
             s.signed_as_git_does("main", 1);
         } else {
+            assert_eq!(doc["error"]["code"], "signing-failed", "{said}");
             assert!(said.contains("refused-by-the-test"), "{said}");
             assert_eq!(s.whole(&s.fx.path), before);
         }

@@ -313,7 +313,7 @@ or a tree, or another trailer, does not carry.
 `gpg.program`, `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`. stw builds the commit and runs only the signer.
 A signing program named in the repository's own config (also through an include) is never started (`refused`). A
 passphrase is asked at a terminal; without one `ssh-agent` or `gpg-agent` must hold the key. A signature that fails
-ends the command with `signing-failed` before any ref, index or file is moved; `add` takes its run back. stw's records
+ends the command with `signing-failed` (`--json`: `error.code`) before any ref, index or file is moved; `add` takes its run back. stw's records
 under `refs/stw/`, checkpoints, backups and previews stay unsigned. `change rebase`, `prepare`, `land`, `resolve` and
 the merge and rebase of `sync` do not sign yet.
 

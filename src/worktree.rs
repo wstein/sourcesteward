@@ -251,6 +251,9 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
         Err(error) => {
             report["outcome"] = json!("refused");
             report["blocker"] = json!(error.to_string());
+            if let Some(r) = error.refusal() {
+                report["error"] = json!({"code": r.code, "message": r.message, "next": r.next});
+            }
             match error.kind() {
                 crate::error::Kind::Usage => exit::USAGE,
                 _ => exit::FAILED,

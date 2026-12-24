@@ -1213,31 +1213,115 @@ fn a_failing_or_silent_check_attr_refuses() {
     }
 }
 
+/// `add` with signing on, in a workspace whose HEAD is `head`: on a branch with a commit, on a branch without one,
+/// detached, or on a branch in the middle of a merge. `signs`: whether the signer works.
+fn add_while_signing(signs: bool, head: &str) {
+    let (src, _) = source(&[("a.txt", "a\n")]);
+    let e = env();
+    let at = e.ws.tip("main");
+    match head {
+        "unborn" => {
+            std::fs::remove_file(e.ws.path.join(".git/refs/heads/main")).unwrap();
+            std::fs::remove_file(e.ws.path.join(".git/index")).unwrap();
+            std::fs::remove_file(e.ws.path.join("README")).unwrap();
+        }
+        "detached" => e.ws.write(".git/HEAD", &format!("{at}\n")),
+        "merging" => e.ws.write(".git/MERGE_HEAD", &format!("{at}\n")),
+        _ => {}
+    }
+    // something else that is staged stays out of the commit
+    e.ws.write("mine", "staged\n");
+    let staged = std::process::Command::new("git")
+        .args(["add", "mine"])
+        .current_dir(&e.ws.path)
+        .output()
+        .unwrap();
+    assert!(staged.status.success(), "{staged:?}");
+    let mut before = fingerprint(&e.ws.path);
+    let c = local(&src, "octo", "tool");
+    let ran = e.run(&c, &req("octo", "tool", "projects/tool"), false);
+    if !signs || head == "merging" {
+        let error = ran.expect_err(head);
+        let said = error.to_string();
+        if signs {
+            assert!(said.contains("in progress"), "{head}: {said}");
+        } else {
+            let code = error.refusal().map(|r| r.code);
+            assert_eq!(code, Some("signing-failed"), "{head}: {said}");
+        }
+        assert!(
+            said.contains("what this run created was removed"),
+            "{head}: {said}"
+        );
+        let after = fingerprint(&e.ws.path);
+        before.retain(|k, v| after.get(k) != Some(v));
+        assert!(before.is_empty(), "{head}: changed {:?}", before.keys());
+        assert_eq!(after.len(), fingerprint(&e.ws.path).len());
+        assert!(
+            !e.ws.exists("projects/tool") && !e.ws.exists(".gitmodules"),
+            "{head}"
+        );
+        assert!(!e.ws.exists(".git/modules/projects/tool"), "{head}");
+        return;
+    }
+    let report = ran.unwrap();
+    let repo = e.ws.repo();
+    let new = repo.head_commit().unwrap();
+    let id = new.id().to_string();
+    assert_eq!(report.commit.as_deref(), Some(id.as_str()), "{head}");
+    assert!(new.data.windows(7).any(|w| w == b"\ngpgsig"), "{head}");
+    let parents: Vec<_> = new.parent_ids().map(|p| p.detach()).collect();
+    assert_eq!(
+        parents,
+        if head == "unborn" { vec![] } else { vec![at] },
+        "{head}"
+    );
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&e.ws.path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{head}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let names = git(&[
+        "show",
+        "--name-only",
+        "--format=%an <%ae> %cn <%ce>%n%s",
+        "HEAD",
+    ]);
+    assert_eq!(
+        names,
+        "T <t@example.com> T <t@example.com>\nadd tool submodule\n\n.gitmodules\nprojects/tool",
+        "{head}"
+    );
+    assert_eq!(git(&["status", "--porcelain"]), "A  mine", "{head}");
+    let subject = git(&["log", "-g", "-1", "--format=%gs", "HEAD"]);
+    let kind = if head == "unborn" {
+        "commit (initial)"
+    } else {
+        "commit"
+    };
+    assert_eq!(subject, format!("{kind}: add tool submodule"), "{head}");
+    let symbolic = std::fs::read_to_string(e.ws.path.join(".git/HEAD")).unwrap();
+    if head == "detached" {
+        assert_eq!(symbolic.trim(), id);
+        assert_eq!(git(&["rev-parse", "main"]), at.to_string());
+    } else {
+        assert_eq!(symbolic.trim(), "ref: refs/heads/main", "{head}");
+    }
+}
+
 #[test]
 fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
     const CASE: &str = "STW_ADD_SIGN_CASE";
     if let Ok(case) = std::env::var(CASE) {
-        let (src, _) = source(&[("a.txt", "a\n")]);
-        let e = env();
-        let before = e.ws.tip("main");
-        let c = local(&src, "octo", "tool");
-        let ran = e.run(&c, &req("octo", "tool", "projects/tool"), false);
+        for head in ["branch", "unborn", "detached"] {
+            add_while_signing(case == "signs", head);
+        }
         if case == "signs" {
-            let report = ran.unwrap();
-            let repo = e.ws.repo();
-            let head = repo.head_commit().unwrap();
-            assert_eq!(
-                report.commit.as_deref(),
-                Some(head.id().to_string().as_str())
-            );
-            assert!(head.data.windows(7).any(|w| w == b"\ngpgsig"), "{report:?}");
-            assert_eq!(head.parent_ids().next().unwrap().detach(), before);
-        } else {
-            let said = ran.expect_err("the signer fails").to_string();
-            assert!(said.contains("could not be signed"), "{said}");
-            assert_eq!(e.ws.tip("main"), before);
-            assert!(!e.ws.exists("projects/tool") && !e.ws.exists(".gitmodules"));
-            assert!(!e.ws.exists(".git/modules/projects/tool"));
+            add_while_signing(true, "merging");
         }
         return;
     }

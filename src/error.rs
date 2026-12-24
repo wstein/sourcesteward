@@ -48,6 +48,16 @@ pub struct Error {
     kind: Kind,
     class: Class,
     message: String,
+    /// The code and next step of a refusal that has them (`signing-failed`, `refused`).
+    refusal: Option<Box<Refusal>>,
+}
+
+/// A stable code, what happened and what to do next.
+#[derive(Debug)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub message: String,
+    pub next: String,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -58,6 +68,7 @@ impl Error {
             kind,
             class: Class::Other,
             message: message.into(),
+            refusal: None,
         }
     }
     pub fn repository(message: impl Into<String>) -> Error {
@@ -82,11 +93,31 @@ impl Error {
     pub fn class(&self) -> Class {
         self.class
     }
+    pub fn refusal(&self) -> Option<&Refusal> {
+        self.refusal.as_deref()
+    }
+    /// The same error, with `note` behind its text.
+    pub fn with_note(mut self, note: &str) -> Error {
+        self.message = format!("{}; {note}", self.message);
+        self
+    }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
+    }
+}
+
+impl From<crate::commit_write::SignError> for Error {
+    fn from(e: crate::commit_write::SignError) -> Error {
+        let mut error = Error::repository(format!("{}: {}; try `{}`", e.code, e.message, e.next));
+        error.refusal = Some(Box::new(Refusal {
+            code: e.code,
+            message: e.message,
+            next: e.next,
+        }));
+        error
     }
 }
 

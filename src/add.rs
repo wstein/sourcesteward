@@ -317,7 +317,7 @@ pub fn add(
         Ok(report) => Ok(report),
         Err(e) => {
             let note = undo.rollback();
-            Err(Error::new(e.kind(), format!("{e}; {note}")))
+            Err(e.with_note(&note))
         }
     }
 }
@@ -371,14 +371,7 @@ fn run_steps(
         },
     )?;
     ignore_worktrees(&gitdir.join("modules").join(req.path.as_str()))?;
-    git(
-        ws,
-        Op::CommitSubmodule {
-            name: req.repo.clone(),
-            path: req.path.clone(),
-        },
-    )?;
-    let commit = sign_head(ws, undo)?;
+    let commit = commit_submodule(ws, req, runner)?;
     Ok(Report {
         owner: req.owner.as_str().into(),
         repo: req.repo.as_str().into(),
@@ -390,62 +383,122 @@ fn run_steps(
     })
 }
 
-/// Sign the commit `git commit` has just made at HEAD, where Git signs, and put the signed one in its place. When that
-/// fails, the commit is taken back, so that the rollback restores the run as a whole.
-fn sign_head(ws: &Path, undo: &Undo) -> Result<String> {
+/// The one commit of the run. Where Git signs (`commit.gpgsign`) stw builds it and moves HEAD only to the signed
+/// commit, so that a signer that fails leaves no commit behind; else `git commit` makes it.
+fn commit_submodule(ws: &Path, req: &Request, runner: &Runner) -> Result<String> {
     let repo = crate::repo::open_for_commit(ws)?;
-    let id = repo.head_id()?.detach();
-    let sealed =
-        crate::commit_write::Signer::load(&repo).and_then(|signer| signer.seal(&repo, &[id]));
-    let (to, failed) = match sealed {
-        Ok(sealed) => match sealed.get(&id) {
-            Some(&signed) => (Some(signed), None),
-            None => return Ok(id.to_string()),
-        },
-        Err(e) => {
-            let before = match &undo.head_before {
-                Head::Id(before) => gix::ObjectId::from_hex(before.as_bytes()).ok(),
-                _ => None,
-            };
-            (before, Some(format!("{}; try `{}`", e.message, e.next)))
-        }
-    };
-    move_head(&repo, id, to)
-        .map_err(|e| Error::repository(format!("the commit {id} stays as it is: {e}")))?;
-    match failed {
-        Some(message) => Err(Error::repository(message)),
-        None => Ok(to.unwrap_or(id).to_string()),
+    let signer = crate::commit_write::Signer::load(&repo)?;
+    if !signer.on() {
+        runner
+            .run(
+                ws,
+                Op::CommitSubmodule {
+                    name: req.repo.clone(),
+                    path: req.path.clone(),
+                },
+            )
+            .map_err(|e| Error::repository(e.to_string()))?;
+        return Ok(repo.head_id()?.to_string());
     }
+    // what `git commit -- PATHS` refuses, too
+    if repo.state().is_some() {
+        return Err(refused(
+            "a merge, rebase or cherry-pick is in progress: finish or abort it first",
+        ));
+    }
+    let head = repo.head()?;
+    let parent = if head.is_unborn() {
+        None
+    } else {
+        Some(
+            head.id()
+                .ok_or_else(|| refused("HEAD cannot be read"))?
+                .detach(),
+        )
+    };
+    // HEAD's tree with the two paths as the index has them; anything else that is staged stays staged
+    let index = repo.open_index()?;
+    let base = match parent {
+        Some(parent) => repo.find_commit(parent)?.tree_id()?.detach(),
+        None => repo.empty_tree().id,
+    };
+    let mut tree = repo.edit_tree(base)?;
+    for path in [".gitmodules", req.path.as_str()] {
+        let entry = index
+            .entry_by_path(path.into())
+            .ok_or_else(|| refused(format!("{path} is not in the index")))?;
+        let mode = entry
+            .mode
+            .to_tree_entry_mode()
+            .ok_or_else(|| refused(format!("{path} has no file mode in the index")))?;
+        tree.upsert(path, mode.kind(), entry.id)?;
+    }
+    let now = gix::date::Time::now_local_or_utc();
+    // from the config only, as for `git commit`, whose environment names nobody
+    let signature = |role: &str| -> Result<gix::actor::Signature> {
+        let config = repo.config_snapshot();
+        let value = |key: &str| {
+            config
+                .string(format!("{role}.{key}").as_str())
+                .or_else(|| config.string(format!("user.{key}").as_str()))
+                .ok_or_else(|| refused(format!("git has no user.{key}")))
+        };
+        Ok(gix::actor::Signature {
+            name: value("name")?,
+            email: value("email")?,
+            time: now,
+        })
+    };
+    let subject = format!("add {} submodule", req.repo.as_str());
+    let commit = gix::objs::Commit {
+        tree: tree.write()?.detach(),
+        parents: parent.into_iter().collect(),
+        author: signature("author")?,
+        committer: signature("committer")?,
+        encoding: None,
+        message: format!("{subject}\n").into(),
+        extra_headers: Vec::new(),
+    };
+    let committer = commit.committer.clone();
+    let id = signer.write(&repo, commit)?;
+    move_head(&repo, parent, id, &subject, &committer)?;
+    Ok(id.to_string())
 }
 
-/// Move the branch of HEAD from `old` to `new`; `None` deletes it (there was no commit before).
-fn move_head(repo: &gix::Repository, old: gix::ObjectId, new: Option<gix::ObjectId>) -> Result<()> {
+/// Move HEAD, and the branch it names, from `old` (`None`: no commit yet) to `new`.
+fn move_head(
+    repo: &gix::Repository,
+    old: Option<gix::ObjectId>,
+    new: gix::ObjectId,
+    subject: &str,
+    committer: &gix::actor::Signature,
+) -> Result<()> {
     use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
-    let expected = PreviousValue::MustExistAndMatch(gix::refs::Target::Object(old));
-    let change = match new {
-        Some(new) => Change::Update {
+    let edit = RefEdit {
+        change: Change::Update {
             log: LogChange {
                 mode: RefLog::AndReference,
                 force_create_reflog: false,
-                message: "stw add: sign the commit".into(),
+                message: match old {
+                    Some(_) => format!("commit: {subject}"),
+                    None => format!("commit (initial): {subject}"),
+                }
+                .into(),
             },
-            expected,
+            expected: match old {
+                Some(old) => PreviousValue::MustExistAndMatch(gix::refs::Target::Object(old)),
+                None => PreviousValue::MustNotExist,
+            },
             new: gix::refs::Target::Object(new),
         },
-        None => Change::Delete {
-            expected,
-            log: RefLog::AndReference,
-        },
-    };
-    let name =
-        gix::refs::FullName::try_from("HEAD").map_err(|e| Error::repository(e.to_string()))?;
-    repo.edit_reference(RefEdit {
-        change,
-        name,
+        name: gix::refs::FullName::try_from("HEAD")
+            .map_err(|e| Error::repository(e.to_string()))?,
         deref: true,
-    })
-    .map(|_| ())
-    .map_err(|e| Error::repository(e.to_string()))
+    };
+    let mut time = gix::date::parse::TimeBuf::default();
+    repo.edit_references_as([edit], Some(committer.to_ref(&mut time)))
+        .map(|_| ())
+        .map_err(|e| Error::repository(e.to_string()))
 }
 
 /// `.worktrees/` into the submodule's local exclude (as `whr_ensure_worktrees_ignored`).
