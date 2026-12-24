@@ -171,17 +171,18 @@ impl<'a> Scanner<'a> {
     }
     fn materialize(&mut self, oid: ObjectId, kind: Kind, maximum: u64) -> Check {
         let size = self.expect(oid, kind)?;
-        if size > maximum {
+        // The global read budget is an incompleteness condition, not a damaged object.
+        if maximum < MAX_BYTES && size > maximum {
             return Err(Problem::Truncated);
         }
         self.budget.charge(size)
     }
     fn commit(&mut self, oid: ObjectId) -> Check<gix::Commit<'a>> {
-        self.materialize(oid, Kind::Commit, RECORD_LIMIT)?;
+        self.materialize(oid, Kind::Commit, MAX_BYTES)?;
         self.repo.find_commit(oid).map_err(|_| Problem::Unreadable)
     }
     fn tree(&mut self, oid: ObjectId) -> Check<gix::Tree<'a>> {
-        self.materialize(oid, Kind::Tree, RECORD_LIMIT)?;
+        self.materialize(oid, Kind::Tree, MAX_BYTES)?;
         self.repo.find_tree(oid).map_err(|_| Problem::Unreadable)
     }
     fn blob(&mut self, oid: ObjectId, maximum: u64) -> Check<gix::Blob<'a>> {
@@ -491,7 +492,7 @@ impl<'a> Scanner<'a> {
             .map_err(|_| Problem::Invalid)?
             .ok_or(Problem::Invalid)?;
         let blob_id = entry.object_id();
-        let value = self.json(blob_id, RECORD_LIMIT)?;
+        let value = self.json(blob_id, MAX_BYTES)?;
         if !value["branch"].is_string()
             || !value["onto"].is_string()
             || !value["pairs"]
@@ -542,7 +543,14 @@ impl<'a> Scanner<'a> {
             "op-head" => self.hold(key, true, true, oid),
             "backup" => self.hold(key, false, true, oid),
             "carry-over" if key.strip_prefix("pr-").is_some_and(number) => self.retained(oid, true),
-            "restack-prepared" | "restack-applied" => self.restack(oid),
+            "restack-prepared" | "restack-applied"
+                if key.len() == 32
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+            {
+                self.restack(oid)
+            }
             _ => Err(Problem::Unsupported),
         }
     }
@@ -553,7 +561,12 @@ impl<'a> Scanner<'a> {
         } else {
             number(id)
         };
-        if !valid || !number(n.strip_suffix("-after").unwrap_or(n)) {
+        let n = if operation {
+            n.strip_suffix("-after").unwrap_or(n)
+        } else {
+            n
+        };
+        if !valid || !number(n) || (!operation && (id == "0" || n == "0")) {
             return Err(Problem::Invalid);
         }
         if commit {
@@ -739,5 +752,31 @@ mod tests {
         assert_eq!(report.unchecked_count, 1);
         assert_eq!(report.incomplete_reason, Some("budget"));
         assert!(report.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn doctor_records_distinguishes_global_budget_from_record_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let bytes = vec![b'x'; (RECORD_LIMIT + 1) as usize];
+        let oid = repo.write_blob(&bytes).unwrap().detach();
+        let mut scanner = Scanner {
+            repo: &repo,
+            budget: Budget::new(Instant::now() + Duration::from_secs(10)),
+            refs: BTreeMap::new(),
+            headers: BTreeMap::new(),
+            retained: BTreeSet::new(),
+            inventory_complete: true,
+        };
+        assert_eq!(
+            scanner.materialize(oid, Kind::Blob, RECORD_LIMIT),
+            Err(Problem::Truncated)
+        );
+        assert_eq!(scanner.materialize(oid, Kind::Blob, MAX_BYTES), Ok(()));
+        scanner.budget.bytes = MAX_BYTES;
+        assert_eq!(
+            scanner.materialize(oid, Kind::Blob, MAX_BYTES),
+            Err(Problem::Budget)
+        );
     }
 }
