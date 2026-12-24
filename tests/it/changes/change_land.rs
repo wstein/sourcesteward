@@ -294,6 +294,15 @@ fn land_fast_forwards_a_target_that_is_behind_upstream_and_closes() {
 }
 
 #[test]
+fn upstream_fast_forward_reports_no_checks_run() {
+    let fx = repo();
+    let (id, _, head) = landed_upstream(&fx, "main");
+    let doc = json(&fx.path, &["land", &id, "--check", "printf sample"], 0);
+    assert_eq!(doc["moved_to"], head, "{doc}");
+    assert_eq!(doc["checks"], j!([]), "{doc}");
+}
+
+#[test]
 fn the_upstream_fast_forward_is_planned_and_a_dry_run_writes_nothing() {
     let fx = repo();
     git(&fx.path, &["branch", "release"]);

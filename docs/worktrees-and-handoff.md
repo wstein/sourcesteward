@@ -519,6 +519,10 @@ If the work is already in the upstream of a local target that is behind that
 upstream, an ordinary landing fast-forwards the target to the upstream tip and
 closes the Change. Nothing is pushed. A diverged target, `--expect-target`, or
 `--reviewed` prevents this fast-forward and reports `landed-upstream`.
+The work was already integrated upstream, so this path does not run the
+Change's checks. If the target moves during an ordinary landing, the operation
+reads its new tip and tries at most three times. Further movement can lead to
+a `target-moved` refusal; a rewrite of the target is refused immediately.
 
 `--expect-target` requires `--expect-head` and a full `--into` ref name. Apply
 refuses a stale target or work head, including when a check moves the target.
