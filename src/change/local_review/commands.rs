@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use gix::ObjectId;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::{
-    Issue, Result,
     actor::Actor,
     policy::{self, Review},
     store::{self, oid, text},
     versions::{self, PatchSet, Subject},
+    Issue, Result,
 };
 use crate::change::proof;
 use crate::change::store::{Change, Ctx};
