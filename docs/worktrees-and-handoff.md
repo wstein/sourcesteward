@@ -166,7 +166,7 @@ Each fetch stages its records under a separate `refs/stw/data-incoming/<run>/` p
 refs when it returns, including after a refused fetch. An interrupted fetch can leave staging refs behind, which
 subsequent fetches ignore. For recovery, first stop every fetch using the repository, including fetches started
 by `stw sync` or `stw clone`. List the abandoned staging refs and their current object IDs with
-`git for-each-ref --format='%(refname) %(objectname)' refs/stw/data-incoming/`. After the owner approves the
+`git for-each-ref --format='%(refname) %(objectname)' refs/stw/data-incoming/`. With authorization to remove a
 specific abandoned ref, remove it with `git update-ref -d <full-staging-ref> <object-id>`, using the full name
 and object ID from that list. A changed ref is refused; never remove a live fetch's staging refs.
 
