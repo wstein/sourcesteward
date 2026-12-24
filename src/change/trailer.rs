@@ -157,8 +157,8 @@ pub(super) fn has_foreign(ctx: &Ctx, cid: &str, oid: ObjectId) -> Result<bool> {
     Ok(!lacks_trailer(ctx, oid)? && !names_only(ctx, cid, oid)?)
 }
 
-/// What other work already holds: the tips of `main` and `master` (local and remote-tracking) that hide their commits
-/// always, and the tips of every other local branch and remote-tracking ref (`develop`, a colleague's topic). A commit
+/// The main line hides its commits. A local `master` is the fallback when `main` is missing.
+/// Each remote-tracking main or master also protects its commits. A commit
 /// below one of the other tips is outside too, unless this worktree made it (`edges::made_here`: a branch of the
 /// owner or the one `publish` leaves points at the Change's own commit).
 struct Held {
@@ -171,6 +171,7 @@ impl Held {
     fn read(ctx: &Ctx, cid: &str) -> Result<Held> {
         let mut main = Vec::new();
         let mut side = Vec::new();
+        let has_main = ctx.reference("refs/heads/main")?.is_some();
         for prefix in ["refs/heads/", "refs/remotes/"] {
             for found in ctx.repo.references()?.prefixed(prefix)? {
                 let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
@@ -182,7 +183,11 @@ impl Held {
                     Some(rest) => rest.split_once('/').map_or("", |(_, branch)| branch),
                     None => name.strip_prefix("refs/heads/").unwrap_or(""),
                 };
-                if matches!(short, "main" | "master") {
+                // With a local main, a second local branch named master is a
+                // side branch. Tracking refs still protect published work.
+                if short == "main"
+                    || (short == "master" && !(has_main && name == "refs/heads/master"))
+                {
                     main.push(id.detach());
                 } else {
                     side.push(id.detach());
@@ -223,7 +228,7 @@ impl Held {
 /// The commits of the Change above `base` up to `head`, oldest first, merges aside. Left out are the commits that are not
 /// the Change's: those `main` or `master` (local or remote-tracking) or the landing target already has; those of a
 /// side branch (`develop`, a colleague's topic) that this worktree did not make (`Held`); and those of the work of
-/// another open Change below `head` (a stacked parent). A branch that points at a commit this worktree made, as
+/// another open Change below `head` (a stacked parent with work). A branch that points at a commit this worktree made, as
 /// `publish` or the owner leaves one, does not take the commit out: it still needs its trailer.
 /// A base that is older than the work after a rebase would otherwise list the commits of the target as the Change's own.
 pub(super) fn own_commits(
@@ -245,6 +250,15 @@ pub(super) fn own_commits(
             continue;
         }
         if let Some(tip) = ctx.reference(&format!("{}{other}/head", super::store::LIVE))? {
+            // Starting a child on our own tip records a base, not work of the
+            // child. A damaged record or an imported commit stays protected.
+            if held.made.contains(&tip)
+                && ctx
+                    .load(&other)
+                    .is_ok_and(|change| change.base().ok() == Some(tip))
+            {
+                continue;
+            }
             if crate::repo::is_ancestor(&ctx.repo, tip, head)? {
                 hidden.push(tip);
             }

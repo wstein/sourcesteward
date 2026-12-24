@@ -191,6 +191,37 @@ fn shaped(shape: &str) -> (Held, Vec<String>) {
 }
 
 #[test]
+fn a_local_master_beside_main_does_not_hide_own_unstamped_work() {
+    let held = Held::new();
+    let own = held.own("master-tip");
+    git(&held.ws, &["branch", "master", &own]);
+    change(&held.ws, &["save", &held.id], 0);
+    let message = git(&held.ws, &["log", "-1", "--format=%B"]);
+    assert!(
+        message.ends_with(&format!("Stw-Id: {}", held.id)),
+        "{message}"
+    );
+    assert_eq!(git(&held.ws, &["rev-parse", "master"]), own);
+}
+
+#[test]
+fn an_empty_change_based_on_own_unstamped_work_does_not_hide_it() {
+    let held = Held::new();
+    let own = held.own("child-base");
+    change(
+        &held.fx.path,
+        &["start", "--name", "child", "--base", &own],
+        0,
+    );
+    change(&held.ws, &["save", &held.id], 0);
+    let message = git(&held.ws, &["log", "-1", "--format=%B"]);
+    assert!(
+        message.ends_with(&format!("Stw-Id: {}", held.id)),
+        "{message}"
+    );
+}
+
+#[test]
 fn save_and_its_dry_run_refuse_every_shape_and_write_nothing() {
     for shape in SHAPES {
         let (held, named) = shaped(shape);
