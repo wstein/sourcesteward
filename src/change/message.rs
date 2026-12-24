@@ -244,6 +244,19 @@ fn load(ctx: &Ctx, skip: &BTreeSet<String>) -> Result<(Vec<Message>, Vec<String>
     Ok((messages, warnings))
 }
 
+/// Every message, and those of `typed` that are whole ids even when the listing misses them.
+fn load_naming(ctx: &Ctx, typed: &[&str]) -> Result<(Vec<Message>, Vec<String>)> {
+    let (mut messages, warnings) = load(ctx, &BTreeSet::new())?;
+    for one in typed {
+        if let Some((id, tip)) = ctx.whole_id(PREFIX, one, "")? {
+            if !messages.iter().any(|message| message.id == id) {
+                messages.extend(parse(ctx, &id, tip));
+            }
+        }
+    }
+    Ok((messages, warnings))
+}
+
 /// The message that `typed` (an id or a unique prefix) names.
 fn find<'a>(messages: &'a [Message], typed: &str) -> Result<&'a Message> {
     let wanted = id::normalize(typed).unwrap_or_default();
@@ -375,7 +388,7 @@ fn send(
         event["change"] = json!(ctx.resolve(typed)?);
     }
     if let Some(typed) = reply_to {
-        event["reply_to"] = json!(find(&load(ctx, &BTreeSet::new())?.0, typed)?.id);
+        event["reply_to"] = json!(find(&load_naming(ctx, &[typed])?.0, typed)?.id);
     }
     let message = retried(|| {
         // a new id in every try: the ref is created only when it does not exist
@@ -514,7 +527,8 @@ fn locks(ctx: &Ctx, message: &str) -> String {
 /// run shows it again and never hides it: better shown twice than lost. In text each message is written and then
 /// marked; the JSON document is written as a whole before the first mark. A mark that fails does not stop the others.
 fn read(ctx: &Ctx, ids: &[String], all: bool, agent: &str, json_output: bool) -> Result<u8> {
-    let (messages, warnings) = load(ctx, &BTreeSet::new())?;
+    let typed: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (messages, warnings) = load_naming(ctx, &typed)?;
     // every id is checked before anything is written
     let wanted: Vec<&Message> = if all {
         messages.iter().filter(|n| n.unread(agent)).collect()

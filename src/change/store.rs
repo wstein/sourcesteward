@@ -119,6 +119,22 @@ impl Ctx {
         }
     }
 
+    /// The ref `<prefix><typed><suffix>` when `typed` is a whole id and the ref is there, with that id. A listing of the
+    /// folder can miss a ref while it is replaced by a rename, so a whole id is read by its own name before anything is
+    /// listed.
+    pub fn whole_id(
+        &self,
+        prefix: &str,
+        typed: &str,
+        suffix: &str,
+    ) -> Result<Option<(String, ObjectId)>> {
+        let Some(wanted) = id::normalize(typed).filter(|wanted| id::is_canonical(wanted)) else {
+            return Ok(None);
+        };
+        let found = self.reference(&format!("{prefix}{wanted}{suffix}"))?;
+        Ok(found.map(|value| (wanted, value)))
+    }
+
     /// The ids that have a record below `namespace`.
     pub fn ids(&self, namespace: &str) -> Result<BTreeSet<String>> {
         let mut out = BTreeSet::new();
@@ -157,6 +173,11 @@ impl Ctx {
                 "stw change --all",
             )
         })?;
+        for namespace in [LIVE, CLOSED] {
+            if let Some((cid, _)) = self.whole_id(namespace, &wanted, "/meta")? {
+                return Ok(cid);
+            }
+        }
         let index = shortid::Index::load(self)?;
         match index.find(&wanted) {
             shortid::Found::One(cid) => Ok(cid),

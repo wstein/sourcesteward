@@ -21,6 +21,7 @@ pub(crate) mod change_reconcile;
 pub(crate) mod data_store;
 pub(crate) mod data_sync;
 pub(crate) mod message;
+pub(crate) mod replaced_ref;
 pub(crate) mod change_repair;
 pub(crate) mod change_reword;
 pub(crate) mod change_rewrite_tree;

@@ -245,7 +245,9 @@ fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
             Some("not-a-directory")
         } else if parsed.is_none() {
             Some("unknown-name")
-        } else if parsed.is_some_and(|(cid, ..)| id::is_canonical(cid) && live.contains(cid)) {
+        } else if parsed.is_some_and(|(cid, ..)| {
+            live.contains(cid) || matches!(ctx.whole_id(LIVE, cid, "/meta"), Ok(Some(_)))
+        }) {
             Some("change-open")
         } else if matches!(tie, Tie::Elsewhere) {
             Some("registered-elsewhere")

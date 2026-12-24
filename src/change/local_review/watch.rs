@@ -129,7 +129,8 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             overflow = true;
             continue;
         }
-        let tip = refs.get(&change.id).copied();
+        // read by name: a listing can miss a ref while it is replaced, and every action would be new again
+        let tip = store::tip(&ctx, &change.id).map_err(text_of)?;
         let claim = claim_of(&ctx, &change.id, request.now);
         let label_state = change.labels();
         let labels = label_state.labels();
