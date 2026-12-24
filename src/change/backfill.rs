@@ -1,9 +1,12 @@
 //! `stw change backfill-records`: the `commits` facts that records of changes landed by an older `stw` lack
 //! (D-20261223-157). This version only shows the plan and writes nothing.
 //!
-//! The rule is that of a landing ([`super::membership`]): the commits of the target above a base of the record that
-//! name the change and no other. The bases are tried from the newest to the oldest, for a base that was moved onto the
-//! landed work leaves nothing above it; the first base that has such a commit counts.
+//! The first way is the rule of a landing ([`super::membership`]): the commits of the target above a base of the record
+//! that name the change and no other. Only when no commit of the target names the change, the second way goes by content:
+//! each commit of the record's own work is on the target itself or has one counterpart there with the same patch.
+//! Either all of them are found and no other change has one, or the record is left as it is. Subjects are not compared.
+//! The bases are tried from the newest to the oldest, for a base that was moved onto the landed work leaves nothing
+//! above it.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
@@ -14,12 +17,15 @@ use super::membership::{self, Membership};
 use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{close, land, lookup, proof, trailer, Refusal, Report, Result};
 use crate::output::short;
+use crate::patch_id::{commit_patch_key, PatchKey};
 
 /// What the plan says of one record.
 struct Row {
     id: String,
     /// Why the record is left as it is; `None`: it would get the list.
     skip: Option<&'static str>,
+    /// How the commits were found: `trailer` or `content`.
+    source: Option<&'static str>,
     meta: Option<ObjectId>,
     target_ref: Option<String>,
     base: Option<ObjectId>,
@@ -28,6 +34,8 @@ struct Row {
     commits: Vec<String>,
     /// Commits of the work without a `Stw-Id` line that are on the target and that no other record lists.
     unlisted: Vec<String>,
+    /// The same, but other records have them too.
+    shared: Vec<String>,
 }
 
 impl Row {
@@ -35,12 +43,14 @@ impl Row {
         Row {
             id: id.to_string(),
             skip: Some(why),
+            source: None,
             meta: None,
             target_ref: None,
             base: None,
             earlier_base: false,
             commits: Vec::new(),
             unlisted: Vec::new(),
+            shared: Vec::new(),
         }
     }
 
@@ -49,6 +59,7 @@ impl Row {
             "id": self.id,
             "action": if self.skip.is_some() { "skip" } else { "fill" },
             "reason": self.skip,
+            "source": self.source,
             "target_ref": self.target_ref,
             "base": self.base.map(|b| b.to_string()),
             "earlier_base": self.earlier_base,
@@ -56,6 +67,9 @@ impl Row {
         });
         if !self.unlisted.is_empty() {
             out["unlisted"] = json!(self.unlisted);
+        }
+        if !self.shared.is_empty() {
+            out["shared"] = json!(self.shared);
         }
         out
     }
@@ -70,9 +84,10 @@ impl Row {
                 let base = self.base.map(|b| short(&b.to_string()).to_string());
                 let _ = writeln!(
                     out,
-                    "{}  fill  {} commits  {target}  base {}{}",
+                    "{}  fill  {} commits  by {}  {target}  base {}{}",
                     self.id,
                     self.commits.len(),
+                    self.source.unwrap_or_default(),
                     base.unwrap_or_default(),
                     if self.earlier_base {
                         " (an earlier one)"
@@ -89,21 +104,73 @@ impl Row {
                 close::first_few(&self.unlisted)
             );
         }
+        if !self.shared.is_empty() {
+            let _ = writeln!(
+                out,
+                "    without a Stw-Id line and other records have them too, so not named above: {}",
+                close::first_few(&self.shared)
+            );
+        }
     }
 }
 
-/// The commits of one target whose message names a change, by the id named.
-type Named = HashMap<String, Vec<ObjectId>>;
+/// The commits of one target.
+struct Target {
+    tip: ObjectId,
+    commits: Vec<ObjectId>,
+    /// The commits whose message names a change, by the id named.
+    named: HashMap<String, Vec<ObjectId>>,
+    /// The commits by their patch, read when the first record needs them.
+    patches: Option<HashMap<PatchKey, Vec<ObjectId>>>,
+}
 
-fn named_on(ctx: &Ctx, target: ObjectId) -> Result<Named> {
-    let mut out = Named::new();
-    for commit in crate::repo::range_commits_excluding(&ctx.repo, target, &[])? {
-        let found = ctx.repo.find_commit(commit)?;
+fn read_target(ctx: &Ctx, tip: ObjectId) -> Result<Target> {
+    let commits = crate::repo::range_commits_excluding(&ctx.repo, tip, &[])?;
+    let mut named: HashMap<String, Vec<ObjectId>> = HashMap::new();
+    for commit in &commits {
+        let found = ctx.repo.find_commit(*commit)?;
         for cid in lookup::trailer_ids(found.message_raw()?) {
-            out.entry(cid).or_default().push(commit);
+            named.entry(cid).or_default().push(*commit);
         }
     }
-    Ok(out)
+    Ok(Target {
+        tip,
+        commits,
+        named,
+        patches: None,
+    })
+}
+
+impl Target {
+    fn patches(&mut self, ctx: &Ctx) -> Result<&HashMap<PatchKey, Vec<ObjectId>>> {
+        if self.patches.is_none() {
+            let mut patches: HashMap<PatchKey, Vec<ObjectId>> = HashMap::new();
+            for commit in &self.commits {
+                if crate::signals::stopped() {
+                    return Err(Refusal::interrupted());
+                }
+                if let Some(key) = commit_patch_key(&ctx.repo, *commit)? {
+                    patches.entry(key).or_default().push(*commit);
+                }
+            }
+            self.patches = Some(patches);
+        }
+        Ok(self.patches.get_or_insert_with(HashMap::new))
+    }
+}
+
+/// Author and author time, which a rebase keeps.
+fn author(ctx: &Ctx, commit: ObjectId) -> Result<String> {
+    let commit = ctx.repo.find_commit(commit)?;
+    let author = commit.author()?;
+    Ok(format!("{} {} {}", author.name, author.email, author.time))
+}
+
+/// The own work of a record: what lies between a base and its work heads, from the newest base that has something.
+struct Own {
+    base: ObjectId,
+    tips: Vec<ObjectId>,
+    commits: BTreeSet<ObjectId>,
 }
 
 struct Planner<'a> {
@@ -111,7 +178,19 @@ struct Planner<'a> {
     into: Option<String>,
     membership: Membership,
     /// One walk per target, however many records landed there.
-    targets: BTreeMap<String, (ObjectId, Named)>,
+    targets: BTreeMap<String, Target>,
+}
+
+/// The bases of a record, newest first, each once.
+fn bases(ctx: &Ctx, change: &Change) -> Vec<ObjectId> {
+    let mut seen = BTreeSet::new();
+    let mut bases: Vec<ObjectId> = change
+        .facts("base")
+        .filter_map(|f| ObjectId::from_hex(f["v"].as_str()?.as_bytes()).ok())
+        .collect();
+    bases.reverse();
+    bases.retain(|base| seen.insert(*base) && ctx.repo.has_object(*base));
+    bases
 }
 
 impl Planner<'_> {
@@ -130,63 +209,217 @@ impl Planner<'_> {
         let Some(target_ref) = recorded.map(str::to_string).or_else(|| self.into.clone()) else {
             return Ok(Row::skipped(cid, "no-target"));
         };
-        let mut row = self.on_target(&change, &target_ref)?;
+        if !self.targets.contains_key(&target_ref) {
+            let Some(tip) = self.ctx.reference(&target_ref)? else {
+                let mut row = Row::skipped(cid, "target-gone");
+                row.target_ref = Some(target_ref);
+                return Ok(row);
+            };
+            let target = read_target(self.ctx, tip)?;
+            self.targets.insert(target_ref.clone(), target);
+        }
+        let mut row = if self.targets[&target_ref].named.contains_key(cid) {
+            self.by_line(&change, &target_ref)?
+        } else {
+            self.by_content(&change, &target_ref)?
+        };
         row.target_ref = Some(target_ref);
         row.meta = change.meta_oid;
         Ok(row)
     }
 
-    fn on_target(&mut self, change: &Change, target_ref: &str) -> Result<Row> {
-        let cid = change.id.as_str();
-        if !self.targets.contains_key(target_ref) {
-            let Some(tip) = self.ctx.reference(target_ref)? else {
-                return Ok(Row::skipped(cid, "target-gone"));
-            };
-            let named = named_on(self.ctx, tip)?;
-            self.targets.insert(target_ref.to_string(), (tip, named));
+    fn own(&self, change: &Change) -> Result<Option<Own>> {
+        let tips = proof::work_heads(self.ctx, change)?;
+        for base in bases(self.ctx, change) {
+            let mut commits = BTreeSet::new();
+            for tip in &tips {
+                commits.extend(crate::repo::range_commits(&self.ctx.repo, *tip, base)?);
+            }
+            if !commits.is_empty() {
+                return Ok(Some(Own {
+                    base,
+                    tips,
+                    commits,
+                }));
+            }
         }
-        let (tip, named) = &self.targets[target_ref];
+        Ok(None)
+    }
+
+    /// Say which commits of the work have no line and are on the target.
+    fn lineless(&self, row: &mut Row, own: &Own, base: ObjectId, tip: ObjectId) -> Result<()> {
+        let without = membership::lineless_on(self.ctx, &own.tips, base, tip)?;
+        let alone = membership::of_no_other(self.ctx, &self.membership, &row.id, without.clone())?;
+        row.shared = without
+            .iter()
+            .filter(|commit| !alone.contains(commit))
+            .map(ToString::to_string)
+            .collect();
+        row.unlisted = alone.iter().map(ToString::to_string).collect();
+        Ok(())
+    }
+
+    fn by_line(&mut self, change: &Change, target_ref: &str) -> Result<Row> {
+        let cid = change.id.as_str();
+        let target = &self.targets[target_ref];
+        let tip = target.tip;
         let mut own = Vec::new();
-        for commit in named.get(cid).into_iter().flatten() {
+        for commit in target.named.get(cid).into_iter().flatten() {
             if trailer::names_only(self.ctx, cid, *commit)? {
                 own.push(*commit);
             }
         }
-        let mut bases: Vec<ObjectId> = change
-            .facts("base")
-            .filter_map(|f| ObjectId::from_hex(f["v"].as_str()?.as_bytes()).ok())
-            .collect();
-        bases.reverse();
-        let mut tried = BTreeSet::new();
+        let bases = bases(self.ctx, change);
         let mut row = Row::skipped(cid, "no-commit-names-it");
-        let newest = bases.first().copied();
-        for base in bases {
-            if !tried.insert(base) || own.is_empty() || !self.ctx.repo.has_object(base) {
-                continue;
-            }
+        for base in &bases {
             let mut above = Vec::new();
             for commit in &own {
-                if !crate::repo::is_ancestor(&self.ctx.repo, *commit, base)? {
+                if !crate::repo::is_ancestor(&self.ctx.repo, *commit, *base)? {
                     above.push(commit.to_string());
                 }
             }
             if !above.is_empty() {
                 row.skip = None;
-                row.base = Some(base);
-                row.earlier_base = Some(base) != newest;
+                row.source = Some("trailer");
+                row.base = Some(*base);
+                row.earlier_base = Some(base) != bases.first();
                 row.commits = above;
                 break;
             }
         }
-        if let Some(base) = row.base.or(newest) {
-            let tips = proof::work_heads(self.ctx, change)?;
-            let without = membership::lineless_on(self.ctx, &tips, base, *tip)?;
-            row.unlisted = membership::of_no_other(self.ctx, &self.membership, cid, without)?
-                .iter()
-                .map(ToString::to_string)
-                .collect();
+        // the names of commits without a line are a hint: a record whose work cannot be told keeps its row
+        match self.own(change) {
+            Ok(Some(own)) => {
+                let base = row.base.unwrap_or(own.base);
+                self.lineless(&mut row, &own, base, tip)?;
+            }
+            Ok(None) => {}
+            Err(refusal) if refusal.code == "origin-unknown" => {}
+            Err(refusal) => return Err(refusal),
         }
         Ok(row)
+    }
+
+    fn by_content(&mut self, change: &Change, target_ref: &str) -> Result<Row> {
+        let cid = change.id.as_str();
+        let own = match self.own(change) {
+            Ok(Some(own)) => own,
+            Ok(None) => return Ok(Row::skipped(cid, "no-commits")),
+            Err(refusal) if refusal.code == "origin-unknown" => {
+                return Ok(Row::skipped(cid, "origin-unknown"))
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        let tip = self.targets[target_ref].tip;
+        let mut found = Vec::new();
+        let mut why = BTreeSet::new();
+        for commit in &own.commits {
+            match self.counterpart(target_ref, cid, *commit)? {
+                Ok(there) if found.contains(&there) => {
+                    why.insert("ambiguous-content");
+                }
+                Ok(there) => found.push(there),
+                Err(reason) => {
+                    why.insert(reason);
+                }
+            }
+        }
+        // the first of these that applies to any commit
+        let reason = [
+            "merge-or-empty",
+            "claimed-by-other",
+            "content-missing",
+            "ambiguous-content",
+        ]
+        .into_iter()
+        .find(|reason| why.contains(reason));
+        let mut row = Row::skipped(cid, reason.unwrap_or_default());
+        let newest = bases(self.ctx, change).first().copied();
+        row.base = Some(own.base);
+        row.earlier_base = Some(own.base) != newest;
+        if reason.is_none() {
+            row.skip = None;
+            row.source = Some("content");
+            row.commits = found.iter().map(ToString::to_string).collect();
+        } else {
+            self.lineless(&mut row, &own, own.base, tip)?;
+        }
+        Ok(row)
+    }
+
+    /// Where one own commit is on the target: itself, or the one commit with its patch.
+    fn counterpart(
+        &mut self,
+        target_ref: &str,
+        cid: &str,
+        commit: ObjectId,
+    ) -> Result<std::result::Result<ObjectId, &'static str>> {
+        let ctx = self.ctx;
+        let found = ctx.repo.find_commit(commit)?;
+        let parents = found.parent_ids().count();
+        let empty = match found.parent_ids().next() {
+            Some(parent) => ctx.repo.find_commit(parent)?.tree()?.id == found.tree()?.id,
+            None => false,
+        };
+        if parents > 1 || empty {
+            return Ok(Err("merge-or-empty"));
+        }
+        if self.of_another(cid, commit)? {
+            return Ok(Err("claimed-by-other"));
+        }
+        let Some(target) = self.targets.get_mut(target_ref) else {
+            return Ok(Err("content-missing"));
+        };
+        if crate::repo::is_ancestor(&ctx.repo, commit, target.tip)? {
+            return Ok(Ok(commit));
+        }
+        let Some(key) = commit_patch_key(&ctx.repo, commit)? else {
+            return Ok(Err("merge-or-empty"));
+        };
+        let mut same = target.patches(ctx)?.get(&key).cloned().unwrap_or_default();
+        if same.is_empty() {
+            return Ok(Err("content-missing"));
+        }
+        if same.len() > 1 {
+            let wanted = author(ctx, commit)?;
+            let mut by_author = Vec::new();
+            for other in same {
+                if author(ctx, other)? == wanted {
+                    by_author.push(other);
+                }
+            }
+            same = by_author;
+        }
+        let [there] = same[..] else {
+            return Ok(Err("ambiguous-content"));
+        };
+        if self.of_another(cid, there)? {
+            return Ok(Err("claimed-by-other"));
+        }
+        Ok(Ok(there))
+    }
+
+    /// A line or a record gives `commit` to another change.
+    fn of_another(&self, cid: &str, commit: ObjectId) -> Result<bool> {
+        let message = self.ctx.repo.find_commit(commit)?;
+        let named = lookup::trailer_ids(message.message_raw()?);
+        let owner = self.membership.of(self.ctx, commit)?;
+        Ok(named.iter().chain(&owner.ids).any(|id| id != cid))
+    }
+}
+
+/// Two records that content gives the same commit get none of it: which of them it is cannot be told.
+fn drop_twice_found(rows: &mut [Row]) {
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for commit in rows.iter().flat_map(|row| &row.commits) {
+        *count.entry(commit.clone()).or_default() += 1;
+    }
+    for row in rows {
+        if row.source == Some("content") && row.commits.iter().any(|c| count[c] > 1) {
+            row.skip = Some("claimed-by-other");
+            row.source = None;
+            row.commits.clear();
+        }
     }
 }
 
@@ -201,6 +434,7 @@ fn plan_sum(rows: &[Row]) -> String {
                 row.meta.map(|m| m.to_string()),
                 row.target_ref,
                 row.base.map(|b| b.to_string()),
+                row.source,
                 row.commits
             ])
         })
@@ -232,6 +466,7 @@ pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
             return Err(Refusal::interrupted());
         }
     }
+    drop_twice_found(&mut rows);
     let mut report = Report::new("planned");
     let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
     for row in &rows {
@@ -241,6 +476,7 @@ pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
         }
     }
     let fill = rows.iter().filter(|row| row.skip.is_none()).count();
+    let by_content = rows.iter().filter(|r| r.source == Some("content")).count();
     let sum = plan_sum(&rows);
     let reasons: Vec<String> = skipped
         .iter()
@@ -248,7 +484,8 @@ pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
         .collect();
     let _ = writeln!(
         report.text,
-        "would fill {fill} records; skipped {}: {}\nplan_sum {sum}\nnothing was written; this version only shows the plan",
+        "would fill {fill} records ({} by trailer, {by_content} by content); skipped {}: {}\nplan_sum {sum}\nnothing was written; this version only shows the plan",
+        fill - by_content,
         rows.len() - fill,
         reasons.join(", ")
     );
@@ -257,6 +494,7 @@ pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
         Value::Array(rows.iter().map(Row::json).collect()),
     );
     report.field("fill", json!(fill));
+    report.field("by_content", json!(by_content));
     report.field("skipped", json!(skipped));
     report.field("plan_sum", json!(sum));
     Ok(report)

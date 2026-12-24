@@ -547,12 +547,21 @@ stw change backfill-records [--into REF] [--json]
 ```
 
 Records of changes that an older `stw` landed have no list of their commits on the target. This command only shows
-what such a list would be; it writes nothing. Each record gets `fill` with its commits or `skip` with a reason:
-`has-list`, `not-landed`, `no-target` (the record names no target and `--into` is missing), `target-gone`,
-`no-commit-names-it` (also a squash merge without a line) or `unreadable-record`. The rule is that of a landing: the
-commits of the target above a base of the record whose only `Stw-Id` line names the change. The bases are tried from
-the newest to the oldest, and the output names the one used (`base`, `earlier_base`). Commits of the work without a
-`Stw-Id` line are never listed; `unlisted` names those that no other record has. `plan_sum` names the list.
+what such a list would be; it writes nothing. Each record gets `fill` with its commits and their `source`, or `skip`
+with a reason. The target is the one the record names, else `--into`. The bases are tried from the newest to the oldest,
+and the output names the one used (`base`, `earlier_base`). `plan_sum` names the lists.
+
+- `trailer`: the commits of the target above a base of the record whose only `Stw-Id` line names the change. Commits of
+  the work without a line are not listed then; `unlisted` names those that no other record has, `shared` those that
+  other records have too.
+- `content`, only when no commit of the target names the change: each commit of the record's own work is on the target
+  itself, or has one commit there with the same patch; of several, the one with the same author and author time. All
+  are found and no other change has one by line or record, else the record is skipped. Subjects are not compared.
+
+Reasons: `has-list`, `not-landed`, `no-target` (the record names no target and `--into` is missing), `target-gone`,
+`no-commit-names-it` (lines name the change, but none counts), `no-commits` (the record holds no work of its own),
+`origin-unknown`, `merge-or-empty`, `claimed-by-other`, `content-missing` (also a squash merge), `ambiguous-content` and
+`unreadable-record`.
 
 ## Preview a Change landing
 

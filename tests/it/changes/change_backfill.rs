@@ -151,11 +151,19 @@ fn the_plan_takes_only_commits_of_the_target_that_name_the_change_alone() {
 fn a_squash_without_a_line_leaves_nothing_to_list() {
     let fx = fixture();
     let base = head(&fx);
-    on_main(&fx, "squashed", "squash of the work");
-    let tip = head(&fx);
-    old(&fx, 1, "landed", &[&base], &tip, Some("refs/heads/main"));
+    let work = side(&fx, "work", &[("one", "one"), ("two", "two")]);
+    git(&fx.path, &["merge", "-q", "--squash", "work"]);
+    git(&fx.path, &["commit", "-q", "-m", "squash of the work"]);
+    old(
+        &fx,
+        1,
+        "landed",
+        &[&base],
+        &work[1],
+        Some("refs/heads/main"),
+    );
     let doc = plan(&fx, &[]);
-    assert_eq!(row(&doc, &id(1))["reason"], "no-commit-names-it", "{doc}");
+    assert_eq!(row(&doc, &id(1))["reason"], "content-missing", "{doc}");
 }
 
 #[test]
@@ -249,6 +257,7 @@ fn a_named_commit_has_no_line_is_on_the_target_and_is_no_merge() {
 fn the_text_names_five_commits_and_counts_the_rest() {
     let fx = fixture();
     let base = head(&fx);
+    lined(&fx, "own", 1);
     for n in 0..7 {
         on_main(&fx, &format!("plain{n}"), "no line");
     }
@@ -262,6 +271,158 @@ fn the_text_names_five_commits_and_counts_the_rest() {
         .unwrap();
     assert!(line.ends_with(" and 2 more"), "{text}");
     assert!(text.contains("nothing was written"), "{text}");
+}
+
+/// Commits of `(file, content)` on a new branch at HEAD; the work tree is back on main afterwards.
+fn side(fx: &Fx, branch: &str, files: &[(&str, &str)]) -> Vec<String> {
+    git(&fx.path, &["checkout", "-q", "-b", branch]);
+    let out = files
+        .iter()
+        .map(|(file, content)| gcommit(&fx.path, file, content, &format!("{branch} {file}")))
+        .collect();
+    git(&fx.path, &["checkout", "-q", "main"]);
+    out
+}
+
+fn picked(fx: &Fx, commit: &str) -> String {
+    git(&fx.path, &["cherry-pick", commit]);
+    head(fx)
+}
+
+const MAIN: Option<&str> = Some("refs/heads/main");
+
+#[test]
+fn work_that_the_target_has_with_the_same_content_is_listed_by_content() {
+    let fx = fixture();
+    let base = head(&fx);
+    let work = side(&fx, "work", &[("one", "1\n"), ("two", "2\n")]);
+    on_main(&fx, "moves", "main moves");
+    let twins = [picked(&fx, &work[0]), picked(&fx, &work[1])];
+    old(&fx, 1, "landed", &[&base], &work[1], MAIN);
+    let doc = plan(&fx, &[]);
+    let row = row(&doc, &id(1));
+    assert_eq!(row["source"], "content", "{doc}");
+    assert_eq!(set(&row["commits"]), twins.into_iter().collect(), "{doc}");
+    assert_eq!(doc["by_content"], 1, "{doc}");
+    let out = super::change::stw(&fx.path, &["backfill-records"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("2 commits  by content"), "{text}");
+    assert!(text.contains("(0 by trailer, 1 by content)"), "{text}");
+}
+
+#[test]
+fn work_on_the_target_without_a_line_is_listed_by_content() {
+    let fx = fixture();
+    let base = head(&fx);
+    let own = on_main(&fx, "own", "no line");
+    old(&fx, 1, "landed", &[&base], &own, MAIN);
+    // the commit itself counts, however often the target has its patch again
+    git(&fx.path, &["revert", "--no-edit", "HEAD"]);
+    picked(&fx, &own);
+    let doc = plan(&fx, &[]);
+    assert_eq!(row(&doc, &id(1))["source"], "content", "{doc}");
+    assert_eq!(set(&row(&doc, &id(1))["commits"]), of([&own]), "{doc}");
+}
+
+#[test]
+fn one_commit_that_is_missing_leaves_the_record_as_it_is() {
+    let fx = fixture();
+    let base = head(&fx);
+    let work = side(&fx, "work", &[("one", "1\n"), ("two", "2\n")]);
+    on_main(&fx, "moves", "main moves");
+    picked(&fx, &work[0]);
+    old(&fx, 1, "landed", &[&base], &work[1], MAIN);
+    let doc = plan(&fx, &[]);
+    assert_eq!(row(&doc, &id(1))["reason"], "content-missing", "{doc}");
+    assert_eq!(row(&doc, &id(1))["commits"], json!([]), "{doc}");
+}
+
+#[test]
+fn of_two_commits_with_the_patch_the_author_time_decides_or_none() {
+    let fx = fixture();
+    let base = head(&fx);
+    let work = side(&fx, "work", &[("one", "1\n")]);
+    on_main(&fx, "moves", "main moves");
+    let first = picked(&fx, &work[0]);
+    git(&fx.path, &["revert", "--no-edit", "HEAD"]);
+    picked(&fx, &work[0]);
+    old(&fx, 1, "landed", &[&base], &work[0], MAIN);
+    let doc = plan(&fx, &[]);
+    assert_eq!(row(&doc, &id(1))["reason"], "ambiguous-content", "{doc}");
+    let date = "--date=2001-01-01T00:00:00Z";
+    git(&fx.path, &["commit", "-q", "--amend", "--no-edit", date]);
+    let doc = plan(&fx, &[]);
+    assert_eq!(set(&row(&doc, &id(1))["commits"]), of([&first]), "{doc}");
+}
+
+#[test]
+fn content_that_another_change_has_is_not_listed() {
+    // a line of another change on the commit of the target itself, or on the counterpart
+    let fx = fixture();
+    let base = head(&fx);
+    let foreign = lined(&fx, "foreign", 9);
+    old(&fx, 1, "landed", &[&base], &foreign, MAIN);
+    let above = head(&fx);
+    let work = side(&fx, "work", &[("one", "1\n")]);
+    on_main(&fx, "moves", "main moves");
+    picked(&fx, &work[0]);
+    let message = format!("twin\n\nStw-Id: {}", id(9));
+    git(&fx.path, &["commit", "-q", "--amend", "-m", &message]);
+    old(&fx, 2, "landed", &[&above], &work[0], MAIN);
+    let doc = plan(&fx, &[]);
+    for n in [1, 2] {
+        assert_eq!(row(&doc, &id(n))["reason"], "claimed-by-other", "{n} {doc}");
+    }
+
+    // another record holds the same commit, and the plan says that the commit is shared
+    let fx = fixture();
+    let base = head(&fx);
+    let own = on_main(&fx, "own", "no line");
+    old(&fx, 1, "landed", &[&base], &own, MAIN);
+    old(&fx, 2, "landed", &[&base], &own, MAIN);
+    let doc = plan(&fx, &[]);
+    for n in [1, 2] {
+        assert_eq!(row(&doc, &id(n))["reason"], "claimed-by-other", "{doc}");
+        assert_eq!(set(&row(&doc, &id(n))["shared"]), of([&own]), "{doc}");
+    }
+    let out = super::change::stw(&fx.path, &["backfill-records"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("other records have them too"), "{text}");
+
+    // two records with the same work, whose one counterpart neither of them holds
+    let fx = fixture();
+    let base = head(&fx);
+    let one = side(&fx, "one", &[("same", "s\n")]);
+    let two = side(&fx, "two", &[("same", "s\n")]);
+    on_main(&fx, "moves", "main moves");
+    picked(&fx, &one[0]);
+    old(&fx, 1, "landed", &[&base], &one[0], MAIN);
+    old(&fx, 2, "landed", &[&base], &two[0], MAIN);
+    let doc = plan(&fx, &[]);
+    for n in [1, 2] {
+        assert_eq!(row(&doc, &id(n))["reason"], "claimed-by-other", "{doc}");
+    }
+}
+
+#[test]
+fn merges_and_empty_commits_are_not_taken() {
+    let fx = fixture();
+    let base = head(&fx);
+    git(&fx.path, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+    let empty = head(&fx);
+    old(&fx, 1, "landed", &[&base], &empty, MAIN);
+    side(&fx, "branch", &[("branch", "b\n")]);
+    on_main(&fx, "moves", "main moves");
+    git(
+        &fx.path,
+        &["merge", "-q", "--no-ff", "-m", "merge", "branch"],
+    );
+    let merge = head(&fx);
+    old(&fx, 2, "landed", &[&empty], &merge, MAIN);
+    let doc = plan(&fx, &[]);
+    for n in [1, 2] {
+        assert_eq!(row(&doc, &id(n))["reason"], "merge-or-empty", "{doc}");
+    }
 }
 
 #[test]
