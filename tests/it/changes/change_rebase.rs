@@ -816,3 +816,41 @@ fn a_conflict_carried_in_the_base_does_not_strand_the_upper_change() {
     assert_eq!(read(&above, "f"), FILE.replace("two", "both"));
     assert_eq!(read(&above, "above"), "upper\n");
 }
+
+#[test]
+fn rebase_rechecks_the_target_and_the_follows_record_under_the_lock() {
+    use super::change::{fake_git_wrapping, json_with_path, real_git};
+    for changed_record in [true, false] {
+        let fx = repo();
+        let (id, ws, old) = saved(&fx, "work", "work\n");
+        let ahead = upstream(&fx, "new", "new\n");
+        git(&fx.path, &["branch", "release", "main~1"]);
+        let (reference, value) = if changed_record {
+            let reference = format!("refs/stw/changes/{id}/meta");
+            change(&fx.path, &["set", &id, "--follows", "release"], 0);
+            let meta = git(&fx.path, &["rev-parse", &reference]);
+            change(&fx.path, &["set", &id, "--follows", "main"], 0);
+            (reference, meta)
+        } else {
+            (
+                "refs/heads/main".to_string(),
+                git(&fx.path, &["rev-parse", "release"]),
+            )
+        };
+        let bin = crate::common::tempdir();
+        let path = fake_git_wrapping(
+            bin.path(),
+            "ls-files",
+            "",
+            &format!(
+                "'{}' update-ref {reference} {value} >&2",
+                real_git().display()
+            ),
+        );
+        let refused = json_with_path(&fx.path, &["rebase", &id], &path, 1);
+        assert_eq!(refused["error"]["code"], "target-moved", "{refused}");
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), old);
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), value);
+        assert_ne!(value, ahead);
+    }
+}

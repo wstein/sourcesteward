@@ -633,7 +633,8 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
     land::require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
     // the plan holds for the target it was computed against
     let fresh = Ctx::open(&ctx.top)?;
-    let current = onto_target(&fresh, &change, onto)?;
+    let saved = fresh.load(cid)?;
+    let current = onto_target(&fresh, &saved, onto)?;
     if current.refname != target.refname || fresh.reference(&target.refname)? != Some(tip) {
         return Err(Refusal::new(
             "target-moved",
