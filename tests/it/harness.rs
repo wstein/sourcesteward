@@ -157,3 +157,41 @@ fn no_test_signs_with_the_config_of_the_caller() {
         assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
     }
 }
+
+/// A test process that was killed leaves its HOME behind; the next run removes it, and nothing else.
+#[test]
+fn a_run_removes_the_homes_that_killed_runs_left() {
+    use std::process::Command;
+    if std::env::var_os("STW_TEST_LEFT_CHILD").is_some() {
+        return;
+    }
+    let base = crate::common::tempdir();
+    let mut ended = Command::new("true").spawn().unwrap();
+    let gone = ended.id();
+    ended.wait().unwrap();
+    let home = |name: String, marked: bool| {
+        let dir = base.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        if marked {
+            std::fs::write(dir.join(".stw-test-isolated"), "").unwrap();
+        }
+        dir
+    };
+    let left = home(format!("stw-test-home-{gone}-0"), true);
+    let unmarked = home(format!("stw-test-home-{gone}-1"), false);
+    let running = home(format!("stw-test-home-{}-7", std::process::id()), true);
+    let other = home(format!("somebody-{gone}-0"), true);
+    let link = base.path().join(format!("stw-test-home-{gone}-2"));
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "harness::a_run_removes_the_homes_that_killed_runs_left"])
+        .env_remove(crate::common::isolate::MARK)
+        .env("STW_TEST_LEFT_CHILD", "1")
+        .env("TMPDIR", base.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!left.exists());
+    assert!(unmarked.exists() && running.exists() && other.exists());
+    assert!(link.symlink_metadata().is_ok());
+}

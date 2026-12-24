@@ -48,6 +48,35 @@ const DROPPED: [&str; 13] = [
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 
+const PREFIX: &str = "stw-test-home-";
+
+/// Remove the homes of test processes that were killed before they could: only a directory (no link) of this user,
+/// with the name of such a home, the number of a process that no longer runs, and the marker in it.
+fn remove_left_homes(base: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+    for entry in std::fs::read_dir(base).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let number = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(PREFIX))
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(pid, _)| pid.parse::<libc::pid_t>().ok())
+            .filter(|pid| *pid > 0);
+        let Some(pid) = number else { continue };
+        // SAFETY: signal 0 sends nothing; it only asks whether the process is there
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        // `metadata` of an entry does not follow a link
+        let ours = entry
+            .metadata()
+            // SAFETY: asks for the user of this process, cannot fail
+            .is_ok_and(|m| m.is_dir() && m.uid() == unsafe { libc::geteuid() });
+        if gone && ours && entry.path().join(MARK_FILE).is_file() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 extern "C" fn remove_home() {
@@ -84,8 +113,9 @@ fn isolate() {
     }
     // a new directory that only this user reads: nobody can plant a config in it
     let base = std::env::temp_dir();
+    remove_left_homes(&base);
     let home = (0..)
-        .map(|n| base.join(format!("stw-test-home-{}-{n}", std::process::id())))
+        .map(|n| base.join(format!("{PREFIX}{}-{n}", std::process::id())))
         .find(|dir| {
             use std::os::unix::fs::DirBuilderExt;
             match std::fs::DirBuilder::new().mode(0o700).create(dir) {
