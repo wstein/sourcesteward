@@ -443,6 +443,27 @@ fn a_move_of_head_takes_no_commit_that_work_made_and_names_none_that_it_brought(
 }
 
 #[test]
+fn a_move_away_and_back_does_not_leave_just_the_top_commit_in_the_plan() {
+    let fx = fixture();
+    let base = head(&fx);
+    let first = on_main(&fx, "one", "first");
+    let second = on_main(&fx, "two", "second");
+    old(&fx, 1, "landed", &[&base], &second, Some("refs/heads/main"));
+    let name = format!("refs/stw/recovery/{}/meta", id(1));
+    let mut meta: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &name])).unwrap();
+    let facts = meta["facts"].as_array_mut().unwrap();
+    for (old, new) in [(&second, &base), (&base, &second)] {
+        facts.push(json!({"k": "edge", "old": old, "new": new, "origin": "foreign"}));
+    }
+    put_meta(&fx, &name, &meta.to_string());
+    let doc = plan(&fx, &[]);
+    let found = row(&doc, &id(1));
+    assert_eq!(found["action"], "skip", "{doc}: missing {first}");
+    assert_eq!(found["commits"], json!([]), "{doc}");
+}
+
+#[test]
 fn nothing_is_found_by_content_while_a_record_cannot_be_read() {
     let fx = fixture();
     let base = head(&fx);

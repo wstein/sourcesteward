@@ -219,6 +219,7 @@ fn moved_to(ctx: &Ctx, change: &Change, base: ObjectId) -> Result<BTreeSet<Objec
     let oid = |v: &Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
     let mut moved = BTreeSet::new();
     let mut made = BTreeSet::new();
+    let mut moves = Vec::new();
     for edge in change.facts("edge") {
         let (Some(old), Some(new)) = (oid(&edge["old"]), oid(&edge["new"])) else {
             continue;
@@ -226,13 +227,25 @@ fn moved_to(ctx: &Ctx, change: &Change, base: ObjectId) -> Result<BTreeSet<Objec
         if edge["origin"] != "foreign" {
             made.insert(new);
         } else if ctx.repo.has_object(old) && ctx.repo.has_object(new) {
-            let hidden = [old, base];
-            moved.extend(crate::repo::range_commits_excluding(
-                &ctx.repo, new, &hidden,
-            )?);
+            moves.push((old, new));
         }
     }
-    moved.retain(|commit| !made.contains(commit));
+    for (old, new) in moves {
+        let brought = crate::repo::range_commits_excluding(&ctx.repo, new, &[old, base])?;
+        // A return may combine known work with commits a previous move
+        // brought in. Only the rest is ambiguous: it may be work below the tip.
+        if brought.iter().any(|id| made.contains(id)) {
+            if brought.iter().any(|id| !made.contains(id) && !moved.contains(id)) {
+                return Err(Refusal::new(
+                    "origin-unknown",
+                    "a move returned to recorded work",
+                    format!("stw change show {}", change.id),
+                ));
+            }
+        } else {
+            moved.extend(brought);
+        }
+    }
     Ok(moved)
 }
 
