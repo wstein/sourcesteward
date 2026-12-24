@@ -481,6 +481,30 @@ fn a_landing_cherry_picked_to_main_is_no_longer_integration() {
 }
 
 #[test]
+fn a_commit_that_a_landed_record_lists_discharges_the_landing_without_a_line() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    gcommit(&fx.path, "ordinary", "other\n", "Other work");
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+    // as a later backfill writes it: the record lists a commit of main whose message names no Change
+    let name = format!("refs/stw/recovery/{id}/meta");
+    let mut record: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &name])).unwrap();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    record["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"k": "commits", "v": [main], "why": "derived"}));
+    let file = fx.path.join(".git/record.json");
+    fs::write(&file, record.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &name, &blob]);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "unknown");
+}
+
+#[test]
 fn a_rebased_landing_on_a_branch_is_still_integration() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
