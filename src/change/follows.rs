@@ -1,8 +1,8 @@
 //! What a Change sits on: a branch, or the Change below it. The fact is `{"k":"follows","v":VALUE}` with a full
 //! branch ref or `change:<ID>`; the last one counts and an empty value removes. An older stw ignores it.
 //! A record without one is read from its base, and nothing is written for that.
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 use gix::ObjectId;
 use serde_json::{json, Value};
@@ -43,6 +43,37 @@ impl Target {
 pub(super) struct Cache {
     tips: OnceCell<Vec<(String, ObjectId)>>,
     heads: OnceCell<BTreeMap<ObjectId, BTreeSet<String>>>,
+    walks: RefCell<BTreeMap<ObjectId, Walk>>,
+}
+
+/// The history of one tip, walked only as far as a question needed and never twice.
+struct Walk {
+    seen: HashSet<ObjectId>,
+    next: VecDeque<ObjectId>,
+}
+
+/// Is `base` in the history of `tip`? Many records ask, so each commit is read once for all of them.
+fn holds(ctx: &Ctx, tip: ObjectId, base: ObjectId) -> bool {
+    let mut walks = ctx.follows.walks.borrow_mut();
+    let walk = walks.entry(tip).or_insert_with(|| Walk {
+        seen: HashSet::from([tip]),
+        next: VecDeque::from([tip]),
+    });
+    while !walk.seen.contains(&base) {
+        let Some(id) = walk.next.pop_front() else {
+            return false;
+        };
+        // a commit that a shallow clone does not have ends that line
+        let Ok(commit) = ctx.repo.find_commit(id) else {
+            continue;
+        };
+        for parent in commit.parent_ids() {
+            if walk.seen.insert(parent.detach()) {
+                walk.next.push_back(parent.detach());
+            }
+        }
+    }
+    true
 }
 
 /// The default branches with their tips: local ones first, in the order of their names.
@@ -117,8 +148,7 @@ fn heads(ctx: &Ctx) -> &BTreeMap<ObjectId, BTreeSet<String>> {
 
 /// The default branch that holds `base`, else the one other Change that had it as a head.
 fn derive(ctx: &Ctx, own: &str, base: ObjectId) -> Option<Target> {
-    let holds = |tip: ObjectId| crate::repo::is_ancestor(&ctx.repo, base, tip).unwrap_or(false);
-    if let Some((name, _)) = tips(ctx).iter().find(|(_, tip)| holds(*tip)) {
+    if let Some((name, _)) = tips(ctx).iter().find(|(_, tip)| holds(ctx, *tip, base)) {
         return Some(Target::Branch(name.clone()));
     }
     let mut others = heads(ctx).get(&base)?.iter().filter(|cid| *cid != own);
@@ -194,7 +224,11 @@ pub(super) fn resolve(ctx: &Ctx, own: &str, typed: &str) -> Result<Target> {
             return Ok(Target::Branch(name));
         }
     }
-    let cid = ctx.resolve(typed).map_err(|_| {
+    let cid = ctx.resolve(typed).map_err(|refusal| {
+        // several changes fit: say which, not that none does
+        if refusal.code == "ambiguous-id" {
+            return refusal;
+        }
         Refusal::new(
             "unknown-follows",
             format!(
@@ -204,24 +238,41 @@ pub(super) fn resolve(ctx: &Ctx, own: &str, typed: &str) -> Result<Target> {
             next,
         )
     })?;
+    refuse_cycle(ctx, own, &cid)?;
+    Ok(Target::Change(cid))
+}
+
+/// Without its record, `change` follows what its base says: that may not lead back to it either.
+pub(super) fn check_removal(ctx: &Ctx, change: &Change) -> Result<()> {
+    let derived = change
+        .base()
+        .ok()
+        .and_then(|base| derive(ctx, &change.id, base));
+    match derived {
+        Some(Target::Change(below)) => refuse_cycle(ctx, &change.id, &below),
+        _ => Ok(()),
+    }
+}
+
+/// Refuse when `first` is `own` or leads back to it.
+fn refuse_cycle(ctx: &Ctx, own: &str, first: &str) -> Result<()> {
     let mut seen = BTreeSet::new();
-    let mut at = cid.clone();
+    let mut at = first.to_string();
     loop {
         if at == own {
             return Err(Refusal::new(
                 "follows-cycle",
                 format!("change {own} would follow itself"),
-                next,
+                "stw change set ID --follows BRANCH|ID",
             ));
         }
         if !seen.insert(at.clone()) {
-            break;
+            return Ok(());
         }
         let below = ctx.load(&at).ok().and_then(|change| of(ctx, &change));
         let Some((Target::Change(deeper), _)) = below else {
-            break;
+            return Ok(());
         };
         at = deeper;
     }
-    Ok(Target::Change(cid))
 }

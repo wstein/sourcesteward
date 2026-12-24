@@ -1,9 +1,10 @@
 //! `follows`: what a Change sits on, recorded by `start` and `set`, and read from the base of older records.
 use std::fs;
+use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-use super::change::{commit, fixture, git, json as change, record, reference, state, stw};
+use super::change::{commit, fixture, git, json as change, record, reference, state, stw, text};
 use crate::common::Fx;
 
 /// A saved Change above `base` with one commit that adds `file`; `base` `None` starts at HEAD.
@@ -187,4 +188,104 @@ fn a_change_without_commits_of_its_own_is_not_the_one_below() {
     change(&fx.path, &["start", "--name", "empty", "--base", &tip], 0);
     let (next, _) = saved(&fx, "next", Some(&tip));
     assert_eq!(follows(&fx, &next), Value::Null);
+}
+
+#[test]
+fn removing_the_record_never_closes_a_circle() {
+    let fx = fixture();
+    let (low, head) = saved(&fx, "low", None);
+    let (up, _) = saved(&fx, "up", Some(&head));
+    change(&fx.path, &["set", &up, "--follows", "main"], 0);
+    change(&fx.path, &["set", &low, "--follows", &up], 0);
+    let before = state(&fx);
+    let no = change(&fx.path, &["set", &up, "--follows", ""], 1);
+    assert_eq!(no["error"]["code"], "follows-cycle", "{no}");
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn two_set_at_once_cannot_close_a_circle() {
+    let fx = fixture();
+    let (one, _) = saved(&fx, "one", None);
+    let (two, _) = saved(&fx, "two", None);
+    let pause = fx.path.join(".git/pause");
+    let reached = fx.path.join(".git/pause.reached");
+    let first = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("STW_UNDO_PAUSE_AT", "before-meta-ref")
+        .env("STW_UNDO_PAUSE_FILE", &pause)
+        .args(["change", "set", &one, "--follows", &two, "--json"])
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !reached.exists() {
+        assert!(start.elapsed().as_secs() < 60, "the pause was not reached");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let second = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .stdin(Stdio::null())
+        .env("STW_CHANGE_MOVE_WAIT", "1")
+        .args(["change", "set", &two, "--follows", &one, "--json"])
+        .output()
+        .unwrap();
+    fs::write(&pause, "").unwrap();
+    let out = first.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let no: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(no["error"]["code"], "repository-busy", "{no}");
+    let later = change(&fx.path, &["set", &two, "--follows", &one], 1);
+    assert_eq!(later["error"]["code"], "follows-cycle", "{later}");
+}
+
+#[test]
+fn set_names_the_changes_that_a_prefix_fits() {
+    let fx = fixture();
+    let (low, _) = saved(&fx, "low", None);
+    let (up, _) = saved(&fx, "up", None);
+    // a second open change whose id starts like the first one
+    let last = if low.ends_with('0') { "1" } else { "0" };
+    let twin = format!("{}{last}", &low[..low.len() - 1]);
+    for leaf in ["head", "meta"] {
+        let at = reference(&fx, &low, leaf);
+        let name = format!("refs/stw/changes/{twin}/{leaf}");
+        git(&fx.path, &["update-ref", &name, &at]);
+    }
+    let prefix = &low[..low.len() - 1];
+    let no = change(&fx.path, &["set", &up, "--follows", prefix], 1);
+    assert_eq!(no["error"]["code"], "ambiguous-id", "{no}");
+    assert!(text(&no["error"]["message"]).contains(&twin), "{no}");
+}
+
+#[test]
+fn start_does_not_record_a_closed_change() {
+    let fx = fixture();
+    let (low, head) = saved(&fx, "low", None);
+    change(&fx.path, &["abandon", &low], 0);
+    let (up, _) = saved(&fx, "up", Some(&head));
+    assert_eq!(follows(&fx, &up), on(&low, "derived"));
+}
+
+#[test]
+fn a_base_off_the_default_branch_is_told_from_one_on_it_in_one_list() {
+    let fx = fixture();
+    git(&fx.path, &["checkout", "-qb", "side"]);
+    let side = commit(&fx.path, "side", "side\n", "side");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let old = git(&fx.path, &["rev-parse", "main"]);
+    commit(&fx.path, "more", "more\n", "more");
+    let (off, _) = saved(&fx, "off", Some(&side));
+    let (on_main, _) = saved(&fx, "on-main", Some(&old));
+    let listed = change(&fx.path, &["list"], 0);
+    let of = |id: &str| {
+        let rows = listed["changes"].as_array().unwrap();
+        rows.iter().find(|c| c["id"] == id).unwrap()["follows"].clone()
+    };
+    assert_eq!(of(&off), Value::Null);
+    assert_eq!(of(&on_main), branch("refs/heads/main", "recorded"));
+    forget(&fx, &on_main);
+    assert_eq!(follows(&fx, &on_main), branch("refs/heads/main", "derived"));
 }

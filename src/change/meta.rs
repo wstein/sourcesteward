@@ -276,6 +276,9 @@ fn follow(ctx: &Ctx, change: &mut Change, typed: &str) -> Result<bool> {
     if change.value(super::follows::KIND).unwrap_or("") == value {
         return Ok(false);
     }
+    if value.is_empty() {
+        super::follows::check_removal(ctx, change)?;
+    }
     add_capped(change, super::follows::KIND, &value);
     Ok(true)
 }
@@ -345,6 +348,11 @@ pub(super) fn run(
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
+    // two `set` at once could each pass the check for a circle and close one together
+    let _repository = match follows {
+        Some(_) => Some(ctx.repo_lock()?),
+        None => None,
+    };
     let mut updated = change.clone();
     let renamed = rename(&mut updated, name.as_deref());
     let followed = match follows {
