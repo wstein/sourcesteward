@@ -176,6 +176,32 @@ fn an_unknown_remote_is_refused() {
 }
 
 #[test]
+fn fetch_keeps_a_local_record_ahead_of_its_oversized_remote_ancestor() {
+    let (_keep, _bare, one, two) = pair();
+    let name = "refs/stw/data/backlog/old";
+    assert_eq!(data(&one.path, &["append", "backlog", "old"], "{}").0, 0);
+    super::data_store::legacy_large_event(&one.path, "old");
+    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    // A legacy local history continued after the remote's last event.
+    let remote_tip = git(&one.path, &["rev-parse", name]);
+    git(&two, &["fetch", "-q", "origin", name]);
+    git(&two, &["read-tree", &remote_tip]);
+    std::fs::write(two.join("000003.json"), "{}\n").unwrap();
+    git(&two, &["add", "000003.json"]);
+    let tree = git(&two, &["write-tree"]);
+    let local_tip = git(
+        &two,
+        &["commit-tree", &tree, "-p", &remote_tip, "-m", "legacy advance"],
+    );
+    git(&two, &["update-ref", name, &local_tip]);
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["updated"], json!([]), "{doc}");
+    assert_eq!(doc["oversized"], json!([]), "{doc}");
+    assert_eq!(git(&two, &["rev-parse", name]), local_tip);
+}
+
+#[test]
 fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
     let (_keep, _bare, one, two) = pair();
     const LIMIT: usize = 1024 * 1024;
