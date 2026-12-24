@@ -231,3 +231,289 @@ fn what_no_change_lists_is_never_dropped() {
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
 }
+
+/// What a lower change is when the work above it moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum State {
+    Open,
+    Abandoned,
+    Elsewhere,
+    Partial,
+    Reopened,
+    Unreadable,
+    NoChange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Below,
+    TwoDeeper,
+    Between,
+}
+
+/// Work `upper` that holds a commit of a lower part in `state`, a target `near` that the work descends from and a
+/// target `far` that has moved on. Neither has all of the lower part.
+struct Case {
+    fx: Fx,
+    upper: String,
+    head: String,
+    /// What a refusal names.
+    named: Option<String>,
+}
+
+fn has(fx: &Fx, ws: &Path, file: &str) -> String {
+    commit(ws, file, &format!("{file}\n"), file);
+    git(&fx.path, &["rev-parse", "--verify", "HEAD"]);
+    git(ws, &["rev-parse", "HEAD"])
+}
+
+fn case(state: State, place: Place) -> Case {
+    let fx = lines_fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    // between the own commits: the upper work starts with one of its own, the lower part lies on it
+    let (first, first_ws, under) = match place {
+        Place::Between => {
+            let (id, ws) = start(&fx.path);
+            let z1 = has(&fx, &ws, "z1");
+            (Some(id), Some(ws), z1)
+        }
+        _ => (None, None, main.clone()),
+    };
+    // the lower part: one commit, or two of which only the first reaches the targets
+    let (lower, mut top, reached) = if state == State::NoChange {
+        git(&fx.path, &["checkout", "-q", "-b", "colleague", &under]);
+        let y = has(&fx, &fx.path, "y1");
+        git(&fx.path, &["checkout", "-q", "main"]);
+        (None, y, under.clone())
+    } else {
+        let done = change(&fx.path, &["start", "--name", "low", "--base", &under], 0);
+        let id = done["change"]["id"].as_str().unwrap().to_string();
+        let ws = PathBuf::from(done["change"]["worktree"].as_str().unwrap());
+        let y1 = has(&fx, &ws, "y1");
+        let y2 = (state == State::Partial).then(|| has(&fx, &ws, "y2"));
+        change(&ws, &["save", &id], 0);
+        let top = y2.unwrap_or_else(|| y1.clone());
+        let reached = if state == State::Partial {
+            y1.clone()
+        } else {
+            under.clone()
+        };
+        (Some(id), top, reached)
+    };
+    let mut named = lower.clone();
+    if place == Place::TwoDeeper {
+        // an open change in between: the nearest one is named
+        let done = change(&fx.path, &["start", "--name", "middle", "--base", &top], 0);
+        let id = done["change"]["id"].as_str().unwrap().to_string();
+        let ws = PathBuf::from(done["change"]["worktree"].as_str().unwrap());
+        top = has(&fx, &ws, "m1");
+        change(&ws, &["save", &id], 0);
+        named = Some(id);
+    }
+    let (upper, head) = match (first, first_ws) {
+        (Some(id), Some(ws)) => {
+            git(&ws, &["reset", "-q", "--hard", &top]);
+            let z2 = has(&fx, &ws, "z2");
+            change(&ws, &["save", &id], 0);
+            (id, z2)
+        }
+        _ => {
+            let (id, ws, _) = above(&fx, &top, "upper");
+            (id, git(&ws, &["rev-parse", "HEAD"]))
+        }
+    };
+    if let Some(id) = &lower {
+        match state {
+            State::Abandoned => {
+                change(&fx.path, &["abandon", id], 0);
+            }
+            State::Elsewhere | State::Partial | State::Reopened => {
+                git(&fx.path, &["branch", "release", &under]);
+                change(&fx.path, &["land", id, "--into", "release"], 0);
+                if state == State::Reopened {
+                    change(&fx.path, &["reopen", id], 0);
+                }
+            }
+            State::Unreadable => {
+                let file = fx.path.join(".git/broken");
+                std::fs::write(&file, "not a record").unwrap();
+                let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+                let meta = format!("refs/stw/changes/{id}/meta");
+                git(&fx.path, &["update-ref", &meta, &blob]);
+            }
+            State::Open | State::NoChange => {}
+        }
+    }
+    git(&fx.path, &["branch", "near", &reached]);
+    let tree = git(&fx.path, &["rev-parse", &format!("{reached}^{{tree}}")]);
+    let far = git(
+        &fx.path,
+        &["commit-tree", &tree, "-p", &reached, "-m", "far"],
+    );
+    git(&fx.path, &["branch", "far", &far]);
+    Case {
+        fx,
+        upper,
+        head,
+        named,
+    }
+}
+
+#[test]
+fn nothing_below_or_between_reaches_a_target_that_did_not_get_it() {
+    use State::*;
+    for place in [Place::Below, Place::TwoDeeper, Place::Between] {
+        for state in [
+            Open, Abandoned, Elsewhere, Partial, Reopened, Unreadable, NoChange,
+        ] {
+            let t = case(state, place);
+            let (fx, upper) = (&t.fx, t.upper.as_str());
+            let tips = || {
+                git(
+                    &fx.path,
+                    &["for-each-ref", "refs/heads/near", "refs/heads/far"],
+                )
+            };
+            let before = tips();
+            let what = format!("{state:?} {place:?}");
+            // a fast-forward may bring what no change holds; a replay may not leave it out
+            let ff_passes = state == NoChange && place != Place::TwoDeeper;
+            let replay_passes = state == NoChange && place == Place::Between;
+            let check = |op: &str, passes: bool, report: &Value| {
+                if passes {
+                    assert!(report["error"].is_null(), "{what} {op}: {report}");
+                } else {
+                    // a commit of a closed change between the own ones is already refused for its line
+                    let code = &report["error"]["code"];
+                    assert!(
+                        code == "base-not-landed"
+                            || place == Place::Between && code == "foreign-change-trailer",
+                        "{what} {op}: {report}"
+                    );
+                    if let Some(named) = &t.named {
+                        let message = report["error"]["message"].as_str().unwrap();
+                        assert!(message.contains(named.as_str()), "{what} {op}: {message}");
+                    }
+                }
+            };
+            let exit = |passes: bool| i32::from(!passes);
+            let ff = change(
+                &fx.path,
+                &["land", upper, "--into", "near", "--dry-run"],
+                exit(ff_passes),
+            );
+            check("ff", ff_passes, &ff);
+            let land = change(
+                &fx.path,
+                &["land", upper, "--into", "far", "--dry-run"],
+                exit(replay_passes),
+            );
+            check("land", replay_passes, &land);
+            let rebase = change(
+                &fx.path,
+                &["rebase", upper, "--onto", "far", "--dry-run"],
+                exit(replay_passes),
+            );
+            check("rebase", replay_passes, &rebase);
+            let prepared = prepare(fx, upper, &t.head, "refs/heads/far", exit(replay_passes));
+            check("prepare", replay_passes, &prepared);
+            assert_eq!(tips(), before, "{what}");
+        }
+    }
+}
+
+#[test]
+fn what_no_change_holds_comes_along_with_a_fast_forward_and_is_counted() {
+    let fx = lines_fixture();
+    git(&fx.path, &["checkout", "-q", "-b", "colleague"]);
+    let theirs = has(&fx, &fx.path, "theirs");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (upper, _, _) = above(&fx, &theirs, "upper");
+    let done = change(&fx.path, &["land", &upper], 0);
+    assert_eq!(done["unowned_commits"], 1, "{done}");
+}
+
+#[test]
+fn a_line_that_names_a_landed_change_proves_no_landing() {
+    let fx = lines_fixture();
+    let (lower, _, _) = below(&fx, "lower");
+    change(&fx.path, &["land", &lower], 0);
+    git(&fx.path, &["checkout", "-q", "-b", "colleague"]);
+    let message = format!("copied\n\nStw-Id: {lower}");
+    let copied = commit(&fx.path, "copied", "copied\n", &message);
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (upper, _, _) = above(&fx, &copied, "upper");
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    refused(&change(&fx.path, &["land", &upper], 1), "no record here");
+    commit(&fx.path, "other", "other\n", "On main");
+    refused(
+        &change(&fx.path, &["land", &upper], 1),
+        "no record here",
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", "main~1"]), main);
+}
+
+#[test]
+fn only_the_last_landing_of_the_change_below_counts() {
+    let fx = lines_fixture();
+    let (lower, lower_ws) = start(&fx.path);
+    let k1 = has(&fx, &lower_ws, "k1");
+    change(&lower_ws, &["save", &lower], 0);
+    change(&fx.path, &["land", &lower], 0);
+    change(&fx.path, &["reopen", &lower], 0);
+    let ws = change(&fx.path, &["show", &lower], 0)["worktree"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap_or(lower_ws);
+    let k3 = has(&fx, &ws, "k3");
+    change(&ws, &["save", &lower], 0);
+    git(&fx.path, &["branch", "release", &k1]);
+    change(&fx.path, &["land", &lower, "--into", "release"], 0);
+    let (upper, _, _) = above(&fx, &k3, "upper");
+    commit(&fx.path, "other", "other\n", "On main");
+    for args in [
+        vec!["land", &upper],
+        vec!["land", &upper, "--dry-run"],
+        vec!["rebase", &upper, "--onto", "main"],
+    ] {
+        refused(&change(&fx.path, &args, 1), "which landed, but not on main");
+    }
+}
+
+#[test]
+fn an_abandoned_change_below_is_named_and_reopening_it_leads_on() {
+    let fx = lines_fixture();
+    let (lower, _, lower_head) = below(&fx, "lower");
+    let (upper, _, _) = above(&fx, &lower_head, "upper");
+    change(&fx.path, &["abandon", &lower], 0);
+    let report = change(&fx.path, &["land", &upper], 1);
+    refused(&report, &format!("{lower}, which was abandoned"));
+    assert_eq!(
+        report["error"]["next"],
+        format!("stw change reopen {lower}"),
+        "{report}"
+    );
+    change(&fx.path, &["reopen", &lower], 0);
+    change(&fx.path, &["land", &lower], 0);
+    change(&fx.path, &["land", &upper], 0);
+}
+
+#[test]
+fn a_correction_that_removes_a_commit_below_is_told_above() {
+    let fx = lines_fixture();
+    advance(&fx, "start", "start\n");
+    let (lower, lower_ws) = start(&fx.path);
+    has(&fx, &lower_ws, "kept");
+    let top = has(&fx, &lower_ws, "gone");
+    change(&lower_ws, &["save", &lower], 0);
+    let (upper, _, upper_head) = above(&fx, &top, "upper");
+    git(&lower_ws, &["reset", "-q", "--soft", "HEAD~1"]);
+    git(&lower_ws, &["rm", "-qf", "gone"]);
+    git(&lower_ws, &["commit", "-q", "--amend", "--no-edit"]);
+    change(&lower_ws, &["save", &lower], 0);
+    advance(&fx, "upstream", "one\n");
+    change(&fx.path, &["land", &lower, "--into", TARGET], 0);
+    let report = prepare(&fx, &upper, &upper_head, TARGET, 0);
+    assert_eq!(report["left_out"]["change"], lower.as_str(), "{report}");
+    assert_eq!(report["left_out"]["commits"], 1, "{report}");
+}

@@ -476,10 +476,17 @@ pub(super) fn require_all(
             ));
         }
         if has_foreign(ctx, cid, oid)? {
+            let mut named =
+                super::lookup::trailer_ids(ctx.repo.find_commit(oid)?.message_raw()?);
+            named.retain(|id| id != cid);
+            let named = match named.is_empty() {
+                true => String::new(),
+                false => format!(" (it names {})", named.join(", ")),
+            };
             return Err(Refusal::new(
                 "foreign-change-trailer",
                 format!(
-                    "commit {oid} of change {cid} has a Stw-Id line that is not `Stw-Id: {cid}`; \
+                    "commit {oid} of change {cid} has a Stw-Id line that is not `Stw-Id: {cid}`{named}; \
                      reword the commit with `stw change commit --amend` (the head) or an interactive rebase, then save"
                 ),
                 "stw change commit --help",

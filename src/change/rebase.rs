@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::close::{self, Place};
 use super::defaults::default_names;
 use super::land::{self, Target};
-use super::membership::{self, Below};
+use super::membership::{self, Blocker, Passed, Why};
 use super::proof::{proof, work_heads};
 use super::store::{Change, Ctx};
 use super::view::display_text;
@@ -54,43 +54,85 @@ fn onto_target(ctx: &Ctx, onto: Option<&str>) -> Result<Target> {
     }
 }
 
-/// Only the saved commits are replayed, so what lies below them has to be on the new base already, or to have landed
-/// there as other commits.
-pub(super) fn require_base_there(
+/// Refuse what `membership::check_below` finds, for `rebase`, `prepare` and `land` alike.
+pub(super) fn require_clear(
     ctx: &Ctx,
-    cid: &str,
-    base: ObjectId,
+    change: &Change,
     onto: &Target,
     tip: ObjectId,
-) -> Result<()> {
-    let below = membership::below(ctx, cid, base, tip)?;
-    refuse_base(cid, base, onto, below)
+) -> Result<Passed> {
+    let cid = &change.id;
+    match membership::check_below(ctx, cid, change.base()?, change.head, tip)? {
+        Ok(passed) => Ok(passed),
+        Err(blocker) => Err(refusal(cid, onto, blocker)),
+    }
 }
 
-pub(super) fn refuse_base(cid: &str, base: ObjectId, onto: &Target, below: Below) -> Result<()> {
+fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
     let name = &onto.name;
-    let base_text = short(&base.to_string()).to_string();
-    Err(match below {
-        Below::There => return Ok(()),
-        Below::Open(other) => Refusal::new(
-            "base-not-landed",
-            format!("{cid} is built on {other}, which is not on {name}. Land {other} first"),
+    let commit = short(&blocker.commit.to_string()).to_string();
+    let holds = if blocker.dropped {
+        format!("{cid} is built on commit {commit}")
+    } else {
+        format!("{cid} brings commit {commit}")
+    };
+    let (message, next) = match blocker.why {
+        Why::Open(other) => (
+            format!("{holds} of {other}, which is not on {name}. Land {other} first"),
             format!("stw change land {other} --into {name}"),
         ),
-        Below::Elsewhere(other) => Refusal::new(
-            "base-not-landed",
-            format!("{cid} is built on {other}, which landed, but not on {name}"),
-            format!("stw change show {other}"),
-        ),
-        Below::Unknown => Refusal::new(
-            "base-not-landed",
+        Why::Abandoned(other) => (
             format!(
-                "the base {base_text} of {cid} is not on {name}: rebasing only the saved commits would drop what is \
-                 below them. Name a base that is on {name} with `stw change save --base`"
+                "{holds} of {other}, which was abandoned: it is not on {name}. Reopen {other} and land it on \
+                 {name}, or take the commit out of {cid} with `git rebase`"
+            ),
+            format!("stw change reopen {other}"),
+        ),
+        Why::Elsewhere(other) => (
+            format!(
+                "{holds} of {other}, which landed, but not on {name}. Bring that landing to {name}, or reopen \
+                 {other} and land it there with `stw change land {other} --into {name}`"
+            ),
+            format!("stw change reopen {other}"),
+        ),
+        Why::Unreadable(other) => (
+            format!("{holds}, and the record of {other} cannot be read: it may not be on {name}"),
+            "stw doctor records".to_string(),
+        ),
+        Why::Unconfirmed(other) => (
+            format!(
+                "{holds}, whose message names {other}, and no record here says that it landed on {name}"
+            ),
+            "stw sync".to_string(),
+        ),
+        Why::Unknown => (
+            format!(
+                "the base of {cid} is not on {name}: rebasing only the saved commits would drop what is below \
+                 them, from {commit} on. Name a base that is on {name} with `stw change save --base`"
             ),
             format!("stw change show {cid}"),
         ),
-    })
+    };
+    Refusal::new("base-not-landed", message, next)
+}
+
+/// What a check that passed has to say.
+pub(super) fn note_passed(report: &mut Report, passed: &Passed) {
+    if passed.unowned > 0 {
+        let _ = writeln!(
+            report.text,
+            "note: {} commit(s) that no Change lists or names come along",
+            passed.unowned
+        );
+        report.field("unowned_commits", json!(passed.unowned));
+    }
+    for (lower, count) in &passed.left_out {
+        let _ = writeln!(
+            report.text,
+            "note: {lower} landed with fewer commits than this change was built on: {count} of them do not come along"
+        );
+        report.field("left_out", json!({"change": lower, "commits": count}));
+    }
 }
 
 /// What one file in conflict means for the person: where each version is.
@@ -186,6 +228,7 @@ struct Plan {
     kept: Vec<Kept>,
     head: ObjectId,
     onto: ObjectId,
+    passed: Passed,
 }
 
 fn plan(
@@ -198,7 +241,7 @@ fn plan(
     let cid = &change.id;
     let look = format!("stw change show {cid}");
     let (base, head) = (change.base()?, change.head);
-    require_base_there(ctx, cid, base, target, onto)?;
+    let passed = require_clear(ctx, change, target, onto)?;
     let replaced = range_commits(&ctx.repo, head, base)?;
     for commit in &replaced {
         if ctx.repo.find_commit(*commit)?.parent_ids().count() > 1 {
@@ -262,6 +305,7 @@ fn plan(
         kept,
         head: tip,
         onto,
+        passed,
     })
 }
 
@@ -313,6 +357,7 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
         target.name
     );
     let _ = writeln!(report.text, "head: {}", plan.head);
+    note_passed(report, &plan.passed);
     let mut rows = Vec::new();
     for open in seen.values() {
         let elsewhere = place_of_the_base(plan, open);

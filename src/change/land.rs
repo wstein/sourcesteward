@@ -11,7 +11,6 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 use super::close::{self, Place, OPERATION_MARKERS};
-use super::membership::{self, Below};
 use super::proof::{changed_paths, proof, work_heads};
 use super::store::{Change, Ctx};
 use super::{edges, write_update, Refusal, Report, Result};
@@ -235,12 +234,13 @@ fn plan_rebase(
         );
     };
     // Only the own commits of the change are replayed. A base that the target does not have is what a landed
-    // change left behind, or a change that has to land first.
+    // change left behind (`rebase::require_clear` ran before this).
     let base = change.base()?;
+    // the target may have moved since the first check
+    super::rebase::require_clear(ctx, change, target, onto)?;
     let from = if is_ancestor(&ctx.repo, base, onto)? {
         onto
     } else {
-        super::rebase::require_base_there(ctx, cid, base, target, onto)?;
         base
     };
     let replaced = range_commits(&ctx.repo, head, from)?;
@@ -323,20 +323,6 @@ fn parents(path: &[u8]) -> impl Iterator<Item = &[u8]> {
         .enumerate()
         .filter(|(_, b)| **b == b'/')
         .map(|(i, _)| &path[..i])
-}
-
-/// A change never lands before the open change below it, also not by a fast-forward that brings both.
-fn require_nothing_open_below(
-    ctx: &Ctx,
-    change: &Change,
-    target: &Target,
-    onto: ObjectId,
-) -> Result<()> {
-    let base = change.base()?;
-    match membership::below(ctx, &change.id, base, onto)? {
-        open @ Below::Open(_) => super::rebase::refuse_base(&change.id, base, target, open),
-        _ => Ok(()),
-    }
 }
 
 /// Write the replayed commits, move the worktree to them and record the edge. Returns the change.
@@ -916,9 +902,11 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             }
         }
     }
-    if !contained && upstream_ff.is_none() {
-        require_nothing_open_below(ctx, &update.change, &target, old)?;
-    }
+    let passed = if !contained && upstream_ff.is_none() {
+        super::rebase::require_clear(ctx, &update.change, &target, old)?
+    } else {
+        Default::default()
+    };
     // what closing would refuse is refused before anything moves
     let removal = close::preflight(ctx, &update.change, &place, false)?;
     if !contained && !is_ancestor(&ctx.repo, old, head)? {
@@ -1008,6 +996,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             &options.checks[..]
         };
         report.field("would_check", json!(checks));
+        super::rebase::note_passed(&mut report, &passed);
         return Ok(report);
     }
 
@@ -1297,6 +1286,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     for (key, value) in closed.to_json().as_object().into_iter().flatten() {
         report.field(key, value.clone());
     }
+    super::rebase::note_passed(&mut report, &passed);
     Ok(report)
 }
 
@@ -1385,6 +1375,7 @@ pub fn prepare(
     let proof = prove_all(ctx, &tips, old)?
         .ok()
         .filter(|_| !tips.is_empty());
+    let mut passed = Default::default();
     let mut report = Report::new("done");
     let mut head = change.head;
     let mut carry = None;
@@ -1396,7 +1387,7 @@ pub fn prepare(
     } else {
         require_reviewed(&tips, Some(change.head), cid)?;
         super::conflict_gate::require_none(ctx, cid, &[old], change.head)?;
-        require_nothing_open_below(ctx, &change, &target, old)?;
+        passed = super::rebase::require_clear(ctx, &change, &target, old)?;
         if !target.local {
             return Err(Refusal::new(
                 "not-landed",
@@ -1479,5 +1470,6 @@ pub fn prepare(
     report.field("landing_range", json!(range));
     report.field("commits", json!(list));
     report.field("proof", json!(proof));
+    super::rebase::note_passed(&mut report, &passed);
     Ok(report)
 }

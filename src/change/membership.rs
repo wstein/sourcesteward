@@ -3,7 +3,7 @@
 //!
 //! A record lists a commit through its `commits` facts (written when it lands: the numbers on the target) or because
 //! the commit lies on a walk from its head, predecessors or kept commits down to a base.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use gix::ObjectId;
@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::lookup::{self, WalkMemo};
 use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{trailer, Result};
-use crate::repo::is_ancestor;
+use crate::repo::{is_ancestor, range_commits};
 
 /// The fact of a record that lists commits: `{"k":"commits","v":[sha],"target":ref,"why":..}`.
 const FACT: &str = "commits";
@@ -149,63 +149,192 @@ impl Membership {
     }
 }
 
-/// Where the base of a change stands, seen from a target: what lies below the base is not replayed.
-pub(super) enum Below {
-    /// On the target, or a change that lists it has landed there.
-    There,
-    /// An open change lists it: that one lands first.
+/// Why the work of a change may not reach a target: a commit below or between its own work, and what keeps it.
+pub(super) struct Blocker {
+    pub commit: ObjectId,
+    /// The commit would be left out by a replay; else it would reach the target with the work.
+    pub dropped: bool,
+    pub why: Why,
+}
+
+pub(super) enum Why {
+    /// An open change lists or names it: that one lands first.
     Open(String),
-    /// A change that lists it landed, but not on this target.
+    /// Its change was closed without landing.
+    Abandoned(String),
+    /// Its change landed, but the last landing is not on the target.
     Elsewhere(String),
-    /// Nothing says that it may be left out.
+    /// The record of its change, or one that may list it, cannot be read.
+    Unreadable(String),
+    /// A line names a change, but no record here says that the commit landed.
+    Unconfirmed(String),
+    /// Nothing says whose it is, so it may not be left out.
     Unknown,
 }
 
-/// The base of `cid` against the target tip `onto`. A record also lists the heads it had before, so the base still
-/// belongs to the change below after that one was corrected.
-pub(super) fn below(ctx: &Ctx, cid: &str, base: ObjectId, onto: ObjectId) -> Result<Below> {
-    if is_ancestor(&ctx.repo, base, onto)? || super::proof::proof(ctx, base, onto)?.is_ok() {
-        return Ok(Below::There);
-    }
-    let membership = Membership::read(ctx)?;
-    let owner = membership.of(ctx, base)?;
-    let mut found = Below::Unknown;
-    for id in owner.ids.into_iter().filter(|id| id != cid) {
-        // a message may name a change that has no record here
-        if !membership.readable().contains(&id) {
-            continue;
-        }
-        let change = ctx.load(&id)?;
-        if !change.closed {
-            found = Below::Open(id);
-        } else if owner.source != Source::Trailer && change.status() == "landed" {
-            // a message alone does not prove that a landed change had this commit
-            if landed_on(ctx, &change, onto)? {
-                return Ok(Below::There);
-            }
-            if matches!(found, Below::Unknown) {
-                found = Below::Elsewhere(id);
-            }
-        }
-    }
-    Ok(found)
+/// What is to be said about work that passes.
+#[derive(Default)]
+pub(super) struct Passed {
+    /// Commits that no change lists or names and that reach the target with the work.
+    pub unowned: usize,
+    /// A lower change landed with fewer commits than this one was built on: the change and the difference.
+    pub left_out: Vec<(String, usize)>,
 }
 
-/// The landing of a closed change is part of `onto`.
-fn landed_on(ctx: &Ctx, change: &Change, onto: ObjectId) -> Result<bool> {
-    let proved = change
-        .facts("closed")
-        .last()
-        .and_then(|fact| ObjectId::from_hex(fact["proof"]["against"].as_str()?.as_bytes()).ok());
-    for commit in proved
-        .into_iter()
-        .chain(landed_facts(change).map(|(commit, _)| commit))
+/// The one check of `land`, `prepare` and `rebase` before the work `base..head` of `cid` reaches the target tip
+/// `onto`. Every commit that is not the change's own and would reach the target, or that a replay would leave out,
+/// must belong to a change whose last landing is on `onto`; a commit of no change may only come along.
+pub(super) fn check_below(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    head: ObjectId,
+    onto: ObjectId,
+) -> Result<std::result::Result<Passed, Blocker>> {
+    let fast_forward = is_ancestor(&ctx.repo, onto, head)?;
+    let named = |commit: ObjectId| -> Result<Vec<String>> {
+        Ok(lookup::trailer_ids(
+            ctx.repo.find_commit(commit)?.message_raw()?,
+        ))
+    };
+    // newest first: the nearest change is the one to name
+    let mut checked = Vec::new();
+    for commit in range_commits(&ctx.repo, head, if fast_forward { onto } else { base })? {
+        let ids = named(commit)?;
+        let here = !fast_forward && is_ancestor(&ctx.repo, commit, onto)?;
+        // a commit that names this change and no other is its own
+        if !here && !(!ids.is_empty() && ids.iter().all(|id| id == cid)) {
+            checked.push((commit, ids, false));
+        }
+    }
+    // a replay leaves out what lies below the base; that is fine when the target has its content
+    if !fast_forward
+        && !is_ancestor(&ctx.repo, base, onto)?
+        && super::proof::proof(ctx, base, onto)?.is_err()
     {
-        if ctx.repo.has_object(commit) && is_ancestor(&ctx.repo, commit, onto)? {
+        for commit in range_commits(&ctx.repo, base, onto)? {
+            checked.push((commit, named(commit)?, true));
+        }
+    }
+    let mut passed = Passed::default();
+    if checked.is_empty() {
+        return Ok(Ok(passed));
+    }
+    let membership = Membership::read(ctx)?;
+    let mut below: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for (commit, named, dropped) in checked {
+        let listed: Vec<&str> = membership
+            .listed
+            .get(&commit)
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let mut ids: Vec<&str> = listed.clone();
+        ids.extend(named.iter().map(String::as_str));
+        ids.sort_unstable();
+        ids.dedup();
+        let own = ids.contains(&cid);
+        ids.retain(|id| *id != cid);
+        let mut blocking: Option<(u8, Why)> = None;
+        let mut landed = None;
+        for id in ids {
+            let found = if membership.unreadable.iter().any(|u| u == id) {
+                (3, Why::Unreadable(id.into()))
+            } else if !membership.readable.contains(id) {
+                // a name without a record: what would be dropped is simply nobody's
+                if dropped {
+                    continue;
+                }
+                (4, Why::Unconfirmed(id.into()))
+            } else {
+                let change = ctx.load(id)?;
+                if !change.closed {
+                    (0, Why::Open(id.into()))
+                } else if change.status() != "landed" {
+                    (1, Why::Abandoned(id.into()))
+                } else if !landed_on(ctx, &change, onto)? {
+                    (2, Why::Elsewhere(id.into()))
+                } else if listed.contains(&id) {
+                    landed = Some(change);
+                    continue;
+                } else {
+                    // a message alone does not prove that a landed change had this commit
+                    (4, Why::Unconfirmed(id.into()))
+                }
+            };
+            if blocking.as_ref().is_none_or(|(rank, _)| found.0 < *rank) {
+                blocking = Some(found);
+            }
+        }
+        if let Some(change) = landed {
+            if dropped {
+                let landing = last_landing(&change).1.len();
+                below.entry(change.id.clone()).or_insert((0, landing)).0 += 1;
+            }
+            continue;
+        }
+        let why = match blocking {
+            Some((_, why)) => why,
+            // the own work of the change: only its record lists it
+            None if !dropped && own => continue,
+            None => match membership.unreadable.first() {
+                Some(id) => Why::Unreadable(id.clone()),
+                None if dropped => Why::Unknown,
+                None => {
+                    passed.unowned += 1;
+                    continue;
+                }
+            },
+        };
+        return Ok(Err(Blocker {
+            commit,
+            dropped,
+            why,
+        }));
+    }
+    for (id, (built_on, landing)) in below {
+        if landing > 0 && built_on > landing {
+            passed.left_out.push((id, built_on - landing));
+        }
+    }
+    Ok(Ok(passed))
+}
+
+/// The last landing of a change: the tip that the target had with it, and the commits that it listed.
+fn last_landing(change: &Change) -> (Option<ObjectId>, Vec<ObjectId>) {
+    let id = |v: &Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
+    let (mut tip, mut commits) = (None, Vec::new());
+    for fact in change.meta["facts"].as_array().into_iter().flatten() {
+        if fact["k"] == "closed" {
+            let proof = &fact["proof"];
+            tip = id(&proof["against"]).or_else(|| id(&proof["target_tip"]));
+            commits.clear();
+        } else if fact["k"] == FACT {
+            let listed = fact["v"].as_array().into_iter().flatten();
+            commits = listed.filter_map(id).collect();
+        }
+    }
+    (tip, commits)
+}
+
+/// The LAST landing of a closed change is part of `onto`: its tip, or every commit that it listed.
+fn landed_on(ctx: &Ctx, change: &Change, onto: ObjectId) -> Result<bool> {
+    let (tip, commits) = last_landing(change);
+    let there = |commit: ObjectId| -> Result<bool> {
+        Ok(ctx.repo.has_object(commit) && is_ancestor(&ctx.repo, commit, onto)?)
+    };
+    if let Some(tip) = tip {
+        if there(tip)? {
             return Ok(true);
         }
     }
-    Ok(false)
+    for commit in &commits {
+        if !there(*commit)? {
+            return Ok(false);
+        }
+    }
+    Ok(!commits.is_empty())
 }
 
 /// The `commits` fact of a change that lands in `target_ref`: the numbers its commits have there, which are the
@@ -222,7 +351,7 @@ pub(super) fn landed_fact(
         return Ok(None);
     };
     let mut shas = Vec::new();
-    for commit in crate::repo::range_commits(&ctx.repo, target, change.base()?)? {
+    for commit in range_commits(&ctx.repo, target, change.base()?)? {
         if trailer::names_only(ctx, &change.id, commit)? {
             shas.push(commit.to_string());
         }
@@ -244,7 +373,7 @@ pub(super) fn unlisted(
     let base = change.base()?;
     let mut without = BTreeSet::new();
     for tip in tips {
-        for commit in crate::repo::range_commits(&ctx.repo, *tip, base)? {
+        for commit in range_commits(&ctx.repo, *tip, base)? {
             if ctx.repo.find_commit(commit)?.parent_ids().count() < 2
                 && trailer::lacks_trailer(ctx, commit)?
                 && is_ancestor(&ctx.repo, commit, target)?

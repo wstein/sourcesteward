@@ -1005,11 +1005,14 @@ does not create a request by itself.
 
 #### A Change on top of another Change
 
-`stw change prepare`, `land` and `rebase` replay only the own commits of a Change, those above its base. What lies
-below the base may be missing from the target only when a Change that lists the base (also as an earlier head, before
-a correction) has landed there. While that Change is open, all three refuse with `base-not-landed` and name it: land it
-first. This also holds for a fast-forward that would bring both. When it landed on another branch only, or no Change
-lists the base, a rebase refuses, and nothing is dropped.
+`stw change prepare`, `land` and `rebase` replay only the own commits of a Change, those above its base. Before
+that, and before a fast-forward, all three check every commit that is not the Change's own: those that would reach the
+target with it, and those below its base that a replay would leave out. A commit that a Change lists or names passes
+only when the LAST landing of that Change is on the target. Else they refuse with `base-not-landed` and name it: the
+Change is open, abandoned, landed on another branch only, or its record cannot be read. There is no option to skip
+this. A commit that no Change lists or names comes along with a fast-forward, and the output says how many; a replay
+refuses to drop it. When a lower Change landed with fewer commits than the upper one was built on, the output says how
+many do not come along.
 
 ### Land the exact reviewed range
 
