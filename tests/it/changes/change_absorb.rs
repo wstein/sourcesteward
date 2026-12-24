@@ -52,6 +52,25 @@ fn hunk<'a>(doc: &'a Value, line: i64) -> &'a Value {
 }
 
 #[test]
+fn a_damaged_unrelated_change_is_named_and_does_not_stop_absorb() {
+    let (fx, _id, ws, text) = two_commit_change();
+    let (other, _) = start(&fx.path);
+    let oid = git(&fx.path, &["hash-object", "-w", "f"]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{other}/meta"),
+            &oid,
+        ],
+    );
+    stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
+    let doc = plan(&ws, &[]);
+    assert_eq!(doc["summary"]["absorbed"], 1, "{doc}");
+    assert!(doc["warnings"].to_string().contains(&other), "{doc}");
+}
+
+#[test]
 fn the_stack_is_the_commits_of_the_change_and_no_more() {
     let (_fx, id, ws, text) = two_commit_change();
     stage(&ws, "f", &with_line(&text, 3, "l03 again"));

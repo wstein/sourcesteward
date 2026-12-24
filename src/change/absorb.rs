@@ -75,15 +75,23 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
     if request.apply {
         super::meta::require_not_postponed(&change)?;
     }
+    let base = change.base()?;
+    let mut warnings = Vec::new();
     let opts = Options {
-        base: Some(change.base()?.to_string()),
+        base: Some(base.to_string()),
         max_stack: absorb::DEFAULT_MAX_STACK as usize,
         ambiguous_newest: request.ambiguous_newest,
         change: Some(cid.to_string()),
         // a reopened change keeps the commits that have landed
-        protected: Landed::read(ctx)?.tips,
+        protected: Landed::read_for_stack(ctx, Some((cid, base)), &mut warnings)?.tips,
     };
     let mut report = fold_or_plan(ctx, request, &opts, &["local-ref", "worktree-head"])?;
+    if !warnings.is_empty() {
+        for warning in &warnings {
+            report.text.push_str(&format!("warning: {warning}\n"));
+        }
+        report.field("warnings", serde_json::json!(warnings));
+    }
     if request.apply {
         report.next(
             format!("stw change save {cid}"),

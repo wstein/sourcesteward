@@ -71,11 +71,37 @@ impl Landed {
     /// From every record, open ones too: a reopened Change stays in its target. A record that cannot be read is an
     /// error, as it may name landed commits.
     pub(super) fn read(ctx: &Ctx) -> Result<Landed> {
+        Self::read_for_stack(ctx, None, &mut Vec::new())
+    }
+
+    pub(super) fn read_for_stack(
+        ctx: &Ctx,
+        stack: Option<(&str, ObjectId)>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Landed> {
         let mut out = Landed::default();
         let mut ids = ctx.ids(LIVE)?;
         ids.extend(ctx.ids(CLOSED)?);
         for cid in ids {
-            let change = ctx.load(&cid)?;
+            let change = match ctx.load(&cid) {
+                Ok(change) => change,
+                Err(error) => {
+                    let Some((own, base)) = stack else {
+                        return Err(error);
+                    };
+                    // Only a live record held entirely at or below the excluded base
+                    // can be set aside. A missing head proves nothing.
+                    if cid == own
+                        || ctx.reference(&format!("{LIVE}{cid}/head"))? != Some(base)
+                        || ctx.reference(&format!("{CLOSED}{cid}/head"))?.is_some()
+                        || !ctx.refs_below(&format!("{LIVE}{cid}/pred/"))?.is_empty()
+                    {
+                        return Err(error);
+                    }
+                    warnings.push(format!("unreadable Change {cid} at the stack base"));
+                    continue;
+                }
+            };
             if change.status() == "landed" {
                 out.tips.push(change.head);
             }
