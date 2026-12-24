@@ -271,3 +271,172 @@ fn amend_refuses_a_head_that_is_the_base_or_not_above_it() {
     assert_eq!(refused["error"]["code"], "amend-outside-change");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), other);
 }
+
+#[test]
+fn the_commit_msg_hook_stamps_only_an_open_change_and_save_keeps_the_commit() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let status = |dir: &Path| json(dir, &["hook", "status"], 0);
+    let file = fx.path.join(".git/hooks/commit-msg");
+    assert_eq!(status(&fx.path)["state"], "absent");
+    assert!(!file.exists());
+    json(&ws, &["hook", "install"], 0);
+    assert_eq!(status(&fx.path)["state"], "installed");
+    let script = fs::read(&file).unwrap();
+    assert_eq!(
+        json(&fx.path, &["hook", "install"], 0)["writes"],
+        serde_json::json!([])
+    );
+    assert_eq!(fs::read(&file).unwrap(), script);
+
+    for (i, message) in [
+        "Subject",
+        "Subject\n\nBody\n\nCo-Authored-By: A <a@example.org>",
+        &format!("Subject\n\nStw-Id: {id}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        stage(&ws, &format!("file-{i}"));
+        git(&ws, &["commit", "-q", "-m", message]);
+        let expected = git(&ws, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            git(
+                &ws,
+                &["log", "-1", "--format=%(trailers:key=Stw-Id,valueonly)"]
+            ),
+            id
+        );
+        json(&ws, &["save", &id], 0);
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), expected);
+    }
+    git(&ws, &["commit", "-q", "--amend", "--no-edit"]);
+    assert_eq!(
+        git(
+            &ws,
+            &["log", "-1", "--format=%(trailers:key=Stw-Id,valueonly)"]
+        ),
+        id
+    );
+    git(
+        &fx.path,
+        &["commit", "-q", "--allow-empty", "-m", "Outside"],
+    );
+    assert_eq!(git(&fx.path, &["log", "-1", "--format=%B"]), "Outside");
+    json(&fx.path, &["hook", "remove"], 0);
+    assert!(!file.exists());
+    assert_eq!(status(&ws)["state"], "absent");
+    json(&ws, &["hook", "remove"], 0);
+}
+
+#[test]
+fn the_commit_msg_hook_preserves_foreign_lines_and_skips_an_empty_message() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    let original = "Subject\n\nStw-Id: X123456789012";
+    git(&ws, &["commit", "-q", "--allow-empty", "-m", original]);
+    assert_eq!(git(&ws, &["log", "-1", "--format=%B"]), original);
+    let message = ws.join("a message");
+    fs::write(&message, "# comment\n").unwrap();
+    let out = std::process::Command::new(fx.path.join(".git/hooks/commit-msg"))
+        .current_dir(&ws)
+        .arg(&message)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(message).unwrap(), "# comment\n");
+}
+
+#[test]
+fn the_commit_msg_hook_chains_only_by_consent_and_restores_the_original() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let file = fx.path.join(".git/hooks/commit-msg");
+    let original =
+        "#!/bin/sh\ngrep -q '^reject' \"$1\" && exit 42\nprintf '\\nChecked: yes\\n' >> \"$1\"\n";
+    fs::write(&file, original).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "foreign");
+    assert_eq!(
+        json(&fx.path, &["hook", "install"], 1)["error"]["code"],
+        "foreign-hook"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    json(&fx.path, &["hook", "install", "--chain"], 0);
+    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "chained");
+    git(&ws, &["commit", "-q", "--allow-empty", "-m", "Subject"]);
+    let shown = git(&ws, &["log", "-1", "--format=%B"]);
+    assert!(
+        shown.contains("Checked: yes") && shown.contains(&format!("Stw-Id: {id}")),
+        "{shown}"
+    );
+    let message = ws.join("message");
+    fs::write(&message, "reject\n").unwrap();
+    let out = std::process::Command::new(&file)
+        .current_dir(&ws)
+        .arg(message)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(42));
+    json(&ws, &["hook", "remove"], 0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+}
+
+#[test]
+fn the_commit_msg_hook_leaves_a_symlink_and_an_edited_installation_alone() {
+    let fx = fixture();
+    let file = fx.path.join(".git/hooks/commit-msg");
+    let other = fx.path.join("other");
+    fs::write(&other, "keep").unwrap();
+    std::os::unix::fs::symlink(&other, &file).unwrap();
+    json(&fx.path, &["hook", "install", "--chain"], 1);
+    json(&fx.path, &["hook", "remove"], 1);
+    assert!(file.is_symlink());
+    assert_eq!(fs::read_to_string(other).unwrap(), "keep");
+    fs::remove_file(&file).unwrap();
+    json(&fx.path, &["hook", "install"], 0);
+    fs::write(&file, "edited").unwrap();
+    json(&fx.path, &["hook", "remove"], 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "edited");
+}
+
+#[test]
+fn the_commit_msg_hook_checks_the_marker_the_live_record_and_detached_head() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    let admin = std::path::PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    let marker = admin.join("stw-change-marker");
+    let original = fs::read_to_string(&marker).unwrap();
+    let no_line = || {
+        git(&ws, &["commit", "-q", "--allow-empty", "-m", "Unmarked"]);
+        assert_eq!(git(&ws, &["log", "-1", "--format=%B"]), "Unmarked");
+    };
+    fs::write(&marker, original.replace(&id, "X123456789012")).unwrap();
+    no_line();
+    fs::write(&marker, original.replace(&id, "../../bad")).unwrap();
+    no_line();
+    fs::write(&marker, original.replace("stw-change\n", "other\n")).unwrap();
+    no_line();
+    fs::write(&marker, original).unwrap();
+    git(&ws, &["checkout", "-qb", "elsewhere"]);
+    no_line();
+}
+
+#[test]
+fn the_commit_msg_hook_refuses_a_reserved_backup_and_a_linked_directory() {
+    let fx = fixture();
+    let dir = fx.path.join(".git/hooks");
+    let backup = dir.join("commit-msg.stw-original");
+    fs::write(&backup, "keep").unwrap();
+    json(&fx.path, &["hook", "install"], 1);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "keep");
+    let elsewhere = fx.path.join("other hooks");
+    fs::rename(&dir, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+    fs::remove_file(backup).unwrap();
+    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "blocked");
+    json(&fx.path, &["hook", "install"], 1);
+    assert!(!elsewhere.join("commit-msg").exists());
+}

@@ -134,6 +134,11 @@ struct HooksPath {
     origin: String,
 }
 
+/// The same configuration gate applies to the optional Change trailer hook.
+pub(crate) fn configured_hooks_path(repo: &gix::Repository) -> Option<String> {
+    hooks_path(repo).map(|path| path.value)
+}
+
 /// `core.hooksPath` as git would see it (last value of all sources wins); `Some` also when it is empty or has no value.
 fn hooks_path(repo: &gix::Repository) -> Option<HooksPath> {
     let snap = repo.config_snapshot();

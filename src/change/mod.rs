@@ -21,6 +21,7 @@ mod head_stand;
 mod run;
 mod id;
 mod help;
+mod hook;
 mod label;
 mod land;
 mod lifecycle;
@@ -113,6 +114,11 @@ pub(crate) fn run(
         Some(ChangeCommand::Absorb { .. }) => "change absorb",
         Some(ChangeCommand::Repair { .. }) => "change repair",
         Some(ChangeCommand::Rewrite { .. }) => "change rewrite reword",
+        Some(ChangeCommand::Hook { action }) => match action {
+            args::HookCommand::Status => "change hook status",
+            args::HookCommand::Install { .. } => "change hook install",
+            args::HookCommand::Remove => "change hook remove",
+        },
         Some(ChangeCommand::Commit { .. }) => "change commit",
         Some(ChangeCommand::Check { .. }) => "change check",
         Some(ChangeCommand::List { .. }) => "change list",
@@ -191,6 +197,7 @@ fn execute(
             "--all belongs to the list of changes",
             "stw change --all",
         )),
+        Some(ChangeCommand::Hook { action }) => hook::run(&ctx, action),
         Some(ChangeCommand::Label {
             id,
             action,

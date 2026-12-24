@@ -123,6 +123,11 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Manage the optional commit-msg hook that adds Stw-Id in a Change worktree
+    Hook {
+        #[command(subcommand)]
+        action: HookCommand,
+    },
     /// Changes the worktree: commit staged files with the Change's Stw-Id trailer
     Commit {
         /// Change id or unique prefix [default: that of the current worktree]
@@ -376,3 +381,17 @@ pub(super) enum RewriteCommand {
 const REWORD_HELP: &str = "Only the message changes: the commit and the ones above it get new ids with the same files and authors, \
 and the index and the files of the worktree are not touched. The worktree must be at the saved head. A CLEAR is carried \
 over. `stw undo` in the worktree takes the reword back.";
+
+#[derive(Subcommand)]
+pub(super) enum HookCommand {
+    /// Read the repository: show the state of the commit-msg hook
+    Status,
+    /// Change the repository: install the hook once for this clone
+    Install {
+        /// Run the existing executable hook first and restore it on removal
+        #[arg(long)]
+        chain: bool,
+    },
+    /// Change the repository: remove the unmodified hook and restore any hook it calls
+    Remove,
+}

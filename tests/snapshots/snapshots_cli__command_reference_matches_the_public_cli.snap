@@ -2043,6 +2043,7 @@ Commands:
   set               Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
   save              Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair            Changes a change: judge the stored edges again and mark those that replaced their old head
+  hook              Manage the optional commit-msg hook that adds Stw-Id in a Change worktree
   commit            Changes the worktree: commit staged files with the Change's Stw-Id trailer
   absorb            Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
   rewrite           Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
@@ -2106,6 +2107,9 @@ brings it back). `repair ID --discard-head SHA` drops a stray second work head (
 commits; they stay in a backup ref). `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
+`hook install` sets up commit-msg for this clone. A normal git commit in the detached worktree of an open Change gets
+its Stw-Id before Git writes the commit. `hook status` shows the setup and `hook remove` undoes it. With an existing
+hook, inspect it first: only `hook install --chain` calls it. A configured core.hooksPath blocks installation.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
 `save` adds a missing trailer to the commits of the open change (a message-only rewrite, with a backup ref; a CLEAR carries over it); `prepare` and `land` refuse a commit of the change without one or with another change's.
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
@@ -2294,6 +2298,119 @@ Options:
       --dry-run
           Show what would be recorded and write nothing
 
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change hook`
+
+```text
+Manage the optional commit-msg hook that adds Stw-Id in a Change worktree
+
+Usage: stw change hook [OPTIONS] <COMMAND>
+
+Commands:
+  status   Read the repository: show the state of the commit-msg hook
+  install  Change the repository: install the hook once for this clone
+  remove   Change the repository: remove the unmodified hook and restore any hook it calls
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change hook status`
+
+```text
+Read the repository: show the state of the commit-msg hook
+
+Usage: stw change hook status [OPTIONS]
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change hook install`
+
+```text
+Change the repository: install the hook once for this clone
+
+Usage: stw change hook install [OPTIONS]
+
+Options:
+      --chain
+          Run the existing executable hook first and restore it on removal
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change hook remove`
+
+```text
+Change the repository: remove the unmodified hook and restore any hook it calls
+
+Usage: stw change hook remove [OPTIONS]
+
+Options:
       --json
           Print one JSON object instead of text
 

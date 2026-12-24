@@ -25,6 +25,9 @@ brings it back). `repair ID --discard-head SHA` drops a stray second work head (
 commits; they stay in a backup ref). `show` takes a commit hash as well as an id:
 it names the change that lists the commit (an earlier commit, too, so an old hash leads to the current head); a
 trailer `Stw-Id: ID` in the last paragraph of the message names a change for a commit that no record lists.
+`hook install` sets up commit-msg for this clone. A normal git commit in the detached worktree of an open Change gets
+its Stw-Id before Git writes the commit. `hook status` shows the setup and `hook remove` undoes it. With an existing
+hook, inspect it first: only `hook install --chain` calls it. A configured core.hooksPath blocks installation.
 Use `commit` to author commits with that trailer and `check --base SHA` to verify the exact review range.
 `save` adds a missing trailer to the commits of the open change (a message-only rewrite, with a backup ref; a CLEAR carries over it); `prepare` and `land` refuse a commit of the change without one or with another change's.
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.

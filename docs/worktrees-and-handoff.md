@@ -305,6 +305,27 @@ A landed list counts before the saved work of another record. `stw change show H
 and the worktree report read this order. `save`, `land`, `prepare` and `rewrite` still refuse a commit of the change
 that carries another id.
 
+### Add the Change trailer before committing
+
+Run `stw change hook install` once per clone. A normal `git commit`, also from VS Code, then gets the
+`Stw-Id: ID` line in a detached worktree of an open Change. Git signs the message with the line already in
+it and `stw change save` can record that commit without changing its id. The hook needs Git and a POSIX shell.
+Cloning does not install it. The main checkout and ordinary linked worktrees keep their own messages.
+
+`stw change hook status` reads the state. `stw change hook remove` removes the unchanged script.
+With an existing executable `commit-msg`, inspect it first. Only `stw change hook install --chain`
+keeps it as `commit-msg.stw-original` next to the script and runs it first in every worktree. Its refusal
+stops the commit. Removal restores that file. A symbolic link, a reserved backup name or a configured
+`core.hooksPath` blocks installation and removal. The command never changes Git configuration.
+With a configured path, inspect the path shown by `status`. You can copy `src/change/commit-msg.sh` from the
+stw source to a trusted location and call it from your own commit-msg hook with the message file as its argument.
+Keep the script outside the tracked worktree so another checkout cannot change the code your hook runs.
+
+The hook keeps a message that already has a Stw-Id line. It skips empty messages, fixups, squash and amend
+subjects and commits during a merge, rebase, cherry-pick or revert. Git does not tell a commit-msg hook
+whether the command was `--amend`; if the new message lacks a line the same rule as for a new commit applies.
+Use `git commit --no-verify` to bypass commit-msg and the other checks Git skips with that option.
+
 `stw change save` adds a missing `Stw-Id: ID` trailer to the commits of the open Change, for example those made
 with `git commit` in its worktree. Only the own commits are rewritten: the commits above the base of the record that no
 local or remote-tracking branch contains. The base, commits outside the Change and landed commits stay as they are.
