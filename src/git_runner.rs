@@ -2355,11 +2355,20 @@ impl Runner {
         )?;
         let mut text = String::from_utf8_lossy(&stderr).into_owned();
         // `push --porcelain` and `update-index --refresh` report their errors on stdout.
-        if matches!(
+        if matches!(op, Op::DataPush { .. }) && !status.success() {
+            // Successful updates can fill the diagnostic limit before the refused ref.
+            let porcelain = String::from_utf8_lossy(&stdout);
+            let refused = porcelain
+                .lines()
+                .filter(|line| line.starts_with("!\t"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            // Keep room for Git's own explanation even with hundreds of refusals.
+            text = format!("{}\n{text}", shorten(&redact(&refused, &self.secrets), 320));
+        } else if matches!(
             op,
             Op::Worktree(WorktreeOp::RefreshIndex { .. })
                 | Op::PublishBranch { .. }
-                | Op::DataPush { .. }
                 | Op::PushFastForward { .. }
                 | Op::DeleteRemoteBranch { .. }
         ) && !status.success()

@@ -34,6 +34,34 @@ fn remote_refs(bare: &Path) -> String {
 }
 
 #[test]
+fn a_long_data_push_reports_the_refused_ref_and_the_error_from_git_first() {
+    let (_keep, _bare, fx, _two) = pair();
+    data(&fx.path, &["append", "decisions", "D-1"], "{}");
+    let bin = crate::common::tempdir();
+    let path = super::change::fake_git(
+        bin.path(),
+        r#"case "$*" in *"push "*)
+        for i in $(seq 1 200); do printf '=\trefs/stw/data/decisions/D-%s\t[up to date]\n' "$i"; done
+        printf '!\trefs/stw/data/decisions/D-1:refs/stw/data/decisions/D-1\t[remote rejected]\n'
+        echo "remote: quota exceeded" >&2
+        exit 1;;
+    esac"#,
+    );
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("PATH", path)
+        .args(["data", "push", "--json"])
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("quota exceeded") && message.contains("D-1:"),
+        "{doc}"
+    );
+}
+
+#[test]
 fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
     let (_keep, bare, one, _two) = pair();
     data(
