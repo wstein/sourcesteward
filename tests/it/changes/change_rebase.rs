@@ -282,6 +282,25 @@ fn sync_is_the_next_step_when_the_landing_is_already_upstream() {
         &["update-ref", "refs/remotes/origin/main", "main"],
     );
     git(&fx.path, &["reset", "--hard", &main]);
+    let landing = git(&fx.path, &["rev-parse", "origin/main"]);
+    let unrelated = git(
+        &fx.path,
+        &["commit-tree", "main^{tree}", "-p", &main, "-m", "Unrelated"],
+    );
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/main", &unrelated],
+    );
+    let missing = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
+    assert_eq!(
+        missing["error"]["next"],
+        format!("stw change reopen {lower}"),
+        "{missing}"
+    );
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/main", &landing],
+    );
     let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
     assert_eq!(refused["next"][0]["command"], "stw sync", "{refused}");
 
@@ -765,6 +784,24 @@ fn the_third_change_replaces_the_recorded_earlier_forms_of_both_changes_below() 
 }
 
 #[test]
+fn a_conflict_carried_in_the_base_does_not_strand_the_upper_change() {
+    let fx = repo();
+    let (lower, ws, first) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (upper, above, _) = on_top(&fx, &first, "above");
+    upstream(&fx, "f", &FILE.replace("two", "theirs"));
+    let bottom = change(&fx.path, &["rebase", &lower], 0);
+    assert_eq!(bottom["conflicted"], true, "{bottom}");
+    change(&fx.path, &["rebase", &upper], 0);
+    change(&fx.path, &["resolve", &lower], 0);
+    std::fs::write(ws.join("f"), FILE.replace("two", "both")).unwrap();
+    let fixed = change(&fx.path, &["resolve", &lower, "--done"], 0);
+    let done = change(&fx.path, &["rebase", &upper], 0);
+    assert_eq!(done["onto_tip"], fixed["head"], "{done}");
+    assert_eq!(read(&above, "f"), FILE.replace("two", "both"));
+    assert_eq!(read(&above, "above"), "upper\n");
+}
+
+#[test]
 fn a_follows_link_never_drops_an_unrelated_change_or_a_trailer_alone() {
     for trailer_only in [false, true] {
         let fx = repo();
@@ -800,21 +837,23 @@ fn a_follows_link_never_drops_an_unrelated_change_or_a_trailer_alone() {
 }
 
 #[test]
-fn a_conflict_carried_in_the_base_does_not_strand_the_upper_change() {
+fn an_abandoned_predecessor_cannot_be_a_default_target() {
     let fx = repo();
-    let (lower, ws, first) = saved(&fx, "f", &FILE.replace("two", "mine"));
-    let (upper, above, _) = on_top(&fx, &first, "above");
-    upstream(&fx, "f", &FILE.replace("two", "theirs"));
-    let bottom = change(&fx.path, &["rebase", &lower], 0);
-    assert_eq!(bottom["conflicted"], true, "{bottom}");
-    change(&fx.path, &["rebase", &upper], 0);
-    change(&fx.path, &["resolve", &lower], 0);
-    std::fs::write(ws.join("f"), FILE.replace("two", "both")).unwrap();
-    let fixed = change(&fx.path, &["resolve", &lower, "--done"], 0);
-    let done = change(&fx.path, &["rebase", &upper], 0);
-    assert_eq!(done["onto_tip"], fixed["head"], "{done}");
-    assert_eq!(read(&above, "f"), FILE.replace("two", "both"));
-    assert_eq!(read(&above, "above"), "upper\n");
+    let (below, _, head) = saved(&fx, "below", "below\n");
+    let (above, ws, old) = on_top(&fx, &head, "above");
+    change(&fx.path, &["abandon", &below], 0);
+    upstream(&fx, "later", "later\n");
+    let refused = change(&fx.path, &["rebase", &above], 1);
+    assert_eq!(
+        refused["error"]["next"],
+        format!("stw change reopen {below}"),
+        "{refused}"
+    );
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("was abandoned. Reopen"));
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), old);
 }
 
 #[test]
