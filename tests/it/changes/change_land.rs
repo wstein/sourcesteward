@@ -1277,6 +1277,13 @@ fn leased_preview_protects_ignored_local_files() {
     args.push("--dry-run");
     let doc = json(&fx.path, &args, 1);
     assert_eq!(doc["error"]["code"], "target-worktree-dirty", "{doc}");
+    assert!(
+        doc["error"]["next"]
+            .as_str()
+            .unwrap_or("")
+            .contains("git stash --all"),
+        "{doc}"
+    );
     assert_eq!(doc["writes"], j!([]));
     assert_eq!(snapshot(&fx, &ws), before);
     assert_eq!(

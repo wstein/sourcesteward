@@ -534,7 +534,9 @@ with `git merge --ff-only`, under the same lease: the ref, the index and the
 files move together, and the Change closes after it. Local changes in that
 worktree stay as they are, even ` M` entries, unless the fast-forward touches
 one of those paths: then the refusal is `target-worktree-dirty`, names the
-paths and changes nothing, in the preview too. A merge, rebase, cherry-pick,
+paths and changes nothing, in the preview too. Ignored files that would be
+overwritten also count. Move them aside or save them with `git stash --all`
+before retrying. A merge, rebase, cherry-pick,
 revert, bisect or sequencer state of the target is refused
 (`target-in-operation`); a branch checked out in two worktrees is
 `target-checked-out-twice`. The preview says `would fast-forward the

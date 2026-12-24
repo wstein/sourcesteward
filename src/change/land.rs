@@ -477,7 +477,13 @@ fn require_clean_for(
         .take(20)
         .map(|d| String::from_utf8_lossy(d).into_owned())
         .collect();
-    blocked.extend(ignored_in_the_way(ctx, dir, old, new)?);
+    let ignored = ignored_in_the_way(ctx, dir, old, new)?;
+    let next = if ignored.is_empty() {
+        "commit, stash or remove those changes there, then retry"
+    } else {
+        "move the local changes aside or save them with `git stash --all` there, then retry"
+    };
+    blocked.extend(ignored);
     blocked.truncate(20);
     if blocked.is_empty() {
         return Ok(());
@@ -490,7 +496,7 @@ fn require_clean_for(
             dir.display(),
             blocked.join(", ")
         ),
-        "commit, stash or remove those changes there, then retry",
+        next,
     ))
 }
 
