@@ -638,7 +638,7 @@ impl Command {
                         let message = if reopen {
                             "only someone other than the finding author can reopen it"
                         } else {
-                            "only the request owner or a human can resolve or skip this finding directly"
+                            "only the request owner, the Change work owner or a human can resolve or skip this finding directly"
                         };
                         return Err(Issue::new(1, "not-author", message));
                     };
@@ -648,7 +648,7 @@ impl Command {
                         return Err(Issue::new(
                             1,
                             "not-follow-up-author",
-                            "only the follow-up request owner who did not post the finding can resolve it this way",
+                            "the follow-up request owner or work owner can resolve it only if they did not post the finding",
                         ));
                     };
                     if finding["severity"] == "blocking" && !cleared {

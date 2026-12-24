@@ -161,7 +161,10 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     );
     assert_eq!(denied["code"], "not-author");
     assert!(
-        denied["message"].as_str().unwrap().contains("request owner"),
+        denied["message"]
+            .as_str()
+            .unwrap()
+            .contains("request owner, the Change work owner or a human"),
         "{denied}"
     );
     assert_eq!(git(&fx.path, &["rev-parse", &meta]), before_refusal);

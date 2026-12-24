@@ -135,6 +135,7 @@ save the rebased head and obtain the review before landing, or publish the
 reviewed head before landing.
 
 A refused resolution exits 1 and names the reason in the JSON `code` and `message`.
+The owner of the review request, the work owner of the Change or a human can resolve or skip a finding directly.
 A follow-up Change can resolve an earlier finding with
 `stw review resolve --head SOURCE_HEAD c1 --resolved --by-head TARGET_HEAD --by-change TARGET_ID`.
 The target may be a unique ID prefix or an exact ID, including a landed
