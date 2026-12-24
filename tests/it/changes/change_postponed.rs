@@ -1,5 +1,5 @@
 //! The Postponed state (D-20261223-168): set and ended by `change set`, shown everywhere, and refusing work.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -251,4 +251,216 @@ fn watch_tells_the_start_and_the_end_once() {
         json!({"postponed": false, "reason": null, "since": null})
     );
     assert_eq!(watched(&fx.path, &dir).1, 0);
+}
+
+/// `stw` outside `change` as another agent, expecting the exit code.
+fn as_agent(repo: &Path, agent: &str, args: &[&str], exit: i32) -> Value {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env("STW_AGENT", agent)
+        .env_remove("STW_MODEL")
+        .stdin(std::process::Stdio::null())
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// A saved change with one owned commit and a CLEAR.
+fn cleared(repo: &Path) -> (String, PathBuf, String) {
+    let (id, ws) = start(repo);
+    commit(&ws, "f", "f\n", &format!("Add f\n\nStw-Id: {id}"));
+    change(&ws, &["save"], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    as_agent(repo, "author-1", &["review", "start", &id], 0);
+    let why = repo.join("why.txt");
+    std::fs::write(&why, "Checked the head.").unwrap();
+    let post = [
+        "review",
+        "post",
+        "--head",
+        &head,
+        "--vote",
+        "Code-Review=+2",
+        "--body-file",
+        why.to_str().unwrap(),
+    ];
+    as_agent(repo, "rev-1", &post, 0);
+    (id, ws, head)
+}
+
+/// The item of `stw status` and the whole text of the command.
+fn status(repo: &Path, id: &str) -> (Value, String) {
+    let root = repo.to_str().unwrap();
+    let args = ["status", "--root", root, "--offline"];
+    let doc = as_agent(repo, "author-1", &args, 0);
+    let item = doc["repos"][0]["open_changes"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap()
+        .clone();
+    (item, String::from_utf8(plain(repo, &args).stdout).unwrap())
+}
+
+fn inbox_kinds(repo: &Path) -> String {
+    as_agent(repo, "author-1", &["review", "inbox"], 0).to_string()
+}
+
+#[test]
+fn a_cleared_postponed_change_is_not_announced_as_ready() {
+    let fx = fixture();
+    let (id, ws, _) = cleared(&fx.path);
+    assert_eq!(status(&fx.path, &id).0["phase"], "ready-to-land");
+    assert!(inbox_kinds(&fx.path).contains("ready-to-land"));
+    let (_, other_ws) = start(&fx.path);
+    set(&fx.path, &id, &["--postponed", "later"], 0);
+    let next = format!("stw change set {id} --no-postponed");
+
+    let (item, text) = status(&fx.path, &id);
+    assert_eq!(item["phase"], "blocked", "{item}");
+    assert_eq!(item["land_blocker"], "postponed", "{item}");
+    let reason = item["land_blocker_reason"].as_str().unwrap();
+    assert!(reason.contains("is postponed: later"), "{item}");
+    assert_eq!(item["land_blocker_next"], next, "{item}");
+    assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
+    assert_eq!(item["workflow"]["review_ready"], false, "{item}");
+    // counted and marked apart from the open ones, as `change list` does
+    assert!(text.contains("Open Changes: 1, 1 postponed\n"), "{text}");
+    assert!(text.contains("not-requested: 1\n"), "{text}");
+    assert!(!text.contains("blocked: 1"), "{text}");
+    let line = text.lines().find(|line| line.contains(&id[..6])).unwrap();
+    assert!(line.contains(" · postponed: later"), "{text}");
+    assert!(line.contains("land blocked: postponed"), "{text}");
+    // a resting change asks for no action
+    let needs = text.split("Repositories (").next().unwrap();
+    assert!(!needs.contains("blocked"), "{text}");
+
+    let doc = plain_json(&fx.path, &["review", "status", &id], 0);
+    let row = &doc["subjects"][0];
+    assert_eq!(row["phase"], "blocked", "{doc}");
+    assert_eq!(row["workflow"]["next_action"], "postponed", "{doc}");
+    assert_eq!(row["workflow"]["review_ready"], false, "{doc}");
+    assert_eq!(row["land_blocker"], "postponed", "{doc}");
+    assert_eq!(row["land_blocker_next"], next, "{doc}");
+    assert!(
+        row["land_blocker_reason"]
+            .as_str()
+            .unwrap()
+            .contains("later"),
+        "{doc}"
+    );
+    let said = String::from_utf8(plain(&fx.path, &["review", "status", &id]).stdout).unwrap();
+    assert!(said.contains(" · postponed: later"), "{said}");
+
+    let check = plain_json(&ws, &["review", "check", &id], 1);
+    assert_eq!(check["code"], "postponed", "{check}");
+    assert!(check["message"].to_string().contains(&next), "{check}");
+    assert!(!inbox_kinds(&fx.path).contains("ready-to-land"));
+    let publish = change(&fx.path, &["publish", &id], 1);
+    assert_eq!(publish["error"]["code"], "postponed", "{publish}");
+    let land = change(&fx.path, &["land", &id, "--into", "main"], 1);
+    assert_eq!(land["error"]["code"], "postponed", "{land}");
+    drop(other_ws);
+
+    set(&fx.path, &id, &["--no-postponed"], 0);
+    assert_eq!(status(&fx.path, &id).0["phase"], "ready-to-land");
+    plain_json(&ws, &["review", "check", &id], 0);
+}
+
+#[test]
+fn prepare_a_new_base_and_absorb_are_refused() {
+    let fx = fixture();
+    let (id, ws, head) = cleared(&fx.path);
+    let target = git(&fx.path, &["rev-parse", "main"]);
+    set(&fx.path, &id, &["--postponed", "later"], 0);
+    let prepare = change(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &target,
+        ],
+        1,
+    );
+    assert_eq!(prepare["error"]["code"], "postponed", "{prepare}");
+    // no new commit: the new base alone is work too
+    let base = change(&ws, &["save", "--base", &target], 1);
+    assert_eq!(base["error"]["code"], "postponed", "{base}");
+    std::fs::write(ws.join("f"), "g\n").unwrap();
+    git(&ws, &["add", "f"]);
+    // a plan writes nothing and stays
+    change(&ws, &["absorb"], 0);
+    let sum = "a".repeat(64);
+    let absorb = change(&ws, &["absorb", "--apply", "--plan-sum", &sum], 1);
+    assert_eq!(absorb["error"]["code"], "postponed", "{absorb}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn since_is_the_start_and_an_agent_name_of_another_clone_is_checked() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    plain_json(&fx.path, &["change", "set", &id, "--postponed", "first"], 0);
+    let since = shown(&fx.path, &id)["postponed"]["since"].clone();
+    // the facts carry whole seconds
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    plain_json(
+        &fx.path,
+        &["change", "set", &id, "--postponed", "second"],
+        0,
+    );
+    let doc = shown(&fx.path, &id)["postponed"].clone();
+    assert_eq!((&doc["reason"], &doc["since"]), (&json!("second"), &since));
+    assert_eq!(doc["by"], "author-1", "{doc}");
+
+    let meta = format!("refs/stw/changes/{id}/meta");
+    let mut record: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta])).unwrap();
+    for fact in record["facts"].as_array_mut().unwrap() {
+        if fact["k"] == "postponed" {
+            fact["by"] = json!("Upper Case\u{1b}");
+        }
+    }
+    let file = fx.path.join(".git/hostile-meta.json");
+    std::fs::write(&file, record.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta, &blob]);
+    assert_eq!(shown(&fx.path, &id)["postponed"]["by"], Value::Null);
+}
+
+#[test]
+fn a_watch_state_from_before_the_field_gives_no_event() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let dir = fx
+        .path
+        .parent()
+        .unwrap()
+        .join("watch-state-before-postponed");
+    watched(&fx.path, &dir);
+    let mut stripped = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let Ok(mut state) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        while let Some(at) = state.find("|postponed:") {
+            let end = at + state[at..].find("|labels:").unwrap();
+            state.replace_range(at..end, "");
+            stripped += 1;
+        }
+        std::fs::write(&path, state).unwrap();
+    }
+    assert!(stripped > 0, "no state to make old");
+    set(&fx.path, &id, &["--postponed", "later"], 0);
+    assert_eq!(watched(&fx.path, &dir).0, Vec::<Value>::new());
 }
