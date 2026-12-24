@@ -5,7 +5,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::change::{commit, gcommit, git, json as change, stw};
+use super::change::{commit, gcommit, git, json as change, real, stw};
 use super::change_rebase::{read, repo, saved, text, upstream, FILE};
 use crate::common::Fx;
 
@@ -975,7 +975,11 @@ fn nothing_of_ones_own_is_removed_or_written_over() {
             let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
             assert_eq!(read(&ws, "w"), "saved\n", "{case}: {done}");
             let to = moved_to(&done);
-            assert!(to.starts_with(fx.path.join(".worktrees/.trash")), "{case}");
+            // stw prints real paths, also when the fixture is below a linked TMPDIR
+            assert!(
+                to.starts_with(real(&fx.path.join(".worktrees/.trash"))),
+                "{case}"
+            );
             assert!(own_is_at(&to.join(file), kind), "{case}: {done}");
             assert_eq!(
                 done["moved"][0]["names"],
