@@ -476,17 +476,6 @@ pub(super) fn patch_id(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<Stri
     Ok(expectation.patch_id)
 }
 
-fn signature_type(value: &[u8]) -> Option<&[u8]> {
-    let kind = value.split(|byte| *byte == b'\n').next()?;
-    matches!(
-        kind,
-        b"-----BEGIN SSH SIGNATURE-----"
-            | b"-----BEGIN PGP SIGNATURE-----"
-            | b"-----BEGIN SIGNED MESSAGE-----"
-    )
-    .then_some(kind)
-}
-
 /// Every header but the signature ones stays. A signature of the rewritten commit covers a new object: one of a known
 /// kind says nothing about the content, whether it was renewed or newly added. A rewritten commit without one keeps the
 /// CLEAR only where the old one had none, or where the rewrite may drop it (`may_drop`: the stamp of `save`, which signs
@@ -504,16 +493,21 @@ fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>
             })
             .collect()
     };
-    let signatures = |commit: &gix::objs::CommitRef<'_>| -> Vec<bool> {
+    let signatures = |commit: &gix::objs::CommitRef<'_>| -> Vec<(Vec<u8>, bool)> {
         commit
             .extra_headers
             .iter()
             .filter(|header| signed(header.0.as_ref()))
-            .map(|header| signature_type(header.1.as_ref()).is_some())
+            .map(|header| {
+                let key: &[u8] = header.0.as_ref();
+                (key.to_vec(), crate::commit_write::signature_block(header.1.as_ref()).is_some())
+            })
             .collect()
     };
     let (old, new) = (signatures(a), signatures(b));
-    others(a) == others(b) && new.iter().all(|known| *known) && (!new.is_empty() || old.is_empty() || may_drop)
+    // whole blocks only, and each signature header once
+    let sound = new.iter().enumerate().all(|(n, (name, whole))| *whole && new[..n].iter().all(|(n, _)| n != name));
+    others(a) == others(b) && sound && (!new.is_empty() || old.is_empty() || may_drop)
 }
 
 /// A message-only rewrite has the same ordered snapshots and parent mapping.
@@ -883,11 +877,14 @@ mod tests {
                 "tree 1111111111111111111111111111111111111111\nauthor A <a@example.test> 1 +0000\ncommitter A <a@example.test> 1 +0000\n{headers}\nMessage\n"
             )
         };
-        let ssh = raw("gpgsig -----BEGIN SSH SIGNATURE-----\n old\n");
-        let regenerated = raw("gpgsig -----BEGIN SSH SIGNATURE-----\n new\n");
-        let pgp = raw("gpgsig -----BEGIN PGP SIGNATURE-----\n new\n");
+        let block = |kind: &str, content: &str| {
+            format!("gpgsig -----BEGIN {kind}-----\n {content}\n -----END {kind}-----\n")
+        };
+        let ssh = raw(&block("SSH SIGNATURE", "old"));
+        let regenerated = raw(&block("SSH SIGNATURE", "new"));
+        let pgp = raw(&block("PGP SIGNATURE", "new"));
         let unsigned = raw("");
-        let other = raw("gpgsig -----BEGIN SSH SIGNATURE-----\n new\ncustom-header extra\n");
+        let other = raw(&format!("{}custom-header extra\n", block("SSH SIGNATURE", "new")));
         fn decode(bytes: &[u8]) -> gix::objs::CommitRef<'_> {
             gix::objs::CommitRef::from_bytes(bytes, gix::hash::Kind::Sha1).unwrap()
         }
@@ -901,11 +898,23 @@ mod tests {
         assert!(!same_extra_headers(&source, &none, false));
         assert!(same_extra_headers(&source, &none, true));
         assert!(same_extra_headers(&none, &none, false));
-        // every other header stays, and a signature header must hold a signature
-        let junk = raw("gpgsig not a signature\n");
+        // every other header stays
         for may_drop in [false, true] {
             assert!(!same_extra_headers(&source, &decode(other.as_bytes()), may_drop));
-            assert!(!same_extra_headers(&source, &decode(junk.as_bytes()), may_drop));
+        }
+        // a signature header holds one whole block of a known kind and nothing else
+        let whole = block("SSH SIGNATURE", "new");
+        for junk in [
+            "gpgsig not a signature\n".to_string(),
+            "gpgsig -----BEGIN SSH SIGNATURE-----\n new\n".to_string(),
+            "gpgsig -----BEGIN SSH SIGNATURE-----\n -----END SSH SIGNATURE-----\n".to_string(),
+            "gpgsig -----BEGIN SSH SIGNATURE-----\n new\n -----END PGP SIGNATURE-----\n".to_string(),
+            format!("{} trailing\n", whole),
+            format!("{} {}", whole, whole.trim_start_matches("gpgsig ")),
+            format!("{whole}{whole}"),
+        ] {
+            let junk = raw(&junk);
+            assert!(!same_extra_headers(&source, &decode(junk.as_bytes()), false), "{junk}");
         }
     }
 

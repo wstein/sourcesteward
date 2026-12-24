@@ -32,6 +32,15 @@ enum Format {
 }
 
 impl Format {
+    /// The kind of block its signer writes.
+    fn block(self) -> &'static str {
+        match self {
+            Format::OpenPgp => "PGP SIGNATURE",
+            Format::X509 => "SIGNED MESSAGE",
+            Format::Ssh => "SSH SIGNATURE",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Format::OpenPgp => "openpgp",
@@ -47,6 +56,26 @@ struct Setup {
     key: Option<String>,
     key_command: Option<String>,
     dir: PathBuf,
+}
+
+/// The kind of signature `value` is: one armored block of a known kind from its first to its last line, with content
+/// and nothing around it (one final newline aside). `None` for anything else.
+pub(crate) fn signature_block(value: &[u8]) -> Option<&'static str> {
+    let value = value.strip_suffix(b"\n").unwrap_or(value);
+    let lines: Vec<&[u8]> = value.split(|byte| *byte == b'\n').collect();
+    let marker = |line: &[u8]| line.starts_with(b"-----BEGIN ") || line.starts_with(b"-----END ");
+    let [first, body @ .., last] = lines.as_slice() else {
+        return None;
+    };
+    if body.iter().all(|line| line.is_empty()) || body.iter().any(|line| marker(line)) {
+        return None;
+    }
+    ["SSH SIGNATURE", "PGP SIGNATURE", "SIGNED MESSAGE"]
+        .into_iter()
+        .find(|kind| {
+            *first == format!("-----BEGIN {kind}-----").as_bytes()
+                && *last == format!("-----END {kind}-----").as_bytes()
+        })
 }
 
 /// The signing setting of one repository, read once per operation.
@@ -229,8 +258,13 @@ impl Setup {
         let (status, stdout, stderr) = crate::git_runner::shared()
             .run_signer(&self.dir, program, args, input)
             .map_err(|e| {
+                // the texts of the runner name git: say what the signer did
                 let why = match e {
                     GitError::NotFound => "the program was not found".to_string(),
+                    GitError::Timeout { secs } => format!("it did not finish within {secs} seconds"),
+                    GitError::OutputLimit { stream, limit } => format!("it wrote more than {limit} bytes to {stream}"),
+                    GitError::Spawn(why) => format!("it could not be started: {why}"),
+                    GitError::IncompleteOutput { .. } => "its output was not read to its end".to_string(),
                     other => other.to_string(),
                 };
                 self.error(&shown, &why)
@@ -253,12 +287,15 @@ impl Setup {
             .filter(|line| !line.is_empty() && !line.starts_with("[GNUPG:]"))
             .take(4)
             .collect();
+        // the signer's own text reaches the terminal of the user: no control characters
+        let plain = |text: &str| text.chars().filter(|c| !c.is_control()).collect::<String>();
+        let program = plain(program);
         failed(
             format!(
                 "the commit could not be signed ({} with {program}): {}; nothing was changed. A passphrase is asked \
                  only at a terminal; without one the agent must hold the key",
                 self.format.name(),
-                crate::git_runner::redact(&lines.join("; "), &[]),
+                plain(&crate::git_runner::redact(&lines.join("; "), &[])),
             ),
             next,
         )
@@ -287,6 +324,13 @@ impl Setup {
             }
         };
         signature = signature.replace("\r\n", "\n");
+        // a program that says it succeeded and wrote something else must not end up in a commit
+        if signature_block(&signature) != Some(self.format.block()) {
+            return Err(self.error(
+                &Path::new(&self.program).display().to_string(),
+                &format!("it wrote no {}", self.format.block().to_lowercase()),
+            ));
+        }
         Ok(signature.into())
     }
 
