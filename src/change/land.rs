@@ -15,6 +15,7 @@ use super::proof::{changed_paths, proof, work_heads};
 use super::store::{Change, Ctx};
 use super::{edges, write_update, Refusal, Report, Result};
 use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use crate::oplog::undo_plan::shell_word;
 use crate::output::{p2s, short};
 use crate::repo::{is_ancestor, range_commits};
 
@@ -300,6 +301,14 @@ pub(super) fn ignored_in_the_way(
     from: ObjectId,
     to: ObjectId,
 ) -> Result<Vec<String>> {
+    Ok(ignored_paths(ctx, ws, from, to)?
+        .into_iter()
+        .take(20)
+        .map(|path| String::from_utf8_lossy(&path).into_owned())
+        .collect())
+}
+
+fn ignored_paths(ctx: &Ctx, ws: &Path, from: ObjectId, to: ObjectId) -> Result<Vec<Vec<u8>>> {
     let written = changed_paths(ctx, from, to)?;
     let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();
     let ignored = git_runner::shared()
@@ -312,8 +321,7 @@ pub(super) fn ignored_in_the_way(
         .filter(|f| {
             written.contains(*f) || folders.contains(f) || parents(f).any(|p| written.contains(p))
         })
-        .take(20)
-        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .map(<[u8]>::to_vec)
         .collect())
 }
 
@@ -480,37 +488,57 @@ fn require_clean_for(
     let inside = |outer: &[u8], inner: &[u8]| {
         inner.len() > outer.len() && inner.starts_with(outer) && inner[outer.len()] == b'/'
     };
-    let mut blocked: Vec<String> = dirty
-        .iter()
+    let mut blocked: BTreeSet<Vec<u8>> = dirty
+        .into_iter()
         .filter(|d| {
             touched
                 .iter()
-                .any(|t| t == *d || inside(t, d) || inside(d, t))
+                .any(|t| t == d || inside(t, d) || inside(d, t))
         })
-        .take(20)
-        .map(|d| String::from_utf8_lossy(d).into_owned())
         .collect();
-    let ignored = ignored_in_the_way(ctx, dir, old, new)?;
-    let next = if ignored.is_empty() {
-        "commit, stash or remove those changes there, then retry"
+    let ignored = ignored_paths(ctx, dir, old, new)?;
+    let dir = blocked_path_word(dir.as_os_str().as_encoded_bytes());
+    let mut next = if ignored.is_empty() {
+        "commit, stash or remove those changes there, then retry".to_owned()
     } else {
-        "move the listed paths aside, or save only those paths there with `git --literal-pathspecs stash push --all -- <paths>`, then retry"
+        "move the listed paths aside, or in the target checkout use `git --literal-pathspecs stash push --all -- <paths>` with only the listed paths (use Bash for $'...' words), then retry".to_owned()
     };
     blocked.extend(ignored);
-    blocked.truncate(20);
     if blocked.is_empty() {
         return Ok(());
     }
-    Err(Refusal::new(
-        "target-worktree-dirty",
-        format!(
-            "the fast-forward of {} would overwrite local changes in {}: {}; nothing changed",
-            target.name,
-            dir.display(),
-            blocked.join(", ")
-        ),
-        next,
-    ))
+
+    let mut message = format!(
+        "the fast-forward of {} would overwrite local changes in {dir}; nothing changed:",
+        target.name
+    );
+    for path in blocked.iter().take(20) {
+        let _ = write!(message, "\n  {}", blocked_path_word(path));
+    }
+    let omitted = blocked.len().saturating_sub(20);
+    if omitted != 0 {
+        let _ = write!(message, "\n  {omitted} more paths omitted");
+        next = format!("inspect all local paths with `git --no-optional-locks -C {dir} status --short --ignored --untracked-files=all`; {next}");
+    }
+    Err(Refusal::new("target-worktree-dirty", message, next))
+}
+
+/// Keep one shell word on one display line, preserving bytes when ordinary quotes cannot do both.
+fn blocked_path_word(path: &[u8]) -> String {
+    if let Ok(word) = std::str::from_utf8(path) {
+        if !word
+            .chars()
+            .any(|c| c.is_control() || crate::github::reads::is_invisible(c))
+        {
+            return shell_word(word);
+        }
+    }
+    let mut word = String::from("$'");
+    for byte in path {
+        let _ = write!(word, "\\{byte:03o}");
+    }
+    word.push('\'');
+    word
 }
 
 /// The target may only have gone forward since it was read.

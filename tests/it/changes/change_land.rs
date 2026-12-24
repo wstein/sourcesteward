@@ -1294,6 +1294,54 @@ fn leased_preview_protects_ignored_local_files() {
 }
 
 #[test]
+fn leased_preview_quotes_blocked_paths_and_counts_omitted_paths() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let paths = ["a space.log", "a,comma.log", "a'quote.log", "a\nline.log"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain((0..21).map(|i| format!("z{i:02}.log")))
+        .collect::<Vec<_>>();
+    for file in &paths {
+        put(&ws, file, "tracked");
+        git(&ws, &["add", "-f", "--", file]);
+    }
+    git(&ws, &["commit", "-qm", "log files"]);
+    json(&ws, &["save", &id], 0);
+    for file in &paths {
+        put(&fx.path, file, "local");
+    }
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let base = main_head(&fx);
+    let before = snapshot(&fx, &ws);
+    let mut args = leased(&id, &head, &base);
+    args.push("--dry-run");
+    let doc = json(&fx.path, &args, 1);
+    let error = &doc["error"];
+    assert_eq!(error["code"], "target-worktree-dirty", "{doc}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.lines().any(|line| line.trim() == "'a space.log'"),
+        "{doc}"
+    );
+    assert!(
+        message.lines().any(|line| line.trim() == "a,comma.log"),
+        "{doc}"
+    );
+    assert!(message.contains("\\012"), "{doc}");
+    assert!(message.contains("5 more"), "{doc}");
+    assert!(
+        error["next"]
+            .as_str()
+            .unwrap()
+            .contains("status --short --ignored"),
+        "{doc}"
+    );
+    assert_eq!(doc["writes"], j!([]));
+    assert_eq!(snapshot(&fx, &ws), before);
+}
+
+#[test]
 fn leased_apply_fast_forwards_a_checked_out_target_beside_an_untouched_local_change() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");
