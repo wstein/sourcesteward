@@ -1534,7 +1534,26 @@ const KEEP: &[&str] = &[
 
 /// Variables whose values may hold secrets: their values are redacted from every error and output.
 /// What a signing program gets beyond `KEEP`.
-const SIGNER_ENV: &[&str] = &["GNUPGHOME", "GPG_TTY", "PINENTRY_USER_DATA"];
+const SIGNER_ENV: &[&str] = &[
+    // where gpg and gpgsm keep their keys and settings
+    "GNUPGHOME",
+    // a pinentry on the terminal (curses, tty): which terminal, and what it can show
+    "GPG_TTY",
+    "TERM",
+    "TERMINFO",
+    // the language and character set of the prompt
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    // a graphical prompt (`DISPLAY` and the askpass variables are in `KEEP`), the keyring, the socket of the agent
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "PINENTRY_USER_DATA",
+];
 
 const SECRET_VARS: &[&str] = &["GH_TOKEN", "GITHUB_TOKEN"];
 
