@@ -73,6 +73,12 @@ impl From<crate::error::Error> for Refusal {
     }
 }
 
+impl From<crate::commit_write::SignError> for Refusal {
+    fn from(e: crate::commit_write::SignError) -> Refusal {
+        Refusal::new(e.code, e.message, e.next)
+    }
+}
+
 /// The result of a command that went through.
 pub(crate) struct Report {
     pub(super) outcome: &'static str,

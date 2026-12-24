@@ -1533,6 +1533,9 @@ const KEEP: &[&str] = &[
 ];
 
 /// Variables whose values may hold secrets: their values are redacted from every error and output.
+/// What a signing program gets beyond `KEEP`.
+const SIGNER_ENV: &[&str] = &["GNUPGHOME", "GPG_TTY", "PINENTRY_USER_DATA"];
+
 const SECRET_VARS: &[&str] = &["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// Bounds of one call.
@@ -2305,6 +2308,25 @@ impl Runner {
             code: status.code(),
             stderr,
         })
+    }
+
+    /// Start a signing program of Git's configuration (`commit_write`): the usual environment plus what gpg needs to
+    /// find its home and the terminal, the usual limits, and no shell. A prompt for a passphrase goes to the terminal.
+    pub(crate) fn run_signer(
+        &self,
+        dir: &Path,
+        program: &std::ffi::OsStr,
+        args: &[OsString],
+        input: Option<&[u8]>,
+    ) -> std::result::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), GitError> {
+        let mut cmd = Command::new(program);
+        cmd.args(args).current_dir(dir).env_clear();
+        for (name, value) in &self.env {
+            if KEEP.iter().chain(SIGNER_ENV).any(|keep| name == keep) {
+                cmd.env(name, value);
+            }
+        }
+        self.exec_in(cmd, &self.limits, input, self.group, "sign", false)
     }
 
     /// Start the command with stdin closed and both streams captured within the limits.

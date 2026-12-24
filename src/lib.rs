@@ -15,6 +15,7 @@ pub mod ci;
 pub use change::record_conflict;
 mod check_runner;
 pub mod cli;
+pub(crate) mod commit_write;
 pub(crate) mod conflict_report;
 pub mod conflicts;
 pub mod dev;

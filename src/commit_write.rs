@@ -1,0 +1,361 @@
+//! The one place that writes a commit stw makes itself, signed where Git is set to sign (`commit.gpgsign`).
+//!
+//! stw builds the object and only the signer runs, with Git's own setting: `gpg.format`, `user.signingkey`, the programs
+//! and `gpg.ssh.defaultKeyCommand`. Every other header, the author, the committer and the dates stay as built. A commit
+//! is signed before any ref, index or file is written, so a failure changes nothing but loose objects. A program named in
+//! the repository's own config is never started. Records under `refs/stw/`, checkpoints and previews are not written here
+//! and stay unsigned.
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use gix::bstr::{BString, ByteSlice};
+use gix::objs::WriteTo;
+use gix::ObjectId;
+
+use crate::git_runner::GitError;
+
+/// The signature header of a SHA-1 repository.
+const HEADER: &str = "gpgsig";
+
+#[derive(Debug)]
+pub(crate) struct SignError {
+    pub code: &'static str,
+    pub message: String,
+    pub next: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    OpenPgp,
+    X509,
+    Ssh,
+}
+
+impl Format {
+    fn name(self) -> &'static str {
+        match self {
+            Format::OpenPgp => "openpgp",
+            Format::X509 => "x509",
+            Format::Ssh => "ssh",
+        }
+    }
+}
+
+struct Setup {
+    format: Format,
+    program: OsString,
+    key: Option<String>,
+    key_command: Option<String>,
+    dir: PathBuf,
+}
+
+/// The signing setting of one repository, read once per operation.
+pub(crate) struct Signer(Option<Setup>);
+
+fn failed(message: impl Into<String>, next: &str) -> SignError {
+    SignError {
+        code: "signing-failed",
+        message: message.into(),
+        next: next.to_string(),
+    }
+}
+
+/// The last value of `section.<sub>.key` for any of the subsections `subs`, and whether the repository itself (its local
+/// or worktree config, also through an include) names it anywhere.
+fn lookup(
+    repo: &gix::Repository,
+    section: &str,
+    subs: &[Option<&str>],
+    key: &str,
+) -> (Option<String>, bool) {
+    let snapshot = repo.config_snapshot();
+    let (mut value, mut own) = (None, false);
+    for found in snapshot.plumbing().sections() {
+        let header = found.header();
+        let sub = header.subsection_name().map(|s| s.to_string());
+        if !header.name().to_string().eq_ignore_ascii_case(section)
+            || !subs.contains(&sub.as_deref())
+        {
+            continue;
+        }
+        if let Some(text) = found.body().value(key) {
+            value = Some(text.to_str_lossy().into_owned());
+            own |= matches!(
+                found.meta().source,
+                gix::config::Source::Local | gix::config::Source::Worktree
+            );
+        }
+    }
+    (value, own)
+}
+
+/// `~/` as Git reads a path setting.
+fn expand(path: &str) -> OsString {
+    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => Path::new(&home).join(rest).into_os_string(),
+        _ => path.into(),
+    }
+}
+
+/// The words of a command line setting: blanks separate, quotes and backslashes keep them.
+fn words(line: &str) -> Vec<String> {
+    let (mut out, mut word, mut quote, mut started) = (Vec::new(), String::new(), None, false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (c, quote) {
+            ('\\', None | Some('"')) => {
+                word.extend(chars.next());
+                started = true;
+            }
+            ('"' | '\'', None) => (quote, started) = (Some(c), true),
+            (c, Some(open)) if c == open => quote = None,
+            (c, None) if c.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            (c, _) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(word);
+    }
+    out
+}
+
+impl Signer {
+    /// The setting of `repo` (a worktree, so that its own config and `includeIf` count).
+    pub(crate) fn load(repo: &gix::Repository) -> Result<Signer, SignError> {
+        let on = repo
+            .config_snapshot()
+            .try_boolean("commit.gpgsign")
+            .map_err(|_| {
+                failed(
+                    "commit.gpgsign is no boolean; nothing was changed",
+                    "git config --show-origin --get commit.gpgsign",
+                )
+            })?
+            .unwrap_or(false);
+        if !on {
+            return Ok(Signer(None));
+        }
+        let format = match lookup(repo, "gpg", &[None], "format").0.as_deref() {
+            None | Some("openpgp") => Format::OpenPgp,
+            Some("x509") => Format::X509,
+            Some("ssh") => Format::Ssh,
+            Some(other) => {
+                return Err(failed(
+                    format!(
+                        "gpg.format {other:?} is not openpgp, x509 or ssh; nothing was changed"
+                    ),
+                    "git config --show-origin --get gpg.format",
+                ))
+            }
+        };
+        let subs: &[Option<&str>] = match format {
+            // `gpg.program` is the older name of `gpg.openpgp.program`
+            Format::OpenPgp => &[None, Some("openpgp")],
+            Format::X509 => &[Some("x509")],
+            Format::Ssh => &[Some("ssh")],
+        };
+        let (program, own_program) = lookup(repo, "gpg", subs, "program");
+        let (key_command, own_command) = match format {
+            Format::Ssh => lookup(repo, "gpg", &[Some("ssh")], "defaultKeyCommand"),
+            _ => (None, false),
+        };
+        if own_program || own_command {
+            return Err(SignError {
+                code: "refused",
+                message: "the repository's own config names a signing program (gpg.program, gpg.<format>.program or \
+                          gpg.ssh.defaultKeyCommand); stw starts only one of your global or system config; nothing was \
+                          changed"
+                    .into(),
+                next: "git config --local --get-regexp '^gpg\\.'".into(),
+            });
+        }
+        let fallback = match format {
+            Format::OpenPgp => "gpg",
+            Format::X509 => "gpgsm",
+            Format::Ssh => "ssh-keygen",
+        };
+        Ok(Signer(Some(Setup {
+            format,
+            program: program.map_or_else(|| fallback.into(), |p| expand(&p)),
+            key: lookup(repo, "user", &[None], "signingkey")
+                .0
+                .filter(|key| !key.is_empty()),
+            key_command,
+            dir: repo.workdir().unwrap_or_else(|| repo.git_dir()).to_owned(),
+        })))
+    }
+
+    /// Write `commit` into `store`, signed where signing is on. Signature headers it came with are dropped.
+    pub(crate) fn write(
+        &self,
+        store: &gix::Repository,
+        mut commit: gix::objs::Commit,
+    ) -> Result<ObjectId, SignError> {
+        let broken = |e: String| failed(format!("writing a commit: {e}"), "git fsck");
+        commit
+            .extra_headers
+            .retain(|(name, _)| name != HEADER && name != "gpgsig-sha256");
+        if let Some(setup) = &self.0 {
+            let mut payload = Vec::new();
+            commit
+                .write_to(&mut payload)
+                .map_err(|e| broken(e.to_string()))?;
+            let signature = setup.sign(&payload, &commit)?;
+            commit.extra_headers.push((HEADER.into(), signature));
+        }
+        store
+            .write_object(&commit)
+            .map(|id| id.detach())
+            .map_err(|e| broken(e.to_string()))
+    }
+}
+
+impl Setup {
+    fn run(
+        &self,
+        program: &OsString,
+        args: &[OsString],
+        input: Option<&[u8]>,
+    ) -> Result<(bool, Vec<u8>, String), SignError> {
+        let shown = Path::new(program).display().to_string();
+        let (status, stdout, stderr) = crate::git_runner::shared()
+            .run_signer(&self.dir, program, args, input)
+            .map_err(|e| {
+                let why = match e {
+                    GitError::NotFound => "the program was not found".to_string(),
+                    other => other.to_string(),
+                };
+                self.error(&shown, &why)
+            })?;
+        Ok((
+            status.success(),
+            stdout,
+            String::from_utf8_lossy(&stderr).into_owned(),
+        ))
+    }
+
+    fn error(&self, program: &str, why: &str) -> SignError {
+        let next = match self.format {
+            Format::Ssh => "ssh-add",
+            _ => "gpg-connect-agent /bye",
+        };
+        let lines: Vec<&str> = why
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("[GNUPG:]"))
+            .take(4)
+            .collect();
+        failed(
+            format!(
+                "the commit could not be signed ({} with {program}): {}; nothing was changed. A passphrase is asked \
+                 only at a terminal; without one the agent must hold the key",
+                self.format.name(),
+                crate::git_runner::redact(&lines.join("; "), &[]),
+            ),
+            next,
+        )
+    }
+
+    fn sign(&self, payload: &[u8], commit: &gix::objs::Commit) -> Result<BString, SignError> {
+        let mut signature = match self.format {
+            Format::Ssh => self.sign_ssh(payload)?,
+            Format::OpenPgp | Format::X509 => {
+                let key = self.key.clone().unwrap_or_else(|| {
+                    format!("{} <{}>", commit.committer.name, commit.committer.email)
+                });
+                let args = ["--status-fd=2", "-bsau", &key].map(OsString::from);
+                let (ok, stdout, stderr) = self.run(&self.program, &args, Some(payload))?;
+                // as Git: the status line says that a signature was made
+                if !ok
+                    || !stderr
+                        .lines()
+                        .any(|l| l.starts_with("[GNUPG:] SIG_CREATED "))
+                {
+                    return Err(
+                        self.error(&Path::new(&self.program).display().to_string(), &stderr)
+                    );
+                }
+                stdout
+            }
+        };
+        signature = signature.replace("\r\n", "\n");
+        Ok(signature.into())
+    }
+
+    /// The key as `ssh-keygen -f` takes it, and whether it is a public key whose private half the agent holds.
+    fn ssh_key(&self, scratch: &Path) -> Result<(OsString, bool), SignError> {
+        let program = Path::new(&self.program).display().to_string();
+        let key = match &self.key {
+            Some(key) => key.clone(),
+            None => {
+                let command = self.key_command.as_deref().map(words).unwrap_or_default();
+                let Some((first, rest)) = command.split_first() else {
+                    return Err(self.error(
+                        &program,
+                        "either user.signingkey or gpg.ssh.defaultKeyCommand needs to be configured",
+                    ));
+                };
+                let args: Vec<OsString> = rest.iter().map(OsString::from).collect();
+                let (ok, stdout, stderr) = self.run(&expand(first), &args, None)?;
+                let line = String::from_utf8_lossy(&stdout);
+                let line = line.lines().next().unwrap_or_default();
+                if !ok || !(line.starts_with("key::") || line.starts_with("ssh-")) {
+                    return Err(self.error(
+                        first,
+                        &format!("gpg.ssh.defaultKeyCommand printed no key: {stderr}"),
+                    ));
+                }
+                line.to_string()
+            }
+        };
+        let literal = key
+            .strip_prefix("key::")
+            .or_else(|| key.starts_with("ssh-").then_some(key.as_str()));
+        let Some(public) = literal else {
+            return Ok((expand(&key), false));
+        };
+        let file = scratch.join("key.pub");
+        std::fs::write(&file, format!("{public}\n"))
+            .map_err(|e| self.error(&program, &e.to_string()))?;
+        Ok((file.into_os_string(), true))
+    }
+
+    fn sign_ssh(&self, payload: &[u8]) -> Result<Vec<u8>, SignError> {
+        let program = Path::new(&self.program).display().to_string();
+        let io = |e: std::io::Error| self.error(&program, &e.to_string());
+        let scratch = tempfile::tempdir().map_err(io)?;
+        let (key, agent) = self.ssh_key(scratch.path())?;
+        let buffer = scratch.path().join("commit");
+        std::fs::write(&buffer, payload).map_err(io)?;
+        let mut args: Vec<OsString> = ["-Y", "sign", "-n", "git", "-f"].map(OsString::from).into();
+        args.push(key);
+        if agent {
+            args.push("-U".into());
+        }
+        args.push(buffer.clone().into_os_string());
+        let (ok, _, stderr) = self.run(&self.program, &args, None)?;
+        if !ok {
+            return Err(self.error(&program, &stderr));
+        }
+        std::fs::read(buffer.with_extension("sig")).map_err(io)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_command_setting_splits_like_a_command_line() {
+        assert_eq!(
+            super::words(r#"ssh-add  -L "a b" 'c\d' e\ f ''"#),
+            ["ssh-add", "-L", "a b", r"c\d", "e f", ""]
+        );
+    }
+}
