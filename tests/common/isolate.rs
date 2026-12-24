@@ -4,8 +4,19 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// Set once this process, or the test process that started it, is isolated: a child keeps what its parent test chose.
+/// Names the marker file in the `HOME` of an isolated test process. The variable alone proves nothing: a process
+/// counts as isolated only while everything in `OWN` lies in that directory.
 pub const MARK: &str = "STW_TEST_ISOLATED";
+const MARK_FILE: &str = ".stw-test-isolated";
+
+/// Where a config, a key or an agent is looked up.
+const OWN: [&str; 5] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GNUPGHOME",
+    "SSH_AUTH_SOCK",
+];
 
 /// What a command with a cleared environment gets back.
 #[allow(dead_code)] // only a test that clears the environment of a command needs it
@@ -45,8 +56,23 @@ extern "C" fn remove_home() {
     }
 }
 
+/// The `HOME` of the isolated run this process belongs to, if it belongs to one: a child test keeps what its parent
+/// test chose inside it.
+pub fn own_home() -> Option<PathBuf> {
+    let mark = PathBuf::from(std::env::var_os(MARK)?);
+    if !mark.is_absolute() || mark.file_name()? != MARK_FILE || !mark.is_file() {
+        return None;
+    }
+    let home = mark.parent()?.to_path_buf();
+    let inside = |name: &str| {
+        std::env::var_os(name).is_some_and(|value| PathBuf::from(value).starts_with(&home))
+    };
+    let system_off = std::env::var_os("GIT_CONFIG_NOSYSTEM").is_some_and(|value| value == "1");
+    (system_off && OWN.into_iter().all(inside)).then_some(home)
+}
+
 fn isolate() {
-    if std::env::var_os(MARK).is_some() {
+    if own_home().is_some() {
         return;
     }
     // the toolchain of a test that compiles lies below the caller's HOME
@@ -70,6 +96,7 @@ fn isolate() {
         })
         .expect("a free name");
     std::fs::write(home.join(".gitconfig"), "").expect("an empty config");
+    std::fs::write(home.join(MARK_FILE), "").expect("the marker");
     for name in DROPPED {
         std::env::remove_var(name);
     }
@@ -80,7 +107,7 @@ fn isolate() {
         ("GIT_CONFIG_NOSYSTEM", "1".into()),
         ("GNUPGHOME", home.join("gnupg").into()),
         ("SSH_AUTH_SOCK", home.join("no-agent").into()),
-        (MARK, "1".into()),
+        (MARK, home.join(MARK_FILE).into()),
     ];
     for (name, value) in set {
         std::env::set_var(name, value);

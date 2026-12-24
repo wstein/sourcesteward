@@ -130,23 +130,30 @@ fn no_test_signs_with_the_config_of_the_caller() {
         return;
     }
     let caller = crate::common::tempdir();
-    let mark = caller.path().join("signed");
+    let mark_of_signer = caller.path().join("signed");
     let program = caller.path().join("signer");
-    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark.display())).unwrap();
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark_of_signer.display())).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let config = format!("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {}\n", program.display());
     std::fs::write(caller.path().join(".gitconfig"), &config).unwrap();
     std::fs::create_dir_all(caller.path().join(".config/git")).unwrap();
     std::fs::write(caller.path().join(".config/git/config"), &config).unwrap();
-    let out = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "harness::no_test_signs_with_the_config_of_the_caller", "--nocapture"])
-        .env_remove(crate::common::isolate::MARK)
-        .env("STW_TEST_GUARD_CHILD", "1")
-        .env("HOME", caller.path())
-        .env("XDG_CONFIG_HOME", caller.path().join(".config"))
-        .env("GIT_CONFIG_GLOBAL", caller.path().join(".gitconfig"))
-        .output()
-        .unwrap();
-    assert!(out.status.success() && !mark.exists(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+    // the caller's environment may carry the mark: not set, any value, and the marker of a real run
+    let real = std::env::var_os(crate::common::isolate::MARK).unwrap();
+    for mark in [None, Some("1".into()), Some(real)] {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "harness::no_test_signs_with_the_config_of_the_caller", "--nocapture"])
+            .env_remove(crate::common::isolate::MARK)
+            .env("STW_TEST_GUARD_CHILD", "1")
+            .env("HOME", caller.path())
+            .env("XDG_CONFIG_HOME", caller.path().join(".config"))
+            .env("GIT_CONFIG_GLOBAL", caller.path().join(".gitconfig"));
+        if let Some(mark) = &mark {
+            child.env(crate::common::isolate::MARK, mark);
+        }
+        let out = child.output().unwrap();
+        assert!(out.status.success() && !mark_of_signer.exists(), "{mark:?}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+    }
 }

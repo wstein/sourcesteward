@@ -49,7 +49,8 @@ fn isolated_metadata_case(test: &str, check: impl FnOnce(&Path)) {
     }
     let root = tempfile::Builder::new()
         .prefix("stw-build-metadata-")
-        .tempdir()
+        // inside the isolated HOME: the child keeps the config this test gives it
+        .tempdir_in(common::isolate::own_home().expect("an isolated HOME"))
         .unwrap();
     let dir = root.path().join("repo");
     std::fs::create_dir(&dir).unwrap();
