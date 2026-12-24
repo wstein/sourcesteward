@@ -1402,7 +1402,8 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
             review(&fx.path, "terra", &["start", &id, "--base", &base], 0);
         }
         let before = git(&fx.path, &["rev-parse", &meta]);
-        if mode == "valid" || mode == "valid-chain" {
+        // "signature": a rewritten commit that is newly signed carries, a signature is no content
+        if matches!(mode, "valid" | "valid-chain" | "signature") {
             let normal = review(&fx.path, "sol", &["carry", "--from", &old, "--to", &new], 1);
             assert_eq!(normal["code"], "range-diff-not-equal");
             let result = review(
