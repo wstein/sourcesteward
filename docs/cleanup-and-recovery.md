@@ -133,6 +133,17 @@ so that saved head, worktree and local state agree. Both are for the owner of a 
 moves, the cached file data of the index is refreshed (a new time stamp alone is no change); a held index lock, or a ref
 lock left by a killed run, is refused with the name of the file. An older `stw` does not read these records.
 
+### A run that moves several refs
+
+A run that moves several branches, saved stands, detached HEADs or Change records at once writes one record
+(`<id>.refs.json`, at most 4096 refs and 512 KiB) and moves all refs in one transaction; the worktrees follow. `stw
+undo` in the worktree where the run ran takes all of it back, the other worktrees included, and `stw redo` puts it
+back. First every ref and worktree is checked: one that moved since, is dirty or has a file in the way refuses the
+whole run, and nothing is written. An interrupted run is finished by the next `stw undo` (or `stw redo`); `--abort`
+closes it only while no ref has moved. Conflict records, autostash refs, claims and the log of record refs are not
+part of it. 0.7.0-dev builds from before this format do not know such records: their `stw undo` can offer an older
+operation, and they remove the holds of a run after a day.
+
 ## `stw redo`
 
 `stw redo` puts back what `stw undo` took back: the newest undo of the current worktree that was not redone, or the

@@ -57,6 +57,17 @@ pub const RETAIN_DAYS: u64 = 30;
 pub const RETAIN_MIN: usize = 50;
 const MAX_RECORD_BYTES: u64 = 4 << 20;
 pub const MAX_REFS: usize = 4096;
+/// A record of a run stays readable for the viewer.
+const MAX_RUN_BYTES: usize = 512 << 10;
+
+/// Is one record able to hold these entries of a run?
+pub fn run_fits(entries: &[Planned]) -> bool {
+    let bytes: usize = entries
+        .iter()
+        .map(|e| 220 + e.name.len() + e.worktree.len())
+        .sum();
+    entries.len() <= MAX_REFS && bytes <= MAX_RUN_BYTES
+}
 
 /// A SIGKILL of this process at a named step of an undo, for the tests of an interrupted undo
 /// (`STW_UNDO_KILL_AT=<step>`). Nothing else reads the variable.
@@ -577,6 +588,16 @@ pub fn hold_prefix(name: &str) -> &'static str {
     }
 }
 
+/// The hold ref of the old value of entry `n` of a record that is no run.
+pub fn hold_before(id: &str, n: u32, name: &str) -> String {
+    format!("{}{id}/{n}", hold_prefix(name))
+}
+
+/// The hold ref of the new value of entry `n` of a record that is no run.
+pub fn hold_after(id: &str, n: u32, name: &str) -> String {
+    format!("{}{id}/{n}-after", hold_prefix(name))
+}
+
 /// Create the ref `name` at `oid` if it does not exist; an existing ref at the same value is fine.
 pub fn create_hold(repo: &gix::Repository, name: &str, oid: ObjectId) -> Result<(), String> {
     let full: gix::refs::FullName = name
@@ -696,7 +717,7 @@ impl Journal {
         worktree: &str,
     ) -> Result<usize, String> {
         let n = self.rec.refs.len() as u32 + 1;
-        let hold = format!("{}{}/{n}", hold_prefix(name), self.rec.id);
+        let hold = hold_before(&self.rec.id, n, name);
         if let Some(b) = before {
             create_hold(repo, &hold, b)?;
         }

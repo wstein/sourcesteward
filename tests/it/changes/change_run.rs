@@ -1,0 +1,348 @@
+//! `stw undo` and `stw redo` of a run: one journal record that moved several refs. The records are written here in
+//! their documented form, since no command of this build writes one with saved stands yet.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+use super::change::{commit, fixture, git, record, reference, start};
+use crate::common::Fx;
+
+const RUN: &str = "restack-20260101T000000Z-0123456789ab";
+
+/// `stw <args> --json` in `dir`; asserts the exit code, unless the process is to be killed at `kill`.
+fn run(dir: &Path, args: &[&str], kill: Option<&str>, exit: i32) -> Value {
+    assert!(dir.is_absolute(), "unconfined");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+    command
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .env("STW_AGENT", "author-1")
+        .env_remove("STW_MODEL")
+        .args(args)
+        .arg("--json");
+    if let Some(step) = kill {
+        command.env("STW_UNDO_KILL_AT", step);
+    }
+    let out = command.output().unwrap();
+    if kill.is_some() {
+        assert_eq!(out.status.code(), None, "{args:?} {kill:?}: {out:?}");
+        return Value::Null;
+    }
+    assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+}
+
+fn rev(dir: &Path, what: &str) -> String {
+    git(dir, &["rev-parse", what])
+}
+
+/// A change with two saved stands.
+struct Stands {
+    id: String,
+    ws: PathBuf,
+    first: String,
+    second: String,
+}
+
+fn stands(fx: &Fx, file: &str) -> Stands {
+    let (id, ws) = start(&fx.path);
+    let first = commit(&ws, file, "one\n", "first");
+    run(&fx.path, &["change", "save", &id], None, 0);
+    let second = commit(&ws, &format!("{file}2"), "two\n", "second");
+    run(&fx.path, &["change", "save", &id], None, 0);
+    Stands {
+        id,
+        ws,
+        first,
+        second,
+    }
+}
+
+/// A run that moved the saved heads of two changes, the record of a third one and a branch.
+struct Fixture {
+    fx: Fx,
+    a: Stands,
+    b: Stands,
+    other: String,
+    meta: [String; 2],
+    branch: [String; 2],
+}
+
+fn journal(fx: &Fx) -> PathBuf {
+    fx.path.join(".git/stw/journal")
+}
+
+fn entry(n: u32, kind: &str, name: &str, before: &str, after: &str, ws: &str) -> Value {
+    let moved = matches!(kind, "stand" | "head");
+    json!({"n": n, "kind": kind, "ref": name, "before": before, "after": after, "state": "completed",
+           "files": if moved {"moved"} else {"untouched"}, "worktree": ws})
+}
+
+/// Write the record and its holds.
+fn write_run(fx: &Fx, entries: &[Value]) {
+    for e in entries {
+        let n = e["n"].as_u64().unwrap();
+        for (suffix, key) in [("", "before"), ("-after", "after")] {
+            let hold = format!("refs/stw/op/{RUN}/{n}{suffix}");
+            git(&fx.path, &["update-ref", &hold, e[key].as_str().unwrap()]);
+        }
+    }
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = since.unwrap().as_micros() as u64;
+    let record = json!({"type": "operation", "schema_version": 2, "id": RUN, "command": "restack", "args": [],
+                        "started": "2026-01-01T00:00:00Z", "started_us": now,
+                        "version": "test", "worktree": fx.path.canonicalize().unwrap(), "change": "",
+                        "state": "completed", "refs": entries, "notes": [], "undo_of": "", "undone_by": ""});
+    fs::create_dir_all(journal(fx)).unwrap();
+    fs::write(
+        journal(fx).join(format!("{RUN}.refs.json")),
+        record.to_string(),
+    )
+    .unwrap();
+}
+
+fn meta_ref(id: &str) -> String {
+    format!("refs/stw/changes/{id}/meta")
+}
+
+fn setup() -> Fixture {
+    let fx = fixture();
+    let a = stands(&fx, "a1");
+    let b = stands(&fx, "b1");
+    let other = stands(&fx, "c1").id;
+    // the record of the third change gets one more fact
+    let before = rev(&fx.path, &meta_ref(&other));
+    let mut facts = record(&fx, &other);
+    facts["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"k": "label", "v": "run", "at": 1}));
+    let file = fx.path.join(".git/next-meta");
+    fs::write(&file, facts.to_string()).unwrap();
+    let after = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta_ref(&other), &after]);
+    let start_of = rev(&fx.path, "HEAD");
+    let tip = commit(&fx.path, "m", "m\n", "main moves");
+    git(&fx.path, &["branch", "extra", &tip]);
+    // the saves of the changes are part of the run, not records of their own
+    for one in fs::read_dir(journal(&fx)).unwrap() {
+        let path = one.unwrap().path();
+        if path.to_string_lossy().ends_with(".stand.json") {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let place = |s: &Stands| s.ws.canonicalize().unwrap().to_str().unwrap().to_string();
+    let head = |s: &Stands| format!("refs/stw/changes/{}/head", s.id);
+    write_run(
+        &fx,
+        &[
+            entry(1, "stand", &head(&a), &a.first, &a.second, &place(&a)),
+            entry(2, "stand", &head(&b), &b.first, &b.second, &place(&b)),
+            entry(3, "meta", &meta_ref(&other), &before, &after, ""),
+            entry(4, "branch", "refs/heads/extra", &start_of, &tip, ""),
+        ],
+    );
+    Fixture {
+        meta: [before, after],
+        branch: [start_of, tip],
+        fx,
+        a,
+        b,
+        other,
+    }
+}
+
+/// Every ref and worktree as before (`old`) or after the run. A stand that comes back is a new commit.
+fn assert_at(t: &Fixture, old: bool) {
+    let side = usize::from(!old);
+    for s in [&t.a, &t.b] {
+        let now = rev(&s.ws, "HEAD");
+        let like = if old { &s.first } else { &s.second };
+        assert_eq!(reference(&t.fx, &s.id, "head"), now);
+        assert_eq!(
+            rev(&s.ws, "HEAD^{tree}"),
+            rev(&s.ws, &format!("{like}^{{tree}}"))
+        );
+        assert_eq!(git(&s.ws, &["status", "--porcelain"]), "");
+    }
+    assert_eq!(rev(&t.fx.path, &meta_ref(&t.other)), t.meta[side]);
+    assert_eq!(rev(&t.fx.path, "refs/heads/extra"), t.branch[side]);
+}
+
+/// What a refused command may not change.
+fn state(t: &Fixture) -> Vec<String> {
+    let mut out = vec![git(&t.fx.path, &["for-each-ref"])];
+    out.extend([&t.a.ws, &t.b.ws].map(|ws| rev(ws, "HEAD")));
+    out
+}
+
+#[test]
+fn undo_takes_back_every_ref_of_a_run_and_redo_puts_them_back() {
+    let t = setup();
+    let plan = run(&t.fx.path, &["undo", "--dry-run"], None, 0);
+    assert_eq!(plan["outcome"], "planned", "{plan}");
+    assert_at(&t, false);
+    let done = run(&t.fx.path, &["undo"], None, 0);
+    let undo = done["operation"].as_str().unwrap().to_string();
+    assert_at(&t, true);
+    assert!(journal(&t.fx).join(format!("{undo}.refs.json")).exists());
+    let listed = run(&t.fx.path, &["oplog", "operations"], None, 0);
+    let listed = listed.to_string();
+    for kind in ["stand", "meta", "branch"] {
+        assert!(listed.contains(&format!("\"kind\":\"{kind}\"")), "{listed}");
+    }
+    run(&t.fx.path, &["doctor", "records"], None, 0);
+    run(&t.fx.path, &["redo"], None, 0);
+    assert_at(&t, false);
+    run(&t.fx.path, &["undo"], None, 0);
+    assert_at(&t, true);
+    run(&t.fx.path, &["doctor", "records"], None, 0);
+    // holds of blobs survive a garbage collection
+    git(&t.fx.path, &["gc", "-q", "--prune=now"]);
+    git(&t.fx.path, &["fsck"]);
+    run(&t.fx.path, &["redo"], None, 0);
+    assert_at(&t, false);
+}
+
+#[test]
+fn a_ref_that_moved_since_leaves_every_ref_of_the_run() {
+    let t = setup();
+    git(&t.fx.path, &["branch", "-f", "extra", &t.a.first]);
+    let before = state(&t);
+    let no = run(&t.fx.path, &["undo"], None, 1);
+    assert_eq!(no["error"]["code"], "moved-since", "{no}");
+    assert_eq!(state(&t), before);
+}
+
+#[test]
+fn one_dirty_worktree_leaves_every_ref_of_the_run() {
+    let t = setup();
+    fs::write(t.b.ws.join("b1"), "changed\n").unwrap();
+    let before = state(&t);
+    let no = run(&t.fx.path, &["undo"], None, 1);
+    assert_eq!(no["error"]["code"], "dirty-worktree", "{no}");
+    assert_eq!(state(&t), before);
+}
+
+#[test]
+fn a_run_belongs_to_the_worktree_it_ran_in() {
+    let t = setup();
+    let before = state(&t);
+    let no = run(&t.a.ws, &["undo", RUN], None, 1);
+    assert_eq!(no["error"]["code"], "foreign-operation", "{no}");
+    assert_eq!(state(&t), before);
+    run(&t.a.ws, &["undo", RUN, "--force"], None, 0);
+    assert_at(&t, true);
+}
+
+#[test]
+fn an_undo_of_a_run_that_was_killed_is_finished_by_the_next_one() {
+    for step in [
+        "after-prepare",
+        "before-refs",
+        "run-after-refs",
+        "run-between-worktrees",
+        "before-finish",
+        "after-finish",
+    ] {
+        let t = setup();
+        run(&t.fx.path, &["undo"], Some(step), 0);
+        run(&t.fx.path, &["undo"], None, 0);
+        assert_at(&t, true);
+        run(&t.fx.path, &["redo"], None, 0);
+        assert_at(&t, false);
+    }
+}
+
+#[test]
+fn abort_closes_a_run_of_which_nothing_moved_and_finishes_one_that_moved() {
+    let t = setup();
+    run(&t.fx.path, &["undo"], Some("after-prepare"), 0);
+    run(&t.fx.path, &["undo", "--abort"], None, 0);
+    assert_at(&t, false);
+    run(&t.fx.path, &["undo"], Some("run-after-refs"), 0);
+    run(&t.fx.path, &["undo", "--abort"], None, 0);
+    assert_at(&t, true);
+}
+
+#[test]
+fn a_record_of_a_run_that_does_not_fit_is_damaged_and_moves_nothing() {
+    let t = setup();
+    let file = journal(&t.fx).join(format!("{RUN}.refs.json"));
+    let good: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let before = state(&t);
+    let cases: [(&str, Value); 4] = [
+        ("unknown kind", json!({"kind": "tag"})),
+        ("ref of another kind", json!({"kind": "meta"})),
+        (
+            "a change twice",
+            json!({"kind": "meta", "ref": meta_ref(&t.a.id), "files": "untouched"}),
+        ),
+        (
+            "a tag as branch",
+            json!({"kind": "branch", "ref": "refs/tags/v1", "files": "untouched"}),
+        ),
+    ];
+    for (what, change) in cases {
+        let mut bad = good.clone();
+        for (key, value) in change.as_object().unwrap() {
+            bad["refs"][1][key] = value.clone();
+        }
+        fs::write(&file, bad.to_string()).unwrap();
+        let no = run(&t.fx.path, &["undo", RUN], None, 1);
+        assert_eq!(no["error"]["code"], "not-found", "{what}: {no}");
+        assert_eq!(state(&t), before, "{what}");
+    }
+}
+
+#[test]
+fn a_run_moves_the_head_of_a_worktree_and_a_checked_out_branch_with_their_files() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let saved = commit(&ws, "h", "one\n", "first");
+    run(&fx.path, &["change", "save", &id], None, 0);
+    let moved = commit(&ws, "h2", "two\n", "second");
+    let start_of = rev(&fx.path, "HEAD");
+    let tip = commit(&fx.path, "m", "m\n", "main moves");
+    for one in fs::read_dir(journal(&fx)).unwrap() {
+        let path = one.unwrap().path();
+        if path.to_string_lossy().ends_with(".stand.json") {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let place = |p: &Path| p.canonicalize().unwrap().to_str().unwrap().to_string();
+    let mut branch = entry(
+        2,
+        "branch",
+        "refs/heads/main",
+        &start_of,
+        &tip,
+        &place(&fx.path),
+    );
+    branch["files"] = json!("moved");
+    write_run(
+        &fx,
+        &[
+            entry(1, "head", "HEAD", &saved, &moved, &place(&ws)),
+            branch,
+        ],
+    );
+    let at = |ws_at: &str, main_at: &str| {
+        assert_eq!(rev(&ws, "HEAD"), ws_at);
+        assert_eq!(rev(&fx.path, "refs/heads/main"), main_at);
+        assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    };
+    for step in [None, Some("before-reset"), Some("after-reset")] {
+        if step.is_some() {
+            run(&fx.path, &["undo"], step, 0);
+        }
+        run(&fx.path, &["undo"], None, 0);
+        at(&saved, &start_of);
+        assert!(!ws.join("h2").exists() && !fx.path.join("m").exists());
+        run(&fx.path, &["redo"], None, 0);
+        at(&moved, &tip);
+        assert!(ws.join("h2").exists() && fx.path.join("m").exists());
+    }
+}

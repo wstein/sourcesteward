@@ -83,17 +83,6 @@ pub(super) fn journaled_meta(
     if moves.is_empty() {
         return Ok(None);
     }
-    if moves.len() > journal::MAX_REFS {
-        return Err(Refusal::new(
-            "too-many-refs",
-            format!(
-                "{} records are more than one operation holds ({}); nothing was written",
-                moves.len(),
-                journal::MAX_REFS
-            ),
-            "stw change --all",
-        ));
-    }
     let name = |one: &MetaMove| {
         let namespace = if one.closed { CLOSED } else { LIVE };
         format!("{namespace}{}/meta", one.cid)
@@ -102,9 +91,6 @@ pub(super) fn journaled_meta(
     if !moves.iter().all(|one| seen.insert(&one.cid)) {
         return Err(Refusal::failed("a run names a change twice"));
     }
-    let operation = journal::new_id(command);
-    let mut record =
-        journal::Journal::begin(&ctx.repo, operation.clone(), command, worktree, "");
     let entries: Vec<journal::Planned> = moves
         .iter()
         .map(|one| journal::Planned {
@@ -116,6 +102,19 @@ pub(super) fn journaled_meta(
             kind: Some(journal::RefKind::Meta),
         })
         .collect();
+    if !journal::run_fits(&entries) {
+        return Err(Refusal::new(
+            "too-many-refs",
+            format!(
+                "{} records are more than one operation holds; nothing was written",
+                moves.len()
+            ),
+            "stw change --all",
+        ));
+    }
+    let operation = journal::new_id(command);
+    let mut record =
+        journal::Journal::begin(&ctx.repo, operation.clone(), command, worktree, "");
     record
         .prepare_refs(&ctx.repo, &entries)
         .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was written")))?;
@@ -135,4 +134,82 @@ pub(super) fn journaled_meta(
     }
     journal::retain(&ctx.repo, journal::now_secs());
     written.map(|()| Some(operation))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    const IDS: [&str; 2] = ["GAAAAAAAAAAA", "HBBBBBBBBBBB"];
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    fn blob(dir: &Path, text: &str) -> ObjectId {
+        std::fs::write(dir.join(".git/blob"), text).unwrap();
+        let id = git(dir, &["hash-object", "-w", ".git/blob"]);
+        ObjectId::from_hex(id.as_bytes()).unwrap()
+    }
+
+    fn metas(dir: &Path) -> Vec<String> {
+        IDS.map(|id| git(dir, &["rev-parse", &format!("{LIVE}{id}/meta")]))
+            .into()
+    }
+
+    #[test]
+    fn the_records_of_a_run_move_together_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        git(path, &["init", "-q"]);
+        git(path, &["config", "user.name", "t"]);
+        git(path, &["config", "user.email", "t@example.invalid"]);
+        let moves = IDS.map(|cid| {
+            let before = blob(path, &format!("old {cid}"));
+            let name = format!("{LIVE}{cid}/meta");
+            git(path, &["update-ref", &name, &before.to_string()]);
+            MetaMove {
+                cid: cid.into(),
+                closed: false,
+                before,
+                after: blob(path, &format!("new {cid}")),
+            }
+        });
+        let ctx = Ctx::open(path).ok().unwrap();
+        let none = journaled_meta(&ctx, "backfill-records", &ctx.top, &[]);
+        assert!(none.ok().unwrap().is_none());
+        let id = journaled_meta(&ctx, "backfill-records", &ctx.top, &moves)
+            .ok()
+            .unwrap()
+            .unwrap();
+        let after: Vec<String> = moves.iter().map(|m| m.after.to_string()).collect();
+        assert_eq!(metas(path), after);
+        let record = journal::load(&ctx.repo, &id).unwrap().unwrap();
+        assert!(record.is_run() && record.state == journal::STATE_COMPLETED);
+        let file = format!(".git/stw/journal/{id}.refs.json");
+        assert!(path.join(file).exists());
+        let holds = git(path, &["for-each-ref", "refs/stw/op/"]);
+        assert_eq!(holds.lines().count(), 4);
+
+        // the second run finds the records moved: nothing is written
+        let Err(refusal) = journaled_meta(&ctx, "backfill-records", &ctx.top, &moves) else {
+            panic!("a run over moved records was not refused");
+        };
+        assert_eq!(failure(refusal).0, "moved-since");
+        assert_eq!(metas(path), after);
+        let failed = journal::list(&ctx.repo)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.state == journal::STATE_FAILED)
+            .count();
+        assert_eq!(failed, 1);
+    }
 }
