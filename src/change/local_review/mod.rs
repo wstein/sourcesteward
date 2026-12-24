@@ -3,11 +3,12 @@ mod actor;
 mod commands;
 mod policy;
 mod record_json;
-pub(super) use commands::{
-    carry_after_reword, carry_after_rewrite, carry_after_stamp, pending_request, published_gate, reviewed_landing,
-};
 pub(crate) use commands::Command;
-pub(crate) use commands::{topic_review, TopicReview};
+pub(crate) use commands::{TopicReview, topic_review};
+pub(super) use commands::{
+    carry_after_reword, carry_after_rewrite, carry_after_stamp, pending_request, published_gate,
+    reviewed_landing,
+};
 mod repository_status;
 mod store;
 pub(super) enum RecordCheck {
@@ -41,7 +42,7 @@ mod worktrees;
 pub(super) use worktrees::dirty_files_in;
 pub(crate) use worktrees::{has_dirty_change, report as worktrees_report};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, Issue>;
 
@@ -122,7 +123,7 @@ pub(super) fn label_owners(ctx: &super::Ctx, cid: &str) -> super::Result<Vec<Str
                 "unreadable-record",
                 error.message,
                 format!("stw review status {cid}"),
-            ))
+            ));
         }
     }
     Ok(owners)

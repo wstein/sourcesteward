@@ -289,104 +289,107 @@ impl Command {
                 let saved = crate::change::autosave_for_review(ctx, &subject.change.id)?;
                 let for_error = saved.clone();
                 let result = (move || -> Result<Value> {
-                if saved.is_some() {
-                    subject = versions::resolve(ctx, Some(&subject.change.id))?;
-                }
-                let _lock = if expect_head.is_some() {
-                    let lock = ctx.lock(&subject.change.id)?;
-                    subject = versions::resolve(ctx, Some(&subject.change.id))?;
-                    Some(lock)
-                } else {
-                    None
-                };
-                require_open(&subject)?;
-                crate::change::meta::require_not_postponed(&subject.change)?;
-                if reviewers.len() > 32 || !reviewers.iter().all(|id| super::actor::valid_agent(id))
-                {
-                    return Err(Issue::new(2, "usage", "invalid reviewers"));
-                }
-                let ps = subject.current(ps)?;
-                let base = if let Some(expected) = &expect_head {
-                    if exact(expected)? != ps.head || subject.change.head != ps.head {
-                        return Err(Issue::new(
-                            1,
-                            "review-head-moved",
-                            "the current saved head differs from --expect-head",
-                        ));
+                    if saved.is_some() {
+                        subject = versions::resolve(ctx, Some(&subject.change.id))?;
                     }
-                    let base = exact(base.as_deref().unwrap_or_default())?;
-                    if ctx.repo.merge_base(base, ps.head)?.map(|id| id.detach()) != Some(base)
-                        || base == ps.head
+                    let _lock = if expect_head.is_some() {
+                        let lock = ctx.lock(&subject.change.id)?;
+                        subject = versions::resolve(ctx, Some(&subject.change.id))?;
+                        Some(lock)
+                    } else {
+                        None
+                    };
+                    require_open(&subject)?;
+                    crate::change::meta::require_not_postponed(&subject.change)?;
+                    if reviewers.len() > 32
+                        || !reviewers.iter().all(|id| super::actor::valid_agent(id))
                     {
-                        return Err(Issue::new(
-                            1,
-                            "review-base-mismatch",
-                            "--base must be a strict ancestor of the reviewed head",
-                        ));
+                        return Err(Issue::new(2, "usage", "invalid reviewers"));
                     }
-                    base
-                } else {
-                    explicit_base(ctx, base.as_deref(), ps.base)?
-                };
-                // the target of the request, else every branch the work could go to
-                let targets = match &into {
-                    Some(into) => ctx.reference(into)?.into_iter().collect(),
-                    None => Vec::new(),
-                };
-                require_no_conflict(ctx, &subject.change, targets, ps.head)
-                    .map_err(gate_issue)?;
-                let patch_id = policy::patch_id(ctx, base, ps.head)?;
-                let state = if wip { "wip" } else { "open" };
-                let head = ps.head;
-                let id = &subject.change.id;
-                if let Some(target) = into {
-                    if !target.starts_with("refs/heads/") || ctx.reference(&target)? != Some(base) {
-                        return Err(Issue::new(
-                            1,
-                            "review-target-moved",
-                            "the full local target ref differs from --base",
-                        ));
+                    let ps = subject.current(ps)?;
+                    let base = if let Some(expected) = &expect_head {
+                        if exact(expected)? != ps.head || subject.change.head != ps.head {
+                            return Err(Issue::new(
+                                1,
+                                "review-head-moved",
+                                "the current saved head differs from --expect-head",
+                            ));
+                        }
+                        let base = exact(base.as_deref().unwrap_or_default())?;
+                        if ctx.repo.merge_base(base, ps.head)?.map(|id| id.detach()) != Some(base)
+                            || base == ps.head
+                        {
+                            return Err(Issue::new(
+                                1,
+                                "review-base-mismatch",
+                                "--base must be a strict ancestor of the reviewed head",
+                            ));
+                        }
+                        base
+                    } else {
+                        explicit_base(ctx, base.as_deref(), ps.base)?
+                    };
+                    // the target of the request, else every branch the work could go to
+                    let targets = match &into {
+                        Some(into) => ctx.reference(into)?.into_iter().collect(),
+                        None => Vec::new(),
+                    };
+                    require_no_conflict(ctx, &subject.change, targets, ps.head)
+                        .map_err(gate_issue)?;
+                    let patch_id = policy::patch_id(ctx, base, ps.head)?;
+                    let state = if wip { "wip" } else { "open" };
+                    let head = ps.head;
+                    let id = &subject.change.id;
+                    if let Some(target) = into {
+                        if !target.starts_with("refs/heads/")
+                            || ctx.reference(&target)? != Some(base)
+                        {
+                            return Err(Issue::new(
+                                1,
+                                "review-target-moved",
+                                "the full local target ref differs from --base",
+                            ));
+                        }
                     }
-                }
-                // the owner of the work goes into the request: it must not depend on a claim that goes
-                let work_owner = crate::change::claim::work_owner_of(ctx, id);
-                let entry = append(
-                    ctx,
-                    &actor,
-                    &subject,
-                    ps,
-                    base,
-                    json!({"kind":"request", "owner":work_owner,
-                        "state":state, "reviewers":reviewers, "deliver":deliver, "note":"", "patch_id":patch_id,
-                        "title":policy::title(subject.change.name()),
-                    }),
-                    |_, _| Ok(()),
-                )?;
-                // a request for a named reviewer hands the Change to that reviewer, who is at work now
-                let claim = match reviewers.first().filter(|_| !wip) {
+                    // the owner of the work goes into the request: it must not depend on a claim that goes
+                    let work_owner = crate::change::claim::work_owner_of(ctx, id);
+                    let entry = append(
+                        ctx,
+                        &actor,
+                        &subject,
+                        ps,
+                        base,
+                        json!({"kind":"request", "owner":work_owner,
+                            "state":state, "reviewers":reviewers, "deliver":deliver, "note":"", "patch_id":patch_id,
+                            "title":policy::title(subject.change.name()),
+                        }),
+                        |_, _| Ok(()),
+                    )?;
+                    // a request for a named reviewer hands the Change to that reviewer, who is at work now
+                    let claim = match reviewers.first().filter(|_| !wip) {
                     Some(reviewer) => crate::change::claim::handover(ctx, id, reviewer, head)
                         .ok()
                         .map(|taken| json!({"claim":taken.claim, "handed_over_from":taken.replaced})),
                     None => None,
                 };
-                let mut doc = json!({
-                    "v":1, "request":entry, "patch_id":patch_id,
-                    "summary": format!("review request: head={head} base={base} patch-id={patch_id} subject=change:{id} ps={}", ps.number),
-                    "commands":{"worktree":format!("git worktree add --detach <path> {head}"),
-                        "post":format!("stw review post --head {head} --vote Code-Review=+2 --body-file RATIONALE")},
-                });
-                if let Some(claim) = claim {
-                    doc["claim"] = claim["claim"].clone();
-                    doc["handed_over_from"] = claim["handed_over_from"].clone();
-                }
-                warn_left_unsaved(ctx, id, &head, &mut doc);
-                if let Some((row, line)) = saved {
-                    doc["auto_save"] = row;
-                    if let Some(summary) = doc["summary"].as_str() {
-                        doc["summary"] = json!(format!("{}\n{summary}", line.trim_end()));
+                    let mut doc = json!({
+                        "v":1, "request":entry, "patch_id":patch_id,
+                        "summary": format!("review request: head={head} base={base} patch-id={patch_id} subject=change:{id} ps={}", ps.number),
+                        "commands":{"worktree":format!("git worktree add --detach <path> {head}"),
+                            "post":format!("stw review post --head {head} --vote Code-Review=+2 --body-file RATIONALE")},
+                    });
+                    if let Some(claim) = claim {
+                        doc["claim"] = claim["claim"].clone();
+                        doc["handed_over_from"] = claim["handed_over_from"].clone();
                     }
-                }
-                Ok(doc)
+                    warn_left_unsaved(ctx, id, &head, &mut doc);
+                    if let Some((row, line)) = saved {
+                        doc["auto_save"] = row;
+                        if let Some(summary) = doc["summary"].as_str() {
+                            doc["summary"] = json!(format!("{}\n{summary}", line.trim_end()));
+                        }
+                    }
+                    Ok(doc)
                 })();
                 // a refusal after the save still reports what the save wrote
                 result.map_err(|mut error| {
@@ -720,8 +723,10 @@ impl Command {
             Self::Inbox { all, .. } => inbox(ctx, &actor, &refs, all),
             Self::Check { change, .. } => {
                 let (id, head, verdict) = submittable(ctx, change.as_deref(), false)?;
-                Ok(json!({"v":1, "subject":format!("change:{id}"), "head":head.to_string(),
-                    "judgment":verdict,"submittable":true}))
+                Ok(
+                    json!({"v":1, "subject":format!("change:{id}"), "head":head.to_string(),
+                    "judgment":verdict,"submittable":true}),
+                )
             }
             Self::Carry {
                 from,
@@ -1756,7 +1761,7 @@ pub(crate) fn topic_review(repo: &std::path::Path, change: &str) -> TopicReview 
             return TopicReview::Clear {
                 verdict,
                 head: head.to_string(),
-            }
+            };
         }
         Err(issue) => issue,
     };
@@ -1782,15 +1787,24 @@ pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change:
         let review = Review::from_subject(ctx, &subject, &history)?;
         let view = review.overview(ps);
         Ok(ps.head == subject.change.head
-            && review.rows(ps.head).iter().any(|row| row["kind"] == "request")
+            && review
+                .rows(ps.head)
+                .iter()
+                .any(|row| row["kind"] == "request")
             && !view.ready()
             && !view.blocking()
-            && !matches!(view.assessment.verdict, "findings" | "clear" | "clear-carried"))
+            && !matches!(
+                view.assessment.verdict,
+                "findings" | "clear" | "clear-carried"
+            ))
     })();
     checked.map_err(|issue| {
         crate::change::Refusal::new(
             "review-unreadable",
-            format!("the review cannot be read ({}: {})", issue.code, issue.message),
+            format!(
+                "the review cannot be read ({}: {})",
+                issue.code, issue.message
+            ),
             format!("stw review status {cid}"),
         )
     })
@@ -1836,7 +1850,9 @@ fn carried_chain_clean(
     for _ in 0..=crate::review::MAX_LINKS {
         let view = review.overview(current);
         if view.blocking() || view.assessment.verdict == "findings" {
-            return Err(broken("the carried CLEAR passes over FINDINGS or an open blocker"));
+            return Err(broken(
+                "the carried CLEAR passes over FINDINGS or an open blocker",
+            ));
         }
         if view.assessment.verdict == "clear" {
             return Ok(());
@@ -2069,7 +2085,8 @@ fn blocker_text(ctx: &Ctx, change: &Change, code: &str) -> (String, String) {
             format!("stw change save {id}"),
         ),
         "work-heads-unknown" => (
-            "the worktree has no HEAD reflog: its own commits cannot be told from a moved HEAD".to_owned(),
+            "the worktree has no HEAD reflog: its own commits cannot be told from a moved HEAD"
+                .to_owned(),
             format!("stw change show {id}"),
         ),
         _ => (
@@ -2313,7 +2330,9 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         if !view.assessment.model.is_empty() { row["author_model"] = json!(view.assessment.model); }
         Ok(row)
     }).collect();
-    let short = crate::change::shortid::Index::load(ctx)?.short(&review.subject.change.id).to_string();
+    let short = crate::change::shortid::Index::load(ctx)?
+        .short(&review.subject.change.id)
+        .to_string();
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "short_id":short, "title":review.title(),
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
@@ -2447,8 +2466,7 @@ pub(super) fn attention(
             }
         }
         "open"
-            if !owner
-                && matches!(view.assessment.verdict, "no-review" | "unverified-author") =>
+            if !owner && matches!(view.assessment.verdict, "no-review" | "unverified-author") =>
         {
             if view.previous_reviewers.contains(actor_id) {
                 "re-review"
