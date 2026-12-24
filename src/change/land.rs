@@ -301,19 +301,23 @@ pub(super) fn ignored_in_the_way(
     from: ObjectId,
     to: ObjectId,
 ) -> Result<Vec<String>> {
-    Ok(ignored_paths(ctx, ws, from, to)?
+    let written = changed_paths(ctx, from, to)?;
+    Ok(ignored_paths(ws, &written)
+        .map_err(Refusal::failed)?
         .into_iter()
         .take(20)
         .map(|path| String::from_utf8_lossy(&path).into_owned())
         .collect())
 }
 
-fn ignored_paths(ctx: &Ctx, ws: &Path, from: ObjectId, to: ObjectId) -> Result<Vec<Vec<u8>>> {
-    let written = changed_paths(ctx, from, to)?;
+fn ignored_paths(
+    ws: &Path,
+    written: &BTreeSet<Vec<u8>>,
+) -> std::result::Result<Vec<Vec<u8>>, String> {
     let folders: BTreeSet<&[u8]> = written.iter().flat_map(|p| parents(p)).collect();
     let ignored = git_runner::shared()
         .run(ws, Op::Worktree(WorktreeOp::Untracked { ignored: true }))
-        .map_err(|e| Refusal::failed(format!("git ls-files: {e}")))?
+        .map_err(|e| format!("git ls-files: {e}"))?
         .stdout;
     Ok(ignored
         .split(|b| *b == 0)
@@ -496,7 +500,7 @@ fn require_clean_for(
                 .any(|t| t == d || inside(t, d) || inside(d, t))
         })
         .collect();
-    let ignored = ignored_paths(ctx, dir, old, new)?;
+    let ignored = ignored_paths(dir, &touched).map_err(Refusal::failed)?;
     let dir = blocked_path_word(dir.as_os_str().as_encoded_bytes());
     let mut next = if ignored.is_empty() {
         "commit, stash or remove those changes there, then retry".to_owned()
