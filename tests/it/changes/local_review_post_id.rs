@@ -101,6 +101,10 @@ fn id_spellings_match_review_check_and_historical_needs_the_flag() {
     review(&fx.path, &as_agent("terra", &["start", &id]), 0);
     let new = commit(&worktree, "new", "new\n", "New work");
     change(&worktree, &["save", &id], 0);
+    git(&fx.path, &["branch", "review-tip", &new]);
+    let posted = post(&fx.path, Some("refs/heads/review-tip"), &new, &[], 0);
+    assert_eq!(posted["entry"]["subject"], format!("change:{id}"));
+    assert_eq!(posted["entry"]["head"], new);
     let lower = id.to_lowercase();
     let prefixed = format!("change:{id}");
     for spelling in [&id, &lower, &prefixed] {
