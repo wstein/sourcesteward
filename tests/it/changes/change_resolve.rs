@@ -1558,3 +1558,37 @@ fn a_folder_that_cannot_be_read_is_named() {
     let out = change(&fx.path, &["resolve", &id, "--abort"], 0);
     assert_eq!(read(&moved_to(&out), "w/own"), "own\n", "{out}");
 }
+
+#[test]
+fn abort_refuses_a_file_it_cannot_move_out_of_its_folder_before_it_keeps_anything() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    std::fs::create_dir(ws.join("q")).unwrap();
+    commit(&ws, "q/x", "saved\n", "Add q/x");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "g", "both\n");
+    std::fs::create_dir_all(ws.join("q")).unwrap();
+    std::fs::write(ws.join("q/x"), "own\n").unwrap();
+    let mode = |mode| {
+        std::fs::set_permissions(ws.join("q"), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o555);
+    let out = stw(&fx.path, &["resolve", &id, "--abort", "--json"]);
+    let kept = backups(&fx, &id);
+    mode(0o755);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "resolve-unsupported", "{doc}");
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("q/x") && message.contains("writable"),
+        "{message}"
+    );
+    assert!(kept.is_empty(), "{kept:?}");
+    assert_eq!(read(&ws, "q/x"), "own\n");
+    change(&fx.path, &["resolve", &id, "--abort"], 0);
+}

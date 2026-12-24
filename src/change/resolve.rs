@@ -263,6 +263,20 @@ fn require_movable(cid: &str, worktree: &Worktree, risk: &BTreeMap<String, Strin
         if full.symlink_metadata().is_err() {
             continue;
         }
+        // the move takes the name out of its folder
+        if let Some(folder) = full.parent() {
+            use rustix::fs::Access;
+            if rustix::fs::access(folder, Access::WRITE_OK | Access::EXEC_OK).is_err() {
+                let folder = folder.strip_prefix(&worktree.path).unwrap_or(folder);
+                return Err(refusal(
+                    top,
+                    format!(
+                        "cannot be moved: the folder {} is not writable; make it writable",
+                        display_text(&p2s(folder))
+                    ),
+                ));
+            }
+        }
         match holds_link_to_data(&full) {
             Ok(false) => {}
             Ok(true) => {
