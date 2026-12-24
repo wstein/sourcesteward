@@ -574,6 +574,62 @@ fn the_range_is_the_one_git_sees_where_the_shallow_file_lists_a_commit_with_its_
 }
 
 #[test]
+fn the_squash_subjects_include_the_parent_hidden_only_on_main() {
+    let (fx, _, base, tip, _, _) = listed_parent_world();
+    let mut subjects = stw::tidy_squash::branch_commits(&fx.repo(), base, tip)
+        .unwrap()
+        .subjects;
+    subjects.sort();
+    assert_eq!(subjects, [b"t1".to_vec(), b"y".to_vec()]);
+}
+
+#[test]
+fn the_rebase_side_keeps_the_parent_hidden_only_on_main() {
+    let (fx, y, base, tip, _, _) = listed_parent_world();
+    let side = stw::tidy_rebase::branch_side(&fx.repo(), base, tip).unwrap();
+    assert_eq!(side.commits, [y, tip]);
+}
+
+#[test]
+fn a_listed_tip_does_not_prove_its_parent_was_merged() {
+    let (fx, y, base, _, _, _) = listed_parent_world();
+    fx.remote("main", base);
+    fx.origin_head("main");
+    fx.branch("main", base);
+    fx.set_head("main");
+    fx.checkout_head();
+    fx.branch("parent", y);
+    let plan = plan_of(&fx);
+    assert_eq!(get(&plan, "parent").decision, "review");
+}
+
+#[test]
+fn tracking_counts_follow_the_visible_upstream_history() {
+    let (fx, _, base, tip, _, _) = listed_parent_world();
+    fx.remote("main", base);
+    fx.origin_head("main");
+    fx.branch("main", base);
+    fx.set_head("main");
+    fx.checkout_head();
+    fx.branch("topic", tip);
+    fx.remote("topic", base);
+    fx.track("topic");
+    let plan = plan_of(&fx);
+    assert_eq!(
+        get(&plan, "topic").track.as_deref(),
+        Some("[ahead 2, behind 1]")
+    );
+}
+
+#[test]
+fn the_base_patch_walk_stops_at_a_listed_tip() {
+    let (fx, _, base, tip, _, _) = listed_parent_world();
+    let patches = unmatched_of(&fx, base, tip);
+    assert!(patches.base_cut);
+    assert_eq!(patches.commits.len(), 2);
+}
+
+#[test]
 fn a_shallow_plan_counts_the_branch_commits_visible_in_git() {
     let (fx, _, b0, t1, _, _) = listed_parent_world();
     fx.remote("main", b0);
@@ -636,6 +692,7 @@ fn a_listed_merge_commit_with_both_parents_there_is_a_boundary_and_no_delete() {
     fx.checkout_head();
     fx.branch("mrg", e);
     make_shallow(&fx, &[m1, mg], &[]);
+    assert_eq!(stw::repo::range_commits(&fx.repo(), mg, m1).unwrap(), [mg]);
     let p = plan_of(&fx);
     let b = get(&p, "mrg");
     assert_eq!((b.decision, b.proof), ("review", "shallow-history"));
