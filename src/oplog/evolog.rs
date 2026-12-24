@@ -220,6 +220,15 @@ pub fn evolog(ctx: &Ctx, arg: &str, limit: usize) -> Result<Evolog> {
         if let Some(rows) = store::read_reflog_file(&ctx.common.join("logs").join(l)) {
             for r in rows.iter().filter(|r| is_rewrite(&r.message)) {
                 compared += 1;
+                // A rebase that drops every commit ends directly at its onto
+                // commit. There is no rewritten commit for the hook to report.
+                if r.message.starts_with("rebase (finish): ")
+                    && r.message
+                        .rsplit_once(" onto ")
+                        .is_some_and(|(_, onto)| onto.len() == 40 && onto == r.new)
+                {
+                    continue;
+                }
                 if news.contains(&r.new) {
                     continue;
                 }

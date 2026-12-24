@@ -1036,6 +1036,31 @@ fn without_a_log_the_evolog_has_one_node_and_says_why() {
 }
 
 #[test]
+fn a_rebase_that_drops_the_entire_side_has_no_uncovered_rewrite() {
+    let fx = Fx::new();
+    let [a, b, c] = three(&fx);
+    fx.branch("x", c);
+    let finish = format!("rebase (finish): refs/heads/x onto {c}");
+    reflog(
+        &fx,
+        "refs/heads/x",
+        &[
+            (
+                &a.to_string(),
+                &b.to_string(),
+                1_800_000_100,
+                "commit (amend): second",
+            ),
+            (&b.to_string(), &c.to_string(), 1_800_000_200, &finish),
+        ],
+    );
+    oplog(&fx, "events.log", "2026-01-01T00:00:00Z\tinstall\n");
+    let v = json(&fx, &["evolog", "x"]);
+    assert_eq!(v["gaps"]["uncovered_rewrites"], 1, "{v}");
+    assert!(!v["gaps"].to_string().contains("rebase (finish)"), "{v}");
+}
+
+#[test]
 fn a_reflog_rewrite_without_a_hook_pair_is_uncovered() {
     let fx = Fx::new();
     let [a, b, c] = three(&fx);
