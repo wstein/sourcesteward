@@ -1229,6 +1229,8 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
         "base",
         "signature",
         "header",
+        "committer-mail",
+        "encoding",
     ] {
         let fx = fixture();
         let (id, worktree) = start(&fx.path);
@@ -1268,7 +1270,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 commit(&worktree, "two", "two\n", &amended);
                 commit(&worktree, "one", "one\n", &amended);
             }
-            "signature" | "header" => {
+            "signature" | "header" | "committer-mail" | "encoding" => {
                 let raw = git(&worktree, &["cat-file", "commit", &old]);
                 let (headers, _) = raw.split_once("\n\n").unwrap();
                 let mut lines = headers
@@ -1283,7 +1285,18 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                     lines.push(" fake");
                     lines.push(" -----END SSH SIGNATURE-----");
                 }
-                let raw = format!("{}\n\n{amended}\n", lines.join("\n"));
+                let mut raw = format!("{}\n\n{amended}\n", lines.join("\n"));
+                // one fact of the commit that is not its message: the committer's mail, or how the text is encoded
+                let committer = lines
+                    .iter()
+                    .find(|line| line.starts_with("committer "))
+                    .unwrap();
+                if mode == "committer-mail" {
+                    raw = raw.replacen(committer, &committer.replacen('<', "<other-", 1), 1);
+                } else if mode == "encoding" {
+                    let both = format!("{committer}\nencoding ISO-8859-1");
+                    raw = raw.replacen(committer, &both, 1);
+                }
                 let file = fx.path.join("synthetic-commit");
                 fs::write(&file, raw).unwrap();
                 let oid = git(
@@ -1397,7 +1410,14 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
         let new = git(&worktree, &["rev-parse", "HEAD"]);
         if matches!(
             mode,
-            "intermediate-tree" | "count" | "merge" | "signature" | "header" | "valid-chain"
+            "intermediate-tree"
+                | "count"
+                | "merge"
+                | "signature"
+                | "header"
+                | "valid-chain"
+                | "committer-mail"
+                | "encoding"
         ) {
             review(&fx.path, "terra", &["start", &id, "--base", &base], 0);
         }
