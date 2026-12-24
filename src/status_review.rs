@@ -91,6 +91,9 @@ fn proposed_target(
         };
         let mut matching = merged().filter(|parent| sha.is_empty() || parent.head_sha == sha);
         let Some(parent) = matching.next() else {
+            if !observed.is_complete() {
+                return Err("partial parent history: base commit match not established".into());
+            }
             let mut candidates = merged();
             if let Some(parent) = candidates.next() {
                 if candidates.next().is_none() {
@@ -814,6 +817,22 @@ mod retarget_reason_tests {
         assert_eq!(
             reason,
             "parent #2 merged; ancestor #3 does not match the base commit"
+        );
+    }
+
+    #[test]
+    fn retarget_reason_distinguishes_incomplete_parent_history() {
+        let reason = proposed_target(&child(), SLUG, &[], |_| {
+            Read::Observed(Observed {
+                items: Vec::new(),
+                pages: 1,
+                incomplete: Some("read interrupted".into()),
+            })
+        })
+        .unwrap_err();
+        assert_eq!(
+            reason,
+            "partial parent history: base commit match not established"
         );
     }
 }
