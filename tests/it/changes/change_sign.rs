@@ -1006,3 +1006,49 @@ fn a_commit_of_selected_hunks_is_signed_or_not_made() {
         }
     }
 }
+
+/// `absorb` and `rewrite reword` sign what they write; a branch on those commits leaves them the change's own.
+#[test]
+fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
+    for rewrite in ["absorb", "reword"] {
+        let s = signing();
+        s.ssh("ed25519");
+        for name in ["c", "d"] {
+            fs::write(s.ws.join(name), format!("{name}\n")).unwrap();
+            git(&s.ws, &["add", name]);
+            git(&s.ws, &["commit", "-qm", name]);
+        }
+        let run = |args: &[&str]| -> Value {
+            let out = s.command(&s.ws).arg("change").args(args).arg("--json").output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{rewrite} {args:?}: {out:?}");
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        let below = git(&s.ws, &["rev-parse", "HEAD~1"]);
+        if rewrite == "absorb" {
+            fs::write(s.ws.join("c"), "fixed\n").unwrap();
+            git(&s.ws, &["add", "c"]);
+            let plan = run(&["absorb"]);
+            let sum = plan["plan_sum"].as_str().unwrap_or_else(|| panic!("{plan}"));
+            run(&["absorb", "--apply", "--plan-sum", sum]);
+        } else {
+            s.save(0);
+            let below = git(&s.ws, &["rev-parse", "HEAD~1"]);
+            let plan = run(&["rewrite", "reword", &below, "-m", "c again"]);
+            let sum = plan["plan_sum"].as_str().unwrap_or_else(|| panic!("{plan}"));
+            run(&["rewrite", "reword", &below, "-m", "c again", "--apply", "--plan-sum", sum]);
+        }
+        let written = git(&s.ws, &["rev-parse", "HEAD~1"]);
+        assert_ne!(written, below, "{rewrite}");
+        assert!(s.object(&written).contains("gpgsig"), "{rewrite}");
+        git(&s.ws, &["branch", "-f", &format!("backup-{rewrite}")]);
+        // a commit without the line on top: the save has to write above the bookmarked commits
+        fs::write(s.ws.join("e"), "e\n").unwrap();
+        git(&s.ws, &["add", "e"]);
+        git(&s.ws, &["commit", "-qm", "e"]);
+        s.save(0);
+        assert_eq!(git(&s.ws, &["rev-list", "--count", "main..HEAD"]), "4", "{rewrite}");
+        for rev in ["HEAD", "HEAD~1", "HEAD~2", "HEAD~3"] {
+            assert!(s.object(rev).contains("gpgsig"), "{rewrite} {rev}: {}", s.object(rev));
+        }
+    }
+}

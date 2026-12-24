@@ -461,3 +461,30 @@ fn change_commit_succeeds_in_such_a_line_and_only_the_save_refuses() {
     let (code, message) = refused(&held.fx.path, &["change", "save", &held.id]);
     assert_eq!(code, HELD, "{message}");
 }
+
+/// An empty commit of the change does not stop the advised commands, and the `^` in them is quoted.
+#[test]
+fn the_advised_commands_take_empty_commits_and_quote_the_parent() {
+    let (held, x) = shaped("middle");
+    git(&held.ws, &["commit", "-q", "--allow-empty", "-m", "own empty"]);
+    let (_, message) = refused(&held.fx.path, &["change", "save", &held.id]);
+    assert_eq!(message.matches(&format!("'{}^'", x[0])).count(), 2, "{message}");
+    let before = subjects(&held);
+    assert_eq!(follow(&held, "empty", "git rebase --no-update-refs --exec"), 1);
+    assert_eq!(subjects(&held), before);
+}
+
+/// A reflog entry of a fold whose old head is gone says nothing about the commits below its new head.
+#[test]
+fn a_fold_whose_old_head_is_gone_does_not_make_the_line_own() {
+    let (held, _) = shaped("middle");
+    let admin = git(&held.ws, &["rev-parse", "--absolute-git-dir"]);
+    let head = git(&held.ws, &["rev-parse", "HEAD"]);
+    let log = Path::new(&admin).join("logs/HEAD");
+    let gone = "1".repeat(head.len());
+    let mut entries = fs::read_to_string(&log).unwrap();
+    entries.push_str(&format!("{gone} {head} T <t@example.com> 0 +0000\tabsorb: gone\n"));
+    fs::write(&log, entries).unwrap();
+    let (code, message) = refused(&held.fx.path, &["change", "save", &held.id]);
+    assert_eq!(code, HELD, "{message}");
+}

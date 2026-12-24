@@ -123,10 +123,10 @@ pub fn made_here(repo: &gix::Repository, admin: &Path) -> BTreeSet<ObjectId> {
             continue;
         }
         made.insert(entry.new);
-        if action(&entry.subject) != "absorb" {
+        // a walk with an old head that is gone from the repository would hide nothing: only the new head counts
+        if action(&entry.subject) != "absorb" || !repo.has_object(entry.old) {
             continue;
         }
-        // a head that is gone from the repository proves nothing more
         if let Ok(walk) = repo.rev_walk([entry.new]).with_hidden([entry.old]).all() {
             made.extend(walk.take(REFLOG_LIMIT).filter_map(|info| Some(info.ok()?.id)));
         }

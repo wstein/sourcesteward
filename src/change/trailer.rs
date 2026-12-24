@@ -521,10 +521,11 @@ pub(super) fn require_unbroken(
     };
     // `replace`: a line that names another Change gives way
     let adopt = format!(
-        "git rebase --no-update-refs --exec 'git -c trailer.Stw-Id.ifexists=replace commit --amend --no-edit \
-         --trailer \"Stw-Id: {cid}\"' {lowest_other}^"
+        "git rebase --no-update-refs --exec 'git -c trailer.Stw-Id.ifexists=replace commit --amend --allow-empty \
+         --no-edit --trailer \"Stw-Id: {cid}\"' '{lowest_other}^'"
     );
-    let drop = format!("git rebase --no-update-refs --onto {bottom}^ {top}");
+    // quoted: zsh with `extendedglob` reads a bare `^` as a pattern
+    let drop = format!("git rebase --no-update-refs --onto '{bottom}^' {top}");
     Err(Refusal::new(
         HELD_CODE,
         format!(
