@@ -1676,6 +1676,8 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```text
 The journal of operations that `stw undo` takes back, newest last; read-only
 
+Readers accept 4- and 12-digit ID suffixes. Before using 12-digit IDs in a shared journal, upgrade every reader to a version containing f020b2b or later.
+
 Usage: stw oplog operations [OPTIONS]
 
 Options:
