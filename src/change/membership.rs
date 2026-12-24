@@ -3,7 +3,7 @@
 //!
 //! A record lists a commit through its `commits` facts (written when it lands: the numbers on the target) or because
 //! the commit lies on a walk from its head, predecessors or kept commits down to a base.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use gix::ObjectId;
