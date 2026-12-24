@@ -131,3 +131,19 @@ fn the_working_model_is_a_page_of_the_site_and_is_linked_from_the_readme() {
     let index = fs::read_to_string(root.join("site/content/docs/_index.md")).unwrap();
     assert!(index.contains("(working-model/)"));
 }
+
+#[test]
+fn the_glossary_is_one_list_in_alphabetical_order() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/glossary.md");
+    let text = fs::read_to_string(path).unwrap();
+    assert!(!text.lines().any(|line| line.starts_with("## ")));
+    let terms: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("- **")?.split_once("**"))
+        .map(|(term, _)| term.to_lowercase())
+        .collect();
+    assert!(terms.len() >= 20, "found only {} terms", terms.len());
+    let mut sorted = terms.clone();
+    sorted.sort();
+    assert_eq!(terms, sorted);
+}
