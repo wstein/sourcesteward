@@ -1532,7 +1532,6 @@ const KEEP: &[&str] = &[
     "WHR_WORKSPACE_NAME",
 ];
 
-/// Variables whose values may hold secrets: their values are redacted from every error and output.
 /// What a signing program gets beyond `KEEP`.
 const SIGNER_ENV: &[&str] = &[
     // where gpg and gpgsm keep their keys and settings
@@ -1555,6 +1554,7 @@ const SIGNER_ENV: &[&str] = &[
     "PINENTRY_USER_DATA",
 ];
 
+/// Variables whose values may hold secrets: their values are redacted from every error and output.
 const SECRET_VARS: &[&str] = &["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// Bounds of one call.
