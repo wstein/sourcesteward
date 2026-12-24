@@ -540,6 +540,20 @@ in the worktree that the record lacks; run `stw change save`), `uncommitted-work
 Change is ignored. `stw sync` (a run, not a plan) does the same for the open Changes of each repository and prints
 `reconciled N changes`; it sends nothing.
 
+## Fill in the landed lists of old records: `stw change backfill-records`
+
+```sh
+stw change backfill-records [--into REF] [--json]
+```
+
+Records of changes that an older `stw` landed have no list of their commits on the target. This command only shows
+what such a list would be; it writes nothing. Each record gets `fill` with its commits or `skip` with a reason:
+`has-list`, `not-landed`, `no-target` (the record names no target and `--into` is missing), `target-gone`,
+`no-commit-names-it` (also a squash merge without a line) or `unreadable-record`. The rule is that of a landing: the
+commits of the target above a base of the record whose only `Stw-Id` line names the change. The bases are tried from
+the newest to the oldest, and the output names the one used (`base`, `earlier_base`). Commits of the work without a
+`Stw-Id` line are never listed; `unlisted` names those that no other record has. `plan_sum` names the list.
+
 ## Preview a Change landing
 
 Use the full commit IDs of the reviewed work and the expected target, together

@@ -12,6 +12,7 @@ pub(crate) mod change_kept_rewritten;
 pub(crate) mod change_meta;
 pub(crate) mod change_land;
 pub(crate) mod change_lookup;
+mod change_backfill;
 mod change_membership;
 mod change_postponed;
 pub(crate) mod change_publish;

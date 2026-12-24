@@ -4,6 +4,7 @@
 mod absorb;
 mod args;
 pub(crate) mod author;
+mod backfill;
 pub(crate) mod claim;
 mod clone_cmd;
 mod close;
@@ -121,6 +122,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Resolve { .. }) => "change resolve",
         Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Reconcile { .. }) => "change reconcile",
+        Some(ChangeCommand::BackfillRecords { .. }) => "change backfill-records",
         Some(ChangeCommand::Publish { .. }) => "change publish",
         Some(ChangeCommand::Reopen { .. }) => "change reopen",
         Some(ChangeCommand::Purge { .. }) => "change purge",
@@ -360,6 +362,7 @@ fn execute(
         Some(ChangeCommand::Reconcile { ids, into, dry_run }) => {
             reconcile::run(&ctx, &ids, reconcile::Options { into, dry_run })
         }
+        Some(ChangeCommand::BackfillRecords { into }) => backfill::run(&ctx, into.as_deref()),
         Some(ChangeCommand::Land {
             id,
             into,

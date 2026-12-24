@@ -57,6 +57,16 @@ Exit codes:
 
 --json prints one JSON object with \"schema_version\", \"command\", \"outcome\", \"writes\" and \"next\".";
 
+/// Long help of `stw change backfill-records`.
+pub(crate) const BACKFILL_HELP: &str = "\
+A change that an older `stw` landed has no list of the commits that it put on the target; `land` and `reconcile`
+write one now. This command shows which closed records would get one, and with which commits: those of the target
+above a base of the record whose only `Stw-Id` line names the change. The target is the one the record names, else
+--into; nothing is guessed. The bases are tried from the newest to the oldest. A record is skipped with the reason
+`has-list`, `not-landed`, `no-target`, `target-gone`, `no-commit-names-it` or `unreadable-record`. Commits of the
+work without a `Stw-Id` line are never listed; those that no other record has are named. This command only shows:
+it writes nothing.";
+
 /// Long help of `stw change reconcile`.
 pub(crate) const RECONCILE_HELP: &str = "\
 A change that reached its target without `stw change land` (a fast-forward merge in another work tree, a

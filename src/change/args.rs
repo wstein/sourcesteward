@@ -259,6 +259,13 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Read-only: show which records of landed changes would get the list of their commits on the target
+    #[command(name = "backfill-records", after_help = help::BACKFILL_HELP)]
+    BackfillRecords {
+        /// Target for a record that names none: branch or full ref
+        #[arg(long, value_name = "BRANCH")]
+        into: Option<String>,
+    },
     /// Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
     Publish {
         /// Change id or a unique prefix of at least 4 characters

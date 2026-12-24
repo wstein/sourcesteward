@@ -2039,27 +2039,28 @@ Reads the open changes (no subcommand): a change is the unit of work instead of 
 Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
-  start      Changes the repository: a new change and its detached worktree in .worktrees/
-  set        Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
-  save       Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
-  repair     Changes a change: judge the stored edges again and mark those that replaced their old head
-  commit     Changes the worktree: commit staged files with the Change's Stw-Id trailer
-  absorb     Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
-  rewrite    Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
-  check      Reads the worktree: verify Change trailers above an exact base and print the review head
-  list       Reads the open changes (the same as `stw change`)
-  prepare    Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
-  rebase     Changes the repository: replay the saved commits of a change onto a branch; a conflict is kept and does not stop it
-  resolve    Changes the repository: open the oldest conflict of a change in its worktree; --done takes the edited files, --abort leaves it open
-  land       Changes the repository: move the target to the work of a change (fast-forward only) and close it
-  reconcile  Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
-  publish    Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
-  label      Reads or modifies repository-local Change labels
-  abandon    Changes the repository: close a change without landing it and remove its worktree
-  reopen     Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
-  purge      Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
-  show       Reads one change with its history, by its id or by one of its commits
-  help       Print this message or the help of the given subcommand(s)
+  start             Changes the repository: a new change and its detached worktree in .worktrees/
+  set               Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
+  save              Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
+  repair            Changes a change: judge the stored edges again and mark those that replaced their old head
+  commit            Changes the worktree: commit staged files with the Change's Stw-Id trailer
+  absorb            Changes the worktree or topic branch: fold the staged changes into your own commits (a plan; --apply folds)
+  rewrite           Changes the worktree: change the commits of an open Change (a plan; --apply carries it out)
+  check             Reads the worktree: verify Change trailers above an exact base and print the review head
+  list              Reads the open changes (the same as `stw change`)
+  prepare           Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
+  rebase            Changes the repository: replay the saved commits of a change onto a branch; a conflict is kept and does not stop it
+  resolve           Changes the repository: open the oldest conflict of a change in its worktree; --done takes the edited files, --abort leaves it open
+  land              Changes the repository: move the target to the work of a change (fast-forward only) and close it
+  reconcile         Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
+  backfill-records  Read-only: show which records of landed changes would get the list of their commits on the target
+  publish           Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
+  label             Reads or modifies repository-local Change labels
+  abandon           Changes the repository: close a change without landing it and remove its worktree
+  reopen            Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
+  purge             Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
+  show              Reads one change with its history, by its id or by one of its commits
+  help              Print this message or the help of the given subcommand(s)
 
 Options:
       --all
@@ -2763,6 +2764,43 @@ Not reconciled, with a warning: an abandoned change (ignored), a change with com
 (`unsaved-work`, run `save`), a worktree with uncommitted files, and a target that cannot be read.
 `stw sync` runs the same check for the
 open changes and prints `reconciled N changes`.
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change backfill-records`
+
+```text
+Read-only: show which records of landed changes would get the list of their commits on the target
+
+Usage: stw change backfill-records [OPTIONS]
+
+Options:
+      --into <BRANCH>
+          Target for a record that names none: branch or full ref
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+A change that an older `stw` landed has no list of the commits that it put on the target; `land` and `reconcile`
+write one now. This command shows which closed records would get one, and with which commits: those of the target
+above a base of the record whose only `Stw-Id` line names the change. The target is the one the record names, else
+--into; nothing is guessed. The bases are tried from the newest to the oldest. A record is skipped with the reason
+`has-list`, `not-landed`, `no-target`, `target-gone`, `no-commit-names-it` or `unreadable-record`. Commits of the
+work without a `Stw-Id` line are never listed; those that no other record has are named. This command only shows:
+it writes nothing.
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

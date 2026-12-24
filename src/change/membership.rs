@@ -367,7 +367,20 @@ pub(super) fn unlisted(
     let Some(target) = ctx.reference(target_ref)? else {
         return Ok(Vec::new());
     };
-    let base = change.base()?;
+    let without = lineless_on(ctx, tips, change.base()?, target)?;
+    if without.is_empty() {
+        return Ok(Vec::new());
+    }
+    of_no_other(ctx, &Membership::read(ctx)?, &change.id, without)
+}
+
+/// The commits above `base` up to the `tips` that `target` has and that have no `Stw-Id` line, merges aside.
+pub(super) fn lineless_on(
+    ctx: &Ctx,
+    tips: &[ObjectId],
+    base: ObjectId,
+    target: ObjectId,
+) -> Result<BTreeSet<ObjectId>> {
     let mut without = BTreeSet::new();
     for tip in tips {
         for commit in range_commits(&ctx.repo, *tip, base)? {
@@ -379,18 +392,19 @@ pub(super) fn unlisted(
             }
         }
     }
-    if without.is_empty() {
-        return Ok(Vec::new());
-    }
-    let membership = Membership::read(ctx)?;
+    Ok(without)
+}
+
+/// Of `commits`, those that no record but the one of `cid` lists.
+pub(super) fn of_no_other(
+    ctx: &Ctx,
+    membership: &Membership,
+    cid: &str,
+    commits: BTreeSet<ObjectId>,
+) -> Result<Vec<ObjectId>> {
     let mut out = Vec::new();
-    for commit in without {
-        if membership
-            .of(ctx, commit)?
-            .ids
-            .iter()
-            .all(|id| *id == change.id)
-        {
+    for commit in commits {
+        if membership.of(ctx, commit)?.ids.iter().all(|id| id == cid) {
             out.push(commit);
         }
     }
