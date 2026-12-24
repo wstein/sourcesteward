@@ -1239,6 +1239,27 @@ fn leased_preview_of_a_checked_out_target_is_read_only() {
 }
 
 #[test]
+fn leased_preview_protects_ignored_local_files() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "x.log", "tracked");
+    git(&ws, &["add", "-f", "x.log"]);
+    git(&ws, &["commit", "-qm", "log"]);
+    json(&ws, &["save"], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let base = main_head(&fx);
+    put(&fx.path, "x.log", "local notes");
+    let before = snapshot(&fx, &ws);
+    let mut args = leased(&id, &head, &base);
+    args.push("--dry-run");
+    let doc = json(&fx.path, &args, 1);
+    assert_eq!(doc["error"]["code"], "target-worktree-dirty", "{doc}");
+    assert_eq!(doc["writes"], j!([]));
+    assert_eq!(snapshot(&fx, &ws), before);
+    assert_eq!(fs::read_to_string(fx.path.join("x.log")).unwrap(), "local notes");
+}
+
+#[test]
 fn leased_apply_fast_forwards_a_checked_out_target_beside_an_untouched_local_change() {
     let fx = repo();
     let (id, ws, head) = change_with(&fx, "one");

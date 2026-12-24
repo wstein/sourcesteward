@@ -467,7 +467,7 @@ fn require_clean_for(
     let inside = |outer: &[u8], inner: &[u8]| {
         inner.len() > outer.len() && inner.starts_with(outer) && inner[outer.len()] == b'/'
     };
-    let blocked: Vec<String> = dirty
+    let mut blocked: Vec<String> = dirty
         .iter()
         .filter(|d| {
             touched
@@ -477,6 +477,8 @@ fn require_clean_for(
         .take(20)
         .map(|d| String::from_utf8_lossy(d).into_owned())
         .collect();
+    blocked.extend(ignored_in_the_way(ctx, dir, old, new)?);
+    blocked.truncate(20);
     if blocked.is_empty() {
         return Ok(());
     }
