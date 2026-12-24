@@ -3,6 +3,7 @@
 //! `reopen` moves it back. `purge` empties the trash by age and size: a plan first, then `--apply --plan-sum`.
 //! It deletes only folders directly below the trash, never through a link, and never one that a git
 //! registration or an open change ties to another place.
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -232,7 +233,15 @@ impl Options {
 }
 
 fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
-    let live = ctx.ids(LIVE)?;
+    collect_with_live(ctx, options, at, &ctx.ids(LIVE)?)
+}
+
+fn collect_with_live(
+    ctx: &Ctx,
+    options: &Options,
+    at: u64,
+    live: &BTreeSet<String>,
+) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     for entry in fs::read_dir(dir(ctx)).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -534,6 +543,31 @@ mod tests {
         // the name of a worktree that an older version moved here
         assert!(parse("W7RX2G077QV4-20251219T094500Z").is_some());
         assert!(parse("junk-20251219T094500Z").is_none());
+    }
+
+    #[test]
+    fn purge_plan_keeps_a_live_change_omitted_from_the_listing() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let cid = "W7RX2G077QV40";
+        let reference = repo.git_dir().join(format!("{LIVE}{cid}/meta"));
+        fs::create_dir_all(reference.parent().unwrap()).unwrap();
+        let oid = repo.write_blob(b"fixture metadata").unwrap();
+        fs::write(reference, format!("{oid}\n")).unwrap();
+        let ctx = Ctx::open(temp.path()).unwrap_or_else(|e| panic!("{}", e.message));
+        let at = 1_766_137_500;
+        fs::create_dir_all(dir(&ctx).join(format!("{cid}-{}", stamp(at)))).unwrap();
+        let options = Options {
+            older_days: Some(0),
+            max_size: 0,
+        };
+
+        // Model the stale snapshot as an empty listing while the direct ref stays readable.
+        let items = collect_with_live(&ctx, &options, at, &BTreeSet::new())
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].keep, Some("change-open"));
+        assert!(items[0].delete.is_none());
     }
 
     #[test]
