@@ -308,7 +308,9 @@ fn work_that_the_target_has_with_the_same_content_is_listed_by_content() {
     let doc = plan(&fx, &[]);
     let row = row(&doc, &id(1));
     assert_eq!(row["source"], "content", "{doc}");
-    assert_eq!(set(&row["commits"]), twins.iter().cloned().collect(), "{doc}");
+    // in the order of the target, newest first
+    let newest_first: Vec<&String> = twins.iter().rev().collect();
+    assert_eq!(row["commits"], json!(newest_first), "{doc}");
     assert_eq!(row["lineless_from_target"], 0, "{doc}");
     assert_eq!(doc["by_content"], 1, "{doc}");
     let out = super::change::stw(&fx.path, &["backfill-records"]);

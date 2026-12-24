@@ -145,6 +145,8 @@ impl Row {
 struct Target {
     tip: ObjectId,
     commits: Vec<ObjectId>,
+    /// Where each commit stands in the walk of the target: the order of a list.
+    order: HashMap<ObjectId, usize>,
     /// The commits whose message names a change, by the id named.
     named: HashMap<String, Vec<ObjectId>>,
     /// The commits by their patch, read when the first record needs them.
@@ -160,8 +162,10 @@ fn read_target(ctx: &Ctx, tip: ObjectId) -> Result<Target> {
             named.entry(cid).or_default().push(*commit);
         }
     }
+    let order = commits.iter().enumerate().map(|(n, c)| (*c, n)).collect();
     Ok(Target {
         tip,
+        order,
         commits,
         named,
         patches: None,
@@ -403,6 +407,8 @@ impl Planner<'_> {
             row.skip = None;
             row.source = Some("content");
             row.from_target = found.iter().filter(|c| own.commits.contains(*c)).count();
+            let order = &self.targets[target_ref].order;
+            found.sort_by_key(|commit| order.get(commit));
             row.commits = found.iter().map(ToString::to_string).collect();
         } else {
             self.lineless(&mut row, &own, own.base, tip)?;
