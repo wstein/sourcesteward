@@ -582,8 +582,7 @@ Which runs are read depends on the answer of GitHub, never on the kind of the to
    (`Actions: Read`). GitHub documents private check-run access for classic tokens with `repo` and GitHub App tokens with `Checks: Read`; it lists no fine-grained personal access token for this endpoint ([GitHub REST reference](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)). Per workflow and event the newest run of
    that commit counts (`created_at`, then `run_attempt`, then `id`); a run of another commit is ignored; the run is classified
    like a check run. This fallback does not filter by branch: a green run of another branch or of a pull request for the same
-   commit can
-   give `green` even when the default branch has no run yet. A later run of the same workflow and event, on the default
+   commit can give `green` even when the default branch has no run yet. A later run of the same workflow and event, on the default
    branch or not, takes the place of that run, whatever its result; runs of another workflow or event can only make
    the class stricter. No run is the class `none`: that says there is no Actions run for the head, not that there is no CI (see
    "What the two ways see"); it is not an error and no finding. `source` is `actions-runs`.
