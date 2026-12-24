@@ -1,0 +1,131 @@
+//! Which change a commit belongs to: the records first, the `Stw-Id` trailer only without them; and the commits a
+//! record lists when its change lands.
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::change::{commit, fixture, git, json, record, start, stw};
+use crate::common::Fx;
+
+fn closed(fx: &Fx, id: &str) -> Value {
+    let blob = git(
+        &fx.path,
+        &["cat-file", "blob", &format!("refs/stw/recovery/{id}/meta")],
+    );
+    serde_json::from_str(&blob).unwrap()
+}
+
+fn facts<'a>(record: &'a Value, kind: &str) -> Vec<&'a Value> {
+    record["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["k"] == kind)
+        .collect()
+}
+
+fn landed(fx: &Fx, id: &str) -> Vec<String> {
+    let record = closed(fx, id);
+    let lists = facts(&record, "commits");
+    assert_eq!(lists.len(), 1, "{record}");
+    assert_eq!(lists[0]["target"], "refs/heads/main", "{record}");
+    let mut out: Vec<String> = lists[0]["v"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    out.sort();
+    out
+}
+
+fn main_commits(fx: &Fx, count: usize) -> Vec<String> {
+    let range = format!("main~{count}..main");
+    let mut out: Vec<String> = git(&fx.path, &["rev-list", &range])
+        .lines()
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out
+}
+
+/// Set the saved head as an old record would have it: without any `stw` in between.
+fn set_head(fx: &Fx, id: &str, commit: &str) {
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), commit],
+    );
+}
+
+fn base_of(fx: &Fx, id: &str) -> String {
+    let record = record(fx, id);
+    facts(&record, "base").last().unwrap()["v"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn message_of(fx: &Fx, commit: &str) -> String {
+    git(&fx.path, &["log", "-1", "--format=%B", commit])
+}
+
+/// A commit with the tree of `ws` HEAD and the parent `parent`, made without moving any ref.
+fn side_commit(ws: &Path, parent: &str, message: &str) -> String {
+    let tree = git(ws, &["rev-parse", "HEAD^{tree}"]);
+    git(ws, &["commit-tree", &tree, "-p", parent, "-m", message])
+}
+
+fn start_at(fx: &Fx, base: &str) -> (String, PathBuf) {
+    let doc = json(&fx.path, &["start", "--name", "upper", "--base", base], 0);
+    (
+        doc["change"]["id"].as_str().unwrap().to_string(),
+        PathBuf::from(doc["change"]["worktree"].as_str().unwrap()),
+    )
+}
+
+#[test]
+fn land_lists_the_numbers_the_commits_have_on_the_target() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    commit(&ws, "two", "2\n", "two");
+    commit(&fx.path, "other", "o\n", "main moves");
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(landed(&fx, &id), main_commits(&fx, 2));
+}
+
+#[test]
+fn reconcile_lists_the_commits_of_a_rebase_merge() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    let two = commit(&ws, "two", "2\n", "two");
+    json(&fx.path, &["save", &id], 0);
+    commit(&fx.path, "other", "o\n", "main moves");
+    git(&fx.path, &["cherry-pick", &one, &two]);
+    let doc = json(
+        &fx.path,
+        &["reconcile", &id, "--into", "refs/heads/main"],
+        0,
+    );
+    assert_eq!(doc["reconciled"], 1, "{doc}");
+    assert_eq!(landed(&fx, &id), main_commits(&fx, 2));
+    let shown = json(&fx.path, &["show", &main_commits(&fx, 1)[0]], 0);
+    assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
+    assert!(shown.to_string().contains("\"record\""), "{shown}");
+}
+
+#[test]
+fn a_landed_list_counts_before_the_saved_work_of_another_record() {
+    let fx = fixture();
+    let (first, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    let (stale, _) = start(&fx.path);
+    json(&fx.path, &["land", &first], 0);
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    // the other record walks main down to its old base and so lists the landed commit too
+    set_head(&fx, &stale, &main);
+    let shown = json(&fx.path, &["show", &main], 0);
+    assert_eq!(shown["change"]["id"], first.as_str(), "{shown}");
+}

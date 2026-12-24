@@ -23,6 +23,7 @@ mod land;
 mod lifecycle;
 pub(crate) mod local_review;
 mod lookup;
+pub(crate) mod membership;
 pub(crate) mod meta;
 mod message;
 mod proof;

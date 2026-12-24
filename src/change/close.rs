@@ -532,6 +532,21 @@ pub fn close(
             closed["reason"] = json!(reason);
         }
         record.add_fact("closed", closed);
+        if let (true, Some(proof)) = (ending.status == "landed", &ending.proof) {
+            let why = if proof["kind"] == "reconcile" {
+                "reconcile"
+            } else {
+                "land"
+            };
+            let target = proof["target_ref"].as_str().unwrap_or_default();
+            let tips = super::proof::work_heads(ctx, &record)?;
+            // a list that cannot be formed does not keep the change open: the walk of the head still lists it
+            if let Ok(Some(fact)) =
+                super::membership::landed_fact(ctx, &record, &tips, target, why)
+            {
+                record.add_fact("commits", fact);
+            }
+        }
         let meta = ctx.write_record(&record.meta)?;
         ctx.update_refs(&moved_refs(ctx, &change, LIVE, CLOSED, meta)?)
     });

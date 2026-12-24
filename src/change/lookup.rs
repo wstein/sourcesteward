@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use gix::bstr::ByteSlice;
 use gix::ObjectId;
 
+use super::membership::{Membership, Source};
 use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{id, printable, Refusal, Result};
 use crate::output::short;
@@ -166,13 +167,6 @@ fn find_commit(ctx: &Ctx, hex: &str) -> Result<Commit> {
     })
 }
 
-/// Where a change lists a commit: its head and predecessors down to a base, along first parents. Every
-/// base the record ever had ends a walk: after a rebase the old line runs into the old base, and what
-/// lies below it belongs to the target.
-fn lists(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Result<bool> {
-    lists_before(ctx, change, wanted, None, &mut WalkMemo::default())
-}
-
 /// What one run has already read for the walks: the predecessor tips of a record and the first parent of a
 /// commit. The overview asks every record about every commit of every open change, so without it the same
 /// refs and objects are read again and again. It lives as long as the run and is never stored.
@@ -182,21 +176,13 @@ pub(super) struct WalkMemo {
     parents: HashMap<ObjectId, Option<ObjectId>>,
 }
 
-/// The overview must distinguish absence from an incomplete competing walk.
-pub(super) fn lists_before(
+/// Where the walks of a record start (head, predecessors, replaced heads, kept commits) and where they end (every
+/// base the record ever had).
+pub(super) fn tips_and_bases(
     ctx: &Ctx,
     change: &Change,
-    wanted: ObjectId,
-    deadline: Option<std::time::Instant>,
     memo: &mut WalkMemo,
-) -> Result<bool> {
-    let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
-    let valid_base = if deadline.is_some() {
-        change.base().is_ok()
-    } else {
-        change.base()?;
-        true
-    };
+) -> Result<(Vec<ObjectId>, HashSet<ObjectId>)> {
     let bases: HashSet<ObjectId> = change
         .facts("base")
         .filter_map(|f| f["v"].as_str())
@@ -227,6 +213,71 @@ pub(super) fn lists_before(
                 .and_then(|s| ObjectId::from_hex(s.as_bytes()).ok()),
         );
     }
+    Ok((tips, bases))
+}
+
+/// The commits that one walk of a record lists, from each tip down to a base along first parents.
+pub(super) fn walked(ctx: &Ctx, change: &Change, memo: &mut WalkMemo) -> Result<Vec<ObjectId>> {
+    change.base()?;
+    let (tips, bases) = tips_and_bases(ctx, change, memo)?;
+    let mut out = Vec::new();
+    for tip in tips {
+        let mut current = tip;
+        for _ in 0..WALK_LIMIT {
+            if bases.contains(&current) {
+                break;
+            }
+            let Some(parent) = first_parent(ctx, current, memo) else {
+                break;
+            };
+            out.push(current);
+            match parent {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The first parent of a commit, remembered; `None`: the commit cannot be read (not remembered).
+fn first_parent(ctx: &Ctx, commit: ObjectId, memo: &mut WalkMemo) -> Option<Option<ObjectId>> {
+    if let Some(parent) = memo.parents.get(&commit) {
+        return Some(*parent);
+    }
+    let parent = ctx
+        .repo
+        .find_commit(commit)
+        .ok()?
+        .parent_ids()
+        .next()
+        .map(|p| p.detach());
+    memo.parents.insert(commit, parent);
+    Some(parent)
+}
+
+/// Where a change lists a commit: its head and predecessors down to a base, along first parents, and what it
+/// landed. Every base the record ever had ends a walk: after a rebase the old line runs into the old base, and what
+/// lies below it belongs to the target.
+/// The overview must distinguish absence from an incomplete competing walk.
+pub(super) fn lists_before(
+    ctx: &Ctx,
+    change: &Change,
+    wanted: ObjectId,
+    deadline: Option<std::time::Instant>,
+    memo: &mut WalkMemo,
+) -> Result<bool> {
+    let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
+    if super::membership::landed_facts(change).any(|(commit, _)| commit == wanted) {
+        return Ok(true);
+    }
+    let valid_base = if deadline.is_some() {
+        change.base().is_ok()
+    } else {
+        change.base()?;
+        true
+    };
+    let (tips, bases) = tips_and_bases(ctx, change, memo)?;
     for tip in tips {
         let mut current = tip;
         // Status may prove an unrelated tip absent even when its recorded
@@ -250,20 +301,11 @@ pub(super) fn lists_before(
                 }
                 return Ok(true);
             }
-            let parent = match memo.parents.get(&current) {
-                Some(parent) => *parent,
-                None => {
-                    // an unreadable commit is not remembered
-                    let Ok(commit) = ctx.repo.find_commit(current) else {
-                        if deadline.is_some() {
-                            return Err(incomplete());
-                        }
-                        break;
-                    };
-                    let parent = commit.parent_ids().next().map(|p| p.detach());
-                    memo.parents.insert(current, parent);
-                    parent
+            let Some(parent) = first_parent(ctx, current, memo) else {
+                if deadline.is_some() {
+                    return Err(incomplete());
                 }
+                break;
             };
             match parent {
                 Some(parent) => current = parent,
@@ -294,38 +336,30 @@ pub(super) struct Found {
 /// The change of a commit, or a refusal that says why there is none.
 pub(super) fn locate(ctx: &Ctx, hex: &str) -> Result<Found> {
     let commit = find_commit(ctx, hex)?;
-    let mut known = ctx.ids(LIVE)?;
-    known.extend(ctx.ids(CLOSED)?);
-    let mut listed: Vec<String> = Vec::new();
-    let mut unreadable: Vec<String> = Vec::new();
-    let mut readable: HashSet<&String> = HashSet::new();
-    for cid in &known {
-        match ctx.load(cid).and_then(|c| lists(ctx, &c, commit.id)) {
-            Ok(yes) => {
-                readable.insert(cid);
-                if yes {
-                    listed.push(cid.clone());
-                }
-            }
-            Err(_) => unreadable.push(cid.clone()),
-        }
-    }
+    let membership = Membership::read(ctx)?;
+    let owner = membership.of(ctx, commit.id)?;
+    let readable = membership.readable();
+    let unreadable: Vec<String> = membership.unreadable().to_vec();
     let mut via: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
-    if listed.is_empty() {
-        for cid in commit.trailer_ids.iter().filter(|c| readable.contains(*c)) {
-            via.insert(cid.clone(), vec!["trailer"]);
+    match owner.source {
+        Source::Unknown => {}
+        Source::Trailer => {
+            for cid in owner.ids.iter().filter(|c| readable.contains(*c)) {
+                via.insert(cid.clone(), vec!["trailer"]);
+            }
         }
-    } else {
-        for cid in listed {
-            let also = commit.trailer_ids.contains(&cid);
-            via.insert(
-                cid,
-                if also {
-                    vec!["record", "trailer"]
-                } else {
-                    vec!["record"]
-                },
-            );
+        Source::Landed | Source::Saved | Source::Derived => {
+            for cid in owner.ids {
+                let also = commit.trailer_ids.contains(&cid);
+                via.insert(
+                    cid,
+                    if also {
+                        vec!["record", "trailer"]
+                    } else {
+                        vec!["record"]
+                    },
+                );
+            }
         }
     }
     let label = short(&commit.id.to_string()).to_string();
