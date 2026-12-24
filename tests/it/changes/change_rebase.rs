@@ -893,3 +893,74 @@ fn rebase_rechecks_the_target_and_the_follows_record_under_the_lock() {
         assert_ne!(value, ahead);
     }
 }
+
+#[test]
+fn the_upper_change_leaves_the_conflict_when_its_base_is_replaced_after_resolution() {
+    for amend in [true, false] {
+        let (fx, lower, ws) = conflicted(
+            "f",
+            &FILE.replace("two", "mine"),
+            Some(&FILE.replace("two", "upstream")),
+        );
+        let conflict = git(&ws, &["rev-parse", "HEAD"]);
+        let (upper, above, _) = on_top(&fx, &conflict, "above");
+        let paths = || change(&fx.path, &["show", &upper], 0)["change"]["conflicts"].clone();
+        assert_eq!(paths(), serde_json::json!([format!("f (from {lower})")]));
+        change(&fx.path, &["resolve", &lower], 0);
+        std::fs::write(ws.join("f"), FILE.replace("two", "both")).unwrap();
+        change(&fx.path, &["resolve", &lower, "--done"], 0);
+        if amend {
+            std::fs::write(ws.join("extra"), "more\n").unwrap();
+            git(&ws, &["add", "extra"]);
+            git(&ws, &["commit", "-q", "--amend", "--no-edit"]);
+            change(&ws, &["save", &lower], 0);
+        } else {
+            upstream(&fx, "later", "later\n");
+            change(&fx.path, &["rebase", &lower], 0);
+        }
+        // Until the upper Change actually moves, it still holds the old form.
+        assert_eq!(paths(), serde_json::json!([format!("f (from {lower})")]));
+        change(&fx.path, &["rebase", &upper], 0);
+        assert_eq!(read(&above, "f"), FILE.replace("two", "both"));
+        assert_eq!(paths(), serde_json::json!([]));
+        change(&fx.path, &["land", &lower], 0);
+        change(&fx.path, &["land", &upper], 0);
+        assert_eq!(read(&fx.path, "above"), "upper\n");
+    }
+}
+
+#[test]
+fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
+    let (fx, lower, ws) = conflicted(
+        "f",
+        &FILE.replace("two", "mine"),
+        Some(&FILE.replace("two", "upstream")),
+    );
+    let conflict = git(&ws, &["rev-parse", "HEAD"]);
+    let (upper, above, _) = on_top(&fx, &conflict, "above");
+    git(&above, &["reset", "--soft", "main"]);
+    git(
+        &above,
+        &["commit", "-qm", &format!("All\n\nStw-Id: {upper}")],
+    );
+    let base = git(&fx.path, &["rev-parse", "main"]);
+    change(&above, &["save", &upper, "--base", &base], 0);
+    let before = git(&above, &["rev-parse", "HEAD"]);
+    let marked = read(&above, "f");
+    upstream(&fx, "f", &FILE.replace("two", "later"));
+    for dry in [true, false] {
+        let mut args = vec!["rebase", &upper, "--onto", "main"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let refused = change(&fx.path, &args, 1);
+        assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
+        assert_eq!(
+            refused["error"]["next"],
+            format!("stw change resolve {lower}"),
+            "{refused}"
+        );
+        assert_eq!(git(&above, &["rev-parse", "HEAD"]), before);
+        assert_eq!(read(&above, "f"), marked);
+    }
+}

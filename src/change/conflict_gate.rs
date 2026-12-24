@@ -132,6 +132,22 @@ fn walk(
                 if let Some(known) = heads.get(&stand) {
                     now = known.clone();
                 }
+                // A rebase replaces the old base. An inherited conflict stays
+                // with that stand if none of its holders came along. Looking for
+                // the exact resolution SHA would miss an amended lower Change.
+                // A squash or an amend is not evidence that the base moved.
+                if fact["kind"] == "rebase"
+                    && fact["replayed"].is_array()
+                    && fact["resolves"].is_null()
+                {
+                    for index in now.clone() {
+                        if records[index].change != change.id
+                            && held(ctx, &holders[index], new)?.is_none()
+                        {
+                            now.remove(&index);
+                        }
+                    }
+                }
                 now.extend(by_history(new)?);
                 // `change resolve` computed these commits again: their conflicts stay behind with the old stand
                 for done in fact["resolves"].as_array().into_iter().flatten() {
@@ -258,7 +274,11 @@ fn records(ctx: &Ctx) -> Result<&[Known]> {
 }
 
 /// Whether one of `commits` is in the history of `tip`; a record may name a commit that is gone.
-fn held(ctx: &Ctx, commits: &[ObjectId], tip: ObjectId) -> Result<Option<ObjectId>> {
+fn held<'a>(
+    ctx: &Ctx,
+    commits: impl IntoIterator<Item = &'a ObjectId>,
+    tip: ObjectId,
+) -> Result<Option<ObjectId>> {
     for commit in commits {
         if ctx.repo.try_find_header(*commit)?.is_some() && is_ancestor(&ctx.repo, *commit, tip)? {
             return Ok(Some(*commit));
@@ -320,6 +340,28 @@ pub(super) fn pending(ctx: &Ctx, change: &Change) -> Result<Vec<Pending>> {
         }
     }
     Ok(found)
+}
+
+/// A rebase replaces the saved base. It must not replay a view, even
+/// when another Change made the conflict and a squash took its marker
+/// blocks into this Change. Only conflicts confined to the base stay behind.
+pub(super) fn replay_blocker(ctx: &Ctx, change: &Change) -> Result<Option<String>> {
+    let base = change.base()?;
+    for known in records(ctx)? {
+        if !open_at(ctx, known, change.head)? {
+            continue;
+        }
+        let inherited = known.record.change != change.id;
+        let targets = if inherited {
+            std::slice::from_ref(&base)
+        } else {
+            &[]
+        };
+        if arrives(ctx, known, targets, change.head)?.is_some() {
+            return Ok(Some(known.record.change.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// The files of `change` that are in conflict at its saved head, sorted. A conflict that the target already has is

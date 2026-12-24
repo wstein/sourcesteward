@@ -357,16 +357,11 @@ fn plan(
             ));
         }
     }
-    // a view is no content: replaying it would nest the markers
-    // The previous base can hold a conflict made by the Change below. Its
-    // resolution replaces that base. Only our own conflict needs resolve here.
-    if !conflict_gate::pending(ctx, change)?.is_empty() {
+    if let Some(owner) = conflict_gate::replay_blocker(ctx, change)? {
         return Err(Refusal::new(
             "conflicted",
-            format!(
-                "{cid} holds an open conflict: it cannot be rebased again before that is resolved"
-            ),
-            format!("stw change resolve {cid}"),
+            format!("{cid} would replay an open conflict of {owner}. Resolve it before rebasing"),
+            format!("stw change resolve {owner}"),
         ));
     }
     let committer =
