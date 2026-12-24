@@ -386,15 +386,23 @@ fn descends(repo: &gix::Repository, tip: ObjectId, ancestor: ObjectId) -> Result
 
 /// Bring the public records of `remote` in: fast-forward only. A record that is equal or ahead locally stays
 /// as it is. A record that both sides moved on differently is refused for all (`divergent-record`) and nothing
-/// moves. Records whose event bodies total more than 1 MiB are skipped and named. The records go through
-/// the private refs `refs/stw/data-incoming/`, which are gone afterwards.
+/// moves. Records whose event bodies total more than 1 MiB are skipped and named. Each fetch uses its own
+/// staging refs and cleans those refs even on a transport or application error. A stopped process can leave
+/// its own namespace behind; later fetches ignore it.
 pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
     let remote = remote_name(remote)?;
-    git_runner::shared()
-        .run(&ctx.top, Op::DataFetch { remote })
-        .map_err(|error| Refusal::failed(format!("fetch of the data store: {error}")))?;
-    let staged = ctx.refs_below(INCOMING)?;
-    let applied = apply_incoming(ctx, &staged);
+    let (run, incoming) = loop {
+        let run = super::id::random();
+        let incoming = format!("{INCOMING}{run:016x}/");
+        if ctx.refs_below(&incoming)?.is_empty() {
+            break (run, incoming);
+        }
+    };
+    let transport = git_runner::shared()
+        .run(&ctx.top, Op::DataFetch { remote, run })
+        .map_err(|error| Refusal::failed(format!("fetch of the data store: {error}")));
+    let staged = ctx.refs_below(&incoming)?;
+    let applied = transport.and_then(|_| apply_incoming(ctx, &incoming, &staged));
     let cleanup: Vec<RefUpdate> = staged
         .iter()
         .map(|(name, oid)| (name.clone(), Some(*oid), None))
@@ -409,12 +417,12 @@ pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
     Ok(fetched)
 }
 
-fn apply_incoming(ctx: &Ctx, staged: &[(String, ObjectId)]) -> Result<Fetched> {
+fn apply_incoming(ctx: &Ctx, prefix: &str, staged: &[(String, ObjectId)]) -> Result<Fetched> {
     let mut edits: Vec<RefUpdate> = Vec::new();
     let mut fetched = Fetched::default();
     let mut divergent = Vec::new();
     for (name, incoming) in staged {
-        let Some(rest) = name.strip_prefix(INCOMING) else {
+        let Some(rest) = name.strip_prefix(prefix) else {
             continue;
         };
         let local = format!("{PREFIX}{rest}");

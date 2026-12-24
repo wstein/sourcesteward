@@ -161,6 +161,10 @@ Data records each have a limit of 1 MiB (1,048,576 bytes), the sum of canonical 
 incoming records over the limit that it would otherwise take over, names them in text and in `oversized` in JSON,
 and takes over the other records. A clone reports the same skipped names. Records already present locally stay.
 
+Each fetch stages its records under a separate `refs/stw/data-incoming/<run>/` prefix. It tries to remove its own staging
+refs when it returns, including after a refused fetch. An interrupted fetch can leave staging refs behind, which
+subsequent fetches ignore. Remove such abandoned staging refs only after every fetch using the repository has stopped.
+
 - A target directory that exists and is not empty is an error as with git; nothing is written to it.
 - A remote without records is no error: `no stw data on the remote`.
 - When the fetch of the records fails, the clone stays and the exit code is 1 (`data-fetch-failed`); run

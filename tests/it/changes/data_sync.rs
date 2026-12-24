@@ -145,6 +145,26 @@ fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
 }
 
 #[test]
+fn a_fetch_does_not_consume_or_remove_another_runs_staging_refs() {
+    let (_keep, _bare, one, two) = pair();
+    assert_eq!(data(&one.path, &["append", "backlog", "old"], "{}").0, 0);
+    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&two, &["fetch"], "").0, 0);
+    let old = git(&two, &["rev-parse", "refs/stw/data/backlog/old"]);
+    let staged = "refs/stw/data-incoming/backlog/old";
+    git(&two, &["update-ref", staged, &old]);
+    assert_eq!(data(&one.path, &["append", "backlog", "new"], "{}").0, 0);
+    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    let (code, doc) = data(&two, &["fetch"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["updated"], json!(["backlog/new"]), "{doc}");
+    assert_eq!(
+        git(&two, &["for-each-ref", "--format=%(refname)", "refs/stw/data-incoming/"]),
+        staged
+    );
+}
+
+#[test]
 fn an_unknown_remote_is_refused() {
     let fx = fixture();
     data(&fx.path, &["append", "backlog", "X"], "{}");

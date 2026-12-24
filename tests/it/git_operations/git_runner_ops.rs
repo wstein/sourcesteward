@@ -832,6 +832,7 @@ fn clone_argv_has_a_fixed_shape_and_no_way_to_name_a_program_or_a_setting() {
 fn data_fetch() -> Op {
     Op::DataFetch {
         remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        run: 1,
     }
 }
 
@@ -846,6 +847,10 @@ fn data_push() -> Op {
 #[test]
 fn data_fetch_argv_stages_the_public_categories_only() {
     let a = argv(data_fetch());
+    let next = argv(Op::DataFetch {
+        remote: stw::git_runner::RemoteName::parse("origin").unwrap(),
+        run: 2,
+    });
     for flag in [
         "--atomic",
         "--no-tags",
@@ -857,8 +862,10 @@ fn data_fetch_argv_stages_the_public_categories_only() {
     let specs: Vec<&String> = a.iter().filter(|x| x.starts_with('+')).collect();
     assert_eq!(specs.len(), 5, "{a:?}");
     for category in ["changes", "backlog", "decisions", "debt-ledger", "logbook"] {
-        let spec = format!("+refs/stw/data/{category}/*:refs/stw/data-incoming/{category}/*");
+        let spec = format!("+refs/stw/data/{category}/*:refs/stw/data-incoming/0000000000000001/{category}/*");
         assert!(specs.contains(&&spec), "{spec}");
+        assert!(next.contains(&spec.replace("0000000000000001", "0000000000000002")));
+        assert!(!next.contains(&spec));
     }
     for local in ["dayboard", "conflicts", "conflict-pins"] {
         assert!(!a.iter().any(|x| x.contains(local)), "{local}: {a:?}");

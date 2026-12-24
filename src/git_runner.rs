@@ -449,11 +449,12 @@ pub enum Op {
         branch: BranchRef,
         expected: Hex40,
     },
-    /// `git fetch --atomic <remote> +refs/stw/data/<category>/*:refs/stw/data-incoming/<category>/*` for the public
+    /// `git fetch --atomic <remote> +refs/stw/data/<category>/*:refs/stw/data-incoming/<run>/<category>/*` for the public
     /// categories (`stw data fetch`, `stw sync`): objects and the staging refs only, no tags, no FETCH_HEAD, no
     /// configured refmap. The caller moves the records from the staging refs and deletes them.
     DataFetch {
         remote: RemoteName,
+        run: u64,
     },
     /// `git push --atomic <remote> <new>:<ref>...` for public records (`stw data push`): fast-forward only, never
     /// forced and without a lease, so the remote refuses a record that is not a descendant of its own. No tags,
@@ -1039,7 +1040,7 @@ impl Op {
                 a.extend(dir.iter().map(|d| d.as_str().to_string()));
                 a
             }
-            Op::DataFetch { remote } => {
+            Op::DataFetch { remote, run } => {
                 let mut a = v(&[
                     "fetch",
                     "--quiet",
@@ -1054,7 +1055,7 @@ impl Op {
                 a.push(remote.as_str().to_string());
                 for category in crate::change::PUBLIC_CATEGORIES {
                     a.push(format!(
-                        "+refs/stw/data/{category}/*:refs/stw/data-incoming/{category}/*"
+                        "+refs/stw/data/{category}/*:refs/stw/data-incoming/{run:016x}/{category}/*"
                     ));
                 }
                 a
@@ -2950,7 +2951,8 @@ mod incomplete_output {
         let remote = RemoteName::parse("origin").unwrap();
         assert!(Op::FetchOrigin.stdout_may_stay_open());
         assert!(Op::DataFetch {
-            remote: remote.clone()
+            remote: remote.clone(),
+            run: 1,
         }
         .stdout_may_stay_open());
         // `stw data push` reads the records it sent from stdout
