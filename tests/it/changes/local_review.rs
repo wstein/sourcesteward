@@ -5039,6 +5039,20 @@ mod follow_up_author {
     }
 
     #[test]
+    fn an_abandoned_follow_up_request_keeps_a_blocking_finding_open() {
+        let fx = fixture();
+        let (a, from) = finding(&fx.path, "blocking");
+        let (b, head) = follow_up(&fx.path, "terra-2", Some(&from));
+        clear(&fx.path, &b, &head, "sol-2");
+        review(&fx.path, "terra-2", &["abandon", &b], 0);
+        let reference = format!("refs/stw/review/{a}/meta");
+        let before = git(&fx.path, &["rev-parse", &reference]);
+        let denied = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 1);
+        assert_eq!(denied["code"], "follow-up-not-cleared");
+        assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
+    }
+
+    #[test]
     fn blocking_finding_of_an_open_change_needs_a_follow_up_built_on_it() {
         let fx = fixture();
         let (a, from) = finding(&fx.path, "blocking");
