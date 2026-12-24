@@ -138,49 +138,43 @@ pub(super) fn journaled_meta(
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-
     use super::*;
 
     const IDS: [&str; 2] = ["GAAAAAAAAAAA", "HBBBBBBBBBBB"];
 
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    }
-
-    fn blob(dir: &Path, text: &str) -> ObjectId {
-        std::fs::write(dir.join(".git/blob"), text).unwrap();
-        let id = git(dir, &["hash-object", "-w", ".git/blob"]);
-        ObjectId::from_hex(id.as_bytes()).unwrap()
-    }
-
-    fn metas(dir: &Path) -> Vec<String> {
-        IDS.map(|id| git(dir, &["rev-parse", &format!("{LIVE}{id}/meta")]))
-            .into()
+    fn metas(repo: &gix::Repository) -> Vec<ObjectId> {
+        IDS.map(|id| {
+            let found = repo.find_reference(&format!("{LIVE}{id}/meta"));
+            found.unwrap().id().detach()
+        })
+        .into()
     }
 
     #[test]
     fn the_records_of_a_run_move_together_or_not_at_all() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
-        git(path, &["init", "-q"]);
-        git(path, &["config", "user.name", "t"]);
-        git(path, &["config", "user.email", "t@example.invalid"]);
+        gix::init(path).unwrap();
+        let config = path.join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[user]\n\tname = t\n\temail = t@example.invalid\n");
+        std::fs::write(&config, text).unwrap();
+        let repo = gix::open(path).unwrap();
+        let blob = |text: String| repo.write_blob(text.as_bytes()).unwrap().detach();
         let moves = IDS.map(|cid| {
-            let before = blob(path, &format!("old {cid}"));
-            let name = format!("{LIVE}{cid}/meta");
-            git(path, &["update-ref", &name, &before.to_string()]);
+            let before = blob(format!("old {cid}"));
+            repo.reference(
+                format!("{LIVE}{cid}/meta"),
+                before,
+                gix::refs::transaction::PreviousValue::MustNotExist,
+                "test",
+            )
+            .unwrap();
             MetaMove {
                 cid: cid.into(),
                 closed: false,
                 before,
-                after: blob(path, &format!("new {cid}")),
+                after: blob(format!("new {cid}")),
             }
         });
         let ctx = Ctx::open(path).ok().unwrap();
@@ -190,21 +184,22 @@ mod tests {
             .ok()
             .unwrap()
             .unwrap();
-        let after: Vec<String> = moves.iter().map(|m| m.after.to_string()).collect();
-        assert_eq!(metas(path), after);
+        let after: Vec<ObjectId> = moves.iter().map(|m| m.after).collect();
+        assert_eq!(metas(&ctx.repo), after);
         let record = journal::load(&ctx.repo, &id).unwrap().unwrap();
         assert!(record.is_run() && record.state == journal::STATE_COMPLETED);
         let file = format!(".git/stw/journal/{id}.refs.json");
         assert!(path.join(file).exists());
-        let holds = git(path, &["for-each-ref", "refs/stw/op/"]);
-        assert_eq!(holds.lines().count(), 4);
+        let holds = ctx.repo.references().unwrap();
+        let holds = holds.prefixed("refs/stw/op/").unwrap().count();
+        assert_eq!(holds, 4);
 
         // the second run finds the records moved: nothing is written
         let Err(refusal) = journaled_meta(&ctx, "backfill-records", &ctx.top, &moves) else {
             panic!("a run over moved records was not refused");
         };
         assert_eq!(failure(refusal).0, "moved-since");
-        assert_eq!(metas(path), after);
+        assert_eq!(metas(&ctx.repo), after);
         let failed = journal::list(&ctx.repo)
             .unwrap()
             .into_iter()
