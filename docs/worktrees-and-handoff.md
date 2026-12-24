@@ -145,6 +145,22 @@ alongside any changed files. Unavailable counts show `unknown`. The list's
 JSON rows carry `unsaved_commits` and `unsaved_files` (numbers, or `null` when
 unknown); `unsaved_head` remains the changed HEAD's SHA, or `null`.
 
+### How far a Change is behind
+
+`stw change show ID` names the branch or Change it follows. A distance of `behind 2` means that two commits of that
+target are missing from the saved base. The count includes all parents of a merge and counts each commit once. It uses
+the local branch or remote-tracking ref as it stands, without fetching. For a Change below, it uses the saved head,
+not unsaved work. `stw change list` omits the distance when the base is current.
+
+In the JSON of both commands, `behind` is `null` if there is no target. Otherwise it has `state` and `commits`.
+The count is zero for `current` and positive for `behind`. It is `null` in the following cases:
+
+- `rewritten`: the lower Change no longer contains this Change's base.
+- `landed` or `abandoned`: the lower Change is closed.
+- `unknown` (printed as `behind ?`): the target or its history cannot be read, or a shallow clone leaves the distance uncertain.
+
+Reading a distance leaves the saved base and the `follows` record alone.
+
 ## Clone with the data records: `stw clone`
 
 `stw clone <url> [dir]` changes the filesystem: it runs `git clone`, then `stw data fetch`, so the records under
