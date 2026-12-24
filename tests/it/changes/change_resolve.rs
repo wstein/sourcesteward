@@ -1470,11 +1470,78 @@ fn a_submodule_that_a_later_commit_replaces_is_never_looked_past() {
         &["resolve", &id, "--abort"],
         "resolve-unsupported",
     );
-    assert!(message.contains("submodule deinit"), "{message}");
+    assert!(message.contains("submodule deinit -- a/q"), "{message}");
     assert_eq!((head(&ws), record_refs(&fx)), before);
     assert_eq!(read(&sub, "own"), "own\n");
+    // a refused `--abort` leaves no backup behind, so that it pushes no older one out
+    assert_eq!(backups(&fx, &id), Vec::<String>::new());
     // emptied as `deinit` leaves it, nothing is in the way
     clear(&sub);
     std::fs::create_dir(&sub).unwrap();
     change(&fx.path, &["resolve", &id, "--abort"], 0);
+}
+
+#[test]
+fn a_repository_deeper_in_a_replaced_folder_is_in_the_way_as_a_whole() {
+    let (fx, id, ws) = cell("folder", "file");
+    solve(&ws, "f", "both\n");
+    let inner = ws.join("a/q/in");
+    std::fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    std::fs::write(inner.join("own"), "own\n").unwrap();
+    let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-in-the-way");
+    assert!(
+        message.contains("a/q/in") && !message.contains(".git"),
+        "{message}"
+    );
+    let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+    let to = moved_to(&done);
+    assert_eq!(read(&to, "a/q/in/own"), "own\n", "{done}");
+    assert!(to.join("a/q/in/.git/HEAD").exists(), "{done}");
+}
+
+#[test]
+fn a_file_in_place_of_the_folder_of_a_conflict_file_is_named() {
+    let (fx, id, ws) = cell("conflict", "file");
+    clear(&ws.join("a"));
+    std::fs::write(ws.join("a"), "own\n").unwrap();
+    let doc = change(&fx.path, &["resolve", &id, "--done"], 1);
+    assert_eq!(doc["error"]["code"], "resolve-in-the-way", "{doc}");
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(message.contains("overwritten: a;"), "{message}");
+    assert_eq!(read(&ws, "a"), "own\n");
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, id, ws) = later_file();
+    solve(&ws, "g", "both\n");
+    let folder = ws.join("w");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("own"), "own\n").unwrap();
+    let allow = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    // nothing is forbidden to root
+    if std::fs::read_dir(&folder).is_ok() {
+        allow(0o755);
+        return;
+    }
+    let done = change(&fx.path, &["resolve", &id, "--done"], 1);
+    let abort = change(&fx.path, &["resolve", &id, "--abort"], 1);
+    let backups = backups(&fx, &id);
+    allow(0o755);
+    for (doc, code) in [
+        (&done, "resolve-in-the-way"),
+        (&abort, "resolve-unsupported"),
+    ] {
+        assert_eq!(doc["error"]["code"], code, "{doc}");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(message.contains(" w"), "{message}");
+    }
+    assert_eq!(backups, Vec::<String>::new());
+    let out = change(&fx.path, &["resolve", &id, "--abort"], 0);
+    assert_eq!(read(&moved_to(&out), "w/own"), "own\n", "{out}");
 }

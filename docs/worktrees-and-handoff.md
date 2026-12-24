@@ -1054,11 +1054,11 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
 - `--done` refuses and names what is in the way (`resolve-in-the-way`), and refuses a staged change that differs from
   its file (`resolve-staged`). `--abort` moves it as a whole to `.worktrees/.trash/<ID>-<time>/` and names the place;
   other files of your own stay where they are.
-- `--abort` refuses before the worktree changes (`resolve-unsupported`) in two cases. A repository in the way whose
-  `.git` only points to its data cannot be moved: save what is yours in it and remove it, a submodule with
-  `git submodule deinit -f`. Names that are not UTF-8 among the files to be written are named escaped: take a commit
-  of your own that adds one back with the `git reset --keep` that is printed, or `stw undo` when it belongs to the
-  Change.
+- `--abort` refuses before the worktree changes (`resolve-unsupported`) in three cases. A folder in the way that
+  cannot be read or written cannot be moved. A repository in the way whose `.git` only points to its data cannot be
+  moved: save what is yours in it and remove it, a submodule with `git submodule deinit`. Names that are not UTF-8
+  among the files to be written are named escaped: take a commit of your own that adds one back with the
+  `git reset --keep` that is printed, or `stw undo` when it belongs to the Change.
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
   `refs/stw/resolve-backup/`; an ignored file gets there only when it is staged. The ten newest of a Change stay.
 - `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave

@@ -231,23 +231,6 @@ fn set_aside(
         .filter(|top| !all.iter().any(|up| up != *top && is_at_or_below(top, up)))
         .copied()
         .collect();
-    for top in &tops {
-        let full = worktree.path.join(top);
-        if full.symlink_metadata().is_ok() && holds_link_to_data(&full)? {
-            let shown = display_text(top);
-            return Err(Refusal::new(
-                "resolve-unsupported",
-                format!(
-                    "{}: {shown} is in the way and holds a repository that cannot be moved safely; save what is \
-                     yours in it, then remove it: a submodule with `git -C {} submodule deinit -f -- {}`",
-                    change.id,
-                    shell_word(&p2s(&worktree.path)),
-                    shell_word(top)
-                ),
-                format!("stw change show {}", change.id),
-            ));
-        }
-    }
     let to = trash::fresh_path(ctx, &change.id)?;
     let mut places = note["moved"].as_array().cloned().unwrap_or_default();
     places.push(json!({"to": p2s(&to), "names": tops}));
@@ -262,6 +245,48 @@ fn set_aside(
         std::fs::create_dir_all(new.parent().unwrap_or(&to))?;
         std::fs::rename(worktree.path.join(top), new)?;
         journal::kill_point("resolve-abort-between-moves");
+    }
+    Ok(())
+}
+
+/// Refuse `--abort` before it changes anything when something in the way cannot be moved.
+fn require_movable(cid: &str, worktree: &Worktree, risk: &BTreeMap<String, String>) -> Result<()> {
+    let refusal = |top: &str, why: String| {
+        Refusal::new(
+            "resolve-unsupported",
+            format!("{cid}: {} is in the way and {why}", display_text(top)),
+            format!("stw change show {cid}"),
+        )
+    };
+    for top in risk.values().collect::<BTreeSet<_>>() {
+        let full = worktree.path.join(top);
+        if full.symlink_metadata().is_err() {
+            continue;
+        }
+        match holds_link_to_data(&full) {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(refusal(
+                    top,
+                    format!(
+                        "holds a repository that cannot be moved safely; save what is yours in it, then remove it: \
+                         a submodule with `git -C {} submodule deinit -- {}`",
+                        shell_word(&p2s(&worktree.path)),
+                        shell_word(top)
+                    ),
+                ))
+            }
+            Err((path, e)) => {
+                let path = path.strip_prefix(&worktree.path).unwrap_or(&path);
+                return Err(refusal(
+                    top,
+                    format!(
+                        "cannot be moved: {}: {e}; make it readable and writable",
+                        display_text(&p2s(path))
+                    ),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -353,10 +378,16 @@ fn holds_repository(folder: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// Whether `top` or a folder in it has a `.git` that only points to its data: moving it breaks that repository.
-fn holds_link_to_data(top: &Path) -> Result<bool> {
-    if !top.symlink_metadata()?.is_dir() {
+/// Whether `top` or a folder in it has a `.git` that only points to its data: moving it breaks that repository. A
+/// folder that cannot be read or written is returned with the reason: it could not be moved to another folder.
+fn holds_link_to_data(top: &Path) -> std::result::Result<bool, (PathBuf, std::io::Error)> {
+    let fail = |e| (top.to_path_buf(), e);
+    let found = top.symlink_metadata().map_err(fail)?;
+    if !found.is_dir() {
         return Ok(false);
+    }
+    if found.permissions().readonly() {
+        return Err(fail(std::io::ErrorKind::PermissionDenied.into()));
     }
     if top
         .join(".git")
@@ -365,8 +396,8 @@ fn holds_link_to_data(top: &Path) -> Result<bool> {
     {
         return Ok(true);
     }
-    for one in std::fs::read_dir(top)? {
-        let one = one?;
+    for one in std::fs::read_dir(top).map_err(fail)? {
+        let one = one.map_err(fail)?;
         if one.file_name() != ".git" && holds_link_to_data(&one.path())? {
             return Ok(true);
         }
@@ -661,7 +692,7 @@ impl Worktree {
             let full = self.path.join(folder);
             Ok(is_repository(&full)
                 || (mode(repo, head, folder)? == Some(SUBMODULE)
-                    && std::fs::read_dir(&full)?.next().is_some()))
+                    && !std::fs::read_dir(&full).is_ok_and(|mut found| found.next().is_none())))
         };
         let ends = path
             .match_indices('/')
@@ -673,8 +704,10 @@ impl Worktree {
             let kind = match full.symlink_metadata() {
                 Ok(found) => found.file_type(),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                // the folder above cannot be searched: it is in the way as a whole
                 Err(_) => {
-                    add(one, one, false);
+                    let up = one.rsplit_once('/').map_or(one, |(up, _)| up);
+                    add(up, up, false);
                     return Ok(());
                 }
             };
@@ -697,7 +730,11 @@ impl Worktree {
         }
         let mut folders = vec![path.to_string()];
         while let Some(folder) = folders.pop() {
-            for one in std::fs::read_dir(self.path.join(&folder))? {
+            let Ok(inside) = std::fs::read_dir(self.path.join(&folder)) else {
+                add(&folder, path, false);
+                continue;
+            };
+            for one in inside {
                 let one = one?;
                 let name = one.file_name();
                 let utf8 = name.to_str().is_some();
@@ -1158,6 +1195,7 @@ fn keep_ref(ctx: &Ctx, cid: &str, commit: ObjectId) -> Result<()> {
 /// Keep what the worktree and its index hold of the files of the conflict, and the head, when any of them is not the
 /// conflict commit `at`. Returns the commit that keeps it, its first parent that head and its second one the index,
 /// and whether it holds more than the files and the conflict commit show.
+/// It gets no ref yet: `keep_ref` makes it a backup once nothing is refused any more.
 fn keep(
     ctx: &Ctx,
     cid: &str,
@@ -1179,7 +1217,6 @@ fn keep(
         vec![head, staged],
         "stw: files of an open resolve\n",
     )?;
-    keep_ref(ctx, cid, kept)?;
     Ok(Some((
         kept,
         head != at || (index != clean && index != files),
@@ -1253,6 +1290,10 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
                     && entry(&ctx.repo, backup, file)? == Some(now))
             },
         )?;
+        require_movable(&cid, &worktree, &risk)?;
+        if let Some(kept) = kept {
+            keep_ref(ctx, &cid, kept)?;
+        }
         set_aside(ctx, &mut change, &mut note, &worktree, &risk)?;
         let back: BTreeSet<String> = paths.iter().chain(risk.keys()).cloned().collect();
         worktree.restore(ctx, head, None, &back)?;
@@ -1657,6 +1698,22 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     let known = names(&files);
     require_own_commits_fit(ctx, &cid, head, at, &known)?;
     let named = named_paths(&worktree, &cid, given, &known)?;
+    // a file of the conflict can take the place of a folder; anything else there hides the files below it
+    let above: BTreeSet<String> = known
+        .iter()
+        .filter_map(|path| {
+            let ends = path.match_indices('/').map(|(at, _)| &path[..at]);
+            ends.take_while(|up| !known.contains(*up)).find(|up| {
+                let full = worktree.path.join(up);
+                full.symlink_metadata().is_ok_and(|m| !m.is_dir())
+            })
+        })
+        .map(str::to_string)
+        .collect();
+    if !above.is_empty() {
+        let next = format!("stw change resolve {cid} --done");
+        return Err(in_the_way(&cid, above.iter(), next));
+    }
     let tree = worktree.tree_with(ctx, tree_of(&ctx.repo, at)?, &known, &named)?;
     let taken = take(ctx, &cid, &files, &named, tree)?;
 
@@ -1895,6 +1952,7 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
                 .filter(|(_, more)| *more || edited)
                 .map(|(kept, _)| kept);
             if let Some((all, _)) = backup {
+                keep_ref(ctx, &cid, all)?;
                 let mut note = note.clone();
                 note["kept"] = json!(all.to_string());
                 set_note(ctx, &mut change, Some(note))?;
