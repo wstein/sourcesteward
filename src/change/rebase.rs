@@ -76,6 +76,7 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
     } else {
         format!("{cid} brings commit {commit}")
     };
+    let full = blocker.commit;
     let (message, next) = match blocker.why {
         Why::Open(other) => (
             format!("{holds} of {other}, which is not on {name}. Land {other} first"),
@@ -95,22 +96,30 @@ fn refusal(cid: &str, onto: &Target, blocker: Blocker) -> Refusal {
             ),
             format!("stw change reopen {other}"),
         ),
+        Why::Replaced(other) => (
+            format!(
+                "{holds} of {other}, which landed on {name} without it (an earlier form, or taken out). Take it out of \
+                 {cid} with `git rebase -i {name}` in its worktree"
+            ),
+            format!("stw change show {other}"),
+        ),
         Why::Unreadable(other) => (
             format!("{holds}, and the record of {other} cannot be read: it may not be on {name}"),
             "stw doctor records".to_string(),
         ),
         Why::Unconfirmed(other) => (
             format!(
-                "{holds}, whose message names {other}, and no record here says that it landed on {name}"
+                "{holds}, whose message names {other}, and no record says that it landed on {name}. Take it out of \
+                 {cid} with `git rebase -i {name}` in its worktree"
             ),
-            "stw sync".to_string(),
+            format!("stw change show {other}"),
         ),
         Why::Unknown => (
             format!(
                 "the base of {cid} is not on {name}: rebasing only the saved commits would drop what is below \
-                 them, from {commit} on. Name a base that is on {name} with `stw change save --base`"
+                 them, from {commit} on. To leave that out, run `git rebase --onto {name} {full}` in its worktree"
             ),
-            format!("stw change show {cid}"),
+            format!("git rebase --onto {name} {full}"),
         ),
     };
     Refusal::new("base-not-landed", message, next)
@@ -126,12 +135,14 @@ pub(super) fn note_passed(report: &mut Report, passed: &Passed) {
         );
         report.field("unowned_commits", json!(passed.unowned));
     }
-    for (lower, count) in &passed.left_out {
+    for lower in &passed.left_out {
         let _ = writeln!(
             report.text,
-            "note: {lower} landed with fewer commits than this change was built on: {count} of them do not come along"
+            "note: this change is built on an earlier form of {lower}; only what {lower} landed comes along"
         );
-        report.field("left_out", json!({"change": lower, "commits": count}));
+    }
+    if !passed.left_out.is_empty() {
+        report.field("left_out", json!(passed.left_out));
     }
 }
 

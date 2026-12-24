@@ -344,6 +344,16 @@ fn case(state: State, place: Place) -> Case {
             State::Open | State::NoChange => {}
         }
     }
+    if (state, place) == (State::NoChange, Place::Between) {
+        // the commit of no change really lies between the own ones of the saved head, without a line
+        let saved = format!("refs/stw/changes/{upper}/head^");
+        assert_eq!(git(&fx.path, &["rev-parse", &saved]), top, "{head}");
+        let below = git(
+            &fx.path,
+            &["log", "-1", "--format=%s|%(trailers:key=Stw-Id)", &saved],
+        );
+        assert_eq!(below, "y1|");
+    }
     git(&fx.path, &["branch", "near", &reached]);
     let tree = git(&fx.path, &["rev-parse", &format!("{reached}^{{tree}}")]);
     let far = git(
@@ -444,11 +454,11 @@ fn a_line_that_names_a_landed_change_proves_no_landing() {
     git(&fx.path, &["checkout", "-q", "main"]);
     let (upper, _, _) = above(&fx, &copied, "upper");
     let main = git(&fx.path, &["rev-parse", "main"]);
-    refused(&change(&fx.path, &["land", &upper], 1), "no record here");
+    refused(&change(&fx.path, &["land", &upper], 1), "no record says");
     commit(&fx.path, "other", "other\n", "On main");
     refused(
         &change(&fx.path, &["land", &upper], 1),
-        "no record here",
+        "no record says",
     );
     assert_eq!(git(&fx.path, &["rev-parse", "main~1"]), main);
 }
@@ -517,6 +527,83 @@ fn a_correction_that_removes_a_commit_below_is_told_above() {
     advance(&fx, "upstream", "one\n");
     change(&fx.path, &["land", &lower, "--into", TARGET], 0);
     let report = prepare(&fx, &upper, &upper_head, TARGET, 0);
-    assert_eq!(report["left_out"]["change"], lower.as_str(), "{report}");
-    assert_eq!(report["left_out"]["commits"], 1, "{report}");
+    assert_eq!(report["left_out"], serde_json::json!([lower]), "{report}");
+}
+
+#[test]
+fn a_commit_that_the_landed_change_took_back_does_not_come_along() {
+    let fx = lines_fixture();
+    let (lower, lower_ws) = start(&fx.path);
+    has(&fx, &lower_ws, "k1");
+    change(&lower_ws, &["save", &lower], 0);
+    change(&fx.path, &["land", &lower], 0);
+    change(&fx.path, &["reopen", &lower], 0);
+    let ws = change(&fx.path, &["show", &lower], 0)["change"]["worktree"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap_or(lower_ws);
+    let k2 = has(&fx, &ws, "k2");
+    change(&ws, &["save", &lower], 0);
+    let (upper, _, _) = above(&fx, &k2, "upper");
+    run(&ws, "terra-1", &["undo"], 0);
+    change(&fx.path, &["land", &lower], 0);
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    for args in [vec!["land", &upper], vec!["land", &upper, "--dry-run"]] {
+        let report = change(&fx.path, &args, 1);
+        refused(&report, &format!("{lower}, which landed on main without it"));
+    }
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
+}
+
+#[test]
+fn an_unreadable_record_holds_back_a_commit_that_no_change_names() {
+    let fx = lines_fixture();
+    let (broken, _, _) = below(&fx, "broken");
+    let file = fx.path.join(".git/broken");
+    std::fs::write(&file, "not a record").unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    let meta = format!("refs/stw/changes/{broken}/meta");
+    git(&fx.path, &["update-ref", &meta, &blob]);
+    git(&fx.path, &["checkout", "-q", "-b", "colleague"]);
+    let theirs = has(&fx, &fx.path, "theirs");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (upper, _, _) = above(&fx, &theirs, "upper");
+    let report = change(&fx.path, &["land", &upper], 1);
+    refused(&report, &format!("the record of {broken} cannot be read"));
+}
+
+#[test]
+fn an_own_commit_without_a_line_is_not_counted_as_foreign() {
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    has(&fx, &ws, "z1");
+    // made on another branch, so `save` leaves its message alone
+    let z1 = git(&ws, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["checkout", "-q", "-b", "colleague", &z1]);
+    let plain = has(&fx, &fx.path, "plain");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    git(&ws, &["reset", "-q", "--hard", &plain]);
+    has(&fx, &ws, "z2");
+    change(&ws, &["save", &id], 0);
+    let below = git(&ws, &["log", "-1", "--format=%s|%(trailers:key=Stw-Id)", "HEAD^"]);
+    assert_eq!(below, "plain|");
+    let report = change(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert!(report["unowned_commits"].is_null(), "{report}");
+}
+
+#[test]
+fn the_advice_for_a_commit_of_no_change_below_leads_on() {
+    let fx = lines_fixture();
+    git(&fx.path, &["checkout", "-q", "-b", "colleague"]);
+    let theirs = has(&fx, &fx.path, "theirs");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (upper, ws, _) = above(&fx, &theirs, "upper");
+    commit(&fx.path, "other", "other\n", "On main");
+    let report = change(&fx.path, &["land", &upper], 1);
+    let next = report["error"]["next"].as_str().unwrap().to_string();
+    assert_eq!(next, format!("git rebase --onto main {theirs}"), "{report}");
+    git(&ws, &["rebase", "-q", "--onto", "main", &theirs]);
+    change(&ws, &["save", &upper, "--base", "main"], 0);
+    change(&fx.path, &["land", &upper], 0);
+    assert_eq!(subjects(&fx, "main~2..main"), "On main\nupper");
 }

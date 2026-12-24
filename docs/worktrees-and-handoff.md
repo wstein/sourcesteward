@@ -1011,8 +1011,8 @@ target with it, and those below its base that a replay would leave out. A commit
 only when the LAST landing of that Change is on the target. Else they refuse with `base-not-landed` and name it: the
 Change is open, abandoned, landed on another branch only, or its record cannot be read. There is no option to skip
 this. A commit that no Change lists or names (a `Stw-Id` without a record names none) comes along with a fast-forward, and the output says how many; a replay
-refuses to drop it. When a lower Change landed with fewer commits than the upper one was built on, the output says how
-many do not come along.
+refuses to drop it. A commit of a landed Change that would come along is refused too: it was no part of that landing.
+When the upper Change is built on another form of a lower one than what landed, the output says so.
 
 ### Land the exact reviewed range
 
