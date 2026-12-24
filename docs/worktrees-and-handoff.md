@@ -616,8 +616,9 @@ files move together, and the Change closes after it. Local changes in that
 worktree stay as they are, even ` M` entries, unless the fast-forward touches
 one of those paths: then the refusal is `target-worktree-dirty`, names the
 paths and changes nothing, in the preview too. Ignored files that would be
-overwritten also count. Move them aside or save them with `git stash --all`
-before retrying. A merge, rebase, cherry-pick,
+overwritten also count. In the target checkout, move the listed paths aside or
+save only those paths with `git --literal-pathspecs stash push --all -- <paths>`
+before retrying. Replace `<paths>` with the listed paths. A merge, rebase, cherry-pick,
 revert, bisect or sequencer state of the target is refused
 (`target-in-operation`); a branch checked out in two worktrees is
 `target-checked-out-twice`. The preview says `would fast-forward the

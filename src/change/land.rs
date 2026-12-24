@@ -494,7 +494,7 @@ fn require_clean_for(
     let next = if ignored.is_empty() {
         "commit, stash or remove those changes there, then retry"
     } else {
-        "move the local changes aside or save them with `git stash --all` there, then retry"
+        "move the listed paths aside, or save only those paths there with `git --literal-pathspecs stash push --all -- <paths>`, then retry"
     };
     blocked.extend(ignored);
     blocked.truncate(20);

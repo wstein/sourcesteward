@@ -1281,9 +1281,10 @@ fn leased_preview_protects_ignored_local_files() {
         doc["error"]["next"]
             .as_str()
             .unwrap_or("")
-            .contains("git stash --all"),
+            .contains("git --literal-pathspecs stash push --all -- <paths>"),
         "{doc}"
     );
+    assert!(doc["error"]["message"].as_str().unwrap().contains("x.log"));
     assert_eq!(doc["writes"], j!([]));
     assert_eq!(snapshot(&fx, &ws), before);
     assert_eq!(
