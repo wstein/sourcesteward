@@ -165,6 +165,11 @@ impl Change {
     }
 }
 
+/// A postponed Change asks for nothing, in no phase: `postponed` is its field in a record or a row.
+pub(crate) fn rests(postponed: &Value) -> bool {
+    !postponed.is_null()
+}
+
 /// Refuse what means work on a postponed Change: ending the state stays a decision of its own.
 pub(crate) fn require_not_postponed(change: &Change) -> Result<()> {
     let Some(state) = change.postponed() else {

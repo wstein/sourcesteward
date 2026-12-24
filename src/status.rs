@@ -1156,6 +1156,49 @@ fn table_name(name: &str, width: usize) -> String {
 }
 
 #[cfg(test)]
+mod postponed_reason_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_postponed_row_asks_for_nothing_in_any_phase() {
+        const PHASES: [&str; 13] = [
+            "not-requested",
+            "draft",
+            "awaiting-review",
+            "awaiting-re-review",
+            "changes-requested",
+            "awaiting-clear",
+            "waiting-for-base",
+            "ready-to-land",
+            "ready-to-publish",
+            "blocked",
+            "unknown",
+            "landed",
+            "abandoned",
+        ];
+        for phase in PHASES {
+            for next_action in ["save", "postponed"] {
+                let row = |postponed| {
+                    json!({"items": [{"phase": phase, "postponed": postponed,
+                        "workflow": {"next_action": next_action}}]})
+                };
+                let resting = row(json!({"reason": "later"}));
+                assert_eq!(
+                    super::open_change_reasons(&resting),
+                    Vec::<String>::new(),
+                    "{phase} {next_action}"
+                );
+                let active = super::open_change_reasons(&row(json!(null)));
+                assert_eq!(
+                    active.contains(&"unsaved".to_owned()),
+                    next_action == "save"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod esc_tests {
     use super::esc;
 
@@ -1470,6 +1513,9 @@ fn open_change_reasons(changes: &Value) -> Vec<String> {
     let rows = changes["items"].as_array().map_or(&[][..], Vec::as_slice);
     let mut found = std::collections::BTreeSet::new();
     for row in rows {
+        if crate::change::meta::rests(&row["postponed"]) {
+            continue;
+        }
         if row["workflow"]["next_action"] == "save" {
             found.insert("unsaved");
         }
@@ -1477,8 +1523,7 @@ fn open_change_reasons(changes: &Value) -> Vec<String> {
             Some("changes-requested") => found.insert("changes-requested"),
             Some("awaiting-clear") => found.insert("awaiting-clear"),
             Some("ready-to-land" | "ready-to-publish") => found.insert("ready-to-land"),
-            // a postponed Change rests: there is nothing to act on
-            Some("blocked") if row["land_blocker"] != "postponed" => found.insert("blocked"),
+            Some("blocked") => found.insert("blocked"),
             Some("unknown") => found.insert("change-unknown"),
             _ => false,
         };
@@ -2375,7 +2420,7 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| row["postponed"]["reason"].is_string())
+        .filter(|row| crate::change::meta::rests(&row["postponed"]))
         .collect();
     let mut phases = changes["phases"].as_object().cloned().unwrap_or_default();
     for row in &resting {
@@ -2475,7 +2520,11 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
             if let Some(reason) = row["postponed"]["reason"].as_str() {
                 out.push_str(&format!(" · postponed: {}", esc(reason)));
             }
-            if row["workflow"]["next_action"] == "save" {
+            // said of a postponed Change too: a mark, not a demand
+            if row["workflow"]["next_action"] == "save"
+                || (crate::change::meta::rests(&row["postponed"])
+                    && row["workflow"]["unsaved_head"].is_string())
+            {
                 out.push_str(" · unsaved work");
             }
             if let Some(code) = row["land_blocker"].as_str() {

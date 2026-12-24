@@ -464,3 +464,132 @@ fn a_watch_state_from_before_the_field_gives_no_event() {
     set(&fx.path, &id, &["--postponed", "later"], 0);
     assert_eq!(watched(&fx.path, &dir).0, Vec::<Value>::new());
 }
+
+/// The attention reasons that come from open Changes.
+fn change_reasons(doc: &Value) -> Vec<&str> {
+    const OURS: [&str; 6] = [
+        "unsaved",
+        "changes-requested",
+        "awaiting-clear",
+        "ready-to-land",
+        "blocked",
+        "change-unknown",
+    ];
+    doc["repos"][0]["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|reason| OURS.contains(reason))
+        .collect()
+}
+
+#[test]
+fn a_postponed_change_asks_for_nothing_in_any_phase() {
+    let fx = fixture();
+    // one change per phase that the commands can reach
+    let saved = |file: &str| {
+        let (id, ws) = start(&fx.path);
+        commit(&ws, file, "1\n", &format!("Add {file}\n\nStw-Id: {id}"));
+        change(&ws, &["save"], 0);
+        let head = git(&ws, &["rev-parse", "HEAD"]);
+        (id, ws, head)
+    };
+    let requested = |file: &str, vote: Option<&str>| {
+        let (id, ws, head) = saved(file);
+        as_agent(&fx.path, "author-1", &["review", "start", &id], 0);
+        if let Some(vote) = vote {
+            let why = fx.path.join(format!("why-{file}.txt"));
+            std::fs::write(&why, "Checked the head.").unwrap();
+            let post = [
+                "review",
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                vote,
+                "--body-file",
+                why.to_str().unwrap(),
+            ];
+            as_agent(&fx.path, "rev-1", &post, 0);
+        }
+        (id, ws)
+    };
+    let not_requested = saved("a").0;
+    let draft = saved("b").0;
+    as_agent(
+        &fx.path,
+        "author-1",
+        &["review", "start", &draft, "--wip"],
+        0,
+    );
+    let waiting = requested("c", None).0;
+    let findings = requested("d", Some("Code-Review=-1")).0;
+    let half = requested("e", Some("Code-Review=+1")).0;
+    let ready = requested("f", Some("Code-Review=+2")).0;
+    let (blocked, blocked_ws) = requested("g", Some("Code-Review=+2"));
+    commit(
+        &blocked_ws,
+        "g2",
+        "2\n",
+        &format!("More\n\nStw-Id: {blocked}"),
+    );
+    let states = [
+        (&not_requested, "not-requested"),
+        (&draft, "draft"),
+        (&waiting, "awaiting-review"),
+        (&findings, "changes-requested"),
+        (&half, "awaiting-clear"),
+        (&ready, "ready-to-land"),
+        (&blocked, "blocked"),
+    ];
+    let root = fx.path.to_str().unwrap();
+    let status = || {
+        as_agent(
+            &fx.path,
+            "author-1",
+            &["status", "--root", root, "--offline"],
+            0,
+        )
+    };
+    let inbox =
+        |agent: &str| as_agent(&fx.path, agent, &["review", "inbox", "--all"], 0).to_string();
+    let items = |doc: &Value| {
+        doc["repos"][0]["open_changes"]["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let before = status();
+    for (id, phase) in states {
+        let item = items(&before).into_iter().find(|row| row["id"] == *id);
+        assert_eq!(item.unwrap()["phase"], phase);
+    }
+    assert!(!change_reasons(&before).is_empty(), "{before}");
+    assert!(inbox("author-1").contains("fix-findings"));
+    assert!(inbox("rev-2").contains(&waiting));
+
+    // one that rests is last, whatever it would ask
+    set(&fx.path, &ready, &["--postponed", "later"], 0);
+    assert_eq!(items(&status()).last().unwrap()["id"], ready.as_str());
+    for (id, _) in states {
+        set(&fx.path, id, &["--postponed", "later"], 0);
+    }
+    let after = status();
+    assert_eq!(change_reasons(&after), Vec::<&str>::new(), "{after}");
+    for item in items(&after) {
+        assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
+    }
+    let (author, other) = (inbox("author-1"), inbox("rev-2"));
+    for (id, phase) in states {
+        assert!(!author.contains(id.as_str()), "{phase}: {author}");
+        assert!(!other.contains(id.as_str()), "{phase}: {other}");
+    }
+    let text = String::from_utf8(plain(&fx.path, &["status", "--root", root, "--offline"]).stdout);
+    let text = text.unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains(&blocked[..6]))
+        .unwrap();
+    assert!(line.contains(" · unsaved work"), "{text}");
+}

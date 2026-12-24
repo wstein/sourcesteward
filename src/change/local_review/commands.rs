@@ -1899,7 +1899,7 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         .map(|view| view.owner.as_str())
         .filter(|owner| !owner.is_empty())
         .or(review.claimant.as_deref());
-    let mut next_action = if review.subject.change.closed {
+    let next_action = if review.subject.change.closed {
         "closed"
     } else if description["unsaved_head"].is_string() {
         "save"
@@ -1919,10 +1919,12 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     } else {
         "commit"
     };
-    // `land` refuses it: nothing is ready until the state is ended
-    if next_action == "ready" && review.subject.change.postponed().is_some() {
-        next_action = "postponed";
-    }
+    // nothing is to do until the state is ended
+    let next_action = if crate::change::meta::rests(&description["postponed"]) {
+        "postponed"
+    } else {
+        next_action
+    };
     Ok(json!({
         "v":1, "owner":owner, "next_action":next_action,
         "head":review.subject.change.head.to_string(),
@@ -2368,6 +2370,9 @@ pub(super) fn attention(
     view: &policy::PatchReview<'_>,
     refs: &BTreeMap<String, ObjectId>,
 ) -> Result<Option<&'static str>> {
+    if crate::change::meta::rests(&review.subject.change.postponed_json()) {
+        return Ok(None);
+    }
     let owner = view.is_owner(actor_id);
     let kind = match view.state.as_str() {
         _ if !view.has_request && owner => "request-review",
@@ -2376,8 +2381,6 @@ pub(super) fn attention(
         "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
             "fix-findings"
         }
-        // nothing to deliver while it rests
-        "open" if view.ready() && review.subject.change.postponed().is_some() => return Ok(None),
         "open" if view.ready() => {
             if let Some(parent) = base_dependency(review, subjects)? {
                 let history = store::read(

@@ -228,6 +228,10 @@ fn unknown_row(ctx: &Ctx, id: &str) -> Value {
 }
 
 fn action_rank(row: &Value) -> u8 {
+    // it asks for no action: last, as in `change list`
+    if crate::change::meta::rests(&row["postponed"]) {
+        return u8::MAX;
+    }
     match row["workflow"]["next_action"].as_str() {
         Some("save") => 0,
         Some("fix-findings" | "re-vote") => 1,
