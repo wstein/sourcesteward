@@ -134,6 +134,7 @@ that head requires its own independent CLEAR and is refused with
 save the rebased head and obtain the review before landing, or publish the
 reviewed head before landing.
 
+A refused resolution exits 1 and names the reason in the JSON `code` and `message`.
 A follow-up Change can resolve an earlier finding with
 `stw review resolve --head SOURCE_HEAD c1 --resolved --by-head TARGET_HEAD --by-change TARGET_ID`.
 The target may be a unique ID prefix or an exact ID, including a landed
@@ -153,7 +154,7 @@ original Change is still open, the follow-up head must also build on the
 finding's patch set head (`not-a-successor` otherwise). Nits and info findings
 need no CLEAR. Skip and reopen are unchanged.
 `stw review resolve --head HEAD ID --withdrawn --note TEXT` is the reviewer taking back an own finding: only the agent that posted it
-(`STW_AGENT` or `--as`) may, at any severity; the owner, the human and other reviewers get the warning `not-finding-author` and
+(`STW_AGENT` or `--as`) may, at any severity; the owner, the human and other reviewers get the error `not-finding-author` and
 nothing is written. The state is `withdrawn` (it blocks nothing; an open finding is the only one that blocks), the note is
 required and stored; only an open finding can be withdrawn (`not-open` otherwise). A vote the reviewer cast stays as it is: a
 -1 stays until the reviewer votes again. Once no blocking finding is open any more (resolved, skipped or withdrawn) and a -1 or -2 is

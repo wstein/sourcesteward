@@ -600,7 +600,11 @@ impl Command {
                 if withdrawn {
                     // only the agent that posted the finding takes it back; the owner and the author skip it instead
                     if actor.id != text(finding, "author") {
-                        return Ok(json!({"v":1, "warning":"not-finding-author", "written":false}));
+                        return Err(Issue::new(
+                            1,
+                            "not-finding-author",
+                            "only the reviewer who posted the finding can withdraw it",
+                        ));
                     }
                     let open = rows
                         .iter()
@@ -628,19 +632,28 @@ impl Command {
                         .as_deref()
                         .filter(|cid| resolved && *cid != subject.change.id);
                     let (Some(cid), Some(head)) = (follow_up, &by_head) else {
-                        return Ok(json!({"v":1, "warning":"not-author", "written":false}));
+                        let message = if reopen {
+                            "only someone other than the finding author can reopen it"
+                        } else {
+                            "only the request owner or a human can resolve or skip this finding directly"
+                        };
+                        return Err(Issue::new(1, "not-author", message));
                     };
                     let Some(cleared) =
                         follow_up_author(ctx, &actor.id, text(finding, "author"), cid, head)?
                     else {
-                        return Ok(
-                            json!({"v":1, "warning":"not-follow-up-author", "written":false}),
-                        );
+                        return Err(Issue::new(
+                            1,
+                            "not-follow-up-author",
+                            "only the follow-up request owner who did not post the finding can resolve it this way",
+                        ));
                     };
                     if finding["severity"] == "blocking" && !cleared {
-                        return Ok(
-                            json!({"v":1, "warning":"follow-up-not-cleared", "written":false}),
-                        );
+                        return Err(Issue::new(
+                            1,
+                            "follow-up-not-cleared",
+                            "the follow-up patch set needs an independent CLEAR for a blocking finding",
+                        ));
                     }
                     if finding["severity"] == "blocking"
                         && !subject.change.closed
@@ -1499,9 +1512,6 @@ fn render_body(doc: &Value) -> String {
             text(doc, "head"),
             text(doc, "judgment")
         );
-    }
-    if let Some(warning) = doc["warning"].as_str() {
-        return format!("Warning: {warning}; nothing written.");
     }
     if doc["entry"].is_object() {
         return format!(

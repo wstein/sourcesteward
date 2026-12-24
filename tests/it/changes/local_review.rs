@@ -152,23 +152,19 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         &["post", "--head", &head, "--vote", "Code-Review=-1"],
         0,
     );
-    assert_eq!(
-        review(
-            &fx.path,
-            "sol-2",
-            &[
-                "resolve",
-                "--head",
-                &head,
-                "c1",
-                "--resolved",
-                "--by-head",
-                &head
-            ],
-            0
-        )["warning"],
-        "not-author"
+    let before_refusal = git(&fx.path, &["rev-parse", &meta]);
+    let denied = review(
+        &fx.path,
+        "sol-2",
+        &["resolve", "--head", &head, "c1", "--resolved", "--by-head", &head],
+        1,
     );
+    assert_eq!(denied["code"], "not-author");
+    assert!(
+        denied["message"].as_str().unwrap().contains("request owner"),
+        "{denied}"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), before_refusal);
     let fixed = commit(&worktree, "notes.txt", "first\nupdated\n", "Fix finding");
     change(&worktree, &["save", &id], 0);
     let prior = git(&fx.path, &["rev-parse", &meta]);
@@ -4155,8 +4151,8 @@ fn resolve_by_change_stores_change_and_head_and_only_changes_review_metadata() {
         &["for-each-ref", "--format=%(refname) %(objectname)"],
     );
     let old = git(&fx.path, &["rev-parse", &reference]);
-    let denied = cross_resolution(&fx.path, "outsider", &from, &b, &head, 0);
-    assert_eq!(denied["warning"], "not-follow-up-author");
+    let denied = cross_resolution(&fx.path, "outsider", &from, &b, &head, 1);
+    assert_eq!(denied["code"], "not-follow-up-author");
     assert_eq!(git(&fx.path, &["rev-parse", &reference]), old);
     let entry = cross_resolution(&fx.path, "terra-1", &from, &b[..8], &head, 0);
     assert_eq!(entry["by_change"], b);
@@ -4887,9 +4883,8 @@ mod follow_up_author {
             &fx.path,
             &["rev-parse", &format!("refs/stw/review/{a}/meta")],
         );
-        let denied = cross_resolution(&fx.path, "outsider", &from, &b, &head, 0);
-        assert_eq!(denied["warning"], "not-follow-up-author");
-        assert_eq!(denied["written"], false);
+        let denied = cross_resolution(&fx.path, "outsider", &from, &b, &head, 1);
+        assert_eq!(denied["code"], "not-follow-up-author");
         assert_eq!(
             git(
                 &fx.path,
@@ -4904,8 +4899,8 @@ mod follow_up_author {
         let fx = fixture();
         let (_, from) = finding(&fx.path, "nit");
         let (b, head) = follow_up(&fx.path, "sol-1", None);
-        let denied = cross_resolution(&fx.path, "sol-1", &from, &b, &head, 0);
-        assert_eq!(denied["warning"], "not-follow-up-author");
+        let denied = cross_resolution(&fx.path, "sol-1", &from, &b, &head, 1);
+        assert_eq!(denied["code"], "not-follow-up-author");
     }
 
     #[test]
@@ -4989,9 +4984,8 @@ mod follow_up_author {
             }
             let reference = format!("refs/stw/review/{a}/meta");
             let before = git(&fx.path, &["rev-parse", &reference]);
-            let denied = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 0);
-            assert_eq!(denied["warning"], "follow-up-not-cleared");
-            assert_eq!(denied["written"], false);
+            let denied = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 1);
+            assert_eq!(denied["code"], "follow-up-not-cleared");
             review(&fx.path, "coordinator", &["start", &b], 0);
             let own = fx.path.join("own.txt");
             fs::write(&own, "Own vote.").unwrap();
@@ -5009,8 +5003,8 @@ mod follow_up_author {
                 ],
                 0,
             );
-            let own = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 0);
-            assert_eq!(own["warning"], "follow-up-not-cleared");
+            let own = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 1);
+            assert_eq!(own["code"], "follow-up-not-cleared");
             assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
             let reason = fx.path.join("reason.txt");
             fs::write(&reason, "Reviewed the follow-up.").unwrap();
@@ -5093,9 +5087,8 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
     };
     // another reviewer, the owner and the human do not withdraw it; a note is required
     for agent in ["sol-2", "terra-1", "human"] {
-        let doc = withdraw(agent, &["--note", "not mine"], 0);
-        assert_eq!(doc["warning"], "not-finding-author", "{agent}: {doc}");
-        assert_eq!(doc["written"], false, "{agent}: {doc}");
+        let doc = withdraw(agent, &["--note", "not mine"], 1);
+        assert_eq!(doc["code"], "not-finding-author", "{agent}: {doc}");
     }
     let chain = git(&fx.path, &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")]);
     withdraw("sol-1", &["--note", " "], 2);
