@@ -243,3 +243,12 @@ fn a_fetch_completes_remaining_edits_when_a_peer_applied_one() {
     assert_eq!(ok(events(&fx.ctx, "backlog", "first")), [json!({"n": 1})]);
     assert_eq!(ok(events(&fx.ctx, "backlog", "second")), [json!({"n": 2})]);
 }
+
+#[test]
+fn two_fetch_runs_allocate_different_namespaces() {
+    let fx = Fixture::new();
+    let (first, prefix) = ok(incoming_run(&fx.ctx));
+    let (second, other) = ok(incoming_run(&fx.ctx));
+    assert_ne!(first, second);
+    assert_ne!(prefix, other);
+}

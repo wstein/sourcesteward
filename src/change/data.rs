@@ -384,6 +384,19 @@ fn descends(repo: &gix::Repository, tip: ObjectId, ancestor: ObjectId) -> Result
     Ok(false)
 }
 
+fn incoming_run(ctx: &Ctx) -> Result<(u64, String)> {
+    for _ in 0..16 {
+        let run = super::id::random();
+        let incoming = format!("{INCOMING}{run:016x}/");
+        if ctx.refs_below(&incoming)?.is_empty() {
+            return Ok((run, incoming));
+        }
+    }
+    Err(Refusal::failed(
+        "could not allocate a fetch staging namespace",
+    ))
+}
+
 fn apply_fetch_edits(ctx: &Ctx, edits: &[RefUpdate]) -> Result<()> {
     let mut pending = edits.to_vec();
     while !pending.is_empty() {
@@ -422,13 +435,7 @@ fn apply_fetch_edits(ctx: &Ctx, edits: &[RefUpdate]) -> Result<()> {
 /// its own namespace behind; later fetches ignore it.
 pub(super) fn fetch(ctx: &Ctx, remote: &str) -> Result<Fetched> {
     let remote = remote_name(remote)?;
-    let (run, incoming) = loop {
-        let run = super::id::random();
-        let incoming = format!("{INCOMING}{run:016x}/");
-        if ctx.refs_below(&incoming)?.is_empty() {
-            break (run, incoming);
-        }
-    };
+    let (run, incoming) = incoming_run(ctx)?;
     let transport = git_runner::shared()
         .run(&ctx.top, Op::DataFetch { remote, run })
         .map_err(|error| Refusal::failed(format!("fetch of the data store: {error}")));
