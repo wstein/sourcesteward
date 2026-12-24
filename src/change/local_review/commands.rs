@@ -642,8 +642,8 @@ impl Command {
                         };
                         return Err(Issue::new(1, "not-author", message));
                     };
-                    let Some(cleared) =
-                        follow_up_author(ctx, &actor.id, text(finding, "author"), cid, head)?
+                    let Some(failures) =
+                        follow_up_failures(ctx, &actor.id, text(finding, "author"), cid, head)?
                     else {
                         return Err(Issue::new(
                             1,
@@ -651,11 +651,14 @@ impl Command {
                             "the follow-up request owner or work owner can resolve it only if they did not post the finding",
                         ));
                     };
-                    if finding["severity"] == "blocking" && !cleared {
+                    if finding["severity"] == "blocking" && !failures.is_empty() {
                         return Err(Issue::new(
                             1,
                             "follow-up-not-cleared",
-                            "the follow-up patch set needs an independent CLEAR for a blocking finding",
+                            format!(
+                                "the follow-up patch set cannot close this blocking finding: {}",
+                                failures.join(" ")
+                            ),
                         ));
                     }
                     if finding["severity"] == "blocking"
@@ -1155,16 +1158,15 @@ fn require_resolving_order(resolving: PatchSet, finding: PatchSet) -> Result<()>
 /// patch set's Change (same lookup as the owner of the own Change), never the
 /// agent that posted the finding.
 ///
-/// Returns `None` if the caller is not that author, else whether the resolving
-/// patch set passes the gate of `land` (trusted CLEAR of another agent than
-/// its owner, no open blocking finding).
-fn follow_up_author(
+/// No result for an ineligible author. Otherwise return the same reasons as the
+/// landing check, including the state of the request on the resolving patch set.
+fn follow_up_failures(
     ctx: &Ctx,
     actor: &str,
     reviewer: &str,
     cid: &str,
     raw_head: &str,
-) -> Result<Option<bool>> {
+) -> Result<Option<Vec<String>>> {
     if actor == reviewer {
         return Ok(None);
     }
@@ -1176,7 +1178,7 @@ fn follow_up_author(
     if !view.is_owner(actor) {
         return Ok(None);
     }
-    Ok(Some(check_failures(&view, true).is_empty()))
+    Ok(Some(check_failures(&view, true)))
 }
 
 fn builds_on(ctx: &Ctx, resolving: &str, finding: ObjectId) -> Result<bool> {

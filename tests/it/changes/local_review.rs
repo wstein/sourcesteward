@@ -5009,6 +5009,13 @@ mod follow_up_author {
             let denied = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 1);
             assert_eq!(denied["code"], "follow-up-not-cleared");
             review(&fx.path, "coordinator", &["start", &b], 0);
+            let pending = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 1);
+            assert_eq!(pending["code"], "follow-up-not-cleared");
+            assert_eq!(
+                pending["message"],
+                "the follow-up patch set cannot close this blocking finding: No trusted CLEAR has been recorded."
+            );
+            assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
             let own = fx.path.join("own.txt");
             fs::write(&own, "Own vote.").unwrap();
             review(
@@ -5060,6 +5067,10 @@ mod follow_up_author {
         let before = git(&fx.path, &["rev-parse", &reference]);
         let denied = cross_resolution(&fx.path, "terra-2", &from, &b, &head, 1);
         assert_eq!(denied["code"], "follow-up-not-cleared");
+        assert_eq!(
+            denied["message"],
+            "the follow-up patch set cannot close this blocking finding: No active review request."
+        );
         assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
     }
 
