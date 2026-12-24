@@ -106,3 +106,54 @@ pub fn interrupt_self() {
         }
     }
 }
+
+static CAUGHT: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn handle_catch(signal: libc::c_int) {
+    CAUGHT.store(signal, Ordering::SeqCst);
+}
+
+/// SIGHUP, SIGINT and SIGTERM noted instead of ending the process until dropped, for a step that has to be taken back
+/// when one arrives. An ignored signal stays ignored. A child started meanwhile (git) has the default disposition.
+pub struct Catch([libc::sighandler_t; 3]);
+
+pub fn catch() -> Catch {
+    CAUGHT.store(0, Ordering::SeqCst);
+    let note = handle_catch as *const () as libc::sighandler_t;
+    Catch(HELD.map(|sig| {
+        // SAFETY: the handler only stores an atomic
+        let before = unsafe { libc::signal(sig, note) };
+        if before == libc::SIG_IGN {
+            // SAFETY: puts back what `signal` returned
+            unsafe { libc::signal(sig, before) };
+        }
+        before
+    }))
+}
+
+impl Catch {
+    /// The signal that arrived, if one did.
+    pub fn arrived(&self) -> Option<i32> {
+        Some(CAUGHT.load(Ordering::SeqCst)).filter(|sig| *sig != 0)
+    }
+}
+
+impl Drop for Catch {
+    fn drop(&mut self) {
+        for (sig, before) in HELD.into_iter().zip(self.0) {
+            // SAFETY: puts back what `signal` returned
+            unsafe {
+                libc::signal(sig, before);
+            }
+        }
+    }
+}
+
+/// End this process by `signal`, as it would have ended without `catch`.
+pub fn end_by(signal: i32) {
+    // SAFETY: signal(2) with SIG_DFL and kill(2) on this process
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::kill(libc::getpid(), signal);
+    }
+}

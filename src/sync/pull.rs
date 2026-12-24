@@ -11,6 +11,7 @@ use crate::git_runner::{self, GitError, Hex40, Op, RemoteRef, RunId};
 use crate::output::p2s;
 use crate::repo::{self, RepoRef};
 use crate::status::{self, HeadFacts};
+use std::io::Write as _;
 
 /// What `--rebase` / `--merge` / neither do for a diverged branch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,33 +180,80 @@ pub fn apply(
         o.journal = Some(j.note(i));
         return o;
     }
+    // the autostash of git gives back files, not what was staged: the index is kept to be put back
+    let staged = (sign && autostash)
+        .then(|| std::fs::read(repo.index_path()).ok())
+        .flatten();
+    // Ctrl-C or a closed terminal while the signer waits must not leave the rebase or merge open without a word
+    let caught = sign.then(crate::signals::catch);
     let ran = git_runner::shared().run(&r.path, op);
     let after = repo::open(&r.path);
+    let killed = matches!(ran, Err(GitError::Exit { code: None, .. }));
+    let signal = caught.as_ref().and_then(|c| {
+        // the signal that ended Git may reach this process a moment later, and must not after the catch is gone
+        (0..if killed { 50 } else { 0 })
+            .find_map(|_| {
+                c.arrived().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                })
+            })
+            .or_else(|| c.arrived())
+    });
+    if let Some(signal) = signal {
+        let said = if ran.is_ok() {
+            format!(
+                "interrupted; the {} of {} was done",
+                mode.verb(),
+                p2s(&r.path)
+            )
+        } else {
+            let taken = take_back(
+                &r.path,
+                mode,
+                head,
+                staged.as_deref(),
+                "interrupted",
+                "git was stopped",
+            );
+            format!(
+                "interrupted while git {}d {}: {}",
+                mode.verb(),
+                p2s(&r.path),
+                taken
+                    .err
+                    .unwrap_or_default()
+                    .trim_start_matches("interrupted: ")
+            )
+        };
+        let state = if ran.is_ok() {
+            journal::STATE_COMPLETED
+        } else {
+            journal::STATE_FAILED
+        };
+        let new = after
+            .ok()
+            .and_then(|a| a.head_id().ok().map(|h| h.to_string()));
+        finish(&mut j, state, &new.unwrap_or_default(), "interrupted");
+        eprintln!("stw: {said}");
+        drop(caught);
+        crate::signals::end_by(signal);
+        return fail("interrupted", said);
+    }
+    drop(caught);
     let mut o = match ran {
         Ok(text) => {
             let text = format!("{}\n{}", String::from_utf8_lossy(&text.stdout), text.stderr);
             finished(&mut j, i, after, &branch, head, tip, mode, &text)
         }
-        // no conflict: Git stopped because it could not sign
-        Err(GitError::Exit { stderr, .. })
-            if sign && crate::commit_write::git_could_not_sign(&stderr) && !unmerged(&r.path) =>
-        {
-            let from = stderr
-                .find("error:")
-                .map_or(stderr.as_str(), |at| &stderr[at..]);
-            let said = format!("git could not sign a commit: {}", first_lines(from));
-            let mut f = take_back(&r.path, mode, head, "signing-failed", &said);
-            f.detail = Some(detail_of(&stderr));
-            finish(&mut j, journal::STATE_FAILED, "", "signing-failed");
-            f
-        }
-        // the time limit, which a signer waiting for a passphrase runs into
-        Err(e @ GitError::Timeout { .. }) if sign && !unmerged(&r.path) => {
-            let said = format!(
-                "{e}; a signer that waits for a passphrase or a touch of a key holds Git up"
-            );
-            let f = take_back(&r.path, mode, head, "git-failed", &said);
-            finish(&mut j, journal::STATE_FAILED, "", "git-failed");
+        // no conflict: Git was to sign and wrote no commit
+        Err(ref e) if unfinished(e, sign, unmerged(&r.path)).is_some() => {
+            let (code, said) = unfinished(e, sign, false).unwrap_or(("git-failed", e.to_string()));
+            let mut f = take_back(&r.path, mode, head, staged.as_deref(), code, &said);
+            if let GitError::Exit { stderr, .. } = e {
+                f.detail = Some(detail_of(stderr));
+            }
+            finish(&mut j, journal::STATE_FAILED, "", code);
             f
         }
         Err(GitError::Exit { stderr, .. }) => {
@@ -252,6 +300,52 @@ pub fn apply(
     o
 }
 
+/// The code and the message of a git run that failed because Git was to sign, `None` for any other end: a conflict, or
+/// a failure that stopped no commit. The time limit counts: a signer that waits for a passphrase runs into it.
+fn unfinished(error: &GitError, sign: bool, conflicted: bool) -> Option<(&'static str, String)> {
+    if !sign || conflicted {
+        return None;
+    }
+    match error {
+        GitError::Exit { stderr, .. } if crate::commit_write::git_wrote_no_commit(stderr) => {
+            let from = stderr
+                .find("error:")
+                .map_or(stderr.as_str(), |at| &stderr[at..]);
+            let (code, what) = if crate::commit_write::git_could_not_sign(stderr) {
+                ("signing-failed", "git could not sign a commit")
+            } else {
+                ("git-failed", "git wrote no commit")
+            };
+            Some((code, format!("{what}: {}", first_lines(from))))
+        }
+        // Git was stopped from outside; an interrupt of stw itself is taken care of before
+        GitError::Exit { code: None, .. } => {
+            Some(("git-failed", "git was terminated by a signal".to_string()))
+        }
+        GitError::Timeout { .. } => Some((
+            "git-failed",
+            format!(
+                "{error}; a signer that waits for a passphrase or a touch of a key holds Git up"
+            ),
+        )),
+        _ => None,
+    }
+}
+
+/// Write the index of before the run over the one of now: the files are the same, what is staged is not.
+fn put_back(path: &std::path::Path, index: &[u8]) -> std::result::Result<(), String> {
+    let repo = repo::open(path).map_err(|e| e.to_string())?;
+    let mut lock = gix::lock::File::acquire_to_update_resource(
+        repo.index_path(),
+        gix::lock::acquire::Fail::Immediately,
+        None,
+        Default::default(),
+    )
+    .map_err(|e| e.to_string())?;
+    lock.write_all(index).map_err(|e| e.to_string())?;
+    lock.commit().map(drop).map_err(|e| e.to_string())
+}
+
 /// Whether the index holds a conflict.
 fn unmerged(path: &std::path::Path) -> bool {
     repo::open(path)
@@ -272,9 +366,12 @@ fn take_back(
     path: &std::path::Path,
     mode: Diverged,
     head: gix::ObjectId,
+    staged: Option<&[u8]>,
     code: &str,
     said: &str,
 ) -> Outcome {
+    // a second Ctrl-C must not stop this halfway
+    let _held = crate::signals::hold();
     let verb = mode.verb();
     let open = || {
         repo::open(path)
@@ -292,7 +389,15 @@ fn take_back(
             .and_then(|a| status::head_facts(&a).ok())
             .is_some_and(|f| f.head == Some(head));
     let left = if back {
-        "nothing was changed".to_string()
+        match staged
+            .filter(|_| !unmerged(path))
+            .map(|index| put_back(path, index))
+        {
+            Some(Err(e)) => format!(
+                "the files are as they were, but what was staged could not be staged again: {e}"
+            ),
+            _ => "nothing was changed".to_string(),
+        }
     } else {
         let why = match aborted {
             Some(Err(e)) => format!(" ({e})"),
@@ -377,4 +482,29 @@ fn finished(
         o.detail = Some(detail_of(text));
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{unfinished, GitError};
+
+    #[test]
+    fn a_time_limit_while_git_signs_takes_the_run_back() {
+        let timeout = GitError::Timeout { secs: 120 };
+        let (code, said) = unfinished(&timeout, true, false).unwrap();
+        assert_eq!(code, "git-failed");
+        assert!(said.contains("passphrase"), "{said}");
+        assert_eq!(unfinished(&timeout, false, false), None);
+        assert_eq!(unfinished(&timeout, true, true), None);
+    }
+
+    #[test]
+    fn a_git_that_was_killed_while_it_signs_takes_the_run_back() {
+        let killed = GitError::Exit {
+            code: None,
+            stderr: "Rebasing (1/1)".into(),
+        };
+        assert_eq!(unfinished(&killed, true, false).unwrap().0, "git-failed");
+        assert_eq!(unfinished(&killed, false, false), None);
+    }
 }

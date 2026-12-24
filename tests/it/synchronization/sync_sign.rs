@@ -3,8 +3,9 @@
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -88,7 +89,7 @@ impl D {
         self.config(&self.w.home.join(".gitconfig"), &text);
     }
 
-    fn sync(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> (i32, Value) {
+    fn run(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
         command
             .fixture_env_clear()
@@ -100,13 +101,17 @@ impl D {
         for (name, value) in env {
             command.env(name, value);
         }
-        let out = command
+        command
             .arg("sync")
             .args(args)
             .args(["--json", "--root"])
             .arg(&self.ws)
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn sync(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> (i32, Value) {
+        let out = self.run(args, env);
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         let repo = doc["repos"][0].clone();
         assert!(!repo.is_null(), "{out:?}");
@@ -205,6 +210,70 @@ fn a_signing_program_of_the_repository_or_a_setting_of_the_environment_refuses_t
             assert_eq!(d.state(), before, "{flag} {case}");
             assert!(!d.w.p("count").exists(), "no program was started");
         }
+    }
+}
+
+/// The autostash of git gives back the files, not what was staged: stw puts the index back.
+#[test]
+fn a_signature_that_fails_keeps_what_was_staged() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        d.global(0);
+        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+        d.w.git(&d.ws, &["add", "base.txt"]);
+        fs::write(d.ws.join("base.txt"), "edited again\n").unwrap();
+        fs::write(d.ws.join("new.txt"), "new\n").unwrap();
+        d.w.git(&d.ws, &["add", "new.txt"]);
+        let before = d.state();
+        let (code, r) = d.sync(&[flag, "--autostash"], &[]);
+        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+        assert_eq!(d.state(), before, "{flag}: {r}");
+    }
+}
+
+/// What the signer prints is no word of Git about the object store.
+#[test]
+fn a_signer_that_speaks_of_writing_is_still_a_signing_failure() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        d.global(0);
+        fs::write(
+            d.w.p("signer"),
+            "#!/bin/sh\necho 'unable to write the signature' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let before = d.state();
+        let (code, r) = d.sync(&[flag], &[]);
+        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+        let error = r["error"].as_str().unwrap();
+        assert!(error.starts_with("signing-failed: "), "{flag}: {r}");
+        assert_eq!(d.state(), before, "{flag}");
+    }
+}
+
+/// Ctrl-C at a terminal reaches stw, Git and the signer: stw takes the rebase or merge back and says so.
+#[test]
+fn an_interrupt_while_the_signer_waits_is_taken_back() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        d.global(0);
+        // stw first: it must have the signal when Git ends
+        fs::write(
+            d.w.p("signer"),
+            "#!/bin/sh\np=$PPID; below=\nwhile [ \"$(ps -o comm= -p $p)\" != stw ]; do\n  below=\"$below $p\"\n  \
+             p=$(ps -o ppid= -p $p | tr -d ' '); [ \"$p\" -gt 1 ] || exit 3\ndone\nkill -INT $p; kill -INT $below\n\
+             exit 1\n",
+        )
+        .unwrap();
+        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+        d.w.git(&d.ws, &["add", "base.txt"]);
+        let before = d.state();
+        let out = d.run(&[flag, "--autostash"], &[]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(2), "{out:?}");
+        assert!(said.contains("interrupted"), "{said}");
+        assert!(said.contains("nothing was changed"), "{said}");
+        assert_eq!(d.state(), before, "{flag}: {said}");
     }
 }
 

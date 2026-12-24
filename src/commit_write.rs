@@ -79,15 +79,23 @@ pub(crate) fn signature_block(value: &[u8]) -> Option<&'static str> {
         })
 }
 
+/// Whether Git says that it wrote no commit, whatever the reason.
+pub(crate) fn git_wrote_no_commit(said: &str) -> bool {
+    ["failed to write commit object", "user.signingkey"]
+        .iter()
+        .any(|w| said.contains(w))
+}
+
 /// Whether Git's own words say that it could not sign a commit: every failure of the signer ends a commit with the
-/// first of these, a missing ssh key with the second. A store that cannot be written is something else.
+/// first of these, a missing ssh key with the second. A store that cannot be written is something else; only Git's
+/// whole phrases say that, the signer prints what it likes.
 pub(crate) fn git_could_not_sign(said: &str) -> bool {
     let says = |words: &[&str]| words.iter().any(|w| said.contains(w));
     !says(&[
-        "insufficient permission for adding an object",
-        "unable to write",
-        "unable to create temporary file",
-    ]) && says(&["failed to write commit object", "user.signingkey"])
+        "insufficient permission for adding an object to repository database",
+        "unable to write loose object file",
+        "error: unable to create temporary file",
+    ]) && git_wrote_no_commit(said)
 }
 
 /// The signing setting of one repository, read once per operation.
