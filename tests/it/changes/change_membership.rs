@@ -66,6 +66,12 @@ fn base_of(fx: &Fx, id: &str) -> String {
         .to_string()
 }
 
+/// Change the content of the head commit, its message stays.
+fn amend(ws: &Path, file: &str, content: &str) {
+    fs::write(ws.join(file), content).unwrap();
+    git(ws, &["commit", "-qa", "--amend", "--no-edit"]);
+}
+
 fn message_of(fx: &Fx, commit: &str) -> String {
     git(&fx.path, &["log", "-1", "--format=%B", commit])
 }
@@ -209,6 +215,7 @@ fn a_commit_without_a_line_that_a_lower_change_lists_is_its_work() {
     let new = side_commit(&lws, &main, "lower, amended, without a line");
     set_head(&fx, &lower, &new);
     git(&ws, &["rebase", "-q", "--onto", &new, &old]);
+    amend(&ws, "c", "c, changed\n");
     let doc = json(&fx.path, &["save", &upper], 0);
     assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
     assert_eq!(base_of(&fx, &upper), new, "{doc}");
@@ -221,33 +228,19 @@ fn a_saved_commit_stays_own_when_a_branch_holds_it_and_the_reflog_has_expired() 
     let (id, ws) = start(&fx.path);
     commit(&ws, "one", "1\n", "one");
     commit(&ws, "two", "2\n", "two");
-    let main = git(&fx.path, &["rev-parse", "main"]);
-    let onto = commit(&fx.path, "moved", "m\n", "main moves");
-    git(&ws, &["rebase", "-q", "--onto", &onto, &main]);
     json(&fx.path, &["save", &id], 0);
+    let main = git(&fx.path, &["rev-parse", "main"]);
     let first = git(&ws, &["rev-parse", "HEAD^"]);
+    let old = git(&ws, &["rev-parse", "HEAD"]);
     git(&fx.path, &["branch", "side", &first]);
     git(&ws, &["reflog", "expire", "--expire=all", "--all"]);
-    // a record from before the save had written the base of the rebase
-    let mut meta = record(&fx, &id);
-    meta["facts"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|f| f["k"] != "base" || f["v"] == main.as_str());
-    let file = fx.path.join(".git/record.json");
-    fs::write(&file, meta.to_string()).unwrap();
-    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
-    git(
-        &fx.path,
-        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
-    );
-    commit(&ws, "three", "3\n", "three");
-    let doc = json(&fx.path, &["save", &id], 0);
-    assert!(
-        !doc.to_string().contains("would take commits out")
-            && !doc.to_string().contains(&format!("--base {first}")),
-        "{doc}"
-    );
+    // without the reflog the amend replaces nothing: two work heads, and `repair` judges the base again
+    amend(&ws, "two", "2, changed\n");
+    json(&fx.path, &["save", &id], 0);
+    let doc = json(&fx.path, &["repair", &id, "--discard-head", &old], 0);
+    // no older base is named: the commit that the branch holds is work of the change
+    assert_eq!(doc["warnings"], serde_json::json!([]), "{doc}");
+    assert_eq!(base_of(&fx, &id), main, "{doc}");
 }
 
 #[test]
@@ -273,11 +266,24 @@ fn a_commit_without_a_line_that_a_branch_holds_is_named_and_not_stamped() {
     assert!(!text.contains("error"), "{text}");
 }
 
-/// Commit on top of `below` in the worktree and save.
-fn save_over(fx: &Fx, ws: &Path, id: &str, below: &str, exit: i32) -> Value {
-    git(ws, &["checkout", "-q", "--detach", below]);
+/// Save own work, then rebase it onto `below`, which only `develop` has: does the recorded base move up to it?
+fn moved_onto(fx: &Fx, ws: &Path, id: &str, below: &str) -> Value {
     commit(ws, "c", "c\n", "own");
-    json(&fx.path, &["save", id], exit)
+    json(&fx.path, &["save", id], 0);
+    git(&fx.path, &["update-ref", "refs/heads/develop", below]);
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    git(ws, &["rebase", "-q", "--onto", below, &main]);
+    amend(ws, "c", "c, changed\n");
+    json(&fx.path, &["save", id], 0)
+}
+
+/// A commit with a new file on top of `parent`, made without moving any ref.
+fn file_commit(fx: &Fx, parent: &str, message: &str) -> String {
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let made = commit(&fx.path, "below", "b\n", message);
+    let tree = git(&fx.path, &["rev-parse", &format!("{made}^{{tree}}")]);
+    git(&fx.path, &["reset", "-q", "--hard", &main]);
+    git(&fx.path, &["commit-tree", &tree, "-p", parent, "-m", message])
 }
 
 #[test]
@@ -285,11 +291,9 @@ fn a_foreign_line_that_no_saved_head_holds_keeps_the_base() {
     let fx = fixture();
     let main = git(&fx.path, &["rev-parse", "main"]);
     let (id, ws) = start(&fx.path);
-    let foreign = side_commit(&ws, &main, "another\n\nStw-Id: ZZZZZZZZZZZZ");
-    // the base does not move up past a line that no open change holds: save keeps refusing it
-    let doc = save_over(&fx, &ws, &id, &foreign, 1);
-    assert_eq!(doc["error"]["code"], "invalid-change-trailer", "{doc}");
-    assert_eq!(base_of(&fx, &id), main);
+    let foreign = file_commit(&fx, &main, "another\n\nStw-Id: ZZZZZZZZZZZZ");
+    let doc = moved_onto(&fx, &ws, &id, &foreign);
+    assert_eq!(base_of(&fx, &id), main, "{doc}");
 }
 
 #[test]
@@ -297,11 +301,9 @@ fn a_commit_without_a_line_that_a_saved_head_only_holds_keeps_the_base() {
     let fx = fixture();
     let main = git(&fx.path, &["rev-parse", "main"]);
     let (id, ws) = start(&fx.path);
-    let plain = side_commit(&ws, &main, "nobody's line");
-    let foreign = side_commit(&ws, &plain, "another\n\nStw-Id: ZZZZZZZZZZZZ");
-    // the other change holds both and lists only the upper one
-    let (other, _) = start_at(&fx, &plain);
-    set_head(&fx, &other, &foreign);
-    save_over(&fx, &ws, &id, &foreign, 0);
-    assert_eq!(base_of(&fx, &id), main);
+    let plain = file_commit(&fx, &main, "nobody's line");
+    // another change holds it and does not list it: its base is that commit
+    start_at(&fx, &plain);
+    let doc = moved_onto(&fx, &ws, &id, &plain);
+    assert_eq!(base_of(&fx, &id), main, "{doc}");
 }
