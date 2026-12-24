@@ -262,18 +262,8 @@ fn a_signer_that_speaks_of_writing_is_still_a_signing_failure() {
 fn an_interrupt_while_the_signer_waits_is_taken_back() {
     for flag in ["--rebase", "--merge"] {
         let d = diverged();
-        d.global(0);
         // stw first: it must have the signal when Git ends
-        fs::write(
-            d.w.p("signer"),
-            "#!/bin/sh\np=$PPID; below=\nwhile [ \"$(ps -o comm= -p $p)\" != stw ]; do\n  below=\"$below $p\"\n  \
-             p=$(ps -o ppid= -p $p | tr -d ' '); [ \"$p\" -gt 1 ] || exit 3\ndone\nkill -INT $p; kill -INT $below\n\
-             exit 1\n",
-        )
-        .unwrap();
-        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
-        d.w.git(&d.ws, &["add", "base.txt"]);
-        let before = d.state();
+        let before = d.interrupting("kill -INT $p; kill -INT $below\n");
         let out = d.run(&[flag, "--autostash"], &[]);
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.signal(), Some(2), "{out:?}");
@@ -283,9 +273,19 @@ fn an_interrupt_while_the_signer_waits_is_taken_back() {
     }
 }
 
-/// A signer that sends stw and everything below it `SIGINT`, as one Ctrl-C does.
-const CTRL_C: &str = "#!/bin/sh\np=$PPID; below=\nwhile [ \"$(ps -o comm= -p $p)\" != stw ]; do\n  below=\"$below $p\"\n  \
-                      p=$(ps -o ppid= -p $p | tr -d ' '); [ \"$p\" -gt 1 ] || exit 3\ndone\n";
+/// Find the stw ancestor of the signer. ps reports a name on Linux and a path on macOS.
+const CTRL_C: &str = r#"#!/bin/sh
+p=$PPID
+below=
+while :; do
+    case "$(ps -o comm= -p "$p")" in
+        stw|*/stw) break ;;
+    esac
+    below="$below $p"
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    [ "$p" -gt 1 ] || exit 3
+done
+"#;
 
 impl D {
     /// A `git` in front of the real one that runs `python` (with `git` naming the real one) before an `--abort`, and
