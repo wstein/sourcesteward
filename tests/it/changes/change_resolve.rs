@@ -34,7 +34,7 @@ fn conflicts(fx: &Fx, id: &str) -> Value {
 }
 
 /// Every marker block of `file` replaced by `with`.
-fn solve(ws: &Path, file: &str, with: &str) {
+pub(super) fn solve(ws: &Path, file: &str, with: &str) {
     let old = read(ws, file);
     let mut new = String::new();
     let mut inside = false;

@@ -22,7 +22,7 @@ use super::proof::changed_paths;
 use super::store::{Change, Ctx};
 use super::trash;
 use super::view::display_text;
-use super::{conflict_records, edges, stand, write_update, Refusal, Report, Result};
+use super::{conflict_records, edges, stamp, stand, write_update, Refusal, Report, Result};
 use crate::conflicts::record::{decode_path, OriginKind, PathRecord, Record, State};
 use crate::conflicts::replay::{former_names, records, replay_keeping, suggested_name, view};
 use crate::conflicts::text::{Document, Refused};
@@ -1548,6 +1548,7 @@ fn solved_commit(
     at: ObjectId,
     taken: &BTreeMap<String, Option<(u16, ObjectId)>>,
     not: &[ObjectId],
+    signer: &crate::commit_write::Signer,
 ) -> Result<ObjectId> {
     let failed = |e: String| Refusal::failed(e);
     let commit = repo.find_commit(at)?;
@@ -1579,8 +1580,10 @@ fn solved_commit(
         crate::replay::configured_committer(repo, gix::date::Time::now_local_or_utc())
             .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change --help"))?;
     loop {
-        let new = repo
-            .write_object(&gix::objs::Commit {
+        // signed here, so that a deterministic signature cannot give a recorded commit again
+        let new = signer.write(
+            repo,
+            gix::objs::Commit {
                 tree,
                 parents: decoded.parents().collect::<Vec<_>>().into(),
                 author: author.into(),
@@ -1588,8 +1591,8 @@ fn solved_commit(
                 encoding: decoded.encoding.map(ToOwned::to_owned),
                 message: decoded.message.to_owned(),
                 extra_headers: Vec::new(),
-            })?
-            .detach();
+            },
+        )?;
         if !not.contains(&new) {
             return Ok(new);
         }
@@ -1714,6 +1717,8 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         let next = format!("stw change resolve {cid} --done");
         return Err(in_the_way(&cid, above.iter(), next));
     }
+    // refused before anything is built
+    let signer = stamp::signer(&worktree.path)?;
     let tree = worktree.tree_with(ctx, tree_of(&ctx.repo, at)?, &known, &named)?;
     let taken = take(ctx, &cid, &files, &named, tree)?;
 
@@ -1741,9 +1746,9 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     let known_stands: Vec<ObjectId> = std::iter::once(at)
         .chain(target.record.resolved_by)
         .collect();
-    let solved = solved_commit(&mem, at, &taken, &known_stands)?;
+    let solved = solved_commit(&mem, at, &taken, &known_stands, &signer)?;
     let origin = &target.record.origin;
-    let (kept, computed) = replayed(
+    let (mut kept, computed) = replayed(
         &cid,
         replay_keeping(
             &mem,
@@ -1779,6 +1784,16 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         return Err(later_commit(&cid, one.old));
     }
 
+    // sign the replayed commits, still in memory; from here on every name is the one of a signed commit
+    let new_commits: Vec<ObjectId> = kept.iter().chain(&own).filter_map(|one| one.new).collect();
+    let sealed = signer.seal(&mem, &new_commits)?;
+    let signed = |id: ObjectId| sealed.get(&id).copied().unwrap_or(id);
+    for one in &mut kept {
+        one.new = one.new.map(signed);
+        one.parent = signed(one.parent);
+    }
+    let (computed, new_head) = (signed(computed), signed(new_head));
+
     // what is beside the files of the conflict stays; nothing of it may be overwritten
     let reading = Ctx {
         repo: mem.clone(),
@@ -1810,6 +1825,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     }
     // after the check: `git status` fails on a link where a submodule is, which the check names
     require_staged_fits(&worktree, &written(&ctx.repo, at, &known)?)?;
+    stamp::head_still(ctx, &worktree.admin, head)?;
 
     let _repository = ctx.repo_lock()?;
     let now = u64::try_from(gix::date::Time::now_utc().seconds).unwrap_or_default();

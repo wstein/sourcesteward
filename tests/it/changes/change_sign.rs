@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use super::change::{fixture, git, git_config, reference, start};
+use super::change_resolve::solve;
 use crate::common::Fx;
 
 struct Signing {
@@ -1019,7 +1020,13 @@ fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
             git(&s.ws, &["commit", "-qm", name]);
         }
         let run = |args: &[&str]| -> Value {
-            let out = s.command(&s.ws).arg("change").args(args).arg("--json").output().unwrap();
+            let out = s
+                .command(&s.ws)
+                .arg("change")
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap();
             assert_eq!(out.status.code(), Some(0), "{rewrite} {args:?}: {out:?}");
             serde_json::from_slice(&out.stdout).unwrap()
         };
@@ -1028,14 +1035,27 @@ fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
             fs::write(s.ws.join("c"), "fixed\n").unwrap();
             git(&s.ws, &["add", "c"]);
             let plan = run(&["absorb"]);
-            let sum = plan["plan_sum"].as_str().unwrap_or_else(|| panic!("{plan}"));
+            let sum = plan["plan_sum"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{plan}"));
             run(&["absorb", "--apply", "--plan-sum", sum]);
         } else {
             s.save(0);
             let below = git(&s.ws, &["rev-parse", "HEAD~1"]);
             let plan = run(&["rewrite", "reword", &below, "-m", "c again"]);
-            let sum = plan["plan_sum"].as_str().unwrap_or_else(|| panic!("{plan}"));
-            run(&["rewrite", "reword", &below, "-m", "c again", "--apply", "--plan-sum", sum]);
+            let sum = plan["plan_sum"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{plan}"));
+            run(&[
+                "rewrite",
+                "reword",
+                &below,
+                "-m",
+                "c again",
+                "--apply",
+                "--plan-sum",
+                sum,
+            ]);
         }
         let written = git(&s.ws, &["rev-parse", "HEAD~1"]);
         assert_ne!(written, below, "{rewrite}");
@@ -1046,9 +1066,17 @@ fn signed_commits_of_absorb_and_reword_stay_the_changes_under_a_branch() {
         git(&s.ws, &["add", "e"]);
         git(&s.ws, &["commit", "-qm", "e"]);
         s.save(0);
-        assert_eq!(git(&s.ws, &["rev-list", "--count", "main..HEAD"]), "4", "{rewrite}");
+        assert_eq!(
+            git(&s.ws, &["rev-list", "--count", "main..HEAD"]),
+            "4",
+            "{rewrite}"
+        );
         for rev in ["HEAD", "HEAD~1", "HEAD~2", "HEAD~3"] {
-            assert!(s.object(rev).contains("gpgsig"), "{rewrite} {rev}: {}", s.object(rev));
+            assert!(
+                s.object(rev).contains("gpgsig"),
+                "{rewrite} {rev}: {}",
+                s.object(rev)
+            );
         }
     }
 }
@@ -1637,4 +1665,83 @@ fn a_conflict_record_of_a_signed_rebase_names_the_signed_parent() {
     let parent = git(&s.ws, &["rev-parse", "HEAD~1"]);
     assert_eq!(record["parent"], parent.as_str(), "{record}");
     assert!(s.object(&parent).contains("\ngpgsig "));
+}
+
+/// Two saved commits that both conflict with `main` and one of one's own above them, rebased with signing on: the first
+/// conflict is open.
+fn resolving() -> Signing {
+    let s = two_saved();
+    s.commit_file(&s.ws, "g", "g\n");
+    s.save(0);
+    s.commit_file(&s.fx.path, "b", "main\n");
+    s.commit_file(&s.fx.path, "f", "main\n");
+    s.ssh("ed25519");
+    for args in [["rebase", &s.id], ["resolve", &s.id]] {
+        let (code, doc) = s.change(&args, &[]);
+        assert_eq!(code, 0, "{args:?}: {doc}");
+    }
+    s
+}
+
+#[test]
+fn a_resolve_signs_the_commits_it_writes() {
+    let s = resolving();
+    solve(&s.ws, "b", "both\n");
+    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
+    assert_eq!(code, 0, "{doc}");
+    // the record of the second conflict names the signed commit, or it would not be found
+    assert_eq!(doc["next_conflict"]["files"][0], "f", "{doc}");
+    let (code, doc) = s.change(&["resolve", &s.id], &[]);
+    assert_eq!(code, 0, "{doc}");
+    solve(&s.ws, "f", "both\n");
+    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["next_conflict"], Value::Null, "{doc}");
+    let commits = git(&s.ws, &["rev-list", "main..HEAD"]);
+    assert_eq!(commits.lines().count(), 3, "{commits}");
+    for commit in commits.lines() {
+        assert!(s.object(commit).contains("\ngpgsig "), "{commit}");
+    }
+    let head = format!("refs/stw/changes/{}/head", s.id);
+    assert_eq!(git(&s.fx.path, &["rev-parse", &head]), s.head());
+}
+
+#[test]
+fn a_signature_that_fails_leaves_the_resolve_open() {
+    let s = resolving();
+    solve(&s.ws, "b", "both\n");
+    s.global("[gpg \"ssh\"]\n\tprogram = /bin/false\n");
+    let records = || git(&s.fx.path, &["for-each-ref", "refs/stw"]);
+    let before = (s.state(), records());
+    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
+    assert_eq!(code, 1, "{doc}");
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert_eq!((s.state(), records()), before);
+    s.global("[gpg \"ssh\"]\n\tprogram = ssh-keygen\n");
+    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
+    assert_eq!(code, 0, "{doc}");
+}
+
+#[test]
+fn a_commit_made_while_a_resolve_is_signed_stops_it() {
+    let s = resolving();
+    solve(&s.ws, "b", "both\n");
+    let mark = s.home.path().join("committed");
+    let program = s.program(&format!(
+        "[ -e '{0}' ] || {{ touch '{0}'; env -u GIT_DIR -u GIT_INDEX_FILE git -C '{1}' -c user.name=T \
+         -c user.email=t@example.com commit -q --no-gpg-sign --allow-empty -m meanwhile; }}\n\
+         exec ssh-keygen \"$@\"",
+        mark.display(),
+        s.ws.display()
+    ));
+    s.global(&format!(
+        "[gpg \"ssh\"]\n\tprogram = {}\n",
+        program.display()
+    ));
+    let saved = git(&s.fx.path, &["for-each-ref", "refs/stw"]);
+    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
+    assert_eq!(code, 1, "{doc}");
+    assert_eq!(doc["error"]["code"], "worktree-head-moved", "{doc}");
+    assert_eq!(git(&s.ws, &["log", "-1", "--format=%s"]), "meanwhile");
+    assert_eq!(git(&s.fx.path, &["for-each-ref", "refs/stw"]), saved);
 }

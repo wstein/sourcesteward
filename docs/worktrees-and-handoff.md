@@ -334,14 +334,14 @@ signature does not cost the CLEAR, and a missing one is accepted for this stamp.
 or a tree, or another trailer, does not carry.
 
 **Signing.** With `commit.gpgsign` these commits are signed with Git's own setting: those that the stamp of `save`,
-`absorb`, `change rewrite reword`, `change rebase`, `prepare`, `land`, `restack prepare`, `worktree commit-apply` and
-`add` write, and the copy that `stw undo` or `redo` makes of a saved stand. The setting is: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
+`absorb`, `change rewrite reword`, `change rebase`, `change resolve --done`, `prepare`, `land`, `restack prepare`,
+`worktree commit-apply` and `add` write, and the copy that `stw undo` or `redo` makes of a saved stand. The setting is: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
 `gpg.program`, `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`. stw builds the commit and runs only the signer.
 A signing program of any format named in the repository's own config (also through an include) is never started (`refused`). A signing setting (`commit.gpgsign`, `user.signingkey`, `gpg.format`, `gpg.program`, `gpg.<format>.*`) given in `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS` is `refused` by every command that signs or has Git sign, because Git does not get these variables from stw; write it into the Git config or into a file named by `GIT_CONFIG_GLOBAL`. A
 passphrase is asked at a terminal; without one `ssh-agent` or `gpg-agent` must hold the key. A signature that fails
 ends the command with `signing-failed` (`--json`: `error.code`) before any ref, index or file is moved; `add` takes its run back. stw's records
-under `refs/stw/`, checkpoints, backups and previews stay unsigned. `change resolve` does not sign yet, and does not
-look at the setting.
+under `refs/stw/`, checkpoints, backups (also those of an open resolve) and previews stay unsigned. A `--done` that
+cannot sign leaves the resolve open with the edited files.
 
 `change commit` (also `--amend`) runs `git commit`, which signs itself and runs its hooks. It signs with the same rules:
 stw reads and checks the setting first and tells Git on its command line whether to sign, so nothing of that reaches the
