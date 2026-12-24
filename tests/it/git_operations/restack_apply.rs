@@ -686,9 +686,17 @@ fn home_config_and_hooks_do_not_affect_the_replay() {
         ])
         .status()
         .unwrap();
+    // `commit.gpgsign` of the config is followed: the key of this HOME signs
+    let key = home.join("key");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
     fs::write(
         home.join(".gitconfig"),
-        format!("[diff]\n\texternal = /bin/false\n[rebase]\n\tinstructionFormat = BROKEN %s\n[core]\n\thooksPath = {}\n\tautocrlf = true\n[commit]\n\tgpgsign = true\n[rerere]\n\tenabled = true\n[apply]\n\twhitespace = error\n", home.join("hooks").display()),
+        format!("[diff]\n\texternal = /bin/false\n[rebase]\n\tinstructionFormat = BROKEN %s\n[core]\n\thooksPath = {}\n\tautocrlf = true\n[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = {}\n[rerere]\n\tenabled = true\n[apply]\n\twhitespace = error\n", home.join("hooks").display(), key.display()),
     )
     .unwrap();
     let file = repo.plan_file();
@@ -713,6 +721,9 @@ fn home_config_and_hooks_do_not_affect_the_replay() {
     );
     assert_eq!(code, 0, "{out}{err}");
     assert!(!marker.exists());
+    assert!(repo
+        .git(&["cat-file", "commit", "topic"])
+        .contains("\ngpgsig "));
     assert_eq!(
         repo.git(&["rev-parse", "topic:topic"]),
         repo.git(&["rev-parse", &format!("{}:topic", repo.old)])

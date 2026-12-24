@@ -39,7 +39,7 @@ struct Plan {
     new_message: Vec<u8>,
     dropped: Vec<String>,
     published: Option<String>,
-    /// Commits of the chain that are signed; the new ones are not (`stw` cannot sign).
+    /// Signed commits of the chain whose new ones will not be, because Git is not set to sign.
     signed: usize,
     sum: String,
 }
@@ -223,7 +223,9 @@ fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<P
     );
     let published = stand::published_note(&change, None);
     let mut signed = 0;
-    for &oid in &chain {
+    // with signing on, `apply` signs every commit it writes again and no signature is lost
+    let signs = crate::commit_write::Signer::load(&ctx.repo)?.on();
+    for &oid in chain.iter().filter(|_| !signs) {
         let commit = ctx.repo.find_commit(oid)?;
         if commit
             .decode()?
@@ -397,7 +399,7 @@ fn planned(plan: &Plan, given: &str) -> Report {
     }
     if plan.signed > 0 {
         report.text.push_str(&format!(
-            "warning: {} signed commit(s) are written again without a signature (stw cannot sign)\n",
+            "warning: {} signed commit(s) are written again without a signature (commit.gpgsign is off)\n",
             plan.signed
         ));
     }

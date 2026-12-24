@@ -284,6 +284,7 @@ fn a_clear_is_carried_over_a_reword_of_signed_commits() {
     let signed = |rev: &str| git(&ws, &["cat-file", "commit", rev]).contains("\ngpgsig ");
     assert!(signed(&second) && signed(&third));
     clear(&fx, &id, &third);
+    git(&fx.path, &["config", "commit.gpgsign", "false"]);
     let planned = plan(&ws, &second, "feat: reworded");
     assert_eq!(planned["dropped_signatures"], 2, "{planned}");
     let args = [
@@ -298,9 +299,13 @@ fn a_clear_is_carried_over_a_reword_of_signed_commits() {
     assert!(String::from_utf8(text.stdout)
         .unwrap()
         .contains("2 signed commit(s)"));
+    // signing is on again: the new commits are signed, nothing is lost
+    git(&fx.path, &["config", "commit.gpgsign", "true"]);
+    let planned = plan(&ws, &second, "feat: reworded");
+    assert_eq!(planned["dropped_signatures"], 0, "{planned}");
     let done = apply(&ws, &second, "feat: reworded");
     assert_eq!(done["carry"]["carried"], true, "{done}");
-    assert!(!signed("HEAD"));
+    assert!(signed("HEAD") && signed("HEAD~1"));
 }
 
 /// An interrupt while the head moves and is saved leaves no half state.

@@ -223,6 +223,11 @@ impl Signer {
         })))
     }
 
+    /// Whether commits are signed.
+    pub(crate) fn on(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Sign the commits one run has just written. `written` are exactly these, parents before children: each is written
     /// again with its parents translated and a signature, and the result maps every old id to the new one. A commit the
     /// run only took over must not be named, it would be rewritten for a signature alone (D-20261223-134). Without
