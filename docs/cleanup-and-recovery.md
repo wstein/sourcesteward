@@ -139,8 +139,8 @@ A run that moves several branches, saved stands, detached HEADs or Change record
 (`<id>.refs.json`, at most 4096 refs and 512 KiB) and moves all refs in one transaction; the worktrees follow. `stw
 undo` in the worktree where the run ran takes all of it back, the other worktrees included, and `stw redo` puts it
 back. First every ref and worktree is checked: one that moved since, is dirty or has a file in the way refuses the
-whole run, and nothing is written. An interrupted run is finished by the next `stw undo` (or `stw redo`); `--abort`
-closes it only while no ref has moved. Conflict records, autostash refs, claims and the log of record refs are not
+whole run, and nothing is written. An interrupted undo or redo is finished by the next `stw undo` (or `stw redo`);
+a ref that moved on meanwhile is named and left as it is. `--abort` closes it only while no ref has moved. Conflict records, autostash refs, claims and the log of record refs are not
 part of it. 0.7.0-dev builds from before this format do not know such records: their `stw undo` can offer an older
 operation, and they remove the holds of a run after a day.
 

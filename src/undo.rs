@@ -265,6 +265,8 @@ struct Step {
     done: bool,
     /// The new commit of a saved stand, once the record of this run names it.
     made: Option<String>,
+    /// Resume: why this ref is left where it is, although not at the old value.
+    left: Option<&'static str>,
 }
 
 struct Plan {
@@ -343,6 +345,54 @@ fn own_worktree(repo: &gix::Repository, path: &Path) -> bool {
         real(there.common_dir()) == real(repo.common_dir())
             && there.workdir().and_then(real) == real(path)
     })
+}
+
+/// A run moves the worktrees that its records name, the interrupted one too: each of them must be one of this
+/// repository. Returns those that are gone, which a rerun whose refs are written may pass over.
+fn run_worktrees<'a>(
+    repo: &gix::Repository,
+    target: &'a Record,
+    resume: Option<&'a Record>,
+    written: bool,
+) -> Result<Vec<&'a str>, Refusal> {
+    let mut gone = Vec::new();
+    for rec in std::iter::once(target).chain(resume) {
+        for e in rec.refs.iter().filter(|e| !e.worktree.is_empty()) {
+            let path = Path::new(&e.worktree);
+            if own_worktree(repo, path) {
+                continue;
+            }
+            if written && !path.exists() {
+                gone.push(e.worktree.as_str());
+                continue;
+            }
+            return Err(refuse(
+                "foreign-worktree",
+                format!(
+                    "{} names {}, which is no worktree of this repository; nothing was written",
+                    rec.id, e.worktree
+                ),
+                "git worktree list",
+            ));
+        }
+    }
+    Ok(gone)
+}
+
+/// The entries of an interrupted undo or redo of a run are entries of its target, the other way round.
+fn answers(target: &Record, resume: &Record) -> bool {
+    resume.is_run() == target.is_run()
+        && resume.refs.iter().all(|u| {
+            target.refs.iter().any(|t| {
+                u.name == t.name
+                    && u.kind == t.kind
+                    && (!matches!(u.kind, Some(RefKind::Head | RefKind::Stand))
+                        || u.worktree == t.worktree)
+                    && (u.before == t.after || u.before == t.before)
+                    // a saved stand goes to a new commit
+                    && (u.kind == Some(RefKind::Stand) || u.after == t.before)
+            })
+        })
 }
 
 fn shown(name: &str) -> &str {
@@ -519,8 +569,8 @@ fn plan_for(
     let run = target.is_run();
     // the refs of an interrupted rerun moved already: only the worktrees are left to follow
     let written = run && resume.as_ref().is_some_and(|u| run_written(repo, u));
-    let mut gone: Vec<&str> = Vec::new();
-    if run {
+    let mut gone: Vec<String> = Vec::new();
+    if run || resume.as_ref().is_some_and(Record::is_run) {
         for rec in std::iter::once(target).chain(&resume) {
             journal::check_objects(repo, &rec.refs).map_err(|e| {
                 refuse(
@@ -530,22 +580,18 @@ fn plan_for(
                 )
             })?;
         }
-        for e in target.refs.iter().filter(|e| !e.worktree.is_empty()) {
-            let path = Path::new(&e.worktree);
-            if own_worktree(repo, path) {
-                continue;
-            }
-            if written && !path.exists() {
-                gone.push(&e.worktree);
-                continue;
-            }
+        gone = run_worktrees(repo, target, resume.as_ref(), written)?
+            .into_iter()
+            .map(String::from)
+            .collect();
+        if let Some(u) = resume.as_ref().filter(|u| !answers(target, u)) {
             return Err(refuse(
-                "foreign-worktree",
+                "damaged-record",
                 format!(
-                    "{} names {}, which is no worktree of this repository; no ref of the run is moved",
-                    target.id, e.worktree
+                    "{} does not answer {}; nothing was written",
+                    u.id, target.id
                 ),
-                "git worktree list",
+                "stw oplog operations",
             ));
         }
     }
@@ -595,7 +641,7 @@ fn plan_for(
     let mut metas = Vec::new();
     for e in &entries {
         match e.kind {
-            Some(RefKind::Head) if gone.contains(&e.worktree.as_str()) => {}
+            Some(RefKind::Head) if gone.contains(&e.worktree) => {}
             Some(RefKind::Head) => {
                 let held = crate::change::head_stand(Path::new(&e.worktree))
                     .map_err(|(code, message, next)| refuse(code, message, next))?;
@@ -635,7 +681,7 @@ fn plan_for(
             Some(_) => (e.before.clone(), e.after.clone()),
             None => (e.after.clone(), e.before.clone()),
         };
-        let lost = gone.contains(&e.worktree.as_str());
+        let lost = gone.contains(&e.worktree);
         let current = if lost && e.kind == Some(RefKind::Head) {
             None
         } else {
@@ -650,13 +696,18 @@ fn plan_for(
                 || lost
                 || current != was && current != now_wanted);
         if left {
-            if current != now_wanted {
-                notes.push(format!(
-                    "{} moved on or its worktree is gone: it is left as it is",
-                    shown(&e.name)
-                ));
+            let why = (current != now_wanted).then(|| {
+                if lost {
+                    "its worktree is gone"
+                } else {
+                    "moved on"
+                }
+            });
+            if let Some(why) = why {
+                notes.push(format!("{} is left as it is: {why}", shown(&e.name)));
             }
             steps.push(Step {
+                left: why,
                 entry: e,
                 current,
                 kind: Kind::RefOnly,
@@ -688,6 +739,7 @@ fn plan_for(
                 kind: Kind::Stand(std::rc::Rc::new(back)),
                 done,
                 made: None,
+                left: None,
             });
             continue;
         }
@@ -787,6 +839,7 @@ fn plan_for(
             kind,
             done,
             made: None,
+            left: None,
         });
     }
     let stands = stands.into_iter().map(|(_, s)| s).collect::<Vec<_>>();
@@ -1016,6 +1069,11 @@ fn describe(plan: &Plan, verb: &str) -> String {
             (_, true) => "ref only".into(),
             _ => "index and files unchanged".into(),
         };
+        if let Some(why) = s.left {
+            let stays = val(&s.current);
+            let _ = writeln!(out, "  {}  stays at {stays}  ({why})", shown(&s.entry.name));
+            continue;
+        }
         let _ = writeln!(
             out,
             "  {}  {} -> {}  ({}{})",
@@ -1304,9 +1362,12 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     for n in plan.notes.iter().chain(plan.subject.notes.iter()) {
         let _ = writeln!(text, "not {}: {n}", cmd.past());
     }
+    // the way back would refuse a ref that was left where it moved to
+    let complete = plan.steps.iter().all(|s| s.left.is_none());
     let hint = match cmd {
-        Cmd::Undo => "`stw redo` puts it back",
-        Cmd::Redo => "`stw undo` takes it back again",
+        _ if !complete => "",
+        Cmd::Undo => "`stw redo` puts it back, ",
+        Cmd::Redo => "`stw undo` takes it back again, ",
     };
     let prefix = match plan.steps.first() {
         Some(s) if !run => journal::hold_prefix(&s.entry.name),
@@ -1314,12 +1375,13 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     };
     let _ = writeln!(
         text,
-        "{}: {undo_id}; {hint}, the refs it replaced are held below {prefix}{undo_id}/",
+        "{}: {undo_id}; {hint}the refs it replaced are held below {prefix}{undo_id}/",
         cmd.name()
     );
     let mut r = report("done", Some(undo_id), &plan, text);
     r.writes = vec!["local-ref", "file"];
     match cmd {
+        _ if !complete => {}
         Cmd::Undo => r.next.push(("stw redo".into(), "put it back".into())),
         Cmd::Redo => r.next.push((
             format!("stw undo {}", plan.target.undo_of),
@@ -1431,9 +1493,14 @@ fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: S
                 .iter()
                 .map(|s| {
                     let (from, to) = values(plan, s);
-                    json!({"ref": s.entry.name, "from": from, "to": to,
+                    let mut one = json!({"ref": s.entry.name, "from": from, "to": to,
                            "files": if matches!(s.kind, Kind::RefOnly) {"unchanged"} else {"moved"},
-                           "already": s.done})
+                           "already": s.done && s.left.is_none()});
+                    if let Some(why) = s.left {
+                        one["to"] = json!(s.current);
+                        one["left"] = json!(why);
+                    }
+                    one
                 })
                 .collect(),
         ),

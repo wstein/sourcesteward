@@ -614,3 +614,133 @@ fn a_rerun_after_the_refs_moved_only_has_the_worktrees_left() {
         }
     }
 }
+
+#[test]
+fn an_interrupted_record_is_checked_like_its_target() {
+    for way in ["undo", "redo"] {
+        for (change, code) in [
+            ("head", "foreign-worktree"),
+            ("stand", "foreign-worktree"),
+            ("ref", "damaged-record"),
+        ] {
+            let t = setup();
+            if way == "redo" {
+                run(&t.fx.path, &["undo"], None, 0);
+            }
+            run(&t.fx.path, &[way], Some("after-prepare"), 0);
+            let clone = t.fx.path.parent().unwrap().join(format!("{way}-{change}"));
+            git(
+                &t.fx.path,
+                &["clone", "-q", "--no-local", ".", clone.to_str().unwrap()],
+            );
+            let tip = rev(&clone, "HEAD");
+            let path = fs::read_dir(journal(&t.fx))
+                .unwrap()
+                .map(|one| one.unwrap().path())
+                .find(|p| {
+                    let name = p.file_name().unwrap().to_string_lossy();
+                    name.starts_with(&format!("{way}-"))
+                        && fs::read_to_string(p).unwrap().contains("prepared")
+                })
+                .unwrap();
+            let mut record: Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let entry = &mut record["refs"][if change == "ref" { 3 } else { 1 }];
+            match change {
+                "ref" => entry["ref"] = json!("refs/heads/another"),
+                _ => entry["worktree"] = json!(clone.canonicalize().unwrap()),
+            }
+            if change == "head" {
+                entry["kind"] = json!("head");
+                entry["ref"] = json!("HEAD");
+                entry["before"] = json!(tip);
+            }
+            fs::write(&path, record.to_string()).unwrap();
+            let before = state(&t);
+            let no = run(&t.fx.path, &[way], None, 1);
+            assert_eq!(no["error"]["code"], code, "{way} {change}: {no}");
+            assert_eq!(state(&t), before, "{way} {change}");
+            assert_eq!(rev(&clone, "HEAD"), tip, "{way} {change}");
+        }
+    }
+}
+
+#[test]
+fn a_rerun_leaves_refs_that_all_moved_on_and_says_so() {
+    let fx = fixture();
+    let start_of = rev(&fx.path, "HEAD");
+    let tip = commit(&fx.path, "m", "m\n", "main moves");
+    git(&fx.path, &["branch", "extra", &tip]);
+    write_run(
+        &fx,
+        &[entry(1, "branch", "refs/heads/extra", &start_of, &tip, "")],
+    );
+    run(&fx.path, &["undo"], Some("run-after-refs"), 0);
+    let later = commit(&fx.path, "n", "n\n", "later");
+    git(&fx.path, &["branch", "-f", "extra", &later]);
+    let done = run(&fx.path, &["undo"], None, 0);
+    assert_eq!(done["outcome"], "done", "{done}");
+    assert_eq!(rev(&fx.path, "refs/heads/extra"), later);
+    assert_eq!(done["refs"][0]["left"], "moved on", "{done}");
+    assert_eq!(done["refs"][0]["already"], false, "{done}");
+    assert_eq!(done["refs"][0]["to"], later.as_str(), "{done}");
+    let said = done["not_undone"].to_string();
+    assert!(said.contains("extra is left as it is: moved on"), "{said}");
+    assert!(!done["next"].to_string().contains("stw redo"), "{done}");
+}
+
+#[test]
+fn a_rerun_leaves_a_head_and_a_checked_out_branch_that_moved_on() {
+    for moved in ["head", "branch"] {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        let saved = commit(&ws, "h", "one\n", "first");
+        run(&fx.path, &["change", "save", &id], None, 0);
+        let second = commit(&ws, "h2", "two\n", "second");
+        let start_of = rev(&fx.path, "HEAD");
+        let tip = commit(&fx.path, "m", "m\n", "main moves");
+        for one in fs::read_dir(journal(&fx)).unwrap() {
+            let path = one.unwrap().path();
+            if path.to_string_lossy().ends_with(".stand.json") {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        let place = |p: &Path| p.canonicalize().unwrap().to_str().unwrap().to_string();
+        let mut branch = entry(
+            2,
+            "branch",
+            "refs/heads/main",
+            &start_of,
+            &tip,
+            &place(&fx.path),
+        );
+        branch["files"] = json!("moved");
+        // a ref of the transaction, so the rerun knows that it happened
+        git(&fx.path, &["branch", "extra", &tip]);
+        write_run(
+            &fx,
+            &[
+                entry(1, "head", "HEAD", &saved, &second, &place(&ws)),
+                branch,
+                entry(3, "branch", "refs/heads/extra", &start_of, &tip, ""),
+            ],
+        );
+        run(&fx.path, &["undo"], Some("before-reset"), 0);
+        let (there, other) = if moved == "head" {
+            (&ws, &fx.path)
+        } else {
+            (&fx.path, &ws)
+        };
+        let later = commit(there, "later", "later\n", "later");
+        let done = run(&fx.path, &["undo"], None, 0);
+        assert_eq!(done["outcome"], "done", "{moved}: {done}");
+        assert_eq!(rev(there, "HEAD"), later, "{moved}");
+        let back = if moved == "head" { &start_of } else { &saved };
+        assert_eq!(&rev(other, "HEAD"), back, "{moved}");
+        let said = done["not_undone"].to_string();
+        assert!(
+            said.contains("is left as it is: moved on"),
+            "{moved}: {said}"
+        );
+    }
+}
