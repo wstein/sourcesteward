@@ -113,8 +113,7 @@ pub(super) fn journaled_meta(
         ));
     }
     let operation = journal::new_id(command);
-    let mut record =
-        journal::Journal::begin(&ctx.repo, operation.clone(), command, worktree, "");
+    let mut record = journal::Journal::begin(&ctx.repo, operation.clone(), command, worktree, "");
     record
         .prepare_refs(&ctx.repo, &entries)
         .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was written")))?;
@@ -148,6 +147,30 @@ mod tests {
             found.unwrap().id().detach()
         })
         .into()
+    }
+
+    #[test]
+    fn a_run_that_one_record_cannot_hold_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let ctx = Ctx::open(dir.path()).ok().unwrap();
+        let none = ObjectId::null(gix::hash::Kind::Sha1);
+        // by number, and by the size of the record below the number
+        for count in [journal::MAX_REFS + 1, 2500] {
+            let moves: Vec<MetaMove> = (0..count)
+                .map(|n| MetaMove {
+                    cid: format!("G{n:011}"),
+                    closed: false,
+                    before: none,
+                    after: none,
+                })
+                .collect();
+            let Err(refusal) = journaled_meta(&ctx, "backfill-records", &ctx.top, &moves) else {
+                panic!("{count} records were taken");
+            };
+            assert_eq!(failure(refusal).0, "too-many-refs");
+        }
+        assert!(!dir.path().join(".git/stw/journal").exists());
     }
 
     #[test]

@@ -263,11 +263,13 @@ fn check_run(entries: &[RefChange]) -> Result<(), String> {
     let mut changes = std::collections::HashSet::new();
     let mut worktrees = std::collections::HashSet::new();
     for e in entries {
-        let change = crate::change::stand_change(&e.name)
-            .or_else(|| crate::change::meta_change(&e.name));
+        let change =
+            crate::change::stand_change(&e.name).or_else(|| crate::change::meta_change(&e.name));
         let head = matches!(e.kind, Some(RefKind::Head | RefKind::Stand));
-        if !names.insert((&e.name, (e.kind == Some(RefKind::Head)).then_some(&e.worktree)))
-            || change.is_some_and(|c| !changes.insert(c))
+        if !names.insert((
+            &e.name,
+            (e.kind == Some(RefKind::Head)).then_some(&e.worktree),
+        )) || change.is_some_and(|c| !changes.insert(c))
             || head && !worktrees.insert(&e.worktree)
         {
             return Err(format!("two entries move {}", e.name));
@@ -610,11 +612,8 @@ pub fn create_hold(repo: &gix::Repository, name: &str, oid: ObjectId) -> Result<
         };
     }
     // a reflog lists commits: the blob of a change record is held by the ref alone
-    let commit = repo
-        .find_header(oid)
-        .map_err(|e| e.to_string())?
-        .kind()
-        == gix::objs::Kind::Commit;
+    let commit =
+        repo.find_header(oid).map_err(|e| e.to_string())?.kind() == gix::objs::Kind::Commit;
     repo.edit_reference(RefEdit {
         change: Change::Update {
             log: LogChange {

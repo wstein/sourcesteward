@@ -273,12 +273,17 @@ fn a_record_of_a_run_that_does_not_fit_is_damaged_and_moves_nothing() {
     let file = journal(&t.fx).join(format!("{RUN}.refs.json"));
     let good: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     let before = state(&t);
-    let cases: [(&str, Value); 4] = [
+    let cases: [(&str, Value); 5] = [
         ("unknown kind", json!({"kind": "tag"})),
         ("ref of another kind", json!({"kind": "meta"})),
         (
             "a change twice",
             json!({"kind": "meta", "ref": meta_ref(&t.a.id), "files": "untouched"}),
+        ),
+        (
+            "a head that a saved stand moves already",
+            json!({"kind": "head", "ref": "HEAD", "files": "moved",
+                   "worktree": good["refs"][0]["worktree"]}),
         ),
         (
             "a tag as branch",
@@ -345,4 +350,118 @@ fn a_run_moves_the_head_of_a_worktree_and_a_checked_out_branch_with_their_files(
         at(&moved, &tip);
         assert!(ws.join("h2").exists() && fx.path.join("m").exists());
     }
+    // the commits made in the worktree before the run are part of it, not offered on their own
+    run(&fx.path, &["undo"], None, 0);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_AGENT", "author-1")
+        .args(["undo", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    let offered = String::from_utf8_lossy(&out.stdout);
+    assert!(!offered.contains("commit-2"), "{offered}");
 }
+
+/// The hold refs of the operation `id`, below either prefix.
+fn holds(fx: &Fx, id: &str) -> Vec<String> {
+    let all = git(&fx.path, &["for-each-ref", "--format=%(refname)"]);
+    let part = format!("/{id}/");
+    all.lines()
+        .filter(|name| name.starts_with("refs/stw/op") && name.contains(&part))
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn an_undo_of_a_run_holds_the_old_and_the_new_value_of_every_ref() {
+    let t = setup();
+    let done = run(&t.fx.path, &["undo"], None, 0);
+    let undo = done["operation"].as_str().unwrap();
+    assert_eq!(holds(&t.fx, undo).len(), 8, "{:?}", holds(&t.fx, undo));
+}
+
+#[test]
+fn a_ref_that_moves_while_the_undo_runs_leaves_every_ref_of_the_run() {
+    let t = setup();
+    let pause = t.fx.path.join(".git/pause");
+    let reached = t.fx.path.join(".git/pause.reached");
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("STW_AGENT", "author-1")
+        .env("STW_UNDO_PAUSE_AT", "before-refs")
+        .env("STW_UNDO_PAUSE_FILE", &pause)
+        .args(["undo", "--json"])
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !reached.exists() {
+        assert!(start.elapsed().as_secs() < 60, "the pause was not reached");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    git(&t.fx.path, &["branch", "-f", "extra", &t.a.first]);
+    let before = state(&t);
+    fs::write(&pause, "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let no: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(no["error"]["code"], "moved-since", "{no}");
+    assert_eq!(state(&t), before);
+}
+
+#[test]
+fn a_run_takes_back_the_stand_of_a_change_that_another_agent_holds() {
+    let t = setup();
+    let subject = format!("change:{}", t.a.id);
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&t.fx.path)
+        .env("STW_AGENT", "author-2")
+        .args(["claim", &subject])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    run(&t.fx.path, &["undo"], None, 0);
+    assert_at(&t, true);
+}
+
+#[test]
+fn the_holds_of_a_run_go_with_its_record_and_stay_with_a_damaged_one() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    let tip = rev(&fx.path, "HEAD");
+    let place = ws.canonicalize().unwrap();
+    write_run(
+        &fx,
+        &[entry(1, "head", "HEAD", &tip, &tip, place.to_str().unwrap())],
+    );
+    let file = journal(&fx).join(format!("{RUN}.refs.json"));
+    let mut old: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    old["started_us"] = json!(1_000_000u64);
+    fs::write(&file, old.to_string()).unwrap();
+    // a record that cannot be read still owns its holds
+    let damaged = "restack-20200101T000000Z-bbbbbbbbbbbb";
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/op/{damaged}/1"), &tip],
+    );
+    fs::write(journal(&fx).join(format!("{damaged}.refs.json")), "{").unwrap();
+    for n in 0..stw::journal::RETAIN_MIN {
+        let id = format!("restack-20260101T000000Z-{n:012x}");
+        let mut other = old.clone();
+        other["id"] = json!(id);
+        other["started_us"] = json!(stw::journal::now_secs() * 1_000_000);
+        fs::write(
+            journal(&fx).join(format!("{id}.refs.json")),
+            other.to_string(),
+        )
+        .unwrap();
+    }
+    let repo = fx.repo();
+    let gone = stw::journal::retain(&repo, stw::journal::now_secs());
+    assert_eq!(gone, [RUN]);
+    assert!(holds(&fx, RUN).is_empty(), "{:?}", holds(&fx, RUN));
+    assert_eq!(holds(&fx, damaged).len(), 1);
+}
+

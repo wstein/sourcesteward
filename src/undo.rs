@@ -36,8 +36,9 @@ use serde_json::{json, Value};
 
 use crate::error::exit;
 use crate::git_runner::{self, Hex40, Op};
-use crate::journal::{RefKind, 
-    self, kill_point, Journal, Record, RefChange, STATE_COMPLETED, STATE_FAILED, STATE_PREPARED,
+use crate::journal::{
+    self, kill_point, Journal, Record, RefChange, RefKind, STATE_COMPLETED, STATE_FAILED,
+    STATE_PREPARED,
 };
 use crate::output::{p2s, print_json, short};
 use crate::repo::worktrees;
@@ -528,10 +529,8 @@ fn plan_for(
         ),
         None => None,
     };
-    let mut stands: Vec<(String, crate::change::HeadStand)> = stand
-        .into_iter()
-        .map(|s| (String::new(), s))
-        .collect();
+    let mut stands: Vec<(String, crate::change::HeadStand)> =
+        stand.into_iter().map(|s| (String::new(), s)).collect();
     let mut metas = Vec::new();
     for e in &entries {
         match e.kind {
@@ -1256,10 +1255,9 @@ fn run_refs(plan: &Plan, undo: &Record, my: &Path) -> Result<(), (&'static str, 
     let mut refs = Vec::new();
     for (i, s) in plan.steps.iter().enumerate() {
         match &s.kind {
-            Kind::Stand(back) => stands.push((
-                back.as_ref(),
-                stand_target(undo, i).map_err(broken)?,
-            )),
+            Kind::Stand(back) => {
+                stands.push((back.as_ref(), stand_target(undo, i).map_err(broken)?))
+            }
             Kind::RefOnly if !s.done => {
                 let (from, to) = values(plan, s);
                 let parse = |v: Option<String>| {
