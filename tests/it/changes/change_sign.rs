@@ -1468,3 +1468,125 @@ fn change_commit_and_reword_take_each_signing_setting_from_the_same_places() {
         }
     }
 }
+
+/// A saved change of two commits and a `main` that has moved by one commit, which changes `file`.
+fn behind_main(file: &str) -> Signing {
+    let s = two_saved();
+    s.commit_file(&s.fx.path, file, "main\n");
+    s
+}
+
+impl Signing {
+    /// `stw change <args>` in the repository: the exit status and the JSON document.
+    fn change(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
+        let mut command = self.command(&self.fx.path);
+        command.envs(env.iter().copied());
+        let out = command
+            .arg("change")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap(),
+            serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
+        )
+    }
+
+    /// `change <verb>` of this change; `prepare` also takes the target and the two heads it expects.
+    fn replay(&self, verb: &str, env: &[(&str, &str)]) -> (i32, Value) {
+        if verb != "prepare" {
+            return self.change(&[verb, &self.id], env);
+        }
+        let head = self.head();
+        let target = git(&self.fx.path, &["rev-parse", "main"]);
+        let args = [
+            verb,
+            &self.id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &target,
+        ];
+        self.change(&args, env)
+    }
+
+    /// Everything a refused rebase or landing must leave: the worktree and every ref of the branches and the store.
+    fn landing_state(&self) -> String {
+        [
+            self.state(),
+            git(&self.fx.path, &["rev-parse", "main"]),
+            git(&self.ws, &["for-each-ref", "refs/stw/conflicts"]),
+        ]
+        .join("\n")
+    }
+}
+
+#[test]
+fn rebase_prepare_and_land_sign_the_commits_they_replay() {
+    for verb in ["rebase", "prepare", "land"] {
+        let mut s = behind_main("m");
+        s.ssh("ed25519");
+        let moved = git(&s.fx.path, &["rev-parse", "main"]);
+        let (code, doc) = s.replay(verb, &[]);
+        assert_eq!(code, 0, "{verb}: {doc}");
+        if verb == "land" {
+            // the worktree of a landed change is gone: main holds its commits
+            s.ws = s.fx.path.clone();
+        }
+        s.signed_as_git_does("HEAD", 2);
+        assert_eq!(git(&s.ws, &["rev-parse", "HEAD~2"]), moved, "{verb}");
+    }
+}
+
+#[test]
+fn a_signature_that_fails_in_a_replay_moves_nothing() {
+    for verb in ["rebase", "prepare", "land"] {
+        for good in [0, 1] {
+            let s = behind_main("m");
+            s.signing_that_stops_after(good);
+            let before = s.landing_state();
+            let (code, doc) = s.replay(verb, &[]);
+            assert_eq!(code, 1, "{verb}: {doc}");
+            assert_eq!(doc["error"]["code"], "signing-failed", "{verb}: {doc}");
+            assert_eq!(s.landing_state(), before, "{verb} after {good}");
+        }
+    }
+}
+
+#[test]
+fn a_replay_refuses_a_signing_setting_of_the_environment() {
+    for verb in ["rebase", "prepare", "land"] {
+        let s = behind_main("m");
+        let before = s.landing_state();
+        let (code, doc) = s.replay(
+            verb,
+            &[
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "commit.gpgsign"),
+                ("GIT_CONFIG_VALUE_0", "true"),
+            ],
+        );
+        assert_eq!(code, 1, "{verb}: {doc}");
+        assert_eq!(doc["error"]["code"], "refused", "{verb}: {doc}");
+        assert_eq!(s.landing_state(), before, "{verb}");
+    }
+}
+
+/// The record of a conflict names the signed commit, not the one that was replayed.
+#[test]
+fn a_conflict_of_a_signed_rebase_is_recorded_for_the_signed_commit() {
+    let s = behind_main("f");
+    s.ssh("ed25519");
+    let (code, doc) = s.change(&["rebase", &s.id], &[]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["conflicted"], true, "{doc}");
+    assert_eq!(doc["head"], s.head().as_str(), "{doc}");
+    let commits = doc["commits"].as_array().unwrap();
+    assert_eq!(commits[1]["new"], s.head().as_str(), "{doc}");
+    s.signed_as_git_does("HEAD", 2);
+    let (code, doc) = s.change(&["resolve", &s.id], &[]);
+    assert_eq!(code, 0, "{doc}");
+}

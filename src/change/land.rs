@@ -340,8 +340,19 @@ fn parents(path: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 /// Write the replayed commits, move the worktree to them and record the edge. Returns the change.
 fn rebase(ctx: &Ctx, change: &Change, ws: &Path, admin: &Path, plan: Rebase) -> Result<Change> {
-    let new = plan.replay.tip;
     let mut mem = plan.replay.repo;
+    // signed in memory where Git signs: a signature that fails leaves nothing behind
+    let written: Vec<ObjectId> = plan
+        .replay
+        .steps
+        .iter()
+        .filter_map(|step| step.new)
+        .collect();
+    let sealed = super::stamp::signer(ws)?.seal(&mem, &written)?;
+    let new = sealed
+        .get(&plan.replay.tip)
+        .copied()
+        .unwrap_or(plan.replay.tip);
     if let Some(mut objects) = mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo

@@ -397,6 +397,20 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
     report.field("commits", json!(commits));
 }
 
+/// Sign the replayed commits where Git signs, still in memory: a signature that fails leaves nothing behind. From here
+/// on the plan names the signed commits.
+fn sign(ws: &Path, plan: &mut Plan) -> Result<()> {
+    let written: Vec<ObjectId> = plan.kept.iter().filter_map(|one| one.new).collect();
+    let sealed = super::stamp::signer(ws)?.seal(&plan.mem, &written)?;
+    let signed = |id: ObjectId| sealed.get(&id).copied().unwrap_or(id);
+    for one in &mut plan.kept {
+        one.new = one.new.map(signed);
+        one.parent = signed(one.parent);
+    }
+    plan.head = signed(plan.head);
+    Ok(())
+}
+
 /// Write the objects, then the records, move the worktree, and last the Change: a record of a commit that nothing
 /// reaches has no effect, a conflict commit without its record would.
 fn apply(
@@ -407,6 +421,7 @@ fn apply(
     plan: &mut Plan,
 ) -> Result<Option<String>> {
     let cid = &change.id;
+    sign(ws, plan)?;
     if let Some(mut objects) = plan.mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo

@@ -72,6 +72,13 @@ fn fail(message: impl Into<String>) -> Refusal {
 }
 
 /// Rewrite the commits of `missing` (and, for the parents, the commits above them) and move the worktree. Nothing below
+/// The signing setting of the worktree `ws`.
+pub(super) fn signer(ws: &Path) -> Result<crate::commit_write::Signer> {
+    let repo = crate::repo::open_for_commit(ws)
+        .map_err(|e| fail(format!("opening the worktree: {e}")))?;
+    Ok(crate::commit_write::Signer::load(&repo)?)
+}
+
 /// the lowest commit of `missing` is written.
 pub(super) fn apply(
     ctx: &Ctx,
