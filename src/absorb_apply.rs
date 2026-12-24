@@ -670,28 +670,36 @@ mod tests {
     #[test]
     fn the_commit_a_dropped_one_falls_back_to_is_not_written_twice() {
         let dir = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(dir.path())
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?} {out:?}");
-            ObjectId::from_hex(out.stdout.trim_ascii()).ok()
+        gix::init(dir.path()).unwrap();
+        let config = dir.path().join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[user]\n\tname = T\n\temail = t@example.com\n");
+        std::fs::write(&config, text).unwrap();
+        let repo = crate::repo::open(dir.path()).unwrap();
+        let who = gix::actor::Signature {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: gix::date::Time::new(1, 0),
         };
-        git(&["init", "-q"]);
-        git(&["config", "user.name", "T"]);
-        git(&["config", "user.email", "t@example.com"]);
-        let commit = |text: &str| {
-            std::fs::write(dir.path().join("f"), text).unwrap();
-            git(&["add", "f"]);
-            git(&["commit", "-qm", text]);
-            git(&["rev-parse", "HEAD"]).unwrap()
+        let commit = |content: &str, parent: Option<ObjectId>| {
+            let blob = repo.write_blob(content).unwrap().detach();
+            let mut tree = repo.edit_tree(repo.empty_tree().id).unwrap();
+            tree.upsert("f", EntryKind::Blob, blob).unwrap();
+            repo.write_object(gix::objs::Commit {
+                tree: tree.write().unwrap().detach(),
+                parents: parent.into_iter().collect(),
+                author: who.clone(),
+                committer: who.clone(),
+                encoding: None,
+                message: content.into(),
+                extra_headers: Vec::new(),
+            })
+            .unwrap()
+            .detach()
         };
-        commit("base\n");
-        let first = commit("base\nx\n");
-        let second = commit("base\ny\n");
+        let base = commit("base\n", None);
+        let first = commit("base\nx\n", Some(base));
+        let second = commit("base\ny\n", Some(first));
         // the whole change of the second commit goes into the first one, which leaves the second empty
         let hunk = Hunk {
             add_start: 2,
@@ -705,7 +713,6 @@ mod tests {
             staged: hunk.clone(),
             historical: hunk,
         }];
-        let repo = gix::open(dir.path()).unwrap();
         let Ok((tip, written)) = rewritten_tip(&repo, &[first, second], &absorbed) else {
             panic!("the rewrite fails");
         };
