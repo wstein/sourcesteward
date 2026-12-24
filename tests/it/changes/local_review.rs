@@ -156,7 +156,15 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     let denied = review(
         &fx.path,
         "sol-2",
-        &["resolve", "--head", &head, "c1", "--resolved", "--by-head", &head],
+        &[
+            "resolve",
+            "--head",
+            &head,
+            "c1",
+            "--resolved",
+            "--by-head",
+            &head,
+        ],
         1,
     );
     assert_eq!(denied["code"], "not-author");
