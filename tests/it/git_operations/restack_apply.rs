@@ -454,6 +454,8 @@ fn undo_keeps_the_old_tip_across_the_retention_boundary() {
     let (code, _, err) = undo(&repo);
     assert_eq!(code, 0, "{err}");
     assert_eq!(repo.git(&["rev-parse", "topic"]), repo.old);
+    assert_ne!(new, repo.old);
+    assert_eq!(repo.git(&["rev-parse", "refs/stw/backup/11/1"]), new);
     assert_eq!(repo.git(&["rev-parse", "refs/stw/backup/11/2"]), repo.old);
     let refs = repo.git(&["for-each-ref", "--format=%(refname)", "refs/stw/backup/"]);
     assert_eq!(refs.lines().count(), 11, "{refs}");
