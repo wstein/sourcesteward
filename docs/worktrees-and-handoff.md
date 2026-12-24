@@ -1047,14 +1047,18 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
 - A commit or an amend made while the conflict is open is replaced by the solved commit, and kept: the output names
   it. A commit that also changes other files is refused with the command that takes it apart.
 - Uncommitted work in other files stays and is no part of the resolution.
-- Neither `--done` nor `--abort` removes or writes over anything in the folder that is not at HEAD or saved.
-  `--done` refuses and names it (`resolve-in-the-way`), and refuses a staged change that differs from its file
-  (`resolve-staged`). `--abort` always leads out: what stands in the way goes as a whole to
-  `.worktrees/.trash/<ID>-<time>/`, and the output names it; other files of your own stay where they are. A link
-  above a path that is written, and a Git repository of your own there, count as in the way too. One case stays:
-  names that are not UTF-8 among the files to be written are refused before anything moves (`resolve-unsupported`,
-  the names escaped); take a commit of your own that adds one back with `git reset --keep`, or `stw undo` when it
-  belongs to the Change.
+- Neither `--done` nor `--abort` removes or writes over anything in the folder that is not at HEAD or saved. Where a
+  path is written, and in each folder above it, a file or link is free only with the content of HEAD or of the backup,
+  and a folder only as a folder; anything else is in the way, unchecked. A submodule that would be replaced or removed
+  is in the way unless its folder is empty, and so is a Git repository there.
+- `--done` refuses and names what is in the way (`resolve-in-the-way`), and refuses a staged change that differs from
+  its file (`resolve-staged`). `--abort` moves it as a whole to `.worktrees/.trash/<ID>-<time>/` and names the place;
+  other files of your own stay where they are.
+- `--abort` refuses before the worktree changes (`resolve-unsupported`) in two cases. A repository in the way whose
+  `.git` only points to its data cannot be moved: save what is yours in it and remove it, a submodule with
+  `git submodule deinit -f`. Names that are not UTF-8 among the files to be written are named escaped: take a commit
+  of your own that adds one back with the `git reset --keep` that is printed, or `stw undo` when it belongs to the
+  Change.
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
   `refs/stw/resolve-backup/`; an ignored file gets there only when it is staged. The ten newest of a Change stay.
 - `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave

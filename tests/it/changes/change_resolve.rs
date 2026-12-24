@@ -1102,8 +1102,11 @@ fn a_name_that_is_not_utf8_is_refused_before_anything_moves() {
         &["resolve", &id, "--abort"],
         "resolve-unsupported",
     );
-    assert!(message.contains("git reset --keep"), "{message}");
     assert_eq!(head(&ws), own);
+    let back = format!("git -C {} reset --keep {conflict}", ws.display());
+    assert!(message.contains(&back), "{message}");
+    let doc = change(&fx.path, &["resolve", &id, "--abort"], 1);
+    assert_eq!(doc["error"]["next"], back.as_str(), "{doc}");
     git(&ws, &["reset", "-q", "--keep", &conflict]);
     change(&fx.path, &["resolve", &id, "--abort"], 0);
 }
@@ -1218,6 +1221,8 @@ fn every_place_in_the_trash_is_named_also_after_a_stop() {
             .exists()
     };
     assert!(at(0, "v") && at(1, "w"), "{done}");
+    assert_eq!(places[0]["names"], serde_json::json!(["v"]), "{done}");
+    assert_eq!(places[1]["names"], serde_json::json!(["w"]), "{done}");
 }
 
 #[test]
@@ -1230,4 +1235,246 @@ fn a_foreign_folder_in_the_trash_names_the_way_out() {
     let message = refused(&fx.path, &["reopen", &id], "trash-foreign");
     assert!(message.contains("--fresh"), "{message}");
     change(&fx.path, &["reopen", &id, "--fresh"], 0);
+}
+
+/// What a commit can have at a path; `conflict` is the file of the conflict itself.
+const COMMITTED: [&str; 5] = ["nothing", "file", "link", "folder", "submodule"];
+const OWN: [&str; 4] = ["file", "link", "folder", "repository"];
+
+/// Remove whatever is at `path`, never following a link.
+fn clear(path: &Path) {
+    match path.symlink_metadata() {
+        Ok(found) if found.is_dir() => std::fs::remove_dir_all(path).unwrap(),
+        Ok(_) => std::fs::remove_file(path).unwrap(),
+        Err(_) => {}
+    }
+}
+
+/// Make `a/q` of the worktree `kind`, with content of `tag`, and commit it.
+fn put(ws: &Path, kind: &str, tag: &str) {
+    git(
+        ws,
+        &["rm", "-rfq", "--cached", "--ignore-unmatch", "--", "a/q"],
+    );
+    let path = ws.join("a/q");
+    clear(&path);
+    std::fs::create_dir_all(ws.join("a")).unwrap();
+    match kind {
+        "file" => std::fs::write(&path, format!("{tag}\n")).unwrap(),
+        "link" => std::os::unix::fs::symlink(tag, &path).unwrap(),
+        "folder" => {
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("x"), format!("{tag}\n")).unwrap();
+        }
+        "submodule" => {
+            std::fs::create_dir(&path).unwrap();
+            let digit = if tag == "head" { "1" } else { "2" };
+            let link = format!("160000,{},a/q", digit.repeat(40));
+            git(ws, &["update-index", "--add", "--cacheinfo", &link]);
+        }
+        _ => {}
+    }
+}
+
+/// A resolve is open; HEAD has `head` at `a/q`, and the commit that comes after it `target`.
+fn cell(head_kind: &str, target: &str) -> (Fx, String, PathBuf) {
+    let fx = repo();
+    std::fs::create_dir(fx.path.join("a")).unwrap();
+    let conflict = head_kind == "conflict";
+    if conflict {
+        std::fs::write(fx.path.join("a/q"), FILE).unwrap();
+    }
+    commit(&fx.path, "a/keep", "keep\n", "Add a");
+    let (id, ws) = super::change::start(&fx.path);
+    if conflict {
+        commit(&ws, "a/q", &FILE.replace("two", "mine"), "Work");
+        change(&ws, &["save", &id], 0);
+        upstream(&fx, "a/q", &FILE.replace("two", "upstream"));
+    } else {
+        put(&ws, head_kind, "head");
+        commit(&ws, "f", &FILE.replace("two", "mine"), "Work");
+        put(&ws, target, "target");
+        commit(&ws, "w", "saved\n", "Next");
+        change(&ws, &["save", &id], 0);
+        upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    }
+    change(&fx.path, &["rebase", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    (fx, id, ws)
+}
+
+/// Something of one's own at `spot`; returns each content with its path: a file's text, or `-> ` and a link's target.
+fn own(fx: &Fx, ws: &Path, spot: &str, kind: &str) -> Vec<(String, String)> {
+    let path = ws.join(spot);
+    let folder = kind == "folder" || kind == "repository";
+    if !(folder && path.symlink_metadata().is_ok_and(|m| m.is_dir())) {
+        clear(&path);
+    }
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = |name: &str, text: &str| {
+        std::fs::write(ws.join(name), text).unwrap();
+        (name.to_string(), text.to_string())
+    };
+    match kind {
+        "file" => vec![file(spot, "own file\n")],
+        "link" => {
+            let outside = fx.path.join("outside");
+            std::fs::create_dir_all(outside.join("q")).unwrap();
+            std::fs::write(outside.join("q/x"), "outside\n").unwrap();
+            std::os::unix::fs::symlink(&outside, &path).unwrap();
+            vec![(spot.to_string(), format!("-> {}", outside.display()))]
+        }
+        _ => {
+            std::fs::create_dir_all(&path).unwrap();
+            if kind == "repository" {
+                git(&path, &["init", "-q"]);
+            }
+            let mut found = vec![file(&format!("{spot}/own"), "own\n")];
+            if !path.join("x").is_dir() {
+                found.push(file(&format!("{spot}/x"), "own x\n"));
+            }
+            found
+        }
+    }
+}
+
+/// Whether `path` below `root` has `content`, without a link on the way.
+fn holds(root: &Path, path: &str, content: &str) -> bool {
+    let through_link = path
+        .match_indices('/')
+        .any(|(at, _)| std::fs::read_link(root.join(&path[..at])).is_ok());
+    let full = root.join(path);
+    !through_link
+        && match content.strip_prefix("-> ") {
+            Some(to) => std::fs::read_link(full).is_ok_and(|found| found == Path::new(to)),
+            None => {
+                std::fs::read_link(&full).is_err()
+                    && std::fs::read_to_string(full).is_ok_and(|text| text == content)
+            }
+        }
+}
+
+/// Whether a backup, or the solved commit, has `content` at `path`.
+fn committed(fx: &Fx, ws: &Path, id: &str, path: &str, content: &str) -> bool {
+    let content = content.strip_prefix("-> ").unwrap_or(content);
+    backups(fx, id).into_iter().chain([head(ws)]).any(|commit| {
+        let out = Command::new("git")
+            .current_dir(&fx.path)
+            .args(["cat-file", "blob", &format!("{commit}:{path}")])
+            .output()
+            .unwrap();
+        out.status.success() && out.stdout == content.as_bytes()
+    })
+}
+
+fn run_cell(head_kind: &str, target: &str, spot: &str, kind: &str, op: &str) {
+    let (fx, id, ws) = cell(head_kind, target);
+    if head_kind != "conflict" {
+        solve(&ws, "f", "both\n");
+    }
+    let pieces = own(&fx, &ws, spot, kind);
+    let out = stw(&fx.path, &["resolve", &id, op, "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    if !out.status.success() {
+        // `--abort` always leads out
+        assert_eq!(op, "--done", "{doc}");
+        if head_kind != "conflict" {
+            assert_eq!(doc["error"]["code"], "resolve-in-the-way", "{doc}");
+        }
+    }
+    for (path, content) in &pieces {
+        let moved = doc["moved"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|place| holds(Path::new(place["to"].as_str().unwrap()), path, content));
+        assert!(
+            holds(&ws, path, content) || moved || committed(&fx, &ws, &id, path, content),
+            "{path} is lost: {doc}"
+        );
+    }
+}
+
+/// Every kind of thing on disk, at a path that a move writes and one level above, against every kind that HEAD and
+/// the target have there: each content of one's own is afterwards in place, in a backup or in the named trash.
+#[test]
+fn whatever_is_of_ones_own_is_in_place_saved_or_in_the_trash() {
+    let mut cells = Vec::new();
+    for head_kind in COMMITTED.into_iter().chain(["conflict"]) {
+        for target in COMMITTED {
+            // the file of the conflict has no other target; the same twice is no write
+            let conflict = head_kind == "conflict";
+            if (conflict && target != "file") || head_kind == target {
+                continue;
+            }
+            for spot in ["a/q", "a"] {
+                for kind in OWN {
+                    for op in ["--done", "--abort"] {
+                        cells.push((head_kind, target, spot, kind, op));
+                    }
+                }
+            }
+        }
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().min(8)) {
+            scope.spawn(|| loop {
+                let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(head_kind, target, spot, kind, op)) = cells.get(at) else {
+                    break;
+                };
+                if let Err(panic) =
+                    std::panic::catch_unwind(|| run_cell(head_kind, target, spot, kind, op))
+                {
+                    let why = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+                    failed.lock().unwrap().push(format!(
+                        "HEAD {head_kind}, target {target}, own {kind} at {spot}, {op}: {why}"
+                    ));
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    assert!(
+        failed.is_empty(),
+        "{} of {} cells:\n{}",
+        failed.len(),
+        cells.len(),
+        failed.join("\n")
+    );
+}
+
+/// A submodule that the move replaces is in the way as a whole. One whose `.git` only points to its data is not moved:
+/// `--abort` refuses before it changes anything.
+#[test]
+fn a_submodule_that_a_later_commit_replaces_is_never_looked_past() {
+    let (fx, id, ws) = cell("submodule", "file");
+    solve(&ws, "f", "both\n");
+    let data = fx.path.join("data");
+    let sub = ws.join("a/q");
+    let out = Command::new("git")
+        .current_dir(&sub)
+        .args(["init", "-q", "--separate-git-dir"])
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    std::fs::write(sub.join("own"), "own\n").unwrap();
+    let before = (head(&ws), record_refs(&fx));
+    let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-in-the-way");
+    assert!(message.contains("a/q"), "{message}");
+    let message = refused(
+        &fx.path,
+        &["resolve", &id, "--abort"],
+        "resolve-unsupported",
+    );
+    assert!(message.contains("submodule deinit"), "{message}");
+    assert_eq!((head(&ws), record_refs(&fx)), before);
+    assert_eq!(read(&sub, "own"), "own\n");
+    // emptied as `deinit` leaves it, nothing is in the way
+    clear(&sub);
+    std::fs::create_dir(&sub).unwrap();
+    change(&fx.path, &["resolve", &id, "--abort"], 0);
 }
