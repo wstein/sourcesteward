@@ -289,3 +289,34 @@ fn scanning_a_symbolic_link_head_refuses_an_uncertain_checkout() {
         assert!(error.to_string().contains("symbolic link"), "{error}");
     }
 }
+#[cfg(unix)]
+#[test]
+fn main_checkout_resolves_parent_after_a_symlink() {
+    let (_inner, _outer, sub, linked) = linked_submodule("sub");
+    let repo = stw::repo::open(&linked).unwrap();
+    let common = repo.common_dir().canonicalize().unwrap();
+    let config = common.join("config");
+    let actual = common.join("actual");
+    let target = actual.join("nested");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::create_dir(common.join("m")).unwrap();
+    std::os::unix::fs::symlink(&target, common.join("link")).unwrap();
+    std::os::unix::fs::symlink(&sub, actual.join("m")).unwrap();
+    let contents = std::fs::read_to_string(&config).unwrap();
+    let adjusted = contents
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("worktree =") {
+                "    worktree = link/../m"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&config, format!("{adjusted}\n")).unwrap();
+    let scan = worktrees::scan(&stw::repo::open(&linked).unwrap()).unwrap();
+    let expected = sub.canonicalize().unwrap();
+    assert_eq!(scan.main_dir.as_ref(), Some(&expected));
+    assert_eq!(scan.branch_dir("main"), Some(&expected));
+}
