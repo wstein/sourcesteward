@@ -990,7 +990,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         report.field("would_move", json!(!contained));
         report.field("rebase_needed", json!(plan.is_some()));
         report.field("commits", json!(list));
-        let checks = if upstream_ff.is_some() {
+        let checks = if contained || upstream_ff.is_some() {
             &[][..]
         } else {
             &options.checks[..]

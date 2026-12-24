@@ -1533,6 +1533,22 @@ fn leased_apply_rechecks_the_target_after_checks() {
 }
 
 #[test]
+fn closing_only_preview_does_not_list_checks() {
+    let fx = repo();
+    let (id, ws, head) = change_with(&fx, "one");
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    let before = snapshot(&fx, &ws);
+    let plan = json(
+        &fx.path,
+        &["land", &id, "--check", "false", "--dry-run"],
+        0,
+    );
+    assert_eq!(plan["would_move"], false);
+    assert_eq!(plan["would_check"], j!([]));
+    assert_eq!(snapshot(&fx, &ws), before);
+}
+
+#[test]
 fn leased_preview_and_close_report_the_same_proof() {
     for kind in ["ancestor", "patch-id", "tree"] {
         let fx = repo();
