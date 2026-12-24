@@ -239,8 +239,12 @@ fn a_fetch_completes_remaining_edits_when_a_peer_applied_one() {
     let first = ok(stage_append(&fx.ctx, "backlog", "first", &json!({"n": 1})));
     let second = ok(stage_append(&fx.ctx, "backlog", "second", &json!({"n": 2})));
     ok(update_refs(&fx.ctx, std::slice::from_ref(&first)));
+    ok(append(&fx.ctx, "backlog", "first", &json!({"n": 3})));
     ok(apply_fetch_edits(&fx.ctx, &[first, second]));
-    assert_eq!(ok(events(&fx.ctx, "backlog", "first")), [json!({"n": 1})]);
+    assert_eq!(
+        ok(events(&fx.ctx, "backlog", "first")),
+        [json!({"n": 1}), json!({"n": 3})]
+    );
     assert_eq!(ok(events(&fx.ctx, "backlog", "second")), [json!({"n": 2})]);
 }
 
