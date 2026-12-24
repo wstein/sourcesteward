@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub const MARK: &str = "STW_TEST_ISOLATED";
 
 /// What a command with a cleared environment gets back.
+#[allow(dead_code)] // only a test that clears the environment of a command needs it
 pub const VARS: [&str; 8] = [
     "HOME",
     "XDG_CONFIG_HOME",

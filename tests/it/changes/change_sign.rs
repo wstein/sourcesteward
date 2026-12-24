@@ -278,16 +278,22 @@ impl Signing {
     /// Signing is on in `format` and its program runs `body`.
     fn faked(&self, format: &str, body: &str) {
         let program = self.program(body);
-        self.config(&format!("[commit]\n\tgpgsign = true\n[gpg]\n\tformat = {format}\n"));
+        self.config(&format!(
+            "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = {format}\n"
+        ));
         if format == "ssh" {
             self.config("[user]\n\tsigningkey = /nowhere/key\n");
         }
-        self.global(&format!("[gpg \"{format}\"]\n\tprogram = {}\n", program.display()));
+        self.global(&format!(
+            "[gpg \"{format}\"]\n\tprogram = {}\n",
+            program.display()
+        ));
     }
 }
 
 /// A gpg that says it signed.
-const PGP: &str = "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'";
+const PGP: &str =
+    "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'";
 const CREATED: &str = "echo '[GNUPG:] SIG_CREATED D' >&2";
 
 #[test]
@@ -296,9 +302,23 @@ fn a_signer_gets_what_it_needs_to_ask_at_a_terminal() {
     let seen = s.home.path().join("env");
     s.faked("ssh", &format!("env > '{}'\nexit 1", seen.display()));
     let names = [
-        "TERM", "TERMINFO", "GPG_TTY", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "DISPLAY",
-        "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "PINENTRY_USER_DATA",
-        "SSH_ASKPASS", "SSH_AUTH_SOCK", "GNUPGHOME",
+        "TERM",
+        "TERMINFO",
+        "GPG_TTY",
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "PINENTRY_USER_DATA",
+        "SSH_ASKPASS",
+        "SSH_AUTH_SOCK",
+        "GNUPGHOME",
     ];
     let mut command = s.command(&s.fx.path);
     for name in names {
@@ -309,7 +329,10 @@ fn a_signer_gets_what_it_needs_to_ask_at_a_terminal() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let seen = fs::read_to_string(seen).unwrap();
     for name in names {
-        assert!(seen.lines().any(|l| l == format!("{name}=stw-marker")), "{name}: {seen}");
+        assert!(
+            seen.lines().any(|l| l == format!("{name}=stw-marker")),
+            "{name}: {seen}"
+        );
     }
     assert!(!seen.contains("STW_NOT_PASSED"), "{seen}");
 }
@@ -317,8 +340,14 @@ fn a_signer_gets_what_it_needs_to_ask_at_a_terminal() {
 #[test]
 fn a_program_that_reports_success_without_a_signature_is_refused() {
     for (format, body) in [
-        ("ssh", "for a; do last=$a; done; : > \"$last.sig\"".to_string()),
-        ("ssh", "for a; do last=$a; done; echo nonsense > \"$last.sig\"".to_string()),
+        (
+            "ssh",
+            "for a; do last=$a; done; : > \"$last.sig\"".to_string(),
+        ),
+        (
+            "ssh",
+            "for a; do last=$a; done; echo nonsense > \"$last.sig\"".to_string(),
+        ),
         ("openpgp", CREATED.to_string()),
         ("openpgp", format!("{CREATED}\necho nonsense")),
         // a block, but gpg's status line says nothing was made
@@ -344,11 +373,20 @@ fn what_the_signer_says_reaches_the_report_without_control_characters() {
 fn openpgp_without_a_signing_key_names_the_committer() {
     let s = signing();
     let seen = s.home.path().join("args");
-    s.faked("openpgp", &format!("printf '%s\\n' \"$@\" > '{}'\n{CREATED}\n{PGP}", seen.display()));
+    s.faked(
+        "openpgp",
+        &format!(
+            "printf '%s\\n' \"$@\" > '{}'\n{CREATED}\n{PGP}",
+            seen.display()
+        ),
+    );
     // the author of the commit stays T <t@example.com>
     s.config("[user]\n\temail = c@example.com\n");
     s.save(0);
-    assert_eq!(fs::read_to_string(seen).unwrap(), "--status-fd=2\n-bsau\nT <c@example.com>\n");
+    assert_eq!(
+        fs::read_to_string(seen).unwrap(),
+        "--status-fd=2\n-bsau\nT <c@example.com>\n"
+    );
 }
 
 #[test]
@@ -359,7 +397,10 @@ fn a_signing_program_in_the_config_of_one_worktree_is_never_started() {
     let program = s.program(&format!("touch '{}'", mark.display()));
     git(&s.fx.path, &["config", "extensions.worktreeConfig", "true"]);
     let program = program.display().to_string();
-    git(&s.ws, &["config", "--worktree", "gpg.ssh.program", &program]);
+    git(
+        &s.ws,
+        &["config", "--worktree", "gpg.ssh.program", &program],
+    );
     s.refused("refused");
     assert!(!mark.exists());
 }
@@ -372,7 +413,10 @@ fn a_commit_with_an_encoding_header_is_signed_as_git_signs_it() {
     s.ssh("ed25519");
     s.save(0);
     let object = s.object("HEAD");
-    assert!(object.contains("\nencoding ISO-8859-1\ngpgsig -----BEGIN SSH SIGNATURE-----\n"), "{object}");
+    assert!(
+        object.contains("\nencoding ISO-8859-1\ngpgsig -----BEGIN SSH SIGNATURE-----\n"),
+        "{object}"
+    );
     assert_eq!(s.as_git_signs_it(&s.head()), s.head(), "{object}");
 }
 

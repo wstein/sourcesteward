@@ -261,10 +261,16 @@ impl Setup {
                 // the texts of the runner name git: say what the signer did
                 let why = match e {
                     GitError::NotFound => "the program was not found".to_string(),
-                    GitError::Timeout { secs } => format!("it did not finish within {secs} seconds"),
-                    GitError::OutputLimit { stream, limit } => format!("it wrote more than {limit} bytes to {stream}"),
+                    GitError::Timeout { secs } => {
+                        format!("it did not finish within {secs} seconds")
+                    }
+                    GitError::OutputLimit { stream, limit } => {
+                        format!("it wrote more than {limit} bytes to {stream}")
+                    }
                     GitError::Spawn(why) => format!("it could not be started: {why}"),
-                    GitError::IncompleteOutput { .. } => "its output was not read to its end".to_string(),
+                    GitError::IncompleteOutput { .. } => {
+                        "its output was not read to its end".to_string()
+                    }
                     other => other.to_string(),
                 };
                 self.error(&shown, &why)

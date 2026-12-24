@@ -506,7 +506,10 @@ fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>
     };
     let (old, new) = (signatures(a), signatures(b));
     // whole blocks only, and each signature header once
-    let sound = new.iter().enumerate().all(|(n, (name, whole))| *whole && new[..n].iter().all(|(n, _)| n != name));
+    let sound = new
+        .iter()
+        .enumerate()
+        .all(|(n, (name, whole))| *whole && new[..n].iter().all(|(n, _)| n != name));
     others(a) == others(b) && sound && (!new.is_empty() || old.is_empty() || may_drop)
 }
 
