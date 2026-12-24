@@ -1667,7 +1667,7 @@ fn a_conflict_record_of_a_signed_rebase_names_the_signed_parent() {
     assert!(s.object(&parent).contains("\ngpgsig "));
 }
 
-/// Two saved commits that both conflict with `main` and one of one's own above them, rebased with signing on: the first
+/// Three saved commits that all conflict with `main`, rebased with signing on: the first
 /// conflict is open.
 fn resolving() -> Signing {
     let s = two_saved();
@@ -1675,6 +1675,7 @@ fn resolving() -> Signing {
     s.save(0);
     s.commit_file(&s.fx.path, "b", "main\n");
     s.commit_file(&s.fx.path, "f", "main\n");
+    s.commit_file(&s.fx.path, "g", "main\n");
     s.ssh("ed25519");
     for args in [["rebase", &s.id], ["resolve", &s.id]] {
         let (code, doc) = s.change(&args, &[]);
@@ -1686,17 +1687,34 @@ fn resolving() -> Signing {
 #[test]
 fn a_resolve_signs_the_commits_it_writes() {
     let s = resolving();
-    solve(&s.ws, "b", "both\n");
-    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
-    assert_eq!(code, 0, "{doc}");
-    // the record of the second conflict names the signed commit, or it would not be found
-    assert_eq!(doc["next_conflict"]["files"][0], "f", "{doc}");
-    let (code, doc) = s.change(&["resolve", &s.id], &[]);
-    assert_eq!(code, 0, "{doc}");
-    solve(&s.ws, "f", "both\n");
-    let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
-    assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["next_conflict"], Value::Null, "{doc}");
+    let main = git(&s.fx.path, &["rev-parse", "main"]);
+    for (file, next) in [("b", Some("f")), ("f", Some("g")), ("g", None)] {
+        solve(&s.ws, file, "both\n");
+        let (code, doc) = s.change(&["resolve", &s.id, "--done"], &[]);
+        assert_eq!(code, 0, "{file}: {doc}");
+        // the records name the signed commits, or the next conflict would not be found
+        assert_eq!(
+            doc["next_conflict"]["files"][0].as_str(),
+            next,
+            "{file}: {doc}"
+        );
+        let store = format!("refs/stw/data/conflicts/{}", s.id);
+        for blob in git(&s.fx.path, &["ls-tree", "--name-only", &store]).lines() {
+            let text = git(&s.fx.path, &["show", &format!("{store}:{blob}")]);
+            let record: Value = serde_json::from_str(&text).unwrap();
+            for name in ["commit", "parent"] {
+                let id = record[name].as_str().unwrap();
+                assert!(
+                    id == main || s.object(id).contains("\ngpgsig "),
+                    "{file}: {name} of {record}"
+                );
+            }
+        }
+        if next.is_some() {
+            let (code, doc) = s.change(&["resolve", &s.id], &[]);
+            assert_eq!(code, 0, "{file}: {doc}");
+        }
+    }
     let commits = git(&s.ws, &["rev-list", "main..HEAD"]);
     assert_eq!(commits.lines().count(), 3, "{commits}");
     for commit in commits.lines() {
