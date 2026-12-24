@@ -94,6 +94,12 @@ fn proposed_target(
             let mut candidates = merged();
             if let Some(parent) = candidates.next() {
                 if candidates.next().is_none() {
+                    if let Some(first) = first_parent {
+                        return Err(format!(
+                            "parent #{first} merged; ancestor #{} does not match the base commit",
+                            parent.number
+                        ));
+                    }
                     return Err(format!(
                         "merged parent #{} does not match the base commit",
                         parent.number
@@ -747,4 +753,67 @@ pub fn notices(s: &RepoStatus) -> Vec<Notice> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod retarget_reason_tests {
+    use super::*;
+
+    const SLUG: &str = "test/fixture";
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222222222222222222222222222222222222";
+    const THIRD: &str = "3333333333333333333333333333333333333333";
+
+    fn child() -> OpenPr {
+        OpenPr {
+            number: 1,
+            title: "Child".into(),
+            head: "child".into(),
+            head_sha: THIRD.into(),
+            head_repo: SLUG.into(),
+            base: "parent".into(),
+            base_sha: FIRST.into(),
+            retarget: None,
+            retarget_reason: None,
+            default_branch: "main".into(),
+            draft: false,
+            author: "author".into(),
+            bot: false,
+            review: None,
+            merge_state: None,
+        }
+    }
+
+    fn merged_parent(number: u64, head: &str, head_sha: &str, base: &str) -> ClosedParent {
+        ClosedParent {
+            number,
+            head_ref: head.into(),
+            head_sha: head_sha.into(),
+            head_repo: SLUG.into(),
+            base_ref: base.into(),
+            base_sha: SECOND.into(),
+            merged: true,
+        }
+    }
+
+    #[test]
+    fn retarget_reason_identifies_a_later_hop() {
+        let reason = proposed_target(&child(), SLUG, &[], |branch| {
+            let item = match branch {
+                "parent" => merged_parent(2, "parent", FIRST, "grandparent"),
+                "grandparent" => merged_parent(3, "grandparent", THIRD, "main"),
+                _ => panic!("unexpected branch {branch}"),
+            };
+            Read::Observed(Observed {
+                items: vec![item],
+                pages: 1,
+                incomplete: None,
+            })
+        })
+        .unwrap_err();
+        assert_eq!(
+            reason,
+            "parent #2 merged; ancestor #3 does not match the base commit"
+        );
+    }
 }
