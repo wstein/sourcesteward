@@ -53,7 +53,7 @@ pub(super) fn missing(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> R
         ));
     }
     if !out.is_empty() {
-        trailer::require_unbroken(ctx, cid, base, head, None)?;
+        trailer::require_unbroken(ctx, cid, base, head)?;
     }
     Ok(out)
 }

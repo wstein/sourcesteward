@@ -113,13 +113,25 @@ fn action(subject: &str) -> &str {
 }
 
 /// The commits that this worktree made (commit, amend, cherry-pick, the picks of a rebase): its HEAD reflog names
-/// them as the result of work, not of a checkout or the start of a run.
-pub fn made_here(admin: &Path) -> BTreeSet<ObjectId> {
-    reflog(admin)
-        .into_iter()
-        .filter(|e| !moving(&e.subject))
-        .map(|e| e.new)
-        .collect()
+/// them as the result of work, not of a checkout or the start of a run. A fold of stw (`absorb:`, also the text of
+/// `rewrite reword` and of the `Stw-Id` stamp) writes several commits and logs only the head: all commits from that
+/// head down to what the old head had are its work.
+pub fn made_here(repo: &gix::Repository, admin: &Path) -> BTreeSet<ObjectId> {
+    let mut made = BTreeSet::new();
+    for entry in reflog(admin) {
+        if moving(&entry.subject) {
+            continue;
+        }
+        made.insert(entry.new);
+        if action(&entry.subject) != "absorb" {
+            continue;
+        }
+        // a head that is gone from the repository proves nothing more
+        if let Ok(walk) = repo.rev_walk([entry.new]).with_hidden([entry.old]).all() {
+            made.extend(walk.take(REFLOG_LIMIT).filter_map(|info| Some(info.ok()?.id)));
+        }
+    }
+    made
 }
 
 /// HEAD only moved: checkout, reset, fast-forward, and the `(start)`, `(finish)`, `(abort)` steps of a

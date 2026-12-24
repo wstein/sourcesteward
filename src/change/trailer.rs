@@ -192,7 +192,7 @@ impl Held {
         let mut made = BTreeSet::new();
         if let Ok(change) = ctx.load(cid) {
             if let Worktree::Ok { admin, .. } = ctx.worktree_state(&change) {
-                made = super::edges::made_here(&admin);
+                made = super::edges::made_here(&ctx.repo, &admin);
             }
             // what the record lists with this Change's line stays its own when the reflog has expired; an older
             // base can make the record list work of others, which has no such line
@@ -470,9 +470,8 @@ pub(super) fn require_unbroken(
     cid: &str,
     base: ObjectId,
     head: ObjectId,
-    target: Option<ObjectId>,
 ) -> Result<()> {
-    let own = own_commits(ctx, cid, base, head, target)?;
+    let own = own_commits(ctx, cid, base, head, None)?;
     let mut lowest = None;
     for oid in &own {
         if lacks_trailer(ctx, *oid)? {
@@ -487,6 +486,7 @@ pub(super) fn require_unbroken(
     // the uppermost run of commits that are not the Change's, newest first
     let mut run = Vec::new();
     let (mut below, mut ended) = (0, false);
+    let mut lowest_other = None;
     let mut at = head;
     while at != lowest {
         let commit = ctx.repo.find_commit(at)?;
@@ -495,6 +495,9 @@ pub(super) fn require_unbroken(
         let (Some(parent), None) = (parents.next(), parents.next()) else {
             return Ok(());
         };
+        if !own.contains(&at) {
+            lowest_other = Some(at);
+        }
         if own.contains(&at) {
             ended = !run.is_empty();
         } else if ended {
@@ -504,7 +507,7 @@ pub(super) fn require_unbroken(
         }
         at = parent.detach();
     }
-    let (Some(top), Some(bottom)) = (run.first(), run.last()) else {
+    let (Some(top), Some(bottom), Some(lowest_other)) = (run.first(), run.last(), lowest_other) else {
         return Ok(());
     };
     let mut named = Vec::new();
@@ -516,17 +519,23 @@ pub(super) fn require_unbroken(
         0 => String::new(),
         n => format!("; {n} more such commit(s), a later save names them"),
     };
-    let drop = format!("git rebase --onto {bottom}^ {top}");
+    // `replace`: a line that names another Change gives way
+    let adopt = format!(
+        "git rebase --no-update-refs --exec 'git -c trailer.Stw-Id.ifexists=replace commit --amend --no-edit \
+         --trailer \"Stw-Id: {cid}\"' {lowest_other}^"
+    );
+    let drop = format!("git rebase --no-update-refs --onto {bottom}^ {top}");
     Err(Refusal::new(
         HELD_CODE,
         format!(
             "change {cid} has a commit that is not its own above a commit without Stw-Id: {cid}; adding the line \
-             would drop it; nothing written. Not of the change: {}{more}. If the change does not need it, run \
-             `{drop}` in its worktree, then `stw change save {cid}`. If it does, land the branch that holds it first, \
-             then `stw change save {cid}`",
+             would drop it; nothing written. Not of the change: {}{more}. Run one of these in the worktree of the \
+             change, then `stw change save {cid}`. If the work is the change's, give it the line (nothing is lost): \
+             `{adopt}`. If it is another's that the change needs, land the branch that holds it first. If the change \
+             does not need it, `{drop}` takes it out of the change; it stays on its branch",
             named.join("; ")
         ),
-        drop,
+        adopt,
     ))
 }
 
@@ -567,8 +576,6 @@ pub(super) fn require_all(
     tip: ObjectId,
     target: Option<ObjectId>,
 ) -> Result<()> {
-    // first: `save adds it` below would be wrong advice where `save` refuses
-    require_unbroken(ctx, cid, base, tip, target)?;
     for oid in own_commits(ctx, cid, base, tip, target)? {
         if lacks_trailer(ctx, oid)? {
             return Err(Refusal::new(

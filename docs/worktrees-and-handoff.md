@@ -300,10 +300,13 @@ are rewritten. A Change with a merge commit and a missing trailer is refused (`c
 The rewrite starts at the lowest commit without the line and writes every commit above it anew. A commit there that only
 another branch holds (for example one fast-forwarded in from a colleague's branch) would drop out of the history, so
 `save` refuses with `commits-held-by-a-branch` and writes nothing, with `--dry-run` too. The message names the commit,
-its author and the branch. There are two ways on: if the Change does not need the commit, take it out of the worktree's
-line with `git rebase --onto X^ Y` (X to Y are the commits named; they stay on their branch); if it does, land that
-branch first. Then save again. Such a commit below the lowest commit without the line stays as it is.
-`land` and `prepare` refuse the same case with the same code.
+its author and the branch, and three ways on; then save again. If the work is the Change's, give the commit the line
+with the named `git rebase --exec` command (the commits keep their author; nothing is lost). If the Change needs the work
+of another, land that branch first. If it does not need it, the named `git rebase --onto` takes the commit out of the
+Change; it stays on its branch. Commits that stw itself wrote anew in this worktree (`absorb`, `rewrite reword`, the
+stamp) count as made here, also when a branch points at them. Such a commit below the lowest commit without the line
+stays as it is.
+`land`, `prepare`, `rebase` and `publish` refuse the same case with the same code, also with `--dry-run`.
 The worktree HEAD moves with a compare-and-swap on the head the save read (`worktree-head-moved` when it changed).
 Before that, `refs/stw/backup/<run>/1` holds the old head and the op log has a line for it. JSON has `stamped` (the
 rewritten commits as `old`/`new`) and `backup_ref`; with `--dry-run` `stamped` lists the commits that would change
@@ -461,8 +464,9 @@ leaves the save and reports it: the refusal has
 `writes` `["local-ref", "file"]` and `auto_save` (the text refusal starts with the same line). `stw review check`, `stw review status`,
 `stw status` and `stw change show` never save.
 
-When that save refuses, `review start` refuses with its code and opens no request: a review is never opened on a head
-that the save could not replace. `land`, `prepare`, `rebase` and `publish` pass on `commits-held-by-a-branch`; after
+When that save refuses, `review start` refuses with its code and opens no request: a review is not opened on a head that
+the save refused to replace. A worktree with changes or with a Git operation in progress is not saved (above), and there
+`review start` opens on the saved head. `land`, `prepare`, `rebase` and `publish` pass on `commits-held-by-a-branch`; after
 another refusal of the save they go on and give their own answer.
 
 ### Reword a commit: `stw change rewrite reword`

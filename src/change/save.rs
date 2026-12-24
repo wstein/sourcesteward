@@ -534,11 +534,9 @@ fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, S
         _ => return Ok(None),
     };
     // only the work of the change: a commit, amend, rebase or rewrite; a checkout elsewhere is no work
-    let kind = match edges::update(ctx, &change, head, &edges::reflog(&admin)) {
-        Ok(update) => update.kind,
-        Err(refusal) if every => return Err(refusal.into()),
-        Err(_) => None,
-    };
+    let kind = edges::update(ctx, &change, head, &edges::reflog(&admin))
+        .ok()
+        .and_then(|update| update.kind);
     if !matches!(kind, Some("commit" | "amend" | "rebase" | "rewrite")) {
         return Ok(None);
     }
