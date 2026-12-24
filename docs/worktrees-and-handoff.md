@@ -282,7 +282,8 @@ landed with it: closing a change as `landed` (by `land` or `reconcile`) writes a
 `{"k":"commits","v":[SHA,...],"target":REF,"why":"land"|"reconcile"}` with the numbers its commits have on the target.
 The landed list holds the commits of the target above the base that
 name this change and no other. A commit without a `Stw-Id` line is never listed; a landing names such commits of its
-work (`not listed as landed`, JSON `unlisted`), and the walk of the closed record still finds them. A squash merge
+work (`possibly work of this change`, the first five in text, all in JSON `unlisted`), for after a rebase by hand they
+can be commits of others; the walk of the closed record still finds them. A squash merge
 whose commit has no line closes without a list: that commit belongs to no change.
 A landed list counts before the saved work of another record. `stw change show HASH`, `reconcile`, `stw topic plan`
 and the worktree report read this order. `save`, `land`, `prepare` and `rewrite` still refuse a commit of the change

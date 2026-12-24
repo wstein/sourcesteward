@@ -439,8 +439,8 @@ impl Closed {
         }
         if !self.unlisted.is_empty() {
             out.push_str(&format!(
-                "not listed as landed, for they have no Stw-Id line: {}\n",
-                self.unlisted.join(" ")
+                "possibly work of this change, not listed as landed (no Stw-Id line): {}\n",
+                first_few(&self.unlisted)
             ));
         }
         if self.process_check == "UNKNOWN" {
@@ -455,6 +455,21 @@ impl Closed {
         }
         out
     }
+}
+
+/// Commit ids for a line of text: the first five and how many more there are (JSON has them all).
+pub(super) fn first_few(ids: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut out = ids
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if ids.len() > SHOWN {
+        out.push_str(&format!(" and {} more", ids.len() - SHOWN));
+    }
+    out
 }
 
 fn stopped() -> Result<()> {

@@ -475,6 +475,24 @@ fn a_landing_names_the_commits_without_a_line_that_no_record_lists() {
     }
 }
 
+#[test]
+fn a_landing_says_possibly_and_names_five_commits_at_most() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    for n in 0..7 {
+        gcommit(&ws, &format!("f{n}"), "x\n", "no line");
+    }
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    let out = stw(&fx.path, &["land", &id]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("possibly work of this change, not listed as landed"))
+        .unwrap_or_else(|| panic!("{out:?}"));
+    assert!(line.ends_with(" and 2 more"), "{text}");
+}
+
 /// Replace the record of an open change.
 fn write_record(fx: &Fx, id: &str, meta: &str) {
     let file = fx.path.join(".git/record.json");
