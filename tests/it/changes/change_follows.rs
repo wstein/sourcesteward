@@ -3,7 +3,7 @@ use std::fs;
 
 use serde_json::{json, Value};
 
-use super::change::{commit, fixture, git, json as change, record, reference, start, state, stw};
+use super::change::{commit, fixture, git, json as change, record, reference, state, stw};
 use crate::common::Fx;
 
 /// A saved Change above `base` with one commit that adds `file`; `base` `None` starts at HEAD.

@@ -2040,7 +2040,7 @@ Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start             Changes the repository: a new change and its detached worktree in .worktrees/
-  set               Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
+  set               Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
   save              Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
   repair            Changes a change: judge the stored edges again and mark those that replaced their old head
   commit            Changes the worktree: commit staged files with the Change's Stw-Id trailer
@@ -2110,6 +2110,9 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
+A change follows what it sits on: a default branch or the change below it. `start` records it, `set ID --follows BRANCH|ID`
+changes it (an empty value goes back to what the base says), and `show` and `list --json` give it as `follows`; `(derived)`
+marks what no record says and was read from the base.
 `set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
 stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,
 which it names. Set the earlier name to go back.
@@ -2185,7 +2188,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change set`
 
 ```text
-Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
+Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
 
 Usage: stw change set [OPTIONS] <ID>
 
@@ -2202,6 +2205,9 @@ Options:
 
       --topic <NAME>
           Topic: a short slug such as stack-1
+
+      --follows <BRANCH|ID>
+          What the change sits on: a branch or another change; an empty value goes back to what its base says
 
       --postponed <REASON>
           Postpone the change, with a short reason; save, rewrite reword, review start and land refuse it until --no-postponed
