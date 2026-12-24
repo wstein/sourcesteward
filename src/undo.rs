@@ -325,6 +325,26 @@ fn value_of(repo: &gix::Repository, e: &RefChange) -> Result<Option<String>, Ref
     direct_value(repo, &e.name)
 }
 
+/// Did the ref transaction of the run of `rec` happen?
+fn run_written(repo: &gix::Repository, rec: &Record) -> bool {
+    rec.refs.iter().filter(|e| e.in_transaction()).any(|e| {
+        e.state == STATE_COMPLETED
+            || e.state == STATE_PREPARED
+                && e.after != e.before
+                && value_of(repo, e).is_ok_and(|now| now == e.after)
+    })
+}
+
+/// Is `path` the root of a worktree of this repository? A record is data: it must not make `stw` move the `HEAD` and
+/// files of another repository.
+fn own_worktree(repo: &gix::Repository, path: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().ok();
+    crate::repo::open(path).is_ok_and(|there| {
+        real(there.common_dir()) == real(repo.common_dir())
+            && there.workdir().and_then(real) == real(path)
+    })
+}
+
 fn shown(name: &str) -> &str {
     name.strip_prefix("refs/heads/").unwrap_or(name)
 }
@@ -370,12 +390,21 @@ fn resolve<'a>(records: &'a [Record], typed: &str) -> Result<&'a Record, Refusal
 /// finished) counts when the ref stands at the planned value.
 fn effective(repo: &gix::Repository, rec: &Record) -> Result<Vec<RefChange>, Refusal> {
     let mut out = Vec::new();
+    // one transaction wrote the refs of a run: when one of them shows it, all were written, and one that moved
+    // further since is not left out silently but refuses the whole run
+    let written = rec.is_run() && run_written(repo, rec);
     for e in &rec.refs {
         match e.state.as_str() {
             STATE_COMPLETED => out.push(e.clone()),
+            STATE_PREPARED if written && e.in_transaction() => out.push(e.clone()),
             STATE_PREPARED => {
                 let now = value_of(repo, e)?;
-                if now == e.after && now != e.before {
+                let moved = if rec.is_run() && !e.in_transaction() {
+                    now != e.before
+                } else {
+                    now == e.after && now != e.before
+                };
+                if moved {
                     out.push(e.clone());
                 }
             }
@@ -486,6 +515,40 @@ fn plan_for(
 ) -> Result<Plan, Refusal> {
     let base_command = base_command_of(records, cmd, target)?;
     let subject = subject_of(records, cmd, target);
+    // a run moves the worktrees that it names; whose run it is was checked with the record
+    let run = target.is_run();
+    // the refs of an interrupted rerun moved already: only the worktrees are left to follow
+    let written = run && resume.as_ref().is_some_and(|u| run_written(repo, u));
+    let mut gone: Vec<&str> = Vec::new();
+    if run {
+        for rec in std::iter::once(target).chain(&resume) {
+            journal::check_objects(repo, &rec.refs).map_err(|e| {
+                refuse(
+                    "damaged-record",
+                    format!("{}: {e}; nothing was written", rec.id),
+                    "stw oplog operations",
+                )
+            })?;
+        }
+        for e in target.refs.iter().filter(|e| !e.worktree.is_empty()) {
+            let path = Path::new(&e.worktree);
+            if own_worktree(repo, path) {
+                continue;
+            }
+            if written && !path.exists() {
+                gone.push(&e.worktree);
+                continue;
+            }
+            return Err(refuse(
+                "foreign-worktree",
+                format!(
+                    "{} names {}, which is no worktree of this repository; no ref of the run is moved",
+                    target.id, e.worktree
+                ),
+                "git worktree list",
+            ));
+        }
+    }
     let entries: Vec<RefChange> = match &resume {
         // the interrupted undo has its own entries: `before` is the value of the operation, `after` the old one
         Some(u) => u
@@ -507,8 +570,6 @@ fn plan_for(
             "stw oplog operations",
         ));
     }
-    // a run moves the worktrees that it names; whose run it is was checked with the record
-    let run = target.is_run();
     // a HEAD belongs to one worktree: no `--force` moves another one's
     let stand = match entries.iter().find(|e| !run && e.name == "HEAD") {
         Some(e) if !same_dir(&e.worktree, my) => {
@@ -534,6 +595,7 @@ fn plan_for(
     let mut metas = Vec::new();
     for e in &entries {
         match e.kind {
+            Some(RefKind::Head) if gone.contains(&e.worktree.as_str()) => {}
             Some(RefKind::Head) => {
                 let held = crate::change::head_stand(Path::new(&e.worktree))
                     .map_err(|(code, message, next)| refuse(code, message, next))?;
@@ -573,8 +635,36 @@ fn plan_for(
             Some(_) => (e.before.clone(), e.after.clone()),
             None => (e.after.clone(), e.before.clone()),
         };
-        let current = value_of(repo, &e)?;
+        let lost = gone.contains(&e.worktree.as_str());
+        let current = if lost && e.kind == Some(RefKind::Head) {
+            None
+        } else {
+            value_of(repo, &e)?
+        };
         let mut done = false;
+        // What the rerun wrote already stays, also when it moved on since; so does what has no worktree left. A saved
+        // stand whose head is where the rerun put it still has its worktree to follow.
+        let is_stand = e.kind == Some(RefKind::Stand);
+        let left = written
+            && (e.in_transaction() && !(is_stand && !lost && current == now_wanted)
+                || lost
+                || current != was && current != now_wanted);
+        if left {
+            if current != now_wanted {
+                notes.push(format!(
+                    "{} moved on or its worktree is gone: it is left as it is",
+                    shown(&e.name)
+                ));
+            }
+            steps.push(Step {
+                entry: e,
+                current,
+                kind: Kind::RefOnly,
+                done: true,
+                made: None,
+            });
+            continue;
+        }
         if crate::change::stand_change(&e.name).is_some() {
             let parse = |v: &Option<String>| v.as_deref().and_then(|x| journal::parse_oid(x).ok());
             // the content that comes back: the old value of the operation behind this run, also when it is resumed
@@ -1052,6 +1142,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
                 next,
             )
         })?;
+        undo.mark_written(repo).map_err(write_failed)?;
         kill_point("run-after-refs");
     }
     // 1. the branches and HEADs that move with their files
@@ -1170,9 +1261,10 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         // the op log lists commits, and the HEAD of a run is the one of its worktree
         let there = match s.entry.kind {
             Some(RefKind::Meta) => continue,
-            Some(RefKind::Head) => {
-                Some(crate::repo::open(Path::new(&s.entry.worktree)).map_err(failed)?)
-            }
+            Some(RefKind::Head) => match crate::repo::open(Path::new(&s.entry.worktree)) {
+                Ok(there) => Some(there),
+                Err(_) => continue,
+            },
             _ => None,
         };
         crate::oplog::write::log_ref_update(
@@ -1452,7 +1544,8 @@ fn decide(
         for u in &unfinished {
             // a run of which a ref moved is not left halfway
             if u.is_run() {
-                finish_moved |= u.state == STATE_PREPARED && !nothing_done(repo, u);
+                finish_moved |=
+                    u.state == STATE_PREPARED && (run_written(repo, u) || !nothing_done(repo, u));
                 continue;
             }
             for e in &u.refs {
@@ -1629,7 +1722,10 @@ fn decide(
             Ok(plan) => plan,
             Err(r)
                 if !args.dry_run
-                    && (cut_short || (r.code == "moved-since" && nothing_done(repo, u))) =>
+                    && (cut_short
+                        || (r.code == "moved-since"
+                            && nothing_done(repo, u)
+                            && !(u.is_run() && run_written(repo, u)))) =>
             {
                 // nothing of it was done, or it cannot be done any more: it is closed, the others are free again
                 close_failed(repo, u).map_err(failed)?;

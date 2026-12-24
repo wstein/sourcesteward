@@ -239,6 +239,12 @@ impl RefChange {
         })
     }
 
+    /// Is the entry of a run written by its one ref transaction? A `HEAD` and a branch with files move on their own,
+    /// with their worktree.
+    pub fn in_transaction(&self) -> bool {
+        self.kind != Some(RefKind::Head) && !(self.kind == Some(RefKind::Branch) && self.moved)
+    }
+
     /// The prefix of the holds of the entry: a run keeps all of them in one place.
     fn prefix(&self) -> &'static str {
         match self.kind {
@@ -600,6 +606,30 @@ pub fn hold_after(id: &str, n: u32, name: &str) -> String {
     format!("{}{id}/{n}-after", hold_prefix(name))
 }
 
+/// The objects of a run are what their kind says: a record blob for `meta`, a commit for every other one. An object
+/// that is gone is for the command to report.
+pub fn check_objects(repo: &gix::Repository, entries: &[RefChange]) -> Result<(), String> {
+    for entry in entries {
+        let Some(kind) = entry.kind else { continue };
+        let wanted = match kind {
+            RefKind::Meta => gix::objs::Kind::Blob,
+            _ => gix::objs::Kind::Commit,
+        };
+        for value in [&entry.before, &entry.after].into_iter().flatten() {
+            let found = repo.try_find_header(oid_of(value)?);
+            if let Some(header) = found.map_err(|e| e.to_string())? {
+                if header.kind() != wanted {
+                    return Err(format!(
+                        "{} does not name a {wanted} in {}",
+                        entry.name, value
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Create the ref `name` at `oid` if it does not exist; an existing ref at the same value is fine.
 pub fn create_hold(repo: &gix::Repository, name: &str, oid: ObjectId) -> Result<(), String> {
     let full: gix::refs::FullName = name
@@ -799,6 +829,23 @@ impl Journal {
         e.state = state.into();
         if state != STATE_FAILED || after.is_some() {
             e.after = after.map(|o| o.to_string());
+        }
+        self.write()
+    }
+
+    /// Record in ONE write that the `prepared` entries of the ref transaction are written, so a rerun knows it also
+    /// when those refs move again.
+    pub fn mark_written(&mut self, repo: &gix::Repository) -> Result<(), String> {
+        for i in 0..self.rec.refs.len() {
+            let entry = &self.rec.refs[i];
+            if entry.state != STATE_PREPARED || !entry.in_transaction() {
+                continue;
+            }
+            if let Some(after) = &entry.after {
+                let after = oid_of(after)?;
+                create_hold(repo, &entry.hold_after(&self.rec.id), after)?;
+            }
+            self.rec.refs[i].state = STATE_COMPLETED.into();
         }
         self.write()
     }

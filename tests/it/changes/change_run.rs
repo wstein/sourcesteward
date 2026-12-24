@@ -434,7 +434,14 @@ fn the_holds_of_a_run_go_with_its_record_and_stay_with_a_damaged_one() {
     let place = ws.canonicalize().unwrap();
     write_run(
         &fx,
-        &[entry(1, "head", "HEAD", &tip, &tip, place.to_str().unwrap())],
+        &[entry(
+            1,
+            "head",
+            "HEAD",
+            &tip,
+            &tip,
+            place.to_str().unwrap(),
+        )],
     );
     let file = journal(&fx).join(format!("{RUN}.refs.json"));
     let mut old: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -465,3 +472,145 @@ fn the_holds_of_a_run_go_with_its_record_and_stay_with_a_damaged_one() {
     assert_eq!(holds(&fx, damaged).len(), 1);
 }
 
+/// The record of the run of `t`, changed by `change`.
+fn rewrite(fx: &Fx, change: impl FnOnce(&mut Value)) {
+    let file = journal(fx).join(format!("{RUN}.refs.json"));
+    let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    change(&mut record);
+    fs::write(&file, record.to_string()).unwrap();
+}
+
+#[test]
+fn a_record_never_moves_a_worktree_of_another_repository() {
+    for kind in ["head", "stand"] {
+        let t = setup();
+        let clone = t.fx.path.parent().unwrap().join(format!("other-{kind}"));
+        git(
+            &t.fx.path,
+            &["clone", "-q", "--no-local", ".", clone.to_str().unwrap()],
+        );
+        let tip = rev(&clone, "HEAD");
+        rewrite(&t.fx, |record| {
+            let entry = &mut record["refs"][1];
+            entry["worktree"] = json!(clone.canonicalize().unwrap());
+            if kind == "head" {
+                entry["kind"] = json!("head");
+                entry["ref"] = json!("HEAD");
+                entry["after"] = json!(tip);
+            }
+        });
+        let before = state(&t);
+        let no = run(&t.fx.path, &["undo", RUN], None, 1);
+        assert_eq!(no["error"]["code"], "foreign-worktree", "{kind}: {no}");
+        assert_eq!(state(&t), before, "{kind}");
+        assert_eq!(rev(&clone, "HEAD"), tip, "{kind}");
+    }
+}
+
+#[test]
+fn a_ref_that_moved_after_an_interrupted_run_refuses_the_whole_run() {
+    let t = setup();
+    rewrite(&t.fx, |record| {
+        record["state"] = json!("prepared");
+        for entry in record["refs"].as_array_mut().unwrap() {
+            entry["state"] = json!("prepared");
+        }
+    });
+    git(&t.fx.path, &["branch", "-f", "extra", &t.a.first]);
+    let before = state(&t);
+    let no = run(&t.fx.path, &["undo", RUN], None, 1);
+    assert_eq!(no["error"]["code"], "moved-since", "{no}");
+    let message = no["error"]["message"].as_str().unwrap();
+    assert!(message.contains("extra"), "{message}");
+    assert_eq!(state(&t), before);
+}
+
+#[test]
+fn an_object_of_the_wrong_kind_is_a_damaged_record() {
+    let t = setup();
+    let tip = rev(&t.fx.path, "HEAD");
+    rewrite(&t.fx, |record| record["refs"][2]["before"] = json!(tip));
+    let before = state(&t);
+    let no = run(&t.fx.path, &["undo", RUN], None, 1);
+    assert_eq!(no["error"]["code"], "damaged-record", "{no}");
+    assert_eq!(state(&t), before);
+}
+
+#[test]
+fn a_record_under_the_name_of_another_kind_is_not_read() {
+    let t = setup();
+    let file = journal(&t.fx).join(format!("{RUN}.refs.json"));
+    fs::rename(&file, journal(&t.fx).join(format!("{RUN}.json"))).unwrap();
+    let before = state(&t);
+    let no = run(&t.fx.path, &["undo", RUN], None, 1);
+    assert_eq!(no["error"]["code"], "not-found", "{no}");
+    assert_eq!(state(&t), before);
+}
+
+/// What happens between the kill of an undo or redo after its ref transaction and the rerun.
+fn disturb(t: &Fixture, what: &str) {
+    match what {
+        "branch" => {
+            git(&t.fx.path, &["branch", "-f", "extra", &t.a.first]);
+        }
+        // as a label or a new name would: the record moves, the stands do not
+        "record" => {
+            let mut facts = record(&t.fx, &t.other);
+            facts["facts"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"k": "label", "v": "later", "at": 2}));
+            let file = t.fx.path.join(".git/later-meta");
+            fs::write(&file, facts.to_string()).unwrap();
+            let blob = git(&t.fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+            git(&t.fx.path, &["update-ref", &meta_ref(&t.other), &blob]);
+        }
+        "worktree" => {
+            git(
+                &t.fx.path,
+                &["worktree", "remove", "--force", t.b.ws.to_str().unwrap()],
+            );
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_rerun_after_the_refs_moved_only_has_the_worktrees_left() {
+    for way in ["undo", "redo"] {
+        for what in ["branch", "record", "worktree"] {
+            for again in ["rerun", "abort", "named"] {
+                let t = setup();
+                if way == "redo" {
+                    run(&t.fx.path, &["undo"], None, 0);
+                }
+                run(&t.fx.path, &[way], Some("run-after-refs"), 0);
+                disturb(&t, what);
+                let side = [rev(&t.fx.path, "refs/heads/extra")];
+                let args: Vec<&str> = match again {
+                    "rerun" => vec![way],
+                    "abort" => vec![way, "--abort"],
+                    // the operation that the interrupted record is about
+                    _ if way == "undo" => vec![way, RUN],
+                    _ => vec![way],
+                };
+                let done = run(&t.fx.path, &args, None, 0);
+                assert_eq!(done["outcome"], "done", "{way} {what} {again}: {done}");
+                assert_eq!([rev(&t.fx.path, "refs/heads/extra")], side);
+                // the stand of the first change has its worktree with it
+                let like = if way == "undo" {
+                    &t.a.first
+                } else {
+                    &t.a.second
+                };
+                assert_eq!(rev(&t.a.ws, "HEAD"), reference(&t.fx, &t.a.id, "head"));
+                assert_eq!(
+                    rev(&t.a.ws, "HEAD^{tree}"),
+                    rev(&t.a.ws, &format!("{like}^{{tree}}")),
+                    "{way} {what} {again}"
+                );
+                assert_eq!(git(&t.a.ws, &["status", "--porcelain"]), "");
+            }
+        }
+    }
+}
