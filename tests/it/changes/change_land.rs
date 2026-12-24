@@ -1265,7 +1265,10 @@ fn leased_preview_protects_ignored_local_files() {
     assert_eq!(doc["error"]["code"], "target-worktree-dirty", "{doc}");
     assert_eq!(doc["writes"], j!([]));
     assert_eq!(snapshot(&fx, &ws), before);
-    assert_eq!(fs::read_to_string(fx.path.join("x.log")).unwrap(), "local notes");
+    assert_eq!(
+        fs::read_to_string(fx.path.join("x.log")).unwrap(),
+        "local notes"
+    );
 }
 
 #[test]
