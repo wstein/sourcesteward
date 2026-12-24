@@ -64,6 +64,13 @@ fn readers_accept_two_id_widths_and_writers_use_twelve_hex_digits() {
 }
 
 #[test]
+fn new_operation_ids_vary_above_the_legacy_suffix() {
+    let ids = (0..8).map(|_| journal::new_id("tidy")).collect::<Vec<_>>();
+    let upper = |id: &str| u64::from_str_radix(id.rsplit_once("Z-").unwrap().1, 16).unwrap() >> 16;
+    assert!(ids[1..].iter().any(|id| upper(id) != upper(&ids[0])));
+}
+
+#[test]
 fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
     use crate::absorption::absorb_fx::Fx as CliFx;
     use crate::history::undo::json;
