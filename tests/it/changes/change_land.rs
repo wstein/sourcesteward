@@ -308,8 +308,22 @@ fn the_upstream_fast_forward_is_planned_and_a_dry_run_writes_nothing() {
     git(&fx.path, &["branch", "release"]);
     let (id, ws, head) = landed_upstream(&fx, "release");
     let before = (snapshot(&fx, &ws), status(&fx.path));
-    let doc = json(&fx.path, &["land", &id, "--into", "release", "--dry-run"], 0);
+    let doc = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--into",
+            "release",
+            "--dry-run",
+            "--check",
+            "touch must-not-exist",
+        ],
+        0,
+    );
     assert_eq!(doc["outcome"], "planned", "{doc}");
+    assert_eq!(doc["would_check"], j!([]), "{doc}");
+    assert!(!ws.join("must-not-exist").exists());
     assert_eq!(doc["would_move"], true, "{doc}");
     assert_eq!(doc["head"], head.as_str(), "{doc}");
     assert_eq!((snapshot(&fx, &ws), status(&fx.path)), before);
