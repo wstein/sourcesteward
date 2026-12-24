@@ -252,3 +252,36 @@ fn a_commit_without_a_line_that_a_branch_holds_is_named_and_not_stamped() {
     let text = String::from_utf8(stw(&fx.path, &["save", &id]).stdout).unwrap();
     assert!(!text.contains("error"), "{text}");
 }
+
+/// Commit on top of `below` in the worktree and save.
+fn save_over(fx: &Fx, ws: &Path, id: &str, below: &str, exit: i32) -> Value {
+    git(ws, &["checkout", "-q", "--detach", below]);
+    commit(ws, "c", "c\n", "own");
+    json(&fx.path, &["save", id], exit)
+}
+
+#[test]
+fn a_foreign_line_that_no_saved_head_holds_keeps_the_base() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let foreign = side_commit(&ws, &main, "another\n\nStw-Id: ZZZZZZZZZZZZ");
+    // the base does not move up past a line that no open change holds: save keeps refusing it
+    let doc = save_over(&fx, &ws, &id, &foreign, 1);
+    assert_eq!(doc["error"]["code"], "invalid-change-trailer", "{doc}");
+    assert_eq!(base_of(&fx, &id), main);
+}
+
+#[test]
+fn a_commit_without_a_line_that_a_saved_head_only_holds_keeps_the_base() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let plain = side_commit(&ws, &main, "nobody's line");
+    let foreign = side_commit(&ws, &plain, "another\n\nStw-Id: ZZZZZZZZZZZZ");
+    // the other change holds both and lists only the upper one
+    let (other, _) = start_at(&fx, &plain);
+    set_head(&fx, &other, &foreign);
+    save_over(&fx, &ws, &id, &foreign, 0);
+    assert_eq!(base_of(&fx, &id), main);
+}
