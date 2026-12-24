@@ -661,3 +661,54 @@ fn move_branch(
         .map_err(|e| e.to_string())
         .and_then(|t| t.commit(committer).map(|_| ()).map_err(|e| e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the commits this run writes are signed: a commit that a later one, dropped, falls back to is named once.
+    #[test]
+    fn the_commit_a_dropped_one_falls_back_to_is_not_written_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?} {out:?}");
+            ObjectId::from_hex(out.stdout.trim_ascii()).ok()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "T"]);
+        git(&["config", "user.email", "t@example.com"]);
+        let commit = |text: &str| {
+            std::fs::write(dir.path().join("f"), text).unwrap();
+            git(&["add", "f"]);
+            git(&["commit", "-qm", text]);
+            git(&["rev-parse", "HEAD"]).unwrap()
+        };
+        commit("base\n");
+        let first = commit("base\nx\n");
+        let second = commit("base\ny\n");
+        // the whole change of the second commit goes into the first one, which leaves the second empty
+        let hunk = Hunk {
+            add_start: 2,
+            add: vec![b"y\n".to_vec()],
+            rem_start: 2,
+            rem: vec![b"x\n".to_vec()],
+        };
+        let absorbed = [AbsorbedHunk {
+            path: b"f".to_vec(),
+            target: first,
+            staged: hunk.clone(),
+            historical: hunk,
+        }];
+        let repo = gix::open(dir.path()).unwrap();
+        let Ok((tip, written)) = rewritten_tip(&repo, &[first, second], &absorbed) else {
+            panic!("the rewrite fails");
+        };
+        assert_eq!(written, [tip]);
+    }
+}

@@ -228,7 +228,8 @@ impl Signer {
         self.0.is_some()
     }
 
-    /// Sign the commits one run has just written. `written` are exactly these, parents before children: each is written
+    /// Sign the commits one run has just written. `written` are exactly these, parents before children and each once
+    /// (the caller's duty, nothing checks it: a child before its parent would keep the unsigned one): each is written
     /// again with its parents translated and a signature, and the result maps every old id to the new one. A commit the
     /// run only took over must not be named, it would be rewritten for a signature alone (D-20261223-134). Without
     /// signing the map is empty and nothing is read or written. No ref is touched; `repo` has to read the objects (the
