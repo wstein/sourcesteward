@@ -670,16 +670,22 @@ fn check_packed_inventory(scanner: &mut Scanner<'_>) -> Check {
     if bytes.len() as u64 != metadata.len() {
         return Err(Problem::Unreadable);
     }
+    let sorted = packed_sorted(&bytes)?;
     let entries = gix::refs::packed::Iter::new(&bytes, scanner.repo.object_hash())
         .map_err(|_| Problem::Unreadable)?;
     let mut seen = BTreeSet::new();
+    let mut previous = None;
     for entry in entries {
         scanner.budget.time()?;
         let entry = entry.map_err(|_| Problem::Unreadable)?;
         let name: &[u8] = entry.name.as_bstr().as_ref();
-        if entry.target().is_null() || !seen.insert(name) {
+        if entry.target().is_null()
+            || !seen.insert(name)
+            || (sorted && previous.is_some_and(|p| p >= name))
+        {
             return Err(Problem::Unreadable);
         }
+        previous = Some(name);
         if name.starts_with(REF_PREFIX.as_bytes()) {
             let name = std::str::from_utf8(name).map_err(|_| Problem::Unreadable)?;
             match scanner.refs.get(name) {
@@ -691,6 +697,23 @@ fn check_packed_inventory(scanner: &mut Scanner<'_>) -> Check {
         }
     }
     Ok(())
+}
+
+fn packed_sorted(bytes: &[u8]) -> Check<bool> {
+    if bytes.windows(2).any(|line_end| line_end == b"\r\n") {
+        return Err(Problem::Unreadable);
+    }
+    let header = bytes
+        .split(|&byte| byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    Ok(header
+        .strip_prefix(b"# pack-refs with:")
+        .is_some_and(|traits| {
+            traits
+                .split(|byte| byte.is_ascii_whitespace())
+                .any(|name| name == b"sorted")
+        }))
 }
 
 fn scan(repo: &Repository, deadline: Instant) -> Report {
@@ -708,7 +731,8 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         inventory_complete: true,
     };
     let mut unsupported_names = 0;
-    // Refuse files such as a directory or FIFO before opening the gix inventory.
+    let mut inventory_error = false;
+    // Recheck the packed file before enumeration. Repository discovery runs earlier.
     let packed = repo.common_dir().join("packed-refs");
     let packed_regular = match packed.metadata() {
         Ok(metadata) => metadata.is_file() && metadata.len() <= MAX_BYTES,
@@ -751,14 +775,14 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
                 Err(_) => {
                     scanner.inventory_complete = false;
                     report.note_incomplete("inventory");
-                    report.diagnostic(None, Problem::Unreadable, "record inventory");
+                    inventory_error = true;
                 }
             }
         }
     } else {
         scanner.inventory_complete = false;
         report.note_incomplete("inventory");
-        report.diagnostic(None, Problem::Unreadable, "record inventory");
+        inventory_error = true;
     }
     if packed_regular {
         match check_packed_inventory(&mut scanner) {
@@ -770,9 +794,12 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
             Err(_) => {
                 scanner.inventory_complete = false;
                 report.note_incomplete("inventory");
-                report.diagnostic(None, Problem::Unreadable, "record inventory");
+                inventory_error = true;
             }
         }
+    }
+    if inventory_error {
+        report.diagnostic(None, Problem::Unreadable, "record inventory");
     }
     report.refs_seen = scanner.refs.len() + unsupported_names;
     // Known refs can still be checked after an inventory error, but an absent partner is then unknown.
@@ -865,6 +892,32 @@ pub(crate) fn run(command: DoctorCommand) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_records_checks_packed_order_and_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let oid = repo.write_blob(b"fixture").unwrap();
+        let path = repo.common_dir().join("packed-refs");
+        let a = format!("{oid} refs/heads/a");
+        let b = format!("{oid} refs/heads/b");
+        let zero = "0".repeat(oid.to_string().len());
+        for rows in [
+            format!("{b}\n{a}\n"),
+            format!("{a}\r\n"),
+            format!("{a}\n{a}\n"),
+            format!("{zero} refs/heads/a\n"),
+        ] {
+            std::fs::write(&path, format!("# pack-refs with: sorted\n{rows}")).unwrap();
+            let report = scan(&repo, Instant::now() + Duration::from_secs(10));
+            assert!(!report.complete, "{rows:?}");
+            assert_eq!(report.incomplete_reason, Some("inventory"));
+            assert_eq!(report.diagnostics.len(), 1);
+        }
+        // An older packed file without a sorted declaration may be unordered.
+        std::fs::write(path, format!("{b}\n{a}\n")).unwrap();
+        assert!(scan(&repo, Instant::now() + Duration::from_secs(10)).complete);
+    }
 
     #[test]
     fn doctor_records_budget_is_explicit() {
