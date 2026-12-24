@@ -77,7 +77,7 @@ pub(crate) use args::ChangeArgs;
 use args::{ChangeCommand, Place};
 
 pub(crate) use claim::{run as run_claim, ClaimArgs};
-pub(crate) use doctor::{DoctorCommand, run as run_doctor};
+pub(crate) use doctor::{run as run_doctor, DoctorCommand};
 pub(crate) use data::{fetch_note as fetch_data_note, is_public_ref, PUBLIC as PUBLIC_CATEGORIES};
 pub(crate) use clone_cmd::{run as run_clone, CloneArgs};
 pub(crate) use reconcile::sync_run as reconcile_open;
