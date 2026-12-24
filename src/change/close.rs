@@ -715,7 +715,8 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
             return Err(Refusal::new(
                 "trash-foreign",
                 format!(
-                    "{} is not the worktree that stw moved for {cid}; not touching it",
+                    "{} is not the worktree that stw moved for {cid}; not touching it. \
+                     `stw change reopen {cid} --fresh` makes a new worktree and leaves that folder in the trash",
                     entry.display()
                 ),
                 look,

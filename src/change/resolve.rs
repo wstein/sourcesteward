@@ -173,11 +173,32 @@ fn is_at_or_below(path: &str, top: &str) -> bool {
         .is_some_and(|below| below.is_empty() || below.starts_with('/'))
 }
 
-fn written_by(ctx: &Ctx, from: ObjectId, to: ObjectId) -> Result<BTreeSet<String>> {
-    Ok(changed_paths(ctx, from, to)?
-        .iter()
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect())
+/// The paths that a move from `from` to `to` writes. Names that are not UTF-8 cannot be judged here: refused.
+fn written_by(ctx: &Ctx, cid: &str, from: ObjectId, to: ObjectId) -> Result<BTreeSet<String>> {
+    let (mut found, mut odd) = (BTreeSet::new(), Vec::new());
+    for path in changed_paths(ctx, from, to)? {
+        match String::from_utf8(path) {
+            Ok(path) => {
+                found.insert(path);
+            }
+            Err(e) => odd.push(format!("{:?}", e.as_bytes().as_bstr())),
+        }
+    }
+    if odd.is_empty() {
+        return Ok(found);
+    }
+    Err(Refusal::new(
+        "resolve-unsupported",
+        format!(
+            "{cid}: a move between {} and {} writes names that are not UTF-8: {}; nothing was changed. \
+             A commit of your own that adds one is taken back with `git reset --keep`; for one of the Change \
+             `stw undo` takes the rebase back",
+            short(&from.to_string()),
+            short(&to.to_string()),
+            odd.join(", ")
+        ),
+        format!("stw change show {cid}"),
+    ))
 }
 
 /// The refusal for what a move would take away.
@@ -206,7 +227,9 @@ fn set_aside(
     }
     let tops: BTreeSet<&String> = risk.values().collect();
     let to = trash::fresh_path(ctx, &change.id)?;
-    note["moved"] = json!({"to": p2s(&to), "names": tops});
+    let mut places = note["moved"].as_array().cloned().unwrap_or_default();
+    places.push(json!({"to": p2s(&to), "names": tops}));
+    note["moved"] = json!(places);
     set_note(ctx, change, Some(note.clone()))?;
     for top in tops {
         // a folder that is moved already took what was below it
@@ -216,6 +239,7 @@ fn set_aside(
         let new = to.join(top);
         std::fs::create_dir_all(new.parent().unwrap_or(&to))?;
         std::fs::rename(worktree.path.join(top), new)?;
+        journal::kill_point("resolve-abort-between-moves");
     }
     Ok(())
 }
@@ -280,6 +304,34 @@ fn require_staged_fits(worktree: &Worktree, known: &BTreeSet<String>) -> Result<
 
 fn oid(value: &Value) -> Option<ObjectId> {
     ObjectId::from_hex(value.as_str()?.as_bytes()).ok()
+}
+
+/// A file that a write meets, with the topmost path that is in the way.
+struct Met {
+    file: String,
+    top: String,
+    unread: bool,
+}
+
+fn is_repository(folder: &Path) -> bool {
+    folder.join(".git").symlink_metadata().is_ok()
+}
+
+fn holds_repository(folder: &Path) -> Result<bool> {
+    if is_repository(folder) {
+        return Ok(true);
+    }
+    for one in std::fs::read_dir(folder)? {
+        let one = one?;
+        if one.file_type()?.is_dir() && holds_repository(&one.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn is_submodule(repo: &gix::Repository, tree: ObjectId, path: &str) -> Result<bool> {
+    Ok(entry(repo, tree, path)?.is_some_and(|(mode, _)| mode == 0o160000))
 }
 
 /// The worktree of the Change and what a command needs of it.
@@ -376,14 +428,19 @@ impl Worktree {
         let untracked = self.git(WorktreeOp::Untracked { ignored: false })?;
         let (mut files, mut folders) = (Vec::new(), Vec::new());
         for path in paths {
+            // `git add` fails beyond a link and at a repository; `at_risk` judges what stands there
+            if self.closed_to_git(&ctx.repo, base, path)? {
+                continue;
+            }
             let tracked = entry(&ctx.repo, base, path)?.is_some();
             match self.path.join(path).symlink_metadata() {
                 Ok(found) if found.is_dir() => {
                     let below = format!("{path}/");
-                    if tracked
+                    if (tracked
                         || untracked
                             .split(|b| *b == 0)
-                            .any(|one| one.starts_with(below.as_bytes()))
+                            .any(|one| one.starts_with(below.as_bytes())))
+                        && !holds_repository(&self.path.join(path))?
                     {
                         folders.push(path.clone());
                     }
@@ -411,6 +468,26 @@ impl Worktree {
             }
         }
         output_id(&self.git(WorktreeOp::WriteTree(index))?)
+    }
+
+    /// Whether `path` lies beyond a link or a file, or in a repository that `tree` does not have as a submodule.
+    fn closed_to_git(&self, repo: &gix::Repository, tree: ObjectId, path: &str) -> Result<bool> {
+        let ends = path
+            .match_indices('/')
+            .map(|(at, _)| at)
+            .chain([path.len()]);
+        for end in ends {
+            let one = &path[..end];
+            match self.path.join(one).symlink_metadata() {
+                Err(_) => return Ok(false),
+                Ok(found) if !found.is_dir() => return Ok(end < path.len()),
+                Ok(_) if is_repository(&self.path.join(one)) => {
+                    return Ok(!is_submodule(repo, tree, one)?)
+                }
+                Ok(_) => {}
+            }
+        }
+        Ok(false)
     }
 
     /// The files of `paths` that stand in the folder and that neither `head` nor, with the same content, `result`
@@ -483,8 +560,13 @@ impl Worktree {
         let tree = tree_of(&ctx.repo, head)?;
         let mut found = BTreeMap::new();
         for write in writes {
-            for (file, top) in self.standing(write, !folder.contains(write))? {
-                let now = entry(&ctx.repo, disk, &file)?;
+            for Met { file, top, unread } in
+                self.standing(&ctx.repo, tree, write, !folder.contains(write))?
+            {
+                let now = match unread {
+                    true => None,
+                    false => entry(&ctx.repo, disk, &file)?,
+                };
                 let safe = match now {
                     Some(now) => entry(&ctx.repo, tree, &file)? == Some(now) || held(&file, now)?,
                     None => false,
@@ -498,17 +580,37 @@ impl Worktree {
     }
 
     /// The files and links that a write of `path` meets: a file where a folder above it is wanted, everything in a
-    /// folder at `path` when it is `replaced`, or the file at `path`; each with the topmost path that is in the way.
-    fn standing(&self, path: &str, replaced: bool) -> Result<Vec<(String, String)>> {
-        let mut above = String::new();
-        for part in path.split('/') {
-            if !above.is_empty() {
-                above.push('/');
-            }
-            above.push_str(part);
-            match self.path.join(&above).symlink_metadata() {
+    /// folder at `path` when it is `replaced`, or the file at `path`. A repository that `tree` does not have as a
+    /// submodule, and a name that is not UTF-8, are met as `Unread`: nothing tells whether they are saved.
+    fn standing(
+        &self,
+        repo: &gix::Repository,
+        tree: ObjectId,
+        path: &str,
+        replaced: bool,
+    ) -> Result<Vec<Met>> {
+        let met = |file: String, top: &str, unread: bool| Met {
+            file,
+            top: top.to_string(),
+            unread,
+        };
+        let ends = path
+            .match_indices('/')
+            .map(|(at, _)| at)
+            .chain([path.len()]);
+        for end in ends {
+            let above = &path[..end];
+            match self.path.join(above).symlink_metadata() {
                 Err(_) => return Ok(Vec::new()),
-                Ok(found) if !found.is_dir() => return Ok(vec![(above.clone(), above)]),
+                Ok(found) if !found.is_dir() => {
+                    return Ok(vec![met(above.to_string(), above, false)])
+                }
+                Ok(_) if is_repository(&self.path.join(above)) => {
+                    return Ok(match is_submodule(repo, tree, above)? {
+                        true => Vec::new(),
+                        false => vec![met(above.to_string(), above, true)],
+                    })
+                }
                 Ok(_) => {}
             }
         }
@@ -520,11 +622,15 @@ impl Worktree {
         while let Some(folder) = folders.pop() {
             for one in std::fs::read_dir(self.path.join(&folder))? {
                 let one = one?;
-                let name = format!("{folder}/{}", one.file_name().to_string_lossy());
-                if one.file_type()?.is_dir() {
-                    folders.push(name);
+                let name = one.file_name();
+                let unread = name.to_str().is_none();
+                let name = format!("{folder}/{}", name.to_string_lossy());
+                if !one.file_type()?.is_dir() {
+                    found.push(met(name, path, unread));
+                } else if unread || is_repository(&one.path()) {
+                    found.push(met(name, path, true));
                 } else {
-                    found.push((name, path.to_string()));
+                    folders.push(name);
                 }
             }
         }
@@ -860,6 +966,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
                 change.head,
                 "git status",
             )?;
+            written_by(ctx, &cid, change.head, at)?;
             let ignored = land::ignored_in_the_way(ctx, &worktree.path, change.head, at)?;
             require_free(&cid, ignored, "stw change resolve")?;
             worktree.move_to(at)?;
@@ -903,6 +1010,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     )?;
     let files = files(ctx, &cid, &target.record, at)?;
     require_no_submodule(&files)?;
+    written_by(ctx, &cid, change.head, at)?;
     let ignored = land::ignored_in_the_way(ctx, &worktree.path, change.head, at)?;
     require_free(&cid, ignored, "stw change resolve")?;
     let note = json!({"record": target.record.commit.to_string(), "commit": at.to_string(),
@@ -1027,7 +1135,7 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         let here = tree_of(&ctx.repo, head)?;
         let mut writes = written(&ctx.repo, head, &paths)?;
         if head != change.head {
-            writes.extend(written_by(ctx, head, change.head)?);
+            writes.extend(written_by(ctx, &cid, head, change.head)?);
         }
         let backup = tree_of(&ctx.repo, kept.unwrap_or(at))?;
         let disk = worktree.tree_with(ctx, here, &writes, &BTreeSet::new())?;
@@ -1066,8 +1174,8 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         kept.or(oid(&note["kept"])),
         &stays,
     );
-    if let Some(to) = note["moved"]["to"].as_str() {
-        let names: Vec<String> = note["moved"]["names"]
+    for place in note["moved"].as_array().into_iter().flatten() {
+        let names: Vec<String> = place["names"]
             .as_array()
             .into_iter()
             .flatten()
@@ -1076,11 +1184,13 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             .collect();
         let _ = writeln!(
             report.text,
-            "moved out of the way to {to}: {}",
+            "moved out of the way to {}: {}",
+            place["to"].as_str().unwrap_or_default(),
             names.join(", ")
         );
-        report.field("moved_to", json!(to));
-        report.field("moved", note["moved"]["names"].clone());
+    }
+    if !note["moved"].is_null() {
+        report.field("moved", note["moved"].clone());
     }
     Ok(report)
 }
@@ -1493,7 +1603,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         status_reads: false,
         conflicts: Default::default(),
     };
-    let mut writes = written_by(&reading, head, new_head)?;
+    let mut writes = written_by(&reading, &cid, head, new_head)?;
     writes.extend(known.iter().cloned());
     let disk = worktree.tree_with(ctx, tree_of(&ctx.repo, head)?, &writes, &named)?;
     let folders =
@@ -1538,6 +1648,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     let mut note = note.clone();
     note["done"] = json!({
         "head": new_head.to_string(),
+        "tree": tree.to_string(),
         "derived": computed.to_string(),
         "replaced": replaced,
         "resolves": pending.iter().map(|one| one.record.commit).chain([record])
@@ -1590,6 +1701,7 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
         return Err(unread_note());
     };
     let mut kept = None;
+    let mut own_commit = true;
     let place = close::place(ctx, &change)?;
     if let (Place::Gone { admin }, true) = (&place, change.head != new) {
         let mut log = Vec::new();
@@ -1611,22 +1723,36 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
                 .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
             let paths = names(&files(ctx, &cid, &record, at)?);
             require_staged_fits(&worktree, &written(&ctx.repo, at, &paths)?)?;
-            let mut writes = written_by(ctx, head, new)?;
+            let mut writes = written_by(ctx, &cid, head, new)?;
             writes.extend(paths.iter().cloned());
             let (here, solved) = (tree_of(&ctx.repo, head)?, tree_of(&ctx.repo, new)?);
+            let backup = keep(ctx, &cid, &worktree, head, at, &paths)?;
+            let saved = tree_of(&ctx.repo, backup.map_or(at, |(id, _)| id))?;
             let disk = worktree.tree_with(ctx, here, &writes, &written(&ctx.repo, new, &paths)?)?;
-            // the files that `--done` took stand as they were solved; they are kept below before they go
+            // what `--done` took is in the solved commit; anything since has to be in the backup made now
             let folders = worktree.kept_folders(&ctx.repo, solved, &writes)?;
             let risk = worktree.at_risk(ctx, head, &writes, disk, &folders, |file, now| {
                 Ok(entry(&ctx.repo, solved, file)? == Some(now)
-                    || (paths.contains(file) && entry(&ctx.repo, here, file)?.is_some()))
+                    || (paths.contains(file)
+                        && entry(&ctx.repo, here, file)?.is_some()
+                        && entry(&ctx.repo, saved, file)? == Some(now)))
             })?;
             if !risk.is_empty() {
                 let next = format!("stw change resolve {cid}");
                 return Err(in_the_way(&cid, risk.keys(), next));
             }
-            let backup = keep(ctx, &cid, &worktree, head, at, &paths)?;
-            kept = backup.filter(|(_, more)| *more).map(|(kept, _)| kept);
+            // edited after a stopped `--done`: the backup alone has that
+            let mut edited = false;
+            if let Some(taken) = oid(&note["done"]["tree"]) {
+                for name in &paths {
+                    let now = entry(&ctx.repo, saved, name)?;
+                    edited |= now.is_some() && now != entry(&ctx.repo, taken, name)?;
+                }
+            }
+            own_commit = head != at;
+            kept = backup
+                .filter(|(_, more)| *more || edited)
+                .map(|(kept, _)| kept);
             if let Some((all, _)) = backup {
                 let mut note = note.clone();
                 note["kept"] = json!(all.to_string());
@@ -1653,10 +1779,11 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
     let change = fresh.load(&cid)?;
     let _ = writeln!(report.text, "{cid}: resolved; head: {}", change.head);
     if let Some(kept) = kept {
-        let _ = writeln!(
-            report.text,
-            "your commit is replaced by the solved one and kept in {kept}: git show {kept}"
-        );
+        let what = match own_commit {
+            true => "your commit is replaced by the solved one and",
+            false => "what was edited since is",
+        };
+        let _ = writeln!(report.text, "{what} kept in {kept}: git show {kept}");
     }
     report.field("id", json!(cid));
     report.field("head", json!(change.head.to_string()));

@@ -1050,7 +1050,11 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
 - Neither `--done` nor `--abort` removes or writes over anything in the folder that is not at HEAD or saved.
   `--done` refuses and names it (`resolve-in-the-way`), and refuses a staged change that differs from its file
   (`resolve-staged`). `--abort` always leads out: what stands in the way goes as a whole to
-  `.worktrees/.trash/<ID>-<time>/`, and the output names it; other files of your own stay where they are.
+  `.worktrees/.trash/<ID>-<time>/`, and the output names it; other files of your own stay where they are. A link
+  above a path that is written, and a Git repository of your own there, count as in the way too. One case stays:
+  names that are not UTF-8 among the files to be written are refused before anything moves (`resolve-unsupported`,
+  the names escaped); take a commit of your own that adds one back with `git reset --keep`, or `stw undo` when it
+  belongs to the Change.
 - `stw change resolve ID --abort` leaves the conflict open. What was edited is kept in a commit below
   `refs/stw/resolve-backup/`; an ignored file gets there only when it is staged. The ten newest of a Change stay.
 - `stw change rewrite reword` refuses a Change with an open conflict (`conflicted`): a new commit id would leave

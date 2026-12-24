@@ -924,6 +924,10 @@ fn later_file() -> (Fx, String, PathBuf) {
     (fx, id, ws)
 }
 
+fn moved_to(done: &Value) -> PathBuf {
+    PathBuf::from(done["moved"][0]["to"].as_str().expect("moved"))
+}
+
 /// A file, a folder or a link of one's own at `w`, untracked, ignored or staged. Returns the file that has `own`.
 fn own_at_w(fx: &Fx, ws: &Path, kind: &str, state: &str) -> &'static str {
     let file = if kind == "folder" { "w/x" } else { "w" };
@@ -970,10 +974,14 @@ fn nothing_of_ones_own_is_removed_or_written_over() {
 
             let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
             assert_eq!(read(&ws, "w"), "saved\n", "{case}: {done}");
-            let to = PathBuf::from(done["moved_to"].as_str().expect(&case));
+            let to = moved_to(&done);
             assert!(to.starts_with(fx.path.join(".worktrees/.trash")), "{case}");
             assert!(own_is_at(&to.join(file), kind), "{case}: {done}");
-            assert_eq!(done["moved"], serde_json::json!(["w"]), "{case}");
+            assert_eq!(
+                done["moved"][0]["names"],
+                serde_json::json!(["w"]),
+                "{case}"
+            );
 
             let (fx, id, ws) = later_file();
             let file = own_at_w(&fx, &ws, kind, state);
@@ -986,7 +994,7 @@ fn nothing_of_ones_own_is_removed_or_written_over() {
             assert!(!out.status.success(), "{case}: {out:?}");
             let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
             assert_eq!(read(&ws, "w"), "saved\n", "{case}: {done}");
-            let to = PathBuf::from(done["moved_to"].as_str().expect(&case));
+            let to = moved_to(&done);
             assert!(own_is_at(&to.join(file), kind), "{case}: {done}");
         }
     }
@@ -1015,7 +1023,7 @@ fn file_against_folder() -> (Fx, String, PathBuf) {
 fn abort_moves_a_folder_with_an_ignored_file_and_never_commits_it() {
     let (fx, id, ws) = file_against_folder();
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    let to = PathBuf::from(done["moved_to"].as_str().unwrap());
+    let to = moved_to(&done);
     assert_eq!(read(&to, "f/x.log"), "log\n", "{done}");
     assert_eq!(read(&to, "f/x"), "wanted\n", "{done}");
     let kept = done["kept"].as_str().unwrap();
@@ -1061,4 +1069,165 @@ fn abort_after_a_stopped_done_names_its_backup() {
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
     let kept = done["kept"].as_str().expect("kept");
     assert!(git(&fx.path, &["show", &format!("{kept}:f")]).contains("solved"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf8_is_refused_before_anything_moves() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = std::ffi::OsStr::from_bytes(b"x\xff");
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    std::fs::write(ws.join(odd), "theirs\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", "Odd name"]);
+    change(&ws, &["save", &id], 0);
+    let at = head(&ws);
+    let message = refused(&fx.path, &["resolve", &id], "resolve-unsupported");
+    assert!(message.contains("x\\xff"), "{message}");
+    assert_eq!(head(&ws), at);
+
+    // added while the resolve is open: `--abort` refuses before it moves anything
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    let conflict = head(&ws);
+    std::fs::write(ws.join(odd), "mine\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", "Odd name"]);
+    let own = head(&ws);
+    let message = refused(
+        &fx.path,
+        &["resolve", &id, "--abort"],
+        "resolve-unsupported",
+    );
+    assert!(message.contains("git reset --keep"), "{message}");
+    assert_eq!(head(&ws), own);
+    git(&ws, &["reset", "-q", "--keep", &conflict]);
+    change(&fx.path, &["resolve", &id, "--abort"], 0);
+}
+
+#[test]
+fn a_resumed_done_compares_the_files_with_the_backup() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "solved\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "resolve-after-note")
+        .args(["change", "resolve", &id, "--done"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    // edited, taken out of the index and ignored: in no backup, so it stays
+    std::fs::write(ws.join("f"), "edited since\n").unwrap();
+    git(&ws, &["rm", "-q", "--cached", "f"]);
+    std::fs::write(fx.path.join(".git/info/exclude"), ".worktrees\nf\n").unwrap();
+    refused(&fx.path, &["resolve", &id], "resolve-in-the-way");
+    assert_eq!(read(&ws, "f"), "edited since\n");
+}
+
+#[test]
+fn an_edit_after_a_stopped_done_is_named() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "solved\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "resolve-after-note")
+        .args(["change", "resolve", &id, "--done"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    std::fs::write(ws.join("f"), "edited since\n").unwrap();
+    let done = change(&fx.path, &["resolve", &id], 0);
+    let kept = done["kept"].as_str().expect("kept");
+    assert_eq!(
+        git(&fx.path, &["show", &format!("{kept}:f")]),
+        "edited since"
+    );
+}
+
+#[test]
+fn a_link_above_or_a_repository_of_ones_own_is_moved_or_refused() {
+    for kind in ["link", "repository"] {
+        let (fx, id, ws) = file_below_w();
+        if kind == "link" {
+            std::os::unix::fs::symlink(&fx.path, ws.join("w")).unwrap();
+        } else {
+            std::fs::create_dir_all(ws.join("w/x")).unwrap();
+            git(&ws.join("w/x"), &["init", "-q"]);
+            std::fs::write(ws.join("w/x/own"), "own\n").unwrap();
+        }
+        solve(&ws, "g", "both\n");
+        let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-in-the-way");
+        assert!(message.contains('w'), "{kind}: {message}");
+        let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+        assert_eq!(read(&ws, "w/x"), "saved\n", "{kind}: {done}");
+        let to = moved_to(&done);
+        if kind == "link" {
+            assert!(std::fs::read_link(to.join("w")).is_ok(), "{done}");
+            assert!(!fx.path.join("x").exists());
+        } else {
+            assert_eq!(read(&to, "w/x/own"), "own\n", "{done}");
+        }
+    }
+}
+
+/// As `later_file`, the saved file being `w/x`.
+fn file_below_w() -> (Fx, String, PathBuf) {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    std::fs::create_dir(ws.join("w")).unwrap();
+    commit(&ws, "w/x", "saved\n", "Add w/x");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    (fx, id, ws)
+}
+
+#[test]
+fn every_place_in_the_trash_is_named_also_after_a_stop() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    git(&fx.path, &["mv", "f", "g"]);
+    upstream(&fx, "g", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    commit(&ws, "v", "saved\n", "Add v");
+    commit(&ws, "w", "saved\n", "Add w");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    std::fs::write(ws.join("v"), "own v\n").unwrap();
+    std::fs::write(ws.join("w"), "own w\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "resolve-abort-between-moves")
+        .args(["change", "resolve", &id, "--abort"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
+    let places = done["moved"].as_array().unwrap();
+    assert_eq!(places.len(), 2, "{done}");
+    let at = |n: usize, file: &str| {
+        Path::new(places[n]["to"].as_str().unwrap())
+            .join(file)
+            .exists()
+    };
+    assert!(at(0, "v") && at(1, "w"), "{done}");
+}
+
+#[test]
+fn a_foreign_folder_in_the_trash_names_the_way_out() {
+    let (fx, id, ws) = later_file();
+    std::fs::write(ws.join("w"), "own\n").unwrap();
+    change(&fx.path, &["resolve", &id, "--abort"], 0);
+    std::fs::remove_dir_all(&ws).unwrap();
+    change(&fx.path, &["abandon", &id], 0);
+    let message = refused(&fx.path, &["reopen", &id], "trash-foreign");
+    assert!(message.contains("--fresh"), "{message}");
+    change(&fx.path, &["reopen", &id, "--fresh"], 0);
 }
