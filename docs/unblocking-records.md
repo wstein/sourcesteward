@@ -8,7 +8,19 @@ The records of a Change live below `refs/stw/changes/<ID>/` (open) and `refs/stw
 
 Run `stw doctor records -C <REPO>` or add `--json` for a single JSON object. The doctor inventories local `refs/stw/`, including packed refs, checks the supported record formats and required objects, and names affected refs and generic record types. It never writes to the repository, starts a repair, or accesses the network. The output excludes record contents.
 
-The report distinguishes `unreadable`, `truncated`, `dangling`, `schema-invalid` and `unsupported`. A complete scan with findings exits 1. An unsupported format or interrupted scan also exits 1 and sets `complete` to false, with `refs_seen`, `refs_checked`, `unchecked_count` and an `incomplete_reason`. Counts refer to observed refs if the inventory itself is incomplete. A complete report without findings exits 0. The local scan has a ten-second budget and bounded object reads; it does not walk arbitrary commit history or examine operation journal files. Ownership consistency between Change records and commit trailers is not checked yet (`ownership_checked: false`).
+In JSON, `schema_version` is 1. Each diagnostic has `ref` (an escaped ref name, or null for an inventory-wide problem), `code` and `lost_kind` (the type of record or object being checked). Diagnostic codes are:
+
+- `unreadable`: a ref or required object could not be read.
+- `truncated`: the JSON ends before the record is complete.
+- `dangling`: a required object or partner ref is missing.
+- `schema-invalid`: a record or object has the wrong format or type.
+- `unsupported`: a record uses an unsupported format.
+- `record-too-large`: the record exceeds its read limit, for example the 1 MiB event limit.
+- `inventory-incomplete`: a partner ref could not be confirmed because the inventory is incomplete.
+
+A complete report without findings exits 0. Findings or an incomplete scan exit 1. An incomplete report sets `complete` to false and reports `incomplete_reason` as `repository`, `inventory`, `budget`, `unsupported` or `record-size`. It is null on a complete report. The counts `refs_seen`, `refs_checked` and `unchecked_count` describe only observed refs when the inventory is incomplete.
+
+The scan has a ten-second budget and bounded reads. It checks required objects for readability. Use `git fsck` to verify object contents against their IDs. The doctor does not walk arbitrary commit history or examine operation journal files. Ownership consistency between Change records and commit trailers is not checked yet (`ownership_checked: false`).
 
 ## When this applies
 
