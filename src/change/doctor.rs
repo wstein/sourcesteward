@@ -149,6 +149,8 @@ struct Scanner<'a> {
     repo: &'a Repository,
     budget: Budget,
     refs: BTreeMap<String, Option<ObjectId>>,
+    /// Raw names that the enumeration reported as unsupported.
+    unsupported: BTreeSet<Vec<u8>>,
     headers: BTreeMap<ObjectId, (Kind, u64)>,
     retained: BTreeSet<ObjectId>,
     inventory_complete: bool,
@@ -687,7 +689,13 @@ fn check_packed_inventory(scanner: &mut Scanner<'_>) -> Check {
         }
         previous = Some(name);
         if name.starts_with(REF_PREFIX.as_bytes()) {
-            let name = std::str::from_utf8(name).map_err(|_| Problem::Unreadable)?;
+            let Ok(name) = std::str::from_utf8(name) else {
+                // Accept it only if the enumeration has already reported it.
+                if scanner.unsupported.contains(name) {
+                    continue;
+                }
+                return Err(Problem::Unreadable);
+            };
             match scanner.refs.get(name) {
                 Some(Some(oid)) if *oid == entry.target() => {}
                 // A loose ref may legitimately override a packed value.
@@ -726,11 +734,11 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         repo,
         budget,
         refs: BTreeMap::new(),
+        unsupported: BTreeSet::new(),
         headers: BTreeMap::new(),
         retained: BTreeSet::new(),
         inventory_complete: true,
     };
-    let mut unsupported_names = 0;
     let mut inventory_error = false;
     // Recheck the packed file before enumeration. Repository discovery runs earlier.
     let packed = repo.common_dir().join("packed-refs");
@@ -762,10 +770,15 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
                     let Ok(name) = std::str::from_utf8(raw.as_ref()) else {
                         // Invalid UTF-8 is outside the record-name formats. Count each raw name
                         // once and report it separately; lossy display must never merge two refs.
-                        unsupported_names += 1;
+                        scanner.unsupported.insert(raw.to_vec());
                         report.note_incomplete("unsupported");
                         let escaped = crate::tidy_similarity::mask_bytes(raw.as_ref(), usize::MAX);
                         report.diagnostic(Some(&escaped), Problem::Unsupported, "record");
+                        if scanner.budget.charge(raw.len() as u64).is_err() {
+                            report.note_incomplete("budget");
+                            scanner.inventory_complete = false;
+                            break;
+                        }
                         continue;
                     };
                     scanner
@@ -801,7 +814,7 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
     if inventory_error {
         report.diagnostic(None, Problem::Unreadable, "record inventory");
     }
-    report.refs_seen = scanner.refs.len() + unsupported_names;
+    report.refs_seen = scanner.refs.len() + scanner.unsupported.len();
     // Known refs can still be checked after an inventory error, but an absent partner is then unknown.
     let entries = scanner
         .refs
@@ -920,6 +933,31 @@ mod tests {
     }
 
     #[test]
+    fn doctor_records_accepts_only_listed_non_utf8_packed_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let oid = repo.write_blob(b"fixture").unwrap();
+        let mut packed = format!("# pack-refs with: sorted\n{oid} refs/stw/r").into_bytes();
+        packed.extend_from_slice(b"\x80\n");
+        std::fs::write(repo.common_dir().join("packed-refs"), packed).unwrap();
+        let mut scanner = Scanner {
+            repo: &repo,
+            budget: Budget::new(Instant::now() + Duration::from_secs(10)),
+            refs: BTreeMap::new(),
+            unsupported: BTreeSet::new(),
+            headers: BTreeMap::new(),
+            retained: BTreeSet::new(),
+            inventory_complete: true,
+        };
+        assert_eq!(
+            check_packed_inventory(&mut scanner),
+            Err(Problem::Unreadable)
+        );
+        scanner.unsupported.insert(b"refs/stw/r\x80".to_vec());
+        assert_eq!(check_packed_inventory(&mut scanner), Ok(()));
+    }
+
+    #[test]
     fn doctor_records_budget_is_explicit() {
         let mut budget = Budget::new(Instant::now());
         assert_eq!(budget.charge(0), Err(Problem::Budget));
@@ -957,6 +995,7 @@ mod tests {
             repo: &repo,
             budget: Budget::new(Instant::now() + Duration::from_secs(10)),
             refs: BTreeMap::new(),
+            unsupported: BTreeSet::new(),
             headers: BTreeMap::new(),
             retained: BTreeSet::new(),
             inventory_complete: true,
