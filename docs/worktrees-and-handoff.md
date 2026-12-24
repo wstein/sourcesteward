@@ -215,8 +215,9 @@ time and the agent; the status stays `open`, so an older version reads the Chang
 
 - `list` shows the Change at its end with the state `postponed` and the reason, and does not count it as open;
 - `save` of new commits or a new base, `rewrite reword`, `absorb --apply`, `publish`, `review start`, `review check`,
-  `prepare` and `land` refuse it with `postponed`; the message names the command that ends the state. They do not end it themselves: whether the Change is taken up again
-  stays a decision of its own. `rebase`, `resolve`, `claim` and `abandon` are not affected.
+  `prepare` and `land` refuse it with `postponed`; the message names the command that ends the state. They do not end it
+  themselves: whether the Change is taken up again stays a decision of its own. `rebase`, `resolve`, `claim` and
+  `abandon` are not affected.
 
 `postponed` is `null` or `{reason, since, by}` (`since` in seconds since 1970, the start of the state; `by` may be
 `null`) in `change list --json`, `change show --json` and `review status --json` (`subjects[]`); a closed Change shows
