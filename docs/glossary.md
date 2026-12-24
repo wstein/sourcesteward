@@ -12,8 +12,9 @@ The terms of `stw`, with one place each where the details are. A term marked **p
   See [Which change a commit belongs to](worktrees-and-handoff.md#which-change-a-commit-belongs-to).
 - **commit**: a Git commit. In a Change, `stw change commit` writes it with the `Stw-Id` trailer.
   See [Author and check a Change](worktrees-and-handoff.md#author-and-check-a-change).
-- **saved commits (stand)**: the commits from the base to the head that `stw change save` recorded last. A saved stand
-  is one move of that head, which `stw undo` can take back. See [A saved stand](cleanup-and-recovery.md#a-saved-stand).
+- **saved commits (stand)**: the saved state of a Change: its commits from the base to the head that `stw change save`
+  recorded last. `stw undo` goes back to the stand before; the first one has none before it (`saved-since`).
+  See [A saved stand](cleanup-and-recovery.md#a-saved-stand).
 - **patch set**: one saved head of a Change, the thing a review looks at; the next new head is the next patch set.
   See [Review](working-model.md#review).
 - **base**: the commit a Change starts from; the commits of the Change are those above it.
@@ -41,12 +42,13 @@ have a topic.
 
 - **claim**: a local record of who works on a branch or Change now and in which role.
   See [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change).
-- **review request**: the call of `stw review start` for a review of the saved head, by a named reviewer.
-  See [Review](working-model.md#review).
-- **vote**: the verdict of a reviewer on one head, `Code-Review` from -2 to +2.
+- **review request**: the open entry that asks for a review of a saved head. `stw review start` writes it, with or
+  without a named reviewer. See [Review](working-model.md#review).
+- **vote**: the verdict of a reviewer on one head, `Code-Review` from -2 to +2. A negative vote of an independent
+  reviewer blocks. See [Review a local Change](review-and-watch.md#review-a-local-change).
+- **CLEAR**: `Code-Review=+2` with an explanation on one exact head, by someone other than the author and the owner of
+  the Change; +1 is not enough. A pure rebase takes it along.
   See [Review a local Change](review-and-watch.md#review-a-local-change).
-- **CLEAR**: an approving verdict on one exact head, with an explanation, by someone other than the author and the
-  owner of the Change. See [Review a local Change](review-and-watch.md#review-a-local-change).
 - **finding**: a comment of a review on a line of the saved tree, with the severity `blocking`, `nit` or `info`. An open
   blocking finding keeps the Change from being approved. See [Review](working-model.md#review).
 - **nit**: a finding with the severity `nit`: a small remark that does not block.
