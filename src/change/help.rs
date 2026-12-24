@@ -34,7 +34,7 @@ stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it 
 which it names. Set the earlier name to go back.
 `set ID --postponed REASON` rests an open change and `--no-postponed` ends that. A postponed change stays open for older
 versions, is shown as `postponed` at the end of `list` and is not counted as open; `save` of new commits or a new base,
-`rewrite reword`, `review start` and `land` refuse it (`postponed`).
+`rewrite reword`, `absorb --apply`, `publish`, `review start`, `review check`, `prepare` and `land` refuse it (`postponed`).
 `absorb` folds the staged hunks into your own commits; a plan by default, `--apply --plan-sum SUM` folds it. In the worktree of
 a change the stack is its base up to the worktree HEAD (a hunk of an older commit is skipped as `outside-change`; no --base, no
 --max-stack); it moves the detached HEAD and leaves the record alone: run `save` afterwards. On a topic branch without a change

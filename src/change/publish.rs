@@ -220,6 +220,7 @@ pub(super) fn check_destination_before_save(
 pub(super) fn preflight(ctx: &Ctx, cid: &str, options: &Options) -> Result<()> {
     let change = ctx.load(cid)?;
     require_publishable(&change)?;
+    super::meta::require_not_postponed(&change)?;
     let remote = remote_name(&change, options);
     select_branch(ctx, &change, options.branch.as_deref(), &remote)?;
     let branch = options.branch.as_deref().unwrap_or_default();

@@ -214,14 +214,15 @@ reason is checked like the one of `abandon` and may not be blank (`bad-reason`).
 time and the agent; the status stays `open`, so an older version reads the Change as before. While it lasts:
 
 - `list` shows the Change at its end with the state `postponed` and the reason, and does not count it as open;
-- `save` of new commits or a new base, `rewrite reword`, `review start` and `land` refuse it with `postponed`; the
-  message names the command that ends the state. They do not end it themselves: whether the Change is taken up again
+- `save` of new commits or a new base, `rewrite reword`, `absorb --apply`, `publish`, `review start`, `review check`,
+  `prepare` and `land` refuse it with `postponed`; the message names the command that ends the state. They do not end it themselves: whether the Change is taken up again
   stays a decision of its own. `rebase`, `resolve`, `claim` and `abandon` are not affected.
 
 `postponed` is `null` or `{reason, since, by}` (`since` in seconds since 1970, the start of the state; `by` may be
 `null`) in `change list --json`, `change show --json` and `review status --json` (`subjects[]`); a closed Change shows
 `null`, and `reopen` brings the state back. `stw watch --changes` tells the start and the end as `postponed-changed`.
 `stw undo` does not take it back: use the other option.
+An older stw cannot read a watch state directory that holds the new event: bring both to the same version.
 
 The fields `work_item` and `topic` (`null` when not set) appear in `stw change list --json` and `show --json`
 (`changes[]`, `change`), in `stw status --json` (`open_changes.items[]`) and in `stw review status --json`
