@@ -753,6 +753,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     require_reviewed(&tips, reviewed, cid)?;
 
     if options.reviewed {
+        // Remote-tracking refs can prove integration, but only a local target can be moved by a reviewed landing.
         if target.local && !update.changed && tips[0] == old && reviewed == Some(change.head) {
             // `--reviewed` moves the target itself; the work is already there, so a plain landing closes
             return Err(Refusal::new(
