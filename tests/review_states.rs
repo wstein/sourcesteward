@@ -1,6 +1,9 @@
 //! Data-driven review states: every `tests/review_states/<name>.json` is one case (comments in, expected state
 //! out). Placeholders in bodies and heads: `{A}`..`{D}` are 40 lower-case hex digits (a, b, c, d), `{P}` a
 //! patch-id (f), `{AU}` upper-case A, `{A39}`/`{A41}`/`{A64}` the same digit 39, 41 or 64 times.
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::Path;
 
 use serde_json::Value;

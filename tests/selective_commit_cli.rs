@@ -1,3 +1,6 @@
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::process::Command;
 use std::{
     fs,

@@ -68,3 +68,8 @@ pub mod watch;
 pub mod watch_reader;
 
 pub(crate) mod worktree;
+
+/// The unit tests read no config and no key of whoever runs them.
+#[cfg(test)]
+#[path = "../tests/common/isolate.rs"]
+mod test_isolation;

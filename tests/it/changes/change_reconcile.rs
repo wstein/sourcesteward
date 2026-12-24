@@ -1,5 +1,6 @@
 //! `stw change reconcile`: an open change whose work reached the target without `stw change land` is closed
 //! as landed, on proof (an ancestor, or the same Stw-Id and the same patch for every commit) and nothing else.
+use crate::common::FixtureCommand as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -380,7 +381,7 @@ fn a_run_of_sync_reconciles_and_says_so_in_one_line() {
     fs::create_dir_all(&home).unwrap();
     let run = |args: &[&str]| -> String {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
-            .env_clear()
+            .fixture_env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &home)
             .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")

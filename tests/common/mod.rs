@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use gix::objs::tree::EntryKind;
 use gix::ObjectId;
 
+pub mod isolate;
+
 /// Keep coverage writes in the runner's profile directory when clearing a fixture's environment.
 pub trait FixtureCommand {
     fn fixture_env_clear(&mut self) -> &mut Self;
@@ -17,6 +19,13 @@ impl FixtureCommand for std::process::Command {
         // journal writes skip the fsync in the fixtures (a full fsync is slow on macOS runners)
         self.env("STW_TEST_JOURNAL_NO_FSYNC", "1");
         hermetic_env();
+        // not GIT_CONFIG_GLOBAL: the isolated HOME holds the config, and a test that sets a HOME of its own means
+        // the one there
+        for name in isolate::VARS.into_iter().filter(|name| *name != "GIT_CONFIG_GLOBAL") {
+            if let Some(value) = std::env::var_os(name) {
+                self.env(name, value);
+            }
+        }
         if let Some(ceiling) = std::env::var_os("GIT_CEILING_DIRECTORIES") {
             self.env("GIT_CEILING_DIRECTORIES", ceiling);
         }

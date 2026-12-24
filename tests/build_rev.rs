@@ -1,4 +1,7 @@
 //! `build.rs` is compiled by itself and run against fixture directories: what it prints for `STW_BUILD_REV`.
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,6 +25,11 @@ fn run(program: &Path, dir: &Path, env: Option<&str>) -> String {
     cmd.env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("CARGO_MANIFEST_DIR", dir);
+    for name in isolate::VARS {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
     if let Some(v) = env {
         cmd.env("STW_BUILD_REV", v);
     }

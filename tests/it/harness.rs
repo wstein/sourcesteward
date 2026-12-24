@@ -111,3 +111,42 @@ fn a_temp_dir_without_git_does_not_find_the_repository_around_the_temp_base() {
     assert!(git(None));
     assert!(!git(Some(crate::common::ceiling_value(&[base], None))));
 }
+
+/// Nothing a test starts sees the Git config of the caller: a HOME whose config signs with a program of its own must
+/// stay unused, also by a `git` started directly.
+#[test]
+fn no_test_signs_with_the_config_of_the_caller() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    if std::env::var_os("STW_TEST_GUARD_CHILD").is_some() {
+        let fx = crate::changes::change::fixture();
+        let (id, ws) = crate::changes::change::start(&fx.path);
+        std::fs::write(ws.join("b"), "b\n").unwrap();
+        for args in [&["add", "-A"][..], &["commit", "-qm", "direct"]] {
+            let out = Command::new("git").current_dir(&ws).args(args).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+        crate::changes::change::json(&fx.path, &["save", &id], 0);
+        return;
+    }
+    let caller = crate::common::tempdir();
+    let mark = caller.path().join("signed");
+    let program = caller.path().join("signer");
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark.display())).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = format!("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {}\n", program.display());
+    std::fs::write(caller.path().join(".gitconfig"), &config).unwrap();
+    std::fs::create_dir_all(caller.path().join(".config/git")).unwrap();
+    std::fs::write(caller.path().join(".config/git/config"), &config).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "harness::no_test_signs_with_the_config_of_the_caller", "--nocapture"])
+        .env_remove(crate::common::isolate::MARK)
+        .env("STW_TEST_GUARD_CHILD", "1")
+        .env("HOME", caller.path())
+        .env("XDG_CONFIG_HOME", caller.path().join(".config"))
+        .env("GIT_CONFIG_GLOBAL", caller.path().join(".gitconfig"))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && !mark.exists(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+}
