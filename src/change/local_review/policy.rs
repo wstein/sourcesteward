@@ -487,41 +487,33 @@ fn signature_type(value: &[u8]) -> Option<&[u8]> {
     .then_some(kind)
 }
 
-/// A new signature covers a new commit object, so the signature bytes may
-/// change. Presence, type and every other header remain fixed. This is
-/// structural comparison, not signature validation.
-fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>) -> bool {
-    a.extra_headers.len() == b.extra_headers.len()
-        && a.extra_headers
-            .iter()
-            .zip(&b.extra_headers)
-            .all(|((key, old), (new_key, new))| {
-                let name: &[u8] = key.as_ref();
-                key == new_key
-                    && if matches!(name, b"gpgsig" | b"gpgsig-sha256") {
-                        signature_type(old.as_ref()).is_some()
-                            && signature_type(old.as_ref()) == signature_type(new.as_ref())
-                    } else {
-                        old == new
-                    }
-            })
-}
-
-/// The stamp of `save` writes the commit without a signature (stw cannot sign): the new headers are the old ones
-/// without the signature headers, and the new commit has none.
-fn same_extra_headers_unsigned(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>) -> bool {
+/// Every header but the signature ones stays. A signature of the rewritten commit covers a new object: one of a known
+/// kind says nothing about the content, whether it was renewed or newly added. A rewritten commit without one keeps the
+/// CLEAR only where the old one had none, or where the rewrite may drop it (`may_drop`: the stamp of `save`, which signs
+/// only where Git is set to sign). This is structural comparison, not signature validation.
+fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>, may_drop: bool) -> bool {
     let signed = |key: &[u8]| matches!(key, b"gpgsig" | b"gpgsig-sha256");
-    let old: Vec<_> = a
-        .extra_headers
-        .iter()
-        .filter(|header| !signed(header.0.as_ref()))
-        .collect();
-    b.extra_headers.iter().all(|header| !signed(header.0.as_ref()))
-        && old.len() == b.extra_headers.len()
-        && old
+    let others = |commit: &gix::objs::CommitRef<'_>| -> Vec<(Vec<u8>, Vec<u8>)> {
+        commit
+            .extra_headers
             .iter()
-            .zip(&b.extra_headers)
-            .all(|(before, after)| before.0 == after.0 && before.1 == after.1)
+            .filter(|header| !signed(header.0.as_ref()))
+            .map(|header| {
+                let key: &[u8] = header.0.as_ref();
+                (key.to_vec(), header.1.to_vec())
+            })
+            .collect()
+    };
+    let signatures = |commit: &gix::objs::CommitRef<'_>| -> Vec<bool> {
+        commit
+            .extra_headers
+            .iter()
+            .filter(|header| signed(header.0.as_ref()))
+            .map(|header| signature_type(header.1.as_ref()).is_some())
+            .collect()
+    };
+    let (old, new) = (signatures(a), signatures(b));
+    others(a) == others(b) && new.iter().all(|known| *known) && (!new.is_empty() || old.is_empty() || may_drop)
 }
 
 /// A message-only rewrite has the same ordered snapshots and parent mapping.
@@ -558,12 +550,7 @@ pub(super) fn compare_msg_only(
             || a_writer.email != b_writer.email
             || a_info.encoding != b_info.encoding
             // a commit below the first rewritten one is the same object, signed or not
-            || !(before == after
-                || if unsigned {
-                    same_extra_headers_unsigned(&a_info, &b_info)
-                } else {
-                    same_extra_headers(&a_info, &b_info)
-                })
+            || !(before == after || same_extra_headers(&a_info, &b_info, unsigned))
         {
             return Err(refuse(
                 "message-only carry changed a tree or commit metadata",
@@ -890,7 +877,7 @@ mod tests {
     }
 
     #[test]
-    fn msg_only_signature_headers_allow_regeneration_not_type_or_presence_changes() {
+    fn a_new_or_renewed_signature_keeps_a_message_only_carry() {
         let raw = |headers: &str| {
             format!(
                 "tree 1111111111111111111111111111111111111111\nauthor A <a@example.test> 1 +0000\ncommitter A <a@example.test> 1 +0000\n{headers}\nMessage\n"
@@ -905,11 +892,21 @@ mod tests {
             gix::objs::CommitRef::from_bytes(bytes, gix::hash::Kind::Sha1).unwrap()
         }
         let source = decode(ssh.as_bytes());
-        assert!(same_extra_headers(&source, &decode(regenerated.as_bytes())));
-        assert!(!same_extra_headers(&source, &decode(pgp.as_bytes())));
-        assert!(!same_extra_headers(&source, &decode(unsigned.as_bytes())));
-        assert!(!same_extra_headers(&source, &decode(other.as_bytes())));
-        assert!(!same_extra_headers(&decode(unsigned.as_bytes()), &source));
+        let none = decode(unsigned.as_bytes());
+        for new in [&regenerated, &pgp] {
+            assert!(same_extra_headers(&source, &decode(new.as_bytes()), false), "{new}");
+            assert!(same_extra_headers(&none, &decode(new.as_bytes()), false), "{new}");
+        }
+        // a signature is dropped only by a rewrite that may drop it
+        assert!(!same_extra_headers(&source, &none, false));
+        assert!(same_extra_headers(&source, &none, true));
+        assert!(same_extra_headers(&none, &none, false));
+        // every other header stays, and a signature header must hold a signature
+        let junk = raw("gpgsig not a signature\n");
+        for may_drop in [false, true] {
+            assert!(!same_extra_headers(&source, &decode(other.as_bytes()), may_drop));
+            assert!(!same_extra_headers(&source, &decode(junk.as_bytes()), may_drop));
+        }
     }
 
     #[test]
