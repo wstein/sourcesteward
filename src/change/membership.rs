@@ -167,9 +167,14 @@ pub(super) fn below(ctx: &Ctx, cid: &str, base: ObjectId, onto: ObjectId) -> Res
     if is_ancestor(&ctx.repo, base, onto)? || super::proof::proof(ctx, base, onto)?.is_ok() {
         return Ok(Below::There);
     }
-    let owner = Membership::read(ctx)?.of(ctx, base)?;
+    let membership = Membership::read(ctx)?;
+    let owner = membership.of(ctx, base)?;
     let mut found = Below::Unknown;
     for id in owner.ids.into_iter().filter(|id| id != cid) {
+        // a message may name a change that has no record here
+        if !membership.readable().contains(&id) {
+            continue;
+        }
         let change = ctx.load(&id)?;
         if !change.closed {
             found = Below::Open(id);

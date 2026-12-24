@@ -211,7 +211,12 @@ fn a_change_below_that_landed_as_one_squashed_commit_is_left_out() {
 fn what_no_change_lists_is_never_dropped() {
     let fx = lines_fixture();
     git(&fx.path, &["checkout", "-q", "-b", "side"]);
-    let side = commit(&fx.path, "side", "side\n", "On a branch");
+    let side = commit(
+        &fx.path,
+        "side",
+        "side\n",
+        "On a branch\n\nStw-Id: ZZZZZZZZZZZZ",
+    );
     git(&fx.path, &["checkout", "-q", "main"]);
     let (upper, ws, head) = above(&fx, &side, "upper");
     commit(&fx.path, "other", "other\n", "On main");
