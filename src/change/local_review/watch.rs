@@ -110,6 +110,14 @@ fn text_of(issue: Issue) -> String {
 /// One read-only pass.
 pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
     let ctx = Ctx::open(request.dir).map_err(|refusal| text_of(refusal.into()))?;
+    observe_with_refs(request, &ctx, |ctx| store::list_refs(ctx).map_err(text_of))
+}
+
+fn observe_with_refs(
+    request: &Request<'_>,
+    ctx: &Ctx,
+    list_refs: impl FnOnce(&Ctx) -> Result<BTreeMap<String, ObjectId>, String>,
+) -> Result<Observation, String> {
     let mut only = BTreeSet::new();
     for typed in request.only {
         only.insert(
@@ -117,8 +125,8 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
                 .map_err(|refusal| text_of(refusal.into()))?,
         );
     }
-    let subjects = versions::subjects(&ctx, false).map_err(text_of)?;
-    let refs = store::list_refs(&ctx).map_err(text_of)?;
+    let subjects = versions::subjects(ctx, false).map_err(text_of)?;
+    let refs = list_refs(ctx)?;
     let mut live = BTreeSet::new();
     let mut changes = Vec::new();
     let mut overflow = false;
@@ -135,8 +143,8 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             continue;
         }
         // read by name: a listing can miss a ref while it is replaced, and every action would be new again
-        let tip = store::tip(&ctx, &change.id).map_err(text_of)?;
-        let claim = claim_of(&ctx, &change.id, request.now);
+        let tip = store::tip(ctx, &change.id).map_err(text_of)?;
+        let claim = claim_of(ctx, &change.id, request.now);
         let label_state = change.labels();
         let labels = label_state.labels();
         let postponed = change
@@ -161,7 +169,7 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
         let heavy = match &known {
             Some(known) if known.fingerprint == fingerprint => None,
             _ => Some(heavy(
-                &ctx,
+                ctx,
                 request,
                 &subjects,
                 subject,
@@ -347,4 +355,82 @@ fn new_entries(
 /// A record field as text (for the watcher, which does not know the private store helpers).
 pub(crate) fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
     text(entry, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::store::LIVE;
+    use serde_json::json;
+
+    #[test]
+    fn a_review_tip_omitted_from_the_listing_keeps_the_watch_cursor() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = gix::init(temp.path()).unwrap();
+        let ctx = Ctx::open(temp.path()).ok().unwrap();
+        let id = "W7RX2G077QV40";
+        let signer = gix::actor::Signature {
+            name: "Fixture".into(),
+            email: "fixture@example.test".into(),
+            time: gix::date::Time::new(1, 0),
+        };
+        let tip = repo
+            .write_object(&gix::objs::Commit {
+                tree: repo.empty_tree().id,
+                parents: Default::default(),
+                author: signer.clone(),
+                committer: signer,
+                encoding: None,
+                message: "review tip fixture".into(),
+                extra_headers: Vec::new(),
+            })
+            .unwrap()
+            .detach();
+        let meta = ctx
+            .write_record(&json!({"schema": 1, "id": id, "facts": []}))
+            .ok()
+            .unwrap();
+        ctx.update_refs(&[
+            (format!("{LIVE}{id}/head"), None, Some(tip)),
+            (format!("{LIVE}{id}/meta"), None, Some(meta)),
+            (store::ref_name(id), None, Some(tip)),
+        ])
+        .ok()
+        .unwrap();
+
+        let request = Request {
+            dir: temp.path(),
+            agent: None,
+            only: &[],
+            topic: None,
+            work_item: None,
+            known_open: &BTreeSet::new(),
+            known: &|_| None,
+            previous: &|_| None,
+            now: 1,
+        };
+        let listed = store::list_refs(&ctx).ok().unwrap();
+        let first = observe_with_refs(&request, &ctx, |_| Ok(listed)).unwrap();
+        assert_eq!(first.changes.len(), 1);
+        let cursor = &first.changes[0];
+        let known = |_: &str| {
+            Some(Known {
+                review_tip: cursor.review_tip.clone(),
+                fingerprint: cursor.fingerprint.clone(),
+            })
+        };
+        let missing = observe_with_refs(
+            &Request {
+                known: &known,
+                ..request
+            },
+            &ctx,
+            |_| Ok(BTreeMap::new()),
+        )
+        .unwrap();
+        assert_eq!(missing.changes.len(), 1);
+        assert_eq!(missing.changes[0].review_tip, tip.to_string());
+        assert_eq!(missing.changes[0].fingerprint, cursor.fingerprint);
+        assert!(missing.changes[0].heavy.is_none());
+    }
 }
