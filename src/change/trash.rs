@@ -233,15 +233,10 @@ impl Options {
 }
 
 fn collect(ctx: &Ctx, options: &Options, at: u64) -> Result<Vec<Item>> {
-    collect_with_live(ctx, options, at, &ctx.ids(LIVE)?)
+    Ok(collect_with_live(ctx, options, at, &ctx.ids(LIVE)?))
 }
 
-fn collect_with_live(
-    ctx: &Ctx,
-    options: &Options,
-    at: u64,
-    live: &BTreeSet<String>,
-) -> Result<Vec<Item>> {
+fn collect_with_live(ctx: &Ctx, options: &Options, at: u64, live: &BTreeSet<String>) -> Vec<Item> {
     let mut items = Vec::new();
     for entry in fs::read_dir(dir(ctx)).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -324,7 +319,7 @@ fn collect_with_live(
             total = total.saturating_sub(item.size);
         }
     }
-    Ok(items)
+    items
 }
 
 fn plan_doc(ctx: &Ctx, options: &Options, items: &[Item], at: u64) -> Value {
@@ -563,8 +558,7 @@ mod tests {
         };
 
         // Model the stale snapshot as an empty listing while the direct ref stays readable.
-        let items = collect_with_live(&ctx, &options, at, &BTreeSet::new())
-            .unwrap_or_else(|e| panic!("{}", e.message));
+        let items = collect_with_live(&ctx, &options, at, &BTreeSet::new());
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].keep, Some("change-open"));
         assert!(items[0].delete.is_none());
