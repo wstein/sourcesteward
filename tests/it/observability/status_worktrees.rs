@@ -365,6 +365,21 @@ fn a_fresh_branch_is_kind_unknown_even_with_an_open_change() {
 }
 
 #[test]
+fn one_of_two_landed_commits_on_main_still_leaves_integration_work() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, ws) = saved_change(&fx.path);
+    let first = git(&ws, &["rev-parse", "HEAD"]);
+    commit(&ws, "second", "two", &format!("Second\n\nStw-Id: {id}"));
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    git(&fx.path, &["merge", "--ff-only", &first]);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+    git(&fx.path, &["merge", "--ff-only", "integ"]);
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "unknown");
+}
+
+#[test]
 fn a_branch_is_integration_only_while_it_has_landed_work_not_on_main() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");

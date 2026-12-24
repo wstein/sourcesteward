@@ -205,6 +205,9 @@ impl LandedWork {
         let mut pending = BTreeSet::new();
         let mut ids = BTreeMap::new();
         let mut listed = BTreeMap::new();
+        // Each listed commit needs evidence on main. A cherry-pick can
+        // change its object id but still names the Change.
+        let mut remaining = BTreeMap::<usize, usize>::new();
         for (index, id) in closed.iter().enumerate() {
             if Instant::now() >= deadline {
                 return None;
@@ -227,8 +230,18 @@ impl LandedWork {
                     candidates.entry(target).or_default().push(index);
                 }
             }
+            // Each landing fact is a complete account. A later derived
+            // account can identify the same landing by different commits.
+            if let Some(size) = change
+                .facts("commits")
+                .filter_map(|fact| fact["v"].as_array())
+                .map(Vec::len)
+                .filter(|&size| size > 0)
+                .min()
+            {
+                remaining.insert(index, size);
+            }
             for (commit, _) in super::super::membership::landed_facts(&change) {
-                candidates.entry(commit).or_default().push(index);
                 listed.insert(commit, id.clone());
             }
         }
@@ -269,7 +282,14 @@ impl LandedWork {
                 }
                 if let Some(name) = display_change_id(ctx, &listed, oid)? {
                     if let Some(index) = ids.get(&name) {
-                        pending.remove(index);
+                        if let Some(commits) = remaining.get_mut(index) {
+                            *commits = commits.saturating_sub(1);
+                            if *commits == 0 {
+                                pending.remove(index);
+                            }
+                        } else {
+                            pending.remove(index);
+                        }
                     }
                 }
                 if pending.is_empty() {
