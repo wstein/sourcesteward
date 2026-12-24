@@ -821,9 +821,21 @@ fn clone_argv_has_a_fixed_shape_and_no_way_to_name_a_program_or_a_setting() {
     let at = a.iter().position(|x| x == "clone").expect("clone");
     assert_eq!(
         a[at..],
-        ["clone", "--quiet", "--depth=1", "--branch=main", "--", "/srv/o/r.git", "out"]
+        [
+            "clone",
+            "--quiet",
+            "--depth=1",
+            "--branch=main",
+            "--",
+            "/srv/o/r.git",
+            "out"
+        ]
     );
-    assert!(a.windows(2).any(|w| w == ["-c", "core.hooksPath=/dev/null"]), "{a:?}");
+    assert!(
+        a.windows(2)
+            .any(|w| w == ["-c", "core.hooksPath=/dev/null"]),
+        "{a:?}"
+    );
     for bad in ["", "-x", "--upload-pack=x", "a\nb", "a\u{7}"] {
         assert!(stw::git_runner::CloneText::parse(bad).is_none(), "{bad:?}");
     }
@@ -862,7 +874,9 @@ fn data_fetch_argv_stages_the_public_categories_only() {
     let specs: Vec<&String> = a.iter().filter(|x| x.starts_with('+')).collect();
     assert_eq!(specs.len(), 5, "{a:?}");
     for category in ["changes", "backlog", "decisions", "debt-ledger", "logbook"] {
-        let spec = format!("+refs/stw/data/{category}/*:refs/stw/data-incoming/0000000000000001/{category}/*");
+        let spec = format!(
+            "+refs/stw/data/{category}/*:refs/stw/data-incoming/0000000000000001/{category}/*"
+        );
         assert!(specs.contains(&&spec), "{spec}");
         assert!(next.contains(&spec.replace("0000000000000001", "0000000000000002")));
         assert!(!next.contains(&spec));

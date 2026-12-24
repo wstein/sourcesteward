@@ -76,13 +76,21 @@ fn text(value: &str, what: &str) -> Result<CloneText> {
 fn execute(args: CloneArgs) -> Result<Report> {
     if let Some(dir) = &args.directory {
         std::env::set_current_dir(dir).map_err(|e| {
-            Refusal::usage("usage", format!("-C {}: {e}", dir.display()), "stw clone --help")
+            Refusal::usage(
+                "usage",
+                format!("-C {}: {e}", dir.display()),
+                "stw clone --help",
+            )
         })?;
     }
     let cwd = std::env::current_dir()?;
     let remote = args.origin.as_deref().unwrap_or("origin");
     let remote_name = RemoteName::parse(remote).ok_or_else(|| {
-        Refusal::usage("bad-remote", format!("{remote:?} is no remote name"), "stw clone --help")
+        Refusal::usage(
+            "bad-remote",
+            format!("{remote:?} is no remote name"),
+            "stw clone --help",
+        )
     })?;
     let mut options = Vec::new();
     let mut warnings = Vec::new();
@@ -126,7 +134,11 @@ fn execute(args: CloneArgs) -> Result<Report> {
         options.push(CloneOption::NoTags);
     }
     let url = text(&args.url, "the address")?;
-    let dir = args.dir.as_deref().map(|d| text(d, "the directory")).transpose()?;
+    let dir = args
+        .dir
+        .as_deref()
+        .map(|d| text(d, "the directory"))
+        .transpose()?;
     let name = match &args.dir {
         Some(d) => d.clone(),
         None => default_dir(&args.url),
@@ -136,7 +148,11 @@ fn execute(args: CloneArgs) -> Result<Report> {
     git_runner::shared()
         .run(&cwd, Op::Clone { options, url, dir })
         .map_err(|error| {
-            Refusal::new("clone-failed", format!("git clone: {error}"), "stw clone --help")
+            Refusal::new(
+                "clone-failed",
+                format!("git clone: {error}"),
+                "stw clone --help",
+            )
         })?;
     let mut report = Report::new("done");
     report.writes = vec!["clone"];
@@ -151,8 +167,13 @@ fn execute(args: CloneArgs) -> Result<Report> {
             &warnings,
         ));
     }
-    let fetched = data::fetch(&ctx, remote)
-        .map_err(|r| after_clone(format!("fetch of the data records failed: {}", r.message), &name, &warnings))?;
+    let fetched = data::fetch(&ctx, remote).map_err(|r| {
+        after_clone(
+            format!("fetch of the data records failed: {}", r.message),
+            &name,
+            &warnings,
+        )
+    })?;
     report.text = format!("Cloned {} into {}\n", args.url, target.display());
     for w in &warnings {
         report.text.push_str(&format!("warning: {w}\n"));
@@ -177,11 +198,16 @@ fn execute(args: CloneArgs) -> Result<Report> {
 
 /// The refusal for a failure after the clone was made: the clone stays and `stw data fetch` catches up.
 fn after_clone(message: String, name: &str, warnings: &[String]) -> Refusal {
-    let mut text = format!("the repository was cloned into {name}, but {message}; run `stw data fetch` in it");
+    let mut text =
+        format!("the repository was cloned into {name}, but {message}; run `stw data fetch` in it");
     for w in warnings {
         text.push_str(&format!(" (warning: {w})"));
     }
-    let mut refusal = Refusal::new("data-fetch-failed", text, format!("stw data fetch -C {name}"));
+    let mut refusal = Refusal::new(
+        "data-fetch-failed",
+        text,
+        format!("stw data fetch -C {name}"),
+    );
     refusal.writes = vec!["clone"];
     refusal
 }

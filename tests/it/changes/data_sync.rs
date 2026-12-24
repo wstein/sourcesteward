@@ -159,7 +159,14 @@ fn a_fetch_does_not_consume_or_remove_another_runs_staging_refs() {
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["updated"], json!(["backlog/new"]), "{doc}");
     assert_eq!(
-        git(&two, &["for-each-ref", "--format=%(refname)", "refs/stw/data-incoming/"]),
+        git(
+            &two,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/stw/data-incoming/"
+            ]
+        ),
         staged
     );
 }
@@ -191,7 +198,14 @@ fn fetch_keeps_a_local_record_ahead_of_its_oversized_remote_ancestor() {
     let tree = git(&two, &["write-tree"]);
     let local_tip = git(
         &two,
-        &["commit-tree", &tree, "-p", &remote_tip, "-m", "legacy advance"],
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &remote_tip,
+            "-m",
+            "legacy advance",
+        ],
     );
     git(&two, &["update-ref", name, &local_tip]);
     let (code, doc) = data(&two, &["fetch"], "");

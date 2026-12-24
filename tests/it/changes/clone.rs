@@ -65,7 +65,11 @@ fn a_clone_brings_the_data_records_in_and_excludes_the_worktrees_directory() {
     let (_, doc) = data(&out, &["read", "backlog", "B-1"], "");
     assert_eq!(doc["events"], json!([{"n": 1}]));
     let (_, doc) = data(&out, &["list"], "");
-    assert_eq!(doc["records"].as_array().unwrap().len(), 1, "no local record: {doc}");
+    assert_eq!(
+        doc["records"].as_array().unwrap().len(),
+        1,
+        "no local record: {doc}"
+    );
     assert_eq!(git(&out, &["for-each-ref", "refs/stw/data-incoming"]), "");
     assert!(
         exclude(&out).lines().any(|l| l == ".worktrees/"),
@@ -115,7 +119,10 @@ fn a_depth_clone_warns_that_the_data_records_may_be_incomplete() {
     let (code, doc) = clone_json(work.path(), &["--depth", "1", &url, "shallow"]);
     assert_eq!(code, 0, "{doc}");
     let warnings = doc["warnings"].to_string();
-    assert!(warnings.contains("--depth") && warnings.contains("incomplete"), "{doc}");
+    assert!(
+        warnings.contains("--depth") && warnings.contains("incomplete"),
+        "{doc}"
+    );
     let out = work.path().join("shallow");
     assert_eq!(git(&out, &["rev-parse", "--is-shallow-repository"]), "true");
     assert_eq!(doc["updated"], json!(["backlog/B-2"]), "{doc}");
@@ -135,7 +142,16 @@ fn clone_passes_branch_single_branch_filter_and_no_tags() {
     let url = format!("file://{}", bare.display());
     let (code, doc) = clone_json(
         work.path(),
-        &["--branch", "other", "--single-branch", "--filter", "blob:none", "--no-tags", &url, "out"],
+        &[
+            "--branch",
+            "other",
+            "--single-branch",
+            "--filter",
+            "blob:none",
+            "--no-tags",
+            &url,
+            "out",
+        ],
     );
     assert_eq!(code, 0, "{doc}");
     let out = work.path().join("out");
@@ -145,7 +161,10 @@ fn clone_passes_branch_single_branch_filter_and_no_tags() {
         "+refs/heads/other:refs/remotes/origin/other"
     );
     assert_eq!(
-        git(&out, &["config", "--get", "remote.origin.partialclonefilter"]),
+        git(
+            &out,
+            &["config", "--get", "remote.origin.partialclonefilter"]
+        ),
         "blob:none"
     );
     assert_eq!(git(&out, &["tag", "--list"]), "");
@@ -156,13 +175,13 @@ fn a_shallow_since_clone_names_the_warning() {
     let (_keep, bare, _one) = remote();
     let work = tempfile::tempdir().unwrap();
     let url = format!("file://{}", bare.display());
-    let (code, doc) = clone_json(
-        work.path(),
-        &["--shallow-since", "1970-01-01", &url, "out"],
-    );
+    let (code, doc) = clone_json(work.path(), &["--shallow-since", "1970-01-01", &url, "out"]);
     assert_eq!(code, 0, "{doc}");
     let warnings = doc["warnings"].to_string();
-    assert!(warnings.contains("--shallow-since") && warnings.contains("incomplete"), "{doc}");
+    assert!(
+        warnings.contains("--shallow-since") && warnings.contains("incomplete"),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -195,7 +214,10 @@ fn a_failed_data_fetch_keeps_the_clone_and_names_the_way_to_catch_up() {
     assert!(message.contains("stw data fetch"), "{message}");
     let out = work.path().join("kept");
     assert!(out.join("a").is_file(), "the clone stays");
-    assert!(exclude(&out).contains(".worktrees/"), "the exclude is written before the fetch");
+    assert!(
+        exclude(&out).contains(".worktrees/"),
+        "the exclude is written before the fetch"
+    );
     assert_eq!(git(&out, &["for-each-ref", "refs/stw/data-incoming"]), "");
 }
 
@@ -203,7 +225,11 @@ fn a_failed_data_fetch_keeps_the_clone_and_names_the_way_to_catch_up() {
 fn an_option_that_stw_does_not_pass_through_is_a_usage_error() {
     let (_keep, bare, _one) = remote();
     let work = tempfile::tempdir().unwrap();
-    for bad in ["--upload-pack=touch x", "--config=core.hooksPath=/tmp", "--template=/tmp"] {
+    for bad in [
+        "--upload-pack=touch x",
+        "--config=core.hooksPath=/tmp",
+        "--template=/tmp",
+    ] {
         let (code, _, _) = clone(work.path(), &[bad, bare.to_str().unwrap(), "no"]);
         assert_eq!(code, 2, "{bad}");
     }
@@ -227,7 +253,16 @@ fn a_clone_reports_a_skipped_legacy_record_and_keeps_other_records() {
     assert_eq!(doc["oversized"], json!(["backlog/LARGE"]), "{doc}");
     let (code, text, err) = clone(work.path(), &[bare.to_str().unwrap(), "text"]);
     assert_eq!(code, 0, "{text} {err}");
-    assert!(text.contains("backlog/LARGE") && text.contains("1 MiB"), "{text}");
+    assert!(
+        text.contains("backlog/LARGE") && text.contains("1 MiB"),
+        "{text}"
+    );
     let out = work.path().join("out");
-    assert_eq!(git(&out, &["for-each-ref", "--format=%(refname)", "refs/stw/data/"]), "refs/stw/data/backlog/SMALL");
+    assert_eq!(
+        git(
+            &out,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/data/"]
+        ),
+        "refs/stw/data/backlog/SMALL"
+    );
 }
