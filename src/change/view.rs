@@ -116,7 +116,12 @@ pub(super) fn overview(
     let mut ids: Vec<&String> = live.iter().collect();
     let closed = ctx.ids(CLOSED)?;
     let default_tips = defaults::default_names(ctx)
-        .and_then(|names| defaults::default_tips(ctx, &names))
+        .and_then(|names| {
+            // a rebase onto a fetched main that is ahead of the local one brings no commits of the change
+            let mut tips = defaults::default_tips(ctx, &names)?;
+            tips.extend(defaults::remote_default_tips(ctx, &names)?);
+            Ok(tips)
+        })
         .ok();
     let index = shortid::Index::new(live.iter().cloned(), closed.iter().cloned());
     if all {

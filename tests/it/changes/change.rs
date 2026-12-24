@@ -791,6 +791,23 @@ fn list_counts_unsaved_commits_and_files_separately() {
 }
 
 #[test]
+fn list_counts_no_commit_of_a_fetched_main_that_is_ahead_of_the_local_one() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "own", "one\n", "own");
+    json(&fx.path, &["save", &id], 0);
+    let local = git(&fx.path, &["rev-parse", "main"]);
+    for i in 0..3 {
+        commit(&fx.path, "fetched", &format!("{i}\n"), "fetched");
+    }
+    git(&fx.path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&fx.path, &["reset", "--hard", &local]);
+    git(&ws, &["rebase", "origin/main"]);
+    let doc = json(&fx.path, &["list"], 0);
+    assert_eq!(doc["changes"][0]["unsaved_commits"], 1, "{doc}");
+}
+
+#[test]
 fn list_counts_unsaved_commits_after_target_advances() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);
