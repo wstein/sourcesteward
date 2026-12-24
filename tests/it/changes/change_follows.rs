@@ -394,3 +394,32 @@ fn the_branch_distance_starts_at_the_base_and_counts_every_merge_parent_once() {
     assert_eq!(follows(&fx, &own), branch("refs/heads/main", "derived"));
     assert_eq!(shown(), json!({"state": "behind", "commits": 1}));
 }
+
+#[test]
+fn closed_changes_have_no_distance_as_their_branch_moves() {
+    let fx = fixture();
+    let (landed, _) = saved(&fx, "done", None);
+    let (abandoned, _) = saved(&fx, "left", None);
+    change(&fx.path, &["land", &landed], 0);
+    change(&fx.path, &["abandon", &abandoned], 0);
+    for file in ["later", "another"] {
+        commit(&fx.path, file, "later\n", file);
+        let listed = change(&fx.path, &["list", "--all"], 0);
+        let rows = listed["changes"].as_array().unwrap();
+        for id in [&landed, &abandoned] {
+            let shown = change(&fx.path, &["show", id], 0);
+            let row = rows.iter().find(|row| row["id"] == id.as_str()).unwrap();
+            for record in [&shown["change"], row] {
+                assert_eq!(record["follows"], branch("refs/heads/main", "recorded"));
+                assert_eq!(record.get("behind"), Some(&Value::Null), "{record}");
+            }
+            let out = String::from_utf8(stw(&fx.path, &["show", id]).stdout).unwrap();
+            assert!(out.contains("refs/heads/main"), "{out}");
+            assert!(!out.contains("behind "), "{out}");
+        }
+        let out = String::from_utf8(stw(&fx.path, &["list", "--all"]).stdout).unwrap();
+        assert!(out.contains("done") && out.contains("left"), "{out}");
+        assert!(!out.contains("(current)"), "{out}");
+        assert!(!out.contains("(behind "), "{out}");
+    }
+}

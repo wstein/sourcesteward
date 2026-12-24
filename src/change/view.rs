@@ -328,7 +328,7 @@ pub(super) fn overview(
             {
                 let _ = write!(name, " (follows {})", display_text(index.short(below)));
             }
-            if !c["follows"].is_null() && c["behind"]["state"] != "current" {
+            if !c["behind"].is_null() && c["behind"]["state"] != "current" {
                 let _ = write!(name, " ({})", follows::distance_text(c));
             }
             let resting = c["postponed"]["reason"].as_str();
@@ -490,12 +490,11 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         }
         if key == "topic" {
             if let Some(line) = follows::line(&doc["follows"]) {
-                let _ = writeln!(
-                    text,
-                    "  {:<15} {line} ({})",
-                    "follows",
-                    follows::distance_text(&doc)
-                );
+                let _ = write!(text, "  {:<15} {line}", "follows");
+                if !doc["behind"].is_null() {
+                    let _ = write!(text, " ({})", follows::distance_text(&doc));
+                }
+                text.push('\n');
             }
         }
         if key == "name" {

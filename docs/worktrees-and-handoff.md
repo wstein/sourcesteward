@@ -152,8 +152,11 @@ target are missing from the saved base. The count includes all parents of a merg
 the local branch or remote-tracking ref as it stands, without fetching. For a Change below, it uses the saved head,
 not unsaved work. `stw change list` omits the distance when the base is current.
 
-In the JSON of both commands, `behind` is `null` if there is no target. Otherwise it has `state` and `commits`.
-The count is zero for `current` and positive for `behind`. It is `null` in the following cases:
+A landed or abandoned Change has no distance of its own. `show` and `list --all` leave the distance out of the text,
+even when the target has moved since closing. An open Change that follows a closed one still shows the state of that target.
+
+In the JSON of both commands, `behind` is `null` if the Change is closed or has no target. Otherwise it has `state` and
+`commits`. The count is zero for `current` and positive for `behind`. It is `null` in the following cases:
 
 - `rewritten`: the lower Change no longer contains this Change's base.
 - `landed` or `abandoned`: the lower Change is closed.

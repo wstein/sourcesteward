@@ -237,6 +237,10 @@ fn current(ctx: &Ctx, target: &Target) -> Option<Current> {
 /// The distance starts at the saved base. A branch counts its side of the range; a lower
 /// Change that no longer contains the base was rewritten, not merely extended.
 pub(super) fn behind(ctx: &Ctx, change: &Change, follows: &Value) -> Value {
+    // A closed Change has no base left to move. Do not look up a moving target or walk it for `list --all`.
+    if change.closed {
+        return Value::Null;
+    }
     let Some(value) = follows["value"].as_str() else {
         return Value::Null;
     };
@@ -364,5 +368,29 @@ fn refuse_cycle(ctx: &Ctx, own: &str, first: &str) -> Result<()> {
             return Ok(());
         };
         at = deeper;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_change_does_not_even_look_up_the_distance_target() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let ctx = Ctx::open(dir.path()).ok().unwrap();
+        let closed = Change {
+            id: "G000000000001".into(),
+            meta: json!({"facts":[]}),
+            meta_oid: None,
+            head: ctx.repo.empty_tree().id,
+            closed: true,
+            local: Default::default(),
+        };
+        let target = json!({"kind":"branch", "value":"refs/heads/main", "source":"recorded"});
+        assert_eq!(behind(&ctx, &closed, &target), Value::Null);
+        assert!(ctx.follows.targets.borrow().is_empty());
+        assert!(ctx.follows.distances.borrow().is_empty());
     }
 }
