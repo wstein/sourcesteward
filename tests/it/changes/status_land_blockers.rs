@@ -156,6 +156,21 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
 }
 
 #[test]
+fn two_saved_work_heads_take_precedence_over_the_unsaved_head() {
+    let fx = fixture();
+    let (id, ws, _) = cleared(&fx);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let saved = owned(&ws, &id, "other");
+    change(&ws, &["save", &id], 0);
+    clear(&fx, &id, &saved);
+    owned(&ws, &id, "unsaved");
+    let item = row(&fx, &id);
+    assert!(item["workflow"]["unsaved_head"].is_string(), "{item}");
+    assert_eq!(dry_run(&fx, &id, 1)["error"]["code"], "several-work-heads");
+    assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
+}
+
+#[test]
 fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
     let fx = fixture();
     let (id, ws, _) = cleared(&fx);
