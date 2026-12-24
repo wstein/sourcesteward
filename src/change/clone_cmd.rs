@@ -1,5 +1,5 @@
 //! `stw clone <url> [dir]` (D-20261221-10): `git clone` with the usual options passed through, then the public data
-//! records (`stw data fetch`), and `.worktrees/` in `info/exclude` of the clone. No Git configuration is written.
+//! records (`stw data fetch`), and `.worktrees/` in `info/exclude` of the clone. No Git configuration is written by stw itself.
 use std::path::PathBuf;
 
 use clap::Args;
@@ -11,8 +11,8 @@ use crate::git_runner::{self, CloneOption, CloneText, Op, RemoteName};
 
 const HELP: &str = "\
 Runs `git clone` (options below are passed through), then `stw data fetch`, so the records under refs/stw/data
-arrive with the repository, and lists `.worktrees/` in .git/info/exclude of the clone. Only that file is written; no
-Git configuration. With --depth or --shallow-*, the records may be incomplete (the warning says so).
+arrive with the repository, and lists `.worktrees/` in .git/info/exclude of the clone. stw writes no Git configuration;
+Git itself writes the remote and branch settings. With --depth or --shallow-*, the records may be incomplete (the warning says so).
 A remote without records is no error. When the fetch of the records fails, the clone stays; run `stw data fetch`
 in it later.";
 

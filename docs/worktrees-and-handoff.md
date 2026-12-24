@@ -149,7 +149,8 @@ unknown); `unsaved_head` remains the changed HEAD's SHA, or `null`.
 
 `stw clone <url> [dir]` changes the filesystem: it runs `git clone`, then `stw data fetch`, so the records under
 `refs/stw/data` arrive with the repository. It lists `.worktrees/` in `.git/info/exclude` of the clone (the one file
-it writes; no Git configuration, no hook, no `user.*`, `credential.*` or `safe.directory`).
+stw writes apart from the fetched records; Git itself writes the remote and branch configuration. stw writes no Git
+configuration, hook, `user.*`, `credential.*` or `safe.directory`).
 
 Passed through to `git clone`: `--depth`, `--shallow-since`, `--shallow-exclude`, `--single-branch`,
 `--no-single-branch`, `-b/--branch`, `-o/--origin`, `--filter`, `--no-tags`. Other options are a usage error (exit 2).

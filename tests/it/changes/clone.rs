@@ -125,6 +125,47 @@ fn a_depth_clone_warns_that_the_data_records_may_be_incomplete() {
 }
 
 #[test]
+fn clone_passes_branch_single_branch_filter_and_no_tags() {
+    let (_keep, bare, one) = remote();
+    git(&one.path, &["branch", "other"]);
+    git(&one.path, &["tag", "-a", "-m", "test tag", "kept-tag"]);
+    git(&one.path, &["push", "-q", "origin", "other", "kept-tag"]);
+    git(&bare, &["config", "uploadpack.allowFilter", "true"]);
+    let work = tempfile::tempdir().unwrap();
+    let url = format!("file://{}", bare.display());
+    let (code, doc) = clone_json(
+        work.path(),
+        &["--branch", "other", "--single-branch", "--filter", "blob:none", "--no-tags", &url, "out"],
+    );
+    assert_eq!(code, 0, "{doc}");
+    let out = work.path().join("out");
+    assert_eq!(git(&out, &["branch", "--show-current"]), "other");
+    assert_eq!(
+        git(&out, &["config", "--get", "remote.origin.fetch"]),
+        "+refs/heads/other:refs/remotes/origin/other"
+    );
+    assert_eq!(
+        git(&out, &["config", "--get", "remote.origin.partialclonefilter"]),
+        "blob:none"
+    );
+    assert_eq!(git(&out, &["tag", "--list"]), "");
+}
+
+#[test]
+fn a_shallow_since_clone_names_the_warning() {
+    let (_keep, bare, _one) = remote();
+    let work = tempfile::tempdir().unwrap();
+    let url = format!("file://{}", bare.display());
+    let (code, doc) = clone_json(
+        work.path(),
+        &["--shallow-since", "1970-01-01", &url, "out"],
+    );
+    assert_eq!(code, 0, "{doc}");
+    let warnings = doc["warnings"].to_string();
+    assert!(warnings.contains("--shallow-since") && warnings.contains("incomplete"), "{doc}");
+}
+
+#[test]
 fn an_existing_directory_is_an_error_as_with_git_and_stays_as_it_was() {
     let (_keep, bare, _one) = remote();
     let work = tempfile::tempdir().unwrap();
