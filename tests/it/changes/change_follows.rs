@@ -289,3 +289,108 @@ fn a_base_off_the_default_branch_is_told_from_one_on_it_in_one_list() {
     forget(&fx, &on_main);
     assert_eq!(follows(&fx, &on_main), branch("refs/heads/main", "derived"));
 }
+
+#[test]
+fn show_and_list_count_only_the_missing_work_of_the_target() {
+    let fx = fixture();
+    let (low, head) = saved(&fx, "low", None);
+    let (up, _) = saved(&fx, "up", Some(&head));
+    let behind = |id: &str, expected: Value| {
+        let doc = change(&fx.path, &["show", id], 0);
+        let listed = change(&fx.path, &["list"], 0);
+        let item = listed["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        for row in [&doc["change"], item] {
+            assert_eq!(row.get("behind"), Some(&expected), "{row}");
+        }
+    };
+    behind(&low, json!({"state": "current", "commits": 0}));
+    behind(&up, json!({"state": "current", "commits": 0}));
+    commit(&fx.path, "new", "new\n", "new");
+    commit(&fx.path, "more", "more\n", "more");
+    behind(&low, json!({"state": "behind", "commits": 2}));
+    behind(&up, json!({"state": "current", "commits": 0}));
+    let own = change(&fx.path, &["show", &low], 0);
+    let ws = std::path::PathBuf::from(own["change"]["worktree"].as_str().unwrap());
+    commit(&ws, "extra", "one\n", "extra");
+    behind(&up, json!({"state": "current", "commits": 0}));
+    change(&ws, &["save", &low], 0);
+    behind(&up, json!({"state": "behind", "commits": 1}));
+    for args in [vec!["show", low.as_str()], vec!["list"]] {
+        let out = String::from_utf8(stw(&fx.path, &args).stdout).unwrap();
+        assert!(out.contains("behind 2"), "{out}");
+    }
+    git(&fx.path, &["branch", "side"]);
+    change(&fx.path, &["set", &up, "--follows", "side"], 0);
+    git(&fx.path, &["branch", "-d", "side"]);
+    behind(&up, json!({"state": "unknown", "commits": null}));
+    let out = String::from_utf8(stw(&fx.path, &["show", &up]).stdout).unwrap();
+    assert!(out.contains("behind ?"), "{out}");
+}
+
+#[test]
+fn the_display_distinguishes_a_rewritten_and_a_closed_target() {
+    let fx = fixture();
+    let (low, _) = saved(&fx, "low", None);
+    let (_, other) = saved(&fx, "other", None);
+    let (up, _) = saved(&fx, "up", Some(&other));
+    change(&fx.path, &["set", &up, "--follows", &low], 0);
+    let check = |phase: &str| {
+        let doc = change(&fx.path, &["show", &up], 0);
+        assert_eq!(
+            doc["change"]["behind"],
+            json!({"state": phase, "commits": null})
+        );
+    };
+    check("rewritten");
+    change(&fx.path, &["abandon", &low], 0);
+    check("abandoned");
+}
+
+#[test]
+fn a_landed_target_stays_named_and_an_unknown_base_has_no_count() {
+    let fx = fixture();
+    let (low, head) = saved(&fx, "low", None);
+    let (up, _) = saved(&fx, "up", Some(&head));
+    change(&fx.path, &["land", &low], 0);
+    let shown = change(&fx.path, &["show", &up], 0);
+    assert_eq!(shown["change"]["follows"], on(&low, "recorded"));
+    assert_eq!(
+        shown["change"]["behind"],
+        json!({"state": "landed", "commits": null})
+    );
+    let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
+    assert!(shown.contains("(landed)"), "{shown}");
+
+    git(&fx.path, &["checkout", "-qb", "side"]);
+    let side = commit(&fx.path, "side", "side\n", "side");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (loose, _) = saved(&fx, "loose", Some(&side));
+    let before = (state(&fx), reference(&fx, &loose, "meta"));
+    let doc = change(&fx.path, &["show", &loose], 0);
+    assert_eq!(doc["change"]["follows"], Value::Null);
+    assert_eq!(doc["change"].get("behind"), Some(&Value::Null));
+    assert_eq!(before, (state(&fx), reference(&fx, &loose, "meta")));
+}
+
+#[test]
+fn the_branch_distance_starts_at_the_base_and_counts_every_merge_parent_once() {
+    let fx = fixture();
+    let (own, head) = saved(&fx, "own", None);
+    git(&fx.path, &["branch", "topic", &head]);
+    change(&fx.path, &["set", &own, "--follows", "topic"], 0);
+    let shown = || change(&fx.path, &["show", &own], 0)["change"]["behind"].clone();
+    assert_eq!(shown(), json!({"state": "behind", "commits": 1}));
+    commit(&fx.path, "new", "one\n", "independent");
+    git(&fx.path, &["checkout", "-q", "topic"]);
+    git(&fx.path, &["merge", "-q", "--no-ff", "-m", "join", "main"]);
+    git(&fx.path, &["checkout", "-q", "main"]);
+    assert_eq!(shown(), json!({"state": "behind", "commits": 3}));
+    forget(&fx, &own);
+    assert_eq!(follows(&fx, &own), branch("refs/heads/main", "derived"));
+    assert_eq!(shown(), json!({"state": "behind", "commits": 1}));
+}

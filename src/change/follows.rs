@@ -44,6 +44,8 @@ pub(super) struct Cache {
     tips: OnceCell<Vec<(String, ObjectId)>>,
     heads: OnceCell<BTreeMap<ObjectId, BTreeSet<String>>>,
     walks: RefCell<BTreeMap<ObjectId, Walk>>,
+    targets: RefCell<BTreeMap<String, Option<Current>>>,
+    distances: RefCell<BTreeMap<(ObjectId, ObjectId, bool), Value>>,
 }
 
 /// The history of one tip, walked only as far as a question needed and never twice.
@@ -204,6 +206,94 @@ pub(super) fn line(follows: &Value) -> Option<String> {
         ""
     };
     Some(format!("{kind}{value}{derived}"))
+}
+
+#[derive(Clone, Copy)]
+enum Current {
+    Tip(ObjectId),
+    Closed(&'static str),
+}
+
+// A list reads each named target once. The lower Change's saved head is the shared record,
+// even if somebody has made another commit in its worktree.
+fn current(ctx: &Ctx, target: &Target) -> Option<Current> {
+    let mut targets = ctx.follows.targets.borrow_mut();
+    *targets
+        .entry(target.value())
+        .or_insert_with(|| match target {
+            Target::Branch(name) => ctx.reference(name).ok().flatten().map(Current::Tip),
+            Target::Change(id) => {
+                let below = ctx.load_for_status(id).ok()?;
+                match (below.closed, below.status()) {
+                    (true, "landed") => Some(Current::Closed("landed")),
+                    (true, "abandoned") => Some(Current::Closed("abandoned")),
+                    (false, _) => Some(Current::Tip(below.head)),
+                    _ => None,
+                }
+            }
+        })
+}
+
+/// The distance starts at the saved base. A branch counts its side of the range; a lower
+/// Change that no longer contains the base was rewritten, not merely extended.
+pub(super) fn behind(ctx: &Ctx, change: &Change, follows: &Value) -> Value {
+    let Some(value) = follows["value"].as_str() else {
+        return Value::Null;
+    };
+    let stopped = |state: &str| json!({"state": state, "commits": null});
+    let target = if follows["kind"] == "change" {
+        Target::Change(value.to_owned())
+    } else {
+        Target::Branch(value.to_owned())
+    };
+    let tip = match current(ctx, &target) {
+        Some(Current::Tip(tip)) => tip,
+        Some(Current::Closed(reason)) => return stopped(reason),
+        None => return stopped("unknown"),
+    };
+    let Ok(base) = change.base() else {
+        return stopped("unknown");
+    };
+    let lower = matches!(target, Target::Change(_));
+    let mut distances = ctx.follows.distances.borrow_mut();
+    distances
+        .entry((base, tip, lower))
+        .or_insert_with(|| {
+            let repo = &ctx.repo;
+            if repo.find_commit(tip).is_err() || repo.find_commit(base).is_err() {
+                return stopped("unknown");
+            }
+            if base == tip {
+                return json!({"state":"current", "commits":0});
+            }
+            if !matches!(repo.shallow_commits(), Ok(None)) {
+                return stopped("unknown");
+            }
+            if lower {
+                match crate::repo::is_ancestor(repo, base, tip) {
+                    Ok(true) => {}
+                    Ok(false) => return stopped("rewritten"),
+                    Err(_) => return stopped("unknown"),
+                }
+            }
+            match crate::repo::range_len(repo, tip, base) {
+                Ok(0) => json!({"state":"current", "commits":0}),
+                Ok(n) => json!({"state":"behind", "commits":n}),
+                Err(_) => stopped("unknown"),
+            }
+        })
+        .clone()
+}
+
+pub(super) fn distance_text(doc: &Value) -> String {
+    match doc["behind"]["state"].as_str() {
+        Some("behind") => format!("behind {}", doc["behind"]["commits"]),
+        Some("current") => "current".into(),
+        Some("rewritten") => "rewritten".into(),
+        Some("abandoned") => "abandoned".into(),
+        Some("landed") => "landed".into(),
+        _ => "behind ?".into(),
+    }
 }
 
 /// The branch or Change that a typed value of `set --follows` names for `own`; a Change that leads back to `own`

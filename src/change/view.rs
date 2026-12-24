@@ -216,6 +216,7 @@ pub(super) fn overview(
                     }
                 })
             };
+            doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
             doc["unsaved_commits"] = json!(commits);
             let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
             changes.push((at.unwrap_or(0), doc, worktree_path, change.closed));
@@ -327,6 +328,9 @@ pub(super) fn overview(
             {
                 let _ = write!(name, " (follows {})", display_text(index.short(below)));
             }
+            if !c["follows"].is_null() && c["behind"]["state"] != "current" {
+                let _ = write!(name, " ({})", follows::distance_text(c));
+            }
             let resting = c["postponed"]["reason"].as_str();
             if let Some(reason) = resting {
                 let _ = write!(name, " (postponed: {})", display_text(reason));
@@ -377,6 +381,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     };
     let change = ctx.load(&cid)?;
     let mut doc = describe(ctx, &change)?;
+    doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
     let short_id = shortid::Index::load(ctx)?.short(&change.id).to_string();
     doc["short_id"] = json!(short_id);
     doc["conflicts"] = json!(super::conflict_gate::open_paths(ctx, &change)?);
@@ -485,7 +490,12 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         }
         if key == "topic" {
             if let Some(line) = follows::line(&doc["follows"]) {
-                let _ = writeln!(text, "  {:<15} {line}", "follows");
+                let _ = writeln!(
+                    text,
+                    "  {:<15} {line} ({})",
+                    "follows",
+                    follows::distance_text(&doc)
+                );
             }
         }
         if key == "name" {
