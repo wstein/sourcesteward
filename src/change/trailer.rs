@@ -710,7 +710,14 @@ fn commit_failure(signer: &crate::commit_write::Signer, error: &git_runner::GitE
         failure.next = signer.next().to_string();
         return failure;
     }
-    if crate::commit_write::git_could_not_sign(&failure.message) {
+    if matches!(
+        error,
+        git_runner::GitError::Exit {
+            code: Some(128),
+            ..
+        }
+    ) && crate::commit_write::git_could_not_sign(&failure.message)
+    {
         failure.code = "signing-failed";
         failure.message = format!(
             "the commit could not be signed; nothing was changed: {}",

@@ -1241,6 +1241,36 @@ fn change_commit_leaves_the_signing_of_hooks_alone() {
 }
 
 #[test]
+fn change_commit_does_not_mistake_a_hook_refusal_for_a_signing_failure() {
+    let s = signing();
+    s.ssh("ed25519");
+    let hook = s.fx.path.join(".git/hooks/pre-commit");
+    fs::write(
+        &hook,
+        "#!/bin/sh\necho 'fatal: failed to write commit object' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(s.ws.join("c"), "c\n").unwrap();
+    git(&s.ws, &["add", "c"]);
+    let before = s.state();
+    let out = s
+        .command(&s.ws)
+        .args(["change", "commit", "-m", "work", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "failed", "{doc}");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("failed to write commit object")
+    );
+    assert_eq!(s.state(), before);
+}
+
+#[test]
 fn change_commit_names_a_missing_ssh_key_as_a_signing_failure() {
     let s = signing();
     s.config("[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n");
