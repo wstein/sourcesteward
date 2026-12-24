@@ -1,0 +1,138 @@
+//! A run that moves several refs at once: one journal record and one ref transaction (`journal.rs`). The worktrees
+//! follow after it, one by one.
+use std::path::Path;
+
+use gix::ObjectId;
+
+use super::stand::{failure, Failure};
+use super::store::{Ctx, Lock, RefUpdate, CLOSED, LIVE};
+use super::{id, Refusal, Result, StandReturn};
+use crate::journal;
+
+/// The change id of a journal entry that names the record of a change.
+pub(crate) fn meta_change(name: &str) -> Option<&str> {
+    name.strip_prefix(LIVE)
+        .or_else(|| name.strip_prefix(CLOSED))?
+        .strip_suffix("/meta")
+        .filter(|cid| id::is_canonical(cid))
+}
+
+/// The writing lock of a change whose record a run moves back.
+pub(crate) struct ChangeLock(#[allow(dead_code)] Lock);
+
+pub(crate) fn lock_change(top: &Path, cid: &str) -> std::result::Result<ChangeLock, Failure> {
+    Ctx::open(top)
+        .and_then(|ctx| ctx.lock(cid))
+        .map(ChangeLock)
+        .map_err(failure)
+}
+
+/// A saved stand and the commit it goes to.
+pub(crate) type StandMove<'a> = (&'a StandReturn, ObjectId);
+
+/// Move the saved stands and the other refs in ONE transaction: every ref or none. Index and files stay.
+pub(crate) fn apply_refs(
+    top: &Path,
+    stands: &[StandMove],
+    mut refs: Vec<RefUpdate>,
+    operation: &str,
+) -> std::result::Result<(), Failure> {
+    let mut write = || -> Result<()> {
+        let ctx = Ctx::open(top)?;
+        for (stand, to) in stands {
+            stand.refresh(*to)?;
+        }
+        for (stand, to) in stands {
+            refs.extend(stand.updates(*to)?);
+        }
+        if refs.is_empty() {
+            return Ok(());
+        }
+        ctx.update_refs_for(&refs, operation).map_err(|refusal| {
+            stands
+                .iter()
+                .find_map(|(stand, _)| stand.left_lock(&refs))
+                .unwrap_or(refusal)
+        })
+    };
+    write().map_err(failure)
+}
+
+/// The record of one change that a run rewrites.
+#[cfg_attr(not(test), allow(dead_code))] // `change backfill-records` is its first caller
+pub(super) struct MetaMove {
+    pub cid: String,
+    /// The record of a closed change.
+    pub closed: bool,
+    /// The blob that the plan was made from.
+    pub before: ObjectId,
+    /// The new blob, written already (`Ctx::write_record`).
+    pub after: ObjectId,
+}
+
+/// Rewrite the records of several changes: one journal record and one ref transaction, so `stw undo` takes back all
+/// or nothing. Returns the operation id; `None` for an empty list. The caller holds `Ctx::lock` of every change,
+/// taken in the order of their ids.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn journaled_meta(
+    ctx: &Ctx,
+    command: &str,
+    worktree: &Path,
+    moves: &[MetaMove],
+) -> Result<Option<String>> {
+    if moves.is_empty() {
+        return Ok(None);
+    }
+    if moves.len() > journal::MAX_REFS {
+        return Err(Refusal::new(
+            "too-many-refs",
+            format!(
+                "{} records are more than one operation holds ({}); nothing was written",
+                moves.len(),
+                journal::MAX_REFS
+            ),
+            "stw change --all",
+        ));
+    }
+    let name = |one: &MetaMove| {
+        let namespace = if one.closed { CLOSED } else { LIVE };
+        format!("{namespace}{}/meta", one.cid)
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    if !moves.iter().all(|one| seen.insert(&one.cid)) {
+        return Err(Refusal::failed("a run names a change twice"));
+    }
+    let operation = journal::new_id(command);
+    let mut record =
+        journal::Journal::begin(&ctx.repo, operation.clone(), command, worktree, "");
+    let entries: Vec<journal::Planned> = moves
+        .iter()
+        .map(|one| journal::Planned {
+            name: name(one),
+            before: Some(one.before),
+            after: Some(one.after),
+            moved: false,
+            worktree: String::new(),
+            kind: Some(journal::RefKind::Meta),
+        })
+        .collect();
+    record
+        .prepare_refs(&ctx.repo, &entries)
+        .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was written")))?;
+    journal::kill_point("run-after-journal");
+    let updates: Vec<RefUpdate> = moves
+        .iter()
+        .map(|one| (name(one), Some(one.before), Some(one.after)))
+        .collect();
+    let written = ctx.update_refs_for(&updates, command);
+    journal::kill_point("run-after-refs");
+    let closed = match &written {
+        Ok(()) => record.complete(&ctx.repo),
+        Err(_) => record.fail(),
+    };
+    if let Err(e) = closed {
+        eprintln!("warning: the journal record of this run stays unfinished: {e}");
+    }
+    journal::retain(&ctx.repo, journal::now_secs());
+    written.map(|()| Some(operation))
+}

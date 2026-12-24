@@ -36,7 +36,7 @@ use serde_json::{json, Value};
 
 use crate::error::exit;
 use crate::git_runner::{self, Hex40, Op};
-use crate::journal::{
+use crate::journal::{RefKind, 
     self, kill_point, Journal, Record, RefChange, STATE_COMPLETED, STATE_FAILED, STATE_PREPARED,
 };
 use crate::output::{p2s, print_json, short};
@@ -275,8 +275,10 @@ struct Plan {
     /// The `undo` record that was interrupted and is finished now.
     resume: Option<Record>,
     notes: Vec<String>,
-    /// The lock of the change whose worktree HEAD moves, held until the plan is done.
-    _stand: Option<crate::change::HeadStand>,
+    /// The locks of the changes whose worktree HEAD moves, held until the plan is done.
+    _stands: Vec<crate::change::HeadStand>,
+    /// The locks of the changes whose record a run moves back.
+    _metas: Vec<crate::change::ChangeLock>,
 }
 
 pub(crate) struct Report {
@@ -311,6 +313,15 @@ fn direct_value(repo: &gix::Repository, name: &str) -> Result<Option<String>, Re
             )),
         },
     }
+}
+
+/// The value of the ref of an entry: the `HEAD` of a run is the one of the worktree that the entry names.
+fn value_of(repo: &gix::Repository, e: &RefChange) -> Result<Option<String>, Refusal> {
+    if e.kind == Some(RefKind::Head) {
+        let there = crate::repo::open(Path::new(&e.worktree)).map_err(failed)?;
+        return direct_value(&there, &e.name);
+    }
+    direct_value(repo, &e.name)
 }
 
 fn shown(name: &str) -> &str {
@@ -362,7 +373,7 @@ fn effective(repo: &gix::Repository, rec: &Record) -> Result<Vec<RefChange>, Ref
         match e.state.as_str() {
             STATE_COMPLETED => out.push(e.clone()),
             STATE_PREPARED => {
-                let now = direct_value(repo, &e.name)?;
+                let now = value_of(repo, e)?;
                 if now == e.after && now != e.before {
                     out.push(e.clone());
                 }
@@ -408,12 +419,17 @@ fn other_head(rec: &Record, at: &Path) -> bool {
 /// A move of HEAD that is older than a save of this worktree is part of that saved stand: it is taken back with the
 /// save, not on its own.
 fn sealed(records: &[Record], rec: &Record, at: &Path) -> bool {
+    let saved_here = |s: &Record| {
+        (s.is_stand() && mine(s, at))
+            || s.refs.iter().any(|e| {
+                matches!(e.kind, Some(RefKind::Head | RefKind::Stand)) && same_dir(&e.worktree, at)
+            })
+    };
     rec.is_head()
         && records.iter().any(|s| {
             !s.is_undo()
-                && s.is_stand()
                 && s.state == STATE_COMPLETED
-                && mine(s, at)
+                && saved_here(s)
                 && (s.started_us, &s.id) > (rec.started_us, &rec.id)
         })
 }
@@ -490,8 +506,10 @@ fn plan_for(
             "stw oplog operations",
         ));
     }
+    // a run moves the worktrees that it names; whose run it is was checked with the record
+    let run = target.is_run();
     // a HEAD belongs to one worktree: no `--force` moves another one's
-    let stand = match entries.iter().find(|e| e.name == "HEAD") {
+    let stand = match entries.iter().find(|e| !run && e.name == "HEAD") {
         Some(e) if !same_dir(&e.worktree, my) => {
             return Err(refuse(
                 "foreign-operation",
@@ -510,11 +528,32 @@ fn plan_for(
         ),
         None => None,
     };
+    let mut stands: Vec<(String, crate::change::HeadStand)> = stand
+        .into_iter()
+        .map(|s| (String::new(), s))
+        .collect();
+    let mut metas = Vec::new();
+    for e in &entries {
+        match e.kind {
+            Some(RefKind::Head) => {
+                let held = crate::change::head_stand(Path::new(&e.worktree))
+                    .map_err(|(code, message, next)| refuse(code, message, next))?;
+                stands.push((e.worktree.clone(), held));
+            }
+            Some(RefKind::Meta) => {
+                let cid = crate::change::meta_change(&e.name).unwrap_or_default();
+                metas.push(
+                    crate::change::lock_change(my, cid)
+                        .map_err(|(code, message, next)| refuse(code, message, next))?,
+                );
+            }
+            _ => {}
+        }
+    }
     // a saved stand belongs to the worktree of its change too
-    if let Some(e) = entries
-        .iter()
-        .find(|e| crate::change::stand_change(&e.name).is_some() && !same_dir(&e.worktree, my))
-    {
+    if let Some(e) = entries.iter().find(|e| {
+        !run && crate::change::stand_change(&e.name).is_some() && !same_dir(&e.worktree, my)
+    }) {
         return Err(refuse(
             "foreign-operation",
             format!(
@@ -535,7 +574,7 @@ fn plan_for(
             Some(_) => (e.before.clone(), e.after.clone()),
             None => (e.after.clone(), e.before.clone()),
         };
-        let current = direct_value(repo, &e.name)?;
+        let current = value_of(repo, &e)?;
         let mut done = false;
         if crate::change::stand_change(&e.name).is_some() {
             let parse = |v: &Option<String>| v.as_deref().and_then(|x| journal::parse_oid(x).ok());
@@ -549,7 +588,8 @@ fn plan_for(
             let (Some(was), Some(wanted)) = (parse(&was), wanted) else {
                 return Err(failed(format!("{} has an incomplete entry", subject.id)));
             };
-            let back = crate::change::stand_return(my, &e.name, was, wanted, chosen)
+            let there = if run { Path::new(&e.worktree) } else { my };
+            let back = crate::change::stand_return(there, &e.name, was, wanted, chosen, !run)
                 .map_err(|(code, message, next)| refuse(code, message, next))?;
             // an interrupted run is done when both moved; else it goes on with the commit it chose
             done = chosen.is_some_and(|c| back.from == c && back.head == c);
@@ -583,7 +623,11 @@ fn plan_for(
                 ));
             }
         }
-        if let (Some(stand), Cmd::Undo, false, Some(was)) = (&stand, cmd, done, &was) {
+        let held = stands
+            .iter()
+            .find(|(worktree, _)| !run || *worktree == e.worktree)
+            .map(|(_, s)| s);
+        if let (Some(stand), Cmd::Undo, false, Some(was)) = (held, cmd, done, &was) {
             if e.name == "HEAD" && stand.is_saved(was) {
                 return Err(refuse(
                     "saved-since",
@@ -598,7 +642,9 @@ fn plan_for(
         }
         let mut kind = Kind::RefOnly;
         if !done {
-            if let Some(branch) = e.name.strip_prefix("refs/heads/") {
+            if e.kind == Some(RefKind::Head) {
+                kind = Kind::Reset(PathBuf::from(&e.worktree));
+            } else if let Some(branch) = e.name.strip_prefix("refs/heads/") {
                 if let Some(dir) = scan.branch_dir(branch) {
                     let moved_here = e.moved && same_dir(&e.worktree, dir);
                     // `absorb` moves the ref only and leaves index and files as they are. Any other operation
@@ -654,6 +700,7 @@ fn plan_for(
             made: None,
         });
     }
+    let stands = stands.into_iter().map(|(_, s)| s).collect::<Vec<_>>();
     let all_at_old = steps.iter().all(|s| s.done);
     if resume.is_none() && !all_at_old {
         if let Some(s) = steps.iter().find(|s| s.done) {
@@ -678,7 +725,8 @@ fn plan_for(
             steps,
             resume,
             notes,
-            _stand: stand,
+            _stands: stands,
+            _metas: metas,
         });
     }
     // a worktree that moves with `reset --keep` must be clean and free of an operation in progress
@@ -765,7 +813,8 @@ fn plan_for(
         steps,
         resume,
         notes,
-        _stand: stand,
+        _stands: stands,
+        _metas: metas,
     })
 }
 
@@ -832,7 +881,8 @@ impl Plan {
             steps: Vec::new(),
             resume: None,
             notes: Vec::new(),
-            _stand: None,
+            _stands: Vec::new(),
+            _metas: Vec::new(),
         }
     }
 }
@@ -948,6 +998,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
             for s in &plan.steps {
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
                 entries.push(journal::Planned {
+                    kind: s.entry.kind,
                     name: s.entry.name.clone(),
                     // the entry holds the value the undo replaces and goes to the old value; a saved stand goes to a
                     // new commit with the old content
@@ -992,7 +1043,19 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         )
     };
 
-    // 1. the branch that moves with its files
+    let run = target.is_run();
+    // a run writes every ref in one transaction first: what is refused there leaves every worktree as it is
+    if run {
+        run_refs(&plan, &undo.rec, my).map_err(|(code, message, next)| {
+            refuse(
+                code,
+                format!("{message}; run {} again to finish {undo_id}", cmd.line()),
+                next,
+            )
+        })?;
+        kill_point("run-after-refs");
+    }
+    // 1. the branches and HEADs that move with their files
     for s in plan.steps.iter().filter(|s| !s.done) {
         if let Kind::Reset(dir) = &s.kind {
             let wanted = if plan.resume.is_some() {
@@ -1025,14 +1088,10 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         }
     }
     // a saved stand: its refs in their own transaction, then its worktree
-    for (i, s) in plan.steps.iter().enumerate() {
+    for (i, s) in plan.steps.iter().enumerate().filter(|_| !run) {
         // `apply` skips what is done, and completes a run that wrote the ref only
         if let Kind::Stand(back) = &s.kind {
-            let to = undo.rec.refs[i]
-                .after
-                .as_deref()
-                .ok_or_else(|| failed("the record names no commit"))
-                .and_then(|v| journal::parse_oid(v).map_err(failed))?;
+            let to = stand_target(&undo.rec, i)?;
             back.apply(to).map_err(|(code, message, _)| {
                 refuse(
                     code,
@@ -1042,12 +1101,27 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
             })?;
         }
     }
+    if run {
+        for (i, s) in plan.steps.iter().enumerate() {
+            if let Kind::Stand(back) = &s.kind {
+                let to = stand_target(&undo.rec, i)?;
+                back.follow(to).map_err(|(code, message, _)| {
+                    refuse(
+                        code,
+                        format!("{message}; run {} again to finish {undo_id}", cmd.line()),
+                        cmd.line(),
+                    )
+                })?;
+                kill_point("run-between-worktrees");
+            }
+        }
+    }
     // 2. every other ref, in one transaction with the expected values
     let mut edits = Vec::new();
     for s in plan
         .steps
         .iter()
-        .filter(|s| !s.done && matches!(s.kind, Kind::RefOnly))
+        .filter(|s| !run && !s.done && matches!(s.kind, Kind::RefOnly))
     {
         let (was, want) = if plan.resume.is_some() {
             (&s.entry.before, &s.entry.after)
@@ -1094,8 +1168,16 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         let parse = |v: &Option<String>| v.as_deref().and_then(|x| journal::parse_oid(x).ok());
         let (from, to) = values(&plan, s);
         let (old, new) = (parse(&from), parse(&to));
+        // the op log lists commits, and the HEAD of a run is the one of its worktree
+        let there = match s.entry.kind {
+            Some(RefKind::Meta) => continue,
+            Some(RefKind::Head) => {
+                Some(crate::repo::open(Path::new(&s.entry.worktree)).map_err(failed)?)
+            }
+            _ => None,
+        };
         crate::oplog::write::log_ref_update(
-            repo,
+            there.as_ref().unwrap_or(repo),
             &crate::oplog::write::RefUpdate {
                 refname: &s.entry.name,
                 old,
@@ -1104,7 +1186,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         );
     }
     // 3. finish: the undo record, then the mark on the operation
-    for i in 0..plan.steps.len() {
+    for i in (0..plan.steps.len()).filter(|_| !run) {
         let want = {
             let e = &undo.rec.refs[i];
             e.after
@@ -1117,7 +1199,11 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
             .map_err(write_failed)?;
     }
     kill_point("before-finish");
-    undo.finish().map_err(write_failed)?;
+    if run {
+        undo.complete(repo).map_err(write_failed)?;
+    } else {
+        undo.finish().map_err(write_failed)?;
+    }
     kill_point("after-finish");
     mark_undone(repo, target, &undo_id).map_err(write_failed)?;
     kill_point("after-undone-by");
@@ -1131,7 +1217,10 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         Cmd::Undo => "`stw redo` puts it back",
         Cmd::Redo => "`stw undo` takes it back again",
     };
-    let prefix = journal::hold_prefix(plan.steps.first().map_or("", |s| &s.entry.name));
+    let prefix = match plan.steps.first() {
+        Some(s) if !run => journal::hold_prefix(&s.entry.name),
+        _ => journal::HOLD_PREFIX,
+    };
     let _ = writeln!(
         text,
         "{}: {undo_id}; {hint}, the refs it replaced are held below {prefix}{undo_id}/",
@@ -1149,6 +1238,44 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     r.next
         .push(("stw oplog operations".into(), "list the operations".into()));
     Ok(r)
+}
+
+/// The commit that the record of this run gives the saved stand of step `i`.
+fn stand_target(undo: &Record, i: usize) -> Result<ObjectId, Refusal> {
+    undo.refs[i]
+        .after
+        .as_deref()
+        .ok_or_else(|| failed("the record names no commit"))
+        .and_then(|v| journal::parse_oid(v).map_err(failed))
+}
+
+/// The refs of a run in one transaction: the saved stands, and every ref that moves without files.
+fn run_refs(plan: &Plan, undo: &Record, my: &Path) -> Result<(), (&'static str, String, String)> {
+    let broken = |r: Refusal| (r.code, r.message, r.next);
+    let mut stands = Vec::new();
+    let mut refs = Vec::new();
+    for (i, s) in plan.steps.iter().enumerate() {
+        match &s.kind {
+            Kind::Stand(back) => stands.push((
+                back.as_ref(),
+                stand_target(undo, i).map_err(broken)?,
+            )),
+            Kind::RefOnly if !s.done => {
+                let (from, to) = values(plan, s);
+                let parse = |v: Option<String>| {
+                    v.as_deref()
+                        .map(journal::parse_oid)
+                        .transpose()
+                        .map_err(|e| broken(failed(e)))
+                };
+                refs.push((s.entry.name.clone(), parse(from)?, parse(to)?));
+            }
+            _ => {}
+        }
+    }
+    kill_point("before-refs");
+    journal::pause_point("before-refs");
+    crate::change::apply_refs(my, &stands, refs, plan.cmd.name())
 }
 
 /// Close an undo record as failed: nothing is changed in the repository.
@@ -1169,7 +1296,7 @@ fn all_at_wanted(repo: &gix::Repository, u: &Record) -> bool {
     !live.is_empty()
         && live
             .iter()
-            .all(|e| direct_value(repo, &e.name).is_ok_and(|now| now == e.after))
+            .all(|e| value_of(repo, e).is_ok_and(|now| now == e.after))
 }
 
 /// Complete the interrupted record `u`: its entries, then the record, with the hold of the new values.
@@ -1192,7 +1319,7 @@ fn complete_record(repo: &gix::Repository, u: &Record) -> Result<(), String> {
 fn nothing_done(repo: &gix::Repository, u: &Record) -> bool {
     u.refs
         .iter()
-        .all(|e| direct_value(repo, &e.name).is_ok_and(|now| now != e.after))
+        .all(|e| value_of(repo, e).is_ok_and(|now| now != e.after))
 }
 
 fn mark_undone(repo: &gix::Repository, target: &Record, undo_id: &str) -> Result<(), String> {
@@ -1325,6 +1452,11 @@ fn decide(
     let mut finish_moved = false;
     if args.abort {
         for u in &unfinished {
+            // a run of which a ref moved is not left halfway
+            if u.is_run() {
+                finish_moved |= u.state == STATE_PREPARED && !nothing_done(repo, u);
+                continue;
+            }
             for e in &u.refs {
                 if let Some(cid) = crate::change::stand_change(&e.name) {
                     crate::change::stand_owner(&top, cid)
@@ -1889,7 +2021,8 @@ pub(crate) fn operations(
                        "worktree": r.worktree, "yours": mine(r, &top), "undo_of": r.undo_of,
                        "undone_by": r.undone_by,
                        "refs": r.refs.iter().map(|e| json!({"ref": e.name, "before": e.before, "after": e.after,
-                                                              "state": e.state, "files": if e.moved {"moved"} else {"untouched"}})).collect::<Vec<_>>(),
+                                                              "state": e.state, "files": if e.moved {"moved"} else {"untouched"},
+                                                              "kind": e.kind.map(RefKind::name)})).collect::<Vec<_>>(),
                        "notes": r.notes})
             })
             .collect();

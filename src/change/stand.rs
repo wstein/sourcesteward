@@ -142,7 +142,7 @@ fn base_of(change: &Change, stand: ObjectId) -> Option<ObjectId> {
 /// A refusal for `stw undo`: `(code, message, next command)`.
 pub(crate) type Failure = (&'static str, String, String);
 
-fn failure(r: Refusal) -> Failure {
+pub(super) fn failure(r: Refusal) -> Failure {
     (r.code, r.message, r.next)
 }
 
@@ -163,8 +163,9 @@ pub(crate) fn stand_return(
     was: ObjectId,
     wanted: ObjectId,
     chosen: Option<ObjectId>,
+    own: bool,
 ) -> std::result::Result<StandReturn, Failure> {
-    check(top, name, was, wanted, chosen).map_err(failure)
+    check(top, name, was, wanted, chosen, own).map_err(failure)
 }
 
 fn check(
@@ -173,6 +174,7 @@ fn check(
     was: ObjectId,
     wanted: ObjectId,
     chosen: Option<ObjectId>,
+    own: bool,
 ) -> Result<StandReturn> {
     let ctx = Ctx::open(top)?;
     let cid = stand_change(name)
@@ -190,7 +192,10 @@ fn check(
     let change = ctx.load(&cid)?;
     super::require_open(&change)?;
     super::resolve::require_closed(&ctx, &change)?;
-    super::repair::require_owner(&ctx, &cid, "takes back a saved stand")?;
+    // a run moves the changes of others too, and so does its way back
+    if own {
+        super::repair::require_owner(&ctx, &cid, "takes back a saved stand")?;
+    }
     // a published stand comes back only when the files stay: a reword, never other content
     let tree = |id| {
         ctx.repo
@@ -422,38 +427,66 @@ impl StandReturn {
     }
 
     fn move_to(&self, to: ObjectId) -> Result<()> {
-        let ctx = &self.ctx;
-        let cid = &self.cid;
-        let change = ctx.load(cid)?;
-        // before anything is written: `reset --keep` takes a new time stamp for a change
-        if self.head != to && !self.same_files() {
-            self.refresh_index()?;
-        }
-        if change.head != to {
-            let mut next = change.clone();
-            next.add_fact(
-                "edge",
-                json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
-                       "detected": false, "origin": "work", "supersedes": true,
-                       "restores": self.wanted.to_string()}),
-            );
-            if let Some(base) = base_of(&change, self.wanted) {
-                if base != change.base()? {
-                    next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
-                }
-            }
-            let pred = super::edges::next_pred(&change);
-            let meta = ctx.write_record(&next.meta)?;
+        self.refresh(to)?;
+        let updates = self.updates(to)?;
+        if !updates.is_empty() {
             journal::kill_point("stand-before-refs");
-            let updates = [
-                (stand_ref(cid), Some(change.head), Some(to)),
-                (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
-                (format!("{LIVE}{cid}/pred/{pred}"), None, Some(change.head)),
-            ];
-            ctx.update_refs(&updates)
+            self.ctx
+                .update_refs(&updates)
                 .map_err(|e| self.left_lock(&updates).unwrap_or(e))?;
         }
         journal::kill_point("stand-after-refs");
+        self.follow_refs(to)?;
+        journal::kill_point("stand-after-reset");
+        Ok(())
+    }
+
+    /// Before anything is written: `reset --keep` takes a new time stamp for a change.
+    pub(super) fn refresh(&self, to: ObjectId) -> Result<()> {
+        if self.head != to && !self.same_files() {
+            self.refresh_index()?;
+        }
+        Ok(())
+    }
+
+    /// The refs that move the saved head to `to`, for one transaction; none when it is there.
+    pub(super) fn updates(&self, to: ObjectId) -> Result<Vec<super::store::RefUpdate>> {
+        let ctx = &self.ctx;
+        let cid = &self.cid;
+        let change = ctx.load(cid)?;
+        if change.head == to {
+            return Ok(Vec::new());
+        }
+        let mut next = change.clone();
+        next.add_fact(
+            "edge",
+            json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
+                   "detected": false, "origin": "work", "supersedes": true,
+                   "restores": self.wanted.to_string()}),
+        );
+        if let Some(base) = base_of(&change, self.wanted) {
+            if base != change.base()? {
+                next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
+            }
+        }
+        let pred = super::edges::next_pred(&change);
+        let meta = ctx.write_record(&next.meta)?;
+        Ok(vec![
+            (stand_ref(cid), Some(change.head), Some(to)),
+            (format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)),
+            (format!("{LIVE}{cid}/pred/{pred}"), None, Some(change.head)),
+        ])
+    }
+
+    /// What follows the saved head once it is at `to`: the local note, then HEAD and files of the worktree.
+    pub(crate) fn follow(&self, to: ObjectId) -> std::result::Result<(), Failure> {
+        self.follow_refs(to).map_err(failure)
+    }
+
+    fn follow_refs(&self, to: ObjectId) -> Result<()> {
+        let ctx = &self.ctx;
+        let cid = &self.cid;
+        let change = ctx.load(cid)?;
         // an interrupted run can have moved the ref without this write
         let mut local = change.local.clone();
         if local.insert("saved_head".into(), json!(to.to_string())) != Some(json!(to.to_string())) {
@@ -482,7 +515,6 @@ impl StandReturn {
                 .run(&self.worktree, Op::ResetKeep { target })
                 .map_err(|e| Refusal::failed(format!("the worktree did not move: {e}")))?;
         }
-        journal::kill_point("stand-after-reset");
         Ok(())
     }
 
@@ -511,7 +543,7 @@ impl StandReturn {
     }
 
     /// The refusal that names the lock file a stopped run left in the way of `updates`.
-    fn left_lock(&self, updates: &[super::store::RefUpdate]) -> Option<Refusal> {
+    pub(super) fn left_lock(&self, updates: &[super::store::RefUpdate]) -> Option<Refusal> {
         let lock = updates
             .iter()
             .map(|(name, ..)| name.as_str())

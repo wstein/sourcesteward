@@ -24,6 +24,11 @@
 //! - An entry may name `HEAD` instead of a branch: the detached `HEAD` of `worktree` (the worktree of a change). Such a
 //!   record is `<operation id>.head.json` and holds below `refs/stw/op-head/`.
 //!
+//! - A run that moves several refs at once (a stack) is one record, `<operation id>.refs.json` with
+//!   `schema_version` 2: every entry names its `kind` (`branch`, `head`, `stand`, `meta`), and all its holds are below
+//!   `refs/stw/op/`. Older 0.7.0-dev builds do not read it: their `undo` may offer an older operation, and they drop
+//!   the holds of a run after a day.
+//!
 //! Everything read from a record is data: the name and the `id` inside agree, ref names are checked, an OID must be 40
 //! lower-case hex digits.
 use std::io::Write;
@@ -41,6 +46,8 @@ pub const HEAD_HOLD_PREFIX: &str = "refs/stw/op-head/";
 const HEAD_SUFFIX: &str = ".head.json";
 /// A record of a saved stand of a change: a name that no older binary reads.
 const STAND_SUFFIX: &str = ".stand.json";
+/// A record of a run that moves several refs.
+const REFS_SUFFIX: &str = ".refs.json";
 pub const STATE_PREPARED: &str = "prepared";
 pub const STATE_COMPLETED: &str = "completed";
 pub const STATE_FAILED: &str = "failed";
@@ -49,7 +56,7 @@ pub const RETAIN_DAYS: u64 = 30;
 /// Records kept whatever their age.
 pub const RETAIN_MIN: usize = 50;
 const MAX_RECORD_BYTES: u64 = 4 << 20;
-const MAX_REFS: usize = 4096;
+pub const MAX_REFS: usize = 4096;
 
 /// A SIGKILL of this process at a named step of an undo, for the tests of an interrupted undo
 /// (`STW_UNDO_KILL_AT=<step>`). Nothing else reads the variable.
@@ -102,6 +109,49 @@ pub struct Planned {
     pub after: Option<ObjectId>,
     pub moved: bool,
     pub worktree: String,
+    /// `Some`: an entry of a run.
+    pub kind: Option<RefKind>,
+}
+
+/// What an entry of a run names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    /// A local branch.
+    Branch,
+    /// The detached `HEAD` of a worktree, which moves with its files.
+    Head,
+    /// The saved head of a change: it comes back with HEAD and files of its worktree.
+    Stand,
+    /// The record blob of a change; only the ref moves.
+    Meta,
+}
+
+impl RefKind {
+    const ALL: [(RefKind, &'static str); 4] = [
+        (RefKind::Branch, "branch"),
+        (RefKind::Head, "head"),
+        (RefKind::Stand, "stand"),
+        (RefKind::Meta, "meta"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        RefKind::ALL[self as usize].1
+    }
+
+    /// Is the entry one that a run may hold?
+    fn fits(self, name: &str, moved: bool, worktree: &str) -> bool {
+        let there = !worktree.is_empty();
+        match self {
+            RefKind::Branch => {
+                name.starts_with("refs/heads/")
+                    && gix::refs::FullName::try_from(name).is_ok()
+                    && (!moved || there)
+            }
+            RefKind::Head => name == "HEAD" && moved && there,
+            RefKind::Stand => crate::change::stand_change(name).is_some() && there,
+            RefKind::Meta => crate::change::meta_change(name).is_some(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,16 +164,22 @@ pub struct RefChange {
     /// `moved`: index and files of `worktree` moved with the ref; else `untouched`.
     pub moved: bool,
     pub worktree: String,
+    /// `Some` in the record of a run.
+    pub kind: Option<RefKind>,
 }
 
 impl RefChange {
     fn to_json(&self) -> Value {
-        json!({"n": self.n, "ref": self.name, "before": self.before, "after": self.after,
-               "state": self.state, "files": if self.moved {"moved"} else {"untouched"},
-               "worktree": self.worktree})
+        let mut out = json!({"n": self.n, "ref": self.name, "before": self.before, "after": self.after,
+                             "state": self.state, "files": if self.moved {"moved"} else {"untouched"},
+                             "worktree": self.worktree});
+        if let Some(kind) = self.kind {
+            out["kind"] = json!(kind.name());
+        }
+        out
     }
 
-    fn from_json(v: &Value) -> Result<RefChange, String> {
+    fn from_json(v: &Value, run: bool) -> Result<RefChange, String> {
         let oid = |k: &str| -> Result<Option<String>, String> {
             match v.get(k) {
                 None | Some(Value::Null) => Ok(None),
@@ -138,13 +194,24 @@ impl RefChange {
         let head = name == "HEAD" && !text("worktree").is_empty();
         // a saved stand of a change needs its worktree too
         let stand = crate::change::stand_change(&name).is_some() && !text("worktree").is_empty();
-        if !head
-            && !stand
-            && (!name.starts_with("refs/heads/")
-                || gix::refs::FullName::try_from(name.as_str()).is_err())
-        {
-            return Err("entry field ref is not a local branch or HEAD".into());
-        }
+        let kind = if run {
+            let named = text("kind");
+            let found = RefKind::ALL.iter().find(|(_, n)| *n == named);
+            let (kind, _) = found.ok_or("entry field kind is unknown")?;
+            if !kind.fits(&name, text("files") == "moved", &text("worktree")) {
+                return Err(format!("entry field ref does not fit the kind {named}"));
+            }
+            Some(*kind)
+        } else {
+            if !head
+                && !stand
+                && (!name.starts_with("refs/heads/")
+                    || gix::refs::FullName::try_from(name.as_str()).is_err())
+            {
+                return Err("entry field ref is not a local branch or HEAD".into());
+            }
+            None
+        };
         Ok(RefChange {
             n: v.get("n")
                 .and_then(Value::as_u64)
@@ -157,8 +224,45 @@ impl RefChange {
             state: text("state"),
             moved: text("files") == "moved",
             worktree: text("worktree"),
+            kind,
         })
     }
+
+    /// The prefix of the holds of the entry: a run keeps all of them in one place.
+    fn prefix(&self) -> &'static str {
+        match self.kind {
+            Some(_) => HOLD_PREFIX,
+            None => hold_prefix(&self.name),
+        }
+    }
+
+    fn hold_before(&self, id: &str) -> String {
+        format!("{}{id}/{}", self.prefix(), self.n)
+    }
+
+    fn hold_after(&self, id: &str) -> String {
+        format!("{}{id}/{}-after", self.prefix(), self.n)
+    }
+}
+
+/// No two entries of a run move the same thing: a change has one entry (its saved head or its record), and the HEAD
+/// of a worktree is not moved both on its own and with a saved head.
+fn check_run(entries: &[RefChange]) -> Result<(), String> {
+    let mut names = std::collections::HashSet::new();
+    let mut changes = std::collections::HashSet::new();
+    let mut worktrees = std::collections::HashSet::new();
+    for e in entries {
+        let change = crate::change::stand_change(&e.name)
+            .or_else(|| crate::change::meta_change(&e.name));
+        let head = matches!(e.kind, Some(RefKind::Head | RefKind::Stand));
+        if !names.insert((&e.name, (e.kind == Some(RefKind::Head)).then_some(&e.worktree)))
+            || change.is_some_and(|c| !changes.insert(c))
+            || head && !worktrees.insert(&e.worktree)
+        {
+            return Err(format!("two entries move {}", e.name));
+        }
+    }
+    Ok(())
 }
 
 pub fn is_oid(s: &str) -> bool {
@@ -184,7 +288,7 @@ pub struct Record {
 
 impl Record {
     pub fn to_json(&self) -> Value {
-        json!({"type": "operation", "schema_version": 1, "id": self.id, "command": self.command,
+        json!({"type": "operation", "schema_version": if self.is_run() {2} else {1}, "id": self.id, "command": self.command,
                "args": self.args, "started": self.started, "started_us": self.started_us,
                "version": self.version, "worktree": self.worktree, "change": self.change,
                "state": self.state, "refs": self.refs.iter().map(RefChange::to_json).collect::<Vec<_>>(),
@@ -217,6 +321,18 @@ impl Record {
         if refs.len() > MAX_REFS {
             return Err(format!("more than {MAX_REFS} refs"));
         }
+        let run = match v.get("schema_version").and_then(Value::as_u64) {
+            Some(2) if refs.is_empty() => return Err("a run without refs".into()),
+            Some(2) => true,
+            _ => false,
+        };
+        let refs: Vec<RefChange> = refs
+            .iter()
+            .map(|r| RefChange::from_json(r, run))
+            .collect::<Result<_, _>>()?;
+        if run {
+            check_run(&refs)?;
+        }
         Ok(Record {
             id: id.to_string(),
             command: text_of("command"),
@@ -227,10 +343,7 @@ impl Record {
             worktree: text_of("worktree"),
             change: text_of("change"),
             state: text_of("state"),
-            refs: refs
-                .iter()
-                .map(RefChange::from_json)
-                .collect::<Result<_, _>>()?,
+            refs,
             notes: list("notes"),
             undo_of: text_of("undo_of"),
             undone_by: text_of("undone_by"),
@@ -244,14 +357,21 @@ impl Record {
 
     /// The record moves a worktree `HEAD`, so its file and holds have their own names.
     pub fn is_head(&self) -> bool {
-        self.refs.iter().any(|r| r.name == "HEAD")
+        !self.is_run() && self.refs.iter().any(|r| r.name == "HEAD")
     }
 
     /// The record moves the saved head of a change.
     pub fn is_stand(&self) -> bool {
-        self.refs
-            .iter()
-            .any(|r| crate::change::stand_change(&r.name).is_some())
+        !self.is_run()
+            && self
+                .refs
+                .iter()
+                .any(|r| crate::change::stand_change(&r.name).is_some())
+    }
+
+    /// The record of a run that moves several refs.
+    pub fn is_run(&self) -> bool {
+        self.refs.iter().any(|r| r.kind.is_some())
     }
 
     pub fn is_undo(&self) -> bool {
@@ -378,7 +498,8 @@ pub fn list_checked(repo: &gix::Repository) -> Result<(Vec<Record>, Vec<String>)
         let Some(id) = name
             .to_str()
             .and_then(|n| {
-                n.strip_suffix(HEAD_SUFFIX)
+                n.strip_suffix(REFS_SUFFIX)
+                    .or_else(|| n.strip_suffix(HEAD_SUFFIX))
                     .or_else(|| n.strip_suffix(STAND_SUFFIX))
                     .or_else(|| n.strip_suffix(".json"))
             })
@@ -402,7 +523,7 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
         return Err(format!("{id} is not an operation id"));
     }
     let mut path = dir_of(repo).join(format!("{id}.json"));
-    for suffix in [HEAD_SUFFIX, STAND_SUFFIX] {
+    for suffix in [HEAD_SUFFIX, STAND_SUFFIX, REFS_SUFFIX] {
         if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
             path = dir_of(repo).join(format!("{id}{suffix}"));
@@ -422,13 +543,22 @@ pub fn load(repo: &gix::Repository, id: &str) -> Result<Option<Record>, String> 
         return Err(format!("{id}: the record is larger than 4 MiB"));
     }
     Record::parse(&text, id)
-        .map(Some)
+        .and_then(|rec| {
+            let named = path.to_string_lossy().ends_with(REFS_SUFFIX);
+            if rec.is_run() == named {
+                Ok(Some(rec))
+            } else {
+                Err("the file name does not fit the record".into())
+            }
+        })
         .map_err(|e| format!("{id}: {e}"))
 }
 
 /// The file name of a record.
 fn record_file(rec: &Record) -> String {
-    let suffix = if rec.is_head() {
+    let suffix = if rec.is_run() {
+        REFS_SUFFIX
+    } else if rec.is_head() {
         HEAD_SUFFIX
     } else if rec.is_stand() {
         STAND_SUFFIX
@@ -447,16 +577,6 @@ pub fn hold_prefix(name: &str) -> &'static str {
     }
 }
 
-/// The hold ref of the old value of entry `n`.
-pub fn hold_before(id: &str, n: u32, name: &str) -> String {
-    format!("{}{id}/{n}", hold_prefix(name))
-}
-
-/// The hold ref of the new value of entry `n`.
-pub fn hold_after(id: &str, n: u32, name: &str) -> String {
-    format!("{}{id}/{n}-after", hold_prefix(name))
-}
-
 /// Create the ref `name` at `oid` if it does not exist; an existing ref at the same value is fine.
 pub fn create_hold(repo: &gix::Repository, name: &str, oid: ObjectId) -> Result<(), String> {
     let full: gix::refs::FullName = name
@@ -468,11 +588,17 @@ pub fn create_hold(repo: &gix::Repository, name: &str, oid: ObjectId) -> Result<
             _ => Err(format!("{name} exists with another value")),
         };
     }
+    // a reflog lists commits: the blob of a change record is held by the ref alone
+    let commit = repo
+        .find_header(oid)
+        .map_err(|e| e.to_string())?
+        .kind()
+        == gix::objs::Kind::Commit;
     repo.edit_reference(RefEdit {
         change: Change::Update {
             log: LogChange {
                 mode: RefLog::AndReference,
-                force_create_reflog: true,
+                force_create_reflog: commit,
                 message: "stw journal hold".into(),
             },
             expected: PreviousValue::MustNotExist,
@@ -570,10 +696,12 @@ impl Journal {
         worktree: &str,
     ) -> Result<usize, String> {
         let n = self.rec.refs.len() as u32 + 1;
+        let hold = format!("{}{}/{n}", hold_prefix(name), self.rec.id);
         if let Some(b) = before {
-            create_hold(repo, &hold_before(&self.rec.id, n, name), b)?;
+            create_hold(repo, &hold, b)?;
         }
         self.rec.refs.push(RefChange {
+            kind: None,
             n,
             name: name.to_string(),
             before: before.map(|o| o.to_string()),
@@ -584,7 +712,7 @@ impl Journal {
         });
         if let Err(e) = self.write() {
             self.rec.refs.pop();
-            drop_hold(repo, &hold_before(&self.rec.id, n, name));
+            drop_hold(repo, &hold);
             return Err(e);
         }
         Ok(self.rec.refs.len() - 1)
@@ -601,17 +729,20 @@ impl Journal {
         let mut made: Vec<String> = Vec::new();
         for (k, p) in entries.iter().enumerate() {
             let n = (first + k) as u32 + 1;
+            let prefix = p.kind.map_or(hold_prefix(&p.name), |_| HOLD_PREFIX);
             if let Some(b) = p.before {
-                if let Err(e) = create_hold(repo, &hold_before(&self.rec.id, n, &p.name), b) {
+                let hold = format!("{prefix}{}/{n}", self.rec.id);
+                if let Err(e) = create_hold(repo, &hold, b) {
                     for h in made {
                         drop_hold(repo, &h);
                     }
                     return Err(e);
                 }
-                made.push(hold_before(&self.rec.id, n, &p.name));
+                made.push(hold);
             }
             kill_point("between-prepare");
             self.rec.refs.push(RefChange {
+                kind: p.kind,
                 n,
                 name: p.name.clone(),
                 before: p.before.map(|o| o.to_string()),
@@ -639,10 +770,9 @@ impl Journal {
         state: &str,
         after: Option<ObjectId>,
     ) -> Result<(), String> {
-        let (n, name) = (self.rec.refs[i].n, self.rec.refs[i].name.clone());
         if state == STATE_COMPLETED {
             if let Some(a) = after {
-                create_hold(repo, &hold_after(&self.rec.id, n, &name), a)?;
+                create_hold(repo, &self.rec.refs[i].hold_after(&self.rec.id), a)?;
             }
         }
         let e = &mut self.rec.refs[i];
@@ -651,6 +781,32 @@ impl Journal {
             e.after = after.map(|o| o.to_string());
         }
         self.write()
+    }
+
+    /// Record that every `prepared` entry is done, with the holds of the new values, and the state of the whole
+    /// operation, in ONE write.
+    pub fn complete(&mut self, repo: &gix::Repository) -> Result<(), String> {
+        for i in 0..self.rec.refs.len() {
+            if self.rec.refs[i].state != STATE_PREPARED {
+                continue;
+            }
+            if let Some(after) = &self.rec.refs[i].after {
+                let after = oid_of(after)?;
+                create_hold(repo, &self.rec.refs[i].hold_after(&self.rec.id), after)?;
+            }
+            self.rec.refs[i].state = STATE_COMPLETED.into();
+        }
+        self.finish()
+    }
+
+    /// Close the operation: nothing of it was written.
+    pub fn fail(&mut self) -> Result<(), String> {
+        for entry in &mut self.rec.refs {
+            if entry.state == STATE_PREPARED {
+                entry.state = STATE_FAILED.into();
+            }
+        }
+        self.set_state(STATE_FAILED)
     }
 
     pub fn note(&mut self, text: impl Into<String>) -> Result<(), String> {
@@ -752,8 +908,8 @@ pub fn retain(repo: &gix::Repository, now_secs: u64) -> Vec<String> {
             continue;
         }
         for r in &rec.refs {
-            drop_hold(repo, &hold_before(&rec.id, r.n, &r.name));
-            drop_hold(repo, &hold_after(&rec.id, r.n, &r.name));
+            drop_hold(repo, &r.hold_before(&rec.id));
+            drop_hold(repo, &r.hold_after(&rec.id));
         }
         if std::fs::remove_file(dir_of(repo).join(record_file(rec))).is_ok() {
             gone.push(rec.id.clone());
@@ -829,6 +985,7 @@ fn sweep_orphan_holds(repo: &gix::Repository, records: &[Record], now_secs: u64)
         if dir.join(format!("{id}.json")).exists()
             || dir.join(format!("{id}{HEAD_SUFFIX}")).exists()
             || dir.join(format!("{id}{STAND_SUFFIX}")).exists()
+            || dir.join(format!("{id}{REFS_SUFFIX}")).exists()
         {
             continue; // a damaged record still owns its holds
         }
