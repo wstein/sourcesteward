@@ -416,8 +416,7 @@ join the list above, for a Change that is not `blocked` by the heads: `waiting-f
 reason names the base Change, the next command is `stw change land BASE`) and `review-outdated` (phase
 `awaiting-re-review` while an earlier patch set has a CLEAR; the reason names that head and the saved head).
 `review status` gives a `blocked` subject the same three fields. The fields are read-only (no write, no rebase) and
-additive,
-`schema_version` stays 2. A null `commit_count` or
+additive, `schema_version` stays 2. A null `commit_count` or
 `net_diff` comes with `stats_reason` (`several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`,
 `foreign-commit`, `merge-commit`, `limit`, `time-budget`, `records-incomplete`, `diff-unavailable`, `unreadable`); the text row
 ends with `counts unknown: CODE`.
