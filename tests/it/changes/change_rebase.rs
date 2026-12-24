@@ -153,20 +153,20 @@ fn an_ignored_file_in_the_way_stops_the_rebase() {
 }
 
 #[test]
-fn a_change_on_an_open_change_is_refused_with_its_name() {
+fn rebase_follows_the_saved_head_below_but_a_branch_override_still_checks_the_stack() {
     let fx = repo();
-    let (below, _ws, head_below) = saved(&fx, "below", "below\n");
+    let (below, ws, head_below) = saved(&fx, "below", "below\n");
     let started = change(
         &fx.path,
         &["start", "--name", "above", "--base", &head_below],
         0,
     );
-    let above = started["change"]["id"].as_str().unwrap().to_string();
-    let ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
-    commit(&ws, "above", "above\n", "Above");
-    change(&ws, &["save", &above], 0);
+    let above = started["change"]["id"].as_str().unwrap();
+    let upper_ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&upper_ws, "above", "above\n", "Above");
+    change(&upper_ws, &["save", above], 0);
     upstream(&fx, "up", "up\n");
-    let refused = change(&fx.path, &["rebase", &above], 1);
+    let refused = change(&fx.path, &["rebase", above, "--onto", "main"], 1);
     assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
     assert!(
         refused["error"]["message"]
@@ -175,6 +175,69 @@ fn a_change_on_an_open_change_is_refused_with_its_name() {
             .contains(&below),
         "{refused}"
     );
+
+    let newer = commit(&ws, "extra", "extra\n", "More below");
+    change(&ws, &["save", &below], 0);
+    let plan = change(&fx.path, &["rebase", above, "--dry-run"], 0);
+    assert_eq!(plan["onto_tip"], newer, "{plan}");
+    assert_eq!(
+        plan["next"][0]["command"],
+        format!("stw change rebase {above}"),
+        "{plan}"
+    );
+    let done = change(&fx.path, &["rebase", above], 0);
+    assert_eq!(done["onto"], format!("change:{below}"), "{done}");
+    assert_eq!(git(&upper_ws, &["rev-parse", "HEAD~1"]), newer);
+    assert_eq!(read(&upper_ws, "extra"), "extra\n");
+    assert!(!upper_ws.join("up").exists());
+    change(&fx.path, &["land", above], 1);
+}
+
+#[test]
+fn a_rewritten_predecessor_supplies_its_new_head_and_later_its_landing_branch() {
+    let fx = repo();
+    let (lower, ws, head) = saved(&fx, "lower", "first\n");
+    let started = change(&fx.path, &["start", "--name", "above", "--base", &head], 0);
+    let above = started["change"]["id"].as_str().unwrap();
+    let upper_ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    commit(&upper_ws, "above", "above\n", "Above");
+    change(&upper_ws, &["save", above], 0);
+    std::fs::write(ws.join("lower"), "corrected\n").unwrap();
+    git(&ws, &["commit", "-qa", "--amend", "--no-edit"]);
+    change(&ws, &["save", &lower], 0);
+    let corrected = git(&ws, &["rev-parse", "HEAD"]);
+    let done = change(&fx.path, &["rebase", above], 0);
+    assert_eq!(done["onto_tip"], corrected, "{done}");
+    assert_eq!(read(&upper_ws, "lower"), "corrected\n");
+
+    git(&fx.path, &["branch", "release"]);
+    change(&fx.path, &["land", &lower, "--into", "release"], 0);
+    git(&fx.path, &["checkout", "-q", "release"]);
+    let release = upstream(&fx, "later", "later\n");
+    let done = change(&fx.path, &["rebase", above], 0);
+    assert_eq!(done["onto"], "refs/heads/release", "{done}");
+    assert_eq!(git(&upper_ws, &["rev-parse", "HEAD~1"]), release);
+}
+
+#[test]
+fn the_branch_it_follows_wins_even_with_two_default_branches() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "work", "work\n");
+    git(&fx.path, &["checkout", "-qb", "release"]);
+    let release = upstream(&fx, "release", "release\n");
+    change(&fx.path, &["set", &id, "--follows", "release"], 0);
+    git(&fx.path, &["checkout", "-q", "main"]);
+    git(&fx.path, &["branch", "master"]);
+    let main = upstream(&fx, "main_file", "main\n");
+    let done = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(done["onto"], "refs/heads/release");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD~1"]), release);
+    let explicit = change(&fx.path, &["rebase", &id, "--onto", "main"], 1);
+    assert_eq!(explicit["error"]["code"], "base-not-landed", "{explicit}");
+    assert_ne!(git(&ws, &["rev-parse", "HEAD~1"]), main);
+    git(&fx.path, &["branch", "-D", "release"]);
+    let missing = change(&fx.path, &["rebase", &id], 1);
+    assert_eq!(missing["error"]["code"], "missing-branch", "{missing}");
 }
 
 /// The part below landed as other commits: only the saved commits are replayed, not those of the part below.
@@ -242,14 +305,13 @@ fn work_that_the_target_has_is_left_where_it_is() {
 }
 
 #[test]
-fn two_default_branches_ask_for_the_target() {
+fn a_recorded_default_branch_still_wins_with_a_second_default() {
     let fx = repo();
     let (id, _ws, _) = saved(&fx, "work", "work\n");
     upstream(&fx, "up", "up\n");
     git(&fx.path, &["branch", "master"]);
-    let refused = change(&fx.path, &["rebase", &id], 2);
-    assert_eq!(refused["error"]["code"], "onto-required", "{refused}");
-    change(&fx.path, &["rebase", &id, "--onto", "main"], 0);
+    let done = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(done["onto"], "refs/heads/main", "{done}");
 }
 
 fn run_in(ws: &std::path::Path, args: &[&str], kill: Option<&str>) -> std::process::Output {

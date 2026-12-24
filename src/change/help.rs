@@ -7,7 +7,8 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local.
-`rebase ID` replays the saved commits onto the local default branch or `--onto BRANCH` and does not stop at a conflict:
+`rebase ID` replays the saved commits onto the branch or Change it follows. `--onto BRANCH` overrides that for one run.
+A conflict does not stop it:
 a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The
 conflict is recorded and blocks `land`, also after an amend or a squash; `resolve` lifts it. It refuses unsaved
 work, a base that is not on the target, a Change that holds an open conflict, and a conflict that would lose a version;

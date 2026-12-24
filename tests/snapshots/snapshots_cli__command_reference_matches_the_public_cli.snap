@@ -2049,7 +2049,7 @@ Commands:
   check             Reads the worktree: verify Change trailers above an exact base and print the review head
   list              Reads the open changes (the same as `stw change`)
   prepare           Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
-  rebase            Changes the repository: replay the saved commits of a change onto a branch; a conflict is kept and does not stop it
+  rebase            Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
   resolve           Changes the repository: open the oldest conflict of a change in its worktree; --done takes the edited files, --abort leaves it open
   land              Changes the repository: move the target to the work of a change (fast-forward only) and close it
   reconcile         Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
@@ -2088,7 +2088,8 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local.
-`rebase ID` replays the saved commits onto the local default branch or `--onto BRANCH` and does not stop at a conflict:
+`rebase ID` replays the saved commits onto the branch or Change it follows. `--onto BRANCH` overrides that for one run.
+A conflict does not stop it:
 a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The
 conflict is recorded and blocks `land`, also after an amend or a squash; `resolve` lifts it. It refuses unsaved
 work, a base that is not on the target, a Change that holds an open conflict, and a conflict that would lose a version;
@@ -2603,7 +2604,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change rebase`
 
 ```text
-Changes the repository: replay the saved commits of a change onto a branch; a conflict is kept and does not stop it
+Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
 
 Usage: stw change rebase [OPTIONS] <ID>
 
@@ -2613,7 +2614,7 @@ Arguments:
 
 Options:
       --onto <BRANCH>
-          Branch to rebase onto [default: the local default branch]
+          Branch to rebase onto instead of the branch or Change it follows
 
       --dry-run
           Show the plan; write nothing

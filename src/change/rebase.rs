@@ -26,10 +26,45 @@ use crate::output::{p2s, short};
 use crate::replay::ReplayError;
 use crate::repo::{is_ancestor, range_commits};
 
-/// Where the work goes: the named branch, else the one local default branch.
-fn onto_target(ctx: &Ctx, onto: Option<&str>) -> Result<Target> {
+/// A named branch wins. Otherwise follow the branch or the saved head below the Change.
+/// Only a Change without either needs the old default-branch lookup.
+fn onto_target(ctx: &Ctx, change: &Change, onto: Option<&str>) -> Result<Target> {
     if let Some(name) = onto {
         return land::target(ctx, Some(name));
+    }
+    use super::follows::{self, Target as Follow};
+    match follows::of(ctx, change).map(|(target, _)| target) {
+        Some(Follow::Branch(name)) => return land::target(ctx, Some(&name)),
+        Some(Follow::Change(cid)) => {
+            let below = ctx.load(&cid)?;
+            if cid == change.id {
+                return Err(Refusal::new(
+                    "follows-cycle",
+                    format!("{cid} cannot follow itself"),
+                    format!("stw change set {cid} --follows BRANCH"),
+                ));
+            }
+            if !below.closed {
+                return Ok(Target {
+                    name: cid.clone(),
+                    refname: format!("{}{cid}/head", super::store::LIVE),
+                    local: false,
+                });
+            }
+            if below.status() == "landed" {
+                let landing = below.facts("closed").last();
+                if let Some(branch) = landing.and_then(|f| f["proof"]["target_ref"].as_str()) {
+                    return land::target(ctx, Some(branch));
+                }
+            } else {
+                return Err(Refusal::new(
+                    "base-not-landed",
+                    format!("{cid} was abandoned. Reopen it or name a branch with --onto"),
+                    format!("stw change reopen {cid}"),
+                ));
+            }
+        }
+        None => {}
     }
     let mut found: Vec<String> = Vec::new();
     for name in default_names(ctx)? {
@@ -62,7 +97,11 @@ pub(super) fn require_clear(
     tip: ObjectId,
 ) -> Result<Passed> {
     let cid = &change.id;
-    match membership::check_below(ctx, cid, change.base()?, change.head, tip)? {
+    let lower = onto
+        .refname
+        .starts_with(super::store::LIVE)
+        .then_some(onto.name.as_str());
+    match membership::check_below(ctx, cid, change.base()?, change.head, tip, lower)? {
         Ok(passed) => Ok(passed),
         Err(blocker) => {
             if let Why::Elsewhere(other) = &blocker.why {
@@ -412,7 +451,12 @@ fn describe(report: &mut Report, cid: &str, target: &Target, plan: &Plan, done: 
         })
         .collect();
     report.field("id", json!(cid));
-    report.field("onto", json!(target.refname));
+    let destination = if target.refname.starts_with(super::store::LIVE) {
+        format!("change:{}", target.name)
+    } else {
+        target.refname.clone()
+    };
+    report.field("onto", json!(destination));
     report.field("onto_tip", json!(plan.onto.to_string()));
     report.field("head", json!(plan.head.to_string()));
     report.field("conflicted", json!(!rows.is_empty()));
@@ -495,7 +539,7 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
     let look = format!("stw change show {cid}");
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
-    let target = onto_target(ctx, onto)?;
+    let target = onto_target(ctx, &change, onto)?;
     let tip = ctx.reference(&target.refname)?.ok_or_else(|| {
         Refusal::new(
             "missing-branch",
@@ -542,7 +586,11 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
         describe(&mut report, cid, &target, &plan, false);
         report.text.push_str("nothing was written\n");
         report.next(
-            format!("stw change rebase {cid} --onto {}", target.name),
+            if onto.is_some() {
+                format!("stw change rebase {cid} --onto {}", target.refname)
+            } else {
+                format!("stw change rebase {cid}")
+            },
             "make this rebase",
         );
         return Ok(report);
@@ -550,7 +598,9 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
     let _repository = ctx.repo_lock()?;
     land::require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
     // the plan holds for the target it was computed against
-    if ctx.reference(&target.refname)? != Some(tip) {
+    let fresh = Ctx::open(&ctx.top)?;
+    let current = onto_target(&fresh, &change, onto)?;
+    if current.refname != target.refname || fresh.reference(&target.refname)? != Some(tip) {
         return Err(Refusal::new(
             "target-moved",
             format!(

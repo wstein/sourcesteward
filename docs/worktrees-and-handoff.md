@@ -1153,7 +1153,11 @@ every commit of the work is looked at.
 `stw change rebase ID [--onto BRANCH]` records one. It replays the saved commits of the Change and does not stop at a
 conflict: it ends with `rebased, N conflicts` in the first line and exit code 0. A file whose sides are text holds
 marker blocks of all of them. Any other file (binary, deleted on one side, a submodule, a file against a folder) is the version of the new base; your version is then in no file, and the output names it with
-`git show <oid>`. `--onto` defaults to the local default branch; with more than one, name it. The command refuses
+`git show <oid>`. Without `--onto`, stw uses the branch or Change that this Change follows.
+For an open Change below it, the target is its saved head, even after an amend. Only your own commits move.
+Once that Change lands, its landing branch is the target. An abandoned Change must be reopened or a branch named.
+Without a known target, stw uses the single local default branch. `--onto BRANCH` overrides the choice for one run.
+The command refuses
 unsaved work, a base that is not on the target and has not landed there (see "A Change on top of another Change"), merge
 commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing. After a
 conflict the first command under `next` is `stw change resolve ID`.

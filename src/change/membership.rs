@@ -194,6 +194,7 @@ pub(super) fn check_below(
     base: ObjectId,
     head: ObjectId,
     onto: ObjectId,
+    lower: Option<&str>,
 ) -> Result<std::result::Result<Passed, Blocker>> {
     let fast_forward = is_ancestor(&ctx.repo, onto, head)?;
     let named = |commit: ObjectId| -> Result<Vec<String>> {
@@ -251,6 +252,11 @@ pub(super) fn check_below(
             } else {
                 let change = ctx.load(id)?;
                 if !change.closed {
+                    // When rebasing onto the Change below, its new head replaces its
+                    // own earlier work. A trailer alone never authorizes a drop.
+                    if dropped && lower == Some(id) && listed.contains(&id) {
+                        continue;
+                    }
                     (0, Why::Open(id.into()))
                 } else if change.status() != "landed" {
                     (1, Why::Abandoned(id.into()))
@@ -278,6 +284,7 @@ pub(super) fn check_below(
             Some((_, why)) => why,
             // the own work of the change: only its record lists it
             None if !dropped && own => continue,
+            None if dropped && lower.is_some_and(|id| listed.contains(&id)) => continue,
             None => match membership.unreadable.first() {
                 Some(id) => Why::Unreadable(id.clone()),
                 None if dropped => Why::Unknown,
