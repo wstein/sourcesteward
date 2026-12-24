@@ -206,9 +206,8 @@ value is already set. The record keeps the last 16 values of each kind.
 empty value removes nothing: it is refused with `name-required`. `--name` can be combined with `--wi` and `--topic`; a
 refused value writes none of them. The head, the commits, a CLEAR and the votes stay. The commands that show the name of
 a Change show the new one; `show` also lists the earlier ones (`earlier name` lines; `history` in `--json`), up to the
-last 16 names.
-`stw undo` does not take back a rename (nor any other `set`): right after one it takes back the newest operation before
-it, and names that operation. To go back, set the earlier name.
+last 16 names. `stw undo` does not take back a rename (nor any other `set`): right after one it takes back the newest
+operation before it, and names that operation. To go back, set the earlier name.
 
 `stw change set ID --postponed "<reason>"` rests an open Change and `stw change set ID --no-postponed` ends that. The
 reason is checked like the one of `abandon` and may not be blank (`bad-reason`). It is a fact of the record with the
