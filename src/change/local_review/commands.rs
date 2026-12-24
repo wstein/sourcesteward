@@ -1446,6 +1446,12 @@ fn render_body(doc: &Value) -> String {
                         text(vote, "model")
                     ));
                 }
+                let entries = version["entries"].as_array().into_iter().flatten();
+                for entry in latest_actions(entries) {
+                    if entry["state"] == "skipped" {
+                        lines.push(format!("  {} skipped", text(entry, "target")));
+                    }
+                }
                 for resolution in version["resolutions"].as_array().into_iter().flatten() {
                     if let Some(target) = resolution["by_change"].as_str() {
                         let head = text(resolution, "by_head");
@@ -2246,15 +2252,18 @@ pub(super) fn status_row(
     Ok(row)
 }
 
-fn resolutions(rows: &[&Value]) -> Vec<Value> {
+fn latest_actions<'a>(rows: impl Iterator<Item = &'a Value>) -> impl Iterator<Item = &'a Value> {
     let mut latest = BTreeMap::new();
     for row in rows {
         if row["kind"] == "resolve" && row["authorized"] == true {
-            latest.insert(text(row, "target"), *row);
+            latest.insert(text(row, "target"), row);
         }
     }
-    latest
-        .into_values()
+    latest.into_values()
+}
+
+fn resolutions(rows: &[&Value]) -> Vec<Value> {
+    latest_actions(rows.iter().copied())
         .filter(|row| row["state"] == "resolved")
         .map(|row| {
             let mut result =

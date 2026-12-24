@@ -2601,6 +2601,17 @@ fn review_check_reports_open_findings_in_exact_parent_chain() {
         ],
         0,
     );
+    let status = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["review", "status", &parent, "--as", "terra-1"])
+        .output()
+        .unwrap();
+    assert!(status.status.success(), "{status:?}");
+    let rendered = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        rendered.lines().any(|line| line.trim() == "c1 skipped"),
+        "{rendered}"
+    );
     let refused = review(&fx.path, "terra-2", &["check", id], 1);
     assert_eq!(refused["code"], "stack-blocked");
     review(
