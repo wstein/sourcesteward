@@ -90,7 +90,10 @@ impl Report {
     }
     fn note_incomplete(&mut self, reason: &'static str) {
         self.complete = false;
-        if reason == "budget" || self.incomplete_reason.is_none() {
+        if reason == "budget"
+            || (reason == "inventory" && self.incomplete_reason != Some("budget"))
+            || self.incomplete_reason.is_none()
+        {
             self.incomplete_reason = Some(reason);
         }
     }
@@ -191,13 +194,7 @@ impl<'a> Scanner<'a> {
     }
     fn json(&mut self, oid: ObjectId, maximum: u64) -> Check<Value> {
         let blob = self.blob(oid, maximum)?;
-        serde_json::from_slice(&blob.data).map_err(|e| {
-            if e.is_eof() {
-                Problem::Truncated
-            } else {
-                Problem::Invalid
-            }
-        })
+        parse_json(&blob.data)
     }
     fn partner(&self, name: &str) -> Check {
         match self.refs.get(name) {
@@ -350,7 +347,8 @@ impl<'a> Scanner<'a> {
             if size > RECORD_LIMIT {
                 return Err(Problem::Truncated);
             }
-            let value = self.json(event, RECORD_LIMIT)?;
+            let blob = self.blob(event, RECORD_LIMIT)?;
+            let value = parse_json(&blob.data)?;
             if !value.is_object() {
                 return Err(Problem::Invalid);
             }
@@ -359,7 +357,14 @@ impl<'a> Scanner<'a> {
                     return Err(Problem::Unsupported);
                 }
                 let record: crate::conflicts::record::Record =
-                    serde_json::from_value(value).map_err(|_| Problem::Invalid)?;
+                    serde_json::from_slice(&blob.data).map_err(|_| Problem::Invalid)?;
+                let canonical = super::data::canonical(
+                    &serde_json::to_value(&record).map_err(|_| Problem::Invalid)?,
+                )
+                .map_err(|_| Problem::Invalid)?;
+                if canonical != blob.data {
+                    return Err(Problem::Invalid);
+                }
                 if record.change != id {
                     return Err(Problem::Invalid);
                 }
@@ -530,12 +535,13 @@ impl<'a> Scanner<'a> {
             "review" => self.review(key, oid),
             "data" | "data-incoming" => self.data(key, oid, family == "data-incoming"),
             "claim" => {
-                let value = self.json(oid, 16 * 1024)?;
+                let blob = self.blob(oid, 16 * 1024)?;
+                let value = parse_json(&blob.data)?;
                 if value["v"].as_u64().is_some_and(|v| v != 1) {
                     return Err(Problem::Unsupported);
                 }
-                super::claim::read_claim_object(self.repo, name, oid)
-                    .map_err(|_| Problem::Invalid)?;
+                let claim = serde_json::from_slice(&blob.data).map_err(|_| Problem::Invalid)?;
+                super::claim::validate_claim(name, claim).map_err(|_| Problem::Invalid)?;
                 Ok(())
             }
             "tasks" => self.task(key, oid),
@@ -577,6 +583,16 @@ impl<'a> Scanner<'a> {
     }
 }
 
+fn parse_json(bytes: &[u8]) -> Check<Value> {
+    serde_json::from_slice(bytes).map_err(|error| {
+        if error.is_eof() {
+            Problem::Truncated
+        } else {
+            Problem::Invalid
+        }
+    })
+}
+
 fn number(text: &str) -> bool {
     text.parse::<u64>().is_ok_and(|n| n.to_string() == text)
 }
@@ -616,6 +632,7 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         retained: BTreeSet::new(),
         inventory_complete: true,
     };
+    let mut unsupported_names = 0;
     let references = repo.references();
     let refs = references
         .as_ref()
@@ -625,28 +642,39 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         for result in refs {
             if scanner.budget.time().is_err() {
                 report.note_incomplete("budget");
+                scanner.inventory_complete = false;
                 break;
             }
             match result {
                 Ok(reference) => {
-                    let name = reference.name().as_bstr().to_string();
+                    let raw = reference.name().as_bstr();
+                    let Ok(name) = std::str::from_utf8(raw.as_ref()) else {
+                        // Invalid UTF-8 is outside the record-name formats. Count each raw name
+                        // once and report it separately; lossy display must never merge two refs.
+                        unsupported_names += 1;
+                        report.note_incomplete("unsupported");
+                        let escaped = crate::tidy_similarity::mask_bytes(raw.as_ref(), usize::MAX);
+                        report.diagnostic(Some(&escaped), Problem::Unsupported, "record");
+                        continue;
+                    };
                     scanner
                         .refs
-                        .insert(name, reference.try_id().map(|id| id.detach()));
+                        .insert(name.to_owned(), reference.try_id().map(|id| id.detach()));
                 }
                 Err(_) => {
+                    scanner.inventory_complete = false;
                     report.note_incomplete("inventory");
                     report.diagnostic(None, Problem::Unreadable, "record inventory");
                 }
             }
         }
     } else {
+        scanner.inventory_complete = false;
         report.note_incomplete("inventory");
         report.diagnostic(None, Problem::Unreadable, "record inventory");
     }
-    report.refs_seen = scanner.refs.len();
+    report.refs_seen = scanner.refs.len() + unsupported_names;
     // Known refs can still be checked after an inventory error, but an absent partner is then unknown.
-    scanner.inventory_complete = report.complete;
     let entries = scanner
         .refs
         .iter()
@@ -680,6 +708,9 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         report.note_incomplete("budget");
     }
     report.unchecked_count = report.refs_seen - report.refs_checked;
+    report.diagnostics.sort_by(|a, b| {
+        (&a.reference, a.code, a.lost_kind).cmp(&(&b.reference, b.code, b.lost_kind))
+    });
     report
 }
 

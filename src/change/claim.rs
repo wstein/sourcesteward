@@ -283,7 +283,7 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
     read_claim_object(repo, key, oid).map(|claim| Some((oid, claim)))
 }
 
-pub(super) fn read_claim_object(
+fn read_claim_object(
     repo: &Repository,
     key: &str,
     oid: ObjectId,
@@ -293,7 +293,13 @@ pub(super) fn read_claim_object(
     if header.kind() != gix::object::Kind::Blob || header.size() > MAX_RECORD {
         return Err(invalid());
     }
-    let mut claim: Claim = serde_json::from_slice(&repo.find_blob(oid)?.data)?;
+    let claim: Claim = serde_json::from_slice(&repo.find_blob(oid)?.data)?;
+    validate_claim(key, claim)
+}
+
+/// The claim schema, also used by the bounded doctor reader.
+pub(super) fn validate_claim(key: &str, mut claim: Claim) -> error::Result<Claim> {
+    let invalid = || error::Error::repository(format!("invalid claim record at {}", clean(key)));
     let expected = if let Some(branch) = claim.subject.strip_prefix("branch:") {
         if branch != claim.branch || branch.is_empty() || clean(branch) != branch {
             return Err(invalid());

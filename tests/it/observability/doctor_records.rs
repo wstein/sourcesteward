@@ -41,6 +41,28 @@ fn doctor_records_clean_and_bounded_inventory() {
     println!("doctor 3004 refs (command elapsed): {:?}", start.elapsed());
     assert!(output.status.success(), "{output:?}");
     let doc = report(&output);
+    let fields = doc
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        fields,
+        [
+            "schema_version",
+            "complete",
+            "ownership_checked",
+            "refs_seen",
+            "refs_checked",
+            "unchecked_count",
+            "incomplete_reason",
+            "diagnostics"
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(doc["schema_version"], 1);
     assert_eq!(doc["complete"], true);
     assert_eq!(doc["refs_seen"], 3004);
     assert_eq!(doc["refs_checked"], 3004);
@@ -65,6 +87,15 @@ fn doctor_records_reports_generic_findings_and_continues() {
     assert_eq!(doc["complete"], false);
     assert_eq!(doc["refs_seen"], 4);
     let diagnostics = doc["diagnostics"].as_array().unwrap();
+    for row in diagnostics {
+        let fields = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(fields, ["ref", "code", "lost_kind"].into_iter().collect());
+    }
     assert!(diagnostics.iter().any(|d| d["code"] == "schema-invalid"));
     assert!(diagnostics.iter().any(|d| d["code"] == "unsupported"));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("private fixture message"));
@@ -252,4 +283,27 @@ fn doctor_records_applies_the_message_schema() {
     let output = doctor(&fx, true);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(report(&output)["diagnostics"][0]["code"], "schema-invalid");
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_records_counts_distinct_non_utf8_ref_names() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let fx = Fx::new();
+    let commit = fx.commit(None, &[], "retained fixture");
+    let dir = fx.path.join(".git/refs/stw/future");
+    std::fs::create_dir_all(&dir).unwrap();
+    for byte in [0x80, 0x81] {
+        let name = std::ffi::OsString::from_vec(vec![b'r', byte]);
+        std::fs::write(dir.join(name), format!("{commit}\n")).unwrap();
+    }
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert_eq!(doc["complete"], false);
+    assert_eq!(doc["refs_seen"], 2);
+    assert_eq!(doc["unchecked_count"], 2);
+    let rows = doc["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["ref"], rows[1]["ref"]);
 }
