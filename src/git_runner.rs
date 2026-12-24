@@ -402,6 +402,9 @@ pub enum Op {
     SyncMerge {
         target: Hex40,
         autostash: bool,
+        /// Git signs what it writes: said on its command line; it then reads the config files that stw read, and its
+        /// signer gets what one that stw starts gets.
+        sign: bool,
     },
     /// `git rebase --no-update-refs --no-rebase-merges [--autostash|--no-autostash] --fork-point <upstream>`: rebase the local commits of
     /// the checked-out branch onto its upstream (`stw sync --rebase`). The explicit stash flag wins over
@@ -411,6 +414,14 @@ pub enum Op {
     SyncRebase {
         upstream: RemoteRef,
         autostash: bool,
+        /// Git signs what it writes: said on its command line; it then reads the config files that stw read, and its
+        /// signer gets what one that stw starts gets.
+        sign: bool,
+    },
+    /// `git merge --abort` or `git rebase --abort`: take back a merge or rebase of `stw sync` whose commit Git could not
+    /// sign. Same config guards as `SyncMerge`. No hook runs.
+    SyncAbort {
+        merge: bool,
     },
     /// `git merge --ff-only --no-autostash --no-overwrite-ignore --no-squash <target>` in the work tree that
     /// has the target branch checked out (`stw change land`): index and files follow the ref, local changes
@@ -920,6 +931,7 @@ impl Op {
             | Op::AbsorbGitDirs { .. }
             | Op::CommitSubmodule { .. }
             | Op::SyncMerge { .. }
+            | Op::SyncAbort { .. }
             | Op::LandFastForward { .. }
             | Op::Worktree(WorktreeOp::RefreshIndex { .. })
             | Op::ResetKeep { .. } => Version(2, 36, 0),
@@ -1137,22 +1149,34 @@ impl Op {
                 a.push("--".to_string());
                 a
             }
-            Op::SyncMerge { target, autostash } => {
+            Op::SyncMerge {
+                target,
+                autostash,
+                sign,
+            } => {
                 let mut a = v(&["merge", "--no-edit", "--ff", "--no-verify-signatures"]);
                 a.push(stash_flag(*autostash).to_string());
+                if *sign {
+                    a.push("--gpg-sign".to_string());
+                }
                 a.push(target.as_str().to_string());
                 a
             }
             Op::SyncRebase {
                 upstream,
                 autostash,
+                sign,
             } => {
                 let mut a = v(&["rebase", "--no-update-refs", "--no-rebase-merges"]);
                 a.push(stash_flag(*autostash).to_string());
+                if *sign {
+                    a.push("--gpg-sign".to_string());
+                }
                 a.push("--fork-point".to_string());
                 a.push(upstream.as_str().to_string());
                 a
             }
+            Op::SyncAbort { merge } => v(&[if *merge { "merge" } else { "rebase" }, "--abort"]),
             Op::RangeDiff {
                 old_base,
                 old_head,
@@ -2077,7 +2101,12 @@ impl Runner {
             .collect();
         // `git commit` signs itself: it reads the config files that stw read, and its signer gets what one that stw
         // starts gets (the locale of Git stays `C`)
-        if matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
+        if matches!(
+            op,
+            Op::Worktree(WorktreeOp::CommitChange { .. })
+                | Op::SyncMerge { sign: true, .. }
+                | Op::SyncRebase { sign: true, .. }
+        ) {
             out.extend(
                 self.env
                     .iter()
@@ -2222,6 +2251,7 @@ impl Runner {
             Op::ResetKeep { .. }
                 | Op::SyncMerge { .. }
                 | Op::SyncRebase { .. }
+                | Op::SyncAbort { .. }
                 | Op::LandFastForward { .. }
                 | Op::Worktree(_)
         ) {

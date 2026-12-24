@@ -138,11 +138,24 @@ pub fn apply(
             return fail("config-refused", why);
         }
     }
+    // refused before anything moves: what `Signer::load` refuses for every commit stw has written
+    let sign = match repo::open_for_commit(&r.path) {
+        Ok(worktree) => match crate::commit_write::Signer::load(&worktree) {
+            Ok(signer) => signer.on(),
+            Err(e) => return fail(e.code, e.message),
+        },
+        Err(e) => return fail("cannot read repository", e.to_string()),
+    };
     let op = match mode {
-        Diverged::Merge => Op::SyncMerge { target, autostash },
+        Diverged::Merge => Op::SyncMerge {
+            target,
+            autostash,
+            sign,
+        },
         _ => Op::SyncRebase {
             upstream: upstream.clone(),
             autostash,
+            sign,
         },
     };
     if let Err(e) = git_runner::shared().require_version(&op) {
@@ -172,6 +185,28 @@ pub fn apply(
         Ok(text) => {
             let text = format!("{}\n{}", String::from_utf8_lossy(&text.stdout), text.stderr);
             finished(&mut j, i, after, &branch, head, tip, mode, &text)
+        }
+        // no conflict: Git stopped because it could not sign
+        Err(GitError::Exit { stderr, .. })
+            if sign && crate::commit_write::git_could_not_sign(&stderr) && !unmerged(&r.path) =>
+        {
+            let from = stderr
+                .find("error:")
+                .map_or(stderr.as_str(), |at| &stderr[at..]);
+            let said = format!("git could not sign a commit: {}", first_lines(from));
+            let mut f = take_back(&r.path, mode, head, "signing-failed", &said);
+            f.detail = Some(detail_of(&stderr));
+            finish(&mut j, journal::STATE_FAILED, "", "signing-failed");
+            f
+        }
+        // the time limit, which a signer waiting for a passphrase runs into
+        Err(e @ GitError::Timeout { .. }) if sign && !unmerged(&r.path) => {
+            let said = format!(
+                "{e}; a signer that waits for a passphrase or a touch of a key holds Git up"
+            );
+            let f = take_back(&r.path, mode, head, "git-failed", &said);
+            finish(&mut j, journal::STATE_FAILED, "", "git-failed");
+            f
         }
         Err(GitError::Exit { stderr, .. }) => {
             let stopped = after.as_ref().is_ok_and(|a| status::operation(a).is_some());
@@ -215,6 +250,57 @@ pub fn apply(
         j.retain(&repo);
     }
     o
+}
+
+/// Whether the index holds a conflict.
+fn unmerged(path: &std::path::Path) -> bool {
+    repo::open(path)
+        .ok()
+        .and_then(|repo| {
+            let index = repo.index_or_empty().ok()?;
+            let found = index
+                .entries()
+                .iter()
+                .any(|e| e.stage() != gix::index::entry::Stage::Unconflicted);
+            Some(found)
+        })
+        .unwrap_or(false)
+}
+
+/// Abort the rebase or merge that a failed commit left open, and say where that leaves the branch.
+fn take_back(
+    path: &std::path::Path,
+    mode: Diverged,
+    head: gix::ObjectId,
+    code: &str,
+    said: &str,
+) -> Outcome {
+    let verb = mode.verb();
+    let open = || {
+        repo::open(path)
+            .ok()
+            .and_then(|a| status::operation(&a))
+            .is_some()
+    };
+    let aborted = open().then(|| {
+        let merge = mode == Diverged::Merge;
+        git_runner::shared().run(path, Op::SyncAbort { merge })
+    });
+    let back = !open()
+        && repo::open(path)
+            .ok()
+            .and_then(|a| status::head_facts(&a).ok())
+            .is_some_and(|f| f.head == Some(head));
+    let left = if back {
+        "nothing was changed".to_string()
+    } else {
+        let why = match aborted {
+            Some(Err(e)) => format!(" ({e})"),
+            _ => String::new(),
+        };
+        format!("the {verb} could not be taken back{why}; see git status, then git {verb} --abort")
+    };
+    fail(code, format!("{said}; {left}"))
 }
 
 fn fail(what: &str, detail: String) -> Outcome {

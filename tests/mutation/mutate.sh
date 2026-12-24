@@ -2192,7 +2192,7 @@ m SY12 'a conflict does not make the exit status 1' src/cli.rs \
                     )' \
   sync_pull a_rebase_conflict_is_left_in_progress_and_exits_one
 m SY13 '--merge runs a rebase' src/sync/pull.rs \
-  'Diverged::Merge => Op::SyncMerge { target, autostash },' 'Diverged::Merge => Op::SyncRebase { upstream: upstream.clone(), autostash },' \
+  'Diverged::Merge => Op::SyncMerge {' 'Diverged::Merge if autostash && !autostash => Op::SyncMerge {' \
   sync_pull merge_makes_a_merge_commit_of_the_local_branch_and_the_upstream
 m SY14 'the journal entry of a rebase does not record the new tip' src/sync/pull.rs \
   '.finish(i, journal::STATE_COMPLETED, &new.to_string(), "")' '.finish(i, journal::STATE_COMPLETED, "", "")' \

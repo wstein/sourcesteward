@@ -79,6 +79,17 @@ pub(crate) fn signature_block(value: &[u8]) -> Option<&'static str> {
         })
 }
 
+/// Whether Git's own words say that it could not sign a commit: every failure of the signer ends a commit with the
+/// first of these, a missing ssh key with the second. A store that cannot be written is something else.
+pub(crate) fn git_could_not_sign(said: &str) -> bool {
+    let says = |words: &[&str]| words.iter().any(|w| said.contains(w));
+    !says(&[
+        "insufficient permission for adding an object",
+        "unable to write",
+        "unable to create temporary file",
+    ]) && says(&["failed to write commit object", "user.signingkey"])
+}
+
 /// The signing setting of one repository, read once per operation.
 pub(crate) struct Signer(Option<Setup>);
 

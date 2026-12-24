@@ -7,3 +7,4 @@ pub(crate) mod sync_plan_fetch;
 pub(crate) mod sync_pull;
 pub(crate) mod sync_restore;
 pub(crate) mod sync_rules;
+pub(crate) mod sync_sign;

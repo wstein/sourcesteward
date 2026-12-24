@@ -710,15 +710,7 @@ fn commit_failure(signer: &crate::commit_write::Signer, error: &git_runner::GitE
         failure.next = signer.next().to_string();
         return failure;
     }
-    let says = |words: &[&str]| words.iter().any(|w| failure.message.contains(w));
-    // Git could not store an object: the signer may well have worked
-    let object_store = says(&[
-        "insufficient permission for adding an object",
-        "unable to write",
-        "unable to create temporary file",
-    ]);
-    // every signer failure ends a commit with the last but one of these, a missing ssh key with the last
-    if !object_store && says(&["failed to write commit object", "user.signingkey"]) {
+    if crate::commit_write::git_could_not_sign(&failure.message) {
         failure.code = "signing-failed";
         failure.message = format!(
             "the commit could not be signed; nothing was changed: {}",

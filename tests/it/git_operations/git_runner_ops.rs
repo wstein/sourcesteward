@@ -374,6 +374,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             Op::SyncMerge {
                 target: h('d'),
                 autostash: false,
+                sign: false,
             },
             Version(2, 36, 0),
         ),
@@ -421,9 +422,11 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             Op::SyncRebase {
                 upstream: stw::git_runner::RemoteRef::parse("refs/remotes/origin/main").unwrap(),
                 autostash: false,
+                sign: false,
             },
             Version(2, 38, 0),
         ),
+        (Op::SyncAbort { merge: true }, Version(2, 36, 0)),
     ];
     // no wildcard: a new `Op` does not compile until it is listed above
     let listed = |op: &Op| match op {
@@ -450,6 +453,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::CommitSubmodule { .. }
         | Op::SyncMerge { .. }
         | Op::SyncRebase { .. }
+        | Op::SyncAbort { .. }
         | Op::ResetKeep { .. }
         | Op::LandFastForward { .. }
         | Op::PushFastForward { .. }
