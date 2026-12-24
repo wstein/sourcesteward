@@ -253,3 +253,27 @@ pub fn scan(repo: &gix::Repository) -> Result<Worktrees> {
     }
     Ok(w)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_work_tree_resolves_an_absolute_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let actual = temp.path().join("checkout");
+        let alias = temp.path().join("alias");
+        let repo = gix::init(&actual).unwrap();
+        std::os::unix::fs::symlink(&actual, &alias).unwrap();
+        let config = repo.common_dir().join("config");
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(config)
+            .unwrap();
+        writeln!(file, "\n[core]\n\tworktree = {}", alias.display()).unwrap();
+        let repo = crate::repo::open(&actual).unwrap();
+        assert_eq!(spelled_main_work_tree(&repo).as_ref(), Some(&alias));
+        assert_eq!(main_work_tree(&repo), Some(actual.canonicalize().unwrap()));
+    }
+}
