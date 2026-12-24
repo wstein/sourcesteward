@@ -335,7 +335,7 @@ fn abandon_and_land_after_a_reset_to_an_earlier_head_refuse_and_leave_the_entry_
     let abandon = change(&fx.path, &["abandon", &id], 1);
     assert_eq!(abandon["error"]["code"], "head-seen-before", "{abandon}");
     let land = change(&fx.path, &["land", &id], 1);
-    assert_eq!(land["error"]["code"], "worktree-not-at-work-head", "{land}");
+    assert_eq!(land["error"]["code"], "commits-would-drop", "{land}");
     assert_eq!(record(&fx, &id), before);
     review(&fx.path, "terra-1", &["status", &id], 0);
 }

@@ -134,7 +134,8 @@ fn a_reset_without_a_new_commit_is_no_replacement() {
     git(&ws, &["reset", "-q", "--hard", "HEAD~1"]);
     // the commit that was reset away stays the work head, the worktree is not at it
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
-    assert_eq!(refused["error"]["code"], "worktree-not-at-work-head", "{refused}");
+    // the preview answers as the run: its auto-save would leave the commit out
+    assert_eq!(refused["error"]["code"], "commits-would-drop", "{refused}");
     assert!(refused["error"]["message"].as_str().unwrap().contains(&old), "{refused}");
 }
 

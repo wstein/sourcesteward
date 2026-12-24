@@ -459,8 +459,18 @@ previous head and `stw change repair ID`; JSON: `warnings[]` with `code` `previo
 `stw review start`, `stw change prepare`, `stw change land` and `stw change publish` run that save first, so a rewrite made
 outside stw (rebase, amend, cherry-pick) leaves no second work head and a review always binds to a saved head. They save
 only a clean, detached worktree that is in no Git operation (rebase, merge, cherry-pick, revert, bisect) and whose head
-moved by a commit, amend, rebase or rewrite; a checkout elsewhere is not saved. In every other state, and with `--dry-run`,
-nothing is saved and the command goes on as before. The save is `stw change save` (backup ref, oplog, carry of a CLEAR over
+moved by a commit, amend, rebase or rewrite; a checkout elsewhere is not saved. In every other state nothing is saved and
+the command goes on as before; with `--dry-run` nothing is saved either.
+
+An auto-save never leaves commits of the saved head out. When the worktree's head lacks one that is not there in a
+rewritten form (amend, reword, squash, fixup, reorder and rebase keep them), for example after a checkout of the base or
+a `reset` to an older commit, the command refuses with `commits-would-drop` and writes nothing; the message names the
+commits. After a `reset`, a `squash` or a `fixup`, a commit counts as redone by hand when commits that the worktree made
+since, of the same author, change its files again, whatever they write there; the commit of another author is not redone
+that way. With `--dry-run`, `change rebase`, `land` and `publish` give the same refusal. Check out the saved head, or
+leave them out on purpose with `stw change save`, which saves and lists them; when the worktree holds commits of its own,
+the refusal names `stw change save` as `next`, since a checkout would leave those in the reflog only
+(JSON: a warning `commits-dropped` with `commits`). The save is `stw change save` (backup ref, oplog, carry of a CLEAR over
 a pure rebase). The result starts with one line, `auto-save: ID OLD -> NEW (kind)`; JSON: `auto_save` with `previous_head`,
 `new_head`, `kind` and `carry`. An explicit integration destination is an early refusal in `change publish`: for an
 open Change it is checked before auto-save, so the recorded head is unchanged. A command that refuses afterwards

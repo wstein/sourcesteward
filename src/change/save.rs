@@ -259,6 +259,22 @@ pub(super) fn save_reporting(
     if warnings.is_empty() {
         warnings.extend(held_apart_warning(ctx, &change, &update, &cid, head));
     }
+    let gone = edges::dropped(ctx, &change, head, &admin)?;
+    if !gone.is_empty() {
+        let rows = gone
+            .iter()
+            .map(|id| dropped_row(ctx, *id))
+            .collect::<Result<Vec<_>>>()?;
+        let text = format!(
+            "{} commit(s) of the saved head are left out: {}",
+            gone.len(),
+            named(ctx, &gone)?.join("; ")
+        );
+        warnings.push((
+            json!({"code": "commits-dropped", "commits": rows, "message": text}),
+            text,
+        ));
+    }
     report.field(
         "warnings",
         json!(warnings
@@ -498,6 +514,94 @@ pub(crate) fn autosave_for_review(ctx: &Ctx, typed: &str) -> Result<Option<(Valu
     autosave_with(ctx, typed, true)
 }
 
+/// Is `head` a commit of the change's own line below the saved head, or its base?
+fn inside(ctx: &Ctx, change: &Change, head: ObjectId) -> Result<bool> {
+    Ok(crate::repo::is_ancestor(&ctx.repo, change.base()?, head)?
+        && crate::repo::is_ancestor(&ctx.repo, head, change.head)?)
+}
+
+/// An auto-save never leaves commits of the saved head out: that is a choice, and `save` says it.
+fn require_none_dropped(
+    ctx: &Ctx,
+    change: &Change,
+    head: ObjectId,
+    path: &std::path::Path,
+    admin: &std::path::Path,
+) -> Result<()> {
+    let gone = edges::dropped(ctx, change, head, admin)?;
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let cid = &change.id;
+    // with commits of its own in the worktree a checkout of the saved head would leave them in the reflog only
+    let made = edges::made_here(&ctx.repo, admin);
+    let mut own = false;
+    for commit in crate::repo::range_commits(&ctx.repo, head, change.base()?)? {
+        own |= made.contains(&commit) && !crate::repo::is_ancestor(&ctx.repo, commit, change.head)?;
+    }
+    let save = format!("stw change save {cid}");
+    let (advice, next) = if own {
+        let advice = format!(
+            "The listed commits were not found again in the worktree: when they are meant to be left out or are \
+             rewritten, record the worktree with `{save}`; else bring them back first"
+        );
+        (advice, save)
+    } else {
+        let checkout = format!(
+            "git -C {} checkout --detach {}",
+            path.display(),
+            change.head
+        );
+        let advice =
+            format!("Check out the saved head, or leave them out on purpose with `{save}`");
+        (advice, checkout)
+    };
+    Err(Refusal::new(
+        "commits-would-drop",
+        format!(
+            "the worktree of {cid} is at {head}, which lacks commits of the saved head {}: {}. Nothing is saved. \
+             {advice}",
+            change.head,
+            named(ctx, &gone)?.join("; ")
+        ),
+        next,
+    ))
+}
+
+/// Commits for a message: `ID "title" by author`, at most ten.
+fn named(ctx: &Ctx, commits: &[ObjectId]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for commit in commits.iter().take(10) {
+        let row = dropped_row(ctx, *commit)?;
+        out.push(format!(
+            "{} \"{}\" by {}",
+            short(&commit.to_string()),
+            row["title"].as_str().unwrap_or_default(),
+            row["author"].as_str().unwrap_or_default()
+        ));
+    }
+    if commits.len() > 10 {
+        out.push(format!("and {} more", commits.len() - 10));
+    }
+    Ok(out)
+}
+
+fn dropped_row(ctx: &Ctx, id: ObjectId) -> Result<Value> {
+    let commit = ctx.repo.find_commit(id)?;
+    let title = String::from_utf8_lossy(commit.message_raw()?);
+    let title = title.lines().next().unwrap_or_default();
+    let author = commit.author()?.name.to_string();
+    Ok(json!({"id": id.to_string(), "title": display_text(title), "author": display_text(&author)}))
+}
+
+/// Only the work of the change: a commit, amend, rebase or rewrite; a checkout elsewhere is no work.
+fn is_work(ctx: &Ctx, change: &Change, head: ObjectId, admin: &std::path::Path) -> bool {
+    let kind = edges::update(ctx, change, head, &edges::reflog(admin))
+        .ok()
+        .and_then(|update| update.kind);
+    matches!(kind, Some("commit" | "amend" | "rebase" | "rewrite"))
+}
+
 /// The refusal of `save` that guards commits of others, asked without writing. Also for a head that no command saves by
 /// itself (a fast-forward) and for `--dry-run`: `require_all` sees only the work, and would send to a save that refuses.
 pub(crate) fn require_no_held(ctx: &Ctx, typed: &str) -> Result<()> {
@@ -507,8 +611,13 @@ pub(crate) fn require_no_held(ctx: &Ctx, typed: &str) -> Result<()> {
     }
 }
 
-/// Without `every`, only the refusal that guards commits of others (`trailer::HELD_CODE`) is passed on.
-fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, String)>> {
+/// What `--dry-run` asks in place of the auto-save: the refusals that the run would give before it saves.
+pub(crate) fn require_savable(ctx: &Ctx, typed: &str) -> Result<()> {
+    savable(ctx, typed).map(|_| ())
+}
+
+/// The change and its saved head, when the auto-save has work to record.
+fn savable(ctx: &Ctx, typed: &str) -> Result<Option<(String, ObjectId)>> {
     require_no_held(ctx, typed)?;
     let Ok(cid) = ctx.resolve_for_write(typed) else {
         return Ok(None);
@@ -533,11 +642,10 @@ fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, S
         Ok((Some(head), None)) if head != change.head => head,
         _ => return Ok(None),
     };
-    // only the work of the change: a commit, amend, rebase or rewrite; a checkout elsewhere is no work
-    let kind = edges::update(ctx, &change, head, &edges::reflog(&admin))
-        .ok()
-        .and_then(|update| update.kind);
-    if !matches!(kind, Some("commit" | "amend" | "rebase" | "rewrite")) {
+    let work = is_work(ctx, &change, head, &admin);
+    // a checkout elsewhere is no work and is left alone; one below the saved head, inside the change, gets the same
+    // answer as work that leaves commits out, since `save` would take it
+    if !work && !inside(ctx, &change, head)? {
         return Ok(None);
     }
     let clean = git_runner::shared()
@@ -546,6 +654,15 @@ fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, S
     if !clean {
         return Ok(None);
     }
+    require_none_dropped(ctx, &change, head, &path, &admin)?;
+    Ok(work.then_some((cid, change.head)))
+}
+
+/// Without `every`, only the refusal that guards commits of others (`trailer::HELD_CODE`) is passed on.
+fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, String)>> {
+    let Some((cid, saved)) = savable(ctx, typed)? else {
+        return Ok(None);
+    };
     // another refusal of the save (a foreign `Stw-Id` line, a busy change) is, without `every`, no refusal of the
     // command: it goes on and gives its own answer, so the code a command refused with before S1 stays the same
     let report = match save(ctx, Some(&cid), None, None, false) {
@@ -556,7 +673,7 @@ fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, S
     if report.outcome != "done" {
         return Ok(None);
     }
-    let old = short(&change.head.to_string()).to_string();
+    let old = short(&saved.to_string()).to_string();
     let new = short(report.fields["new_head"].as_str().unwrap_or_default()).to_string();
     let kind = report.fields["kind"].as_str().unwrap_or("save").to_string();
     let line = format!("auto-save: {cid} {old} -> {new} ({kind})\n");

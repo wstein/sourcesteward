@@ -447,16 +447,30 @@ fn touched(ctx: &Ctx, commit: ObjectId) -> Result<BTreeSet<Vec<u8>>> {
 /// checkout only the same patch counts. A new commit stands for one old commit only. A commit that was dropped, or not
 /// reached, is none of these.
 pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, how: Taken) -> Result<bool> {
+    Ok(not_taken_over(ctx, old, new, how, None)?.is_some_and(|left| left.is_empty()))
+}
+
+/// The commits of `old` that [`all_taken_over`] does not find in `new`; `None` without a common commit.
+fn not_taken_over(
+    ctx: &Ctx,
+    old: ObjectId,
+    new: ObjectId,
+    how: Taken,
+    edits: Option<&BTreeSet<ObjectId>>,
+) -> Result<Option<Vec<ObjectId>>> {
     let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
-        return Ok(false);
+        return Ok(None);
     };
     let base = base.detach();
     let mut theirs = Vec::new();
     for commit in without_merges(ctx, range_commits(&ctx.repo, new, base)?)? {
+        // `edits`: the commits that may stand for an edited one; `None` lets every new commit do it
+        let may_edit = edits.is_none_or(|made| made.contains(&commit));
         theirs.push((
             commit_patch_id(&ctx.repo, commit)?,
             written(ctx, commit)?,
             touched(ctx, commit)?,
+            may_edit,
         ));
     }
     // the same patch claims its commit before anyone claims one by author and message
@@ -468,9 +482,10 @@ pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, how: Taken
             None => left.push(commit),
         }
     }
-    if how == Taken::Remade && !left.is_empty() {
-        return Ok(false);
+    if how == Taken::Remade {
+        return Ok(Some(left));
     }
+    let mut gone = Vec::new();
     for commit in left {
         let text = written(ctx, commit)?;
         if let Some(at) = theirs.iter().position(|t| t.1 == text) {
@@ -481,21 +496,171 @@ pub(super) fn all_taken_over(ctx: &Ctx, old: ObjectId, new: ObjectId, how: Taken
         // touches the same paths
         let paths = touched(ctx, commit)?;
         if how == Taken::Rebased && !paths.is_empty() {
-            if let Some(at) = theirs.iter().position(|t| t.1 .0 == text.0 && t.2 == paths) {
+            if let Some(at) = theirs
+                .iter()
+                .position(|t| t.3 && t.1 .0 == text.0 && t.2 == paths)
+            {
                 theirs.remove(at);
                 continue;
             }
         }
         let Some(parent) = parent_of(ctx, commit)? else {
-            return Ok(false);
+            gone.push(commit);
+            continue;
         };
         for path in changed_paths(ctx, parent, commit)? {
             if entry(ctx, old, &path)? != entry(ctx, new, &path)? {
-                return Ok(false);
+                gone.push(commit);
+                break;
             }
         }
     }
-    Ok(true)
+    Ok(Some(gone))
+}
+
+/// The name and address of the author, without the time.
+fn author_of(ctx: &Ctx, commit: ObjectId) -> Result<String> {
+    let commit = ctx.repo.find_commit(commit)?;
+    let author = commit.author()?;
+    Ok(format!("{} <{}>", author.name, author.email))
+}
+
+/// Do commits and amends alone lead from `old` to `new`? Then nothing of `old` was left out. A reset or checkout on
+/// the way ends it.
+fn built_on(log: &[Entry], new: ObjectId, old: ObjectId) -> bool {
+    let mut at = new;
+    let mut seen = BTreeSet::new();
+    while seen.insert(at) {
+        let Some(entry) = log.iter().find(|e| e.new == at && !moving(&e.subject)) else {
+            return false;
+        };
+        let kind = action(&entry.subject);
+        if !(kind.starts_with("commit") || kind.starts_with("cherry-pick")) {
+            return false;
+        }
+        if entry.old == old {
+            return true;
+        }
+        at = entry.old;
+    }
+    false
+}
+
+/// The commits that this worktree made since `old`, when it folded or redid work by hand: the reflog leads from `new`
+/// back to `old` through commits, resets and rebases, with a reset, a `squash` or a `fixup` among them. Else none.
+fn redone_since(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> BTreeSet<ObjectId> {
+    let mut made = BTreeSet::new();
+    let Some(from) = log.iter().position(|e| e.new == new && !moving(&e.subject)) else {
+        return made;
+    };
+    let mut at = new;
+    let mut by_hand = false;
+    for entry in &log[from..] {
+        let kind = action(&entry.subject);
+        let rebase = kind.contains("rebase") && !kind.ends_with("(abort)");
+        let work = kind.starts_with("commit") || kind.starts_with("cherry-pick");
+        if entry.new != at || !(rebase || work || kind.starts_with("reset")) {
+            break;
+        }
+        if !moving(&entry.subject) {
+            made.insert(entry.new);
+        }
+        // a fold that stopped at a conflict is logged as `(continue)`: then the new commit took the place of the old
+        // head instead of standing on it, as a picked one does
+        let folded = kind.ends_with("(continue)")
+            && parent_of(ctx, entry.new).is_ok_and(|parent| parent != Some(entry.old));
+        by_hand |= folded
+            || kind.starts_with("reset")
+            || kind.ends_with("(squash)")
+            || kind.ends_with("(fixup)");
+        if entry.old == old {
+            if by_hand {
+                return made;
+            }
+            break;
+        }
+        at = entry.old;
+    }
+    BTreeSet::new()
+}
+
+/// The commits of the saved head that would fall out of the change when `new` became its head, newest first: those
+/// above the base that `new` neither contains nor has in a rewritten form ([`all_taken_over`] after a rebase). Only a
+/// commit that the worktree made stands for an edit: a commit of a moved main is none.
+pub(super) fn dropped(
+    ctx: &Ctx,
+    change: &Change,
+    new: ObjectId,
+    admin: &Path,
+) -> Result<Vec<ObjectId>> {
+    let (old, base) = (change.head, change.base()?);
+    let log = &reflog(admin)[..];
+    if new == old || is_ancestor(&ctx.repo, old, new)? || built_on(log, new, old) {
+        return Ok(Vec::new());
+    }
+    let own =
+        || -> Result<Vec<ObjectId>> { without_merges(ctx, range_commits(&ctx.repo, old, base)?) };
+    let shared = ctx
+        .repo
+        .merge_base(old, new)
+        .ok()
+        .flatten()
+        .map(|id| id.detach());
+    // with no commit of its own `new` can have taken nothing over, whatever its files hold
+    let mut gone = match shared {
+        Some(shared) if shared != new => match not_taken_over(
+            ctx,
+            old,
+            new,
+            Taken::Rebased,
+            Some(&made_here(&ctx.repo, admin)),
+        )? {
+            Some(left) => left,
+            None => own()?,
+        },
+        _ => own()?,
+    };
+    // `reset; commit`, `squash` and `fixup` redo commits by hand: one counts as taken over as long as new commits of its
+    // author change its paths again. The commit of another author is not redone by this, and a commit that the
+    // worktree did not make (a moved main) redoes nothing
+    let made = redone_since(ctx, log, new, old);
+    if let (false, false, Some(shared)) = (gone.is_empty(), made.is_empty(), shared) {
+        let mut redone = BTreeSet::new();
+        for commit in without_merges(ctx, range_commits(&ctx.repo, new, shared)?)? {
+            if made.contains(&commit) {
+                let by = author_of(ctx, commit)?;
+                redone.extend(
+                    touched(ctx, commit)?
+                        .into_iter()
+                        .map(|path| (by.clone(), path)),
+                );
+            }
+        }
+        let mut left = Vec::new();
+        for commit in gone {
+            let by = author_of(ctx, commit)?;
+            let paths = touched(ctx, commit)?;
+            let again = |path| redone.contains(&(by.clone(), path));
+            if paths.is_empty() || !paths.into_iter().all(again) {
+                left.push(commit);
+            }
+        }
+        gone = left;
+    }
+    // what a default branch has is not lost
+    let names = super::defaults::default_names(ctx)?;
+    let mut landed = super::defaults::default_tips(ctx, &names)?;
+    landed.extend(super::defaults::remote_default_tips(ctx, &names)?);
+    let mut out = Vec::new();
+    'commits: for commit in gone {
+        for tip in landed.iter().chain([&base, &new]) {
+            if is_ancestor(&ctx.repo, commit, *tip)? {
+                continue 'commits;
+            }
+        }
+        out.push(commit);
+    }
+    Ok(out)
 }
 
 fn oid(value: &serde_json::Value) -> Option<ObjectId> {

@@ -93,7 +93,7 @@ pub(crate) use edges::{REDO_MESSAGE, UNDO_MESSAGE};
 pub(crate) use head_stand::{head_stand, HeadStand};
 pub(crate) use run::{apply_refs, lock_change, meta_change, ChangeLock};
 pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
-pub(crate) use save::{autosave, autosave_for_review};
+pub(crate) use save::{autosave, autosave_for_review, require_savable};
 use shared::*;
 use lifecycle::*;
 use view::*;
@@ -325,7 +325,7 @@ fn execute(
                 dry_run,
             };
             let saved = if options.dry_run {
-                require_no_held(&ctx, &id)?;
+                require_savable(&ctx, &id)?;
                 None
             } else {
                 publish::check_destination_before_save(&ctx, &id, &options)?;
@@ -355,7 +355,7 @@ fn execute(
         }
         Some(ChangeCommand::Rebase { id, onto, dry_run }) => {
             let saved = if dry_run {
-                require_no_held(&ctx, &id)?;
+                require_savable(&ctx, &id)?;
                 None
             } else {
                 autosave(&ctx, &id)?
@@ -385,7 +385,7 @@ fn execute(
             dry_run,
         }) => {
             let saved = if dry_run {
-                require_no_held(&ctx, &id)?;
+                require_savable(&ctx, &id)?;
                 None
             } else {
                 autosave(&ctx, &id)?

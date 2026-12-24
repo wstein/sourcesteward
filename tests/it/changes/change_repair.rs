@@ -336,7 +336,10 @@ fn save_does_not_warn_when_head_only_moved() {
     let (fx, id, ws, _onto) = conflicting();
     git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["warnings"].as_array().unwrap().len(), 0, "{doc}");
+    // no second work head; the save only names what it leaves out
+    let warnings = doc["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{doc}");
+    assert_eq!(warnings[0]["code"], "commits-dropped", "{doc}");
 }
 
 /// The second-head warning stands in the same `warnings` array as the stale-base warning of `save`
@@ -349,8 +352,10 @@ fn the_second_head_warning_is_one_entry_of_the_warnings_array() {
     own(&ws, "other", "other\n", "another work");
     let doc = json(&fx.path, &["save", &id], 0);
     let warnings = doc["warnings"].as_array().unwrap();
-    assert_eq!(warnings.len(), 1, "{doc}");
+    // the save also leaves the earlier commit out, and says so after it
+    assert_eq!(warnings.len(), 2, "{doc}");
     assert_eq!(warnings[0]["code"], "previous-head-not-replaced", "{doc}");
+    assert_eq!(warnings[1]["code"], "commits-dropped", "{doc}");
 }
 
 fn tips(fx: &crate::common::Fx, id: &str) -> Vec<String> {

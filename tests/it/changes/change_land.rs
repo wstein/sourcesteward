@@ -1060,6 +1060,10 @@ fn a_rebase_that_was_quit_halfway_replaces_nothing() {
     assert!(out.status.success(), "{out:?}");
     git(&ws, &["rebase", "--quit"]);
     let doc = json(&fx.path, &["land", &id], 1);
+    assert_eq!(doc["error"]["code"], "commits-would-drop", "{doc}");
+    // also after an explicit save the quit run replaced nothing
+    json(&ws, &["save"], 0);
+    let doc = json(&fx.path, &["land", &id], 1);
     assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
     assert_eq!(main_head(&fx), base);
     assert!(live(&fx, &id));
@@ -1145,6 +1149,9 @@ fn a_commit_that_was_taken_over_counts_for_one_only() {
             assert!(out.status.success(), "{out:?}");
         }
         git(&ws, &["rebase", "--quit"]);
+        let doc = json(&fx.path, &["land", &id], 1);
+        assert_eq!(doc["error"]["code"], "commits-would-drop", "{doc}");
+        json(&ws, &["save"], 0);
         let doc = json(&fx.path, &["land", &id], 1);
         assert_eq!(doc["error"]["code"], "several-work-heads", "{doc}");
         assert_eq!(main_head(&fx), base);
