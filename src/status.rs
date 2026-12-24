@@ -1477,7 +1477,8 @@ fn open_change_reasons(changes: &Value) -> Vec<String> {
             Some("changes-requested") => found.insert("changes-requested"),
             Some("awaiting-clear") => found.insert("awaiting-clear"),
             Some("ready-to-land" | "ready-to-publish") => found.insert("ready-to-land"),
-            Some("blocked") => found.insert("blocked"),
+            // a postponed Change rests: there is nothing to act on
+            Some("blocked") if row["land_blocker"] != "postponed" => found.insert("blocked"),
             Some("unknown") => found.insert("change-unknown"),
             _ => false,
         };
@@ -2369,11 +2370,30 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
     if count == 0 && changes["landed_unpushed"].as_u64().unwrap_or(0) == 0 {
         return;
     }
-    out.push_str(&format!("    Open Changes: {count}\n"));
-    if let Some(phases) = changes["phases"]
-        .as_object()
-        .filter(|phases| !phases.is_empty())
-    {
+    // a postponed Change is named apart, as `change list` does
+    let resting: Vec<&Value> = changes["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["postponed"]["reason"].is_string())
+        .collect();
+    let mut phases = changes["phases"].as_object().cloned().unwrap_or_default();
+    for row in &resting {
+        let phase = row["phase"].as_str().unwrap_or("unknown");
+        match phases.get(phase).and_then(Value::as_u64) {
+            Some(n) if n > 1 => phases.insert(phase.to_owned(), (n - 1).into()),
+            _ => phases.remove(phase),
+        };
+    }
+    out.push_str(&format!(
+        "    Open Changes: {}",
+        count.saturating_sub(resting.len() as u64)
+    ));
+    if !resting.is_empty() {
+        out.push_str(&format!(", {} postponed", resting.len()));
+    }
+    out.push('\n');
+    if !phases.is_empty() {
         let summary = phases
             .iter()
             .map(|(phase, count)| format!("{phase}: {count}"))
@@ -2451,6 +2471,9 @@ pub(crate) fn render_open_changes(out: &mut String, changes: &Value) {
             }
             if let Some(why) = row["conflicts_unknown"].as_str() {
                 out.push_str(&format!(" · conflicts unknown: {}", esc(why)));
+            }
+            if let Some(reason) = row["postponed"]["reason"].as_str() {
+                out.push_str(&format!(" · postponed: {}", esc(reason)));
             }
             if row["workflow"]["next_action"] == "save" {
                 out.push_str(" · unsaved work");

@@ -1381,8 +1381,17 @@ fn render_body(doc: &Value) -> String {
     if let Some(subjects) = doc["subjects"].as_array() {
         let mut lines = Vec::new();
         for subject in subjects {
+            let postponed = subject["postponed"]["reason"]
+                .as_str()
+                .map(|reason| {
+                    format!(
+                        " · postponed: {}",
+                        crate::change::view::display_text(reason)
+                    )
+                })
+                .unwrap_or_default();
             lines.push(format!(
-                "{} {} ({}){}",
+                "{} {} ({}){}{postponed}",
                 shown_subject(subject),
                 text(subject, "title"),
                 text(subject, "phase"),
@@ -1644,6 +1653,8 @@ fn submittable(
     merged_ok: bool,
 ) -> Result<(String, ObjectId, &'static str)> {
     let subject = versions::resolve(ctx, change)?;
+    // first, as `land` does
+    crate::change::meta::require_not_postponed(&subject.change).map_err(gate_issue)?;
     let ps = subject.current(None)?;
     let history = store::read(
         &ctx.repo,
@@ -1888,7 +1899,7 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         .map(|view| view.owner.as_str())
         .filter(|owner| !owner.is_empty())
         .or(review.claimant.as_deref());
-    let next_action = if review.subject.change.closed {
+    let mut next_action = if review.subject.change.closed {
         "closed"
     } else if description["unsaved_head"].is_string() {
         "save"
@@ -1908,6 +1919,10 @@ fn workflow(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     } else {
         "commit"
     };
+    // `land` refuses it: nothing is ready until the state is ended
+    if next_action == "ready" && review.subject.change.postponed().is_some() {
+        next_action = "postponed";
+    }
     Ok(json!({
         "v":1, "owner":owner, "next_action":next_action,
         "head":review.subject.change.head.to_string(),
@@ -1960,6 +1975,10 @@ pub(super) fn phase(ctx: &Ctx, review: &Review<'_>) -> Result<&'static str> {
 
 /// What `land` and `publish` would refuse for the saved work, with their codes; the review is not part of it.
 fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static str> {
+    // the check of `land` itself, and first as there
+    if let Err(refusal) = crate::change::meta::require_not_postponed(change) {
+        return Some(refusal.code);
+    }
     let blocker = match proof::work_heads(ctx, change) {
         Ok(tips) => proof::head_blocker(&tips, change.head),
         Err(_) => Some("work-heads-unknown"),
@@ -1981,6 +2000,10 @@ fn blocker_text(ctx: &Ctx, change: &Change, code: &str) -> (String, String) {
     let id = &change.id;
     let short = |c: &gix::ObjectId| c.to_string()[..8].to_owned();
     match code {
+        "postponed" => match crate::change::meta::require_not_postponed(change) {
+            Err(refusal) => (refusal.message, refusal.next),
+            Ok(()) => (code.to_owned(), format!("stw change show {id}")),
+        },
         "conflicted" | "conflict-markers" | "invalid-conflict-record" => {
             match require_no_conflict(ctx, change, Vec::new(), change.head) {
                 Err(refusal) => (refusal.message, refusal.next),
@@ -2254,6 +2277,16 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
         "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
+    if result["phase"] == "blocked" {
+        let change = &review.subject.change;
+        let unsaved = result["workflow"]["unsaved_head"].is_string();
+        if let Some(code) = land_blocker(ctx, change, unsaved) {
+            let (reason, next) = blocker_text(ctx, change, code);
+            result["land_blocker"] = json!(code);
+            result["land_blocker_reason"] = json!(reason);
+            result["land_blocker_next"] = json!(next);
+        }
+    }
     if review
         .history
         .iter()
@@ -2343,6 +2376,8 @@ pub(super) fn attention(
         "open" if owner && (view.blocking() || view.assessment.verdict == "findings") => {
             "fix-findings"
         }
+        // nothing to deliver while it rests
+        "open" if view.ready() && review.subject.change.postponed().is_some() => return Ok(None),
         "open" if view.ready() => {
             if let Some(parent) = base_dependency(review, subjects)? {
                 let history = store::read(

@@ -394,7 +394,9 @@ Each item contains `id`, `title`, exact saved `head`, `phase`, `workflow`,
 `commit_count`, `net_diff` (`additions`, `deletions`, `files`), `base` (the recorded base commit),
 `worktree` (the path of the Change's worktree, null without one) and `claim` (`null` when nobody works on the
 Change, else `agent`, `model`, `role` (`author`, `reviewer`, `lander`, `human`, or `unknown` for a record from before
-roles), `since`, for the agent `human`, `git_name`, and `previous`), `author` (who started the Change, or `null`). The target of `land --into` is not part of the
+roles), `since`, for the agent `human`, `git_name`, and `previous`), `author` (who started the Change, or `null`) and
+`postponed` (`null`, or `{reason, since, by}` of a postponed Change). The text names postponed Changes apart from the open
+ones (`Open Changes: 2, 1 postponed`) and leaves them out of the phase summary; `count` and `phases` hold them. The target of `land --into` is not part of the
 record, so the item has no target field. The
 review projection is shared with the local review command. A null count
 or statistic is unknown. A truncated list has phase counts for the
@@ -406,13 +408,14 @@ reviewer. `awaiting-re-review`: a new patch set, an earlier reviewer, no vote on
 current patch set exists (a +1, or a CLEAR of the author or owner) but none blocks and none is a valid CLEAR; the
 `next_action` is `need-independent-clear`. `ready-to-land` (and `ready-to-publish`) only holds when the saved head is
 the one work head and no work is unsaved. Otherwise the phase is `blocked` and the item has `land_blocker` with the code
-that `land` refuses with: `several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`, or `unsaved`
+that `land` refuses with: `postponed` (the Change rests; `workflow.next_action` is `postponed`, not `ready`), `several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`, or `unsaved`
 (the worktree is ahead of the saved head). The text row ends with `land blocked: CODE`. Every item that does not land as it is
 also carries `land_blocker_reason` (one sentence, for example `2 work heads: 2bb0878d and 20dbdadc`) and `land_blocker_next` (the
 command that goes on, for example `stw change repair ID`); a Change that lands has none of the three fields. Two codes join the
 list above, for a Change that is not `blocked` by the heads: `waiting-for-base` (phase `waiting-for-base`; the reason names the
 base Change, the next command is `stw change land BASE`) and `review-outdated` (phase `awaiting-re-review` while an earlier patch
-set has a CLEAR; the reason names that head and the saved head). The fields are read-only (no write, no rebase) and additive,
+set has a CLEAR; the reason names that head and the saved head). `review status` gives a `blocked` subject the same three fields.
+The fields are read-only (no write, no rebase) and additive,
 `schema_version` stays 2. A null `commit_count` or
 `net_diff` comes with `stats_reason` (`several-work-heads`, `no-commits`, `work-head-mismatch`, `work-heads-unknown`,
 `foreign-commit`, `merge-commit`, `limit`, `time-budget`, `records-incomplete`, `diff-unavailable`, `unreadable`); the text row
@@ -439,7 +442,8 @@ than 100 open Changes). Nothing is cached on disk: `status` never writes.
 
 The `reasons` of a repository (and with it the `N of M need attention` line) also contain, once each and in this order,
 `unsaved` (an open Change has unsaved work), `changes-requested`, `awaiting-clear`, `ready-to-land` (also for
-`ready-to-publish`), `blocked` and `change-unknown` (a phase `unknown`). A Change that only waits for a review
+`ready-to-publish`), `blocked` (not for a
+`postponed` blocker) and `change-unknown` (a phase `unknown`). A Change that only waits for a review
 (`awaiting-review`, `awaiting-re-review`), is a draft, or waits for its base asks nothing.
 `changes-unknown` (see above) stands before this list: it is about changes that were not read.
 
