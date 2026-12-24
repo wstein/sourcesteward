@@ -409,18 +409,24 @@ pub struct Closed {
     pub expires_at: u64,
     pub recovery_ref: String,
     pub remote_branch: Option<Value>,
+    /// Commits of a landed change that its landed list leaves out, for they have no `Stw-Id` line.
+    pub unlisted: Vec<String>,
 }
 
 impl Closed {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "trash": self.trash.as_deref().map(p2s),
             "process_check": self.process_check,
             "worktree_removed": self.worktree_removed,
             "expires_at": self.expires_at,
             "recovery_ref": self.recovery_ref,
             "remote_branch": self.remote_branch,
-        })
+        });
+        if !self.unlisted.is_empty() {
+            out["unlisted"] = json!(self.unlisted);
+        }
+        out
     }
 
     pub fn text(&self) -> String {
@@ -429,6 +435,12 @@ impl Closed {
             out.push_str(&format!(
                 "worktree moved to the trash: {}\n",
                 trash.display()
+            ));
+        }
+        if !self.unlisted.is_empty() {
+            out.push_str(&format!(
+                "not listed as landed, for they have no Stw-Id line: {}\n",
+                self.unlisted.join(" ")
             ));
         }
         if self.process_check == "UNKNOWN" {
@@ -517,6 +529,7 @@ pub fn close(
         trashed = Some((ws.to_path_buf(), to));
     }
 
+    let mut unlisted = Vec::new();
     let recorded = stopped().and_then(|()| {
         let prior = change.status().to_string();
         let mut record = change.clone();
@@ -539,11 +552,15 @@ pub fn close(
                 "land"
             };
             let target = proof["target_ref"].as_str().unwrap_or_default();
-            let tips = super::proof::work_heads(ctx, &record)?;
             // a list that cannot be formed does not keep the change open: the walk of the head still lists it
-            if let Ok(Some(fact)) =
-                super::membership::landed_fact(ctx, &record, &tips, target, why)
-            {
+            if let Ok(tips) = super::proof::work_heads(ctx, &record) {
+                unlisted = super::membership::unlisted(ctx, &record, &tips, target)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect();
+            }
+            if let Ok(Some(fact)) = super::membership::landed_fact(ctx, &record, target, why) {
                 record.add_fact("commits", fact);
             }
         }
@@ -571,6 +588,7 @@ pub fn close(
         remote_branch: change
             .published()
             .map(|p| json!({"remote": p["remote"], "branch": p["branch"]})),
+        unlisted,
     })
 }
 

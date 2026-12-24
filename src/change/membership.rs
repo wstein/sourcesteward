@@ -34,7 +34,7 @@ pub(crate) struct Owner {
     pub source: Source,
     /// More than one: the records disagree.
     pub ids: Vec<String>,
-    /// Ids of the trailer that the record does not confirm (for `stw doctor records`).
+    /// Ids of the trailer that the record does not confirm.
     #[allow(dead_code)]
     pub conflict: Vec<String>,
 }
@@ -149,66 +149,67 @@ impl Membership {
     }
 }
 
-/// Commits from a tip down to a base that the walk for the landed list looks at.
-const LANDED_LIMIT: usize = 10_000;
-
-/// The `commits` fact of a change that lands in `target_ref`: the numbers its commits have there. A commit of the
-/// own line that the target lacks was rebased or squashed; then the commits above the base on the target that name
-/// only this change stand for it. A commit without a `Stw-Id` counts when it is above the oldest one that has the
-/// line, so a base that is older than the work does not take commits of the target along.
+/// The `commits` fact of a change that lands in `target_ref`: the numbers its commits have there, which are the
+/// commits of the target above the base that name this change and no other. A commit without a `Stw-Id` line is never
+/// listed: that the change has it on its walk does not say that it is the change's own (a commit of the target under a
+/// base that stayed), and a listed number is permanent. [`unlisted`] names those that may be own.
 pub(super) fn landed_fact(
     ctx: &Ctx,
     change: &Change,
-    tips: &[ObjectId],
     target_ref: &str,
     why: &str,
 ) -> Result<Option<Value>> {
     let Some(target) = ctx.reference(target_ref)? else {
         return Ok(None);
     };
-    let bases: BTreeSet<ObjectId> = change
-        .facts("base")
-        .filter_map(|f| ObjectId::from_hex(f["v"].as_str()?.as_bytes()).ok())
-        .collect();
+    let mut shas = Vec::new();
+    for commit in crate::repo::range_commits(&ctx.repo, target, change.base()?)? {
+        if trailer::names_only(ctx, &change.id, commit)? {
+            shas.push(commit.to_string());
+        }
+    }
+    Ok((!shas.is_empty()).then(|| json!({"v": shas, "target": target_ref, "why": why})))
+}
+
+/// The commits of the work of a landing change that the target has, that have no `Stw-Id` line and that no other
+/// record lists: the landed list leaves them out, so the landing names them.
+pub(super) fn unlisted(
+    ctx: &Ctx,
+    change: &Change,
+    tips: &[ObjectId],
+    target_ref: &str,
+) -> Result<Vec<ObjectId>> {
+    let Some(target) = ctx.reference(target_ref)? else {
+        return Ok(Vec::new());
+    };
     let base = change.base()?;
-    let mut listed = Vec::new();
+    let mut without = BTreeSet::new();
     for tip in tips {
-        let mut line = Vec::new();
-        let mut at = *tip;
-        while !bases.contains(&at) && line.len() < LANDED_LIMIT {
-            let commit = ctx.repo.find_commit(at)?;
-            let mut parents = commit.parent_ids();
-            let parent = parents.next();
-            line.push((at, parents.next().is_some()));
-            match parent {
-                Some(parent) => at = parent.detach(),
-                None => break,
-            }
-        }
-        let mut oldest = 0;
-        for (index, (commit, _)) in line.iter().enumerate() {
-            if trailer::names_only(ctx, &change.id, *commit)? {
-                oldest = index + 1;
-            }
-        }
-        for (commit, merge) in line.into_iter().take(oldest) {
-            if !merge
-                && !trailer::has_foreign(ctx, &change.id, commit)?
+        for commit in crate::repo::range_commits(&ctx.repo, *tip, base)? {
+            if ctx.repo.find_commit(commit)?.parent_ids().count() < 2
+                && trailer::lacks_trailer(ctx, commit)?
                 && crate::repo::is_ancestor(&ctx.repo, commit, target)?
             {
-                listed.push(commit);
+                without.insert(commit);
             }
         }
     }
-    for commit in crate::repo::range_commits(&ctx.repo, target, base)? {
-        if trailer::names_only(ctx, &change.id, commit)? {
-            listed.push(commit);
+    if without.is_empty() {
+        return Ok(Vec::new());
+    }
+    let membership = Membership::read(ctx)?;
+    let mut out = Vec::new();
+    for commit in without {
+        if membership
+            .of(ctx, commit)?
+            .ids
+            .iter()
+            .all(|id| *id == change.id)
+        {
+            out.push(commit);
         }
     }
-    let mut seen = BTreeSet::new();
-    listed.retain(|commit| seen.insert(*commit));
-    let shas: Vec<String> = listed.iter().map(ToString::to_string).collect();
-    Ok((!shas.is_empty()).then(|| json!({"v": shas, "target": target_ref, "why": why})))
+    Ok(out)
 }
 
 /// For the commits of a topic report: the change that the record decides, else `None` and the line of the message

@@ -1,11 +1,12 @@
 //! Which change a commit belongs to: the records first, the `Stw-Id` trailer only without them; and the commits a
 //! record lists when its change lands.
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json, record, start, stw};
+use super::change::{commit, fixture, gcommit, git, json, record, start, stw};
 use super::change_rebase::{repo, saved, upstream, FILE};
 use crate::common::Fx;
 
@@ -339,4 +340,253 @@ fn a_commit_without_a_line_that_a_saved_head_only_holds_keeps_the_base() {
     start_at(&fx, &plain);
     let doc = moved_onto(&fx, &ws, &id, &plain);
     assert_eq!(base_of(&fx, &id), main, "{doc}");
+}
+
+/// The subjects of the commits that the `commits` facts of a closed record list, each once.
+fn listed_subjects(fx: &Fx, id: &str) -> BTreeSet<String> {
+    let record = closed(fx, id);
+    facts(&record, "commits")
+        .iter()
+        .flat_map(|fact| fact["v"].as_array().unwrap())
+        .map(|sha| {
+            git(
+                &fx.path,
+                &["log", "-1", "--format=%s", sha.as_str().unwrap()],
+            )
+        })
+        .collect()
+}
+
+/// A commit that is on its way below or beside the own work.
+#[derive(Clone, Copy, Debug)]
+enum Extra {
+    /// Own work, with the line of the change.
+    Own,
+    /// A commit of the target with the line of another change.
+    Foreign,
+    /// A commit of the target without a line.
+    Plain,
+}
+
+/// Make the extra commit; one of the target goes below the own work when `under`.
+fn extra(fx: &Fx, ws: &Path, id: &str, kind: Extra, under: bool) {
+    match kind {
+        Extra::Own => {
+            commit(ws, "extra", "e\n", "extra");
+        }
+        Extra::Foreign => {
+            commit(&fx.path, "extra", "e\n", "foreign\n\nStw-Id: ZZZZZZZZZZZZ");
+        }
+        Extra::Plain => {
+            commit(&fx.path, "extra", "e\n", "plain");
+        }
+    }
+    if under && !matches!(kind, Extra::Own) {
+        git(ws, &["rebase", "-q", "main"]);
+    }
+    json(&fx.path, &["save", id], 0);
+}
+
+#[test]
+fn the_landed_list_holds_no_foreign_commit_and_every_own_one() {
+    let kinds = [Extra::Own, Extra::Foreign, Extra::Plain];
+    let ways = ["first", "reopened", "into", "upstream", "rebase", "resolve"];
+    for (way, kind) in ways
+        .iter()
+        .flat_map(|w| kinds.iter().map(move |k| (*w, *k)))
+    {
+        let fx = repo();
+        let start_of_main = git(&fx.path, &["rev-parse", "main"]);
+        let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+        let mut own = BTreeSet::from(["Work".to_string()]);
+        if matches!(kind, Extra::Own) {
+            own.insert("extra".to_string());
+        }
+        match way {
+            "first" => {
+                extra(&fx, &ws, &id, kind, true);
+                json(&fx.path, &["land", &id], 0);
+            }
+            "reopened" => {
+                json(&fx.path, &["land", &id], 0);
+                json(&fx.path, &["reopen", &id], 0);
+                extra(&fx, &ws, &id, kind, true);
+                commit(&ws, "two", "2\n", "two");
+                json(&fx.path, &["save", &id], 0);
+                json(&fx.path, &["land", &id], 0);
+                own.insert("two".to_string());
+            }
+            "into" => {
+                git(&fx.path, &["branch", "release", "main"]);
+                extra(&fx, &ws, &id, kind, true);
+                json(&fx.path, &["land", &id, "--into", "refs/heads/release"], 0);
+            }
+            "upstream" => {
+                extra(&fx, &ws, &id, kind, true);
+                let head = git(&ws, &["rev-parse", "HEAD"]);
+                fx.set_origin_url("/nowhere");
+                git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
+                git(&fx.path, &["reset", "-q", "--hard", &start_of_main]);
+                json(&fx.path, &["land", &id], 0);
+                assert_eq!(git(&fx.path, &["rev-parse", "main"]), head, "{kind:?}");
+            }
+            "rebase" => {
+                extra(&fx, &ws, &id, kind, false);
+                upstream(&fx, "up", "up\n");
+                json(&fx.path, &["rebase", &id], 0);
+                json(&fx.path, &["land", &id], 0);
+            }
+            _ => {
+                extra(&fx, &ws, &id, kind, false);
+                upstream(&fx, "f", &FILE.replace("two", "upstream"));
+                json(&fx.path, &["rebase", &id], 0);
+                json(&fx.path, &["resolve", &id], 0);
+                fs::write(ws.join("f"), FILE.replace("two", "solved")).unwrap();
+                json(&fx.path, &["resolve", &id, "--done"], 0);
+                json(&fx.path, &["land", &id], 0);
+            }
+        }
+        assert_eq!(listed_subjects(&fx, &id), own, "{way} {kind:?}");
+    }
+}
+
+#[test]
+fn a_landing_names_the_commits_without_a_line_that_no_record_lists() {
+    for held in [false, true] {
+        let fx = fixture();
+        let main = git(&fx.path, &["rev-parse", "main"]);
+        // the own commit of a change that was merged by hand, before any save added the line
+        let (id, ws) = start(&fx.path);
+        let plain = gcommit(&ws, "one", "1\n", "one");
+        if held {
+            let (other, _) = start(&fx.path);
+            set_head(&fx, &other, &plain);
+            assert_eq!(base_of(&fx, &other), main);
+        }
+        git(&fx.path, &["merge", "-q", "--ff-only", &plain]);
+        let doc = json(&fx.path, &["land", &id], 0);
+        let named = if held {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!([plain])
+        };
+        assert_eq!(doc["unlisted"], named, "{doc}");
+        assert!(facts(&closed(&fx, &id), "commits").is_empty(), "{doc}");
+    }
+}
+
+/// Replace the record of an open change.
+fn write_record(fx: &Fx, id: &str, meta: &str) {
+    let file = fx.path.join(".git/record.json");
+    fs::write(&file, meta).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+}
+
+#[test]
+fn reconcile_counts_no_commit_of_the_record_that_names_another_change() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let lined = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let tree = git(&ws, &["rev-parse", &format!("{lined}^{{tree}}")]);
+    let line = "one\n\nStw-Id: ZZZZZZZZZZZZ";
+    let other = git(&ws, &["commit-tree", &tree, "-p", &main, "-m", line]);
+    write_record(
+        &fx,
+        &id,
+        &record(&fx, &id).to_string().replace(&lined, &other),
+    );
+    set_head(&fx, &id, &other);
+    git(&ws, &["checkout", "-q", "--detach", &other]);
+    git(&ws, &["reflog", "expire", "--expire=all", "--all"]);
+    fs::remove_file(fx.path.join(format!(".git/stw/changes/{id}.json"))).unwrap();
+    commit(&fx.path, "other", "o\n", "main moves");
+    git(&fx.path, &["cherry-pick", &other]);
+    let line = format!("one\n\nStw-Id: {id}");
+    git(&fx.path, &["commit", "-q", "--amend", "-m", &line]);
+    let doc = json(
+        &fx.path,
+        &["reconcile", &id, "--into", "refs/heads/main"],
+        0,
+    );
+    assert_eq!(doc["reconciled"], 0, "{doc}");
+}
+
+#[test]
+fn reconcile_takes_a_commit_of_the_target_that_the_record_lists_as_landed() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let one = commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    commit(&fx.path, "other", "o\n", "main moves");
+    git(&fx.path, &["cherry-pick", &one]);
+    git(&fx.path, &["commit", "-q", "--amend", "-m", "one, no line"]);
+    let there = git(&fx.path, &["rev-parse", "main"]);
+    let mut meta = record(&fx, &id);
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"k": "commits", "v": [there], "why": "derived"}));
+    write_record(&fx, &id, &meta.to_string());
+    fs::remove_file(fx.path.join(format!(".git/stw/changes/{id}.json"))).unwrap();
+    let doc = json(
+        &fx.path,
+        &["reconcile", &id, "--into", "refs/heads/main"],
+        0,
+    );
+    assert_eq!(doc["reconciled"], 1, "{doc}");
+}
+
+#[test]
+fn a_landing_is_not_taken_back_by_undo_and_reopen_keeps_its_list() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["land", &id], 0);
+    let before = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/recovery/{id}/meta")],
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["undo", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "nothing-to-undo", "{doc}");
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/recovery/{id}/meta")]
+        ),
+        before
+    );
+    // the way back opens the change; the target keeps the commits, and the record keeps their numbers
+    json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(
+        facts(&record(&fx, &id), "commits")[0]["v"],
+        serde_json::json!(main_commits(&fx, 1))
+    );
+}
+
+#[test]
+fn the_record_of_a_landed_change_is_not_sent_by_data_push() {
+    let fx = fixture();
+    let dir = crate::common::tempdir();
+    let bare = dir.path().join("remote.git");
+    let bare_arg = bare.to_str().unwrap();
+    git(&fx.path, &["init", "-q", "--bare", bare_arg]);
+    fx.set_origin_url(bare_arg);
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["land", &id], 0);
+    let (code, doc) = super::data_store::data(&fx.path, &["push"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(git(&bare, &["for-each-ref", "refs/stw"]), "", "{doc}");
+    assert_eq!(landed(&fx, &id), main_commits(&fx, 1));
 }
