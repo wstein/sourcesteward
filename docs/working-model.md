@@ -28,6 +28,48 @@ A Change that is no longer wanted is closed without landing: `stw change abandon
 [Close and reopen a Change](worktrees-and-handoff.md#close-and-reopen-a-change). Rework after a review is a new commit
 and a new `stw change save`; the saved head is the next patch set.
 
+## The life of a commit and of a Change
+
+A commit of a Change goes from the worktree to the target branch in these steps.
+
+```text
+file edits in the worktree             uncommitted
+  |  stw change commit
+  v
+commit on the detached HEAD            committed, not saved: only the worktree holds it
+  |  stw change save
+  v
+saved head of the Change               the next patch set; the heads before it are kept
+  |  stw review start
+  v
+review of that patch set
+  |-- findings ----> new commit, save: the next patch set, reviewed again
+  |-- CLEAR
+  v
+stw change land                        the target branch moves, fast-forward only
+  |  git push                          land does not push
+  v
+remote branch
+```
+
+`stw review start`, `stw change prepare`, `stw change rebase`, `stw change land` and `stw change publish` save first by
+themselves. They do so only when the worktree is clean, detached and in no Git operation, and its HEAD was moved by new
+or rewritten work. A save never takes uncommitted edits. `land` asks for the CLEAR only with `--reviewed`, which needs
+the exact head and target. The guide describes this auto-save under
+[Fold into a Change](worktrees-and-handoff.md#fold-into-a-change-stw-change-absorb).
+
+The Change that holds these commits has three states.
+
+```text
+stw change start
+  v
+open          commit, save, review, rework: any number of times
+  |-- stw change land ------> landed
+  |-- stw change abandon ---> abandoned
+
+landed or abandoned -- stw change reopen --> open
+```
+
 ## Work-head takeover detection
 
 A kept commit can stop counting as a separate work head when another tip appears to have taken it over.

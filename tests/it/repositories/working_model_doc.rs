@@ -34,8 +34,12 @@ fn stw_lines(text: &str) -> Vec<String> {
             continue;
         }
         if in_block {
-            if line.starts_with("stw ") {
-                lines.push(line.to_string());
+            // a diagram has commands behind its lines and arrows; two spaces, ` (` or an arrow end a command there
+            if let Some(start) = line.find("stw ") {
+                let command = &line[start..];
+                let end = ["  ", " (", " -->", " ---"].map(|mark| command.find(mark));
+                let end = end.into_iter().flatten().min().unwrap_or(command.len());
+                lines.push(command[..end].to_string());
             }
             continue;
         }
@@ -146,4 +150,70 @@ fn the_glossary_is_one_list_in_alphabetical_order() {
     let mut sorted = terms.clone();
     sorted.sort();
     assert_eq!(terms, sorted);
+}
+
+/// The text blocks of the section under the heading `## title`.
+fn diagrams_of(text: &str, title: &str) -> String {
+    let heading = format!("## {title}");
+    let section: Vec<&str> = text
+        .lines()
+        .skip_while(|line| *line != heading)
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    section
+        .join("\n")
+        .split("```")
+        .skip(1)
+        .step_by(2)
+        .filter(|block| block.starts_with("text\n"))
+        .collect()
+}
+
+#[test]
+fn the_working_model_draws_the_life_of_a_commit_and_of_a_change() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/working-model.md");
+    let text = fs::read_to_string(path).unwrap();
+    let drawn = diagrams_of(&text, "The life of a commit and of a Change");
+    for step in [
+        "uncommitted",
+        "committed, not saved",
+        "stw change commit",
+        "stw change save",
+        "patch set",
+        "stw review start",
+        "findings",
+        "CLEAR",
+        "stw change land",
+        "git push",
+        "open",
+        "landed",
+        "abandoned",
+        "stw change reopen",
+    ] {
+        assert!(drawn.contains(step), "the diagrams lack `{step}`");
+    }
+}
+
+#[test]
+fn the_glossary_explains_save_and_links_the_diagrams() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/glossary.md");
+    let text = fs::read_to_string(path).unwrap();
+    let entry: String = text
+        .lines()
+        .skip_while(|line| !line.starts_with("- **save**:"))
+        .enumerate()
+        .take_while(|(row, line)| *row == 0 || line.starts_with("  "))
+        .map(|(_, line)| format!("{} ", line.trim()))
+        .collect();
+    for part in [
+        "patch set",
+        "stw change save",
+        "(working-model.md#the-life-of-a-commit-and-of-a-change)",
+    ] {
+        assert!(
+            entry.contains(part),
+            "the entry of save lacks `{part}`: {entry}"
+        );
+    }
 }

@@ -35,6 +35,9 @@ The terms of `stw`, with one place each where the details are. A term marked **p
   See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 - **review request**: the open entry that asks for a review of a saved head. `stw review start` writes it, with or
   without a named reviewer. See [Review](working-model.md#review).
+- **save**: makes the head of a Change's worktree the saved head of the Change, its next patch set: `stw change save`.
+  It takes commits, not uncommitted edits, and pushes nothing.
+  See [The life of a commit and of a Change](working-model.md#the-life-of-a-commit-and-of-a-change).
 - **saved commits (stand)**: the saved state of a Change: its commits from the base to the head that `stw change save`
   recorded last. `stw undo` goes back to the stand before; the first one has none before it (`saved-since`).
   See [A saved stand](cleanup-and-recovery.md#a-saved-stand).
