@@ -377,7 +377,7 @@ fn a_local_config_key_that_runs_a_command_gives_unsupported_with_the_key_and_sta
 }
 
 /// openpty: a terminal pair, for tests of the terminal-dependent process group.
-fn pty() -> (std::fs::File, std::fs::File) {
+pub(crate) fn pty() -> (std::fs::File, std::fs::File) {
     use std::os::fd::FromRawFd;
     let (mut m, mut s) = (0, 0);
     // SAFETY: openpty fills two new file descriptors that this function then owns.

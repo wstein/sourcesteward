@@ -334,9 +334,12 @@ signer.
 The rebase and the merge of `sync` are written by Git, which signs them. stw checks the setting as above and refuses
 before anything moves, says `--gpg-sign` on the command line and gives Git the config files and the signer the
 environment as for `change commit`. Where Git cannot sign, stw aborts the rebase or merge (`signing-failed`): branch,
-files and autostash are as before, and stw puts the index back, so that what was staged is staged again. Ctrl-C,
-SIGTERM and a closed terminal while Git signs are taken back the same way; stw says so and ends by the signal. A
-conflict stays in progress, and `git rebase --continue` signs.
+files and autostash are as before, and stw puts the index back, so that what was staged is staged again. Where the
+autostash does not come back to the files, stw says so, leaves the index alone and names `git stash list`. Ctrl-C and a
+closed terminal reach Git as well: stw takes the run back the same way, says so and ends by the signal; a second Ctrl-C
+does not stop that. A signal sent to stw alone, for example `SIGTERM`, does not stop Git: stw waits for Git to end,
+then takes back what Git could not finish or says that the run was done, and ends by the signal. A conflict stays in
+progress, and `git rebase --continue` signs.
 
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change

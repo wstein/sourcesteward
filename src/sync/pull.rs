@@ -180,10 +180,7 @@ pub fn apply(
         o.journal = Some(j.note(i));
         return o;
     }
-    // the autostash of git gives back files, not what was staged: the index is kept to be put back
-    let staged = (sign && autostash)
-        .then(|| std::fs::read(repo.index_path()).ok())
-        .flatten();
+    let kept = (sign && autostash).then(|| Kept::of(&repo));
     // Ctrl-C or a closed terminal while the signer waits must not leave the rebase or merge open without a word
     let caught = sign.then(crate::signals::catch);
     let ran = git_runner::shared().run(&r.path, op);
@@ -212,7 +209,7 @@ pub fn apply(
                 &r.path,
                 mode,
                 head,
-                staged.as_deref(),
+                kept.as_ref(),
                 "interrupted",
                 "git was stopped",
             );
@@ -249,7 +246,7 @@ pub fn apply(
         // no conflict: Git was to sign and wrote no commit
         Err(ref e) if unfinished(e, sign, unmerged(&r.path)).is_some() => {
             let (code, said) = unfinished(e, sign, false).unwrap_or(("git-failed", e.to_string()));
-            let mut f = take_back(&r.path, mode, head, staged.as_deref(), code, &said);
+            let mut f = take_back(&r.path, mode, head, kept.as_ref(), code, &said);
             if let GitError::Exit { stderr, .. } = e {
                 f.detail = Some(detail_of(stderr));
             }
@@ -332,6 +329,58 @@ fn unfinished(error: &GitError, sign: bool, conflicted: bool) -> Option<(&'stati
     }
 }
 
+/// What an autostash has to give back: the index, and each changed tracked file as it is before the run.
+struct Kept {
+    index: Option<Vec<u8>>,
+    /// `None` when the changed files could not be listed.
+    files: Option<Vec<(std::path::PathBuf, Option<(bool, Vec<u8>)>)>>,
+}
+
+impl Kept {
+    fn of(repo: &gix::Repository) -> Self {
+        let files = repo.workdir().and_then(|root| {
+            let changes = status::changes_opts(repo, false, true).ok()?;
+            changes
+                .paths
+                .iter()
+                .map(|path| {
+                    use gix::bstr::ByteSlice as _;
+                    let path = root.join(gix::path::from_bstr(path.as_bstr()).ok()?);
+                    let content = content(&path);
+                    Some((path, content))
+                })
+                .collect()
+        });
+        Self {
+            index: std::fs::read(repo.index_path()).ok(),
+            files,
+        }
+    }
+
+    /// Whether every changed file is as it was: an abort that was stopped, or one that could not apply the
+    /// autostash, leaves them as the commit has them.
+    fn is_back(&self) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| files.iter().all(|(path, was)| content(path) == *was))
+    }
+}
+
+/// The executable bit and the bytes of a file, the target of a link; `None` for what is neither.
+fn content(path: &std::path::Path) -> Option<(bool, Vec<u8>)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.is_symlink() {
+        let target = std::fs::read_link(path).ok()?;
+        return Some((false, target.into_os_string().into_encoded_bytes()));
+    }
+    let executable = meta.permissions().mode() & 0o100 != 0;
+    meta.is_file()
+        .then(|| std::fs::read(path).ok())
+        .flatten()
+        .map(|bytes| (executable, bytes))
+}
+
 /// Write the index of before the run over the one of now: the files are the same, what is staged is not.
 fn put_back(path: &std::path::Path, index: &[u8]) -> std::result::Result<(), String> {
     let repo = repo::open(path).map_err(|e| e.to_string())?;
@@ -366,7 +415,7 @@ fn take_back(
     path: &std::path::Path,
     mode: Diverged,
     head: gix::ObjectId,
-    staged: Option<&[u8]>,
+    kept: Option<&Kept>,
     code: &str,
     said: &str,
 ) -> Outcome {
@@ -388,8 +437,14 @@ fn take_back(
             .ok()
             .and_then(|a| status::head_facts(&a).ok())
             .is_some_and(|f| f.head == Some(head));
-    let left = if back {
-        match staged
+    let left = if back && kept.is_some_and(|kept| !kept.is_back()) {
+        format!(
+            "the {verb} was taken back, but not all your changes are in the files again; \
+             see git stash list and git status"
+        )
+    } else if back {
+        match kept
+            .and_then(|kept| kept.index.as_deref())
             .filter(|_| !unmerged(path))
             .map(|index| put_back(path, index))
         {

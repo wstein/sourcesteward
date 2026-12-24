@@ -2340,7 +2340,9 @@ impl Runner {
                 | WorktreeOp::ResetBeside { .. },
             )
             | Op::ResetKeep { .. }
-            | Op::LandFastForward { .. } => GroupMode::Own,
+            | Op::LandFastForward { .. }
+            // the second Ctrl-C must not reach the Git that takes a run back
+            | Op::SyncAbort { .. } => GroupMode::Own,
             _ => self.group,
         };
         let (status, stdout, stderr) = self.exec_in(

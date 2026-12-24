@@ -90,13 +90,19 @@ impl D {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
+        self.run_on(Stdio::null(), args, env)
+    }
+
+    fn run_on(&self, stdin: Stdio, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
+        // its own group, as at a terminal: what is sent to the group is sent to stw and what runs with it
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
             .fixture_env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &self.w.home)
             .env("STW_KEYCHAIN_SERVICE", "stw-test-no-such-service")
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .current_dir(&self.w.base);
         for (name, value) in env {
             command.env(name, value);
@@ -273,6 +279,99 @@ fn an_interrupt_while_the_signer_waits_is_taken_back() {
         assert_eq!(out.status.signal(), Some(2), "{out:?}");
         assert!(said.contains("interrupted"), "{said}");
         assert!(said.contains("nothing was changed"), "{said}");
+        assert_eq!(d.state(), before, "{flag}: {said}");
+    }
+}
+
+/// A signer that sends stw and everything below it `SIGINT`, as one Ctrl-C does.
+const CTRL_C: &str = "#!/bin/sh\np=$PPID; below=\nwhile [ \"$(ps -o comm= -p $p)\" != stw ]; do\n  below=\"$below $p\"\n  \
+                      p=$(ps -o ppid= -p $p | tr -d ' '); [ \"$p\" -gt 1 ] || exit 3\ndone\n";
+
+impl D {
+    /// A `git` in front of the real one that runs `python` (with `git` naming the real one) before an `--abort`, and
+    /// the `PATH` that finds it.
+    fn wrapped(&self, python: &str) -> std::ffi::OsString {
+        let path = std::env::var_os("PATH").unwrap();
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .unwrap();
+        let bin = self.w.p("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("git");
+        fs::write(
+            &program,
+            format!(
+                "#!/usr/bin/env python3\nimport os, signal, subprocess, sys, time\ngit = {real:?}\n\
+                 if '--abort' in sys.argv:\n{python}\nos.execv(git, [git] + sys.argv[1:])\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap()
+    }
+
+    /// `staged` in `base.txt` and a signer that runs `after` once it has found stw.
+    fn interrupting(&self, after: &str) -> String {
+        self.global(0);
+        fs::write(self.w.p("signer"), format!("{CTRL_C}{after}exit 1\n")).unwrap();
+        fs::write(self.ws.join("base.txt"), "staged\n").unwrap();
+        self.w.git(&self.ws, &["add", "base.txt"]);
+        self.state()
+    }
+}
+
+/// A second Ctrl-C while stw takes the run back reaches stw, not the Git that does it.
+#[test]
+fn a_second_interrupt_does_not_stop_the_take_back() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        let before = d.interrupting("kill -INT $p; kill -INT $below\n");
+        let path = d.wrapped(
+            "    signal.signal(signal.SIGINT, signal.SIG_DFL)\n    \
+             os.killpg(os.getppid(), signal.SIGINT)\n    time.sleep(0.3)",
+        );
+        // at a terminal Git runs in the group of stw
+        let (_master, terminal) = crate::git_operations::remote_kinds::pty();
+        let out = d.run_on(terminal.into(), &[flag, "--autostash"], &[("PATH", &path)]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(2), "{out:?}");
+        assert!(said.contains("nothing was changed"), "{flag}: {said}");
+        assert_eq!(d.state(), before, "{flag}: {said}");
+    }
+}
+
+/// An abort that leaves the autostash in the stash is said, and the index is left alone.
+#[test]
+fn a_take_back_without_the_autostash_says_where_the_changes_are() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        d.interrupting("");
+        let path = d.wrapped(
+            "    done = subprocess.call([git] + sys.argv[1:])\n    \
+             subprocess.call([git, 'stash', 'push', '-q'])\n    sys.exit(done)",
+        );
+        let (code, r) = d.sync(&[flag, "--autostash"], &[("PATH", &path)]);
+        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+        let error = r["error"].as_str().unwrap();
+        assert!(!error.contains("nothing was changed"), "{flag}: {r}");
+        assert!(error.contains("git stash list"), "{flag}: {r}");
+        let staged = d.w.git(&d.ws, &["diff", "--cached", "--name-only"]);
+        assert!(staged.trim().is_empty(), "{flag}: {staged}");
+    }
+}
+
+/// Git ends by the signal and stw sees it a moment later.
+#[test]
+fn an_interrupt_that_reaches_stw_after_git_has_ended_is_taken_back() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        let before =
+            d.interrupting("kill -INT $below\n(sleep 0.2; kill -INT $p) >/dev/null 2>&1 &\n");
+        let out = d.run(&[flag, "--autostash"], &[]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(2), "{out:?}");
+        assert!(said.contains("nothing was changed"), "{flag}: {said}");
         assert_eq!(d.state(), before, "{flag}: {said}");
     }
 }
