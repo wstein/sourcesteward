@@ -964,3 +964,34 @@ fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
         assert_eq!(read(&above, "f"), marked);
     }
 }
+
+#[test]
+fn the_middle_change_must_first_carry_the_latest_lower_head() {
+    let fx = repo();
+    let (a, ws, first) = saved(&fx, "first", "old\n");
+    let (b, _, second) = on_top(&fx, &first, "second");
+    let (c, top, head) = on_top(&fx, &second, "third");
+    let amend = |what: &str| {
+        std::fs::write(ws.join("first"), what).unwrap();
+        git(&ws, &["commit", "-qa", "--amend", "--no-edit"]);
+        change(&ws, &["save", &a], 0);
+    };
+    amend("fixed\n");
+    change(&fx.path, &["rebase", &b], 0);
+    amend("latest\n");
+    let refused = change(&fx.path, &["rebase", &c], 1);
+    assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
+    assert_eq!(
+        refused["error"]["next"],
+        format!("stw change rebase {b}"),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["message"].as_str().unwrap().contains(&a),
+        "{refused}"
+    );
+    assert_eq!(git(&top, &["rev-parse", "HEAD"]), head);
+    change(&fx.path, &["rebase", &b], 0);
+    change(&fx.path, &["rebase", &c], 0);
+    assert_eq!(read(&top, "first"), "latest\n");
+}
