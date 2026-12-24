@@ -228,6 +228,8 @@ fn json_field_names_are_the_documented_ones() {
             "review",
             "review_state",
             "hints",
+            "retarget",
+            "retarget_reason",
             "base",
             "default_branch",
             "merge_state"
