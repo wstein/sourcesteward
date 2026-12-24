@@ -189,10 +189,20 @@ impl Held {
                 }
             }
         }
-        let made = match ctx.load(cid).map(|change| ctx.worktree_state(&change)) {
-            Ok(Worktree::Ok { admin, .. }) => super::edges::made_here(&admin),
-            _ => BTreeSet::new(),
-        };
+        let mut made = BTreeSet::new();
+        if let Ok(change) = ctx.load(cid) {
+            if let Worktree::Ok { admin, .. } = ctx.worktree_state(&change) {
+                made = super::edges::made_here(&admin);
+            }
+            // what the record lists with this Change's line stays its own when the reflog has expired; an older
+            // base can make the record list work of others, which has no such line
+            let mut memo = lookup::WalkMemo::default();
+            for commit in lookup::walked(ctx, &change, &mut memo).unwrap_or_default() {
+                if names_only(ctx, cid, commit)? {
+                    made.insert(commit);
+                }
+            }
+        }
         Ok(Held { main, side, made })
     }
 
@@ -375,6 +385,47 @@ fn listed_up_to(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<BTreeSet<ObjectI
                 out.extend(lookup::walked(ctx, &change, &mut memo).unwrap_or_default());
             }
         }
+    }
+    Ok(out)
+}
+
+/// The commits on the first-parent line from `head` down to `floor` that only a branch keeps out of the change: not
+/// made in its worktree, not listed by it, not on `main` or `master`. Listed are those that name the change, and
+/// those without a `Stw-Id` line above `base`; `save` stamps neither.
+pub(super) fn held_apart(
+    ctx: &Ctx,
+    cid: &str,
+    floor: ObjectId,
+    base: ObjectId,
+    head: ObjectId,
+) -> Result<Vec<ObjectId>> {
+    let held = Held::read(ctx, cid)?;
+    let lower = listed_up_to(ctx, cid, head)?;
+    let mut out = Vec::new();
+    let mut above_base = true;
+    let mut at = head;
+    for _ in 0..REVIEW_LIMIT {
+        if at == floor {
+            break;
+        }
+        above_base &= at != base;
+        let mut on_main = false;
+        for tip in &held.main {
+            on_main = on_main || crate::repo::is_ancestor(&ctx.repo, at, *tip)?;
+        }
+        if on_main {
+            break;
+        }
+        if !lower.contains(&at)
+            && held.outside(ctx, at)?
+            && (names_only(ctx, cid, at)? || (above_base && lacks_trailer(ctx, at)?))
+        {
+            out.push(at);
+        }
+        let Some(parent) = ctx.repo.find_commit(at)?.parent_ids().next() else {
+            break;
+        };
+        at = parent.detach();
     }
     Ok(out)
 }

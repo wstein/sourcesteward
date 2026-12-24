@@ -194,3 +194,61 @@ fn a_commit_without_a_line_that_a_lower_change_lists_is_its_work() {
     assert_eq!(base_of(&fx, &upper), new, "{doc}");
     assert!(!message_of(&fx, &new).contains("Stw-Id"));
 }
+
+#[test]
+fn a_saved_commit_stays_own_when_a_branch_holds_it_and_the_reflog_has_expired() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    commit(&ws, "two", "2\n", "two");
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let onto = commit(&fx.path, "moved", "m\n", "main moves");
+    git(&ws, &["rebase", "-q", "--onto", &onto, &main]);
+    json(&fx.path, &["save", &id], 0);
+    let first = git(&ws, &["rev-parse", "HEAD^"]);
+    git(&fx.path, &["branch", "side", &first]);
+    git(&ws, &["reflog", "expire", "--expire=all", "--all"]);
+    // a record from before the save had written the base of the rebase
+    let mut meta = record(&fx, &id);
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|f| f["k"] != "base" || f["v"] == main.as_str());
+    let file = fx.path.join(".git/record.json");
+    fs::write(&file, meta.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    commit(&ws, "three", "3\n", "three");
+    let doc = json(&fx.path, &["save", &id], 0);
+    assert!(
+        !doc.to_string().contains("would take commits out")
+            && !doc.to_string().contains(&format!("--base {first}")),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_commit_without_a_line_that_a_branch_holds_is_named_and_not_stamped() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (id, ws) = start(&fx.path);
+    let fetched = side_commit(&ws, &main, "made elsewhere");
+    git(&fx.path, &["branch", "side", &fetched]);
+    git(&ws, &["reset", "-q", "--hard", &fetched]);
+    commit(&ws, "c", "c\n", "own");
+    let doc = json(&fx.path, &["save", &id], 0);
+    let warning = doc["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["code"] == "commits-held-by-a-branch")
+        .unwrap_or_else(|| panic!("{doc}"))
+        .clone();
+    assert_eq!(warning["commits"], serde_json::json!([fetched]), "{doc}");
+    assert!(!message_of(&fx, &fetched).contains("Stw-Id"));
+    let text = String::from_utf8(stw(&fx.path, &["save", &id]).stdout).unwrap();
+    assert!(!text.contains("error"), "{text}");
+}

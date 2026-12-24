@@ -250,6 +250,10 @@ pub(super) fn save_reporting(
     }
     warnings.extend(base_off_head_warning(ctx, &update, head));
     warnings.extend(second_head_warning(ctx, &change, &update, &cid));
+    // a warning about the base already names what was left out
+    if warnings.is_empty() {
+        warnings.extend(held_apart_warning(ctx, &change, &update, &cid, head));
+    }
     report.field(
         "warnings",
         json!(warnings
@@ -370,6 +374,29 @@ pub(super) fn stale_base_warning(
         return None;
     }
     Some(older_base_warning(cid, base, suggested, false))
+}
+
+/// A branch keeps commits out of the change that look like its own: name them instead of leaving them out silently.
+fn held_apart_warning(
+    ctx: &Ctx,
+    before: &Change,
+    update: &edges::Update,
+    cid: &str,
+    head: ObjectId,
+) -> Option<(Value, String)> {
+    let floor = before.base().ok()?;
+    let base = update.change.base().ok()?;
+    let apart = trailer::held_apart(ctx, cid, floor, base, head).ok()?;
+    let first = apart.first()?.to_string();
+    let text = format!(
+        "{} commit(s) from {} down are on a branch and were not made in this worktree: they count as not part of \
+         {cid}; if they are its work, name the base below them with: stw change save {cid} --base REV",
+        apart.len(),
+        short(&first)
+    );
+    let commits: Vec<String> = apart.iter().map(ToString::to_string).collect();
+    let doc = json!({"code": "commits-held-by-a-branch", "commits": commits, "message": text});
+    Some((doc, text))
 }
 
 /// The recorded base stays although `suggested` fits the own commits better; `held`: moving it there would take commits
