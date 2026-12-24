@@ -159,7 +159,7 @@ mod tests {
         let mut text = std::fs::read_to_string(&config).unwrap();
         text.push_str("[user]\n\tname = t\n\temail = t@example.invalid\n");
         std::fs::write(&config, text).unwrap();
-        let repo = gix::open(path).unwrap();
+        let repo = crate::repo::open(path).unwrap();
         let blob = |text: String| repo.write_blob(text.as_bytes()).unwrap().detach();
         let moves = IDS.map(|cid| {
             let before = blob(format!("old {cid}"));
