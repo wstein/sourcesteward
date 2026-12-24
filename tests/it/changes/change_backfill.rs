@@ -214,6 +214,37 @@ fn every_record_that_is_left_out_has_a_reason() {
     assert_ne!(with["plan_sum"], doc["plan_sum"]);
 }
 
+/// NOTE: the lineless commits that a landing names go through the same selection.
+#[test]
+fn a_named_commit_has_no_line_is_on_the_target_and_is_no_merge() {
+    let fx = fixture();
+    let base = head(&fx);
+    let own = lined(&fx, "own", 1);
+    git(&fx.path, &["checkout", "-q", "-b", "side"]);
+    let side = on_main(&fx, "side", "side without a line");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    on_main(&fx, "other", &format!("o\n\nStw-Id: {}", id(2)));
+    git(
+        &fx.path,
+        &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+    );
+    let target = head(&fx);
+    let beyond = on_main(&fx, "beyond", "not on the target");
+    git(&fx.path, &["update-ref", "refs/heads/release", &target]);
+    old(
+        &fx,
+        1,
+        "landed",
+        &[&base],
+        &beyond,
+        Some("refs/heads/release"),
+    );
+    let doc = plan(&fx, &[]);
+    let row = row(&doc, &id(1));
+    assert_eq!(set(&row["commits"]), of([&own]), "{doc}");
+    assert_eq!(set(&row["unlisted"]), of([&side]), "{doc}");
+}
+
 #[test]
 fn the_text_names_five_commits_and_counts_the_rest() {
     let fx = fixture();
