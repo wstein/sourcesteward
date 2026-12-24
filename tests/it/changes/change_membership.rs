@@ -96,6 +96,26 @@ fn land_lists_the_numbers_the_commits_have_on_the_target() {
 }
 
 #[test]
+fn a_stale_base_takes_no_commit_of_the_target_into_the_landed_list() {
+    let fx = fixture();
+    let below = git(&fx.path, &["rev-parse", "main"]);
+    let main = commit(&fx.path, "other", "o\n", "main moves");
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "1\n", "one");
+    json(&fx.path, &["save", &id], 0);
+    let meta = record(&fx, &id).to_string().replace(&main, &below);
+    let file = fx.path.join(".git/record.json");
+    fs::write(&file, meta).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(landed(&fx, &id), main_commits(&fx, 1));
+}
+
+#[test]
 fn reconcile_lists_the_commits_of_a_rebase_merge() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);

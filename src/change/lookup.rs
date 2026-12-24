@@ -256,9 +256,9 @@ fn first_parent(ctx: &Ctx, commit: ObjectId, memo: &mut WalkMemo) -> Option<Opti
     Some(parent)
 }
 
-/// Where a change lists a commit: its head and predecessors down to a base, along first parents, and what it
-/// landed. Every base the record ever had ends a walk: after a rebase the old line runs into the old base, and what
-/// lies below it belongs to the target.
+/// Where a change lists a commit: its head and predecessors down to a base, along first parents. Every base the
+/// record ever had ends a walk: after a rebase the old line runs into the old base, and what lies below it belongs to
+/// the target.
 /// The overview must distinguish absence from an incomplete competing walk.
 pub(super) fn lists_before(
     ctx: &Ctx,
@@ -268,9 +268,6 @@ pub(super) fn lists_before(
     memo: &mut WalkMemo,
 ) -> Result<bool> {
     let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
-    if super::membership::landed_facts(change).any(|(commit, _)| commit == wanted) {
-        return Ok(true);
-    }
     let valid_base = if deadline.is_some() {
         change.base().is_ok()
     } else {
