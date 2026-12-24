@@ -149,7 +149,18 @@ fn isolate() {
     }
 }
 
+/// A test process never waits for a keychain dialog: with a `HOME` of its own it has no login keychain, and macOS would
+/// ask. The setting holds for this process only, not for the programs it starts.
+#[cfg(target_os = "macos")]
+fn no_keychain_dialog() {
+    use security_framework::os::macos::keychain::SecKeychain;
+    // forgotten: dropping the lock would allow the dialog again
+    std::mem::forget(SecKeychain::disable_user_interaction());
+}
+
 extern "C" fn before_main() {
+    #[cfg(target_os = "macos")]
+    no_keychain_dialog();
     isolate();
 }
 
