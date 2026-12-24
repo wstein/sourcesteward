@@ -499,6 +499,30 @@ fn plan_takes_the_change_of_a_commit_without_a_line_from_its_record() {
 }
 
 #[test]
+fn plan_keeps_the_line_of_a_saved_commit_that_names_another_change() {
+    let w = world(true);
+    let plain = w.push_topic("c", "feat: c\n\nStw-Id: ZZZZZZZZZZZZ", &[]);
+    let head = format!("refs/stw/changes/{}/head", w.id);
+    git(&w.fx.path, &["update-ref", &head, &plain]);
+    let p = w.blocked("review of change");
+    assert_eq!(p["state"]["commits"][2]["stw_id"], "ZZZZZZZZZZZZ", "{p}");
+}
+
+#[test]
+fn plan_says_when_a_record_cannot_be_read() {
+    let w = world(true);
+    let blob = git(&w.fx.path, &["rev-parse", "HEAD"]);
+    let meta = format!("refs/stw/changes/{}/meta", w.id);
+    git(&w.fx.path, &["update-ref", &meta, &blob]);
+    let out = w.plan_for("topic/x", 1);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(&format!("note: the record of {} cannot be read", w.id)),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn plan_blocks_two_stw_ids() {
     let w = world(true);
     w.push_topic(

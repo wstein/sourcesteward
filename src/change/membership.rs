@@ -35,7 +35,6 @@ pub(crate) struct Owner {
     /// More than one: the records disagree.
     pub ids: Vec<String>,
     /// Ids of the trailer that the record does not confirm.
-    #[allow(dead_code)]
     pub conflict: Vec<String>,
 }
 
@@ -217,6 +216,12 @@ pub(super) fn unlisted(
 pub(super) fn decided(dir: &Path, commits: &[ObjectId]) -> Result<Vec<Option<String>>> {
     let ctx = Ctx::open(dir)?;
     let membership = Membership::read(&ctx)?;
+    if !membership.unreadable().is_empty() {
+        eprintln!(
+            "note: the record of {} cannot be read; where only it lists a commit, the Stw-Id line decides",
+            membership.unreadable().join(", ")
+        );
+    }
     commits
         .iter()
         .map(|commit| {
