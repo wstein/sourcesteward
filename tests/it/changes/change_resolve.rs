@@ -1154,6 +1154,15 @@ fn an_edit_after_a_stopped_done_is_named() {
         git(&fx.path, &["show", &format!("{kept}:f")]),
         "edited since"
     );
+    let refs = git(
+        &fx.path,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            &format!("refs/stw/resolve-backup/{id}/"),
+        ],
+    );
+    assert!(refs.lines().any(|oid| oid == kept), "{refs}");
 }
 
 #[test]
