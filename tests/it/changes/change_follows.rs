@@ -177,3 +177,14 @@ fn a_fact_of_an_unknown_kind_changes_nothing_for_the_readers() {
     let kept = git(&fx.path, &["cat-file", "blob", &at]);
     assert!(kept.contains("of-a-later-stw"), "{kept}");
 }
+
+#[test]
+fn a_change_without_commits_of_its_own_is_not_the_one_below() {
+    let fx = fixture();
+    git(&fx.path, &["checkout", "-qb", "side"]);
+    let tip = commit(&fx.path, "side", "side\n", "side");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    change(&fx.path, &["start", "--name", "empty", "--base", &tip], 0);
+    let (next, _) = saved(&fx, "next", Some(&tip));
+    assert_eq!(follows(&fx, &next), Value::Null);
+}
