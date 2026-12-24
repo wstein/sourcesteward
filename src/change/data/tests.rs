@@ -205,3 +205,41 @@ fn the_list_names_known_records_only() {
     assert!(is_public("changes") && is_public("logbook"));
     assert!(!is_public("dayboard") && !is_public("conflicts") && !is_public("conflict-pins"));
 }
+
+#[test]
+fn a_fetch_already_applied_by_a_peer_is_done() {
+    let fx = Fixture::new();
+    let planned = ok(stage_append(&fx.ctx, "backlog", "peer", &json!({"n": 1})));
+    ok(update_refs(&fx.ctx, std::slice::from_ref(&planned)));
+    ok(apply_fetch_edits(&fx.ctx, std::slice::from_ref(&planned)));
+    ok(append(&fx.ctx, "backlog", "peer", &json!({"n": 2})));
+    ok(apply_fetch_edits(&fx.ctx, std::slice::from_ref(&planned)));
+    assert_eq!(ok(events(&fx.ctx, "backlog", "peer")).len(), 2);
+}
+
+#[test]
+fn a_fetch_conflicting_with_a_peer_remains_refused() {
+    let fx = Fixture::new();
+    ok(append(&fx.ctx, "backlog", "peer", &json!({"n": 0})));
+    let planned = ok(stage_append(&fx.ctx, "backlog", "peer", &json!({"n": 1})));
+    ok(append(&fx.ctx, "backlog", "peer", &json!({"n": 2})));
+    assert_eq!(
+        apply_fetch_edits(&fx.ctx, &[planned]).unwrap_err().code,
+        "moved-since"
+    );
+    assert_eq!(
+        ok(events(&fx.ctx, "backlog", "peer")),
+        [json!({"n": 0}), json!({"n": 2})]
+    );
+}
+
+#[test]
+fn a_fetch_completes_remaining_edits_when_a_peer_applied_one() {
+    let fx = Fixture::new();
+    let first = ok(stage_append(&fx.ctx, "backlog", "first", &json!({"n": 1})));
+    let second = ok(stage_append(&fx.ctx, "backlog", "second", &json!({"n": 2})));
+    ok(update_refs(&fx.ctx, std::slice::from_ref(&first)));
+    ok(apply_fetch_edits(&fx.ctx, &[first, second]));
+    assert_eq!(ok(events(&fx.ctx, "backlog", "first")), [json!({"n": 1})]);
+    assert_eq!(ok(events(&fx.ctx, "backlog", "second")), [json!({"n": 2})]);
+}

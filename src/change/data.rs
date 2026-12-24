@@ -384,6 +384,37 @@ fn descends(repo: &gix::Repository, tip: ObjectId, ancestor: ObjectId) -> Result
     Ok(false)
 }
 
+fn apply_fetch_edits(ctx: &Ctx, edits: &[RefUpdate]) -> Result<()> {
+    let mut pending = edits.to_vec();
+    while !pending.is_empty() {
+        let Err(refusal) = update_refs(ctx, &pending) else {
+            return Ok(());
+        };
+        if refusal.code != "moved-since" {
+            return Err(refusal);
+        }
+        let mut remaining = Vec::new();
+        for (name, old, intended) in &pending {
+            let current = ctx.reference(name)?;
+            if let (Some(current), Some(intended)) = (current, *intended) {
+                if current == intended || descends(&ctx.repo, current, intended)? {
+                    continue;
+                }
+            }
+            if current != *old {
+                return Err(refusal);
+            }
+            remaining.push((name.clone(), *old, *intended));
+        }
+        // Retry only when a peer completed at least one of the intended writes.
+        if remaining.len() == pending.len() {
+            return Err(refusal);
+        }
+        pending = remaining;
+    }
+    Ok(())
+}
+
 /// Bring the public records of `remote` in: fast-forward only. A record that is equal or ahead locally stays
 /// as it is. A record that both sides moved on differently is refused for all (`divergent-record`) and nothing
 /// moves. Records whose event bodies total more than 1 MiB are skipped and named. Each fetch uses its own
@@ -469,7 +500,7 @@ fn apply_incoming(ctx: &Ctx, prefix: &str, staged: &[(String, ObjectId)]) -> Res
         ));
     }
     if !edits.is_empty() {
-        update_refs(ctx, &edits)?;
+        apply_fetch_edits(ctx, &edits)?;
     }
     fetched.updated.sort();
     fetched.oversized.sort();
