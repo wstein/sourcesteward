@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::change::{commit, fixture, git, json, record, start, stw};
+use super::change_rebase::{repo, saved, upstream, FILE};
 use crate::common::Fx;
 
 fn closed(fx: &Fx, id: &str) -> Value {
@@ -185,6 +186,35 @@ fn reconcile_needs_no_line_on_a_commit_that_the_record_holds() {
     );
     assert_eq!(doc["reconciled"], 1, "{doc}");
     assert_eq!(landed(&fx, &id), main_commits(&fx, 1));
+}
+
+#[test]
+fn the_commits_that_resolve_computes_are_the_changes_by_its_record() {
+    let fx = repo();
+    let first = FILE.replace("two", "mine");
+    let (id, ws, _) = saved(&fx, "f", &first);
+    commit(&ws, "other", "other\n", "Later");
+    json(&ws, &["save", &id], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    json(&fx.path, &["rebase", &id], 0);
+    json(&fx.path, &["resolve", &id], 0);
+    fs::write(ws.join("f"), FILE.replace("two", "solved")).unwrap();
+    json(&fx.path, &["resolve", &id, "--done"], 0);
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let made = git(&ws, &["rev-list", "main..HEAD"]);
+    assert_eq!(made.lines().count(), 2, "{made}");
+    for commit in made.lines() {
+        let doc = json(&fx.path, &["show", commit], 0);
+        assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+        assert_eq!(
+            doc["lookup"]["via"],
+            serde_json::json!(["record", "trailer"]),
+            "{doc}"
+        );
+    }
+    git(&fx.path, &["merge", "-q", "--ff-only", &head]);
+    json(&fx.path, &["land", &id], 0);
+    assert_eq!(landed(&fx, &id), main_commits(&fx, 2));
 }
 
 #[test]
