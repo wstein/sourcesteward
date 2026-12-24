@@ -397,8 +397,14 @@ fn a_command_that_only_reads_keeps_the_precedence() {
 
 #[test]
 fn review_commands_that_write_refuse_such_a_prefix_and_status_reads_it() {
-    let (fx, _) = probe();
-    for args in [vec!["start", "change:XZ88"], vec!["abandon", "change:XZ88"]] {
+    let (fx, head) = probe();
+    for args in [
+        vec!["start", "change:XZ88"],
+        vec!["abandon", "change:XZ88"],
+        vec![
+            "resolve", "--head", &head, "c1", "--resolved", "--by-change", "XZ88", "--by-head", &head,
+        ],
+    ] {
         let before = super::change::state(&fx);
         let mut all = args.clone();
         all.extend(["--as", "coordinator", "--json"]);
