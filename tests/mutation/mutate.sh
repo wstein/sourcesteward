@@ -741,6 +741,7 @@ m SA12 'stw add: the rollback state is saved before the clone' src/add.rs \
             created: Vec::new(),
             head_before: head_of(ws),
             modules_owned: false,
+            builds_commit: false,
         })
     }
 
@@ -782,6 +783,7 @@ m SA12 'stw add: the rollback state is saved before the clone' src/add.rs \
             created: Vec::new(),
             head_before: head_of(ws),
             modules_owned: false,
+            builds_commit: false,
         })
     }
 
