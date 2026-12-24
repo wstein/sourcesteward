@@ -286,7 +286,7 @@ impl Command {
             } => {
                 let mut subject = versions::resolve_for_write(ctx, change.as_deref())?;
                 // S1: record an unsaved rewrite first, so the request binds to a saved head
-                let saved = crate::change::autosave(ctx, &subject.change.id)?;
+                let saved = crate::change::autosave_for_review(ctx, &subject.change.id)?;
                 let for_error = saved.clone();
                 let result = (move || -> Result<Value> {
                 if saved.is_some() {

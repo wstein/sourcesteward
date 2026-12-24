@@ -395,7 +395,7 @@ fn held_apart_warning(
     let first = apart.first()?.to_string();
     let text = format!(
         "{} commit(s) from {} down are on a branch and were not made in this worktree: they count as not part of \
-         {cid}; if they are its work, name the base below them with: stw change save {cid} --base REV",
+         {cid} and are not rewritten",
         apart.len(),
         short(&first)
     );
@@ -489,6 +489,27 @@ pub(super) fn second_head_warning(
 /// on as before. The save is `stw change save` itself (stamps, backup ref, oplog, carry of a CLEAR).
 /// Returns the report fields and the one line for the text; callers skip it for `--dry-run`.
 pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>> {
+    autosave_with(ctx, typed, false)
+}
+
+/// `autosave` for `review start`: every refusal of the save is its refusal, a review is never opened on a head that is
+/// known to be old.
+pub(crate) fn autosave_for_review(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>> {
+    autosave_with(ctx, typed, true)
+}
+
+/// The refusal of `save` that guards commits of others, asked without writing. Also for a head that no command saves by
+/// itself (a fast-forward) and for `--dry-run`: `require_all` sees only the work, and would send to a save that refuses.
+pub(crate) fn require_no_held(ctx: &Ctx, typed: &str) -> Result<()> {
+    match save(ctx, Some(typed), None, None, true) {
+        Err(refusal) if refusal.code == trailer::HELD_CODE => Err(refusal),
+        _ => Ok(()),
+    }
+}
+
+/// Without `every`, only the refusal that guards commits of others (`trailer::HELD_CODE`) is passed on.
+fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, String)>> {
+    require_no_held(ctx, typed)?;
     let Ok(cid) = ctx.resolve_for_write(typed) else {
         return Ok(None);
     };
@@ -513,9 +534,11 @@ pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>
         _ => return Ok(None),
     };
     // only the work of the change: a commit, amend, rebase or rewrite; a checkout elsewhere is no work
-    let kind = edges::update(ctx, &change, head, &edges::reflog(&admin))
-        .ok()
-        .and_then(|update| update.kind);
+    let kind = match edges::update(ctx, &change, head, &edges::reflog(&admin)) {
+        Ok(update) => update.kind,
+        Err(refusal) if every => return Err(refusal.into()),
+        Err(_) => None,
+    };
     if !matches!(kind, Some("commit" | "amend" | "rebase" | "rewrite")) {
         return Ok(None);
     }
@@ -525,10 +548,12 @@ pub(crate) fn autosave(ctx: &Ctx, typed: &str) -> Result<Option<(Value, String)>
     if !clean {
         return Ok(None);
     }
-    // a save that refuses (a foreign `Stw-Id` line, a busy change) is no refusal of the command: it goes on
-    // and gives its own answer, so the code a command refused with before S1 stays the same
-    let Ok(report) = save(ctx, Some(&cid), None, None, false) else {
-        return Ok(None);
+    // another refusal of the save (a foreign `Stw-Id` line, a busy change) is, without `every`, no refusal of the
+    // command: it goes on and gives its own answer, so the code a command refused with before S1 stays the same
+    let report = match save(ctx, Some(&cid), None, None, false) {
+        Ok(report) => report,
+        Err(refusal) if every || refusal.code == trailer::HELD_CODE => return Err(refusal),
+        Err(_) => return Ok(None),
     };
     if report.outcome != "done" {
         return Ok(None);

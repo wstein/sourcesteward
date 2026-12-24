@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{
     close, current_id, defaults,
     lookup::{self, TRAILER},
-    require_open, shortid, Ctx, Refusal, Report, Result, Worktree,
+    printable, require_open, shortid, Ctx, Refusal, Report, Result, Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -459,6 +459,106 @@ pub(super) fn own_base(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Option<Ob
     }
 }
 
+/// The refusal of a rewrite that would leave out a commit which another branch holds.
+pub(super) const HELD_CODE: &str = "commits-held-by-a-branch";
+
+/// Adding a missing `Stw-Id` writes every commit from the lowest one without the line up to `head` anew, so all of them
+/// must be the Change's: a commit that only a branch holds would drop out of the line, its content folded into the next
+/// own commit or, at the head, lost from it. Below that lowest commit nothing is written and such a commit may stay.
+pub(super) fn require_unbroken(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    head: ObjectId,
+    target: Option<ObjectId>,
+) -> Result<()> {
+    let own = own_commits(ctx, cid, base, head, target)?;
+    let mut lowest = None;
+    for oid in &own {
+        if lacks_trailer(ctx, *oid)? {
+            lowest = Some(*oid);
+            break;
+        }
+    }
+    let Some(lowest) = lowest else {
+        return Ok(());
+    };
+    let own: BTreeSet<ObjectId> = own.into_iter().collect();
+    // the uppermost run of commits that are not the Change's, newest first
+    let mut run = Vec::new();
+    let (mut below, mut ended) = (0, false);
+    let mut at = head;
+    while at != lowest {
+        let commit = ctx.repo.find_commit(at)?;
+        let mut parents = commit.parent_ids();
+        // a merge has its own refusal (`change-has-merge`)
+        let (Some(parent), None) = (parents.next(), parents.next()) else {
+            return Ok(());
+        };
+        if own.contains(&at) {
+            ended = !run.is_empty();
+        } else if ended {
+            below += 1;
+        } else {
+            run.push(at);
+        }
+        at = parent.detach();
+    }
+    let (Some(top), Some(bottom)) = (run.first(), run.last()) else {
+        return Ok(());
+    };
+    let mut named = Vec::new();
+    for oid in run.iter().take(5) {
+        named.push(described(ctx, *oid)?);
+    }
+    let more = run.len().saturating_sub(named.len()) + below;
+    let more = match more {
+        0 => String::new(),
+        n => format!("; {n} more such commit(s), a later save names them"),
+    };
+    let drop = format!("git rebase --onto {bottom}^ {top}");
+    Err(Refusal::new(
+        HELD_CODE,
+        format!(
+            "change {cid} has a commit that is not its own above a commit without Stw-Id: {cid}; adding the line \
+             would drop it; nothing written. Not of the change: {}{more}. If the change does not need it, run \
+             `{drop}` in its worktree, then `stw change save {cid}`. If it does, land the branch that holds it first, \
+             then `stw change save {cid}`",
+            named.join("; ")
+        ),
+        drop,
+    ))
+}
+
+/// Short id, subject, author and the branches that hold a commit, for a refusal.
+fn described(ctx: &Ctx, oid: ObjectId) -> Result<String> {
+    let commit = ctx.repo.find_commit(oid)?;
+    let author = commit.author()?;
+    let mut branches = Vec::new();
+    for prefix in ["refs/heads/", "refs/remotes/"] {
+        for found in ctx.repo.references()?.prefixed(prefix)? {
+            let mut found = found.map_err(|e| Refusal::failed(e.to_string()))?;
+            let name = found.name().as_bstr().to_string();
+            let Ok(tip) = found.peel_to_id() else {
+                continue;
+            };
+            if crate::repo::is_ancestor(&ctx.repo, oid, tip.detach())? {
+                let short = name.strip_prefix(prefix).unwrap_or(&name);
+                branches.push(printable(short));
+            }
+        }
+    }
+    branches.truncate(3);
+    Ok(format!(
+        "{} \"{}\" by {} <{}> on {}",
+        crate::output::short(&oid.to_string()),
+        printable(&commit.message()?.summary().to_string()),
+        printable(&author.name.to_string()),
+        printable(&author.email.to_string()),
+        branches.join(", ")
+    ))
+}
+
 /// `prepare` and `land`: every own commit of the Change up to `tip` has `Stw-Id` lines, and each names this Change.
 pub(super) fn require_all(
     ctx: &Ctx,
@@ -467,6 +567,8 @@ pub(super) fn require_all(
     tip: ObjectId,
     target: Option<ObjectId>,
 ) -> Result<()> {
+    // first: `save adds it` below would be wrong advice where `save` refuses
+    require_unbroken(ctx, cid, base, tip, target)?;
     for oid in own_commits(ctx, cid, base, tip, target)? {
         if lacks_trailer(ctx, oid)? {
             return Err(Refusal::new(

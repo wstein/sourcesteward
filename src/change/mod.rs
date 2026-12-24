@@ -90,7 +90,7 @@ use save::*;
 pub(crate) use edges::{REDO_MESSAGE, UNDO_MESSAGE};
 pub(crate) use head_stand::{head_stand, HeadStand};
 pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
-pub(crate) use save::autosave;
+pub(crate) use save::{autosave, autosave_for_review};
 use shared::*;
 use lifecycle::*;
 use view::*;
@@ -320,6 +320,7 @@ fn execute(
                 dry_run,
             };
             let saved = if options.dry_run {
+                require_no_held(&ctx, &id)?;
                 None
             } else {
                 publish::check_destination_before_save(&ctx, &id, &options)?;
@@ -348,7 +349,12 @@ fn execute(
             with_autosave(result, saved)
         }
         Some(ChangeCommand::Rebase { id, onto, dry_run }) => {
-            let saved = if dry_run { None } else { autosave(&ctx, &id)? };
+            let saved = if dry_run {
+                require_no_held(&ctx, &id)?;
+                None
+            } else {
+                autosave(&ctx, &id)?
+            };
             let result = (|| {
                 let (cid, _lock) = open_change(&ctx, &id)?;
                 rebase::run(&ctx, &cid, onto.as_deref(), dry_run)
@@ -373,7 +379,12 @@ fn execute(
             expires_days,
             dry_run,
         }) => {
-            let saved = if dry_run { None } else { autosave(&ctx, &id)? };
+            let saved = if dry_run {
+                require_no_held(&ctx, &id)?;
+                None
+            } else {
+                autosave(&ctx, &id)?
+            };
             // closing may remove the worktree this was started in: work from the main work tree
             let result = (|| {
                 let ctx = Ctx::open(&ctx.main)?;

@@ -52,6 +52,9 @@ pub(super) fn missing(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> R
             "stw change commit --help",
         ));
     }
+    if !out.is_empty() {
+        trailer::require_unbroken(ctx, cid, base, head, None)?;
+    }
     Ok(out)
 }
 
@@ -68,7 +71,8 @@ fn fail(message: impl Into<String>) -> Refusal {
     Refusal::failed(message)
 }
 
-/// Rewrite the commits of `missing` (and, for the parents, the commits above them) and move the worktree.
+/// Rewrite the commits of `missing` (and, for the parents, the commits above them) and move the worktree. Nothing below
+/// the lowest commit of `missing` is written.
 pub(super) fn apply(
     ctx: &Ctx,
     cid: &str,
@@ -77,28 +81,37 @@ pub(super) fn apply(
     worktree: &Path,
 ) -> Result<Done> {
     let own = trailer::own_commits(ctx, cid, base, old, None)?;
-    let first = *own.first().ok_or_else(|| fail("the change has no own commits"))?;
-    let mut parent = ctx
+    let mut from = None;
+    for (index, oid) in own.iter().enumerate() {
+        if trailer::lacks_trailer(ctx, *oid)? {
+            from = Some(index);
+            break;
+        }
+    }
+    let line = &own[from.ok_or_else(|| fail("no commit of the change lacks the trailer"))?..];
+    // the parent as it is (`was`) and as it is written (`parent`)
+    let mut was = ctx
         .repo
-        .find_commit(first)?
+        .find_commit(line[0])?
         .parent_ids()
         .next()
         .map(gix::Id::detach)
         .ok_or_else(|| fail("the first commit of the change has no parent"))?;
+    let mut parent = was;
     let repo = crate::repo::open_for_commit(worktree).map_err(|e| fail(format!("opening the worktree: {e}")))?;
     let committer = crate::replay::configured_committer(&repo, gix::date::Time::now_utc())
         .map_err(|e| fail(format!("the rewrite has no committer: {e}")))?;
     let signer = crate::commit_write::Signer::load(&repo)?;
     let mut rewritten = Vec::new();
-    for oid in own {
+    for &oid in line {
         let commit = ctx.repo.find_commit(oid)?;
         let decoded = commit.decode()?;
-        let lacks = trailer::lacks_trailer(ctx, oid)?;
-        let same_parent = commit.parent_ids().next().map(gix::Id::detach) == Some(parent);
-        if !lacks && same_parent {
-            parent = oid;
-            continue;
+        // a commit that is left out of `line` would drop out of the history (`trailer::require_unbroken`)
+        if commit.parent_ids().next().map(gix::Id::detach) != Some(was) {
+            return Err(fail("the commits to rewrite are not one line; nothing was moved"));
         }
+        was = oid;
+        let lacks = trailer::lacks_trailer(ctx, oid)?;
         let message = if lacks {
             let raw: &[u8] = decoded.message.as_ref();
             let end = raw.iter().rposition(|b| *b != b'\n').map_or(0, |last| last + 1);
@@ -123,6 +136,9 @@ pub(super) fn apply(
             rewritten.push((oid, new));
         }
         parent = new;
+    }
+    if was != old {
+        return Err(fail("the head is not a commit of the change; nothing was moved"));
     }
     let new_head = parent;
     if new_head == old {
