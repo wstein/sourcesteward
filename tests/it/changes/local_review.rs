@@ -5151,6 +5151,20 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
     clear("sol-2", 0);
     // a withdrawn finding is closed: it cannot be withdrawn twice
     assert_eq!(withdraw("sol-1", &["--note", "again"], 1)["code"], "not-open");
+    let reference = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &reference]);
+    let denied = review(
+        &fx.path,
+        "sol-1",
+        &["resolve", "--head", &head, "c1", "--reopen"],
+        1,
+    );
+    assert_eq!(denied["code"], "not-author");
+    assert_eq!(
+        denied["message"],
+        "only someone other than the finding author can reopen it"
+    );
+    assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
     // the owner still reopens it
     review(&fx.path, "terra-1", &["resolve", "--head", &head, "c1", "--reopen"], 0);
     assert_eq!(clear("sol-3", 1)["code"], "clear-with-open-blocking");
