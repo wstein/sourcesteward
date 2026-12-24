@@ -16,7 +16,9 @@ use super::command::{Pace, EXIT_TIMEOUT};
 use super::event::{event_id, format_utc, ChangeEvent, Details, Event, Kind};
 use super::state::State;
 use super::{Core, Output, WatchError};
-use crate::change::local_review::watch::{self as source, Entry, Observed, Request, LABELS_MARK};
+use crate::change::local_review::watch::{
+    self as source, Entry, Observed, Request, LABELS_MARK, POSTPONED_MARK,
+};
 
 /// `--interval` of `--changes` when the flag is omitted, and its lower bound.
 pub const DEFAULT_INTERVAL_SECS: u64 = 2;
@@ -235,6 +237,21 @@ fn claim_id(observed: &Observed) -> String {
         .unwrap_or_default()
 }
 
+/// Since when a fingerprint says postponed; `None` for one written before that was watched.
+fn postponed_in(fingerprint: &str) -> Option<&str> {
+    let (_, rest) = fingerprint.split_once(POSTPONED_MARK)?;
+    rest.split(LABELS_MARK).next()
+}
+
+/// The same fingerprint with another postponed part.
+fn with_postponed(fingerprint: &str, since: &str) -> String {
+    let Some((head, rest)) = fingerprint.split_once(POSTPONED_MARK) else {
+        return fingerprint.to_owned();
+    };
+    let labels = rest.find(LABELS_MARK).map_or("", |at| &rest[at..]);
+    format!("{head}{POSTPONED_MARK}{since}{labels}")
+}
+
 /// The labels a fingerprint holds; `None` for one written before labels were watched.
 fn labels_in(fingerprint: &str) -> Option<BTreeSet<&str>> {
     let (_, labels) = fingerprint.split_once(LABELS_MARK)?;
@@ -331,6 +348,11 @@ impl State {
             }
             Kind::TopicChanged => cursor.topic = text_field(detail, "new"),
             Kind::WorkItemChanged => cursor.work_item = text_field(detail, "new"),
+            Kind::PostponedChanged => {
+                let since = detail["since"].as_u64().map(|at| at.to_string());
+                cursor.fingerprint =
+                    with_postponed(&cursor.fingerprint, since.as_deref().unwrap_or(""));
+            }
             Kind::LabelsChanged => {
                 if let Some((rest, _)) = cursor.fingerprint.split_once(LABELS_MARK) {
                     let new: Vec<&str> = detail["new"]
@@ -671,6 +693,25 @@ fn change_events(
             "",
             phase,
             json!({"old": old_work_item, "new": work_item}),
+        ));
+    }
+    let since = observed
+        .postponed
+        .as_ref()
+        .map(|(_, since)| since.to_string());
+    if postponed_in(&old.fingerprint).is_some_and(|before| before != since.as_deref().unwrap_or(""))
+    {
+        let state = observed.postponed.as_ref();
+        events.push(build.event(
+            Kind::PostponedChanged,
+            &format!("{secs}"),
+            id,
+            head,
+            "",
+            phase,
+            json!({"postponed": state.is_some(),
+                "reason": state.map(|(reason, _)| clean(reason)),
+                "since": state.map(|(_, since)| *since)}),
         ));
     }
     if let Some((detail, actor)) =

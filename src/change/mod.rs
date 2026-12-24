@@ -197,6 +197,8 @@ fn execute(
             name,
             wi,
             topic,
+            postponed,
+            no_postponed,
             dry_run,
         }) => meta::run(
             &ctx,
@@ -204,6 +206,8 @@ fn execute(
             name.as_deref(),
             wi.as_deref(),
             topic.as_deref(),
+            // an empty value ends the state, as for a work item
+            postponed.map(Some).or_else(|| no_postponed.then_some(None)),
             dry_run,
         ),
         Some(ChangeCommand::Start {

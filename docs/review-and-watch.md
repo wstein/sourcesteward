@@ -787,6 +787,7 @@ stw watch --changes --once --topic stack-1 --human
 | `finding-resolved` | a resolve action | `target`, `state`, `by_head` |
 | `phase-changed` | the phase of `stw review status` changed | `old`, `new`, `verdict` |
 | `topic-changed`, `work-item-changed` | `stw change set` | `old`, `new` (`""` is none) |
+| `postponed-changed` | the postponed state started or ended (`stw change set`; a new reason alone is no event) | `postponed`, `reason`, `since` |
 | `labels-changed` | `stw change label` | `old`, `new`, `added`, `removed` (sorted lists); `actor` when every added and removed label names the same agent |
 | `claim-taken`, `claim-released`, `claim-stale` | the claim of the Change | `agent`, `epoch` |
 | `landed`, `abandoned`, `reopened` | the Change closed or came back (`scope: "change"`), or the review was abandoned or reopened (`scope: "review"`) | `status` |
@@ -794,7 +795,7 @@ stw watch --changes --once --topic stack-1 --human
 | `message-posted` | a new [message](#messages-between-agents-stw-message); `change` is empty without `--change` on the message, `actor` is the unauthenticated sender | `message`, `to`, `reply_to`, `text` |
 
 **Cursor.** One cursor per Change, kept in `state.json`: the last review action
-reported, the saved head, the phase, the topic, the work item, the labels, the
+reported, the saved head, the phase, the topic, the work item, the labels, the postponed state, the
 claim and the status. New review actions are the commits of `refs/stw/review/<id>/meta` after
 the cursor, in chain order. A Change whose refs, record and claim did not move
 is not read again. The first run prints one `snapshot` and no history. If the

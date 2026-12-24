@@ -132,6 +132,7 @@ fn chain(
 fn make(ctx: &Ctx, request: &Request, cid: String, target: ObjectId) -> Result<Plan> {
     let change = ctx.load(&cid)?;
     require_open(&change)?;
+    super::meta::require_not_postponed(&change)?;
     let look = format!("stw change show {cid}");
     // only the holder moves the HEAD, and only in the worktree of the Change, as `undo` and `repair` have it
     let admin = trailer::worktree(ctx, &cid)?;

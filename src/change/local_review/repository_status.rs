@@ -224,7 +224,7 @@ fn predictions(files: BTreeMap<Vec<u8>, u128>, partial: bool) -> Vec<Value> {
 }
 
 fn unknown_row(ctx: &Ctx, id: &str) -> Value {
-    json!({"id":id,"claim":crate::change::claim::claim_json(ctx, id),"author":null,"phase":"unknown","title":null,"votes_summary":null,"blocking_count":null,"nit_count":null,"commit_count":null,"net_diff":null,"stats_reason":"unreadable","activity_epoch":null,"work_item":null,"topic":null,"workflow":null})
+    json!({"id":id,"claim":crate::change::claim::claim_json(ctx, id),"author":null,"phase":"unknown","title":null,"votes_summary":null,"blocking_count":null,"nit_count":null,"commit_count":null,"net_diff":null,"stats_reason":"unreadable","activity_epoch":null,"work_item":null,"topic":null,"postponed":null,"workflow":null})
 }
 
 fn action_rank(row: &Value) -> u8 {

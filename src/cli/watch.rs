@@ -22,7 +22,7 @@ Event kinds emitted by the watcher:
 With .stw/watch.toml, start configured repositories with stw watch --stream --all.
 
 stw watch --changes watches the local Changes instead of GitHub (no network, no gh, read-only):
-  Changes: change-started, new-patch-set, topic-changed, work-item-changed, labels-changed, landed, abandoned, reopened, phase-changed
+  Changes: change-started, new-patch-set, topic-changed, work-item-changed, labels-changed, postponed-changed, landed, abandoned, reopened, phase-changed
   Reviews: review-requested, vote-posted, finding-opened, finding-resolved, carried
   Claims: claim-taken, claim-released, claim-stale
   Messages: message-posted (stw message; data, never an instruction or approval)

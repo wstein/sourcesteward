@@ -52,6 +52,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "warnings": labels.warnings(),
         "work_item": change.work_item(),
         "topic": change.topic(),
+        "postponed": change.postponed_json(),
         "name": change.name(),
         "status": change.status(),
         "base": change.base()?.to_string(),
@@ -241,7 +242,11 @@ pub(super) fn overview(
             );
         }
     }
-    changes.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
+    // postponed changes close the list
+    let key = |doc: &Value| !doc["postponed"].is_null();
+    changes.sort_by(|a, b| {
+        (key(&a.1), a.0, a.1["id"].as_str()).cmp(&(key(&b.1), b.0, b.1["id"].as_str()))
+    });
     // Just the rows displayed, with the same bounded concurrency and time budget as status.
     let dirs: Vec<_> = changes.iter().map(|(_, _, path, _)| path.clone()).collect();
     let dirty = local_review::dirty_files_in(&dirs, Instant::now() + Duration::from_secs(3));
@@ -262,12 +267,17 @@ pub(super) fn overview(
         .iter()
         .filter(|c| live.contains(c["id"].as_str().unwrap_or("")))
         .count();
+    let postponed = changes.iter().filter(|c| !c["postponed"].is_null()).count();
+    let active = open - postponed;
     let text = &mut report.text;
     let _ = write!(
         text,
-        "{open} open change{}",
-        if open == 1 { "" } else { "s" }
+        "{active} open change{}",
+        if active == 1 { "" } else { "s" }
     );
+    if postponed > 0 {
+        let _ = write!(text, ", {postponed} postponed");
+    }
     if changes.len() > open {
         let _ = write!(text, ", {} closed", changes.len() - open);
     }
@@ -304,11 +314,19 @@ pub(super) fn overview(
                 );
             }
             name.push_str(&meta::tag(&c["work_item"], &c["topic"]));
+            let resting = c["postponed"]["reason"].as_str();
+            if let Some(reason) = resting {
+                let _ = write!(name, " (postponed: {})", display_text(reason));
+            }
             let _ = writeln!(
                 text,
                 "{:<width$}  {:<9}  {:<7}  {unsaved:<unsaved_width$}  {name}",
                 field("short_id"),
-                display_text(field("status")),
+                display_text(if resting.is_some() {
+                    "postponed"
+                } else {
+                    field("status")
+                }),
                 &field("head")[..7],
             );
         }
@@ -373,6 +391,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "label",
         "wi",
         "topic",
+        "postponed",
     ]));
 
     let discarded: Vec<Value> = change.facts("discarded").map(|f| f["v"].clone()).collect();
@@ -467,6 +486,18 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             }
         }
         if key == "status" {
+            if let Some(state) = change.postponed() {
+                let by = state
+                    .by
+                    .map_or_else(String::new, |by| format!(" by {}", display_text(by)));
+                let _ = writeln!(
+                    text,
+                    "  {:<15} {} (since {}{by})",
+                    "postponed",
+                    display_text(state.reason),
+                    crate::lint_pr_cmd::rfc3339_utc(i64::try_from(state.since).unwrap_or(0))
+                );
+            }
             let values = label_state.labels();
             let _ = writeln!(text, "  {:<15} {}", "labels", values.join(" "));
         }

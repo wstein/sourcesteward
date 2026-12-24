@@ -678,6 +678,7 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
 fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
+    super::meta::require_not_postponed(&change)?;
     let look = format!("stw change show {cid}");
     let mut lease = options
         .expect_target
@@ -1331,6 +1332,7 @@ pub fn prepare(
     let expected_head = super::full_id(expected_head)?;
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
+    super::meta::require_not_postponed(&change)?;
     require_reviewed(&[change.head], Some(expected_head), cid)?;
     require_readable_target(ctx, Some(into))?;
     let target = target(ctx, Some(into))?;

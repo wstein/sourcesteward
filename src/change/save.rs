@@ -184,6 +184,11 @@ pub(super) fn save_reporting(
         ));
     }
 
+    // new commits or a new base are work: a postponed change says so instead of taking them
+    if head != change.head || base.is_some() {
+        super::meta::require_not_postponed(&change)?;
+    }
+
     let explicit = base
         .map(|rev| explicit_base(ctx, &cid, rev, head))
         .transpose()?;

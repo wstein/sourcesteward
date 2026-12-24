@@ -1,14 +1,23 @@
 //! The work item and the topic of a Change (D-20261220-52..54): two optional facts of the record, never a trailer.
 //! A fact `{"k":"wi"|"topic","v":VALUE}`; the last one counts and an empty value removes. One work item per Change.
 //! `set --name` appends the fact `name` that `start` writes; a name is never removed.
+//! `set --postponed` (D-20261223-168) appends `{"k":"postponed","v":REASON,"by":AGENT}`; an empty value ends the state.
+//! The status of the Change stays `open`, so an older stw reads it as before.
 use serde_json::{json, Value};
 
 use super::view::display_text;
-use super::{clean_name, open_change, require_open, Change, Ctx, Refusal, Report, Result, LIVE};
+use super::{
+    claim, clean_name, clean_reason, open_change, require_open, Change, Ctx, Refusal, Report,
+    Result, LIVE,
+};
 
 const WI_KIND: &str = "wi";
 const TOPIC_KIND: &str = "topic";
 const NAME_KIND: &str = "name";
+const POSTPONED_KIND: &str = "postponed";
+/// `set` writes no journal record either: the way back is the other option.
+const POSTPONED_NOTE: &str =
+    "note: stw undo does not take this back; use --no-postponed or --postponed REASON\n";
 const TOPIC_LIMIT: usize = 40;
 /// `set` writes no journal record, so `stw undo` would take back the operation before it.
 const RENAME_NOTE: &str =
@@ -103,7 +112,46 @@ pub(crate) fn validate_filters(wi: Option<&str>, topic: Option<&str>) -> std::re
     validate(wi, topic).map_err(|refusal| refusal.message)
 }
 
+/// Why a Change rests, since when (seconds) and who said so.
+pub(crate) struct Postponed<'a> {
+    pub reason: &'a str,
+    /// The first fact of the state that lasts now: a changed reason does not start it again.
+    pub since: u64,
+    pub by: Option<&'a str>,
+}
+
 impl Change {
+    /// `None` when the Change is not postponed, and for a closed one.
+    pub(crate) fn postponed(&self) -> Option<Postponed<'_>> {
+        if self.closed {
+            return None;
+        }
+        let facts: Vec<&Value> = self.facts(POSTPONED_KIND).collect();
+        let last = facts.last()?;
+        let reason = last["v"].as_str().filter(|reason| !reason.is_empty())?;
+        let first = facts
+            .iter()
+            .rev()
+            .take_while(|fact| fact["v"].as_str().is_some_and(|v| !v.is_empty()))
+            .last()
+            .unwrap_or(last);
+        Some(Postponed {
+            reason,
+            since: first["at"].as_u64().unwrap_or(0),
+            by: last["by"]
+                .as_str()
+                .filter(|agent| claim::valid_agent(agent)),
+        })
+    }
+
+    /// `{reason, since, by}` or `null`, the same in every command.
+    pub(crate) fn postponed_json(&self) -> Value {
+        self.postponed().map_or(
+            Value::Null,
+            |state| json!({"reason": state.reason, "since": state.since, "by": state.by}),
+        )
+    }
+
     fn current(&self, kind: &str) -> Option<&str> {
         self.value(kind).filter(|value| !value.is_empty())
     }
@@ -115,6 +163,40 @@ impl Change {
     pub fn topic(&self) -> Option<&str> {
         self.current(TOPIC_KIND)
     }
+}
+
+/// Refuse what means work on a postponed Change: ending the state stays a decision of its own.
+pub(crate) fn require_not_postponed(change: &Change) -> Result<()> {
+    let Some(state) = change.postponed() else {
+        return Ok(());
+    };
+    Err(Refusal::new(
+        "postponed",
+        format!(
+            "change {id} is postponed: {}; end it with `stw change set {id} --no-postponed`",
+            display_text(state.reason),
+            id = change.id
+        ),
+        format!("stw change set {} --no-postponed", change.id),
+    ))
+}
+
+/// Record the reason, or end the state with `None`: no fact when nothing changes.
+fn postpone(change: &mut Change, reason: Option<&str>) -> bool {
+    let now = change.postponed().map(|state| state.reason);
+    if now == reason {
+        return false;
+    }
+    let by = claim::Who::caller(claim::Role::Author).map(|who| who.agent);
+    // older facts of the lasting state go first when the cap is reached: `since` is then the oldest kept one
+    add_capped(change, POSTPONED_KIND, reason.unwrap_or(""));
+    if let Some(fact) = change.meta["facts"]
+        .as_array_mut()
+        .and_then(|facts| facts.last_mut())
+    {
+        fact["by"] = json!(by);
+    }
+    true
 }
 
 /// `["WI-7", "topic stack"]` for a text line: what the Change has. A stored value is not trusted.
@@ -199,12 +281,13 @@ pub(super) fn run(
     name: Option<&str>,
     wi: Option<&str>,
     topic: Option<&str>,
+    postponed: Option<Option<String>>,
     dry_run: bool,
 ) -> Result<Report> {
-    if name.is_none() && wi.is_none() && topic.is_none() {
+    if name.is_none() && wi.is_none() && topic.is_none() && postponed.is_none() {
         return Err(Refusal::usage(
             "usage",
-            "name --name TEXT, --wi ID or --topic NAME (an empty value removes a work item or topic)",
+            "name --name TEXT, --wi ID, --topic NAME (an empty value removes these two), --postponed REASON or --no-postponed",
             "stw change set --help",
         ));
     }
@@ -217,12 +300,33 @@ pub(super) fn run(
             refusal
         })?;
     validate(wi, topic)?;
+    let postponed = match postponed {
+        Some(Some(text)) => {
+            let next = "stw change set ID --postponed REASON";
+            let reason = clean_reason(Some(&text)).map_err(|mut refusal| {
+                refusal.next = next.into();
+                refusal
+            })?;
+            Some(Some(reason.ok_or_else(|| {
+                Refusal::usage(
+                    "bad-reason",
+                    "say in a few words why the change is postponed",
+                    next,
+                )
+            })?))
+        }
+        other => other,
+    };
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
     let mut updated = change.clone();
     let renamed = rename(&mut updated, name.as_deref());
-    let changed = record(&mut updated, wi, topic) || renamed;
+    let recorded = record(&mut updated, wi, topic);
+    let rested = postponed
+        .as_ref()
+        .is_some_and(|reason| postpone(&mut updated, reason.as_deref()));
+    let changed = recorded || renamed || rested;
     let outcome = if !changed {
         "unchanged"
     } else if dry_run {
@@ -251,6 +355,9 @@ pub(super) fn run(
     );
     if renamed && !dry_run {
         report.text.push_str(RENAME_NOTE);
+    }
+    if rested && !dry_run {
+        report.text.push_str(POSTPONED_NOTE);
     }
     report.field("id", json!(cid));
     report.field("change", doc);

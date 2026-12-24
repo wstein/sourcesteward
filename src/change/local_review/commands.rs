@@ -300,6 +300,7 @@ impl Command {
                     None
                 };
                 require_open(&subject)?;
+                crate::change::meta::require_not_postponed(&subject.change)?;
                 if reviewers.len() > 32 || !reviewers.iter().all(|id| super::actor::valid_agent(id))
                 {
                     return Err(Issue::new(2, "usage", "invalid reviewers"));
@@ -2138,6 +2139,7 @@ pub(super) fn status_row(
         "activity_epoch": last_activity,
         "work_item": subject.change.work_item(),
         "topic": subject.change.topic(),
+        "postponed": subject.change.postponed_json(),
         "claim": crate::change::claim::claim_json(ctx, &subject.change.id),
         "author": crate::change::author::author_json(&subject.change),
     });
@@ -2249,7 +2251,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     }).collect();
     let short = crate::change::shortid::Index::load(ctx)?.short(&review.subject.change.id).to_string();
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "short_id":short, "title":review.title(),
-        "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(),
+        "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
         "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
     if review

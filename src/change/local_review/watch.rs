@@ -23,6 +23,9 @@ use crate::change::store::Ctx;
 /// fingerprint without it, and an older stw only compares the whole text.
 pub(crate) const LABELS_MARK: &str = "|labels:";
 
+/// Before the labels part of a fingerprint: since when the Change is postponed, empty while it is not.
+pub(crate) const POSTPONED_MARK: &str = "|postponed:";
+
 /// At most this many Changes are observed per cycle; more are reported, never dropped silently.
 pub(crate) const MAX_CHANGES: usize = 500;
 
@@ -61,6 +64,8 @@ pub(crate) struct Observed {
     pub work_item: String,
     /// The labels of an open Change, sorted.
     pub labels: Vec<String>,
+    /// The reason and the start of the postponed state.
+    pub postponed: Option<(String, u64)>,
     /// Who added or removed a label, where the facts name it.
     pub label_authors: BTreeMap<String, String>,
     pub review_tip: String,
@@ -134,14 +139,21 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
         let claim = claim_of(&ctx, &change.id, request.now);
         let label_state = change.labels();
         let labels = label_state.labels();
+        let postponed = change
+            .postponed()
+            .map(|state| (state.reason.to_owned(), state.since));
         let fingerprint = format!(
-            "{}|{}|{}|{}{LABELS_MARK}{}",
+            "{}|{}|{}|{}{POSTPONED_MARK}{}{LABELS_MARK}{}",
             change.head,
             change.meta_oid.map(|id| id.to_string()).unwrap_or_default(),
             tip.map(|id| id.to_string()).unwrap_or_default(),
             claim
                 .as_ref()
                 .map(|claim| format!("{}@{}", claim.agent, claim.epoch))
+                .unwrap_or_default(),
+            postponed
+                .as_ref()
+                .map(|(_, since)| since.to_string())
                 .unwrap_or_default(),
             labels.join(","),
         );
@@ -165,6 +177,7 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             head: change.head.to_string(),
             topic,
             work_item,
+            postponed,
             label_authors: known
                 .as_ref()
                 .and_then(|known| known.fingerprint.split_once(LABELS_MARK))
@@ -196,6 +209,7 @@ pub(crate) fn observe(request: &Request<'_>) -> Result<Observation, String> {
             head: change.head.to_string(),
             topic: change.topic().unwrap_or("").to_owned(),
             work_item: change.work_item().unwrap_or_default(),
+            postponed: None,
             labels: Vec::new(),
             label_authors: BTreeMap::new(),
             review_tip: String::new(),
