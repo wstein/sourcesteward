@@ -41,7 +41,8 @@ Deviations from Go, one by one:
    the reason says "stw does not follow it: use --rebase". There is no `--ff-only` (it is the default) and no
    `--rebase-merges`.
 2. No hook of the repository runs (`core.hooksPath=/dev/null`, as for every git call of stw); Go ran them
-   (`pre-rebase`, `post-rewrite`, `post-merge`, ...). No editor, no signing (`commit.gpgsign=false`).
+   (`pre-rebase`, `post-rewrite`, `post-merge`, ...). No editor. Git signs where `commit.gpgsign` says so; a signature
+   that fails aborts the rebase or merge (see "Signing" in `docs/worktrees-and-handoff.md`).
 3. A repository whose own config names a `filter.*` driver, a `merge.<name>.driver` or another key that starts a program is
    refused (`error`); nothing changes. Go runs git as configured.
 4. The dirty gate is stricter for `--merge`: any tracked change refuses it without `--autostash`; Go refused only when a
