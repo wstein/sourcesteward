@@ -1819,6 +1819,25 @@ pub(in crate::change) fn published_gate(
     cid: &str,
     tip: ObjectId,
 ) -> crate::change::Result<()> {
+    check_published_head(cid, tip, submittable(ctx, Some(cid), true))
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_refuses_a_clear_of_a_different_tip() {
+    let saved = ObjectId::from_hex(&[b'a'; 40]).unwrap();
+    let other = ObjectId::from_hex(&[b'b'; 40]).unwrap();
+    let reviewed = || Ok(("change".to_owned(), saved, "main"));
+    assert!(check_published_head("change", saved, reviewed()).is_ok());
+    let refused = check_published_head("change", other, reviewed()).unwrap_err();
+    assert_eq!(refused.code, "review-required");
+}
+
+fn check_published_head(
+    cid: &str,
+    tip: ObjectId,
+    reviewed: Result<(String, ObjectId, &'static str)>,
+) -> crate::change::Result<()> {
     let refuse = |message: String| {
         crate::change::Refusal::new(
             "review-required",
@@ -1826,7 +1845,7 @@ pub(in crate::change) fn published_gate(
             format!("stw review status {cid}"),
         )
     };
-    match submittable(ctx, Some(cid), true) {
+    match reviewed {
         Ok((_, head, _)) if head == tip => Ok(()),
         Ok((_, head, _)) => Err(refuse(format!(
             "the review covers {head}, not the head {tip} to publish"
