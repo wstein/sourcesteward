@@ -174,3 +174,23 @@ fn a_landed_list_counts_before_the_saved_work_of_another_record() {
     let shown = json(&fx.path, &["show", &main], 0);
     assert_eq!(shown["change"]["id"], first.as_str(), "{shown}");
 }
+
+#[test]
+fn a_commit_without_a_line_that_a_lower_change_lists_is_its_work() {
+    let fx = fixture();
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    let (lower, lws) = start(&fx.path);
+    let old = side_commit(&lws, &main, "lower, without a line");
+    set_head(&fx, &lower, &old);
+    let (upper, ws) = start_at(&fx, &old);
+    commit(&ws, "c", "c\n", "upper");
+    json(&fx.path, &["save", &upper], 0);
+    // the lower change is amended, the upper one follows it
+    let new = side_commit(&lws, &main, "lower, amended, without a line");
+    set_head(&fx, &lower, &new);
+    git(&ws, &["rebase", "-q", "--onto", &new, &old]);
+    let doc = json(&fx.path, &["save", &upper], 0);
+    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(base_of(&fx, &upper), new, "{doc}");
+    assert!(!message_of(&fx, &new).contains("Stw-Id"));
+}

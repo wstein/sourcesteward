@@ -6,8 +6,9 @@ use gix::ObjectId;
 use serde_json::json;
 
 use super::{
-    close, current_id, defaults, lookup::TRAILER, require_open, shortid, Ctx, Refusal, Report,
-    Result, Worktree,
+    close, current_id, defaults,
+    lookup::{self, TRAILER},
+    require_open, shortid, Ctx, Refusal, Report, Result, Worktree,
 };
 use crate::git_runner::{self, Op, WorktreeOp};
 
@@ -336,6 +337,7 @@ pub(super) fn drops_work(
         }
     }
     let line = canonical_line(cid);
+    let listed = listed_up_to(ctx, cid, own)?;
     for info in ctx.repo.rev_walk([own]).with_hidden(hidden).all()? {
         let id = info?.id;
         let commit = ctx.repo.find_commit(id)?;
@@ -347,12 +349,34 @@ pub(super) fn drops_work(
             for tip in &saved {
                 held = held || crate::repo::is_ancestor(&ctx.repo, id, *tip)?;
             }
-            if !(held && has_foreign(ctx, cid, id)?) {
+            let others =
+                has_foreign(ctx, cid, id)? || (listed.contains(&id) && lacks_trailer(ctx, id)?);
+            if !(held && others) {
                 return Ok(true);
             }
         }
     }
     Ok(false)
+}
+
+/// What the records of the other open changes list whose head is `head` or an ancestor of it.
+fn listed_up_to(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<BTreeSet<ObjectId>> {
+    let mut out = BTreeSet::new();
+    let mut memo = lookup::WalkMemo::default();
+    for other in ctx.ids(super::store::LIVE)? {
+        if other == cid {
+            continue;
+        }
+        let Some(tip) = ctx.reference(&format!("{}{other}/head", super::store::LIVE))? else {
+            continue;
+        };
+        if crate::repo::is_ancestor(&ctx.repo, tip, head)? {
+            if let Ok(change) = ctx.load(&other) {
+                out.extend(lookup::walked(ctx, &change, &mut memo).unwrap_or_default());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The base that the head's own work stands on, found from the head alone: the parent of the lowest commit on the
@@ -361,10 +385,13 @@ pub(super) fn drops_work(
 /// or a root commit on the line (no single base).
 pub(super) fn own_base(ctx: &Ctx, cid: &str, head: ObjectId) -> Result<Option<ObjectId>> {
     let held = Held::read(ctx, cid)?;
+    let lower = listed_up_to(ctx, cid, head)?;
     let mut at = head;
     let mut own = false;
     loop {
         let mut outside = has_foreign(ctx, cid, at)? || held.outside(ctx, at)?;
+        // the record of a lower change of a stack says whose a commit without a line is
+        outside = outside || (lower.contains(&at) && lacks_trailer(ctx, at)?);
         for tip in &held.main {
             outside = outside || crate::repo::is_ancestor(&ctx.repo, at, *tip)?;
         }
