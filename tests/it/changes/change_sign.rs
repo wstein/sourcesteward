@@ -1157,3 +1157,114 @@ fn change_commit_starts_no_signing_program_of_the_repository() {
         }
     }
 }
+
+/// Off in the config stw reads, on in the one Git would read on its own: Git is told not to sign, so no program starts.
+#[test]
+fn change_commit_without_signing_starts_no_program_whatever_git_would_read() {
+    let s = signing();
+    let key = s.home.path().join("key");
+    ssh_key(&key, "ed25519", "");
+    s.global(&ssh_signing(&key));
+    let other = s.home.path().join("other-config");
+    fs::write(&other, "").unwrap();
+    let mark = s.home.path().join("started");
+    let program = s.program(&format!("touch '{}'\nexit 1", mark.display()));
+    s.config(&format!(
+        "[gpg \"ssh\"]\n\tprogram = {}\n",
+        program.display()
+    ));
+    commit_with(&s, false, 0, &[("GIT_CONFIG_GLOBAL", &other)]);
+    assert!(!mark.exists());
+    assert!(!s.object("HEAD").contains("\ngpgsig "));
+    // off by a variable that Git is not given: its files say on, its command line says no
+    let out = s
+        .command(&s.ws)
+        .args(["change", "commit", "--amend", "-m", "work", "--json"])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!mark.exists());
+    assert!(!s.object("HEAD").contains("\ngpgsig "));
+}
+
+/// What stw decides for this commit does not reach the commits a hook makes elsewhere.
+#[test]
+fn change_commit_leaves_the_signing_of_hooks_alone() {
+    let s = signing();
+    s.ssh("ed25519");
+    let other = s.home.path().join("elsewhere");
+    fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    for (key, value) in [
+        ("user.name", "T"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&other, &["config", key, value]);
+    }
+    let hook = s.fx.path.join(".git/hooks/post-commit");
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ngit -C '{}' commit -q --allow-empty -m hook\n",
+            other.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    commit_with(&s, false, 0, &[]);
+    assert!(s.object("HEAD").contains("\ngpgsig "));
+    let made = git(&other, &["cat-file", "commit", "HEAD"]);
+    assert!(!made.contains("\ngpgsig "), "{made}");
+}
+
+#[test]
+fn change_commit_names_a_missing_ssh_key_as_a_signing_failure() {
+    let s = signing();
+    s.config("[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n");
+    fs::write(s.ws.join("c"), "c\n").unwrap();
+    git(&s.ws, &["add", "c"]);
+    let before = s.state();
+    let out = s
+        .command(&s.ws)
+        .args(["change", "commit", "-m", "work", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "signing-failed", "{doc}");
+    assert_eq!(s.state(), before);
+}
+
+#[test]
+fn change_commit_does_not_blame_the_signer_for_an_object_store_it_cannot_write() {
+    let s = signing();
+    s.ssh("ed25519");
+    fs::write(s.ws.join("c"), "c\n").unwrap();
+    git(&s.ws, &["add", "c"]);
+    git(&s.ws, &["write-tree"]);
+    let objects = s.fx.path.join(".git/objects");
+    let mut dirs = vec![objects.clone()];
+    dirs.extend(
+        fs::read_dir(&objects)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir()),
+    );
+    let mode = |mode| {
+        for dir in &dirs {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    mode(0o500);
+    let out = s
+        .command(&s.ws)
+        .args(["change", "commit", "-m", "work", "--json"])
+        .output()
+        .unwrap();
+    mode(0o755);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "failed", "{doc}");
+}

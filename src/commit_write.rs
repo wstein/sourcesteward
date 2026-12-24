@@ -233,35 +233,25 @@ impl Signer {
         self.0.as_ref().map_or("git fsck", |setup| setup.next())
     }
 
-    /// The setting as read here, as `-c` values for a `git commit` that signs itself, so that Git starts exactly this
-    /// program. Empty without signing.
-    pub(crate) fn git_settings(&self) -> Vec<OsString> {
-        let Some(setup) = &self.0 else {
-            return Vec::new();
+    /// Sign a commit that is kept nowhere, to learn whether the signer works.
+    pub(crate) fn probe(&self, repo: &gix::Repository) -> Result<(), SignError> {
+        let broken = |e: String| failed(format!("probing the signer: {e}"), "git fsck");
+        let who: gix::actor::Signature = repo
+            .committer()
+            .ok_or_else(|| broken("git has no committer".into()))?
+            .map_err(|e| broken(e.to_string()))?
+            .into();
+        let commit = gix::objs::Commit {
+            tree: repo.empty_tree().id,
+            parents: Default::default(),
+            author: who.clone(),
+            committer: who,
+            encoding: None,
+            message: "probe\n".into(),
+            extra_headers: Vec::new(),
         };
-        let pair = |name: &str, value: &std::ffi::OsStr| {
-            let mut pair = OsString::from(name);
-            pair.push("=");
-            pair.push(value);
-            pair
-        };
-        let format = setup.format.name();
-        let mut out = vec![
-            pair("commit.gpgsign", "true".as_ref()),
-            pair("gpg.format", format.as_ref()),
-        ];
-        // `gpg.program` and `gpg.openpgp.program` are one setting of Git: the later one counts
-        if setup.format == Format::OpenPgp {
-            out.push(pair("gpg.program", &setup.program));
-        }
-        out.push(pair(&format!("gpg.{format}.program"), &setup.program));
-        if let Some(key) = &setup.key {
-            out.push(pair("user.signingkey", key.as_ref()));
-        }
-        if let Some(command) = &setup.key_command {
-            out.push(pair("gpg.ssh.defaultKeyCommand", command.as_ref()));
-        }
-        out
+        self.write(&repo.clone().with_object_memory(), commit)
+            .map(drop)
     }
 
     /// Sign the commits one run has just written. `written` are exactly these, parents before children and each once

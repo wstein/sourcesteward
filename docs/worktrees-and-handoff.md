@@ -325,8 +325,11 @@ under `refs/stw/`, checkpoints, backups and previews stay unsigned. `change reba
 the merge and rebase of `sync` do not sign yet.
 
 `change commit` (also `--amend`) runs `git commit`, which signs itself and runs its hooks. It signs with the same rules:
-stw reads and checks the setting first and hands it to Git, the signer gets the same environment, and a signature that
-fails ends the command with `signing-failed`, with `HEAD` and the index as they were.
+stw reads and checks the setting first and tells Git on its command line whether to sign, so nothing of that reaches the
+commits that hooks make. Git gets `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` as stw read them,
+and the signer the same environment. A signature that fails ends the command with `signing-failed`, with `HEAD` and the
+index as they were. A commit that runs into the time limit while Git signs ends with `failed`, and the message names the
+signer.
 
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change

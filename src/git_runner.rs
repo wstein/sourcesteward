@@ -505,8 +505,8 @@ pub enum WorktreeOp {
     InterpretChangeTrailers,
     CommitChange {
         amend: bool,
-        /// `-c` values of the signing setting (`Signer::git_settings`); empty without signing.
-        signing: Vec<OsString>,
+        /// Whether Git signs: said on its command line, which its hooks do not inherit.
+        sign: bool,
     },
     ResolveCommit(String),
     IndexChanges(Hex40),
@@ -672,8 +672,9 @@ impl WorktreeOp {
                 "--parse",
                 "--no-divider",
             ]),
-            Self::CommitChange { amend, .. } => {
+            Self::CommitChange { amend, sign } => {
                 let mut args = v(&["commit", "--cleanup=verbatim", "-F", "-"]);
+                args.push(if *sign { "--gpg-sign" } else { "--no-gpg-sign" }.into());
                 if *amend {
                     args.push("--amend".into());
                 }
@@ -1534,6 +1535,13 @@ const KEEP: &[&str] = &[
     "WHR_WORKSPACE_NAME",
 ];
 
+/// Where Git looks for the user's and the system's config.
+const CONFIG_FILES: &[&str] = &[
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+
 /// What a signing program gets beyond `KEEP`.
 const SIGNER_ENV: &[&str] = &[
     // where gpg and gpgsm keep their keys and settings
@@ -2020,11 +2028,6 @@ impl Runner {
             v.extend(["-c", "core.hooksPath=/dev/null"].map(OsString::from));
         }
         v.extend(op.extra_leading().iter().map(OsString::from));
-        if let Op::Worktree(WorktreeOp::CommitChange { signing, .. }) = &op {
-            for pair in signing {
-                v.extend([OsString::from("-c"), pair.clone()]);
-            }
-        }
         v.extend(op.args().iter().map(OsString::from));
         Ok(v)
     }
@@ -2072,12 +2075,18 @@ impl Runner {
                     .map(|p| (n, p))
             })
             .collect();
-        // `git commit` signs itself: its signer gets what one that stw starts gets (the locale of Git stays `C`)
+        // `git commit` signs itself: it reads the config files that stw read, and its signer gets what one that stw
+        // starts gets (the locale of Git stays `C`)
         if matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
             out.extend(
                 self.env
                     .iter()
-                    .filter(|(n, _)| SIGNER_ENV.iter().any(|k| n == OsStr::new(k)))
+                    .filter(|(n, _)| {
+                        SIGNER_ENV
+                            .iter()
+                            .chain(CONFIG_FILES)
+                            .any(|k| n == OsStr::new(k))
+                    })
                     .cloned(),
             );
         }

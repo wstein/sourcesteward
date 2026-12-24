@@ -638,15 +638,15 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
 
     require_same_head(ctx, &admin, before)?;
     // `git commit` signs here: the same refusals as for stw's own commits, before anything is written
-    let signer = crate::repo::open_for_commit(&ctx.top)
+    let (signer, repo) = crate::repo::open_for_commit(&ctx.top)
         .map_err(|e| Refusal::failed(e.to_string()))
-        .and_then(|repo| Ok(crate::commit_write::Signer::load(&repo)?))?;
+        .and_then(|repo| Ok((crate::commit_write::Signer::load(&repo)?, repo)))?;
     let mut record = CommitRecord::prepare(ctx, &cid, before)?;
     let result = git_runner::shared().run_with_stdin(
         &ctx.top,
         Op::Worktree(WorktreeOp::CommitChange {
             amend,
-            signing: signer.git_settings(),
+            sign: signer.on(),
         }),
         Some(&prepared),
     );
@@ -657,19 +657,11 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
     );
     let writes = vec!["worktree-head", "index"];
     if let Err(error) = result {
-        let mut failure = Refusal::failed(error.to_string());
-        // Git's words for a commit whose signer gave no signature
-        if signer.on()
-            && after == Some(before)
-            && failure.message.contains("failed to write commit object")
-        {
-            failure.code = "signing-failed";
-            failure.message = format!(
-                "the commit could not be signed; nothing was changed: {}",
-                failure.message
-            );
-            failure.next = signer.next().to_string();
-        }
+        let mut failure = if after == Some(before) {
+            commit_failure(&signer, &repo, &error)
+        } else {
+            Refusal::failed(error.to_string())
+        };
         if let Some(after) = after.filter(|after| *after != before) {
             failure.message = format!("HEAD moved to {after}: {}", failure.message);
             failure.writes = writes;
@@ -700,6 +692,35 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
         "record the new worktree head".into(),
     ));
     Ok(report)
+}
+
+/// Why a `git commit` that left HEAD where it was failed. Git says little about a signature that was not made, so the
+/// signer is asked again with a commit that is kept nowhere.
+fn commit_failure(
+    signer: &crate::commit_write::Signer,
+    repo: &gix::Repository,
+    error: &git_runner::GitError,
+) -> Refusal {
+    let mut failure = Refusal::failed(error.to_string());
+    if !signer.on() {
+        return failure;
+    }
+    if matches!(error, git_runner::GitError::Timeout { .. }) {
+        // a hook can hang as well: the code stays
+        failure.message = format!(
+            "{}; Git signs this commit, and a signer that waits for a passphrase or a touch of a key holds it up",
+            failure.message
+        );
+        failure.next = signer.next().to_string();
+        return failure;
+    }
+    let about_signing = ["failed to write commit object", "user.signingkey"]
+        .iter()
+        .any(|words| failure.message.contains(words));
+    match about_signing.then(|| signer.probe(repo)) {
+        Some(Err(e)) => e.into(),
+        _ => failure,
+    }
 }
 
 /// The journal record of a `change commit`: `stw undo` moves the HEAD back. It is written before git runs, so a
@@ -854,5 +875,28 @@ mod tests {
             b"s\n\nStw-Id: K7M39QW2X4TB\nStw-Id: K7M39QW2X4TB0\n",
             "K7M39QW2X4TB0"
         ));
+    }
+}
+
+#[cfg(test)]
+mod signing_tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_that_times_out_while_git_signs_names_the_signer() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let config = dir.path().join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n");
+        std::fs::write(&config, text).unwrap();
+        let repo = crate::repo::open(dir.path()).unwrap();
+        let signer = crate::commit_write::Signer::load(&repo)
+            .ok()
+            .expect("the setting is read");
+        let timeout = git_runner::GitError::Timeout { secs: 120 };
+        let said = commit_failure(&signer, &repo, &timeout);
+        assert!(said.message.contains("signer"), "{}", said.message);
+        assert_eq!((said.code, said.next.as_str()), ("failed", "ssh-add"));
     }
 }
