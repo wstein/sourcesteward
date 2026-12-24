@@ -295,18 +295,25 @@ const MAIN: Option<&str> = Some("refs/heads/main");
 fn work_that_the_target_has_with_the_same_content_is_listed_by_content() {
     let fx = fixture();
     let base = head(&fx);
-    let work = side(&fx, "work", &[("one", "1\n"), ("two", "2\n")]);
+    let files = [
+        ("one", "1\n"),
+        ("two", "2\n"),
+        ("three", "3\n"),
+        ("four", "4\n"),
+    ];
+    let work = side(&fx, "work", &files);
     on_main(&fx, "moves", "main moves");
-    let twins = [picked(&fx, &work[0]), picked(&fx, &work[1])];
-    old(&fx, 1, "landed", &[&base], &work[1], MAIN);
+    let twins: Vec<String> = work.iter().map(|commit| picked(&fx, commit)).collect();
+    old(&fx, 1, "landed", &[&base], &work[3], MAIN);
     let doc = plan(&fx, &[]);
     let row = row(&doc, &id(1));
     assert_eq!(row["source"], "content", "{doc}");
-    assert_eq!(set(&row["commits"]), twins.into_iter().collect(), "{doc}");
+    assert_eq!(set(&row["commits"]), twins.iter().cloned().collect(), "{doc}");
+    assert_eq!(row["lineless_from_target"], 0, "{doc}");
     assert_eq!(doc["by_content"], 1, "{doc}");
     let out = super::change::stw(&fx.path, &["backfill-records"]);
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("2 commits  by content"), "{text}");
+    assert!(text.contains("4 commits  by content"), "{text}");
     assert!(text.contains("(0 by trailer, 1 by content)"), "{text}");
 }
 
@@ -322,6 +329,135 @@ fn work_on_the_target_without_a_line_is_listed_by_content() {
     let doc = plan(&fx, &[]);
     assert_eq!(row(&doc, &id(1))["source"], "content", "{doc}");
     assert_eq!(set(&row(&doc, &id(1))["commits"]), of([&own]), "{doc}");
+    assert_eq!(row(&doc, &id(1))["lineless_from_target"], 1, "{doc}");
+    // a record that changed gives another sum, though its row reads the same
+    let meta_ref = format!("refs/stw/recovery/{}/meta", id(1));
+    let meta = git(&fx.path, &["cat-file", "blob", &meta_ref]);
+    put_meta(
+        &fx,
+        &meta_ref,
+        &meta.replace("\"schema\":1", "\"schema\": 1"),
+    );
+    let again = plan(&fx, &[]);
+    assert_eq!(row(&again, &id(1))["commits"], row(&doc, &id(1))["commits"]);
+    assert_ne!(again["plan_sum"], doc["plan_sum"]);
+}
+
+#[test]
+fn two_own_commits_with_one_counterpart_leave_the_record_as_it_is() {
+    let fx = fixture();
+    let base = head(&fx);
+    let work = side(&fx, "work", &[("one", "1\n")]);
+    git(&fx.path, &["checkout", "-q", "work"]);
+    git(&fx.path, &["revert", "--no-edit", "HEAD"]);
+    let revert = head(&fx);
+    let again = picked(&fx, &work[0]);
+    git(&fx.path, &["checkout", "-q", "main"]);
+    on_main(&fx, "moves", "main moves");
+    picked(&fx, &work[0]);
+    picked(&fx, &revert);
+    old(&fx, 1, "landed", &[&base], &again, MAIN);
+    let doc = plan(&fx, &[]);
+    assert_eq!(row(&doc, &id(1))["reason"], "ambiguous-content", "{doc}");
+}
+
+#[test]
+fn one_commit_with_the_patch_needs_the_same_author_and_time() {
+    let fx = fixture();
+    let base = head(&fx);
+    let work = side(&fx, "work", &[("one", "1\n")]);
+    on_main(&fx, "moves", "main moves");
+    picked(&fx, &work[0]);
+    old(&fx, 1, "landed", &[&base], &work[0], MAIN);
+    for other in [
+        "--date=2001-01-01T00:00:00Z",
+        "--author=Other <o@example.invalid>",
+    ] {
+        let twin = head(&fx);
+        git(&fx.path, &["commit", "-q", "--amend", "--no-edit", other]);
+        let doc = plan(&fx, &[]);
+        assert_eq!(
+            row(&doc, &id(1))["reason"],
+            "content-missing",
+            "{other} {doc}"
+        );
+        git(&fx.path, &["reset", "-q", "--hard", &twin]);
+        assert_eq!(row(&plan(&fx, &[]), &id(1))["action"], "fill");
+    }
+}
+
+#[test]
+fn what_head_only_moved_to_is_not_work_of_the_record() {
+    let fx = fixture();
+    // the fast-forward is saved by itself, so the record says that HEAD only moved
+    let (first, ws) = start(&fx.path);
+    on_main(&fx, "theirs", "theirs without a line");
+    git(&ws, &["merge", "-q", "--ff-only", "main"]);
+    change(&fx.path, &["save", &first], 0);
+    let own = gcommit(&ws, "mine", "m\n", "mine without a line");
+    git(&fx.path, &["merge", "-q", "--ff-only", &own]);
+    change(&fx.path, &["land", &first], 0);
+    let doc = plan(&fx, &[]);
+    assert_eq!(set(&row(&doc, &first)["commits"]), of([&own]), "{doc}");
+    assert_eq!(row(&doc, &first)["lineless_from_target"], 1, "{doc}");
+
+    // no save in between: it cannot be told, and the row counts both
+    let (second, ws) = start(&fx.path);
+    let theirs = on_main(&fx, "theirs2", "theirs without a line");
+    git(&ws, &["merge", "-q", "--ff-only", "main"]);
+    let own = gcommit(&ws, "mine2", "m\n", "mine without a line");
+    git(&fx.path, &["merge", "-q", "--ff-only", &own]);
+    change(&fx.path, &["land", &second], 0);
+    let doc = plan(&fx, &[]);
+    assert_eq!(
+        set(&row(&doc, &second)["commits"]),
+        of([&theirs, &own]),
+        "{doc}"
+    );
+    assert_eq!(row(&doc, &second)["lineless_from_target"], 2, "{doc}");
+    let out = super::change::stw(&fx.path, &["backfill-records"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("2 of them have no Stw-Id line"), "{text}");
+}
+
+#[test]
+fn a_move_of_head_takes_no_commit_that_work_made_and_names_none_that_it_brought() {
+    let fx = fixture();
+    let base = head(&fx);
+    let theirs = on_main(&fx, "theirs", "theirs without a line");
+    let mine = side(&fx, "work", &[("mine", "m\n")]);
+    old(&fx, 1, "landed", &[&base], &mine[0], MAIN);
+    let meta_ref = format!("refs/stw/recovery/{}/meta", id(1));
+    let mut meta: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap();
+    for new in [&theirs, &mine[0]] {
+        let edge = json!({"k": "edge", "old": base, "new": new, "origin": "foreign"});
+        meta["facts"].as_array_mut().unwrap().push(edge);
+    }
+    put_meta(&fx, &meta_ref, &meta.to_string());
+    let doc = plan(&fx, &[]);
+    assert_eq!(row(&doc, &id(1))["reason"], "content-missing", "{doc}");
+    assert_eq!(row(&doc, &id(1))["unlisted"], Value::Null, "{doc}");
+}
+
+#[test]
+fn nothing_is_found_by_content_while_a_record_cannot_be_read() {
+    let fx = fixture();
+    let base = head(&fx);
+    let by_line = lined(&fx, "lined", 3);
+    let own = on_main(&fx, "own", "no line");
+    old(&fx, 1, "landed", &[&by_line], &own, MAIN);
+    old(&fx, 2, "landed", &[&base], &own, MAIN);
+    old(&fx, 3, "landed", &[&base], &by_line, MAIN);
+    put_meta(&fx, &format!("refs/stw/recovery/{}/meta", id(2)), "{}");
+    let doc = plan(&fx, &[]);
+    assert_eq!(
+        row(&doc, &id(1))["reason"],
+        "other-record-unreadable",
+        "{doc}"
+    );
+    assert_eq!(row(&doc, &id(1))["unreadable"], json!([id(2)]), "{doc}");
+    assert_eq!(row(&doc, &id(3))["source"], "trailer", "{doc}");
 }
 
 #[test]

@@ -2802,13 +2802,15 @@ By `trailer`: the commits of the target above a base of the record whose only `S
 of the work without a line are not listed then; those that no other record has are named.
 
 By `content`, only when no commit of the target names the change: each commit of the work of the record is on the
-target itself, or has one commit there with the same patch (of several, the one with its author and author time).
-All of them are found and no other change has one by line or record, else nothing is listed. Merges and empty commits
-are never taken, and subjects are not compared.
+target itself, or has one commit there with the same patch, author and author time. All of them are found and no
+other change has one by line or record, else nothing is listed. Merges and empty commits are never taken, and subjects
+are not compared. What the record says HEAD only moved to is not its work. A fast-forward of the target in the worktree
+that no save saw by itself cannot be told from own work, so a row counts the commits without a line that it takes from
+the target themselves: check them. While a record cannot be read, nothing is found by content.
 
 A record is skipped with the reason `has-list`, `not-landed`, `no-target`, `target-gone`, `no-commit-names-it`,
-`no-commits`, `origin-unknown`, `merge-or-empty`, `claimed-by-other`, `content-missing`, `ambiguous-content` or
-`unreadable-record`. This command only shows: it writes nothing.
+`no-commits`, `origin-unknown`, `other-record-unreadable`, `merge-or-empty`, `claimed-by-other`, `content-missing`,
+`ambiguous-content` or `unreadable-record`. This command only shows: it writes nothing.
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

@@ -3,7 +3,8 @@
 //!
 //! The first way is the rule of a landing ([`super::membership`]): the commits of the target above a base of the record
 //! that name the change and no other. Only when no commit of the target names the change, the second way goes by content:
-//! each commit of the record's own work is on the target itself or has one counterpart there with the same patch.
+//! each commit of the record's own work is on the target itself or has one counterpart there with the same patch, author
+//! and author time.
 //! Either all of them are found and no other change has one, or the record is left as it is. Subjects are not compared.
 //! The bases are tried from the newest to the oldest, for a base that was moved onto the landed work leaves nothing
 //! above it.
@@ -36,6 +37,10 @@ struct Row {
     unlisted: Vec<String>,
     /// The same, but other records have them too.
     shared: Vec<String>,
+    /// By content: how many commits without a line were taken because the target has them themselves.
+    from_target: usize,
+    /// Records that cannot be read, which is why nothing is found by content.
+    unreadable: Vec<String>,
 }
 
 impl Row {
@@ -51,6 +56,8 @@ impl Row {
             commits: Vec::new(),
             unlisted: Vec::new(),
             shared: Vec::new(),
+            from_target: 0,
+            unreadable: Vec::new(),
         }
     }
 
@@ -70,6 +77,12 @@ impl Row {
         }
         if !self.shared.is_empty() {
             out["shared"] = json!(self.shared);
+        }
+        if self.source == Some("content") {
+            out["lineless_from_target"] = json!(self.from_target);
+        }
+        if !self.unreadable.is_empty() {
+            out["unreadable"] = json!(self.unreadable);
         }
         out
     }
@@ -96,6 +109,20 @@ impl Row {
                     }
                 );
             }
+        }
+        if self.from_target > 0 {
+            let _ = writeln!(
+                out,
+                "    {} of them have no Stw-Id line and are on the target themselves: check that they are work of this change",
+                self.from_target
+            );
+        }
+        if !self.unreadable.is_empty() {
+            let _ = writeln!(
+                out,
+                "    cannot be read, and may have any commit: {}",
+                close::first_few(&self.unreadable)
+            );
         }
         if !self.unlisted.is_empty() {
             let _ = writeln!(
@@ -171,6 +198,8 @@ struct Own {
     base: ObjectId,
     tips: Vec<ObjectId>,
     commits: BTreeSet<ObjectId>,
+    /// Commits that the record says HEAD only moved to (a fast-forward of the target in the worktree).
+    foreign: BTreeSet<ObjectId>,
 }
 
 struct Planner<'a> {
@@ -179,6 +208,28 @@ struct Planner<'a> {
     membership: Membership,
     /// One walk per target, however many records landed there.
     targets: BTreeMap<String, Target>,
+}
+
+/// What the edges of the record say came in by a move of HEAD alone; a head that work made is never among them.
+fn moved_to(ctx: &Ctx, change: &Change, base: ObjectId) -> Result<BTreeSet<ObjectId>> {
+    let oid = |v: &Value| ObjectId::from_hex(v.as_str()?.as_bytes()).ok();
+    let mut moved = BTreeSet::new();
+    let mut made = BTreeSet::new();
+    for edge in change.facts("edge") {
+        let (Some(old), Some(new)) = (oid(&edge["old"]), oid(&edge["new"])) else {
+            continue;
+        };
+        if edge["origin"] != "foreign" {
+            made.insert(new);
+        } else if ctx.repo.has_object(old) && ctx.repo.has_object(new) {
+            let hidden = [old, base];
+            moved.extend(crate::repo::range_commits_excluding(
+                &ctx.repo, new, &hidden,
+            )?);
+        }
+    }
+    moved.retain(|commit| !made.contains(commit));
+    Ok(moved)
 }
 
 /// The bases of a record, newest first, each once.
@@ -235,11 +286,14 @@ impl Planner<'_> {
             for tip in &tips {
                 commits.extend(crate::repo::range_commits(&self.ctx.repo, *tip, base)?);
             }
+            let foreign = moved_to(self.ctx, change, base)?;
+            commits.retain(|commit| !foreign.contains(commit));
             if !commits.is_empty() {
                 return Ok(Some(Own {
                     base,
                     tips,
                     commits,
+                    foreign,
                 }));
             }
         }
@@ -248,7 +302,8 @@ impl Planner<'_> {
 
     /// Say which commits of the work have no line and are on the target.
     fn lineless(&self, row: &mut Row, own: &Own, base: ObjectId, tip: ObjectId) -> Result<()> {
-        let without = membership::lineless_on(self.ctx, &own.tips, base, tip)?;
+        let mut without = membership::lineless_on(self.ctx, &own.tips, base, tip)?;
+        without.retain(|commit| !own.foreign.contains(commit));
         let alone = membership::of_no_other(self.ctx, &self.membership, &row.id, without.clone())?;
         row.shared = without
             .iter()
@@ -310,6 +365,13 @@ impl Planner<'_> {
             }
             Err(refusal) => return Err(refusal),
         };
+        // a record that cannot be read may have any of them
+        let unreadable = self.membership.unreadable();
+        if !unreadable.is_empty() {
+            let mut row = Row::skipped(cid, "other-record-unreadable");
+            row.unreadable = unreadable.to_vec();
+            return Ok(row);
+        }
         let tip = self.targets[target_ref].tip;
         let mut found = Vec::new();
         let mut why = BTreeSet::new();
@@ -340,6 +402,7 @@ impl Planner<'_> {
         if reason.is_none() {
             row.skip = None;
             row.source = Some("content");
+            row.from_target = found.iter().filter(|c| own.commits.contains(*c)).count();
             row.commits = found.iter().map(ToString::to_string).collect();
         } else {
             self.lineless(&mut row, &own, own.base, tip)?;
@@ -377,21 +440,18 @@ impl Planner<'_> {
             return Ok(Err("merge-or-empty"));
         };
         let mut same = target.patches(ctx)?.get(&key).cloned().unwrap_or_default();
-        if same.is_empty() {
-            return Ok(Err("content-missing"));
-        }
-        if same.len() > 1 {
-            let wanted = author(ctx, commit)?;
-            let mut by_author = Vec::new();
-            for other in same {
-                if author(ctx, other)? == wanted {
-                    by_author.push(other);
-                }
+        // the same patch may be another change's: a rebase and a cherry-pick keep author and author time
+        let wanted = author(ctx, commit)?;
+        let mut by_author = Vec::new();
+        for other in std::mem::take(&mut same) {
+            if author(ctx, other)? == wanted {
+                by_author.push(other);
             }
-            same = by_author;
         }
-        let [there] = same[..] else {
-            return Ok(Err("ambiguous-content"));
+        let there = match by_author[..] {
+            [] => return Ok(Err("content-missing")),
+            [there] => there,
+            _ => return Ok(Err("ambiguous-content")),
         };
         if self.of_another(cid, there)? {
             return Ok(Err("claimed-by-other"));

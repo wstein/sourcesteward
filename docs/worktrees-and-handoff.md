@@ -555,12 +555,15 @@ and the output names the one used (`base`, `earlier_base`). `plan_sum` names the
   the work without a line are not listed then; `unlisted` names those that no other record has, `shared` those that
   other records have too.
 - `content`, only when no commit of the target names the change: each commit of the record's own work is on the target
-  itself, or has one commit there with the same patch; of several, the one with the same author and author time. All
-  are found and no other change has one by line or record, else the record is skipped. Subjects are not compared.
+  itself, or has one commit there with the same patch, author and author time. All are found and no other change has
+  one by line or record, else the record is skipped. Subjects are not compared. Commits that the record says HEAD only
+  moved to are not its work. A fast-forward of the target in the worktree that no save saw by itself cannot be told from
+  own work: `lineless_from_target` counts the commits without a line that a row takes from the target themselves, to be
+  checked by hand. While a record cannot be read, nothing is found by content (`unreadable` names it).
 
 Reasons: `has-list`, `not-landed`, `no-target` (the record names no target and `--into` is missing), `target-gone`,
 `no-commit-names-it` (lines name the change, but none counts), `no-commits` (the record holds no work of its own),
-`origin-unknown`, `merge-or-empty`, `claimed-by-other`, `content-missing` (also a squash merge), `ambiguous-content` and
+`origin-unknown`, `other-record-unreadable`, `merge-or-empty`, `claimed-by-other`, `content-missing` (also a squash merge), `ambiguous-content` and
 `unreadable-record`.
 
 ## Preview a Change landing
