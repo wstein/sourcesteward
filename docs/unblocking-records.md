@@ -4,6 +4,12 @@
 
 The records of a Change live below `refs/stw/changes/<ID>/` (open) and `refs/stw/recovery/<ID>/` (closed). The `meta` ref of each holds a JSON blob with a list of facts. A damaged `meta` blob blocks operations on its own Change and checks of stacked Changes that depend on it; unrelated Changes remain readable, with a warning about the broken entry. This page records an older incident that blocked every Change, and a copy-first procedure to diagnose a record and ask for its removal with proof and a way back.
 
+## Inspect local records
+
+Run `stw doctor records -C <REPO>` or add `--json` for a single JSON object. The doctor inventories local `refs/stw/`, including packed refs, checks the supported record formats and required objects, and names affected refs and generic record types. It never writes to the repository, starts a repair, or accesses the network. The output excludes record contents.
+
+The report distinguishes `unreadable`, `truncated`, `dangling`, `schema-invalid` and `unsupported`. A complete scan with findings exits 1. An unsupported format or interrupted scan also exits 1 and sets `complete` to false, with `refs_seen`, `refs_checked`, `unchecked_count` and an `incomplete_reason`. Counts refer to observed refs if the inventory itself is incomplete. A complete report without findings exits 0. The local scan has a ten-second budget and bounded object reads; it does not walk arbitrary commit history or examine operation journal files. Ownership consistency between Change records and commit trailers is not checked yet (`ownership_checked: false`).
+
 ## When this applies
 
 A command on one Change fails with a data error. Current diagnostics identify the Change and the conflicting head, for example `head occurs at conflicting patch-set positions`. Reads of other Changes can report that entry as a warning without refusing the unrelated operation.
