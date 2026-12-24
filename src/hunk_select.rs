@@ -1597,6 +1597,17 @@ fn index_entries_stay(actions: &[Value]) -> bool {
         .all(|action| matches!(action["action"].as_str(), Some("leave") | Some("none")))
 }
 
+/// `commit`, signed where Git signs.
+fn sealed(root: &Path, commit: &str) -> Result<String, Fail> {
+    let fail = |message: String| Fail::new("git", message, 1);
+    let repo = crate::repo::open_for_commit(root).map_err(|e| fail(e.to_string()))?;
+    let id = gix::ObjectId::from_hex(commit.as_bytes()).map_err(|e| fail(e.to_string()))?;
+    let sealed = crate::commit_write::Signer::load(&repo)
+        .and_then(|signer| signer.seal(&repo, &[id]))
+        .map_err(|e| Fail::new(e.code, format!("{}; try `{}`", e.message, e.next), 1))?;
+    Ok(sealed.get(&id).copied().unwrap_or(id).to_string())
+}
+
 fn publish(
     root: &Path,
     plan: &Value,
@@ -1800,6 +1811,8 @@ pub fn apply_plan(
     )?)
     .trim()
     .to_string();
+    // Git wrote the commit unsigned: sign it before anything names it
+    let commit = sealed(root, &commit)?;
     let actions = plan_index_actions(root, plan, &commit)?;
     publish(root, plan, &reference, &head, &commit, &actions, tmp.path())?;
     Ok(json!({

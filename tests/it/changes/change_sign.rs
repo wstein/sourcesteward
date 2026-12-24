@@ -644,3 +644,337 @@ fn the_copy_undo_makes_of_a_saved_stand_is_signed() {
     assert_ne!(back, two);
     assert!(s.object(&back).contains("-----BEGIN SSH SIGNATURE-----"));
 }
+
+// The commands that write commits again: each signs what it wrote, after its preview, and a signature that fails
+// part of the way moves nothing.
+
+impl Signing {
+    fn stw(&self, dir: &Path, args: &[&str], exit: i32) -> (Value, String) {
+        let out = self.command(dir).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{args:?} {out:?}");
+        let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (
+            doc,
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    /// Signing is on, and the signer works `good` times and then fails.
+    fn signing_that_stops_after(&self, good: u32) {
+        self.ssh("ed25519");
+        let count = self.home.path().join("count");
+        let program = self.program(&format!(
+            "n=$(cat '{0}' 2>/dev/null || echo 0); echo $((n + 1)) > '{0}'\n\
+             [ \"$n\" -lt {good} ] || {{ echo refused-by-the-test >&2; exit 1; }}\nexec ssh-keygen \"$@\"",
+            count.display()
+        ));
+        self.global(&format!(
+            "[gpg \"ssh\"]\n\tprogram = {}\n",
+            program.display()
+        ));
+    }
+
+    /// Each of the newest `count` commits of `rev` is signed as Git would sign it; the one below them is not.
+    fn signed_as_git_does(&self, rev: &str, count: usize) {
+        for n in 0..count {
+            let at = git(&self.ws, &["rev-parse", &format!("{rev}~{n}")]);
+            let object = self.object(&at);
+            assert!(
+                object.contains("\ngpgsig -----BEGIN SSH SIGNATURE-----\n"),
+                "{n}: {object}"
+            );
+            assert_eq!(self.as_git_signs_it(&at), at, "{n}: {object}");
+        }
+        let below = self.object(&format!("{rev}~{count}"));
+        assert!(!below.contains("\ngpgsig "), "{below}");
+    }
+
+    fn commit_file(&self, dir: &Path, name: &str, text: &str) {
+        fs::write(dir.join(name), text).unwrap();
+        git(dir, &["add", name]);
+        git(dir, &["commit", "-qm", name]);
+    }
+
+    /// Refs, head, index and files of `dir`.
+    fn whole(&self, dir: &Path) -> String {
+        [
+            git(dir, &["rev-parse", "HEAD"]),
+            git(dir, &["ls-files", "--stage"]),
+            git(dir, &["status", "--porcelain"]),
+            git(dir, &["for-each-ref"]),
+        ]
+        .join("\n")
+    }
+}
+
+/// A saved, unsigned change of three commits, and a staged fix of a line of the first.
+fn to_absorb() -> Signing {
+    let s = signing();
+    s.commit_file(&s.ws, "f", "one\n");
+    s.commit_file(&s.ws, "g", "two\n");
+    s.save(0);
+    fs::write(s.ws.join("b"), "b fixed\n").unwrap();
+    git(&s.ws, &["add", "b"]);
+    s
+}
+
+#[test]
+fn absorb_signs_every_commit_it_writes_again_and_the_plan_stays_the_same() {
+    let s = to_absorb();
+    let plan = |s: &Signing| {
+        s.stw(&s.ws, &["change", "absorb", "--plan", "--json"], 0).0["plan_sum"].clone()
+    };
+    let unsigned = plan(&s);
+    s.ssh("ed25519");
+    let sum = plan(&s);
+    assert_eq!(sum, unsigned);
+    let before = s.head();
+    s.stw(
+        &s.ws,
+        &[
+            "change",
+            "absorb",
+            "--apply",
+            "--plan-sum",
+            sum.as_str().unwrap(),
+        ],
+        0,
+    );
+    s.signed_as_git_does("HEAD", 3);
+    s.stw(&s.ws, &["undo"], 0);
+    assert_eq!(s.head(), before);
+}
+
+#[test]
+fn absorb_moves_nothing_when_the_second_signature_fails() {
+    let s = to_absorb();
+    s.signing_that_stops_after(1);
+    let sum = s.stw(&s.ws, &["change", "absorb", "--plan", "--json"], 0).0["plan_sum"].clone();
+    let before = s.whole(&s.ws);
+    let (_, said) = s.stw(
+        &s.ws,
+        &[
+            "change",
+            "absorb",
+            "--apply",
+            "--plan-sum",
+            sum.as_str().unwrap(),
+        ],
+        1,
+    );
+    assert!(said.contains("refused-by-the-test"), "{said}");
+    assert_eq!(s.whole(&s.ws), before);
+}
+
+/// The arguments of the reword of the first of three saved commits, and its plan sum.
+fn to_reword(s: &Signing) -> (String, Vec<String>) {
+    let first = git(&s.ws, &["rev-parse", "HEAD~2"]);
+    let args: Vec<String> = [
+        "change",
+        "rewrite",
+        "reword",
+        &first,
+        "-m",
+        "new words",
+        "--json",
+    ]
+    .map(String::from)
+    .to_vec();
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let sum = s.stw(&s.ws, &refs, 0).0["plan_sum"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (sum, args)
+}
+
+#[test]
+fn reword_signs_every_commit_it_writes_again_and_the_plan_stays_the_same() {
+    let s = signing();
+    s.commit_file(&s.ws, "f", "one\n");
+    s.commit_file(&s.ws, "g", "two\n");
+    s.save(0);
+    let unsigned = to_reword(&s).0;
+    s.ssh("ed25519");
+    let (sum, mut args) = to_reword(&s);
+    assert_eq!(sum, unsigned);
+    // undo may answer with a copy of the old stand (signed, another id): the same content and words
+    let words = |s: &Signing| git(&s.ws, &["log", "--format=%T %B", "-3"]);
+    let before = words(&s);
+    args.extend(["--apply".into(), "--plan-sum".into(), sum]);
+    s.stw(
+        &s.ws,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        0,
+    );
+    s.signed_as_git_does("HEAD", 3);
+    s.stw(&s.ws, &["undo"], 0);
+    assert_eq!(words(&s), before);
+}
+
+#[test]
+fn reword_moves_nothing_when_the_second_signature_fails() {
+    let s = signing();
+    s.commit_file(&s.ws, "f", "one\n");
+    s.commit_file(&s.ws, "g", "two\n");
+    s.save(0);
+    s.signing_that_stops_after(1);
+    let (sum, mut args) = to_reword(&s);
+    args.extend(["--apply".into(), "--plan-sum".into(), sum]);
+    let before = s.whole(&s.ws);
+    let (_, said) = s.stw(
+        &s.ws,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        1,
+    );
+    assert!(said.contains("refused-by-the-test"), "{said}");
+    assert_eq!(s.whole(&s.ws), before);
+}
+
+/// A branch `topic` of two commits and a main that went on.
+fn to_restack() -> Signing {
+    let s = signing();
+    git(&s.fx.path, &["checkout", "-qb", "topic"]);
+    s.commit_file(&s.fx.path, "t1", "1\n");
+    s.commit_file(&s.fx.path, "t2", "2\n");
+    git(&s.fx.path, &["checkout", "-q", "main"]);
+    s.commit_file(&s.fx.path, "up", "u\n");
+    s
+}
+
+#[test]
+fn restack_signs_the_commits_it_prepares() {
+    let s = to_restack();
+    s.ssh("ed25519");
+    let plan = s.home.path().join("plan");
+    let plan = plan.to_str().unwrap();
+    s.stw(
+        &s.fx.path,
+        &[
+            "restack", "prepare", "topic", "--onto", "main", "--out", plan,
+        ],
+        0,
+    );
+    s.stw(&s.fx.path, &["restack", "apply", plan, "--yes"], 0);
+    s.signed_as_git_does("topic", 2);
+}
+
+#[test]
+fn restack_writes_no_plan_when_the_second_signature_fails() {
+    let s = to_restack();
+    s.signing_that_stops_after(1);
+    let plan = s.home.path().join("plan");
+    let before = s.whole(&s.fx.path);
+    let (_, said) = s.stw(
+        &s.fx.path,
+        &[
+            "restack",
+            "prepare",
+            "topic",
+            "--onto",
+            "main",
+            "--out",
+            plan.to_str().unwrap(),
+        ],
+        1,
+    );
+    assert!(said.contains("refused-by-the-test"), "{said}");
+    assert!(!plan.exists());
+    assert_eq!(s.whole(&s.fx.path), before);
+}
+
+#[test]
+fn a_commit_of_selected_paths_is_signed_or_not_made() {
+    for good in [1, 0] {
+        let s = signing();
+        s.commit_file(&s.fx.path, "b", "b\n");
+        fs::write(s.fx.path.join("b"), "selected\n").unwrap();
+        s.signing_that_stops_after(good);
+        let plan = s.home.path().join("plan.json");
+        let (doc, _) = s.stw(
+            &s.fx.path,
+            &[
+                "worktree",
+                "commit-plan",
+                "--source",
+                "worktree",
+                "b",
+                "--json",
+            ],
+            0,
+        );
+        fs::write(&plan, doc.to_string()).unwrap();
+        let before = s.whole(&s.fx.path);
+        let args = [
+            "worktree",
+            "commit-apply",
+            plan.to_str().unwrap(),
+            "--message",
+            "selected\n",
+        ];
+        let (_, said) = s.stw(&s.fx.path, &args, 1 - good as i32);
+        if good == 1 {
+            s.signed_as_git_does("main", 1);
+        } else {
+            assert!(said.contains("refused-by-the-test"), "{said}");
+            assert_eq!(s.whole(&s.fx.path), before);
+        }
+    }
+}
+
+#[test]
+fn a_commit_of_selected_hunks_is_signed_or_not_made() {
+    for good in [1, 0] {
+        let s = signing();
+        s.commit_file(&s.fx.path, "b", "b\n");
+        fs::write(s.fx.path.join("b"), "selected\n").unwrap();
+        s.signing_that_stops_after(good);
+        let plan = s.home.path().join("plan.json");
+        let list = [
+            "worktree",
+            "commit-plan",
+            "--list-hunks",
+            "--source",
+            "worktree",
+            "--json",
+        ];
+        let hunk = s.stw(&s.fx.path, &list, 0).0["hunks"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let args = [
+            "worktree",
+            "commit-plan",
+            "--hunk",
+            &hunk,
+            "--source",
+            "worktree",
+            "--json",
+        ];
+        let (doc, _) = s.stw(&s.fx.path, &args, 0);
+        fs::write(&plan, doc.to_string()).unwrap();
+        let sum = doc["plan_sum"].as_str().unwrap().to_string();
+        let before = s.whole(&s.fx.path);
+        let file = plan.to_str().unwrap();
+        let args = [
+            "worktree",
+            "commit-apply",
+            file,
+            "--message",
+            "selected",
+            "--plan-sum",
+            &sum,
+        ];
+        let (_, said) = s.stw(&s.fx.path, &args, 1 - good as i32);
+        if good == 1 {
+            s.signed_as_git_does("main", 1);
+        } else {
+            assert!(said.contains("refused-by-the-test"), "{said}");
+            assert_eq!(s.whole(&s.fx.path), before);
+        }
+    }
+}

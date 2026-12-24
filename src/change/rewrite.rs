@@ -436,8 +436,18 @@ fn move_to_new(ctx: &Ctx, plan: &Plan) -> Result<Moved> {
         .flatten()
         .map(str::to_string)
         .collect();
-    let (new_head, rewritten) =
-        unused_head(&known, &mut committer, |who| write_chain(ctx, plan, who))?;
+    let signer = crate::commit_write::Signer::load(&repo)?;
+    // signed before the check: the heads the change had are signed ones
+    let (new_head, rewritten) = unused_head(&known, &mut committer, |who| {
+        let (head, mut rewritten) = write_chain(ctx, plan, who)?;
+        let written: Vec<ObjectId> = rewritten.iter().map(|&(_, new)| new).collect();
+        let sealed = signer.seal(&ctx.repo, &written)?;
+        let signed = |id: ObjectId| sealed.get(&id).copied().unwrap_or(id);
+        for (_, new) in &mut rewritten {
+            *new = signed(*new);
+        }
+        Ok((signed(head), rewritten))
+    })?;
     kill_point("rewrite-after-objects");
     // the trees are the same, so index and files stay as they are; the index lock keeps a Git command out meanwhile
     let index = repo.index_path();

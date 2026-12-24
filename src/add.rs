@@ -378,7 +378,7 @@ fn run_steps(
             path: req.path.clone(),
         },
     )?;
-    let commit = crate::repo::open(ws)?.head_id()?.to_string();
+    let commit = sign_head(ws, undo)?;
     Ok(Report {
         owner: req.owner.as_str().into(),
         repo: req.repo.as_str().into(),
@@ -388,6 +388,64 @@ fn run_steps(
         commit: Some(commit),
         gitlink: Some(gitlink),
     })
+}
+
+/// Sign the commit `git commit` has just made at HEAD, where Git signs, and put the signed one in its place. When that
+/// fails, the commit is taken back, so that the rollback restores the run as a whole.
+fn sign_head(ws: &Path, undo: &Undo) -> Result<String> {
+    let repo = crate::repo::open_for_commit(ws)?;
+    let id = repo.head_id()?.detach();
+    let sealed =
+        crate::commit_write::Signer::load(&repo).and_then(|signer| signer.seal(&repo, &[id]));
+    let (to, failed) = match sealed {
+        Ok(sealed) => match sealed.get(&id) {
+            Some(&signed) => (Some(signed), None),
+            None => return Ok(id.to_string()),
+        },
+        Err(e) => {
+            let before = match &undo.head_before {
+                Head::Id(before) => gix::ObjectId::from_hex(before.as_bytes()).ok(),
+                _ => None,
+            };
+            (before, Some(format!("{}; try `{}`", e.message, e.next)))
+        }
+    };
+    move_head(&repo, id, to)
+        .map_err(|e| Error::repository(format!("the commit {id} stays as it is: {e}")))?;
+    match failed {
+        Some(message) => Err(Error::repository(message)),
+        None => Ok(to.unwrap_or(id).to_string()),
+    }
+}
+
+/// Move the branch of HEAD from `old` to `new`; `None` deletes it (there was no commit before).
+fn move_head(repo: &gix::Repository, old: gix::ObjectId, new: Option<gix::ObjectId>) -> Result<()> {
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+    let expected = PreviousValue::MustExistAndMatch(gix::refs::Target::Object(old));
+    let change = match new {
+        Some(new) => Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: "stw add: sign the commit".into(),
+            },
+            expected,
+            new: gix::refs::Target::Object(new),
+        },
+        None => Change::Delete {
+            expected,
+            log: RefLog::AndReference,
+        },
+    };
+    let name =
+        gix::refs::FullName::try_from("HEAD").map_err(|e| Error::repository(e.to_string()))?;
+    repo.edit_reference(RefEdit {
+        change,
+        name,
+        deref: true,
+    })
+    .map(|_| ())
+    .map_err(|e| Error::repository(e.to_string()))
 }
 
 /// `.worktrees/` into the submodule's local exclude (as `whr_ensure_worktrees_ignored`).

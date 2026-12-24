@@ -662,14 +662,29 @@ pub fn prepare(root: &Path, branch: &str, onto: &str, file: &Path) -> Result<Rep
     if replayed.conflicted() {
         return Err(fail("conflict", "conflict"));
     }
-    let new = replayed.tip;
-    if new == old {
+    if replayed.tip == old {
         return Err(fail("nothing-to-apply", "nothing to apply"));
     }
+    // the commits of this replay: not those it kept, nor the base a dropped one falls back to
+    let written: Vec<ObjectId> = replayed
+        .steps
+        .iter()
+        .filter_map(|step| step.new.filter(|&new| new != step.old && new != onto_oid))
+        .fold(Vec::new(), |mut all, new| {
+            if !all.contains(&new) {
+                all.push(new);
+            }
+            all
+        });
+    let sealed = crate::commit_write::Signer::load(&repo)
+        .and_then(|signer| signer.seal(&replayed.repo, &written))
+        .map_err(|e| fail(e.code, format!("{}; try `{}`", e.message, e.next)))?;
+    let signed = |id: ObjectId| sealed.get(&id).copied().unwrap_or(id);
+    let new = signed(replayed.tip);
     let mut pairs = Vec::new();
     for step in &replayed.steps {
         let word = status_word(step.status);
-        let line = match step.new {
+        let line = match step.new.map(signed) {
             Some(id) => format!("{old} {id} {word}", old = step.old),
             None => format!("{} - {word}", step.old),
         };

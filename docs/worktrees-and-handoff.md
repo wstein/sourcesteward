@@ -307,14 +307,15 @@ commits need no trailer. The rewritten commits are signed where Git signs (see "
 signature does not cost the CLEAR, and a missing one is accepted for this stamp. Any other change of a header, a message
 or a tree, or another trailer, does not carry.
 
-**Signing.** With `commit.gpgsign` the commits that the stamp of `save` writes and the copy that `stw undo` or `redo`
-makes of a saved stand are signed with Git's own setting: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
+**Signing.** With `commit.gpgsign` these commits are signed with Git's own setting: those that the stamp of `save`,
+`absorb`, `change rewrite reword`, `restack prepare`, `worktree commit-apply` and `add` write, and the copy that
+`stw undo` or `redo` makes of a saved stand. The setting is: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
 `gpg.program`, `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`. stw builds the commit and runs only the signer.
 A signing program named in the repository's own config (also through an include) is never started (`refused`). A
 passphrase is asked at a terminal; without one `ssh-agent` or `gpg-agent` must hold the key. A signature that fails
-ends the command with `signing-failed` before any ref, index or file is written. stw's records under `refs/stw/`,
-checkpoints, backups and previews stay unsigned. The other commands that write commits (restack, absorb, reword,
-resolve, ...) do not sign yet.
+ends the command with `signing-failed` before any ref, index or file is moved; `add` takes its run back. stw's records
+under `refs/stw/`, checkpoints, backups and previews stay unsigned. `change rebase`, `prepare`, `land`, `resolve` and
+the merge and rebase of `sync` do not sign yet.
 
 `stw change prepare` and `stw change land` refuse a Change with an own commit that has no trailer
 (`missing-change-trailer`, next step `stw change save ID`) or one whose `Stw-Id` lines do not all name this Change

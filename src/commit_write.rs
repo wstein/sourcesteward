@@ -5,6 +5,7 @@
 //! is signed before any ref, index or file is written, so a failure changes nothing but loose objects. A program named in
 //! the repository's own config is never started. Records under `refs/stw/`, checkpoints and previews are not written here
 //! and stay unsigned.
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -220,6 +221,40 @@ impl Signer {
             key_command,
             dir: repo.workdir().unwrap_or_else(|| repo.git_dir()).to_owned(),
         })))
+    }
+
+    /// Sign the commits one run has just written. `written` are exactly these, parents before children: each is written
+    /// again with its parents translated and a signature, and the result maps every old id to the new one. A commit the
+    /// run only took over must not be named, it would be rewritten for a signature alone (D-20261223-134). Without
+    /// signing the map is empty and nothing is read or written. No ref is touched; `repo` has to read the objects (the
+    /// sandbox of a replay, before it is persisted).
+    ///
+    /// Where to call it: after the preview and every comparison of replayed ids with each other or with a plan, which
+    /// name unsigned commits; before conflict records, notes, the journal and any ref move, which name the final ids.
+    /// One exception: a check against heads recorded earlier has to see the sealed id.
+    pub(crate) fn seal(
+        &self,
+        repo: &gix::Repository,
+        written: &[ObjectId],
+    ) -> Result<BTreeMap<ObjectId, ObjectId>, SignError> {
+        let mut sealed = BTreeMap::new();
+        if self.0.is_none() {
+            return Ok(sealed);
+        }
+        let broken = |e: String| failed(format!("reading a commit to sign: {e}"), "git fsck");
+        for &old in written {
+            let found = repo.find_commit(old).map_err(|e| broken(e.to_string()))?;
+            let decoded = found.decode().map_err(|e| broken(e.to_string()))?;
+            let mut commit: gix::objs::Commit =
+                decoded.try_into().map_err(|e| broken(format!("{e}")))?;
+            for parent in commit.parents.iter_mut() {
+                if let Some(&new) = sealed.get(parent) {
+                    *parent = new;
+                }
+            }
+            sealed.insert(old, self.write(repo, commit)?);
+        }
+        Ok(sealed)
     }
 
     /// Write `commit` into `store`, signed where signing is on. Signature headers it came with are dropped.

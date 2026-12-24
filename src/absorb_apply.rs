@@ -168,13 +168,21 @@ pub fn apply(
         tree_of(&sandbox, old_head)?,
         plan.absorbed.iter().map(|h| (h.path.as_slice(), &h.staged)),
     )?;
-    let tip = rewritten_tip(&sandbox, &plan.rewrite_commits, &plan.absorbed)?;
+    let (tip, written) = rewritten_tip(&sandbox, &plan.rewrite_commits, &plan.absorbed)?;
     if tree_of(&sandbox, tip)? != expected {
         return Err(fail(
             "tree-mismatch",
             "the rewritten tree is not the old HEAD plus exactly the absorbed hunks; the branch was not moved",
         ));
     }
+    // signed in the sandbox: a signature that fails leaves nothing on disk
+    let unsigned = |e: crate::commit_write::SignError| {
+        fail(e.code, format!("{}; try `{}`", e.message, e.next))
+    };
+    let sealed = crate::commit_write::Signer::load(&repo)
+        .and_then(|signer| signer.seal(&sandbox, &written))
+        .map_err(unsigned)?;
+    let tip = sealed.get(&tip).copied().unwrap_or(tip);
     if let Some(mut objects) = sandbox.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             repo.objects.write_buf(kind, &data).map_err(|e| {
@@ -398,10 +406,11 @@ fn rewritten_tip(
     repo: &gix::Repository,
     commits: &[ObjectId],
     hunks: &[AbsorbedHunk],
-) -> Result<ObjectId, Fail> {
+) -> Result<(ObjectId, Vec<ObjectId>), Fail> {
     let committer = replay::configured_committer(repo, gix::date::Time::now_utc())
         .map_err(|e| fail("apply-failed", format!("the rewrite has no committer: {e}")))?;
     let mut parent = None;
+    let mut written = Vec::new();
     for (i, &id) in commits.iter().enumerate() {
         let commit = repo
             .find_commit(id)
@@ -449,14 +458,19 @@ fn rewritten_tip(
                 step.new.unwrap_or(onto)
             }
         };
+        // a commit that stays, or that a dropped one falls back to, is not written by this run
+        if new_id != id && parent != Some(new_id) {
+            written.push(new_id);
+        }
         parent = Some(new_id);
     }
-    parent.ok_or_else(|| {
+    let tip = parent.ok_or_else(|| {
         fail(
             "nothing-to-apply",
             "the plan rewrites no commit; nothing was written",
         )
-    })
+    })?;
+    Ok((tip, written))
 }
 
 fn write_like(

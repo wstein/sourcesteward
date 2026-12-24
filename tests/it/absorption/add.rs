@@ -1212,3 +1212,74 @@ fn a_failing_or_silent_check_attr_refuses() {
         let _ = &src;
     }
 }
+
+#[test]
+fn the_commit_of_add_is_signed_or_the_run_is_taken_back() {
+    const CASE: &str = "STW_ADD_SIGN_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        let (src, _) = source(&[("a.txt", "a\n")]);
+        let e = env();
+        let before = e.ws.tip("main");
+        let c = local(&src, "octo", "tool");
+        let ran = e.run(&c, &req("octo", "tool", "projects/tool"), false);
+        if case == "signs" {
+            let report = ran.unwrap();
+            let repo = e.ws.repo();
+            let head = repo.head_commit().unwrap();
+            assert_eq!(
+                report.commit.as_deref(),
+                Some(head.id().to_string().as_str())
+            );
+            assert!(head.data.windows(7).any(|w| w == b"\ngpgsig"), "{report:?}");
+            assert_eq!(head.parent_ids().next().unwrap().detach(), before);
+        } else {
+            let said = ran.expect_err("the signer fails").to_string();
+            assert!(said.contains("could not be signed"), "{said}");
+            assert_eq!(e.ws.tip("main"), before);
+            assert!(!e.ws.exists("projects/tool") && !e.ws.exists(".gitmodules"));
+            assert!(!e.ws.exists(".git/modules/projects/tool"));
+        }
+        return;
+    }
+    for case in ["signs", "fails"] {
+        // inside the isolated HOME: the child keeps the config this test gives it
+        let home = tempfile::tempdir_in(crate::common::isolate::own_home().unwrap()).unwrap();
+        let key = home.path().join("key");
+        let made = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let program = if case == "signs" {
+            "ssh-keygen"
+        } else {
+            "false"
+        };
+        let config = home.path().join(".gitconfig");
+        std::fs::write(
+            &config,
+            format!(
+                "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = {program}\n\
+                 [user]\n\tsigningkey = {}\n",
+                key.display()
+            ),
+        )
+        .unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "absorption::add::the_commit_of_add_is_signed_or_the_run_is_taken_back",
+            ])
+            .env(CASE, case)
+            .env("HOME", home.path())
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{case}: {out:?}"
+        );
+    }
+}

@@ -139,7 +139,9 @@ pub fn apply(root: &Path, saved: &Plan, message: &str) -> Result<Applied> {
         message: message.into(),
         extra_headers: Vec::new(),
     };
-    let commit = objects.write_object(&commit)?.detach();
+    let commit = crate::commit_write::Signer::load(&repo)
+        .and_then(|signer| signer.write(&objects, commit))
+        .map_err(|e| Error::repository(format!("{}; try `{}`", e.message, e.next)))?;
     if changed {
         // An index tree cache describes the previous entries. Git must rebuild it from the new entries.
         current.index.remove_tree();
