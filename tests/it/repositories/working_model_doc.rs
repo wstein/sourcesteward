@@ -217,3 +217,18 @@ fn the_glossary_explains_save_and_links_the_diagrams() {
         );
     }
 }
+
+/// `--reviewed` is refused by the command line without the exact head and target.
+#[test]
+fn a_reviewed_landing_is_written_with_its_head_and_target() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/working-model.md");
+    let text = fs::read_to_string(path).unwrap();
+    for line in stw_lines(&text) {
+        if line.starts_with("stw change land ID") && line.contains("--reviewed") {
+            assert!(
+                line.contains("--expect-head") && line.contains("--expect-target"),
+                "incomplete: {line}"
+            );
+        }
+    }
+}

@@ -17,7 +17,7 @@ holds the details of each step. Every command and option is as the `--help` of t
 | Prepare | `stw change prepare ID --into REF --expect-head SHA --expect-target SHA` | Rebases and saves the Change for review without moving the target. |
 | Request review | `stw review start ID --reviewer AGENT` | Opens a review request for the saved patch set. |
 | Review | `stw review post ID --head SHA --vote Code-Review=+2 --body-file FILE` | Records the verdict for one exact head. |
-| Land | `stw change land ID --into BRANCH --reviewed` | Moves the target to the work, fast-forward only, and closes the Change. |
+| Land | `stw change land ID --into REF --expect-head SHA --expect-target SHA --reviewed` | Moves the target to the reviewed head, fast-forward only, and closes the Change. |
 
 The detail of each step is in [Author and check a Change](worktrees-and-handoff.md#author-and-check-a-change),
 [Preview a Change landing](worktrees-and-handoff.md#preview-a-change-landing) and
