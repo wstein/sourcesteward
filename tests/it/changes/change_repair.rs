@@ -10,7 +10,7 @@ use super::change_save_base::{conflicting, own, rebase_with_conflict};
 
 /// Writes the record as `save` of an older build left it: every edge of work says `supersedes: false`.
 /// A record is a blob behind `refs/stw/changes/<id>/meta`; the test writes the blob and moves the ref.
-fn as_the_old_save_left_it(fx: &crate::common::Fx, id: &str) {
+pub(super) fn as_the_old_save_left_it(fx: &crate::common::Fx, id: &str) {
     let mut doc = record(fx, id);
     for fact in doc["facts"].as_array_mut().unwrap() {
         if fact["k"] == "edge" && fact["origin"] == "work" {

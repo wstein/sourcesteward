@@ -441,6 +441,13 @@ stw change save
   save are followed through the reflog the same way. Commits made after the last save and folded into
   are replaced as well. Without the save the record is not changed and has no second tip either.
 - A closed (landed or abandoned) Change is refused with `change-closed`; `--base` and `--max-stack` are a usage error.
+
+A squash of the saved commits onto a target that moved on (`rebase -i`, `reset` and a new commit, or a checkout of the
+target and `git merge --squash`) replaces the old head, also when the target changed the same files: the proof is that
+the three-way merge of the saved commits onto a commit below the new head gives exactly its tree. A squash that leaves a
+change out or adds one, or whose conflicts were settled in another way than the merge does, is not proved by this and is
+judged by the other rules.
+
 `stw change save` stores for each new head whether it replaces the old one (`supersedes`). A rewrite that the save
 did not recognise at that time (for example a rebase with conflict resolution followed by commits) leaves the old head
 as a second work head, and `stw change land` then refuses with `review-outdated` or `several-work-heads`. Later saves

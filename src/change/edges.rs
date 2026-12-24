@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use gix::merge::plumbing::tree::TreatAsUnresolved;
 use gix::ObjectId;
 use serde_json::json;
 
@@ -48,6 +49,8 @@ impl From<crate::error::Error> for EdgeError {
 const REFLOG_LIMIT: usize = 1000;
 /// Commits that one call keeps at most.
 const KEPT_LIMIT: usize = 20;
+/// Commits below a new head that are tried as the one the saved commits were replayed onto.
+const REPLAY_DEPTH: usize = 64;
 
 pub struct Entry {
     pub old: ObjectId,
@@ -370,7 +373,9 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
             } else {
                 Taken::Rebased
             };
-            return Ok((!rebased && !remade) || all_taken_over(ctx, old, new, how)?);
+            return Ok((!rebased && !remade)
+                || all_taken_over(ctx, old, new, how)?
+                || replayed_onto(ctx, old, new));
         }
         // a reset or checkout right below commits of this worktree: they were made after it, on other ground. After a
         // checkout every commit of `old` must be in `new` again (the commits were made once more, for example with a
@@ -407,6 +412,47 @@ fn replaced_by_work(ctx: &Ctx, log: &[Entry], new: ObjectId, old: ObjectId) -> R
         } else {
             return Ok(false);
         }
+    }
+    Ok(false)
+}
+
+/// Is `new` the whole of `old`, replayed onto a commit below it, as a squash onto a target that moved on makes it?
+/// Then the three-way merge of the saved commits onto that commit gives exactly the tree of `new`. A squash that leaves
+/// a change out, adds one or settles a conflict its own way gives another tree. This is one more proof only: a history
+/// that cannot be read, as below the boundary of a shallow clone, proves nothing and is no failure.
+fn replayed_onto(ctx: &Ctx, old: ObjectId, new: ObjectId) -> bool {
+    search_replay(ctx, old, new).unwrap_or(false)
+}
+
+fn search_replay(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<bool> {
+    let Ok(Some(base)) = ctx.repo.merge_base(old, new) else {
+        return Ok(false);
+    };
+    let base = base.detach();
+    // the merged files are written to memory only
+    let repo = crate::replay::sandbox(&ctx.repo).map_err(|e| Refusal::failed(e.to_string()))?;
+    let tree = |id: ObjectId| -> Result<ObjectId> { Ok(repo.find_commit(id)?.tree_id()?.detach()) };
+    let (base_tree, old_tree, new_tree) = (tree(base)?, tree(old)?, tree(new)?);
+    if old_tree == base_tree {
+        return Ok(false);
+    }
+    let mut onto = parent_of(ctx, new)?;
+    for _ in 0..REPLAY_DEPTH {
+        let Some(at) = onto else {
+            break;
+        };
+        let options = repo.tree_merge_options()?;
+        let mut merged =
+            repo.merge_trees(base_tree, tree(at)?, old_tree, Default::default(), options)?;
+        if !merged.has_unresolved_conflicts(TreatAsUnresolved::git())
+            && merged.tree.write()?.detach() == new_tree
+        {
+            return Ok(true);
+        }
+        if at == base {
+            break;
+        }
+        onto = parent_of(ctx, at)?;
     }
     Ok(false)
 }
@@ -595,7 +641,11 @@ pub(super) fn dropped(
 ) -> Result<Vec<ObjectId>> {
     let (old, base) = (change.head, change.base()?);
     let log = &reflog(admin)[..];
-    if new == old || is_ancestor(&ctx.repo, old, new)? || built_on(log, new, old) {
+    if new == old
+        || is_ancestor(&ctx.repo, old, new)?
+        || built_on(log, new, old)
+        || (made_here(&ctx.repo, admin).contains(&new) && replayed_onto(ctx, old, new))
+    {
         return Ok(Vec::new());
     }
     let own =
