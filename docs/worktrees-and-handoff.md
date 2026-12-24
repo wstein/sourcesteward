@@ -1003,6 +1003,14 @@ Starting the request rechecks the exact saved head and target ref. The
 request appears in the reviewer's `stw review inbox`. Preparing a Change
 does not create a request by itself.
 
+#### A Change on top of another Change
+
+`stw change prepare`, `land` and `rebase` replay only the own commits of a Change, those above its base. What lies
+below the base may be missing from the target only when a Change that lists the base (also as an earlier head, before
+a correction) has landed there. While that Change is open, all three refuse with `base-not-landed` and name it: land it
+first. This also holds for a fast-forward that would bring both. When it landed on another branch only, or no Change
+lists the base, a rebase refuses, and nothing is dropped.
+
 ### Land the exact reviewed range
 
 For an opt-in local review gate, use both full commit leases and a full local
@@ -1047,7 +1055,7 @@ every commit of the work is looked at.
 conflict: it ends with `rebased, N conflicts` in the first line and exit code 0. A file whose sides are text holds
 marker blocks of all of them. Any other file (binary, deleted on one side, a submodule, a file against a folder) is the version of the new base; your version is then in no file, and the output names it with
 `git show <oid>`. `--onto` defaults to the local default branch; with more than one, name it. The command refuses
-unsaved work, a base that is not on the target (a stack is not rebased yet: land the Change below first), merge
+unsaved work, a base that is not on the target and has not landed there (see "A Change on top of another Change"), merge
 commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing. After a
 conflict the first command under `next` is `stw change resolve ID`.
 

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use super::lookup::{self, WalkMemo};
 use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{trailer, Result};
+use crate::repo::is_ancestor;
 
 /// The fact of a record that lists commits: `{"k":"commits","v":[sha],"target":ref,"why":..}`.
 const FACT: &str = "commits";
@@ -148,6 +149,60 @@ impl Membership {
     }
 }
 
+/// Where the base of a change stands, seen from a target: what lies below the base is not replayed.
+pub(super) enum Below {
+    /// On the target, or a change that lists it has landed there.
+    There,
+    /// An open change lists it: that one lands first.
+    Open(String),
+    /// A change that lists it landed, but not on this target.
+    Elsewhere(String),
+    /// Nothing says that it may be left out.
+    Unknown,
+}
+
+/// The base of `cid` against the target tip `onto`. A record also lists the heads it had before, so the base still
+/// belongs to the change below after that one was corrected.
+pub(super) fn below(ctx: &Ctx, cid: &str, base: ObjectId, onto: ObjectId) -> Result<Below> {
+    if is_ancestor(&ctx.repo, base, onto)? || super::proof::proof(ctx, base, onto)?.is_ok() {
+        return Ok(Below::There);
+    }
+    let owner = Membership::read(ctx)?.of(ctx, base)?;
+    let mut found = Below::Unknown;
+    for id in owner.ids.into_iter().filter(|id| id != cid) {
+        let change = ctx.load(&id)?;
+        if !change.closed {
+            found = Below::Open(id);
+        } else if owner.source != Source::Trailer && change.status() == "landed" {
+            // a message alone does not prove that a landed change had this commit
+            if landed_on(ctx, &change, onto)? {
+                return Ok(Below::There);
+            }
+            if matches!(found, Below::Unknown) {
+                found = Below::Elsewhere(id);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The landing of a closed change is part of `onto`.
+fn landed_on(ctx: &Ctx, change: &Change, onto: ObjectId) -> Result<bool> {
+    let proved = change
+        .facts("closed")
+        .last()
+        .and_then(|fact| ObjectId::from_hex(fact["proof"]["against"].as_str()?.as_bytes()).ok());
+    for commit in proved
+        .into_iter()
+        .chain(landed_facts(change).map(|(commit, _)| commit))
+    {
+        if ctx.repo.has_object(commit) && is_ancestor(&ctx.repo, commit, onto)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The `commits` fact of a change that lands in `target_ref`: the numbers its commits have there, which are the
 /// commits of the target above the base that name this change and no other. A commit without a `Stw-Id` line is never
 /// listed: that the change has it on its walk does not say that it is the change's own (a commit of the target under a
@@ -187,7 +242,7 @@ pub(super) fn unlisted(
         for commit in crate::repo::range_commits(&ctx.repo, *tip, base)? {
             if ctx.repo.find_commit(commit)?.parent_ids().count() < 2
                 && trailer::lacks_trailer(ctx, commit)?
-                && crate::repo::is_ancestor(&ctx.repo, commit, target)?
+                && is_ancestor(&ctx.repo, commit, target)?
             {
                 without.insert(commit);
             }

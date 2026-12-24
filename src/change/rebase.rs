@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 use super::close::{self, Place};
 use super::defaults::default_names;
 use super::land::{self, Target};
+use super::membership::{self, Below};
 use super::proof::{proof, work_heads};
-use super::store::{Change, Ctx, LIVE};
+use super::store::{Change, Ctx};
 use super::view::display_text;
 use super::{conflict_gate, conflict_records, edges, stand, write_update, Refusal, Report, Result};
 use crate::conflicts::record::Kind;
@@ -53,46 +54,35 @@ fn onto_target(ctx: &Ctx, onto: Option<&str>) -> Result<Target> {
     }
 }
 
-/// The open Change whose saved work holds `base`, for the refusal.
-fn owner_of(ctx: &Ctx, cid: &str, base: ObjectId) -> Result<Option<String>> {
-    for other in ctx.ids(LIVE)? {
-        if other == cid {
-            continue;
-        }
-        let change = ctx.load(&other)?;
-        let start = change.base()?;
-        if !change.closed
-            && is_ancestor(&ctx.repo, base, change.head)?
-            && !is_ancestor(&ctx.repo, base, start)?
-        {
-            return Ok(Some(other));
-        }
-    }
-    Ok(None)
-}
-
-/// Only the saved commits are replayed, so what lies below them has to be on the new base already.
-fn require_base_there(
+/// Only the saved commits are replayed, so what lies below them has to be on the new base already, or to have landed
+/// there as other commits.
+pub(super) fn require_base_there(
     ctx: &Ctx,
     cid: &str,
     base: ObjectId,
     onto: &Target,
     tip: ObjectId,
 ) -> Result<()> {
-    if is_ancestor(&ctx.repo, base, tip)? || proof(ctx, base, tip)?.is_ok() {
-        return Ok(());
-    }
+    let below = membership::below(ctx, cid, base, tip)?;
+    refuse_base(cid, base, onto, below)
+}
+
+pub(super) fn refuse_base(cid: &str, base: ObjectId, onto: &Target, below: Below) -> Result<()> {
     let name = &onto.name;
     let base_text = short(&base.to_string()).to_string();
-    Err(match owner_of(ctx, cid, base)? {
-        Some(other) => Refusal::new(
+    Err(match below {
+        Below::There => return Ok(()),
+        Below::Open(other) => Refusal::new(
             "base-not-landed",
-            format!(
-                "{cid} is built on {other}, which is not on {name}: a stack is not rebased yet. Land {other} first"
-            ),
+            format!("{cid} is built on {other}, which is not on {name}. Land {other} first"),
             format!("stw change land {other} --into {name}"),
         ),
-        None => Refusal::new(
+        Below::Elsewhere(other) => Refusal::new(
+            "base-not-landed",
+            format!("{cid} is built on {other}, which landed, but not on {name}"),
+            format!("stw change show {other}"),
+        ),
+        Below::Unknown => Refusal::new(
             "base-not-landed",
             format!(
                 "the base {base_text} of {cid} is not on {name}: rebasing only the saved commits would drop what is \

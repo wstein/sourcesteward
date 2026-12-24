@@ -11,6 +11,7 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 use super::close::{self, Place, OPERATION_MARKERS};
+use super::membership::{self, Below};
 use super::proof::{changed_paths, proof, work_heads};
 use super::store::{Change, Ctx};
 use super::{edges, write_update, Refusal, Report, Result};
@@ -200,6 +201,8 @@ struct Rebase {
     onto: ObjectId,
     /// The commits that are replayed.
     replaced: Vec<ObjectId>,
+    /// The commit below the first of them.
+    from: ObjectId,
 }
 
 /// Replay the work onto `onto`, with every refusal that is known before anything changes.
@@ -231,7 +234,16 @@ fn plan_rebase(
             format!("{cid} needs a rebase onto {name} and has no worktree"),
         );
     };
-    let replaced = range_commits(&ctx.repo, head, onto)?;
+    // Only the own commits of the change are replayed. A base that the target does not have is what a landed
+    // change left behind, or a change that has to land first.
+    let base = change.base()?;
+    let from = if is_ancestor(&ctx.repo, base, onto)? {
+        onto
+    } else {
+        super::rebase::require_base_there(ctx, cid, base, target, onto)?;
+        base
+    };
+    let replaced = range_commits(&ctx.repo, head, from)?;
     for commit in &replaced {
         if ctx.repo.find_commit(*commit)?.parent_ids().count() > 1 {
             return refuse(
@@ -243,7 +255,7 @@ fn plan_rebase(
     let now = gix::date::Time::now_local_or_utc();
     let committer = crate::replay::configured_committer(&ctx.repo, now)
         .map_err(|e| Refusal::new("missing-identity", e.to_string(), look.clone()))?;
-    let replay = crate::replay::replay_range(&ctx.repo, onto, onto, head, &committer)?;
+    let replay = crate::replay::replay_range(&ctx.repo, onto, from, head, &committer)?;
     if let Some(step) = replay.steps.last().filter(|_| replay.conflicted()) {
         return refuse(
             "rebase-conflict",
@@ -276,6 +288,7 @@ fn plan_rebase(
         replay,
         onto,
         replaced,
+        from,
     })
 }
 
@@ -310,6 +323,20 @@ fn parents(path: &[u8]) -> impl Iterator<Item = &[u8]> {
         .enumerate()
         .filter(|(_, b)| **b == b'/')
         .map(|(i, _)| &path[..i])
+}
+
+/// A change never lands before the open change below it, also not by a fast-forward that brings both.
+fn require_nothing_open_below(
+    ctx: &Ctx,
+    change: &Change,
+    target: &Target,
+    onto: ObjectId,
+) -> Result<()> {
+    let base = change.base()?;
+    match membership::below(ctx, &change.id, base, onto)? {
+        open @ Below::Open(_) => super::rebase::refuse_base(&change.id, base, target, open),
+        _ => Ok(()),
+    }
 }
 
 /// Write the replayed commits, move the worktree to them and record the edge. Returns the change.
@@ -889,6 +916,9 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             }
         }
     }
+    if !contained && upstream_ff.is_none() {
+        require_nothing_open_below(ctx, &update.change, &target, old)?;
+    }
     // what closing would refuse is refused before anything moves
     let removal = close::preflight(ctx, &update.change, &place, false)?;
     if !contained && !is_ancestor(&ctx.repo, old, head)? {
@@ -905,7 +935,8 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
 
     if options.dry_run {
         let mut report = Report::new("planned");
-        let list = commits(ctx, old, head)?;
+        // after a rebase only the own commits are on the target
+        let list = commits(ctx, plan.as_ref().map_or(old, |p| p.from), head)?;
         report.text = if let Some((upstream, _)) = &upstream_ff {
             format!(
                 "the work is in {upstream} already: would fast-forward {} from {} to {} and close {cid}\ncommits: {}\n",
@@ -1365,6 +1396,7 @@ pub fn prepare(
     } else {
         require_reviewed(&tips, Some(change.head), cid)?;
         super::conflict_gate::require_none(ctx, cid, &[old], change.head)?;
+        require_nothing_open_below(ctx, &change, &target, old)?;
         if !target.local {
             return Err(Refusal::new(
                 "not-landed",
