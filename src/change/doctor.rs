@@ -1,5 +1,6 @@
 //! Read-only inventory of local record references. Only generic diagnostic classes leave the scanner.
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,8 @@ pub(crate) struct RecordsArgs {
 enum Problem {
     Unreadable,
     Truncated,
+    RecordTooLarge,
+    UnknownPartner,
     Dangling,
     Invalid,
     Unsupported,
@@ -46,6 +49,8 @@ impl Problem {
         match self {
             Self::Unreadable => "unreadable",
             Self::Truncated => "truncated",
+            Self::RecordTooLarge => "record-too-large",
+            Self::UnknownPartner => "inventory-incomplete",
             Self::Dangling => "dangling",
             Self::Invalid => "schema-invalid",
             Self::Unsupported => "unsupported",
@@ -176,7 +181,7 @@ impl<'a> Scanner<'a> {
         let size = self.expect(oid, kind)?;
         // The global read budget is an incompleteness condition, not a damaged object.
         if maximum < MAX_BYTES && size > maximum {
-            return Err(Problem::Truncated);
+            return Err(Problem::RecordTooLarge);
         }
         self.budget.charge(size)
     }
@@ -201,12 +206,16 @@ impl<'a> Scanner<'a> {
             Some(Some(_)) => Ok(()),
             Some(None) => Err(Problem::Unreadable),
             None if self.inventory_complete => Err(Problem::Dangling),
-            None => Err(Problem::Unsupported),
+            None => match self.repo.common_dir().join(name).symlink_metadata() {
+                Ok(metadata) if !metadata.is_dir() => Err(Problem::Unreadable),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(Problem::Unreadable),
+                _ => Err(Problem::UnknownPartner),
+            },
         }
     }
-    fn retained(&mut self, oid: ObjectId, commit: bool) -> Check {
+    fn retained(&mut self, oid: ObjectId, expected: Option<Kind>) -> Check {
         let (kind, size) = self.header(oid)?;
-        if commit && kind != Kind::Commit {
+        if expected.is_some_and(|expected| kind != expected) {
             return Err(Problem::Invalid);
         }
         if !self.retained.contains(&oid) {
@@ -216,6 +225,9 @@ impl<'a> Scanner<'a> {
                 .repo
                 .find_object(oid)
                 .map_err(|_| Problem::Unreadable)?;
+            if object.data.len() as u64 != size {
+                return Err(Problem::Unreadable);
+            }
             if kind == Kind::Commit
                 && object
                     .try_into_commit()
@@ -254,7 +266,8 @@ impl<'a> Scanner<'a> {
                     closed: namespace == super::store::CLOSED,
                     local: Default::default(),
                 };
-                change.base().map_err(|_| Problem::Invalid)?;
+                let base = change.base().map_err(|_| Problem::Invalid)?;
+                self.retained(base, Some(Kind::Commit))?;
                 let prefix = format!("{namespace}{id}/pred/");
                 let mut predecessors = Vec::new();
                 for (name, oid) in self
@@ -274,11 +287,11 @@ impl<'a> Scanner<'a> {
                 Ok(())
             }
             "head" => {
-                self.retained(oid, true)?;
+                self.retained(oid, Some(Kind::Commit))?;
                 self.partner(&format!("{namespace}{id}/meta"))
             }
             pred if pred.strip_prefix("pred/").is_some_and(number) => {
-                self.retained(oid, true)?;
+                self.retained(oid, Some(Kind::Commit))?;
                 self.partner(&format!("{namespace}{id}/meta"))
             }
             _ => Err(Problem::Unsupported),
@@ -343,9 +356,9 @@ impl<'a> Scanner<'a> {
             let event = entry.oid;
             size = size
                 .checked_add(self.expect(event, Kind::Blob)?)
-                .ok_or(Problem::Truncated)?;
+                .ok_or(Problem::RecordTooLarge)?;
             if size > RECORD_LIMIT {
-                return Err(Problem::Truncated);
+                return Err(Problem::RecordTooLarge);
             }
             let blob = self.blob(event, RECORD_LIMIT)?;
             let value = parse_json(&blob.data)?;
@@ -392,7 +405,7 @@ impl<'a> Scanner<'a> {
         .into_iter()
         .flatten()
         {
-            self.expect(id, Kind::Commit)?;
+            self.retained(id, Some(Kind::Commit))?;
         }
         for path in &record.paths {
             let terms = path.terms.terms().iter().chain(
@@ -407,14 +420,14 @@ impl<'a> Scanner<'a> {
                     0o040000 => Kind::Tree,
                     0o160000 => {
                         // A gitlink target can live solely in its submodule.
-                        match self.expect(side.oid, Kind::Commit) {
-                            Ok(_) | Err(Problem::Dangling) => continue,
+                        match self.retained(side.oid, Some(Kind::Commit)) {
+                            Ok(()) | Err(Problem::Dangling) => continue,
                             Err(problem) => return Err(problem),
                         }
                     }
                     _ => return Err(Problem::Invalid),
                 };
-                self.expect(side.oid, expected)?;
+                self.retained(side.oid, Some(expected))?;
             }
         }
         Ok(())
@@ -427,7 +440,7 @@ impl<'a> Scanner<'a> {
             .map(|id| id.detach())
             .collect::<Vec<_>>();
         for parent in parents {
-            self.expect(parent, Kind::Commit)?;
+            self.retained(parent, Some(Kind::Commit))?;
         }
         let entries = self
             .tree(tree_id)?
@@ -452,7 +465,7 @@ impl<'a> Scanner<'a> {
                 EntryKind::Tree => Kind::Tree,
                 _ => return Err(Problem::Invalid),
             };
-            self.expect(id, expected)?;
+            self.retained(id, Some(expected))?;
         }
         Ok(())
     }
@@ -482,7 +495,7 @@ impl<'a> Scanner<'a> {
         if index_commit.parent_ids().next().map(|id| id.detach()) != Some(base) {
             return Err(Problem::Invalid);
         }
-        self.expect(base, Kind::Commit)?;
+        self.retained(base, Some(Kind::Commit))?;
         Ok(())
     }
     fn restack(&mut self, oid: ObjectId) -> Check {
@@ -507,7 +520,7 @@ impl<'a> Scanner<'a> {
             return Err(Problem::Invalid);
         }
         for field in ["old", "onto_oid", "new", "oldbase"] {
-            self.expect(object_field(&value, field)?, Kind::Commit)?;
+            self.retained(object_field(&value, field)?, Some(Kind::Commit))?;
         }
         Ok(())
     }
@@ -529,7 +542,7 @@ impl<'a> Scanner<'a> {
                 if crate::git_runner::RunId::parse(run).is_none() || !number(n) {
                     return Err(Problem::Invalid);
                 }
-                self.retained(oid, true)
+                self.retained(oid, Some(Kind::Commit))
             }
             "changes" | "recovery" => self.change(&format!("{REF_PREFIX}{family}/"), key, oid),
             "review" => self.review(key, oid),
@@ -547,8 +560,17 @@ impl<'a> Scanner<'a> {
             "tasks" => self.task(key, oid),
             "op" => self.hold(key, true, false, oid),
             "op-head" => self.hold(key, true, true, oid),
-            "backup" => self.hold(key, false, true, oid),
-            "carry-over" if key.strip_prefix("pr-").is_some_and(number) => self.retained(oid, true),
+            "backup" => self.hold(key, false, false, oid),
+            "resolve-backup" => {
+                let (id, number) = key.split_once('/').ok_or(Problem::Invalid)?;
+                if !super::id::is_canonical(id) || !positive_number(number) {
+                    return Err(Problem::Invalid);
+                }
+                self.retained(oid, Some(Kind::Commit))
+            }
+            "carry-over" if key.strip_prefix("pr-").is_some_and(number) => {
+                self.retained(oid, Some(Kind::Commit))
+            }
             "restack-prepared" | "restack-applied"
                 if key.len() == 32
                     && key
@@ -576,9 +598,9 @@ impl<'a> Scanner<'a> {
             return Err(Problem::Invalid);
         }
         if commit {
-            self.retained(oid, true)
+            self.retained(oid, Some(Kind::Commit))
         } else {
-            self.retained(oid, false)
+            self.retained(oid, None)
         }
     }
 }
@@ -596,6 +618,9 @@ fn parse_json(bytes: &[u8]) -> Check<Value> {
 fn number(text: &str) -> bool {
     text.parse::<u64>().is_ok_and(|n| n.to_string() == text)
 }
+fn positive_number(text: &str) -> bool {
+    text != "0" && number(text)
+}
 fn object_field(value: &Value, key: &str) -> Check<ObjectId> {
     value[key]
         .as_str()
@@ -611,11 +636,61 @@ fn category(name: &str) -> &'static str {
         "claim" => "claim",
         "tasks" => "checkpoint",
         "restack-prepared" | "restack-applied" => "restack record",
-        "op" | "op-head" | "backup" | "backup-counter" | "carry-over" | "recovery" => {
-            "retained object"
-        }
+        "op" | "op-head" | "backup" | "resolve-backup" | "backup-counter" | "carry-over"
+        | "recovery" => "retained object",
         _ => "record",
     }
+}
+
+/// The prefixed gix inventory can skip a corrupt row elsewhere in packed-refs.
+fn check_packed_inventory(scanner: &mut Scanner<'_>) -> Check {
+    let common = scanner.repo.common_dir();
+    let path = common.join("packed-refs");
+    let file = match crate::review_body::open_review_body_file(&path) {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && path
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+        {
+            return Ok(());
+        }
+        Err(_) => return Err(Problem::Unreadable),
+    };
+    let metadata = file.metadata().map_err(|_| Problem::Unreadable)?;
+    if !metadata.is_file() {
+        return Err(Problem::Unreadable);
+    }
+    scanner.budget.charge(metadata.len())?;
+    let mut bytes = Vec::new();
+    file.take(metadata.len().saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| Problem::Unreadable)?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(Problem::Unreadable);
+    }
+    let entries = gix::refs::packed::Iter::new(&bytes, scanner.repo.object_hash())
+        .map_err(|_| Problem::Unreadable)?;
+    let mut seen = BTreeSet::new();
+    for entry in entries {
+        scanner.budget.time()?;
+        let entry = entry.map_err(|_| Problem::Unreadable)?;
+        let name: &[u8] = entry.name.as_bstr().as_ref();
+        if entry.target().is_null() || !seen.insert(name) {
+            return Err(Problem::Unreadable);
+        }
+        if name.starts_with(REF_PREFIX.as_bytes()) {
+            let name = std::str::from_utf8(name).map_err(|_| Problem::Unreadable)?;
+            match scanner.refs.get(name) {
+                Some(Some(oid)) if *oid == entry.target() => {}
+                // A loose ref may legitimately override a packed value.
+                Some(_) if common.join(name).symlink_metadata().is_ok() => {}
+                _ => return Err(Problem::Unreadable),
+            }
+        }
+    }
+    Ok(())
 }
 
 fn scan(repo: &Repository, deadline: Instant) -> Report {
@@ -633,10 +708,22 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         inventory_complete: true,
     };
     let mut unsupported_names = 0;
-    let references = repo.references();
+    // Refuse files such as a directory or FIFO before opening the gix inventory.
+    let packed = repo.common_dir().join("packed-refs");
+    let packed_regular = match packed.metadata() {
+        Ok(metadata) => metadata.is_file() && metadata.len() <= MAX_BYTES,
+        Err(error) => {
+            error.kind() == io::ErrorKind::NotFound
+                && packed
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        }
+    };
+    let references = packed_regular.then(|| repo.references());
+
     let refs = references
         .as_ref()
-        .ok()
+        .and_then(|result| result.as_ref().ok())
         .and_then(|r| r.prefixed(REF_PREFIX).ok());
     if let Some(refs) = refs {
         for result in refs {
@@ -673,6 +760,20 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
         report.note_incomplete("inventory");
         report.diagnostic(None, Problem::Unreadable, "record inventory");
     }
+    if packed_regular {
+        match check_packed_inventory(&mut scanner) {
+            Ok(()) => {}
+            Err(Problem::Budget) => {
+                scanner.inventory_complete = false;
+                report.note_incomplete("budget");
+            }
+            Err(_) => {
+                scanner.inventory_complete = false;
+                report.note_incomplete("inventory");
+                report.diagnostic(None, Problem::Unreadable, "record inventory");
+            }
+        }
+    }
     report.refs_seen = scanner.refs.len() + unsupported_names;
     // Known refs can still be checked after an inventory error, but an absent partner is then unknown.
     let entries = scanner
@@ -694,9 +795,17 @@ fn scan_with_budget(repo: &Repository, budget: Budget) -> Report {
                 report.note_incomplete("budget");
                 break;
             }
-            Err(Problem::Unsupported) => {
-                report.note_incomplete("unsupported");
-                report.diagnostic(Some(&name), Problem::Unsupported, category(&name));
+            Err(
+                problem
+                @ (Problem::Unsupported | Problem::RecordTooLarge | Problem::UnknownPartner),
+            ) => {
+                let reason = match problem {
+                    Problem::Unsupported => "unsupported",
+                    Problem::RecordTooLarge => "record-size",
+                    _ => "inventory",
+                };
+                report.note_incomplete(reason);
+                report.diagnostic(Some(&name), problem, category(&name));
             }
             Err(problem) => {
                 report.refs_checked += 1;
@@ -801,7 +910,7 @@ mod tests {
         };
         assert_eq!(
             scanner.materialize(oid, Kind::Blob, RECORD_LIMIT),
-            Err(Problem::Truncated)
+            Err(Problem::RecordTooLarge)
         );
         assert_eq!(scanner.materialize(oid, Kind::Blob, MAX_BYTES), Ok(()));
         scanner.budget.bytes = MAX_BYTES;

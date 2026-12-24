@@ -106,6 +106,146 @@ fn doctor_records_reports_generic_findings_and_continues() {
 }
 
 #[test]
+fn doctor_records_rejects_an_incomplete_packed_inventory() {
+    let fx = Fx::new();
+    let commit = fx.commit(None, &[], "head");
+    let path = fx.path.join(".git/packed-refs");
+    // A sorted packed file can hide bad rows outside the prefix lookup.
+    let mut good = "# pack-refs with: sorted\n".to_owned();
+    for number in 0..120 {
+        good.push_str(&format!("{commit} refs/heads/{number:05}\n"));
+    }
+    good.push_str(&format!("{commit} refs/stw/backup/1/1\n"));
+    std::fs::write(&path, &good).unwrap();
+    let output = doctor(&fx, true);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(report(&output)["refs_checked"], 1);
+
+    // Keep an otherwise healthy ref to prove the scan still examines known entries.
+    let first_ref = good.find('\n').unwrap() + 1;
+    good.insert_str(first_ref, "malformed packed ref\n");
+    std::fs::write(&path, good).unwrap();
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let doc = report(&output);
+    assert_eq!(doc["complete"], false);
+    assert_eq!(doc["incomplete_reason"], "inventory");
+    assert_eq!(doc["refs_checked"], 1);
+    assert_eq!(
+        doc["diagnostics"][0],
+        serde_json::json!({"ref": null, "code": "unreadable", "lost_kind": "record inventory"})
+    );
+}
+
+#[test]
+fn doctor_records_accepts_backup_blobs_and_resolve_commits() {
+    let fx = Fx::new();
+    let commit = fx.commit(None, &[], "resolve backup");
+    let blob = fx.repo().write_blob(b"previous record").unwrap().detach();
+    fx.set_ref("refs/stw/backup/1/1", blob);
+    fx.set_ref("refs/stw/resolve-backup/K7M39QW2X4TB/1", commit);
+    let output = doctor(&fx, true);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(report(&output)["refs_checked"], 2);
+    fx.set_ref("refs/stw/resolve-backup/K7M39QW2X4TB/2", blob);
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert_eq!(doc["complete"], true);
+    assert_eq!(doc["diagnostics"][0]["code"], "schema-invalid");
+}
+
+#[test]
+fn doctor_records_marks_symbolic_partner_unreadable() {
+    let fx = Fx::new();
+    let commit = fx.commit(None, &[], "head");
+    let id = "K7M39QW2X4TB";
+    let meta_name = format!("refs/stw/changes/{id}/meta");
+    let head_name = format!("refs/stw/changes/{id}/head");
+    fx.set_ref(&head_name, commit);
+    std::fs::write(
+        fx.path.join(".git").join(&meta_name),
+        b"ref: refs/heads/main\n",
+    )
+    .unwrap();
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    let rows = doc["diagnostics"].as_array().unwrap();
+    assert!(rows
+        .iter()
+        .any(|d| d["ref"] == meta_name && d["code"] == "unreadable"));
+    assert!(rows
+        .iter()
+        .any(|d| d["ref"] == head_name && d["code"] == "unreadable"));
+    assert_eq!(doc["complete"], true);
+
+    // Gix omits a malformed loose ref from the iterator and surfaces an inventory error.
+    std::fs::write(
+        fx.path.join(".git").join(&meta_name),
+        b"malformed loose ref\n",
+    )
+    .unwrap();
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert_eq!(doc["incomplete_reason"], "inventory");
+    assert!(doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| { d["ref"] == head_name && d["code"] == "unreadable" }));
+}
+
+#[test]
+fn doctor_records_checks_the_body_of_a_required_base() {
+    use std::io::Write as _;
+    let fx = Fx::new();
+    let base = fx.commit(None, &[], "base");
+    let head = fx.commit(Some(base), &[], "head");
+    let id = "K7M39QW2X4TB";
+    let name = format!("refs/stw/changes/{id}/meta");
+    let value = serde_json::json!({"schema":1,"id":id,"facts":[{"k":"base","v":base.to_string()}]});
+    let object = fx.repo().write_blob(value.to_string()).unwrap().detach();
+    fx.set_ref(&name, object);
+    fx.set_ref(&format!("refs/stw/changes/{id}/head"), head);
+    assert!(doctor(&fx, true).status.success());
+
+    // The local fixture's loose base retains a readable header but has no body.
+    let oid = base.to_string();
+    let path = fx.path.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    std::fs::remove_file(&path).unwrap();
+    let mut compressed = gix::zlib::stream::deflate::Write::new(
+        std::fs::File::create(path).unwrap(),
+        gix::zlib::Compression::default(),
+    );
+    compressed.write_all(b"commit 100\0").unwrap();
+    compressed.flush().unwrap();
+    assert!(fx.repo().try_find_header(base).unwrap().is_some());
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert!(doc["diagnostics"].as_array().unwrap().iter().any(|d| {
+        d["ref"] == name && (d["code"] == "unreadable" || d["code"] == "schema-invalid")
+    }));
+}
+
+#[test]
+fn doctor_records_separates_event_size_from_truncation() {
+    let fx = Fx::new();
+    let event = serde_json::json!({"value": "a".repeat(1 << 20)}).to_string();
+    let commit = fx.commit(None, &[("000001.json", Some(&event))], "large event");
+    fx.set_ref("refs/stw/data/backlog/item", commit);
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert_eq!(doc["complete"], false);
+    assert_eq!(doc["incomplete_reason"], "record-size");
+    assert_eq!(doc["unchecked_count"], 1);
+    assert_eq!(doc["diagnostics"][0]["code"], "record-too-large");
+}
+
+#[test]
 fn doctor_records_pairs_and_events() {
     let fx = Fx::new();
     let commit = fx.commit(None, &[], "head");
@@ -382,4 +522,26 @@ fn doctor_records_reads_checkpoint_restack_and_conflict_pins() {
     let doc = report(&output);
     assert_eq!(doc["complete"], true);
     assert!(doc["refs_checked"].as_u64().unwrap() >= 9);
+
+    let pins = doc["refs_seen"].as_u64().unwrap();
+    let dir = fx.path.join(".git/refs/stw/data/conflict-pins");
+    let pin = std::fs::read_dir(dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::remove_file(pin).unwrap();
+    let output = doctor(&fx, true);
+    assert_eq!(output.status.code(), Some(1));
+    let doc = report(&output);
+    assert_eq!(doc["complete"], true);
+    assert_eq!(doc["refs_seen"], pins - 1);
+    assert!(doc["diagnostics"].as_array().unwrap().iter().any(|row| {
+        row["code"] == "dangling"
+            && row["ref"]
+                .as_str()
+                .unwrap()
+                .starts_with("refs/stw/data/conflicts/")
+    }));
 }
