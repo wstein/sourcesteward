@@ -958,6 +958,30 @@ mod tests {
     }
 
     #[test]
+    fn doctor_records_charges_the_raw_name_of_an_unsupported_ref() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let oid = repo.write_blob(b"fixture").unwrap();
+        let raw = b"refs/stw/r\x80";
+        let mut packed = format!("# pack-refs with: sorted\n{oid} ").into_bytes();
+        packed.extend_from_slice(raw);
+        packed.push(b'\n');
+        std::fs::write(repo.common_dir().join("packed-refs"), &packed).unwrap();
+        // One charge for the packed file and one for the unsupported raw name.
+        for (remaining, reason) in [(raw.len() - 1, "budget"), (raw.len(), "unsupported")] {
+            let mut budget = Budget::new(Instant::now() + Duration::from_secs(10));
+            budget.bytes = MAX_BYTES - (packed.len() + remaining) as u64;
+            let report = scan_with_budget(&repo, budget);
+            assert_eq!(report.refs_seen, 1);
+            assert_eq!(
+                report.incomplete_reason,
+                Some(reason),
+                "remaining: {remaining}"
+            );
+        }
+    }
+
+    #[test]
     fn doctor_records_budget_is_explicit() {
         let mut budget = Budget::new(Instant::now());
         assert_eq!(budget.charge(0), Err(Problem::Budget));
