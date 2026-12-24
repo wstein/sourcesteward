@@ -164,7 +164,11 @@ and takes over the other records. A clone reports the same skipped names. Record
 
 Each fetch stages its records under a separate `refs/stw/data-incoming/<run>/` prefix. It tries to remove its own staging
 refs when it returns, including after a refused fetch. An interrupted fetch can leave staging refs behind, which
-subsequent fetches ignore. Remove such abandoned staging refs only after every fetch using the repository has stopped.
+subsequent fetches ignore. For recovery, first stop every fetch using the repository, including fetches started
+by `stw sync` or `stw clone`. List the abandoned staging refs and their current object IDs with
+`git for-each-ref --format='%(refname) %(objectname)' refs/stw/data-incoming/`. After the owner approves the
+specific abandoned ref, remove it with `git update-ref -d <full-staging-ref> <object-id>`, using the full name
+and object ID from that list. A changed ref is refused; never remove a live fetch's staging refs.
 
 - A target directory that exists and is not empty is an error as with git; nothing is written to it.
 - A remote without records is no error: `no stw data on the remote`.
