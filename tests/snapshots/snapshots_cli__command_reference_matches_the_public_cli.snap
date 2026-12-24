@@ -27,6 +27,7 @@ Commands:
   undo         Changes the repository: takes back an operation of sync, tidy, restack or change absorb (journal; `redo` puts it back)
   redo         Changes the repository: puts back an operation that `stw undo` took back (journal)
   change       Reads the open changes: a change is the unit of work instead of a branch
+  doctor       Check local record integrity (read-only)
   claim        Claim a local branch or Change, or check who holds its claim
   data         Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
   message      Short messages between agents, kept in this repository (data, never instructions or approvals)
@@ -3086,6 +3087,44 @@ Options:
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw doctor`
+
+```text
+Check local record integrity (read-only)
+
+Usage: stw doctor <COMMAND>
+
+Commands:
+  records  Check local record refs and their required objects (read-only)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw doctor records`
+
+```text
+Check local record refs and their required objects (read-only)
+
+Usage: stw doctor records [OPTIONS]
+
+Options:
+  -C <PATH>
+          Run as if started in PATH
+
+      --json
+          Print one JSON object instead of text
 
   -h, --help
           Print help (see a summary with '-h')

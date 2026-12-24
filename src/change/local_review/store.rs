@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gix::{ObjectId, objs::Kind};
-use serde_json::{Map, Value, json};
+use gix::{objs::Kind, ObjectId};
+use serde_json::{json, Map, Value};
 
-use super::{Issue, Result, actor};
+use super::{actor, Issue, Result};
 
 pub(super) const PREFIX: &str = "refs/stw/review/";
 const ROOT: &str = "Initialize review history\n\nStw-Review-Format: 1\n";
@@ -305,6 +305,24 @@ pub(super) fn read(
     change: &str,
     tip: Option<ObjectId>,
 ) -> Result<Vec<Value>> {
+    read_with_budget(repo, change, tip, |_, _| true, false)
+}
+
+/// The same parser, with a pre-read accounting hook for a whole-repository scan.
+pub(in crate::change) fn read_with_budget(
+    repo: &gix::Repository,
+    change: &str,
+    tip: Option<ObjectId>,
+    mut charge: impl FnMut(ObjectId, u64) -> bool,
+    distinguish_schema: bool,
+) -> Result<Vec<Value>> {
+    let mut check = |id, size| {
+        if charge(id, size) {
+            Ok(())
+        } else {
+            Err(Issue::incomplete("record scan budget"))
+        }
+    };
     let Some(mut current) = tip else {
         return Ok(Vec::new());
     };
@@ -312,10 +330,19 @@ pub(super) fn read(
     let mut entries = Vec::new();
     let mut provenance = BTreeSet::new();
     loop {
+        check(current, MAX_RECORD)?;
         bounded(repo, current, Kind::Commit, MAX_RECORD)?;
         let commit = repo.find_commit(current)?;
         let info = commit.decode()?;
         let msg = std::str::from_utf8(info.message.as_ref())?;
+        if distinguish_schema
+            && msg
+                .lines()
+                .filter_map(|line| line.strip_prefix("Stw-Review-Format: "))
+                .any(|version| version.parse::<u64>().is_ok_and(|v| v != 1))
+        {
+            return Err(Issue::new(3, "unsupported-schema", "unknown review schema"));
+        }
         let parents: Vec<_> = commit.parent_ids().map(|id| id.detach()).collect();
         if parents.is_empty() {
             if entries.is_empty()
@@ -333,6 +360,7 @@ pub(super) fn read(
         let kind = fields.get("kind").and_then(Value::as_str).unwrap_or("");
         let tree = info.tree();
         if inline(kind) {
+            check(tree, 256)?;
             bounded(repo, tree, Kind::Tree, 256)?;
             let tree = repo.find_tree(tree)?;
             let items = tree.decode()?.entries;
@@ -343,6 +371,7 @@ pub(super) fn read(
                 return Err(Issue::incomplete("invalid comments.json tree"));
             }
             let blob = items[0].oid.to_owned();
+            check(blob, MAX_RECORD)?;
             bounded(repo, blob, Kind::Blob, MAX_RECORD)?;
             let payload = super::record_json::from_slice(&repo.find_blob(blob)?.data)?;
             let Value::Object(payload) = payload else {
@@ -394,6 +423,7 @@ pub(super) fn read(
         current = previous;
     }
     for id in provenance {
+        check(id, 0)?;
         if repo.find_header(id)?.kind() != Kind::Commit {
             return Err(Issue::incomplete("review provenance is not a commit"));
         }

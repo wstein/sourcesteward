@@ -202,6 +202,14 @@ fn events(ctx: &Ctx, tip: ObjectId) -> Result<Vec<Value>> {
 /// The message of one record; `None` when the record is no well formed message (it was not written by `stw message`).
 fn parse(ctx: &Ctx, id: &str, tip: ObjectId) -> Option<Message> {
     let events = events(ctx, tip).ok()?;
+    parse_events(id, &events)
+}
+
+pub(super) fn check_events(id: &str, events: &[Value]) -> bool {
+    super::id::is_canonical(id) && parse_events(id, events).is_some()
+}
+
+fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
     let (first, marks) = events.split_first()?;
     let text = |key: &str| first[key].as_str().map(str::to_owned);
     let (from, to, body) = (text("from")?, text("to")?, text("text")?);

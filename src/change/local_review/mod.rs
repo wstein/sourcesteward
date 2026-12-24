@@ -10,7 +10,31 @@ pub(crate) use commands::Command;
 pub(crate) use commands::{topic_review, TopicReview};
 mod repository_status;
 mod store;
+pub(super) enum RecordCheck {
+    Valid,
+    Invalid,
+    Unsupported,
+}
+
+pub(super) fn check_record(
+    repo: &gix::Repository,
+    id: &str,
+    tip: gix::ObjectId,
+    charge: impl FnMut(gix::ObjectId, u64) -> bool,
+) -> RecordCheck {
+    match store::read_with_budget(repo, id, Some(tip), charge, true) {
+        Ok(_) => RecordCheck::Valid,
+        Err(issue) if issue.code == "unsupported-schema" => RecordCheck::Unsupported,
+        Err(_) => RecordCheck::Invalid,
+    }
+}
 mod versions;
+pub(super) fn check_change_record(
+    change: super::store::Change,
+    predecessors: Vec<(usize, gix::ObjectId)>,
+) -> bool {
+    versions::Subject::from_record(change, || Ok(predecessors)).is_ok()
+}
 pub(crate) mod watch;
 pub(crate) use repository_status::open_changes;
 mod worktrees;

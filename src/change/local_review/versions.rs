@@ -26,6 +26,29 @@ pub(super) struct Subject {
 
 impl Subject {
     pub fn load(ctx: &Ctx, change: Change) -> Result<Self> {
+        let prefix = format!(
+            "{}{}/pred/",
+            if change.closed { CLOSED } else { LIVE },
+            change.id
+        );
+        Self::from_record(change, || {
+            ctx.refs_below(&prefix)?
+                .into_iter()
+                .map(|(name, head)| {
+                    let seq = name[prefix.len()..]
+                        .parse::<usize>()
+                        .map_err(|_| Issue::incomplete("invalid predecessor ref"))?;
+                    Ok((seq, head))
+                })
+                .collect()
+        })
+    }
+
+    /// Validate the stored sequence without reading local state or enumerating refs again.
+    pub(in crate::change) fn from_record(
+        change: Change,
+        predecessors: impl FnOnce() -> Result<Vec<(usize, ObjectId)>>,
+    ) -> Result<Self> {
         let mut versions: Vec<PatchSet> = Vec::new();
         let mut base = None;
         let mut edge = None;
@@ -103,18 +126,7 @@ impl Subject {
                 return Err(Issue::incomplete("Change head differs from its final edge"));
             }
         } else {
-            let prefix = format!(
-                "{}{}/pred/",
-                if change.closed { CLOSED } else { LIVE },
-                change.id
-            );
-            let mut retained = Vec::new();
-            for (name, head) in ctx.refs_below(&prefix)? {
-                let seq = name[prefix.len()..]
-                    .parse::<usize>()
-                    .map_err(|_| Issue::incomplete("invalid predecessor ref"))?;
-                retained.push((seq, head));
-            }
+            let mut retained = predecessors()?;
             retained.sort_unstable_by_key(|row| row.0);
             let heads = retained
                 .into_iter()

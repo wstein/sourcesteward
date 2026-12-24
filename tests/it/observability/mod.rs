@@ -13,3 +13,5 @@ pub(crate) mod watch_command;
 pub(crate) mod watch_core;
 pub(crate) mod watch_reader;
 pub(crate) mod watch_scenarios;
+
+pub(crate) mod doctor_records;

@@ -172,6 +172,11 @@ enum Command {
     /// Reads the open changes: a change is the unit of work instead of a branch
     #[command(long_about = "Reads the open changes (no subcommand): a change is the unit of work instead of a branch.\n`start`, `save`, `repair`, `publish`, `land`, `abandon` and `reopen` write.", after_help = crate::change::HELP)]
     Change(crate::change::ChangeArgs),
+    /// Check local record integrity (read-only)
+    Doctor {
+        #[command(subcommand)]
+        command: crate::change::DoctorCommand,
+    },
     /// Claim a local branch or Change, or check who holds its claim
     Claim(crate::change::ClaimArgs),
     /// Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
@@ -283,6 +288,7 @@ fn git_command_label(command: &Command) -> &'static str {
         | Command::Inspect { .. }
         | Command::Ci(_)
         | Command::Watch(_)
+        | Command::Doctor { .. }
         | Command::Dev { .. } => "this step",
     }
 }
@@ -391,6 +397,7 @@ fn run(command: Command) -> Result<u8> {
             Ok(selected_repo(root, Some(name))?.path)
         })),
         Command::Change(args) => run_change(args),
+        Command::Doctor { command } => Ok(crate::change::run_doctor(command)),
         Command::Claim(args) => run_claim(args),
         Command::Data(args) => run_data(args),
         Command::Message(args) => run_message(args),

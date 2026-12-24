@@ -280,6 +280,15 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
     };
     let invalid = || error::Error::repository(format!("invalid claim record at {}", clean(key)));
     let oid = reference.try_id().ok_or_else(invalid)?.detach();
+    read_claim_object(repo, key, oid).map(|claim| Some((oid, claim)))
+}
+
+pub(super) fn read_claim_object(
+    repo: &Repository,
+    key: &str,
+    oid: ObjectId,
+) -> error::Result<Claim> {
+    let invalid = || error::Error::repository(format!("invalid claim record at {}", clean(key)));
     let header = repo.find_header(oid)?;
     if header.kind() != gix::object::Kind::Blob || header.size() > MAX_RECORD {
         return Err(invalid());
@@ -325,7 +334,7 @@ pub(crate) fn read_claim(repo: &Repository, key: &str) -> error::Result<Option<(
     if let Some(previous) = &mut claim.previous {
         previous.created = clean(&previous.created);
     }
-    Ok(Some((oid, claim)))
+    Ok(claim)
 }
 
 fn clean(value: &str) -> String {

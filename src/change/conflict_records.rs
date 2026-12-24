@@ -27,7 +27,7 @@ fn canonical(record: &Record) -> Result<Vec<u8>> {
     data::canonical(&serde_json::to_value(record)?)
 }
 
-fn validate(record: &Record) -> Result<()> {
+pub(super) fn validate(record: &Record) -> Result<()> {
     if record.schema != 1 || !id::is_canonical(&record.change) {
         return Err(invalid("unknown schema or noncanonical Change ID"));
     }

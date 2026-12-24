@@ -151,6 +151,11 @@ pub(super) fn entries(repo: &gix::Repository, tip: Option<ObjectId>) -> Result<V
         return Err(invalid("a record ref does not name a commit"));
     }
     let tree = repo.find_commit(tip)?.tree()?;
+    tree_entries(&tree)
+}
+
+/// The event-tree format, shared with the bounded reader in `doctor records`.
+pub(super) fn tree_entries(tree: &gix::Tree<'_>) -> Result<Vec<Entry>> {
     let mut out = Vec::new();
     for (index, entry) in tree.iter().enumerate() {
         let entry = entry?;
