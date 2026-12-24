@@ -157,9 +157,51 @@ fn words(line: &str) -> Vec<String> {
     out
 }
 
+/// A signing setting in the environment is refused: gix reads `GIT_CONFIG_COUNT`, and the Git that stw starts is given
+/// neither that variable nor `GIT_CONFIG_PARAMETERS`, so one command would sign otherwise than another, or a commit
+/// would stay unsigned without a word.
+fn refuse_environment_settings() -> Result<(), SignError> {
+    let count = std::env::var("GIT_CONFIG_COUNT")
+        .ok()
+        .and_then(|count| count.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let counted = (0..count)
+        .map_while(|index| std::env::var_os(format!("GIT_CONFIG_KEY_{index}")))
+        .map(|key| ("GIT_CONFIG_COUNT", key.to_string_lossy().into_owned()));
+    let parameters = std::env::var_os("GIT_CONFIG_PARAMETERS")
+        .map(|all| crate::oplog::hooks::parameter_words(&all.to_string_lossy()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|word| {
+            let key = word.split_once('=').map_or(word.as_str(), |(key, _)| key);
+            ("GIT_CONFIG_PARAMETERS", key.to_string())
+        });
+    match counted.chain(parameters).find(|(_, key)| signing_key(key)) {
+        None => Ok(()),
+        Some((variable, key)) => Err(SignError {
+            code: "refused",
+            message: format!(
+                "the signing setting {key} comes from {variable}, which stw does not pass on to Git; write it into \
+                 your Git config, or into a file named by GIT_CONFIG_GLOBAL; nothing was changed"
+            ),
+            next: "git config --show-origin --get-regexp '^(commit\\.gpgsign|user\\.signingkey|gpg\\.)'".into(),
+        }),
+    }
+}
+
+/// `commit.gpgsign`, `user.signingkey`, `gpg.format`, `gpg.program` and `gpg.<format>.*`.
+fn signing_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "commit.gpgsign" | "user.signingkey" | "gpg.format" | "gpg.program"
+    ) || (key.starts_with("gpg.") && key.matches('.').count() > 1)
+}
+
 impl Signer {
     /// The setting of `repo` (a worktree, so that its own config and `includeIf` count).
     pub(crate) fn load(repo: &gix::Repository) -> Result<Signer, SignError> {
+        refuse_environment_settings()?;
         let on = repo
             .config_snapshot()
             .try_boolean("commit.gpgsign")
@@ -192,11 +234,11 @@ impl Signer {
             Format::X509 => &[Some("x509")],
             Format::Ssh => &[Some("ssh")],
         };
-        let (program, own_program) = lookup(repo, "gpg", subs, "program");
-        let (key_command, own_command) = match format {
-            Format::Ssh => lookup(repo, "gpg", &[Some("ssh")], "defaultKeyCommand"),
-            _ => (None, false),
-        };
+        // of every format: Git may come to another one than stw
+        let own_program = [None, Some("openpgp"), Some("x509"), Some("ssh")]
+            .iter()
+            .any(|sub| lookup(repo, "gpg", &[*sub], "program").1);
+        let (key_command, own_command) = lookup(repo, "gpg", &[Some("ssh")], "defaultKeyCommand");
         if own_program || own_command {
             return Err(SignError {
                 code: "refused",
@@ -207,6 +249,8 @@ impl Signer {
                 next: "git config --local --get-regexp '^gpg\\.'".into(),
             });
         }
+        let program = lookup(repo, "gpg", subs, "program").0;
+        let key_command = key_command.filter(|_| matches!(format, Format::Ssh));
         let fallback = match format {
             Format::OpenPgp => "gpg",
             Format::X509 => "gpgsm",

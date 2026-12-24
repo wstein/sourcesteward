@@ -1179,18 +1179,6 @@ fn change_commit_without_signing_starts_no_program_whatever_git_would_read() {
     commit_with(&s, false, 0, &[("GIT_CONFIG_GLOBAL", &other)]);
     assert!(!mark.exists());
     assert!(!s.object("HEAD").contains("\ngpgsig "));
-    // off by a variable that Git is not given: its files say on, its command line says no
-    let out = s
-        .command(&s.ws)
-        .args(["change", "commit", "--amend", "-m", "work", "--json"])
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
-        .env("GIT_CONFIG_VALUE_0", "false")
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(!mark.exists());
-    assert!(!s.object("HEAD").contains("\ngpgsig "));
 }
 
 /// What stw decides for this commit does not reach the commits a hook makes elsewhere.
@@ -1270,4 +1258,213 @@ fn change_commit_does_not_blame_the_signer_for_an_object_store_it_cannot_write()
     mode(0o755);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["error"]["code"], "failed", "{doc}");
+}
+
+/// A saved, unsigned change of two commits.
+fn two_saved() -> Signing {
+    let s = signing();
+    s.commit_file(&s.ws, "f", "one\n");
+    s.save(0);
+    s
+}
+
+/// `change rewrite reword` of the two commits, then `change commit`, each with `env`: the error document of a refusal,
+/// or `None` where the command wrote its commit.
+fn commit_and_reword(s: &Signing, env: &[(&str, &str)]) -> [Option<Value>; 2] {
+    let run = |args: &[&str]| {
+        let mut command = s.command(&s.ws);
+        command.env_remove("GIT_CONFIG_NOSYSTEM");
+        command.env("GIT_CONFIG_SYSTEM", "/dev/null");
+        command.envs(env.iter().copied());
+        let out = command.args(args).arg("--json").output().unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        match out.status.code() {
+            Some(0) => Ok(doc),
+            Some(1) => Err(doc),
+            _ => panic!("{args:?}: {out:?}"),
+        }
+    };
+    // reword first: it wants a saved head
+    let first = git(&s.ws, &["rev-parse", "HEAD~1"]);
+    let args = vec!["change", "rewrite", "reword", &first, "-m", "new words"];
+    let before = s.whole(&s.ws);
+    let reworded = run(&args).and_then(|doc| {
+        let sum = doc["plan_sum"].as_str().unwrap();
+        let mut apply = args.clone();
+        apply.extend(["--apply", "--plan-sum", sum]);
+        run(&apply)
+    });
+    if reworded.is_err() {
+        assert_eq!(s.whole(&s.ws), before);
+    }
+    fs::write(s.ws.join("c"), "c\n").unwrap();
+    git(&s.ws, &["add", "c"]);
+    let before = s.whole(&s.ws);
+    let committed = run(&["change", "commit", "-m", "work"]);
+    if committed.is_err() {
+        assert_eq!(s.whole(&s.ws), before);
+    }
+    [committed.err(), reworded.err()]
+}
+
+fn assert_refused(outcomes: &[Option<Value>; 2], words: &[&str]) {
+    for outcome in outcomes {
+        let doc = outcome.as_ref().expect("the command wrote its commit");
+        assert_eq!(doc["error"]["code"], "refused", "{doc}");
+        let message = doc["error"]["message"].as_str().unwrap();
+        for word in words {
+            assert!(message.contains(word), "{word}: {message}");
+        }
+    }
+}
+
+/// The start of the signature of `rev`, which holds the public key that made it.
+fn signed_by(s: &Signing, rev: &str) -> String {
+    let object = s.object(rev);
+    let mut lines = object
+        .lines()
+        .skip_while(|line| !line.ends_with("-----BEGIN SSH SIGNATURE-----"));
+    assert!(lines.next().is_some(), "unsigned: {object}");
+    lines.next().unwrap().to_string()
+}
+
+#[test]
+fn a_signing_setting_in_the_environment_is_refused_by_change_commit_and_reword() {
+    for (key, value) in [
+        ("commit.gpgsign", "true"),
+        ("commit.gpgsign", "false"),
+        ("user.signingkey", "/nowhere/key"),
+        ("gpg.format", "ssh"),
+        ("gpg.program", "/bin/false"),
+        ("gpg.openpgp.program", "/bin/false"),
+        ("GPG.SSH.defaultKeyCommand", "/bin/false"),
+    ] {
+        for variable in ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
+            let s = two_saved();
+            let parameters = format!("'core.quotePath=false' '{key}'='{value}'");
+            let env = match variable {
+                "GIT_CONFIG_COUNT" => vec![
+                    ("GIT_CONFIG_COUNT", "2"),
+                    ("GIT_CONFIG_KEY_0", "core.quotePath"),
+                    ("GIT_CONFIG_VALUE_0", "false"),
+                    ("GIT_CONFIG_KEY_1", key),
+                    ("GIT_CONFIG_VALUE_1", value),
+                ],
+                _ => vec![("GIT_CONFIG_PARAMETERS", parameters.as_str())],
+            };
+            assert_refused(
+                &commit_and_reword(&s, &env),
+                &[key, variable, "GIT_CONFIG_GLOBAL"],
+            );
+        }
+    }
+    // other settings in the environment are no business of the signer
+    let s = two_saved();
+    s.ssh("ed25519");
+    let outcomes = commit_and_reword(
+        &s,
+        &[
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "gpg.minTrustLevel"),
+            ("GIT_CONFIG_VALUE_0", "fully"),
+            ("GIT_CONFIG_PARAMETERS", "'core.quotePath=false'"),
+        ],
+    );
+    assert_eq!(outcomes, [None, None]);
+}
+
+/// The two ways a variable made Git sign otherwise than stw had checked.
+#[test]
+fn a_variable_cannot_make_git_sign_otherwise_than_stw_checked() {
+    for (key, value) in [("gpg.format", "ssh"), ("user.signingkey", "/nowhere/key")] {
+        let s = two_saved();
+        let mark = s.home.path().join("started");
+        let program = s.program(&format!("touch '{}'\nexit 1", mark.display()));
+        s.global("[commit]\n\tgpgsign = true\n");
+        if key == "gpg.format" {
+            s.config(&format!("[gpg]\n\tprogram = {}\n", program.display()));
+        }
+        let env = [
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", key),
+            ("GIT_CONFIG_VALUE_0", value),
+        ];
+        assert_refused(&commit_and_reword(&s, &env), &[key]);
+        assert!(!mark.exists());
+    }
+}
+
+#[test]
+fn a_signing_program_of_any_format_from_the_repository_is_refused() {
+    for section in ["gpg", "gpg \"openpgp\"", "gpg \"x509\"", "gpg \"ssh\""] {
+        let s = two_saved();
+        let mark = s.home.path().join("started");
+        let program = s.program(&format!("touch '{}'\nexit 1", mark.display()));
+        let key = s.home.path().join("key");
+        ssh_key(&key, "ed25519", "");
+        s.global(&ssh_signing(&key));
+        s.config(&format!("[{section}]\n\tprogram = {}\n", program.display()));
+        assert_refused(&commit_and_reword(&s, &[]), &["signing program"]);
+        assert!(!mark.exists());
+    }
+}
+
+/// Key, format and program from the repository, the global and the system config: `change commit` and reword do the
+/// same.
+#[test]
+fn change_commit_and_reword_take_each_signing_setting_from_the_same_places() {
+    for origin in ["repository", "global", "system"] {
+        for what in ["user.signingkey", "gpg.format", "gpg.ssh.program"] {
+            let s = two_saved();
+            let case = format!("{what} from {origin}");
+            let key = s.home.path().join("key");
+            ssh_key(&key, "ed25519", "");
+            let mark = s.home.path().join("started");
+            let program = s.program(&format!(
+                "touch '{}'\nexec ssh-keygen \"$@\"",
+                mark.display()
+            ));
+            let mut rest = String::from("[commit]\n\tgpgsign = true\n");
+            let mut moved = String::new();
+            for (name, text) in [
+                (
+                    "user.signingkey",
+                    format!("[user]\n\tsigningkey = {}\n", key.display()),
+                ),
+                ("gpg.format", "[gpg]\n\tformat = ssh\n".to_string()),
+                (
+                    "gpg.ssh.program",
+                    format!("[gpg \"ssh\"]\n\tprogram = {}\n", program.display()),
+                ),
+            ] {
+                if name == what {
+                    moved = text;
+                } else if name != "gpg.ssh.program" {
+                    rest.push_str(&text);
+                }
+            }
+            s.global(&rest);
+            let system = s.home.path().join("system-config");
+            fs::write(&system, "").unwrap();
+            let mut env = Vec::new();
+            match origin {
+                "repository" => s.config(&moved),
+                "global" => s.global(&moved),
+                _ => {
+                    fs::write(&system, &moved).unwrap();
+                    env.push(("GIT_CONFIG_SYSTEM", system.to_str().unwrap()));
+                }
+            }
+            let outcomes = commit_and_reword(&s, &env);
+            if origin == "repository" && what == "gpg.ssh.program" {
+                assert_refused(&outcomes, &["signing program"]);
+                assert!(!mark.exists(), "{case}");
+                continue;
+            }
+            assert_eq!(outcomes, [None, None], "{case}");
+            // the commit of `change commit` and the one reword wrote below it
+            assert_eq!(signed_by(&s, "HEAD"), signed_by(&s, "HEAD~1"), "{case}");
+            assert_eq!(mark.exists(), what == "gpg.ssh.program", "{case}");
+        }
+    }
 }

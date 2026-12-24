@@ -178,6 +178,19 @@ fn hooks_path(repo: &gix::Repository) -> Option<HooksPath> {
 /// written `'\''`), each `key=value` (also `'key'='value'`) or `key` alone. The variable name of the key is compared
 /// case-insensitively. A word without value is an empty value.
 fn parameters_value(params: &str, key: &str) -> Option<String> {
+    let mut out = None;
+    for w in parameter_words(params) {
+        let (k, v) = w.split_once('=').unwrap_or((w.as_str(), ""));
+        // section and variable names are case-insensitive, a subsection is not (core has none)
+        if k.eq_ignore_ascii_case(key) {
+            out = Some(v.to_string());
+        }
+    }
+    out
+}
+
+/// The words of `GIT_CONFIG_PARAMETERS`, each `key=value` or `key`, unquoted.
+pub(crate) fn parameter_words(params: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut in_word = false;
@@ -210,15 +223,7 @@ fn parameters_value(params: &str, key: &str) -> Option<String> {
     if in_word {
         words.push(cur);
     }
-    let mut out = None;
-    for w in words {
-        let (k, v) = w.split_once('=').unwrap_or((w.as_str(), ""));
-        // section and variable names are case-insensitive, a subsection is not (core has none)
-        if k.eq_ignore_ascii_case(key) {
-            out = Some(v.to_string());
-        }
-    }
-    out
+    words
 }
 
 struct Inspect {

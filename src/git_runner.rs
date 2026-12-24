@@ -2988,6 +2988,19 @@ mod refresh_deadline {
 }
 
 #[cfg(test)]
+mod commit_change_args {
+    use super::WorktreeOp;
+
+    #[test]
+    fn git_commit_is_always_told_whether_to_sign() {
+        for (sign, flag) in [(true, "--gpg-sign"), (false, "--no-gpg-sign")] {
+            let args = WorktreeOp::CommitChange { amend: false, sign }.args();
+            assert!(args.iter().any(|arg| arg == flag), "{args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod move_branch_args {
     use super::{BranchRef, Hex40, WorktreeOp};
 

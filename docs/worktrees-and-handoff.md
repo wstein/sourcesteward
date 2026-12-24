@@ -318,7 +318,7 @@ or a tree, or another trailer, does not carry.
 `absorb`, `change rewrite reword`, `restack prepare`, `worktree commit-apply` and `add` write, and the copy that
 `stw undo` or `redo` makes of a saved stand. The setting is: `gpg.format` (openpgp, x509, ssh), `user.signingkey`,
 `gpg.program`, `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`. stw builds the commit and runs only the signer.
-A signing program named in the repository's own config (also through an include) is never started (`refused`). A
+A signing program of any format named in the repository's own config (also through an include) is never started (`refused`). A signing setting (`commit.gpgsign`, `user.signingkey`, `gpg.format`, `gpg.program`, `gpg.<format>.*`) given in `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS` is `refused` by every command that writes commits, because Git does not get these variables from stw; write it into the Git config or into a file named by `GIT_CONFIG_GLOBAL`. A
 passphrase is asked at a terminal; without one `ssh-agent` or `gpg-agent` must hold the key. A signature that fails
 ends the command with `signing-failed` (`--json`: `error.code`) before any ref, index or file is moved; `add` takes its run back. stw's records
 under `refs/stw/`, checkpoints, backups and previews stay unsigned. `change rebase`, `prepare`, `land`, `resolve` and
