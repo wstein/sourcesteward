@@ -283,7 +283,10 @@ fn file_commit(fx: &Fx, parent: &str, message: &str) -> String {
     let made = commit(&fx.path, "below", "b\n", message);
     let tree = git(&fx.path, &["rev-parse", &format!("{made}^{{tree}}")]);
     git(&fx.path, &["reset", "-q", "--hard", &main]);
-    git(&fx.path, &["commit-tree", &tree, "-p", parent, "-m", message])
+    git(
+        &fx.path,
+        &["commit-tree", &tree, "-p", parent, "-m", message],
+    )
 }
 
 #[test]
