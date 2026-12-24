@@ -307,3 +307,79 @@ fn doctor_records_counts_distinct_non_utf8_ref_names() {
     assert_eq!(rows.len(), 2);
     assert_ne!(rows[0]["ref"], rows[1]["ref"]);
 }
+
+#[test]
+fn doctor_records_reads_checkpoint_restack_and_conflict_pins() {
+    use crate::changes::change::{commit, fixture, git, json as change, start};
+    use gix::ObjectId;
+    use stw::conflicts::{
+        record::{Kind, LabeledSide, Origin, OriginKind, PathRecord, Record, Side, State},
+        Merge,
+    };
+    let fx = fixture();
+    let base = ObjectId::from_hex(git(&fx.path, &["rev-parse", "HEAD"]).as_bytes()).unwrap();
+    let (id, worktree) = start(&fx.path);
+    let head =
+        ObjectId::from_hex(commit(&worktree, "fixture", "work\n", "work").as_bytes()).unwrap();
+    change(&worktree, &["save", &id], 0);
+    let repo = fx.repo();
+    let side = |text: &[u8]| LabeledSide {
+        side: Some(Side {
+            oid: repo.write_blob(text).unwrap().detach(),
+            mode: 0o100644,
+        }),
+        label: "fixture".into(),
+    };
+    let record = Record {
+        schema: 1,
+        change: id,
+        commit: head,
+        source: base,
+        parent: base,
+        origin: Origin {
+            op: "fixture".into(),
+            onto: base,
+            old_head: base,
+            kind: OriginKind::Rebase,
+            at: 1,
+        },
+        paths: vec![PathRecord {
+            path: "fixture".into(),
+            kind: Kind::Text,
+            terms: Merge::new(vec![side(b"ours"), side(b"base"), side(b"theirs")]).unwrap(),
+            blocks: None,
+        }],
+        state: State::Open,
+        resolved_by: None,
+        resolved_at: None,
+        truncated: false,
+        total_paths: 1,
+    };
+    stw::record_conflict(&fx.path, &record).unwrap();
+    // Ordinary checkpoint and prepared-restack records in their existing formats.
+    let index = fx.commit(Some(base), &[], "index");
+    let checkpoint = serde_json::json!({"format":"stw-workspace-v1", "base":base.to_string(), "index":index.to_string(), "included":[], "omitted":[]});
+    let task = fx.commit(Some(index), &[], &checkpoint.to_string());
+    fx.set_ref("refs/stw/tasks/fixture", task);
+    let plan = serde_json::json!({"branch":"refs/heads/topic", "onto":"refs/heads/main", "old":base.to_string(), "onto_oid":base.to_string(), "new":head.to_string(), "oldbase":base.to_string(), "pairs":[]});
+    let prepared = fx.commit_with_parents(
+        vec![base, head],
+        None,
+        &[("plan.json", Some(&plan.to_string()))],
+        "restack fixture",
+    );
+    fx.set_ref(
+        "refs/stw/restack-prepared/0123456789abcdef0123456789abcdef",
+        prepared,
+    );
+    fx.set_ref("refs/stw/recovery/sync/20261224T000000Z-abcd1234/1", base);
+    let counter = repo.write_blob(b"1 1-1").unwrap().detach();
+    fx.set_ref("refs/stw/backup-counter", counter);
+    // A generic operation hold can retain a record blob, not only a commit.
+    fx.set_ref("refs/stw/op/undo-20261224T000000Z-abcd/1", counter);
+    let output = doctor(&fx, true);
+    assert!(output.status.success(), "{output:?}");
+    let doc = report(&output);
+    assert_eq!(doc["complete"], true);
+    assert!(doc["refs_checked"].as_u64().unwrap() >= 9);
+}
