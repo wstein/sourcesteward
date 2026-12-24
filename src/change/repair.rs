@@ -15,7 +15,7 @@ use super::store::{Change, Ctx, LIVE, Worktree};
 use super::{
     claim, close, current_id, describe, land, trailer, write_update, Refusal, Report, Result,
 };
-use crate::git_runner::{self, Hex40, Op, WorktreeOp};
+use crate::git_runner::{self, Hex40, Op};
 use crate::output::short;
 use crate::repo::{is_ancestor, range_commits};
 use crate::tidy_similarity::mask_bytes;
@@ -310,7 +310,9 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
             let target = Hex40::parse(&keep.to_string())
                 .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))?;
             git_runner::shared()
-                .run(ws, Op::Worktree(WorktreeOp::MoveHead { target }))
+                // The status check above respects submodule ignore settings. Keep the
+                // moved checkout in place while refreshing ordinary tracked files.
+                .run(ws, Op::ResetKeep { target })
                 .map_err(|e| {
                     Refusal::failed(format!(
                         "the worktree was not moved, nothing was discarded: {e}"

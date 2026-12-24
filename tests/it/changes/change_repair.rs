@@ -556,6 +556,37 @@ fn preds(fx: &crate::common::Fx, id: &str) -> String {
 }
 
 #[test]
+fn discarding_the_head_leaves_an_ignored_moved_submodule_untouched() {
+    let fx = fixture();
+    let module = fx.path.join("sub");
+    std::fs::create_dir(&module).unwrap();
+    git(&module, &["init", "-q", "-b", "main"]);
+    git(&module, &["commit", "--allow-empty", "-qm", "base"]);
+    std::fs::write(
+        fx.path.join(".gitmodules"),
+        "[submodule \"sub\"]\npath = sub\nurl = ./sub\nignore = all\n",
+    )
+    .unwrap();
+    git(&fx.path, &["add", ".gitmodules", "sub"]);
+    git(&fx.path, &["commit", "-qm", "module"]);
+    let (id, ws) = start(&fx.path);
+    own(&ws, "first", "1\n", "first work");
+    json(&fx.path, &["save", &id], 0);
+    let first = reference(&fx, &id, "head");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    own(&ws, "second", "2\n", "second work");
+    json(&fx.path, &["save", &id], 0);
+    let second = reference(&fx, &id, "head");
+    let sub = ws.join("sub");
+    git(&ws, &["clone", "-q", module.to_str().unwrap(), "sub"]);
+    git(&sub, &["commit", "--allow-empty", "-qm", "moved"]);
+    let moved = git(&sub, &["rev-parse", "HEAD"]);
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(&sub, &["rev-parse", "HEAD"]), moved);
+}
+
+#[test]
 fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_landed() {
     let (fx, id, ws, first, second) = two_beside();
     // a CLEAR of the head that will be discarded must not count for the one that stays
