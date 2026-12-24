@@ -39,8 +39,13 @@ fn stacked(p: &OpenPr) -> bool {
     !p.base.is_empty() && !p.default_branch.is_empty() && p.base != p.default_branch
 }
 
-fn candidate(p: &OpenPr, prs: &[OpenPr]) -> bool {
-    stacked(p) && !prs.iter().any(|other| other.head == p.base)
+fn open_parent(branch: &str, slug: &str, prs: &[OpenPr]) -> bool {
+    prs.iter()
+        .any(|other| other.head == branch && other.head_repo.eq_ignore_ascii_case(slug))
+}
+
+fn candidate(p: &OpenPr, slug: &str, prs: &[OpenPr]) -> bool {
+    stacked(p) && !open_parent(&p.base, slug, prs)
 }
 
 /// Bound both the depth of a stack and the number of distinct closed-branch lists per repository.
@@ -59,67 +64,52 @@ fn proposed_target(
     let mut seen = BTreeSet::new();
     for _ in 0..RETARGET_DEPTH {
         if branch.is_empty() || branch == p.head || !seen.insert(branch.clone()) {
-            return Ok(None);
+            return Err("merged parent chain has an empty target, self-reference or cycle".into());
         }
-        if branch == p.default_branch || prs.iter().any(|other| other.head == branch) {
+        if branch == p.default_branch || open_parent(&branch, slug, prs) {
             return Ok(first_parent.map(|parent| Retarget {
                 parent,
                 target: branch,
             }));
         }
         let Read::Observed(observed) = read(&branch) else {
-            return Ok(None);
+            return Err("closed parent history could not be read".into());
         };
         // Partial history can support an exact commit match, but not a branch-only match.
         if !observed.is_complete() && !is_hex40(&sha) {
-            return Ok(None);
+            return Err("partial parent history without a full base commit".into());
         }
         let same_branch = |parent: &&ClosedParent| {
             parent.head_ref == branch && parent.head_repo.eq_ignore_ascii_case(slug)
         };
-        let mut matching = observed
-            .items
-            .iter()
-            .filter(same_branch)
-            .filter(|parent| sha.is_empty() || parent.head_sha == sha);
-        let Some(parent) = matching.next() else {
-            let mut merged = observed
+        let merged = || {
+            observed
                 .items
                 .iter()
                 .filter(same_branch)
-                .filter(|parent| parent.merged);
-            if let Some(parent) = merged.next() {
-                if merged.next().is_none() {
+                .filter(|parent| parent.merged)
+        };
+        let mut matching = merged().filter(|parent| sha.is_empty() || parent.head_sha == sha);
+        let Some(parent) = matching.next() else {
+            let mut candidates = merged();
+            if let Some(parent) = candidates.next() {
+                if candidates.next().is_none() {
                     return Err(format!(
                         "merged parent #{} does not match the base commit",
                         parent.number
                     ));
                 }
-                return Ok(None);
+                return Err("no merged parent matches the base commit".into());
             }
-            // An unmerged ancestor or a branch with no closed parent can be the target
-            // only after a merged parent was found and this branch history is complete.
-            return Ok(if observed.is_complete() {
-                first_parent.map(|parent| Retarget {
-                    parent,
-                    target: branch,
-                })
+            // No evidence that this branch still exists. Do not propose it as a target.
+            return Err(if first_parent.is_some() {
+                "merged parent target is not a known open or default branch".into()
             } else {
-                None
+                "no merged parent matches the base branch".into()
             });
         };
         if matching.next().is_some() {
-            return Ok(None);
-        }
-        if !parent.merged {
-            return Ok(if observed.is_complete() {
-                first_parent.map(|parent| Retarget {
-                    parent,
-                    target: branch,
-                })
-            } else {
-                None
-            });
+            return Err("multiple merged parents match the base branch and commit".into());
         }
         if first_parent.is_none() {
             first_parent = Some(parent.number);
@@ -134,7 +124,7 @@ fn proposed_target(
             }));
         }
     }
-    Ok(None)
+    Err("merged parent chain exceeds the depth limit".into())
 }
 
 type RetargetOutcome = Result<Option<Retarget>, String>;
@@ -152,7 +142,7 @@ fn read_retargets(s: &RepoStatus, gh: &Client) -> (Vec<(usize, RetargetOutcome)>
         .prs
         .iter()
         .enumerate()
-        .filter(|(_, p)| candidate(p, &s.prs))
+        .filter(|(_, p)| candidate(p, slug, &s.prs))
     {
         let target = proposed_target(p, slug, &s.prs, |branch| {
             if let Some(read) = reads.get(branch) {

@@ -775,6 +775,7 @@ fn at_most_the_review_limit_of_pull_requests_is_read_and_the_rest_is_not_read() 
             title: format!("pr {n}"),
             head: format!("b{n}"),
             head_sha: HEAD.into(),
+            head_repo: "test/fixture".into(),
             base: String::new(),
             base_sha: String::new(),
             retarget: None,
@@ -922,9 +923,35 @@ fn retarget_fixture() -> (FakeRoutes, Arc<std::sync::atomic::AtomicBool>) {
                     .split('&')
                     .find_map(|q| q.strip_prefix("head=test%3A"));
                 let mut rows = vec![
-                    pr(10, "parent", "grandparent", "test/fixture", true),
-                    pr(17, "grandparent", "main", "test/fixture", true),
+                    ({
+                        let mut p = pr(10, "parent", "grandparent", "test/fixture", true);
+                        p["head"]["sha"] = json!(OLD);
+                        p["base"]["sha"] = json!(PATCH);
+                        p
+                    }),
+                    ({
+                        let mut p = pr(17, "grandparent", "main", "test/fixture", true);
+                        p["head"]["sha"] = json!(PATCH);
+                        p
+                    }),
                     pr(18, "release/1", "main", "test/fixture", true),
+                    pr(19, "stale-parent", "main", "test/fixture", true),
+                    pr(21, "closed-and-merged", "main", "test/fixture", true),
+                    ({
+                        let mut p = pr(22, "closed-and-merged", "main", "test/fixture", false);
+                        p["state"] = json!("closed");
+                        p
+                    }),
+                    ({
+                        let mut p = pr(23, "multiple-mismatches", "main", "test/fixture", true);
+                        p["head"]["sha"] = json!(OLD);
+                        p
+                    }),
+                    ({
+                        let mut p = pr(24, "multiple-mismatches", "main", "test/fixture", true);
+                        p["head"]["sha"] = json!(PATCH);
+                        p
+                    }),
                     pr(11, "fork-parent", "main", "other/fixture", true),
                     pr(12, "still-open", "main", "test/fixture", true),
                     pr(13, "ambiguous", "main", "test/fixture", true),
@@ -948,14 +975,26 @@ fn retarget_fixture() -> (FakeRoutes, Arc<std::sync::atomic::AtomicBool>) {
                 ok(json!(rows))
             }
             "/repos/test/fixture/pulls" => ok(json!([
-                pr(1, "child", "parent", "test/fixture", false),
+                ({
+                    let mut p = pr(1, "child", "parent", "test/fixture", false);
+                    p["base"]["sha"] = json!(OLD);
+                    p
+                }),
                 pr(2, "child2", "fork-parent", "test/fixture", false),
                 pr(3, "child3", "still-open", "test/fixture", false),
                 pr(4, "still-open", "main", "test/fixture", false),
                 pr(5, "child5", "ambiguous", "test/fixture", false),
                 pr(6, "child6", "abandoned", "test/fixture", false),
                 pr(7, "child7", "reused", "test/fixture", false),
-                pr(8, "child8", "release/1", "test/fixture", false)
+                pr(8, "child8", "release/1", "test/fixture", false),
+                pr(9, "release/1", "main", "other/fixture", false),
+                ({
+                    let mut p = pr(20, "child20", "stale-parent", "test/fixture", false);
+                    p["base"]["repo"]["default_branch"] = json!("trunk");
+                    p
+                }),
+                pr(25, "child25", "closed-and-merged", "test/fixture", false),
+                pr(26, "child26", "multiple-mismatches", "test/fixture", false)
             ])),
             "/repos/test/fixture/issues" => ok(json!([])),
             p if p.ends_with("/reviews") || p.ends_with("/comments") => ok(json!([])),
@@ -983,20 +1022,20 @@ fn parent_merged_retarget_reports_the_parent_target() {
         by_number(&prs, 1)["retarget"],
         json!({"parent": 10, "target": "main"})
     );
-    for n in [2, 3, 5, 6, 7] {
+    for n in [2, 3, 5, 6, 7, 20, 26] {
         assert_eq!(hints_of(&prs, n), ["base-not-default"]);
         assert!(by_number(&prs, n)["retarget"].is_null());
     }
     assert_eq!(
         json_of(&o)["repos"][0]["pull_requests"]["review"]["hints"]["parent_merged_retarget"],
-        2
+        3
     );
     assert_eq!(
         api.hits()
             .iter()
             .filter(|h| h.contains("state=closed"))
             .count(),
-        7
+        11
     );
     let text = out(&run_review(&api, &[]));
     assert!(text.contains("parent-merged-retarget"), "{text}");
@@ -1070,6 +1109,44 @@ fn parent_merged_retarget_queries_exact_parent_branch() {
             .filter(|h| h.contains("head=test%3Arelease%2F1"))
             .count(),
         1
+    );
+}
+
+#[test]
+fn parent_merged_retarget_renamed_default_needs_known_target() {
+    let (api, _) = retarget_fixture();
+    let prs = prs_json(&run_review(&api, &["--json"]));
+    let child = by_number(&prs, 20);
+    assert!(child["retarget"].is_null(), "{child}");
+    assert!(
+        child["retarget_reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("target")),
+        "{child}"
+    );
+}
+
+#[test]
+fn parent_merged_retarget_ignores_closed_unmerged_duplicate() {
+    let (api, _) = retarget_fixture();
+    let prs = prs_json(&run_review(&api, &["--json"]));
+    assert_eq!(
+        by_number(&prs, 25)["retarget"],
+        json!({"parent": 21, "target": "main"})
+    );
+}
+
+#[test]
+fn parent_merged_retarget_explains_multiple_mismatches() {
+    let (api, _) = retarget_fixture();
+    let prs = prs_json(&run_review(&api, &["--json"]));
+    let child = by_number(&prs, 26);
+    assert!(child["retarget"].is_null(), "{child}");
+    assert!(
+        child["retarget_reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("base commit")),
+        "{child}"
     );
 }
 
@@ -1561,6 +1638,7 @@ fn the_rate_limit_stop_covers_every_repository_of_the_run() {
                 title: format!("pr {n}"),
                 head: format!("b{n}"),
                 head_sha: HEAD.into(),
+                head_repo: slug.into(),
                 base: String::new(),
                 base_sha: String::new(),
                 retarget: None,

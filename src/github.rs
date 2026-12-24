@@ -28,13 +28,15 @@ pub struct OpenPr {
     pub head: String,
     /// The commit id of the head (`head.sha`); empty when the answer had none.
     pub head_sha: String,
+    /// The repository of the head branch (`head.repo.full_name`); empty when unknown.
+    pub head_repo: String,
     /// The target branch (`base.ref`); empty when the answer had none.
     pub base: String,
     /// The commit id of the target branch, when supplied.
     pub base_sha: String,
     /// Advisory proposed target from a merged stack parent, only read by status --review.
     pub retarget: Option<crate::status_review::Retarget>,
-    /// Explanation when a merged parent does not match the child base commit.
+    /// Explanation when no safe retarget can be proposed.
     pub retarget_reason: Option<String>,
     /// The default branch of the target repository (`base.repo.default_branch`); empty when the answer had none.
     pub default_branch: String,
@@ -612,6 +614,10 @@ impl Client {
                 title: p["title"].as_str().unwrap_or("").to_string(),
                 head: p["head"]["ref"].as_str().unwrap_or("").to_string(),
                 head_sha: p["head"]["sha"].as_str().unwrap_or("").to_string(),
+                head_repo: p["head"]["repo"]["full_name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
                 base: p["base"]["ref"].as_str().unwrap_or("").to_string(),
                 base_sha: p["base"]["sha"].as_str().unwrap_or("").to_string(),
                 retarget: None,
