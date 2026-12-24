@@ -509,6 +509,9 @@ fn a_correction_that_removes_a_commit_below_is_told_above() {
     let (upper, _, upper_head) = above(&fx, &top, "upper");
     git(&lower_ws, &["reset", "-q", "--soft", "HEAD~1"]);
     git(&lower_ws, &["rm", "-qf", "gone"]);
+    // a changed file: else the amend can give the very commit that was there before
+    std::fs::write(lower_ws.join("kept"), "kept, without gone\n").unwrap();
+    git(&lower_ws, &["add", "kept"]);
     git(&lower_ws, &["commit", "-q", "--amend", "--no-edit"]);
     change(&lower_ws, &["save", &lower], 0);
     advance(&fx, "upstream", "one\n");

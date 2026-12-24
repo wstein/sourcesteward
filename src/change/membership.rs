@@ -242,11 +242,8 @@ pub(super) fn check_below(
             let found = if membership.unreadable.iter().any(|u| u == id) {
                 (3, Why::Unreadable(id.into()))
             } else if !membership.readable.contains(id) {
-                // a name without a record: what would be dropped is simply nobody's
-                if dropped {
-                    continue;
-                }
-                (4, Why::Unconfirmed(id.into()))
+                // a name without any record here names no change: the commit is nobody's
+                continue;
             } else {
                 let change = ctx.load(id)?;
                 if !change.closed {

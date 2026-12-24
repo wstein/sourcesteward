@@ -1010,7 +1010,7 @@ that, and before a fast-forward, all three check every commit that is not the Ch
 target with it, and those below its base that a replay would leave out. A commit that a Change lists or names passes
 only when the LAST landing of that Change is on the target. Else they refuse with `base-not-landed` and name it: the
 Change is open, abandoned, landed on another branch only, or its record cannot be read. There is no option to skip
-this. A commit that no Change lists or names comes along with a fast-forward, and the output says how many; a replay
+this. A commit that no Change lists or names (a `Stw-Id` without a record names none) comes along with a fast-forward, and the output says how many; a replay
 refuses to drop it. When a lower Change landed with fewer commits than the upper one was built on, the output says how
 many do not come along.
 
