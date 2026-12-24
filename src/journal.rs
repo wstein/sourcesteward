@@ -3,8 +3,8 @@
 //!
 //! - Place: `<git common dir>/stw/journal/<operation id>.json`, shared by all linked worktrees (directories `0700`,
 //!   files `0600`, no symbolic link). An ID has the form `<command>-<YYYYMMDD>T<HHMMSS>Z-<hex>`. Readers accept
-//!   four or twelve lowercase hex digits; writers currently emit four. A workspace run writes one record per
-//!   repository with the same ID.
+//!   four or twelve lowercase hex digits. Newly generated IDs use twelve digits; IDs derived from Sync runs use
+//!   four. A workspace run writes one record per repository with the same ID.
 //! - Order of a change, as in the journal of `sync`: the hold ref of the old value (`refs/stw/op/<id>/<n>`), the record
 //!   with the ref entry in state `prepared`, the change, then the hold ref of the new value (`refs/stw/op/<id>/<n>-after`)
 //!   and the record with the entry in state `completed` or `failed`. A crash leaves a `prepared` entry and the hold of

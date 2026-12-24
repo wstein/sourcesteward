@@ -60,7 +60,7 @@ record before they change a ref (`<git dir>/stw/journal/<id>.json`, for the `HEA
 `refs/stw/op/<id>/<n>` holds that value. A completed entry with a new value (`Some(after)`)
 has `refs/stw/op/<id>/<n>-after`; a deletion has no after hold ref.
 `<n>` is the ref entry number.
-New journal operation IDs have a 12-digit lowercase hex suffix. Readers accept both four and twelve digits. Sync's derived journal IDs keep their existing four-digit suffix. Upgrade all clients that share a journal to a reader containing commit `f020b2b` or later before writing the new IDs. Older readers can miss newer operations when choosing what to undo.
+New journal operation IDs have a 12-digit lowercase hex suffix. Readers accept both four and twelve digits. Sync's derived journal IDs keep their existing four-digit suffix. Upgrade every client that shares a journal to SourceSteward 0.7.0 or later before writing the new IDs. For 0.7.0-dev builds, use one that includes commit `f020b2b` or later. Earlier dev builds can miss newer operations when choosing what to undo.
 
 `stw undo` takes back the newest operation of the current worktree, `stw undo ID` a named one; `stw oplog operations`
 lists them. Records older than 30 days go, but the newest 50 stay.

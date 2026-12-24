@@ -18,7 +18,7 @@ pub(super) enum OplogCommand {
     /// The journal of operations that `stw undo` takes back, newest last; read-only
     ///
     /// Readers accept 4- and 12-digit ID suffixes. Before using 12-digit IDs in a shared journal,
-    /// upgrade every reader to a version containing f020b2b or later.
+    /// upgrade all readers to 0.7.0 or later. A 0.7.0-dev reader must include f020b2b or later.
     Operations(OplogOperationsArgs),
     /// Install, check or remove the two git hooks that write the op log (post-rewrite, reference-transaction); opt-in per repository
     #[command(subcommand_required = true, arg_required_else_help = true, after_help = OPLOG_HOOKS_HELP)]
