@@ -361,6 +361,30 @@ fn a_first_interrupt_during_the_take_back_ends_neither_stw_nor_its_git() {
     }
 }
 
+/// Git may give a file back with other line endings: stw says that it differs, not that a change is lost.
+#[test]
+fn a_take_back_that_converts_line_endings_says_so() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        fs::write(
+            d.ws.join(".git/info/attributes"),
+            "base.txt text eol=crlf\n",
+        )
+        .unwrap();
+        d.interrupting("");
+        let (code, r) = d.sync(&[flag, "--autostash"], &[]);
+        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+        assert_eq!(
+            fs::read(d.ws.join("base.txt")).unwrap(),
+            b"staged\r\n",
+            "{r}"
+        );
+        let error = r["error"].as_str().unwrap();
+        assert!(error.contains("line endings"), "{flag}: {r}");
+        assert!(error.contains("git stash list"), "{flag}: {r}");
+    }
+}
+
 /// An abort that leaves the autostash in the stash is said, and the index is left alone.
 #[test]
 fn a_take_back_without_the_autostash_says_where_the_changes_are() {

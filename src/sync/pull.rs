@@ -357,8 +357,8 @@ impl Kept {
         }
     }
 
-    /// Whether every changed file is as it was: an abort that was stopped, or one that could not apply the
-    /// autostash, leaves them as the commit has them.
+    /// Whether every changed file is byte for byte as it was. An abort that was stopped, or one that could not apply
+    /// the autostash, leaves them as the commit has them; a line ending that Git converts on the way back differs too.
     fn is_back(&self) -> bool {
         self.files
             .as_ref()
@@ -440,8 +440,8 @@ fn take_back(
             .is_some_and(|f| f.head == Some(head));
     let left = if back && kept.is_some_and(|kept| !kept.is_back()) {
         format!(
-            "the {verb} was taken back, but not all your changes are in the files again; \
-             see git stash list and git status"
+            "the {verb} was taken back, but not all your files are byte for byte as before (Git may have changed \
+             line endings, else a change is still in the stash); see git status and git stash list"
         )
     } else if back {
         match kept
