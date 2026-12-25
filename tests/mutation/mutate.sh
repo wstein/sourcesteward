@@ -5681,7 +5681,7 @@ m CA11 'init.defaultBranch is no default branch' src/change/defaults.rs \
   'out.extend(configured.map(|name| name.to_string()));' 'let _ = configured;' \
   change_absorb the_configured_default_branch_is_refused
 m CA16 'a reopened change folds its landed commits' src/change/absorb.rs \
-  'protected: Landed::read(ctx)?.tips,' 'protected: Vec::new(),' \
+  'protected: Landed::read_for_stack(ctx, Some((cid, base, tip)), &mut warnings)?.tips,' 'protected: { Landed::read_for_stack(ctx, Some((cid, base, tip)), &mut warnings)?; Vec::new() },' \
   change_absorb a_reopened_change_keeps_its_landed_commits
 m CA12 'a branch that changes land in is written' src/change/absorb.rs \
   'if landed.targets.contains(&format!("refs/heads/{name}")) {' 'if false {' \
