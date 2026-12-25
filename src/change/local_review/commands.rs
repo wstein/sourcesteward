@@ -2054,9 +2054,24 @@ fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static st
     if let Err(refusal) = crate::change::meta::require_not_postponed(change) {
         return Some(refusal.code);
     }
-    let blocker = match proof::work_heads(ctx, change) {
-        Ok(tips) => proof::head_blocker(&tips, change.head),
-        Err(_) => Some("work-heads-unknown"),
+    let blocker = if unsaved && !change.closed {
+        if let Err(refusal) = crate::change::save::require_savable(ctx, &change.id) {
+            if refusal.code == "commits-would-drop" {
+                return Some(refusal.code);
+            }
+        }
+        // Like land, include reflog work before deciding whether a single
+        // head can be saved. A simple advance is still shown as unsaved.
+        match projected_heads(ctx, change) {
+            Ok(tips) if tips.len() > 1 => Some(proof::SEVERAL_WORK_HEADS),
+            Ok(_) => None,
+            Err(_) => Some("work-heads-unknown"),
+        }
+    } else {
+        match proof::work_heads(ctx, change) {
+            Ok(tips) => proof::head_blocker(&tips, change.head),
+            Err(_) => Some("work-heads-unknown"),
+        }
     };
     blocker.or(unsaved.then_some("unsaved")).or_else(|| {
         // a closed Change goes nowhere
@@ -2067,6 +2082,12 @@ fn land_blocker(ctx: &Ctx, change: &Change, unsaved: bool) -> Option<&'static st
             .err()
             .map(|refusal| refusal.code)
     })
+}
+
+fn projected_heads(ctx: &Ctx, change: &Change) -> crate::change::Result<Vec<ObjectId>> {
+    let place = crate::change::close::place(ctx, change)?;
+    let update = crate::change::close::unsaved(ctx, change, &place)?;
+    proof::work_heads(ctx, &update.change)
 }
 
 /// The reason of a land blocker as one sentence and the command that goes on. Reads only; the heads are the ones
@@ -2086,7 +2107,7 @@ fn blocker_text(ctx: &Ctx, change: &Change, code: &str) -> (String, String) {
             }
         }
         "several-work-heads" => {
-            let tips: Vec<String> = proof::work_heads(ctx, change)
+            let tips: Vec<String> = projected_heads(ctx, change)
                 .map(|tips| tips.iter().map(short).collect())
                 .unwrap_or_default();
             (
@@ -2094,6 +2115,10 @@ fn blocker_text(ctx: &Ctx, change: &Change, code: &str) -> (String, String) {
                 format!("stw change repair {id}"),
             )
         }
+        "commits-would-drop" => match crate::change::save::require_savable(ctx, id) {
+            Err(refusal) => (refusal.message, refusal.next),
+            Ok(()) => (code.to_owned(), format!("stw change show {id}")),
+        },
         "no-commits" => (
             "the change has no commits of its own".to_owned(),
             format!("stw change show {id}"),
@@ -2123,6 +2148,9 @@ fn blocked(
     blocker: Option<&'static str>,
 ) -> (&'static str, Option<&'static str>) {
     match (phase, blocker) {
+        ("not-requested", Some(code @ ("several-work-heads" | "commits-would-drop"))) => {
+            (phase, Some(code))
+        }
         ("ready-to-land" | "ready-to-publish", Some(code)) => ("blocked", Some(code)),
         _ => (phase, None),
     }

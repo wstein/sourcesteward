@@ -156,6 +156,50 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
 }
 
 #[test]
+fn two_unsaved_heads_have_the_same_blocker_as_a_dry_landing() {
+    for saved in [false, true] {
+        let fx = fixture();
+        let (id, ws) = if saved {
+            let (id, ws, _) = cleared(&fx);
+            git(&ws, &["checkout", "-q", "--detach", "main"]);
+            (id, ws)
+        } else {
+            start(&fx.path)
+        };
+        owned(&ws, &id, "unsaved-one");
+        git(&ws, &["checkout", "-q", "--detach", "main"]);
+        owned(&ws, &id, "unsaved-two");
+        let landing = dry_run(&fx, &id, 1);
+        let reason = if saved {
+            "commits-would-drop"
+        } else {
+            "several-work-heads"
+        };
+        assert_eq!(landing["error"]["code"], reason, "{landing}");
+        let item = row(&fx, &id);
+        assert_eq!(item["land_blocker"], reason, "{item}");
+        if saved {
+            assert_eq!(
+                item["land_blocker_reason"], landing["error"]["message"],
+                "{item}"
+            );
+            assert_eq!(
+                item["land_blocker_next"], landing["next"][0]["command"],
+                "{item}"
+            );
+        } else {
+            assert!(
+                item["land_blocker_reason"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("2 work heads: "),
+                "{item}"
+            );
+        }
+    }
+}
+
+#[test]
 fn two_saved_work_heads_take_precedence_over_the_unsaved_head() {
     let fx = fixture();
     let (id, ws, _) = cleared(&fx);
