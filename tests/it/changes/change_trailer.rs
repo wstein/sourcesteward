@@ -491,6 +491,33 @@ fn the_commit_msg_hook_does_not_read_an_id_from_a_verbose_diff() {
 }
 
 #[test]
+fn the_commit_msg_hook_respects_configured_cleanup_for_issue_subjects() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    stage(&ws, "new");
+    let before = git(&ws, &["rev-parse", "HEAD"]);
+    let stripped = std::process::Command::new("git")
+        .current_dir(&ws)
+        .args(["-c", "commit.cleanup=strip", "commit", "-m", "#12 fix"])
+        .output()
+        .unwrap();
+    assert_eq!(stripped.status.code(), Some(1), "{stripped:?}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
+    let kept = std::process::Command::new("git")
+        .current_dir(&ws)
+        .env("GIT_EDITOR", r##"sh -c 'echo "#99 x" > "$1"' editor"##)
+        .args(["-c", "commit.cleanup=whitespace", "commit"])
+        .output()
+        .unwrap();
+    assert!(kept.status.success(), "{kept:?}");
+    assert_eq!(
+        git(&ws, &["log", "-1", "--format=%B"]),
+        format!("#99 x\n\nStw-Id: {id}")
+    );
+}
+
+#[test]
 fn the_commit_msg_hook_keeps_an_issue_number_as_a_subject_and_the_divider_as_text() {
     let fx = fixture();
     let (id, ws) = start(&fx.path);

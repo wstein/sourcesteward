@@ -324,6 +324,9 @@ Keep the script outside the tracked worktree so another checkout cannot change t
 The hook keeps a message that already has a Stw-Id line. It skips empty messages, fixups, squash and amend
 subjects and commits during a merge, rebase, cherry-pick or revert. Git does not tell a commit-msg hook
 whether the command was `--amend`; if the new message lacks a line the same rule as for a new commit applies.
+The hook reads `commit.cleanup` when deciding whether a line starting with `#` counts as a subject.
+Git does not pass a command-line override such as `--cleanup=whitespace` to the hook. For an edited issue
+subject such as `#99 fix`, use `git -c commit.cleanup=whitespace commit` so both see the same setting.
 Use `git commit --no-verify` to bypass commit-msg and the other checks Git skips with that option.
 
 `stw change save` adds a missing `Stw-Id: ID` trailer to the commits of the open Change, for example those made

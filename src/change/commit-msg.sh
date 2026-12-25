@@ -30,11 +30,18 @@ done
 cut=$(printf '%s\n' '------------------------ >8 ------------------------' | git stripspace --comment-lines)
 above=$(awk -v cut="$cut" '$0 == cut { exit } { print }' < "$1")
 # Git sets GIT_EDITOR=: when there was no editor (for example -m).
-# Its default cleanup then keeps comments: "#12 fix" is a real subject.
-if [ "${GIT_EDITOR-}" = : ]; then
-    message=$(printf '%s\n' "$above" | git stripspace)
-else
+# Only the default cleanup depends on the editor. Git does not pass
+# an explicit --cleanup option to commit-msg.
+cleanup=$(git config --get commit.cleanup || echo default)
+case "$cleanup" in
+    strip) strip=true ;;
+    whitespace|verbatim|scissors) strip=false ;;
+    *) if [ "${GIT_EDITOR-}" = : ]; then strip=false; else strip=true; fi ;;
+esac
+if [ "$strip" = true ]; then
     message=$(printf '%s\n' "$above" | git stripspace --strip-comments)
+else
+    message=$(printf '%s\n' "$above" | git stripspace)
 fi
 case "$message" in
     ''|fixup!\ *|squash!\ *|amend!\ *) exit 0 ;;
