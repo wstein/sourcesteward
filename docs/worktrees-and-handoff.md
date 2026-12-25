@@ -1304,6 +1304,12 @@ stops the preview before any stand moves. Ordinary conflicts stay in the stack a
 through the upper Changes. Use the printed `stw undo` command to return the whole line to its
 previous stands, including the commits saved at the start.
 
+After a restack, `stw change resolve ID` on any member opens the oldest conflict of that line
+in the worktree that owns it. Edit there. Use the same ID or the owner's ID with `--done` or
+`--abort`. Before `--done`, keep the worktrees above it clean. The solution becomes the new base
+for their work, including any conflicts still open. Each `--done` has its own `stw undo` in the
+checkout that ran it. Undo the solutions in reverse order, then undo the restack.
+
 ## Land a topic branch: `stw topic plan` and `stw topic apply`
 
 `stw topic plan BRANCH --pr N --out FILE [--github OWNER/NAME] [-C PATH]` reads and writes one plan file outside the

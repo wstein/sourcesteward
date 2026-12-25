@@ -18,18 +18,17 @@ mod edges;
 mod ends;
 mod follows;
 mod head_stand;
-mod run;
-mod id;
 mod help;
 mod hook;
+mod id;
 mod label;
 mod land;
 mod lifecycle;
 pub(crate) mod local_review;
 mod lookup;
 pub(crate) mod membership;
-pub(crate) mod meta;
 mod message;
+pub(crate) mod meta;
 mod proof;
 mod publish;
 mod rebase;
@@ -39,12 +38,13 @@ mod report;
 mod resolve;
 mod restack;
 mod rewrite;
+mod run;
 mod save;
-mod store;
 mod shared;
 mod shortid;
 mod stamp;
 mod stand;
+mod store;
 mod trailer;
 mod trash;
 mod view;
@@ -83,23 +83,23 @@ pub(crate) use args::ChangeArgs;
 use args::{ChangeCommand, Place};
 
 pub(crate) use claim::{run as run_claim, ClaimArgs};
-pub(crate) use doctor::{run as run_doctor, DoctorCommand};
-pub(crate) use data::{fetch_note as fetch_data_note, is_public_ref, PUBLIC as PUBLIC_CATEGORIES};
 pub(crate) use clone_cmd::{run as run_clone, CloneArgs};
-pub(crate) use reconcile::sync_run as reconcile_open;
+pub(crate) use data::{fetch_note as fetch_data_note, is_public_ref, PUBLIC as PUBLIC_CATEGORIES};
 pub(crate) use data_cmd::{run as run_data, DataArgs};
+pub(crate) use doctor::{run as run_doctor, DoctorCommand};
 pub(crate) use message::{run as run_message, watch_messages, MessageArgs};
+pub(crate) use reconcile::sync_run as reconcile_open;
 
-use save::*;
 pub(crate) use edges::{REDO_MESSAGE, UNDO_MESSAGE};
 pub(crate) use head_stand::{head_stand, HeadStand};
+use lifecycle::*;
+use report::*;
 pub(crate) use run::{apply_refs, lock_change, meta_change, ChangeLock};
-pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
+use save::*;
 pub(crate) use save::{autosave, autosave_for_review, left_unsaved, require_savable};
 use shared::*;
-use lifecycle::*;
+pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
 use view::*;
-use report::*;
 
 const NAME_LIMIT: usize = 120;
 const REASON_LIMIT: usize = 240;
@@ -387,8 +387,7 @@ fn execute(
             with_autosave(result, saved)
         }
         Some(ChangeCommand::Resolve { id, done, abort }) => {
-            let (cid, _lock) = open_change(&ctx, &id)?;
-            resolve::run(&ctx, &cid, done, abort)
+            restack::resolve(&ctx, &id, done, abort)
         }
         Some(ChangeCommand::Reconcile { ids, into, dry_run }) => {
             reconcile::run(&ctx, &ids, reconcile::Options { into, dry_run })

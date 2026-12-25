@@ -163,11 +163,14 @@ struct Member {
     onto: ObjectId,
     head: ObjectId,
     kept: Vec<Kept>,
+    // Replaying the marker view would turn its markers into ordinary
+    // additions. The original source range produces fresh records instead.
+    source: (ObjectId, ObjectId),
 }
 
 /// Check every worktree before saving or replaying the bottom one.
 fn inspect(ctx: &Ctx, stack: &Stack) -> Result<Vec<Member>> {
-    let mut members = Vec::new();
+    let mut members: Vec<Member> = Vec::new();
     for cid in &stack.ids {
         let change = ctx.load(cid)?;
         super::require_open(&change)?;
@@ -189,18 +192,45 @@ fn inspect(ctx: &Ctx, stack: &Stack) -> Result<Vec<Member>> {
                 failure
             },
         )?;
-        if let Some(owner) = conflict_gate::replay_blocker(ctx, &change)? {
-            return Err(problem(
-                cid,
+        if let Some(owner) = conflict_gate::replay_blocker(ctx, &update.change)? {
+            return Err(Refusal::new(
                 "conflicted",
-                &format!("resolve {owner} before replaying open markers"),
+                format!("{cid}: resolve {owner} before replaying open markers"),
+                format!("stw change resolve {owner}"),
             ));
         }
-        if cid == &stack.ids[0] {
-            let branch = land::target(ctx, Some(&stack.branch))?;
-            super::rebase::require_clear(ctx, &update.change, &branch, stack.tip)?;
-        }
+        // Verify the saved base against the actual earlier stand below it.
+        // The freshly computed replay tip alone cannot prove membership.
+        let (target, tip) = if let Some(lower) = members.last() {
+            let name = lower.change.id.clone();
+            (
+                land::Target {
+                    refname: format!("{LIVE}{name}/head"),
+                    name,
+                    local: false,
+                },
+                lower.head,
+            )
+        } else {
+            (land::target(ctx, Some(&stack.branch))?, stack.tip)
+        };
+        super::rebase::require_clear(ctx, &update.change, &target, tip)?;
         let base = update.change.base()?;
+        // A fast-forward would retain the commits between tip and base.
+        // Restack always replays just base..head when the parent moves.
+        if base != tip
+            && is_ancestor(&ctx.repo, tip, base)?
+            && super::proof::proof(ctx, base, tip)?.is_err()
+        {
+            return Err(Refusal::new(
+                "base-not-landed",
+                format!(
+                    "{cid}: its base {base} has work above {} that replay would discard",
+                    target.name
+                ),
+                format!("stw change rebase {cid}"),
+            ));
+        }
         for oid in range_commits(&ctx.repo, update.change.head, base)? {
             if ctx.repo.find_commit(oid)?.parent_ids().count() > 1 {
                 return Err(problem(
@@ -211,6 +241,7 @@ fn inspect(ctx: &Ctx, stack: &Stack) -> Result<Vec<Member>> {
             }
         }
         members.push(Member {
+            source: (base, update.change.head),
             change: update.change,
             ws: ws.to_path_buf(),
             admin: admin.to_path_buf(),
@@ -229,20 +260,31 @@ fn replay(
     preview: bool,
 ) -> Result<gix::Repository> {
     let mem = crate::replay::sandbox(&ctx.repo)?;
+    replay_above(ctx, &mem, stack.tip, members, preview)?;
+    Ok(mem)
+}
+
+fn replay_above(
+    ctx: &Ctx,
+    mem: &gix::Repository,
+    mut onto: ObjectId,
+    members: &mut [Member],
+    preview: bool,
+) -> Result<()> {
     let committer =
         crate::replay::configured_committer(&ctx.repo, gix::date::Time::now_local_or_utc())
             .map_err(|e| Refusal::new("missing-identity", e.to_string(), "stw change"))?;
-    let mut onto = stack.tip;
+
     for member in members {
         let cid = &member.change.id;
-        let old = member.change.head;
-        let base = member.change.base()?;
+        let (base, old) = member.source;
         member.onto = onto;
         if base == onto || is_ancestor(&ctx.repo, base, old)? && old == onto {
             member.head = old;
+            onto = old;
             continue;
         }
-        let (mut kept, head) = replay_keeping(&mem, onto, base, old, &committer).map_err(|e| {
+        let (mut kept, head) = replay_keeping(mem, onto, base, old, &committer).map_err(|e| {
             problem(
                 cid,
                 "conflict-not-kept",
@@ -253,7 +295,7 @@ fn replay(
             BTreeMap::new()
         } else {
             let ids: Vec<_> = kept.iter().filter_map(|one| one.new).collect();
-            stamp::signer(&member.ws)?.seal(&mem, &ids)?
+            stamp::signer(&member.ws)?.seal(mem, &ids)?
         };
         let final_id = |id| signed.get(&id).copied().unwrap_or(id);
         for one in &mut kept {
@@ -264,7 +306,7 @@ fn replay(
         member.head = final_id(head);
         onto = member.head;
     }
-    Ok(mem)
+    Ok(())
 }
 
 fn access(ctx: &Ctx, stack: &Stack) -> Result<Vec<super::store::Lock>> {
@@ -283,6 +325,10 @@ fn stable(ctx: &Ctx, stack: &Stack, members: &[Member]) -> Result<()> {
             "the branch moved. Preview the stack again",
         ));
     }
+    verify_members(&now, members)
+}
+
+fn verify_members(now: &Ctx, members: &[Member]) -> Result<()> {
     for one in members {
         let cid = &one.change.id;
         let fresh = now.load(cid)?;
@@ -293,9 +339,9 @@ fn stable(ctx: &Ctx, stack: &Stack, members: &[Member]) -> Result<()> {
                 "the saved work moved. Preview the stack again",
             ));
         }
-        stamp::head_still(&now, &one.admin, fresh.head)?;
+        stamp::head_still(now, &one.admin, fresh.head)?;
         land::require_prepare_worktree(
-            &now,
+            now,
             &one.ws,
             &one.admin,
             fresh.head,
@@ -317,6 +363,13 @@ fn preflight(ctx: &Ctx, mem: &gix::Repository, members: &[Member]) -> Result<()>
     };
     for one in members {
         let cid = &one.change.id;
+        if one.head != one.change.head && one.change.published().is_some() {
+            return Err(problem(
+                cid,
+                "published",
+                "the published Change would prevent undo. land the published Change first",
+            ));
+        }
         let paths = land::ignored_in_the_way(&reading, &one.ws, one.change.head, one.head)?;
         if !paths.is_empty() {
             return Err(problem(
@@ -329,7 +382,14 @@ fn preflight(ctx: &Ctx, mem: &gix::Repository, members: &[Member]) -> Result<()>
     Ok(())
 }
 
-fn stage(ctx: &Ctx, member: &Member, operation: &str, edits: &mut Vec<RefUpdate>) -> Result<()> {
+fn stage(
+    ctx: &Ctx,
+    member: &Member,
+    ids: &[String],
+    operation: &str,
+    done: Option<&serde_json::Value>,
+    edits: &mut Vec<RefUpdate>,
+) -> Result<()> {
     let change = &member.change;
     let cid = &change.id;
     let now = u64::try_from(gix::date::Time::now_utc().seconds).unwrap_or_default();
@@ -338,7 +398,7 @@ fn stage(ctx: &Ctx, member: &Member, operation: &str, edits: &mut Vec<RefUpdate>
         cid,
         "change restack",
         member.onto,
-        change.head,
+        member.source.1,
         now,
     );
     if !facts.is_empty() {
@@ -346,13 +406,23 @@ fn stage(ctx: &Ctx, member: &Member, operation: &str, edits: &mut Vec<RefUpdate>
     }
     let old: Vec<_> = member.kept.iter().map(|one| one.old).collect();
     let mut update = edges::Update::none(change);
-    update.change.add_fact(
-        "edge",
-        json!({
-            "old":change.head.to_string(), "new":member.head.to_string(), "detected":false, "stack":operation
-        }),
-    );
-    update.mark_rebased(member.onto, &old);
+    let mut edge = json!({
+        "old":change.head.to_string(), "new":member.head.to_string(), "detected":false, "stack":operation, "line":ids, "input":[member.source.0.to_string(), member.source.1.to_string()]
+    });
+    if done.is_none() && operation.starts_with("resolve-") {
+        // The conflict commits of the higher member remain readable on
+        // undo. Only the replayed stand replaces their marker records.
+        edge["resolves"] = json!(conflict_gate::pending(ctx, change)?
+            .iter()
+            .map(|one| one.record.commit.to_string())
+            .collect::<Vec<_>>());
+    }
+    update.change.add_fact("edge", edge);
+    if let Some(done) = done {
+        update.mark_resolved(done);
+    } else {
+        update.mark_rebased(member.onto, &old);
+    }
     let meta = ctx.write_record(&update.change.meta)?;
     let pred = edges::next_pred(change);
     edits.push((
@@ -393,6 +463,25 @@ fn publish(
     members: &[Member],
     mut mem: gix::Repository,
 ) -> Result<Option<String>> {
+    let _repo = ctx.repo_lock()?;
+    stable(ctx, stack, members)?;
+    if let Some(mut objects) = mem.objects.take_object_memory() {
+        for (_, (kind, data)) in objects.drain() {
+            ctx.repo
+                .objects
+                .write_buf(kind, &data)
+                .map_err(|e| Refusal::failed(format!("writing stack objects: {e}")))?;
+        }
+    }
+    publish_members(ctx, &stack.ids, members, None)
+}
+
+fn publish_members(
+    ctx: &Ctx,
+    ids: &[String],
+    members: &[Member],
+    done: Option<&serde_json::Value>,
+) -> Result<Option<String>> {
     let moves: Vec<_> = members
         .iter()
         .filter(|one| one.head != one.change.head)
@@ -413,33 +502,25 @@ fn publish(
         .collect();
     if !journal::run_fits(&planned) {
         return Err(problem(
-            &stack.ids[0],
+            &ids[0],
             "too-many-refs",
             "split the stack, which is too large for one undo",
         ));
     }
-    let _repo = ctx.repo_lock()?;
-    stable(ctx, stack, members)?;
-    if let Some(mut objects) = mem.objects.take_object_memory() {
-        for (_, (kind, data)) in objects.drain() {
-            ctx.repo
-                .objects
-                .write_buf(kind, &data)
-                .map_err(|e| Refusal::failed(format!("writing stack objects: {e}")))?;
-        }
-    }
-    let operation = journal::new_id("restack");
+    let action = if done.is_some() { "resolve" } else { "restack" };
+    let operation = journal::new_id(action);
     let mut edits = Vec::new();
     for one in &moves {
-        stage(ctx, one, &operation, &mut edits)?;
+        let solved = done.filter(|_| one.change.id == members[0].change.id);
+        stage(ctx, one, ids, &operation, solved, &mut edits)?;
     }
     let _hold = crate::signals::hold();
-    let mut record = journal::Journal::begin(&ctx.repo, operation.clone(), "restack", &ctx.top, "");
+    let mut record = journal::Journal::begin(&ctx.repo, operation.clone(), action, &ctx.top, "");
     record
         .prepare_refs(&ctx.repo, &planned)
         .map_err(|e| Refusal::failed(format!("journal: {e}")))?;
     journal::kill_point("run-after-journal");
-    let result = ctx.update_refs_for(&edits, "restack");
+    let result = ctx.update_refs_for(&edits, action);
     let finish = match &result {
         Ok(()) => record.complete(&ctx.repo),
         Err(_) => record.fail(),
@@ -478,89 +559,319 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
             eprintln!("warning: {warning}");
         }
     }
-    if !dry_run {
-        for item in &members {
-            super::save::autosave_for_review(ctx, &item.change.id)?;
-        }
-    }
-    let _locks = access(ctx, &stack)?;
-    let again = Ctx::open(&ctx.top)?;
-    let current = discover(&again, &cid)?;
-    if current.ids != stack.ids
-        || current.left_behind != stack.left_behind
-        || current.tip != stack.tip
-        || current.branch != stack.branch
-    {
-        return Err(problem(
-            &cid,
-            "stack-moved",
-            "the graph changed. Preview the stack again",
-        ));
-    }
-    let mem = if dry_run {
-        preview
-    } else {
-        members = inspect(&again, &stack)?;
-        let mem = replay(&again, &stack, &mut members, false)?;
-        preflight(&again, &mem, &members)?;
-        mem
-    };
-    report.field("target", json!(stack.branch));
-    let mut conflicts = Vec::new();
-    let mut oldest = None;
-    for one in &members {
-        let id = &one.change.id;
-        report
-            .text
-            .push_str(&format!("{id}: {} -> {}\n", one.change.head, one.head));
-        let mut paths = BTreeMap::new();
-        for commit in &one.kept {
-            for open in &commit.open {
-                paths.insert(open.path.clone(), open);
-            }
-        }
-        for (path, open) in paths {
-            oldest.get_or_insert(id);
-            let path = path.to_string();
-            let own = open
-                .terms
-                .terms()
-                .last()
-                .and_then(|term| term.side)
-                .map(|side| side.oid.to_string());
-            report.text.push_str(&format!("  conflict: {path}\n"));
-            if !open.view {
-                if let Some(oid) = &own {
-                    report
-                        .text
-                        .push_str(&format!("    your version: git show {oid}\n"));
-                } else {
-                    report.text.push_str("    deleted on your side\n");
+    let mut saves = Vec::new();
+    let mut notices = String::new();
+    let result = (|| {
+        if !dry_run {
+            for item in &members {
+                if let Some((mut row, line)) =
+                    super::save::autosave_for_review(ctx, &item.change.id)?
+                {
+                    row["id"] = json!(item.change.id);
+                    saves.push(row);
+                    notices.push_str(&line);
                 }
             }
-            conflicts.push(json!({"change":id,"path":path,"own":own, "markers":open.view}));
         }
-    }
-    if let Some(owner) = oldest {
-        if !dry_run {
-            report.next(
-                format!("stw change resolve {owner}"),
-                "open the oldest conflict",
-            );
+        let _locks = access(ctx, &stack)?;
+        let again = Ctx::open(&ctx.top)?;
+        let current = discover(&again, &cid)?;
+        if current.ids != stack.ids
+            || current.left_behind != stack.left_behind
+            || current.tip != stack.tip
+            || current.branch != stack.branch
+        {
+            return Err(problem(
+                &cid,
+                "stack-moved",
+                "the graph changed. Preview the stack again",
+            ));
         }
+        let mem = if dry_run {
+            preview
+        } else {
+            members = inspect(&again, &stack)?;
+            let mem = replay(&again, &stack, &mut members, false)?;
+            preflight(&again, &mem, &members)?;
+            mem
+        };
+        report.field("target", json!(stack.branch));
+        report.field(
+            "moves",
+            json!(members.iter().map(|one| json!({
+        "id": one.change.id, "old":one.change.head.to_string(), "new":one.head.to_string()
+    })).collect::<Vec<_>>()),
+        );
+        let mut conflicts = Vec::new();
+        let mut oldest = None;
+        for one in &members {
+            let id = &one.change.id;
+            report
+                .text
+                .push_str(&format!("{id}: {} -> {}\n", one.change.head, one.head));
+            let mut paths = BTreeMap::new();
+            for commit in &one.kept {
+                for open in &commit.open {
+                    paths.insert(open.path.clone(), open);
+                }
+            }
+            for (path, open) in paths {
+                oldest.get_or_insert(id);
+                let path = path.to_string();
+                let own = open
+                    .terms
+                    .terms()
+                    .last()
+                    .and_then(|term| term.side)
+                    .map(|side| side.oid.to_string());
+                report.text.push_str(&format!("  conflict: {path}\n"));
+                if !open.view {
+                    if let Some(oid) = &own {
+                        report
+                            .text
+                            .push_str(&format!("    your version: git show {oid}\n"));
+                    } else {
+                        report.text.push_str("    deleted on your side\n");
+                    }
+                }
+                conflicts.push(json!({"change":id,"path":path,"own":own, "markers":open.view}));
+            }
+        }
+        if let Some(owner) = oldest {
+            if !dry_run {
+                report.next(
+                    format!("stw change resolve {owner}"),
+                    "open the oldest conflict",
+                );
+            }
+        }
+        report.field("conflicted", json!(!conflicts.is_empty()));
+        report.field("conflicts", json!(conflicts));
+        if dry_run {
+            report.text.push_str("nothing was written\n");
+            report.next(format!("stw change restack {cid}"), "apply this stack");
+            return Ok(report);
+        }
+        if let Some(operation) = publish(&again, &stack, &members, mem)? {
+            report.writes = vec!["local-ref", "file", "worktree"];
+            let fresh = Ctx::open(&ctx.top)?;
+            let mut carries = BTreeMap::new();
+            for one in members.iter().filter(|one| one.head != one.change.head) {
+                let id = &one.change.id;
+                if let Some(row) = super::local_review::carry_after_rewrite(&fresh, id) {
+                    report
+                        .text
+                        .push_str(&format!("{id}: {}", super::carry_line(&row)));
+                    carries.insert(id, row);
+                }
+            }
+            report.field("carry", json!(carries));
+            report.field("operation", json!(operation));
+            report.field("undo", json!(format!("stw undo {operation}")));
+            report
+                .text
+                .push_str(&format!("undo: stw undo {operation}\n"));
+        }
+        Ok(report)
+    })();
+    let saved = (!saves.is_empty()).then(|| (json!(saves), notices));
+    super::save::with_autosave(result, saved)
+}
+
+/// A restack records the exact selected line. Never infer the next owner
+/// from today's children: a sibling may deliberately have stayed behind.
+fn stack_edge(change: &Change) -> Option<&serde_json::Value> {
+    // Undo and redo restore stands with a fresh object id. Follow only
+    // recorded restores, never arbitrary commits with the same tree.
+    change
+        .facts("edge")
+        .filter(|edge| {
+            edge["line"].is_array()
+                && edge["new"]
+                    .as_str()
+                    .and_then(|id| id.parse().ok())
+                    .is_some_and(|id| super::stand::stands_for(change, change.head, id))
+        })
+        .last()
+}
+
+pub(super) fn line(change: &Change) -> Vec<String> {
+    let Some(edge) = stack_edge(change) else {
+        return Vec::new();
+    };
+    let Ok(ids) = serde_json::from_value::<Vec<String>>(edge["line"].clone()) else {
+        return Vec::new();
+    };
+    let unique: BTreeSet<_> = ids.iter().collect();
+    if unique.len() == ids.len()
+        && ids.contains(&change.id)
+        && ids.iter().all(|id| super::id::is_canonical(id))
+    {
+        ids
+    } else {
+        Vec::new()
     }
-    report.field("conflicted", json!(!conflicts.is_empty()));
-    report.field("conflicts", json!(conflicts));
-    if dry_run {
-        return Ok(report);
+}
+
+pub(super) fn resolve(
+    ctx: &Ctx,
+    typed: &str,
+    paths: Option<Vec<String>>,
+    leave: bool,
+) -> Result<Report> {
+    let requested = ctx.resolve_for_write(typed)?;
+    let saved = ctx.load(&requested)?;
+    if saved.local.contains_key(super::resolve::NOTE) {
+        let (_, _guard) = super::open_change(ctx, &requested)?;
+        return super::resolve::run(ctx, &requested, paths, leave);
     }
-    if let Some(operation) = publish(&again, &stack, &members, mem)? {
-        report.writes = vec!["local-ref", "file", "worktree"];
-        report.field("operation", json!(operation));
-        report.field("undo", json!(format!("stw undo {operation}")));
-        report
-            .text
-            .push_str(&format!("undo: stw undo {operation}\n"));
+    let mut previous: Option<Change> = None;
+    for id in line(&saved) {
+        let member = ctx.load(&id)?;
+        if let Some(lower) = previous.as_ref() {
+            if !super::stand::stands_for(lower, lower.head, member.base()?) {
+                break;
+            }
+        }
+        if member.closed {
+            break;
+        }
+        if member.local.contains_key(super::resolve::NOTE)
+            || !conflict_gate::pending(ctx, &member)?.is_empty()
+        {
+            let (_, _guard) = super::open_change(ctx, &id)?;
+            return super::resolve::run(ctx, &id, paths, leave);
+        }
+        previous = Some(member);
     }
-    Ok(report)
+    let (_, _guard) = super::open_change(ctx, &requested)?;
+    super::resolve::run(ctx, &requested, paths, leave)
+}
+
+pub(super) struct Continuation {
+    members: Vec<Member>,
+    _locks: Vec<super::store::Lock>,
+}
+
+/// The lower Change belongs to the existing resolve session. Lock only
+/// the suffix that actually followed its saved head in this operation.
+/// Lower conflict records are already on disk, so the upper sandbox can
+/// replay the original commits against the solved tree.
+pub(super) fn continue_above(
+    ctx: &Ctx,
+    owner: &Change,
+    new: ObjectId,
+) -> Result<Option<Continuation>> {
+    let path = line(owner);
+    let Some(pos) = path.iter().position(|id| id == &owner.id) else {
+        return Ok(None);
+    };
+    let ids = &path[pos + 1..];
+    if ids.is_empty() || owner.head == new {
+        return Ok(None);
+    }
+    let mut keys = ids.to_vec();
+    keys.sort();
+    keys.dedup();
+    let locks = keys
+        .iter()
+        .map(|id| ctx.lock(id))
+        .collect::<Result<Vec<_>>>()?;
+    let mut members = Vec::new();
+    let mut previous = owner.clone();
+    for id in ids {
+        let change = ctx.load(id)?;
+        super::require_open(&change)?;
+        super::resolve::require_closed(ctx, &change)?;
+        let base = change.base()?;
+        if !super::stand::stands_for(&previous, previous.head, base) || line(&change) != path {
+            return Err(problem(
+                id,
+                "stack-moved",
+                "the stack above the conflict changed. Restore it before finishing the resolve",
+            ));
+        }
+        let place = close::place(ctx, &change)?;
+        let (ws, admin) = place
+            .here()
+            .ok_or_else(|| problem(id, "no-worktree", "restore the upper worktree first"))?;
+        land::require_prepare_worktree(
+            ctx,
+            ws,
+            admin,
+            change.head,
+            &format!("stw change show {id}"),
+        )?;
+
+        let source = stack_edge(&change)
+            .and_then(|edge| {
+                Some((
+                    edge["input"][0].as_str()?.parse().ok()?,
+                    edge["input"][1].as_str()?.parse().ok()?,
+                ))
+            })
+            .ok_or_else(|| {
+                problem(
+                    id,
+                    "stack-moved",
+                    "the original input of the stack is missing",
+                )
+            })?;
+        members.push(Member {
+            source,
+            head: change.head,
+            change: change.clone(),
+            ws: ws.to_path_buf(),
+            admin: admin.to_path_buf(),
+            onto: base,
+            kept: Vec::new(),
+        });
+        previous = change;
+    }
+    Ok(Some(Continuation {
+        members,
+        _locks: locks,
+    }))
+}
+
+impl Continuation {
+    pub(super) fn plan(&mut self, ctx: &Ctx, mem: &gix::Repository, new: ObjectId) -> Result<()> {
+        replay_above(ctx, mem, new, &mut self.members, false)?;
+        preflight(ctx, mem, &self.members)?;
+        Ok(())
+    }
+
+    /// The caller finished the safety checks for the resolving worktree,
+    /// holds the repository lock and has backed up the edited paths.
+    pub(super) fn finish(
+        mut self,
+        ctx: &Ctx,
+        owner: &Change,
+        new: ObjectId,
+        done: &serde_json::Value,
+    ) -> Result<String> {
+        let place = close::place(ctx, owner)?;
+        let (ws, admin) = place
+            .here()
+            .ok_or_else(|| problem(&owner.id, "no-worktree", "restore the worktree first"))?;
+        let ids = line(owner);
+        verify_members(ctx, &self.members)?;
+        let mut first = owner.clone();
+        first.local.remove(super::resolve::NOTE);
+        self.members.insert(
+            0,
+            Member {
+                source: (owner.base()?, owner.head),
+                change: first,
+                ws: ws.to_path_buf(),
+                admin: admin.to_path_buf(),
+                head: new,
+                onto: owner.base()?,
+                kept: Vec::new(),
+            },
+        );
+        let op = publish_members(ctx, &ids, &self.members, Some(done))?
+            .ok_or_else(|| Refusal::failed("no Change moved during resolve"))?;
+        Ok(op)
+    }
 }

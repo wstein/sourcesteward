@@ -99,7 +99,7 @@ pub(crate) struct StandReturn {
 }
 
 /// Is `head` the stand `stand`, or a commit that brought it back?
-fn stands_for(change: &Change, mut head: ObjectId, stand: ObjectId) -> bool {
+pub(super) fn stands_for(change: &Change, mut head: ObjectId, stand: ObjectId) -> bool {
     let restored: BTreeMap<ObjectId, ObjectId> = change
         .facts("edge")
         .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))

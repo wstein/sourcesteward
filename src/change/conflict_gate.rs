@@ -86,7 +86,9 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
 /// of a squash that kept the unresolved content. Only a recorded replay
 /// by stw proves that we replaced the base and replayed the own work.
 fn replaces_base(fact: &serde_json::Value) -> bool {
-    fact["kind"] == "rebase" && fact["replayed"].is_array() && fact["resolves"].is_null()
+    fact["kind"] == "rebase"
+        && fact["replayed"].is_array()
+        && (fact["resolves"].is_null() || fact["line"].is_array() && fact["derived"].is_null())
 }
 
 /// The saved heads of one Change in order, each with the records (indexes into `records`) whose conflict it holds.

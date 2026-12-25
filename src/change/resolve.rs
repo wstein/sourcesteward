@@ -126,7 +126,10 @@ pub(super) fn close_gone(ctx: &Ctx, mut change: Change) -> Result<Option<ObjectI
         _ => None,
     };
     if note["done"].is_object() {
-        finish(ctx, change, &note)?;
+        if super::restack::continue_above(ctx, &change, to)?.is_some() {
+            return Err(folder_gone(&change.id));
+        }
+        finish(ctx, change, &note, None)?;
     } else {
         set_note(ctx, &mut change, None)?;
     }
@@ -1843,6 +1846,10 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     require_staged_fits(&worktree, &written(&ctx.repo, at, &known)?)?;
     stamp::head_still(ctx, &worktree.admin, head)?;
 
+    let mut continuation = super::restack::continue_above(ctx, &change, new_head)?;
+    if let Some(upper) = &mut continuation {
+        upper.plan(ctx, &mem, new_head)?;
+    }
     let _repository = ctx.repo_lock()?;
     let now = u64::try_from(gix::date::Time::now_utc().seconds).unwrap_or_default();
     let mut events = vec![resolution(&target.record, &taken, solved, now)?];
@@ -1881,7 +1888,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     });
     set_note(ctx, &mut change, Some(note.clone()))?;
     journal::kill_point("resolve-after-note");
-    finish(ctx, change, &note)
+    finish(ctx, change, &note, continuation)
 }
 
 /// The event that closes the record: its files as they are taken.
@@ -1916,7 +1923,13 @@ fn resolution(
 }
 
 /// Move the worktree and the saved head to the result that the note holds. Every step that is done already is left.
-fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
+fn finish(
+    ctx: &Ctx,
+    mut change: Change,
+    note: &Value,
+    continuation: Option<super::restack::Continuation>,
+) -> Result<Report> {
+    let mut operation = None;
     let cid = change.id.clone();
     let (Some(at), Some(record), Some(new)) = (
         oid(&note["commit"]),
@@ -1993,20 +2006,29 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             worktree.restore(ctx, head, Some(new), &paths)?;
             journal::kill_point("resolve-after-restore");
         }
-        let (_, _) = stand::journaled(ctx, &change, new, &worktree.path, || {
-            if head != new {
-                worktree.move_beside(new)?;
-            }
-            journal::kill_point("resolve-after-reset");
-            let mut update = edges::update(ctx, &change, new, &edges::reflog(&worktree.admin))?;
-            update.mark_resolved(&note["done"]);
-            update.change.local.remove(NOTE);
-            write_update(ctx, &change, &update)
-        })?;
+        if let Some(above) = continuation {
+            operation = Some(above.finish(ctx, &change, new, &note["done"])?);
+        } else {
+            let (_, _) = stand::journaled(ctx, &change, new, &worktree.path, || {
+                if head != new {
+                    worktree.move_beside(new)?;
+                }
+                journal::kill_point("resolve-after-reset");
+                let mut update = edges::update(ctx, &change, new, &edges::reflog(&worktree.admin))?;
+                update.mark_resolved(&note["done"]);
+                update.change.local.remove(NOTE);
+                write_update(ctx, &change, &update)
+            })?;
+        }
     } else {
         set_note(ctx, &mut change, None)?;
     }
     let mut report = Report::new("done");
+    if let Some(operation) = &operation {
+        report.field("operation", json!(operation));
+        report.field("undo", json!(format!("stw undo {operation}")));
+        let _ = writeln!(report.text, "undo: stw undo {operation}");
+    }
     let fresh = Ctx::open(&ctx.top)?;
     let change = fresh.load(&cid)?;
     let _ = writeln!(report.text, "{cid}: resolved; head: {}", change.head);
@@ -2020,7 +2042,22 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
     report.field("id", json!(cid));
     report.field("head", json!(change.head.to_string()));
     report.field("kept", json!(kept.map(|id| id.to_string())));
-    let next = match oldest(&fresh, &change)? {
+    let mut pending = oldest(&fresh, &change)?;
+    let mut next_id = cid.clone();
+    if pending.is_none() && operation.is_some() {
+        for upper in super::restack::line(&change)
+            .into_iter()
+            .skip_while(|id| id != &cid)
+            .skip(1)
+        {
+            pending = oldest(&fresh, &fresh.load(&upper)?)?;
+            if pending.is_some() {
+                next_id = upper;
+                break;
+            }
+        }
+    }
+    let next = match pending {
         Some((at, target, _)) => {
             let files: Vec<String> = target
                 .record
@@ -2040,10 +2077,10 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
                 short(&at.to_string())
             );
             report.next(
-                format!("stw change resolve {cid}"),
+                format!("stw change resolve {next_id}"),
                 "open the next conflict",
             );
-            json!({"commit": at.to_string(), "files": files})
+            json!({"commit": at.to_string(), "files": files, "change":next_id})
         }
         None => {
             let _ = writeln!(
@@ -2073,7 +2110,22 @@ pub(super) fn run(ctx: &Ctx, cid: &str, given: Option<Vec<String>>, leave: bool)
     };
     let gone = matches!(close::place(ctx, &change)?, Place::Gone { .. });
     let out = if note["done"].is_object() && !leave {
-        finish(ctx, change, &note)
+        let new = oid(&note["done"]["head"]).ok_or_else(unread_note)?;
+        let mut continuation = super::restack::continue_above(ctx, &change, new)?;
+        if let Some(upper) = &mut continuation {
+            let mut mem = crate::replay::sandbox(&ctx.repo)?;
+            upper.plan(ctx, &mem, new)?;
+            if let Some(mut objects) = mem.objects.take_object_memory() {
+                for (_, (kind, data)) in objects.drain() {
+                    ctx.repo
+                        .objects
+                        .write_buf(kind, &data)
+                        .map_err(|e| Refusal::failed(format!("writing replayed objects: {e}")))?;
+                }
+            }
+        }
+        let _repo = ctx.repo_lock()?;
+        finish(ctx, change, &note, continuation)
     } else if leave {
         abort(ctx, change, &note)
     } else if gone {
