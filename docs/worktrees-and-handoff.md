@@ -1308,7 +1308,8 @@ After a restack, `stw change resolve ID` on any member opens the oldest conflict
 in the worktree that owns it. Edit there. Use the same ID or the owner's ID with `--done` or
 `--abort`. Before `--done`, keep the worktrees above it clean. The solution becomes the new base
 for their work, including any conflicts still open. Commits saved since the restack follow the
-original work. A closed or relinked member and everything above it stay on their earlier stands.
+original work. A member that was closed or relinked, or whose saved commits were amended or
+rewritten after the restack, stays behind with all the Changes above it.
 The output names them. A stopped `--done` resumes with `stw change resolve ID` in the same checkout. Each `--done` has its own `stw undo` in the
 checkout that ran it. Undo the solutions in reverse order, then undo the restack.
 

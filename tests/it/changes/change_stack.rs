@@ -1448,3 +1448,314 @@ fn restack_done_previews_ignored_upper_paths_and_rechecks_after_the_preview() {
         assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved");
     }
 }
+
+#[test]
+fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_solution() {
+    for hand in [false, true] {
+        let fx = lines_fixture();
+        let (a, a_ws, _) = below(&fx, "lower");
+        let first = commit(&a_ws, "second", "work\n", "Lower two");
+        change(&a_ws, &["save", &a], 0);
+        let (b, b_ws, next) = above(&fx, &first, "middle");
+        let (c, c_ws, _) = above(&fx, &next, "upper");
+        for file in ["lower", "second", "middle"] {
+            commit(&fx.path, file, "different\n", "Upstream");
+        }
+        change(&fx.path, &["restack", &a], 0);
+        if hand {
+            std::fs::write(b_ws.join("middle"), "own solution\n").unwrap();
+        }
+        commit(&b_ws, "later", "saved work\n", "Keep this work");
+        change(&b_ws, &["save", &b], 0);
+        if hand {
+            // A refusal cannot propagate B into C. Give C its own copy
+            // as well and require that both exact stands survive.
+            std::fs::write(c_ws.join("middle"),"own solution\n").unwrap();
+            commit(&c_ws,"later","saved work\n","Keep the upper work");
+            change(&c_ws,&["save",&c],0);
+            for ws in [&b_ws,&c_ws] {
+                assert_eq!(git(ws,&["show","HEAD:later"]),"saved work");
+                assert_eq!(git(ws,&["show","HEAD:middle"]),"own solution");
+            }
+        }
+        let saved = git(&b_ws, &["rev-parse", "HEAD"]);
+        let saved_above = git(&c_ws, &["rev-parse", "HEAD"]);
+        if hand {
+            // D-10 forbids replaying work over the marker file it edited.
+            // Stop before re-creating even the first marker, protecting the
+            // exact stand, its subject, the correction and the upper work.
+            let before = git(&a_ws, &["rev-parse","HEAD"]);
+            let opened = change(&fx.path, &["resolve", &c], 0);
+            assert_eq!(opened["id"],a);
+            super::change_resolve::solve(&a_ws,"lower","solved below\n");
+            let refused = change(&fx.path, &["resolve", &a, "--done"], 1);
+            assert_eq!(refused["error"]["code"], "resolve-later-commit", "{refused}");
+            assert!(refused["error"]["message"].as_str().unwrap().contains(&b),"{refused}");
+            assert_eq!(git(&b_ws, &["rev-parse","HEAD"]),saved);
+            assert_eq!(git(&c_ws, &["rev-parse","HEAD"]),saved_above);
+            change(&fx.path,&["resolve",&a,"--abort"],0);
+            assert_eq!(git(&a_ws, &["rev-parse","HEAD"]),before);
+            for ws in [&b_ws,&c_ws] {
+                assert_eq!(git(ws,&["show","HEAD:later"]),"saved work");
+                assert_eq!(git(ws,&["show","HEAD:middle"]),"own solution");
+            }
+            assert_eq!(git(&b_ws,&["log","-1","--format=%s"]),"Keep this work");
+            assert_eq!(git(&b_ws,&["rev-parse","HEAD"]),saved);
+            assert_eq!(git(&c_ws,&["rev-parse","HEAD"]),saved_above);
+            continue;
+        }
+        for file in ["lower", "second"] {
+            let opened = change(&fx.path, &["resolve", &c], 0);
+            assert_eq!(opened["id"], a, "{opened}");
+            super::change_resolve::solve(&a_ws, file, "solved below\n");
+            change(&fx.path, &["resolve", &a, "--done"], 0);
+            for ws in [&b_ws, &c_ws] {
+                assert_eq!(git(ws, &["show", "HEAD:later"]), "saved work", "{file}");
+            }
+        }
+        let opened = change(&fx.path, &["resolve", &c], 0);
+        assert_eq!(opened["id"], b, "{opened}");
+        super::change_resolve::solve(&b_ws, "middle", "solved middle\n");
+        let done = change(&fx.path, &["resolve", &b, "--done"], 0);
+        assert!(done["next_conflict"].is_null(), "{done}");
+        for (id, ws) in [(&b, &b_ws), (&c, &c_ws)] {
+            assert_eq!(git(ws, &["show", "HEAD:later"]), "saved work");
+            assert_eq!(
+                git(ws, &["show", "HEAD:middle"]),
+                if hand {
+                    "own solution"
+                } else {
+                    "solved middle"
+                }
+            );
+            let shown = change(&fx.path, &["show", id], 0);
+            assert_eq!(
+                shown["change"]["conflicts"],
+                serde_json::json!([]),
+                "{shown}"
+            );
+        }
+        assert_eq!(git(&b_ws, &["log", "-1", "--format=%s"]), "Keep this work");
+        assert_eq!(
+            git(&c_ws, &["rev-parse", "HEAD^"]),
+            git(&b_ws, &["rev-parse", "HEAD"])
+        );
+    }
+}
+
+#[test]
+fn restack_done_resume_after_the_owners_checkout_agrees_with_save_and_undo() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (_b, b_ws, _) = above(&fx, &first, "middle");
+    commit(&fx.path, "lower", "different\n", "Upstream");
+    change(&fx.path, &["restack", &a], 0);
+    let initial = git(&a_ws, &["rev-parse", "HEAD^{tree}"]);
+    change(&fx.path, &["resolve", &a], 0);
+    super::change_resolve::solve(&a_ws, "lower", "solved\n");
+    let killed = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "resolve-after-owner-checkout")
+        .args(["change", "resolve", &a, "--done"])
+        .output()
+        .unwrap();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    let done = change(&fx.path, &["resolve", &a], 0);
+    assert_eq!(git(&a_ws, &["show", "HEAD:lower"]), "solved");
+    assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved");
+    change(&a_ws, &["save", &a], 0);
+    let operation = done["operation"].as_str().unwrap();
+    run(&fx.path, "terra-1", &["undo", operation], 0);
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD^{tree}"]), initial);
+    assert_eq!(
+        git(&b_ws, &["show", "HEAD^:lower"]),
+        git(&a_ws, &["show", "HEAD:lower"])
+    );
+    let shown = change(&fx.path, &["show", &a], 0);
+    assert_eq!(
+        shown["change"]["conflicts"],
+        serde_json::json!(["lower"]),
+        "{shown}"
+    );
+}
+
+#[test]
+fn restack_done_and_its_retry_point_at_the_open_owner_when_a_checkout_fails() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "middle");
+    commit(&fx.path, "lower", "different\n", "Upstream");
+    change(&fx.path, &["restack", &b], 0);
+    change(&fx.path, &["resolve", &b], 0);
+    super::change_resolve::solve(&a_ws, "lower", "solved\n");
+    let bin = tempfile::tempdir().unwrap();
+    let path = super::change::fake_git(
+        bin.path(),
+        r#"
+case "$*" in
+    *"reset --keep --quiet "*) exit 1 ;;
+esac"#,
+    );
+    for args in [
+        vec!["resolve", a.as_str(), "--done"],
+        vec!["resolve", a.as_str()],
+    ] {
+        let stopped = super::change::json_with_path(&fx.path, &args, &path, 1);
+        assert_eq!(stopped["error"]["code"], "restack-checkout", "{stopped}");
+        assert_eq!(
+            stopped["error"]["next"],
+            format!("stw change resolve {a}"),
+            "{stopped}"
+        );
+    }
+    let done = change(&fx.path, &["resolve", &a], 0);
+    assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved");
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", done["operation"].as_str().unwrap()],
+        0,
+    );
+    assert!(git(&a_ws, &["show", "HEAD:lower"]).contains("<<<<<<<"));
+}
+
+#[test]
+fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout() {
+    for case in ["stage", "editing", "upper", "head", "stand"] {
+        let fx = lines_fixture();
+        let (a, a_ws, first) = below(&fx, "lower");
+        let (b, b_ws, next) = above(&fx, &first, "middle");
+        let (c, c_ws, _) = above(&fx, &next, "upper");
+        commit(&fx.path, "lower", "different\n", "Upstream");
+        change(&fx.path, &["restack", &c], 0);
+        let before = [&a_ws, &b_ws, &c_ws].map(|ws| git(ws, &["rev-parse", "HEAD"]));
+        change(&fx.path, &["resolve", &a], 0);
+        super::change_resolve::solve(&a_ws, "lower", "solved\n");
+        let stop = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_UNDO_KILL_AT", "run-after-refs")
+            .args(["change", "resolve", &a, "--done"])
+            .output()
+            .unwrap();
+        assert_eq!(stop.status.code(), None, "{stop:?}");
+        let live = format!("refs/stw/changes/{c}/head");
+        let after = git(&fx.path, &["rev-parse", &live]);
+        let old_owner = git(&a_ws, &["rev-parse", "HEAD"]);
+        let ws_heads = || [&a_ws, &b_ws, &c_ws].map(|ws| git(ws, &["rev-parse", "HEAD"]));
+        let next = match case {
+            "stage" => {
+                std::fs::write(a_ws.join("lines.txt"), "in the index\n").unwrap();
+                git(&a_ws, &["add", "lines.txt"]);
+                std::fs::write(a_ws.join("lines.txt"), "beside the index\n").unwrap();
+                Some("resolve-staged")
+            }
+            "editing" => {
+                std::fs::write(a_ws.join("lower"), "edited after the stop\n").unwrap();
+                None
+            }
+            "upper" => {
+                std::fs::write(c_ws.join("upper"), "unrecorded\n").unwrap();
+                Some("uncommitted-work")
+            }
+            "head" => {
+                git(&c_ws, &["checkout", "-q", "--detach", "HEAD^"]);
+                Some("stack-moved")
+            }
+            _ => {
+                git(&fx.path, &["update-ref", &live, &before[2]]);
+                Some("stack-moved")
+            }
+        };
+        if let Some(code) = next {
+            let at = ws_heads();
+            let stopped = change(&fx.path, &["resolve", &a], 1);
+            assert_eq!(stopped["error"]["code"], code, "{case} {stopped}");
+            assert_eq!(ws_heads(), at, "{case}");
+            match case {
+                "stage" => {
+                    assert_eq!(git(&a_ws, &["show", ":lines.txt"]), "in the index");
+                    assert_eq!(
+                        std::fs::read_to_string(a_ws.join("lines.txt")).unwrap(),
+                        "beside the index\n"
+                    );
+                    std::fs::write(a_ws.join("lines.txt"), "in the index\n").unwrap();
+                }
+                "upper" => {
+                    assert_eq!(
+                        std::fs::read_to_string(c_ws.join("upper")).unwrap(),
+                        "unrecorded\n"
+                    );
+                    std::fs::write(c_ws.join("upper"), "upper\n").unwrap();
+                }
+                "head" => {
+                    git(&c_ws, &["checkout", "-q", "--detach", &before[2]]);
+                }
+                _ => {
+                    git(&fx.path, &["update-ref", &live, &after]);
+                }
+            }
+        }
+        let done = change(&fx.path, &["resolve", &a], 0);
+        if case == "editing" {
+            let kept = done["kept"].as_str().unwrap_or_else(|| panic!("{done}"));
+            assert_eq!(
+                git(&fx.path, &["show", &format!("{kept}:lower")]),
+                "edited after the stop"
+            );
+            let refs = git(
+                &fx.path,
+                &[
+                    "for-each-ref",
+                    "--format=%(objectname)",
+                    &format!("refs/stw/resolve-backup/{a}/"),
+                ],
+            );
+            assert!(refs.lines().any(|id| id == kept), "{done}");
+        }
+        if case == "stage" {
+            assert_eq!(
+                std::fs::read_to_string(a_ws.join("lines.txt")).unwrap(),
+                "in the index\n"
+            );
+        }
+        assert_ne!(git(&a_ws, &["rev-parse", "HEAD"]), old_owner);
+        for ws in [&a_ws, &b_ws, &c_ws] {
+            assert_eq!(git(ws, &["show", "HEAD:lower"]), "solved", "{case}");
+        }
+        assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), after);
+        let _ = &b;
+    }
+}
+
+#[test]
+fn restack_done_finishes_the_other_worktree_before_clearing_the_owners_note() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "middle");
+    commit(&fx.path, "lower", "different\n", "Upstream");
+    change(&fx.path, &["restack", &a], 0);
+    change(&fx.path, &["resolve", &b], 0);
+    super::change_resolve::solve(&a_ws, "lower", "solved\n");
+    let stop = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .args(["change", "resolve", &a, "--done"])
+        .output()
+        .unwrap();
+    assert_eq!(stop.status.code(), None);
+    let initial = git(&a_ws, &["rev-parse", "HEAD"]);
+    let bin = tempfile::tempdir().unwrap();
+    let failure = format!(
+        r#"
+case "$*" in
+    *"reset --keep --quiet "*) if test "$PWD" = '{}'; then exit 1; fi ;;
+esac"#,
+        b_ws.display()
+    );
+    let path = super::change::fake_git(bin.path(), &failure);
+    let refused = super::change::json_with_path(&fx.path, &["resolve", &a], &path, 1);
+    assert_eq!(refused["error"]["next"], format!("stw change resolve {a}"));
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), initial);
+    let done = change(&fx.path, &["resolve", &a], 0);
+    assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved", "{done}");
+}

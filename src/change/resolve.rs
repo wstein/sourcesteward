@@ -1626,6 +1626,26 @@ fn solved_commit(
     }
 }
 
+/// A suffix saved after a stack replay may include an edit to the
+/// marker view itself. Reject it before replaying any lower solution,
+/// exactly as --done refuses later work in its own conflicted file.
+pub(super) fn check_saved_tail(ctx:&Ctx,change:&Change,from:ObjectId)->Result<()> {
+    let markers=conflict_gate::open_paths(ctx,change)?;
+    if markers.is_empty() {return Ok(())}
+    for commit in chain(&ctx.repo,from,change.head)? {
+        let parent=parents(&ctx.repo,commit)?[0];
+        let files=written_by(ctx,&change.id,parent,commit)?;
+        if let Some(marker)=markers.iter().find(|name|files.contains(*name)) {
+            return Err(Refusal::new(
+                "resolve-later-commit",
+                format!("{}: the saved commit {commit} edits the marker file {}. Keep the edit separately and replay the other work without it first",change.id,display_text(marker)),
+                format!("git show {commit}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn later_commit(cid: &str, commit: ObjectId) -> Refusal {
     Refusal::new(
         "resolve-later-commit",
@@ -1929,11 +1949,85 @@ fn resolution(
     Ok(event)
 }
 
-/// Move the worktree and the saved head to the result that the note holds. Every step that is done already is left.
+/// Move the owner's HEAD beside unrelated edits, preserving their content.
 pub(super) fn move_solution(ctx: &Ctx, change: &Change, to: ObjectId) -> Result<()> {
     Worktree::of(ctx, change)?.move_beside(to)
 }
 
+/// Recheck the index and protect edits made after the last attempt.
+/// Use the same checks before publication and when a worktree still
+/// needs to follow the already published refs.
+fn prepare_solution(
+    ctx: &Ctx,
+    change: &mut Change,
+    worktree: &Worktree,
+    head: ObjectId,
+    new: ObjectId,
+    note: &Value,
+) -> Result<(Option<ObjectId>, bool)> {
+    let cid = change.id.clone();
+    let at = oid(&note["commit"]).ok_or_else(unread_note)?;
+    let record = oid(&note["record"]).ok_or_else(unread_note)?;
+    let record = conflict_records::current(ctx, &cid)?
+        .into_iter()
+        .find(|one| one.commit == record)
+        .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
+    let paths = names(&files(ctx, &cid, &record, at)?);
+    let mut writes = written_by(ctx, &cid, head, new)?;
+    writes.extend(paths.iter().cloned());
+    let (here, solved) = (tree_of(&ctx.repo, head)?, tree_of(&ctx.repo, new)?);
+    let backup = keep(ctx, worktree, head, at, &paths)?;
+    let saved = tree_of(&ctx.repo, backup.map_or(at, |(id, _)| id))?;
+    // what `--done` took is in the solved commit; anything since has to be in the backup made now
+    let risk = worktree.at_risk(
+        ctx,
+        head,
+        (&ctx.repo, new),
+        &writes,
+        true,
+        &written(&ctx.repo, new, &paths)?,
+        |file, now| {
+            Ok(entry(&ctx.repo, solved, file)? == Some(now)
+                || (paths.contains(file)
+                    && entry(&ctx.repo, here, file)?.is_some()
+                    && entry(&ctx.repo, saved, file)? == Some(now)))
+        },
+    )?;
+    if !risk.is_empty() {
+        let next = format!("stw change resolve {cid}");
+        return Err(in_the_way(risk.keys(), next));
+    }
+    require_staged_fits(worktree, &written(&ctx.repo, at, &paths)?)?;
+    // edited after a stopped `--done`: the backup alone has that
+    let mut edited = false;
+    if let Some(taken) = oid(&note["done"]["tree"]) {
+        for name in &paths {
+            let now = entry(&ctx.repo, saved, name)?;
+            edited |= now.is_some() && now != entry(&ctx.repo, taken, name)?;
+        }
+    }
+    let own_commit = head != at;
+    let kept = backup
+        .filter(|(_, more)| *more || edited)
+        .map(|(kept, _)| kept);
+    if let Some((all, _)) = backup {
+        keep_ref(ctx, &cid, all)?;
+        let mut note = note.clone();
+        note["kept"] = json!(all.to_string());
+        set_note(ctx, change, Some(note))?;
+    }
+    worktree.restore(ctx, head, Some(new), &paths)?;
+    Ok((kept, own_commit))
+}
+
+pub(super) fn prepare_resume(ctx: &Ctx, owner: &Change) -> Result<(Option<ObjectId>, bool)> {
+    let note = owner.local.get(NOTE).ok_or_else(unread_note)?;
+    let worktree = Worktree::of(ctx, owner)?;
+    let head = worktree.head(ctx, &owner.id)?;
+    prepare_solution(ctx, &mut owner.clone(), &worktree, head, owner.head, note)
+}
+
+/// Move the worktree and the saved head to the result that the note holds. Every step that is done already is left.
 fn finish(
     ctx: &Ctx,
     mut change: Change,
@@ -1946,13 +2040,7 @@ fn finish(
         .map(|above| above.left_behind.clone())
         .unwrap_or_default();
     let cid = change.id.clone();
-    let (Some(at), Some(record), Some(new)) = (
-        oid(&note["commit"]),
-        oid(&note["record"]),
-        oid(&note["done"]["head"]),
-    ) else {
-        return Err(unread_note());
-    };
+    let new = oid(&note["done"]["head"]).ok_or_else(unread_note)?;
     let mut kept = None;
     let mut own_commit = true;
     let place = close::place(ctx, &change)?;
@@ -1970,55 +2058,7 @@ fn finish(
         let worktree = Worktree::of(ctx, &change)?;
         let head = worktree.head(ctx, &cid)?;
         if head != new {
-            let record = conflict_records::current(ctx, &cid)?
-                .into_iter()
-                .find(|one| one.commit == record)
-                .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
-            let paths = names(&files(ctx, &cid, &record, at)?);
-            let mut writes = written_by(ctx, &cid, head, new)?;
-            writes.extend(paths.iter().cloned());
-            let (here, solved) = (tree_of(&ctx.repo, head)?, tree_of(&ctx.repo, new)?);
-            let backup = keep(ctx, &worktree, head, at, &paths)?;
-            let saved = tree_of(&ctx.repo, backup.map_or(at, |(id, _)| id))?;
-            // what `--done` took is in the solved commit; anything since has to be in the backup made now
-            let risk = worktree.at_risk(
-                ctx,
-                head,
-                (&ctx.repo, new),
-                &writes,
-                true,
-                &written(&ctx.repo, new, &paths)?,
-                |file, now| {
-                    Ok(entry(&ctx.repo, solved, file)? == Some(now)
-                        || (paths.contains(file)
-                            && entry(&ctx.repo, here, file)?.is_some()
-                            && entry(&ctx.repo, saved, file)? == Some(now)))
-                },
-            )?;
-            if !risk.is_empty() {
-                let next = format!("stw change resolve {cid}");
-                return Err(in_the_way(risk.keys(), next));
-            }
-            require_staged_fits(&worktree, &written(&ctx.repo, at, &paths)?)?;
-            // edited after a stopped `--done`: the backup alone has that
-            let mut edited = false;
-            if let Some(taken) = oid(&note["done"]["tree"]) {
-                for name in &paths {
-                    let now = entry(&ctx.repo, saved, name)?;
-                    edited |= now.is_some() && now != entry(&ctx.repo, taken, name)?;
-                }
-            }
-            own_commit = head != at;
-            kept = backup
-                .filter(|(_, more)| *more || edited)
-                .map(|(kept, _)| kept);
-            if let Some((all, _)) = backup {
-                keep_ref(ctx, &cid, all)?;
-                let mut note = note.clone();
-                note["kept"] = json!(all.to_string());
-                set_note(ctx, &mut change, Some(note))?;
-            }
-            worktree.restore(ctx, head, Some(new), &paths)?;
+            (kept, own_commit) = prepare_solution(ctx, &mut change, &worktree, head, new, note)?;
             journal::kill_point("resolve-after-restore");
         }
         if let Some(above) = continuation {
@@ -2036,8 +2076,10 @@ fn finish(
             })?;
         }
     } else {
-        operation = super::restack::resume_checkouts(ctx, &change)?;
-        if operation.is_some() {
+        if let Some((id, backup, has_commit)) = super::restack::resume_checkouts(ctx, &change)? {
+            operation = Some(id);
+            kept = backup;
+            own_commit = has_commit;
             // The checkout also updated saved_head on disk. Never write
             // the older local cache back when clearing this session.
             change = ctx.load(&cid)?;

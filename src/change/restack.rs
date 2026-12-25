@@ -161,6 +161,9 @@ struct Member {
     ws: PathBuf,
     admin: PathBuf,
     onto: ObjectId,
+    // The conflict records cover the original replay through this
+    // commit. Later saves remain above it across every resolution.
+    derived: Option<ObjectId>,
     head: ObjectId,
     kept: Vec<Kept>,
     // Replaying the marker view would turn its markers into ordinary
@@ -247,6 +250,7 @@ fn inspect(ctx: &Ctx, stack: &Stack) -> Result<Vec<Member>> {
             change: update.change,
             ws: ws.to_path_buf(),
             admin: admin.to_path_buf(),
+            derived: None,
             head: change.head,
             onto: base,
             kept: Vec::new(),
@@ -294,6 +298,7 @@ fn replay_above(
                     &format!("{e}. Rebase this Change by hand first"),
                 )
             })?;
+        let derived = head;
         for &(from, tip) in &member.later {
             let (tail, next) =
                 replay_keeping(mem, head, from, tip, &committer).map_err(|error| {
@@ -318,6 +323,7 @@ fn replay_above(
             one.parent = final_id(one.parent);
         }
         member.kept = kept;
+        member.derived = Some(final_id(derived));
         member.head = final_id(head);
         onto = member.head;
     }
@@ -425,6 +431,10 @@ fn stage(
         "old":change.head.to_string(), "new":member.head.to_string(), "detected":false, "stack":operation, "line":ids, "input":[member.source.0.to_string(), member.source.1.to_string()]
     });
     if !member.later.is_empty() {
+        let derived = member
+            .derived
+            .ok_or_else(|| Refusal::failed("the replay boundary is missing"))?;
+        edge["derived"] = json!(derived.to_string());
         edge["later"] = json!(member
             .later
             .iter()
@@ -461,6 +471,7 @@ fn move_worktree(ctx: &Ctx, member: &Member, solving: bool) -> Result<()> {
     let cid = &member.change.id;
     if solving {
         super::resolve::move_solution(ctx, &member.change, member.head)?;
+        journal::kill_point("resolve-after-owner-checkout");
     }
     let mut saved = member.change.local.clone();
     saved.insert("saved_head".to_string(), json!(member.head.to_string()));
@@ -569,7 +580,10 @@ fn publish_members(
             Refusal::new(
                 "restack-checkout",
                 e.message,
-                format!("stw undo {operation}"),
+                owner.map_or_else(
+                    || format!("stw undo {operation}"),
+                    |id| format!("stw change resolve {id}"),
+                ),
             )
         })?;
     }
@@ -754,7 +768,10 @@ pub(super) fn line(ctx: &Ctx, change: &Change) -> Vec<String> {
 /// A stopped --done has already published the ref transaction. The
 /// owner's local note remains until all checkouts have followed. Check
 /// every participant before resuming the first outstanding checkout.
-pub(super) fn resume_checkouts(ctx: &Ctx, owner: &Change) -> Result<Option<String>> {
+pub(super) fn resume_checkouts(
+    ctx: &Ctx,
+    owner: &Change,
+) -> Result<Option<(String, Option<ObjectId>, bool)>> {
     let Some(edge) = stack_edge(ctx, owner) else {
         return Ok(None);
     };
@@ -775,7 +792,7 @@ pub(super) fn resume_checkouts(ctx: &Ctx, owner: &Change) -> Result<Option<Strin
         .into_iter()
         .map(|id| ctx.lock(id))
         .collect::<Result<Vec<_>>>()?;
-    let undo = format!("stw undo {operation}");
+    let resume = format!("stw change resolve {}", owner.id);
     let mut waiting = Vec::new();
     for id in &path[position..] {
         let saved = ctx.load(id)?;
@@ -783,7 +800,7 @@ pub(super) fn resume_checkouts(ctx: &Ctx, owner: &Change) -> Result<Option<Strin
             Refusal::new(
                 "stack-moved",
                 format!("{id}: the stand changed after the interrupted resolve"),
-                undo.clone(),
+                resume.clone(),
             )
         };
         let Some(fact) = saved.facts("edge").last() else {
@@ -798,6 +815,12 @@ pub(super) fn resume_checkouts(ctx: &Ctx, owner: &Change) -> Result<Option<Strin
             return Err(moved());
         };
         if head == saved.head {
+            // The process may have stopped between moving HEAD and
+            // recording that stw made the move. Keep the resolve note
+            // until every other checkout has followed too.
+            let mut local = saved.local.clone();
+            local.insert("saved_head".to_string(), json!(saved.head.to_string()));
+            ctx.save_local(id, &local)?;
             continue;
         }
         let old: ObjectId = fact["old"]
@@ -813,7 +836,7 @@ pub(super) fn resume_checkouts(ctx: &Ctx, owner: &Change) -> Result<Option<Strin
             return Err(moved());
         }
         if !solving {
-            land::require_prepare_worktree(ctx, ws, admin, head, &undo)?;
+            land::require_prepare_worktree(ctx, ws, admin, head, &resume)?;
         }
         let mut original = saved.clone();
         original.head = old;
@@ -825,20 +848,24 @@ pub(super) fn resume_checkouts(ctx: &Ctx, owner: &Change) -> Result<Option<Strin
             ws: ws.to_path_buf(),
             admin: admin.to_path_buf(),
             onto: old,
+            derived: None,
             head: saved.head,
             kept: Vec::new(),
             source: (old, old),
             later: Vec::new(),
         });
     }
+    let mut backup = (None, false);
     if waiting.first().is_some_and(|one| one.change.id == owner.id) {
+        // Check the owner before moving even the first upper checkout.
+        backup = super::resolve::prepare_resume(ctx, owner)?;
         waiting.rotate_left(1);
     }
     for member in waiting {
         move_worktree(ctx, &member, member.change.id == owner.id)
-            .map_err(|e| Refusal::new("restack-checkout", e.message, undo.clone()))?;
+            .map_err(|e| Refusal::new("restack-checkout", e.message, resume.clone()))?;
     }
-    Ok(Some(operation.to_string()))
+    Ok(Some((operation.to_string(), backup.0, backup.1)))
 }
 pub(super) fn resolve(
     ctx: &Ctx,
@@ -982,11 +1009,13 @@ pub(super) fn continue_above(
                     ));
                 }
             }
+            super::resolve::check_saved_tail(ctx,&change,saved)?;
             later.push((saved, change.head));
         }
         members.push(Member {
             source,
             later,
+            derived: None,
             head: change.head,
             change: change.clone(),
             ws: ws.to_path_buf(),
@@ -1036,6 +1065,7 @@ impl Continuation {
                 change: first,
                 ws: ws.to_path_buf(),
                 admin: admin.to_path_buf(),
+                derived: None,
                 head: new,
                 onto: owner.base()?,
                 kept: Vec::new(),

@@ -88,7 +88,8 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
 fn replaces_base(fact: &serde_json::Value) -> bool {
     fact["kind"] == "rebase"
         && fact["replayed"].is_array()
-        && (fact["resolves"].is_null() || fact["line"].is_array() && fact["derived"].is_null())
+        && (fact["resolves"].is_null()
+            || fact["line"].is_array() && (fact["derived"].is_null() || fact["later"].is_array()))
 }
 
 /// The saved heads of one Change in order, each with the records (indexes into `records`) whose conflict it holds.
