@@ -1369,6 +1369,37 @@ fn label_state_is_derived_in_array_order() {
 }
 
 #[test]
+fn label_only_needs_owner_can_be_changed_by_a_non_owner() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    let claimed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["claim", &id, "--as", "terra-1", "--json"])
+        .output()
+        .unwrap();
+    assert!(claimed.status.success(), "{claimed:?}");
+    label(&fx.path, &id, &["add", "needs-owner-now"], "terra-1", 0);
+    let before = reference(&fx, &id, "meta");
+    for action in [["add", "needs-owner2"], ["rm", "needs-owner-now"]] {
+        assert_eq!(
+            label(&fx.path, &id, &action, "sol-1", 1)["error"]["code"],
+            "not-allowed"
+        );
+        assert_eq!(reference(&fx, &id, "meta"), before);
+    }
+    label(&fx.path, &id, &["add", "needs-owner"], "sol-1", 0);
+    assert_eq!(
+        label(&fx.path, &id, &["list"], "human", 0)["labels"],
+        serde_json::json!(["needs-owner", "needs-owner-now"])
+    );
+    label(&fx.path, &id, &["rm", "needs-owner"], "other", 0);
+    assert_eq!(
+        label(&fx.path, &id, &["list"], "human", 0)["labels"],
+        serde_json::json!(["needs-owner-now"])
+    );
+}
+
+#[test]
 fn label_write_needs_owner_or_human() {
     let fx = fixture();
     let (id, _) = start(&fx.path);

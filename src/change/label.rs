@@ -189,10 +189,13 @@ pub(super) fn run(
     let change = ctx.load(&cid)?;
     require_open(&change)?;
     let agent = claim::claim_agent(agent)?;
-    if agent != "human" && !local_review::label_owners(ctx, &cid)?.contains(&agent) {
+    if label != "needs-owner"
+        && agent != "human"
+        && !local_review::label_owners(ctx, &cid)?.contains(&agent)
+    {
         return Err(Refusal::new(
             "not-allowed",
-            "only human or the recorded Change owner may modify labels",
+            "only human or the recorded Change owner may modify this label",
             format!("stw change label {cid} list"),
         ));
     }
