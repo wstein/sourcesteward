@@ -794,22 +794,7 @@ fn apply_writes_nothing_while_one_record_is_being_changed() {
 #[test]
 fn apply_writes_nothing_when_a_record_moves_after_the_plan() {
     let (fx, _, _) = two_to_fill();
-    let release = fx.path.join(".git/release");
-    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .current_dir(&fx.path)
-        .args(["change", "backfill-records", "--apply", "--json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .env("STW_UNDO_PAUSE_AT", "backfill-after-plan")
-        .env("STW_UNDO_PAUSE_FILE", &release)
-        .spawn()
-        .unwrap();
-    let reached = fx.path.join(".git/release.reached");
-    let start = std::time::Instant::now();
-    while !reached.exists() {
-        assert!(start.elapsed().as_secs() < 60, "no pause");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let (child, release) = paused_apply(&fx);
     let meta_ref = format!("refs/stw/recovery/{}/meta", id(2));
     let mut meta = record(&fx, &id(2));
     meta["facts"]
@@ -857,5 +842,55 @@ fn apply_and_undo_take_more_records_than_the_soft_limit_of_open_files() {
     limited("change backfill-records --apply");
     assert_eq!(plan(&fx, &[])["skipped"]["has-list"], 90);
     limited("undo");
+    assert_eq!(refs(&fx), before);
+}
+
+/// `--apply` paused between its plan and its write.
+fn paused_apply(fx: &Fx) -> (std::process::Child, std::path::PathBuf) {
+    let release = fx.path.join(".git/release");
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["change", "backfill-records", "--apply", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .env("STW_UNDO_PAUSE_AT", "backfill-after-plan")
+        .env("STW_UNDO_PAUSE_FILE", &release)
+        .spawn()
+        .unwrap();
+    let reached = fx.path.join(".git/release.reached");
+    let start = std::time::Instant::now();
+    while !reached.exists() {
+        assert!(start.elapsed().as_secs() < 60, "no pause");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    (child, release)
+}
+
+#[test]
+fn an_interrupt_before_the_records_are_written_writes_nothing() {
+    let (fx, _, _) = two_to_fill();
+    let before = refs(&fx);
+    let (child, release) = paused_apply(&fx);
+    // SAFETY: kill(2) on the child that this test started and has not waited for
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+    fs::write(&release, "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    assert_eq!(refs(&fx), before);
+    assert_eq!(journal_files(&fx), 0);
+}
+
+#[test]
+fn a_ref_that_the_transaction_cannot_take_names_the_command_to_run_again() {
+    let (fx, _, _) = two_to_fill();
+    let before = refs(&fx);
+    let lock = format!(".git/refs/stw/recovery/{}/meta.lock", id(2));
+    fs::write(fx.path.join(lock), "").unwrap();
+    let doc = apply(&fx, &[], 1);
+    assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
+    assert_eq!(
+        doc["error"]["next"], "stw change backfill-records",
+        "{doc}"
+    );
     assert_eq!(refs(&fx), before);
 }
