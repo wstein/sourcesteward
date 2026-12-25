@@ -123,8 +123,12 @@ No command refuses because of a claim beyond `--check`. See
 
 ## Work item and topic
 
-A Change can name the planned work it belongs to (`--wi WI-142` or `--wi OWNER/REPO#26`) and a topic that groups several
-Changes (`--topic stack-1`). Both are optional, set with `stw change start` or `stw change set ID`, and filter
+A topic groups Changes by subject (`--topic claim-port`), while a stack records the order in which Changes build on one another.
+A topic branch holds the Changes you want to land together on `main`.
+Linking a topic to its own branch `topic/<slug>` is **planned** for 0.8 (see the [glossary](glossary.md)).
+
+A Change can also name the planned work it belongs to (`--wi WI-142` or `--wi OWNER/REPO#26`).
+The work item and topic are optional, set with `stw change start` or `stw change set ID`, and filter
 `stw change list`. `stw change set ID --name TEXT` renames an open Change. See
 [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 
