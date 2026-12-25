@@ -341,6 +341,26 @@ fn a_second_interrupt_does_not_stop_the_take_back() {
     }
 }
 
+/// An interrupt that arrives while a failed run is taken back ends neither stw nor the Git that does it, also when
+/// none arrived before.
+#[test]
+fn a_first_interrupt_during_the_take_back_ends_neither_stw_nor_its_git() {
+    for flag in ["--rebase", "--merge"] {
+        let d = diverged();
+        let before = d.interrupting("");
+        // to stw, then to this Git; Python leaves an ignored SIGINT alone and ends on one that is not
+        let path = d.wrapped(
+            "    os.kill(os.getppid(), signal.SIGINT)\n    os.kill(os.getpid(), signal.SIGINT)\n    \
+             time.sleep(0.1)",
+        );
+        let (code, r) = d.sync(&[flag, "--autostash"], &[("PATH", &path)]);
+        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+        let open = [".git/rebase-merge", ".git/MERGE_HEAD"].map(|p| d.ws.join(p).exists());
+        assert_eq!(open, [false, false], "the abort did not run, {flag}: {r}");
+        assert_eq!(d.state(), before, "{flag}: {r}");
+    }
+}
+
 /// An abort that leaves the autostash in the stash is said, and the index is left alone.
 #[test]
 fn a_take_back_without_the_autostash_says_where_the_changes_are() {

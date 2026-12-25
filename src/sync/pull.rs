@@ -419,7 +419,8 @@ fn take_back(
     code: &str,
     said: &str,
 ) -> Outcome {
-    // a second Ctrl-C must not stop this halfway
+    // A signal must not stop this halfway, and no `catch` of the caller can be counted on to note it. While this is
+    // held, stw ignores it, and so does the Git started here, which takes that over from stw.
     let _held = crate::signals::hold();
     let verb = mode.verb();
     let open = || {
