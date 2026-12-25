@@ -620,6 +620,64 @@ pub(super) fn require_all(
     Ok(())
 }
 
+pub(super) enum AdviceAt {
+    Commit,
+    Prepare,
+}
+
+/// Read the final message after hooks or replay. Advice must never undo a
+/// successful write or turn it into a refusal, even if the read fails.
+pub(super) fn advise(ctx: &Ctx, oid: ObjectId, at: AdviceAt) {
+    let Ok(commit) = ctx.repo.find_commit(oid) else {
+        return;
+    };
+    let Ok(message) = commit.message_raw() else {
+        return;
+    };
+    let first = message.split(|b| *b == b'\n').next().unwrap_or_default();
+    let subject = String::from_utf8_lossy(first);
+    // Keep Git's autosquash prefixes during authoring. A remaining one
+    // in the range about to land is still an unconventional subject.
+    if matches!(at, AdviceAt::Commit)
+        && ["fixup! ", "squash! ", "amend! "]
+            .iter()
+            .any(|prefix| subject.starts_with(prefix))
+    {
+        return;
+    }
+    if !crate::lint_pr::conventional(&subject) {
+        shortid::note(format!(
+            "warning: {oid}: use a Conventional Commits subject, for example fix(cli): show the target"
+        ));
+        return;
+    }
+    let kind = subject.split(['(', '!', ':']).next();
+    if !matches!(kind, Some("feat" | "fix")) {
+        return;
+    }
+    let Ok(trailers) = parse(ctx, message) else {
+        shortid::note(format!(
+            "warning: {oid}: could not check changelog trailers"
+        ));
+        return;
+    };
+    let covered = trailers.split(|b| *b == b'\n').any(|line| {
+        line.strip_prefix(b"User-visible:")
+            .is_some_and(|v| !v.trim_ascii().is_empty())
+            || line
+                .split_at_checked(b"Changelog:".len())
+                .is_some_and(|(key, value)| {
+                    key.eq_ignore_ascii_case(b"Changelog:")
+                        && value.trim_ascii().eq_ignore_ascii_case(b"skip")
+                })
+    });
+    if !covered {
+        shortid::note(format!(
+            "warning: {oid}: add User-visible: <one sentence> or Changelog: skip to the trailers"
+        ));
+    }
+}
+
 pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool) -> Result<Report> {
     super::require_readable_refs(ctx, &[])?;
     let cid = selected_id(ctx, typed, shortid::Access::Write)?;
@@ -693,6 +751,7 @@ pub(super) fn commit(ctx: &Ctx, typed: Option<&str>, message: &str, amend: bool)
         failure.writes = writes;
         return Err(failure);
     }
+    advise(ctx, head, AdviceAt::Commit);
     let mut report = Report::new("done");
     report.writes = writes;
     report.field("id", json!(cid));

@@ -356,7 +356,17 @@ fn execute(
             let saved = autosave(&ctx, &id)?;
             let result = (|| {
                 let (cid, _lock) = open_change(&ctx, &id)?;
-                land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)
+                let report = land::prepare(&ctx, &cid, &into, &expect_head, &expect_target)?;
+                if let Some(commits) = report.fields.get("commits").and_then(Value::as_array) {
+                    for row in commits {
+                        if let Some(sha) = row["sha"].as_str() {
+                            if let Ok(oid) = ObjectId::from_hex(sha.as_bytes()) {
+                                trailer::advise(&ctx, oid, trailer::AdviceAt::Prepare);
+                            }
+                        }
+                    }
+                }
+                Ok(report)
             })();
             with_autosave(result, saved)
         }

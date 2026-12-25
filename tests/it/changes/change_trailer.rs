@@ -10,6 +10,133 @@ fn stage(ws: &Path, file: &str) {
 }
 
 #[test]
+fn commit_and_prepare_warn_without_changing_the_commit_or_the_landing_range() {
+    let fx = fixture();
+    let target = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    stage(&ws, "one");
+    let plain = stw(&ws, &["commit", "-m", "bad subject"]);
+    assert!(plain.status.success(), "{plain:?}");
+    assert!(
+        String::from_utf8_lossy(&plain.stderr).contains("Conventional Commits"),
+        "{plain:?}"
+    );
+    let first = git(&ws, &["rev-parse", "HEAD"]);
+    stage(&ws, "two");
+    let missing = json(&ws, &["commit", "-m", "feat(cli)!: show results"], 0);
+    let note = missing["notes"].to_string();
+    assert!(
+        note.contains("User-visible") && note.contains("Changelog: skip"),
+        "{missing}"
+    );
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    let ready = json(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &target,
+        ],
+        0,
+    );
+    assert_eq!(ready["commits"].as_array().unwrap().len(), 2, "{ready}");
+    let notes = ready["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 2, "{ready}");
+    assert!(notes[0].as_str().unwrap().contains(&first[..8]), "{ready}");
+    assert!(notes[1].as_str().unwrap().contains(&head[..8]), "{ready}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn autosquash_subjects_are_quiet_at_commit_but_warn_if_they_reach_prepare() {
+    let fx = fixture();
+    let target = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (id, ws) = start(&fx.path);
+    let mut heads = Vec::new();
+    for prefix in ["fixup!", "squash!", "amend!"] {
+        stage(&ws, prefix);
+        let subject = format!("{prefix} feat: show the result");
+        let doc = json(&ws, &["commit", "-m", &subject], 0);
+        assert!(doc.get("notes").is_none(), "{doc}");
+        assert_eq!(git(&ws, &["log", "-1", "--format=%s"]), subject);
+        heads.push(git(&ws, &["rev-parse", "HEAD"]));
+    }
+    let ready = json(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            heads.last().unwrap(),
+            "--expect-target",
+            &target,
+        ],
+        0,
+    );
+    let notes = ready["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), heads.len(), "{ready}");
+    for (note, head) in notes.iter().zip(heads) {
+        let line = note.as_str().unwrap();
+        assert!(
+            line.contains(&head) && line.contains("Conventional Commits"),
+            "{ready}"
+        );
+    }
+}
+
+#[test]
+fn only_real_changelog_trailers_cover_features_and_fixes() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    for (name, message, warn) in [
+        (
+            "visible",
+            "feat: list changes\n\nUser-visible: Lists Changes.",
+            false,
+        ),
+        ("skip", "fix(cli): handle a retry\n\nChangelog: skip", false),
+        (
+            "skip0",
+            "fix(cli): handle a retry\n\nchangelog: skip",
+            false,
+        ),
+        (
+            "skip1",
+            "fix(cli): handle a retry\n\nChangelog: Skip",
+            false,
+        ),
+        (
+            "skip2",
+            "fix(cli): handle a retry\n\nCHANGELOG: SKIP",
+            false,
+        ),
+        ("docs", "docs: explain prepare", false),
+        ("empty", "fix: show status\n\nUser-visible:", true),
+        (
+            "body",
+            "feat: show status\n\nChangelog: skip\n\nMore detail.",
+            true,
+        ),
+        ("typo", "fix!: handle a retry\n\nChangelog: skipped", true),
+    ] {
+        stage(&ws, name);
+        let doc = json(&ws, &["commit", "-m", message], 0);
+        assert_eq!(
+            doc["notes"].to_string().contains("User-visible"),
+            warn,
+            "{doc}"
+        );
+    }
+}
+
+#[test]
 fn authored_commits_amend_and_check_a_multi_commit_range() {
     let fx = fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
@@ -686,9 +813,54 @@ fn the_commit_msg_hook_does_not_enable_a_disabled_existing_hook() {
 }
 
 #[test]
-fn the_commit_msg_hook_upgrades_and_removes_plain_and_chained_v1_without_rechaining() {
-    // The exact script and wrapper distributed in v1, independent of the current generator.
-    let old = include_str!("../../../src/change/commit-msg-v1.txt");
+fn the_commit_msg_hook_warns_without_blocking_a_direct_git_commit() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    for (name, message, expected) in [
+        ("bad", "bad subject", "Conventional Commits"),
+        ("missing", "fix(cli)!: show the result", "User-visible"),
+        ("valid", "feat: show status\n\nChangelog: skip", ""),
+        ("valid0", "feat: show status\n\nchangelog: skip", ""),
+        ("valid1", "feat: show status\n\nChangelog: Skip", ""),
+        ("valid2", "feat: show status\n\nCHANGELOG: SKIP", ""),
+        (
+            "visible",
+            "fix: show status\n\nUser-visible: Shows status.",
+            "",
+        ),
+        ("other", "test: cover status", ""),
+    ] {
+        stage(&ws, name);
+        let output = std::process::Command::new("git")
+            .current_dir(&ws)
+            .args(["commit", "-qm", message])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr.matches("warning:").count(),
+            usize::from(!expected.is_empty()),
+            "{stderr}"
+        );
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(git(&ws, &["log", "-1", "--format=%B"]).contains(&format!("Stw-Id: {id}")));
+    }
+}
+
+#[test]
+fn the_commit_msg_hook_upgrades_and_removes_known_versions_without_rechaining() {
+    for old in [
+        include_str!("../../../src/change/commit-msg-v1.txt"),
+        include_str!("../../../src/change/commit-msg-v2.txt"),
+    ] {
+        upgrade_hook(old);
+    }
+}
+
+fn upgrade_hook(old: &str) {
+    // Recreate the earlier wrapper independently of the current generator.
     let wrapper = old.replacen(
         "set -eu",
         r#"set -eu

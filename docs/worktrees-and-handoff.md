@@ -290,6 +290,16 @@ run as with a Git commit. If a hook removes or changes the trailer, the command
 reports the new commit ID and leaves it in the worktree for inspection.
 Commit and amend leave saving the Change record to `stw change save`.
 
+`stw change commit` checks the message Git wrote, including edits by a hook.
+`stw change prepare` checks the commits in the resulting landing range.
+Use a Conventional Commits subject such as `fix(cli): show the target`.
+At commit time, both the hook and `stw change commit` leave `fixup! `,
+`squash! ` and `amend! ` subjects alone for Git's autosquash. If one remains
+in the landing range, `prepare` warns about it. For `feat` and `fix`, include a nonempty
+`User-visible: <one sentence>` trailer or `Changelog: skip` in the final
+trailer block. These warnings appear on stderr or in the JSON `notes` array
+and leave the command's exit status unchanged.
+
 ### Which change a commit belongs to
 
 The records decide; the `Stw-Id` line counts only for a commit that no record lists. A record lists a commit when the
@@ -310,6 +320,9 @@ that carries another id.
 Run `stw change hook install` once per clone. A normal `git commit`, also from VS Code, then gets the
 `Stw-Id: ID` line in a detached worktree of an open Change. Git signs the message with the line already in
 it and `stw change save` can record that commit without changing its id. The hook needs Git and a POSIX shell.
+Run `stw change hook install` again to update an earlier stw hook. In an open Change the hook
+also warns on the subject and changelog trailers described above, including with direct `git commit`.
+Its advice never rejects a commit. An original chained hook can still refuse one.
 Cloning does not install it. The main checkout and ordinary linked worktrees keep their own messages.
 
 `stw change hook status` reads the state. `stw change hook remove` removes the unchanged script.

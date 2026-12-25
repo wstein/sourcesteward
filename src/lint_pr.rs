@@ -366,7 +366,7 @@ const TYPES: [&str; 10] = [
 ];
 
 /// `\A(?:feat|fix|...|revert)(?:\([A-Za-z0-9._/-]+\))?!?: \S` (case-sensitive).
-fn conventional(subject: &str) -> bool {
+pub(crate) fn conventional(subject: &str) -> bool {
     let mut rest = None;
     for t in TYPES.iter().chain(&["revert"]) {
         if let Some(r) = subject.strip_prefix(t) {

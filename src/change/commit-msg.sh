@@ -1,5 +1,5 @@
 #!/bin/sh
-# stw change hook v2
+# stw change hook v3
 set -eu
 export LC_ALL=C
 
@@ -46,6 +46,26 @@ fi
 case "$message" in
     ''|fixup!\ *|squash!\ *|amend!\ *) exit 0 ;;
 esac
+# Keep this hook usable with Git alone. Match the types and scopes of
+# lint_pr::conventional. A failed advisory check cannot veto a commit.
+advise() {
+    subject=$(printf '%s\n' "$message" | sed -n '1p') || return 0
+    if ! printf '%s\n' "$subject" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?!?: [^[:space:]]'; then
+        echo 'warning: use a Conventional Commits subject, for example fix(cli): show the target'
+        return 0
+    fi
+    case "$subject" in
+        feat:*|feat\(*|feat!:*|fix:*|fix\(*|fix!:*) ;;
+        *) return 0 ;;
+    esac
+    trailers=$(printf '%s\n' "$message" | git -c trailer.separators=: interpret-trailers --parse --no-divider) || return 0
+    # changelog-draft folds case only for the opt-out.
+    if ! printf '%s\n' "$trailers" | grep -Eq '^User-visible:[[:space:]]*[^[:space:]]' &&
+       ! printf '%s\n' "$trailers" | grep -Eiq '^Changelog:[[:space:]]*skip[[:space:]]*$'; then
+        echo 'warning: add User-visible: <one sentence> or Changelog: skip to the trailers'
+    fi
+}
+advise >&2 || :
 # Keep existing lines, even a foreign or malformed one: save diagnoses it.
 if printf '%s\n' "$above" | grep -iq '^[[:space:]]*Stw-Id:'; then
     exit 0

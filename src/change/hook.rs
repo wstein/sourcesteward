@@ -15,6 +15,7 @@ const PREVIOUS: &str = "commit-msg.stw-original";
 const SCRIPT: &str = include_str!("commit-msg.sh");
 // Keep every shipped version available for byte-for-byte ownership checks.
 // The file is data for identification; only SCRIPT can ever be installed.
+const V2: &str = include_str!("commit-msg-v2.txt");
 const V1: &str = include_str!("commit-msg-v1.txt");
 const STATUS: &str = "stw change hook status";
 
@@ -87,12 +88,12 @@ fn inspect(dir: &Path) -> Result<State> {
         ));
     }
     let wrapper = chained(SCRIPT);
-    let earlier = chained(V1);
+    let earlier = [chained(V1), chained(V2)];
     let mut bytes = Vec::new();
     crate::git_runner::open_owner_marker(&file)?
-        .take(wrapper.len().max(earlier.len()) as u64 + 1)
+        .take(wrapper.len().max(earlier[0].len()).max(earlier[1].len()) as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes == wrapper.as_bytes() || bytes == earlier.as_bytes() {
+    if bytes == wrapper.as_bytes() || earlier.iter().any(|old| bytes == old.as_bytes()) {
         return Ok(if !backup.as_ref().is_some_and(executable) {
             State::Blocked("the original commit-msg hook is missing or not executable")
         } else if bytes == wrapper.as_bytes() {
@@ -106,7 +107,7 @@ fn inspect(dir: &Path) -> Result<State> {
     }
     Ok(if bytes == SCRIPT.as_bytes() {
         State::Installed
-    } else if bytes == V1.as_bytes() {
+    } else if bytes == V1.as_bytes() || bytes == V2.as_bytes() {
         State::Outdated { chain: false }
     } else if bytes.starts_with(b"#!/bin/sh\n# stw change hook v") {
         State::Blocked("commit-msg was edited or requires another version of stw")
