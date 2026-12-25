@@ -15,7 +15,8 @@ a text file holds marker blocks, any other holds the version of the new base and
 conflict is recorded and blocks `land`, also after an amend or a squash; `resolve` lifts it. It refuses unsaved
 work, a base that is not on the target, a Change that holds an open conflict, and a conflict that would lose a version;
 `--dry-run` shows the plan. `stw undo` takes a rebase back.
-`resolve ID` opens the oldest open conflict in the worktree of the change. Replace every marker block, then run
+`resolve ID` opens the oldest conflict in its owner's worktree. After a restack, ID can name any member of the
+selected line. `--done` replays the Changes above the solution. Replace every marker block, then run
 `resolve ID --done`; name every file without marker blocks after `--done`, and it is taken as it is then, or as deleted.
 The commits that follow are computed again, and the next conflict is named. `--abort` leaves the conflict open and keeps
 what was edited in a commit. While a resolve is open, nothing saves, rebases, lands or undoes this change. `stw undo`

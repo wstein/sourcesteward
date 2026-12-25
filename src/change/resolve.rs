@@ -121,14 +121,21 @@ pub(super) fn close_gone(ctx: &Ctx, mut change: Change) -> Result<Option<ObjectI
         return Ok(None);
     };
     let to = oid(&note["done"]["head"]).unwrap_or(change.head);
+    if note["done"].is_object() {
+        let line = super::restack::line(ctx, &change);
+        if line
+            .iter()
+            .position(|id| id == &change.id)
+            .is_some_and(|index| index + 1 < line.len())
+        {
+            return Err(folder_gone(&change.id));
+        }
+    }
     let kept = match close::place(ctx, &change)? {
         Place::Gone { admin: Some(admin) } => leave_admin(ctx, &change, &note, &admin, to)?,
         _ => None,
     };
     if note["done"].is_object() {
-        if super::restack::continue_above(ctx, &change, to)?.is_some() {
-            return Err(folder_gone(&change.id));
-        }
         finish(ctx, change, &note, None)?;
     } else {
         set_note(ctx, &mut change, None)?;
@@ -1923,6 +1930,10 @@ fn resolution(
 }
 
 /// Move the worktree and the saved head to the result that the note holds. Every step that is done already is left.
+pub(super) fn move_solution(ctx: &Ctx, change: &Change, to: ObjectId) -> Result<()> {
+    Worktree::of(ctx, change)?.move_beside(to)
+}
+
 fn finish(
     ctx: &Ctx,
     mut change: Change,
@@ -1930,6 +1941,10 @@ fn finish(
     continuation: Option<super::restack::Continuation>,
 ) -> Result<Report> {
     let mut operation = None;
+    let left_behind = continuation
+        .as_ref()
+        .map(|above| above.left_behind.clone())
+        .unwrap_or_default();
     let cid = change.id.clone();
     let (Some(at), Some(record), Some(new)) = (
         oid(&note["commit"]),
@@ -2021,9 +2036,23 @@ fn finish(
             })?;
         }
     } else {
+        operation = super::restack::resume_checkouts(ctx, &change)?;
+        if operation.is_some() {
+            // The checkout also updated saved_head on disk. Never write
+            // the older local cache back when clearing this session.
+            change = ctx.load(&cid)?;
+        }
         set_note(ctx, &mut change, None)?;
     }
     let mut report = Report::new("done");
+    if !left_behind.is_empty() {
+        let _ = writeln!(
+            report.text,
+            "{} stay on the earlier base",
+            left_behind.join(", ")
+        );
+        report.field("left_behind", json!(left_behind));
+    }
     if let Some(operation) = &operation {
         report.field("operation", json!(operation));
         report.field("undo", json!(format!("stw undo {operation}")));
@@ -2045,7 +2074,7 @@ fn finish(
     let mut pending = oldest(&fresh, &change)?;
     let mut next_id = cid.clone();
     if pending.is_none() && operation.is_some() {
-        for upper in super::restack::line(&change)
+        for upper in super::restack::line(&fresh, &change)
             .into_iter()
             .skip_while(|id| id != &cid)
             .skip(1)

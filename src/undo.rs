@@ -81,7 +81,7 @@ impl Cmd {
 
 pub(crate) const HELP: &str = "\
 Changes the repository: takes back an operation of `sync`, `tidy` or `restack`, and a `change commit`,
-`change absorb`, `change save`, `change rebase` or `change restack` (the journal in <git dir>/stw/journal, 30 days and at least 50
+`change absorb`, `change save`, `change rebase`, `change restack` or `change resolve --done` (the journal in <git dir>/stw/journal, 30 days and at least 50
 operations are kept). Without an ID it undoes the newest operation of this
 worktree that is not undone, and says which. With an ID it undoes that one, also an older one, as long as every
 ref of it is still where the operation left it. `--dry-run` shows what would happen and writes nothing.
