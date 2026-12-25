@@ -1,6 +1,8 @@
-//! `stw change backfill-records`: the plan for the landed lists that old records lack. Nothing is written.
+//! `stw change backfill-records`: the plan for the landed lists that old records lack, and `--apply`, which writes
+//! them.
 use std::collections::BTreeSet;
 use std::fs;
+use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
@@ -638,4 +640,222 @@ fn three_hundred_records_get_their_rows() {
     }
     let doc = plan(&fx, &[]);
     assert_eq!(doc["fill"], 300, "{}", doc["skipped"]);
+}
+
+fn refs(fx: &Fx) -> String {
+    git(
+        &fx.path,
+        &["for-each-ref", "refs/stw/recovery", "refs/heads"],
+    )
+}
+
+fn record(fx: &Fx, cid: &str) -> Value {
+    let meta_ref = format!("refs/stw/recovery/{cid}/meta");
+    serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta_ref])).unwrap()
+}
+
+/// The `commits` facts of a closed record.
+fn lists(fx: &Fx, cid: &str) -> Vec<Value> {
+    let meta = record(fx, cid);
+    let facts = meta["facts"].as_array().unwrap().iter();
+    facts.filter(|f| f["k"] == "commits").cloned().collect()
+}
+
+fn apply(fx: &Fx, args: &[&str], exit: i32) -> Value {
+    let mut all = vec!["backfill-records", "--apply"];
+    all.extend(args);
+    change(&fx.path, &all, exit)
+}
+
+/// `stw <command>` in the main work tree.
+fn top(fx: &Fx, command: &str) {
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .stdin(Stdio::null())
+        .arg(command)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{command}: {out:?}");
+}
+
+fn journal_files(fx: &Fx) -> usize {
+    fs::read_dir(fx.path.join(".git/stw/journal")).map_or(0, |dir| {
+        dir.filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().ends_with(".refs.json")
+        })
+        .count()
+    })
+}
+
+/// Two records to fill, by line and by content, and one without a target.
+fn two_to_fill() -> (Fx, String, String) {
+    let fx = fixture();
+    let base = head(&fx);
+    let by_line = lined(&fx, "lined", 1);
+    let plain = on_main(&fx, "plain", "no line");
+    old(&fx, 1, "landed", &[&base], &plain, MAIN);
+    let by_content = on_main(&fx, "own", "own without a line");
+    old(&fx, 2, "landed", &[&plain], &by_content, MAIN);
+    let untargeted = on_main(&fx, "third", "third without a line");
+    old(&fx, 3, "landed", &[&by_content], &untargeted, None);
+    (fx, by_line, by_content)
+}
+
+#[test]
+fn apply_writes_derived_lists_in_one_operation_that_undo_takes_back() {
+    let (fx, by_line, by_content) = two_to_fill();
+    let before = refs(&fx);
+    let plain = record(&fx, &id(3));
+    let doc = apply(&fx, &[], 0);
+    assert_eq!(doc["outcome"], "done", "{doc}");
+    assert_eq!(doc["writes"], json!(["local-ref"]), "{doc}");
+    assert_eq!(doc["filled"], 2, "{doc}");
+    assert_eq!(doc["skipped"]["no-target"], 1, "{doc}");
+    assert_eq!(row(&doc, &id(3))["reason"], "no-target", "{doc}");
+    for (n, commit, source) in [(1, &by_line, "trailer"), (2, &by_content, "content")] {
+        let found = lists(&fx, &id(n));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["v"], json!([commit]), "{found:?}");
+        assert_eq!(found[0]["why"], "derived", "{found:?}");
+        assert_eq!(found[0]["source"], source, "{found:?}");
+        assert_eq!(found[0]["target"], "refs/heads/main", "{found:?}");
+        assert!(found[0]["at"].is_u64(), "{found:?}");
+    }
+    assert_eq!(record(&fx, &id(3)), plain);
+    assert_eq!(journal_files(&fx), 1);
+    assert!(doc["operation"]
+        .as_str()
+        .unwrap()
+        .starts_with("backfill-records-"));
+    let after = refs(&fx);
+    assert_eq!(row(&plan(&fx, &[]), &id(1))["reason"], "has-list");
+
+    top(&fx, "undo");
+    assert_eq!(refs(&fx), before);
+    top(&fx, "redo");
+    assert_eq!(refs(&fx), after);
+
+    // a second run has nothing left
+    let journal = journal_files(&fx);
+    let again = apply(&fx, &[], 0);
+    assert_eq!(again["filled"], 0, "{again}");
+    assert_eq!(again["writes"], json!([]), "{again}");
+    assert_eq!(again["operation"], Value::Null, "{again}");
+    assert_eq!(refs(&fx), after);
+    assert_eq!(journal_files(&fx), journal);
+}
+
+#[test]
+fn apply_names_what_it_leaves_out_of_a_list_and_every_record_it_skips() {
+    let (fx, _, _) = two_to_fill();
+    let out = super::change::stw(&fx.path, &["backfill-records", "--apply"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("possibly work of this change"), "{text}");
+    assert!(
+        text.contains(&format!("{}  skip  no-target", id(3))),
+        "{text}"
+    );
+    assert!(text.contains("filled 2 records"), "{text}");
+    assert!(text.contains("stw undo"), "{text}");
+    assert!(!text.contains("nothing was written"), "{text}");
+}
+
+#[test]
+fn apply_of_another_plan_than_the_one_named_writes_nothing() {
+    let (fx, _, _) = two_to_fill();
+    let sum = plan(&fx, &[])["plan_sum"].as_str().unwrap().to_string();
+    let before = refs(&fx);
+    // --into gives the third record a target, so the lists differ
+    let doc = apply(&fx, &["--into", "main", "--plan-sum", &sum], 1);
+    assert_eq!(doc["error"]["code"], "plan-changed", "{doc}");
+    assert_eq!(refs(&fx), before);
+    assert_eq!(journal_files(&fx), 0);
+    assert_eq!(apply(&fx, &["--plan-sum", &sum], 0)["filled"], 2);
+    let out = super::change::stw(&fx.path, &["backfill-records", "--plan-sum", &sum]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+#[test]
+fn apply_writes_nothing_while_one_record_is_being_changed() {
+    let (fx, _, _) = two_to_fill();
+    let locks = fx.path.join(".git/stw/changes");
+    fs::create_dir_all(&locks).unwrap();
+    let file = fs::File::create(locks.join(format!("{}.flock", id(2)))).unwrap();
+    file.try_lock().unwrap();
+    let before = refs(&fx);
+    let doc = apply(&fx, &[], 1);
+    assert_eq!(doc["error"]["code"], "change-busy", "{doc}");
+    assert_eq!(refs(&fx), before);
+    assert_eq!(journal_files(&fx), 0);
+}
+
+#[test]
+fn apply_writes_nothing_when_a_record_moves_after_the_plan() {
+    let (fx, _, _) = two_to_fill();
+    let release = fx.path.join(".git/release");
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["change", "backfill-records", "--apply", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .env("STW_UNDO_PAUSE_AT", "backfill-after-plan")
+        .env("STW_UNDO_PAUSE_FILE", &release)
+        .spawn()
+        .unwrap();
+    let reached = fx.path.join(".git/release.reached");
+    let start = std::time::Instant::now();
+    while !reached.exists() {
+        assert!(start.elapsed().as_secs() < 60, "no pause");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let meta_ref = format!("refs/stw/recovery/{}/meta", id(2));
+    let mut meta = record(&fx, &id(2));
+    meta["facts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"k": "name", "v": "moved"}));
+    put_meta(&fx, &meta_ref, &meta.to_string());
+    let before = refs(&fx);
+    fs::write(&release, "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
+    assert_eq!(
+        doc["next"][0]["command"], "stw change backfill-records",
+        "{doc}"
+    );
+    assert_eq!(refs(&fx), before);
+    assert_eq!(journal_files(&fx), 0);
+}
+
+/// A run holds one lock file per record, and the system gives a process only so many open files (256 on macOS).
+#[test]
+fn apply_and_undo_take_more_records_than_the_soft_limit_of_open_files() {
+    let fx = fixture();
+    let base = head(&fx);
+    for n in 0..90 {
+        lined(&fx, &format!("f{n}"), n);
+    }
+    let tip = head(&fx);
+    for n in 0..90 {
+        old(&fx, n, "landed", &[&base], &tip, MAIN);
+    }
+    let before = refs(&fx);
+    let limited = |command: &str| {
+        let out = Command::new("sh")
+            .current_dir(&fx.path)
+            .stdin(Stdio::null())
+            .args(["-c", &format!("ulimit -S -n 64 && exec \"$0\" {command}")])
+            .arg(env!("CARGO_BIN_EXE_stw"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {out:?}");
+    };
+    limited("change backfill-records --apply");
+    assert_eq!(plan(&fx, &[])["skipped"]["has-list"], 90);
+    limited("undo");
+    assert_eq!(refs(&fx), before);
 }

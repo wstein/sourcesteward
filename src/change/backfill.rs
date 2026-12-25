@@ -1,5 +1,6 @@
 //! `stw change backfill-records`: the `commits` facts that records of changes landed by an older `stw` lack
-//! (D-20261223-157). This version only shows the plan and writes nothing.
+//! (D-20261223-157). The plan is shown, and `--apply` writes its lists as derived: all records in one journaled
+//! operation, so `stw undo` takes back all or nothing.
 //!
 //! The first way is the rule of a landing ([`super::membership`]): the commits of the target above a base of the record
 //! that name the change and no other. Only when no commit of the target names the change, the second way goes by content:
@@ -15,8 +16,10 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 use super::membership::{self, Membership};
+use super::run::{journaled_meta, room_for_locks, MetaMove};
 use super::store::{Change, Ctx, CLOSED, LIVE};
 use super::{close, land, lookup, proof, trailer, Refusal, Report, Result};
+use crate::journal;
 use crate::output::short;
 use crate::patch_id::{commit_patch_key, PatchKey};
 
@@ -535,7 +538,64 @@ fn plan_sum(rows: &[Row]) -> String {
     crate::sha256::hex(Value::Array(fill).to_string().as_bytes())
 }
 
-pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
+const AGAIN: &str = "stw change backfill-records";
+
+fn moved(cid: &str) -> Refusal {
+    Refusal::new(
+        "moved-since",
+        format!("the record of {cid} moved after the plan; nothing was written"),
+        AGAIN,
+    )
+}
+
+/// Append its list to each record that the plan fills, in one operation. Returns its id; `None`: nothing to fill.
+fn write(ctx: &Ctx, rows: &[Row]) -> Result<Option<String>> {
+    let mut fill: Vec<&Row> = rows.iter().filter(|row| row.skip.is_none()).collect();
+    // the order in which every run takes the locks
+    fill.sort_by(|a, b| a.id.cmp(&b.id));
+    room_for_locks();
+    let mut locks = Vec::with_capacity(fill.len());
+    for row in &fill {
+        locks.push(ctx.lock(&row.id)?);
+    }
+    let mut moves = Vec::with_capacity(fill.len());
+    for row in fill {
+        let mut change = ctx.load(&row.id)?;
+        let Some(before) = change.meta_oid.filter(|meta| row.meta == Some(*meta)) else {
+            return Err(moved(&row.id));
+        };
+        change.add_fact(
+            "commits",
+            json!({"v": row.commits, "target": row.target_ref, "why": "derived", "source": row.source}),
+        );
+        moves.push(MetaMove {
+            cid: change.id.clone(),
+            closed: change.closed,
+            before,
+            after: ctx.write_record(&change.meta)?,
+        });
+    }
+    if crate::signals::stopped() {
+        return Err(Refusal::interrupted());
+    }
+    journaled_meta(ctx, "backfill-records", &ctx.top, &moves).map_err(|mut refusal| {
+        if refusal.code == "moved-since" {
+            refusal.next = AGAIN.into();
+        }
+        refusal
+    })
+}
+
+pub(super) fn run(
+    ctx: &Ctx,
+    into: Option<&str>,
+    apply: bool,
+    wanted_sum: Option<&str>,
+) -> Result<Report> {
+    if apply {
+        // an interrupt stops before the records are written, never in between
+        crate::signals::arm_stop().map_err(Refusal::failed)?;
+    }
     let into = match into {
         Some(name) => Some(land::target(ctx, Some(name))?.refname),
         None => None,
@@ -560,7 +620,21 @@ pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
         }
     }
     drop_twice_found(&mut rows);
-    let mut report = Report::new("planned");
+    let sum = plan_sum(&rows);
+    let operation = if apply {
+        if wanted_sum.is_some_and(|wanted| wanted != sum) {
+            return Err(Refusal::new(
+                "plan-changed",
+                format!("the plan has the sum {sum} now; nothing was written"),
+                AGAIN,
+            ));
+        }
+        journal::pause_point("backfill-after-plan");
+        write(ctx, &rows)?
+    } else {
+        None
+    };
+    let mut report = Report::new(if apply { "done" } else { "planned" });
     let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
     for row in &rows {
         row.text(&mut report.text);
@@ -570,18 +644,34 @@ pub(super) fn run(ctx: &Ctx, into: Option<&str>) -> Result<Report> {
     }
     let fill = rows.iter().filter(|row| row.skip.is_none()).count();
     let by_content = rows.iter().filter(|r| r.source == Some("content")).count();
-    let sum = plan_sum(&rows);
     let reasons: Vec<String> = skipped
         .iter()
         .map(|(why, n)| format!("{why} {n}"))
         .collect();
     let _ = writeln!(
         report.text,
-        "would fill {fill} records ({} by trailer, {by_content} by content); skipped {}: {}\nplan_sum {sum}\nnothing was written; this version only shows the plan",
+        "{} {fill} records ({} by trailer, {by_content} by content); skipped {}: {}\nplan_sum {sum}",
+        if apply { "filled" } else { "would fill" },
         fill - by_content,
         rows.len() - fill,
         reasons.join(", ")
     );
+    if !apply {
+        report
+            .text
+            .push_str("nothing was written; --apply writes these lists\n");
+    } else {
+        report.field("filled", json!(fill));
+        report.field("operation", json!(operation));
+        match &operation {
+            Some(id) => {
+                let _ = writeln!(report.text, "operation {id}");
+                report.writes = vec!["local-ref"];
+                report.next("stw undo", "takes back every list of this run");
+            }
+            None => report.text.push_str("nothing was written\n"),
+        }
+    }
     report.field(
         "records",
         Value::Array(rows.iter().map(Row::json).collect()),

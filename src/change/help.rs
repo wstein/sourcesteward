@@ -67,8 +67,9 @@ Exit codes:
 /// Long help of `stw change backfill-records`.
 pub(crate) const BACKFILL_HELP: &str = "\
 A change that an older `stw` landed has no list of the commits that it put on the target; `land` and `reconcile`
-write one now. This command shows which closed records would get one, and with which commits. The target is the one
-the record names, else --into; nothing is guessed. The bases are tried from the newest to the oldest.
+write one now. This command shows which closed records would get one, and with which commits; --apply writes those
+lists, marked as derived. The target is the one the record names, else --into; nothing is guessed. The bases are
+tried from the newest to the oldest.
 
 By `trailer`: the commits of the target above a base of the record whose only `Stw-Id` line names the change. Commits
 of the work without a line are not listed then; those that no other record has are named.
@@ -82,7 +83,14 @@ the target themselves: check them. While a record cannot be read, nothing is fou
 
 A record is skipped with the reason `has-list`, `not-landed`, `no-target`, `target-gone`, `no-commit-names-it`,
 `no-commits`, `origin-unknown`, `other-record-unreadable`, `merge-or-empty`, `claimed-by-other`, `content-missing`,
-`ambiguous-content` or `unreadable-record`. This command only shows: it writes nothing.";
+`ambiguous-content` or `unreadable-record`. Without --apply nothing is written.
+
+With --apply each record that the plan says `fill` gets its list, with `why: derived` and the source; no commit and no
+branch changes. All records are written in one operation, all or none, which `stw undo` takes back in the same work
+tree. Commits that a row names beside its list are not written. Read the plan first: a list by `content` may hold
+commits of the target that are not work of the change. --plan-sum writes only while the plan still has that sum.
+Nothing is written while another command changes one of the records (`change-busy`) or after one has moved
+(`moved-since`).";
 
 /// Long help of `stw change reconcile`.
 pub(crate) const RECONCILE_HELP: &str = "\

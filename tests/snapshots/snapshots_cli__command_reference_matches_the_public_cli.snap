@@ -2054,7 +2054,7 @@ Commands:
   resolve           Changes the repository: open the oldest conflict of a change in its worktree; --done takes the edited files, --abort leaves it open
   land              Changes the repository: move the target to the work of a change (fast-forward only) and close it
   reconcile         Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
-  backfill-records  Read-only: show which records of landed changes would get the list of their commits on the target
+  backfill-records  Changes the repository with --apply: the list of commits that records of landed changes lack
   publish           Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
   label             Reads or modifies repository-local Change labels
   abandon           Changes the repository: close a change without landing it and remove its worktree
@@ -2895,13 +2895,19 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change backfill-records`
 
 ```text
-Read-only: show which records of landed changes would get the list of their commits on the target
+Changes the repository with --apply: the list of commits that records of landed changes lack
 
 Usage: stw change backfill-records [OPTIONS]
 
 Options:
       --into <BRANCH>
           Target for a record that names none: branch or full ref
+
+      --apply
+          Changes the repository: write the lists into the records, marked as derived (`stw undo` takes them back)
+
+      --plan-sum <SUM>
+          Write only while the plan has this sum, as a run without --apply prints it
 
       --json
           Print one JSON object instead of text
@@ -2919,8 +2925,9 @@ Options:
           Print help (see a summary with '-h')
 
 A change that an older `stw` landed has no list of the commits that it put on the target; `land` and `reconcile`
-write one now. This command shows which closed records would get one, and with which commits. The target is the one
-the record names, else --into; nothing is guessed. The bases are tried from the newest to the oldest.
+write one now. This command shows which closed records would get one, and with which commits; --apply writes those
+lists, marked as derived. The target is the one the record names, else --into; nothing is guessed. The bases are
+tried from the newest to the oldest.
 
 By `trailer`: the commits of the target above a base of the record whose only `Stw-Id` line names the change. Commits
 of the work without a line are not listed then; those that no other record has are named.
@@ -2934,7 +2941,14 @@ the target themselves: check them. While a record cannot be read, nothing is fou
 
 A record is skipped with the reason `has-list`, `not-landed`, `no-target`, `target-gone`, `no-commit-names-it`,
 `no-commits`, `origin-unknown`, `other-record-unreadable`, `merge-or-empty`, `claimed-by-other`, `content-missing`,
-`ambiguous-content` or `unreadable-record`. This command only shows: it writes nothing.
+`ambiguous-content` or `unreadable-record`. Without --apply nothing is written.
+
+With --apply each record that the plan says `fill` gets its list, with `why: derived` and the source; no commit and no
+branch changes. All records are written in one operation, all or none, which `stw undo` takes back in the same work
+tree. Commits that a row names beside its list are not written. Read the plan first: a list by `content` may hold
+commits of the target that are not work of the change. --plan-sum writes only while the plan still has that sum.
+Nothing is written while another command changes one of the records (`change-busy`) or after one has moved
+(`moved-since`).
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

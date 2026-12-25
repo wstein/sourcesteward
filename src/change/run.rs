@@ -21,10 +21,16 @@ pub(crate) fn meta_change(name: &str) -> Option<&str> {
 pub(crate) struct ChangeLock(#[allow(dead_code)] Lock);
 
 pub(crate) fn lock_change(top: &Path, cid: &str) -> std::result::Result<ChangeLock, Failure> {
+    room_for_locks();
     Ctx::open(top)
         .and_then(|ctx| ctx.lock(cid))
         .map(ChangeLock)
         .map_err(failure)
+}
+
+/// A run holds one lock per change, as many as its record can name, beside the files it reads.
+pub(super) fn room_for_locks() {
+    crate::signals::room_for_open_files(journal::MAX_REFS as u32 + 256);
 }
 
 /// A saved stand and the commit it goes to.
@@ -59,7 +65,6 @@ pub(crate) fn apply_refs(
 }
 
 /// The record of one change that a run rewrites.
-#[cfg_attr(not(test), allow(dead_code))] // `change backfill-records` is its first caller
 pub(super) struct MetaMove {
     pub cid: String,
     /// The record of a closed change.
@@ -73,7 +78,6 @@ pub(super) struct MetaMove {
 /// Rewrite the records of several changes: one journal record and one ref transaction, so `stw undo` takes back all
 /// or nothing. Returns the operation id; `None` for an empty list. The caller holds `Ctx::lock` of every change,
 /// taken in the order of their ids.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn journaled_meta(
     ctx: &Ctx,
     command: &str,

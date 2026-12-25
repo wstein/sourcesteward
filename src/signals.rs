@@ -1,6 +1,6 @@
 //! SIGINT and SIGTERM for `stw watch` (D-20261119-04). This file may name libc for signals.
 //! It does not start a process. The process scan allows libc here and nowhere else except
-//! `git_runner.rs`.
+//! `git_runner.rs`. It also raises the limit of open files, the one other call of the system that needs libc.
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// SIGKILL to this very process (the tests of an interrupted `stw undo`, see `journal::kill_point`).
@@ -8,6 +8,24 @@ pub fn kill_self() {
     // SAFETY: kill(2) on this process
     unsafe {
         libc::kill(libc::getpid(), libc::SIGKILL);
+    }
+}
+
+/// Raise the soft limit of open files to `wanted`, as far as the hard limit allows: a run over many records holds
+/// one lock file for each, and the soft limit is 256 on macOS. Best effort: a lock that still cannot be opened
+/// refuses the run before it writes.
+pub fn room_for_open_files(wanted: u32) {
+    // SAFETY: getrlimit fills the struct that it is given, setrlimit only reads it
+    unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return;
+        }
+        let wanted = libc::rlim_t::from(wanted).min(limit.rlim_max);
+        if limit.rlim_cur < wanted {
+            limit.rlim_cur = wanted;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
     }
 }
 

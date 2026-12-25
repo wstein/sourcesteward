@@ -641,11 +641,11 @@ Change is ignored. `stw sync` (a run, not a plan) does the same for the open Cha
 ## Fill in the landed lists of old records: `stw change backfill-records`
 
 ```sh
-stw change backfill-records [--into REF] [--json]
+stw change backfill-records [--into REF] [--apply [--plan-sum SUM]] [--json]
 ```
 
-Records of changes that an older `stw` landed have no list of their commits on the target. This command only shows
-what such a list would be; it writes nothing. Each record gets `fill` with its commits and their `source`, or `skip`
+Records of changes that an older `stw` landed have no list of their commits on the target. Without `--apply` this
+command shows what such a list would be and writes nothing. Each record gets `fill` with its commits and their `source`, or `skip`
 with a reason. The target is the one the record names, else `--into`. The bases are tried from the newest to the oldest,
 and the output names the one used (`base`, `earlier_base`). `plan_sum` names the lists.
 
@@ -663,6 +663,15 @@ Reasons: `has-list`, `not-landed`, `no-target` (the record names no target and `
 `no-commit-names-it` (lines name the change, but none counts), `no-commits` (the record holds no work of its own),
 `origin-unknown`, `other-record-unreadable`, `merge-or-empty`, `claimed-by-other`, `content-missing` (also a squash merge), `ambiguous-content` and
 `unreadable-record`.
+
+`--apply` writes the lists of the rows that say `fill` into their records, marked `why: derived` with the `source`; no
+commit and no branch changes. What a row names beside its list (`unlisted`, `shared`) is not written, and skipped
+records stay as they are. All records are written in one operation, all or none; `stw undo` in the same work tree takes
+them back and `stw redo` puts them back. The old records stay held as long as the journal keeps the operation (30 days,
+and never less than the newest 50 records). Read the plan first, above all the rows by `content`, and pass its
+`plan_sum` as `--plan-sum` to write only that plan (`plan-changed` otherwise). Nothing is written while another command
+changes one of the records (`change-busy`) or when a record moved after the plan (`moved-since`). One operation holds
+only so many records; more are refused (`too-many-refs`).
 
 ## Preview a Change landing
 

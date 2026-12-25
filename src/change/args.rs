@@ -267,12 +267,18 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Read-only: show which records of landed changes would get the list of their commits on the target
+    /// Changes the repository with --apply: the list of commits that records of landed changes lack
     #[command(name = "backfill-records", after_help = help::BACKFILL_HELP)]
     BackfillRecords {
         /// Target for a record that names none: branch or full ref
         #[arg(long, value_name = "BRANCH")]
         into: Option<String>,
+        /// Changes the repository: write the lists into the records, marked as derived (`stw undo` takes them back)
+        #[arg(long)]
+        apply: bool,
+        /// Write only while the plan has this sum, as a run without --apply prints it
+        #[arg(long, value_name = "SUM", requires = "apply")]
+        plan_sum: Option<String>,
     },
     /// Changes GitHub or another remote: push the saved head of an open or landed change with an independent CLEAR to a branch of it (no undo)
     Publish {
