@@ -1450,6 +1450,44 @@ fn restack_done_previews_ignored_upper_paths_and_rechecks_after_the_preview() {
 }
 
 #[test]
+fn restack_done_after_undo_uses_the_inputs_of_the_restored_boundary() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "middle");
+    commit(&fx.path, "lower", "different\n", "Upstream");
+    change(&fx.path, &["restack", &a], 0);
+    for file in ["left", "right"] {
+        commit(&b_ws, file, "from B\n", file);
+        commit(&a_ws, file, "from A\n", file);
+    }
+    change(&b_ws, &["save", &b], 0);
+    change(&a_ws, &["save", &a], 0);
+    change(&fx.path, &["resolve", &a], 0);
+    super::change_resolve::solve(&a_ws, "lower", "lower solution\n");
+    change(&fx.path, &["resolve", &a, "--done"], 0);
+    for file in ["left", "right"] {
+        change(&fx.path, &["resolve", &b], 0);
+        super::change_resolve::solve(&b_ws, file, "first answer\n");
+        change(&fx.path, &["resolve", &b, "--done"], 0);
+    }
+    assert_eq!(git(&b_ws, &["show", "HEAD:right"]), "first answer");
+    let undo = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&b_ws)
+        .arg("undo")
+        .output()
+        .unwrap();
+    assert!(undo.status.success(), "{undo:?}");
+    assert_eq!(git(&b_ws, &["show", "HEAD:left"]), "first answer");
+    assert!(git(&b_ws, &["show", "HEAD:right"]).contains("STW conflict"));
+    change(&fx.path, &["resolve", &b], 0);
+    super::change_resolve::solve(&b_ws, "right", "second answer\n");
+    let done = change(&fx.path, &["resolve", &b, "--done"], 0);
+    assert!(done["next_conflict"].is_null(), "{done}");
+    assert_eq!(git(&b_ws, &["show", "HEAD:left"]), "first answer");
+    assert_eq!(git(&b_ws, &["show", "HEAD:right"]), "second answer");
+}
+
+#[test]
 fn restack_done_resolves_a_conflict_in_saved_work_and_retains_the_clean_suffix() {
     for (own, later) in [(false, false), (true, false), (true, true), (false, true)] {
         let fx = lines_fixture();

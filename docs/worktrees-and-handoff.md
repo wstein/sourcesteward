@@ -1319,8 +1319,10 @@ If an upper saved commit edits one of its open marker files, the lower `--done` 
 described above, solve the lower Change, then take the edit from the old commit in the upper resolve.
 A member that was closed or relinked, or whose saved commits were amended or
 rewritten after the restack, stays behind with all the Changes above it.
-The output names them. A stopped `--done` resumes with `stw change resolve ID` in the same checkout. Each `--done` has its own `stw undo` in the
-checkout that ran it. Undo the solutions in reverse order, then undo the restack.
+The output names them. A stopped `--done` resumes with `stw change resolve ID` in the same checkout. Each `--done`
+has its own `stw undo`. For the top Change, run `stw undo` in that Change's worktree even if you
+ran `--done` in the main checkout. For a solution that moved higher Changes, run it where you ran
+`--done`. Undo the solutions in reverse order, then undo the restack.
 
 ## Land a topic branch: `stw topic plan` and `stw topic apply`
 
