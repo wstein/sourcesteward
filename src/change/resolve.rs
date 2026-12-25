@@ -202,7 +202,7 @@ fn written_by(ctx: &Ctx, cid: &str, from: ObjectId, to: ObjectId) -> Result<BTre
 }
 
 /// The refusal for what a move would take away.
-fn in_the_way<'a>(cid: &str, files: impl Iterator<Item = &'a String>, next: String) -> Refusal {
+fn in_the_way<'a>(files: impl Iterator<Item = &'a String>, next: String) -> Refusal {
     let files: Vec<String> = files.map(|p| display_text(p)).collect();
     Refusal::new(
         "resolve-in-the-way",
@@ -1215,7 +1215,6 @@ fn keep_ref(ctx: &Ctx, cid: &str, commit: ObjectId) -> Result<()> {
 /// It gets no ref yet: `keep_ref` makes it a backup once nothing is refused any more.
 fn keep(
     ctx: &Ctx,
-    cid: &str,
     worktree: &Worktree,
     head: ObjectId,
     at: ObjectId,
@@ -1271,7 +1270,7 @@ fn abort(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             .find(|one| one.commit == record)
             .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
         let paths = names(&files(ctx, &cid, &record, at)?);
-        kept = keep(ctx, &cid, &worktree, head, at, &paths)?.map(|(kept, _)| kept);
+        kept = keep(ctx, &worktree, head, at, &paths)?.map(|(kept, _)| kept);
         // what HEAD's files and the move write; nothing of it goes that is not at HEAD or in the backup
         let here = tree_of(&ctx.repo, head)?;
         let mut writes = written(&ctx.repo, head, &paths)?;
@@ -1732,7 +1731,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         .collect();
     if !above.is_empty() {
         let next = format!("stw change resolve {cid} --done");
-        return Err(in_the_way(&cid, above.iter(), next));
+        return Err(in_the_way(above.iter(), next));
     }
     // refused before anything is built
     let signer = stamp::signer(&worktree.path)?;
@@ -1838,7 +1837,7 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     )?;
     if !risk.is_empty() {
         let next = format!("stw change resolve {cid} --done");
-        return Err(in_the_way(&cid, risk.keys(), next));
+        return Err(in_the_way(risk.keys(), next));
     }
     // after the check: `git status` fails on a link where a submodule is, which the check names
     require_staged_fits(&worktree, &written(&ctx.repo, at, &known)?)?;
@@ -1951,7 +1950,7 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             let mut writes = written_by(ctx, &cid, head, new)?;
             writes.extend(paths.iter().cloned());
             let (here, solved) = (tree_of(&ctx.repo, head)?, tree_of(&ctx.repo, new)?);
-            let backup = keep(ctx, &cid, &worktree, head, at, &paths)?;
+            let backup = keep(ctx, &worktree, head, at, &paths)?;
             let saved = tree_of(&ctx.repo, backup.map_or(at, |(id, _)| id))?;
             // what `--done` took is in the solved commit; anything since has to be in the backup made now
             let risk = worktree.at_risk(
@@ -1970,7 +1969,7 @@ fn finish(ctx: &Ctx, mut change: Change, note: &Value) -> Result<Report> {
             )?;
             if !risk.is_empty() {
                 let next = format!("stw change resolve {cid}");
-                return Err(in_the_way(&cid, risk.keys(), next));
+                return Err(in_the_way(risk.keys(), next));
             }
             require_staged_fits(&worktree, &written(&ctx.repo, at, &paths)?)?;
             // edited after a stopped `--done`: the backup alone has that
