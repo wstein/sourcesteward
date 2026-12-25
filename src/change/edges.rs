@@ -965,6 +965,9 @@ impl Update {
             edge["kind"] = json!("rebase");
             edge["origin"] = json!("work");
             edge["supersedes"] = json!(true);
+            if let Some(inputs) = done.get("replay_inputs") {
+                edge["replay_inputs"] = inputs.clone();
+            }
             for key in ["replayed", "resolves", "derived"] {
                 let from = if key == "replayed" { "replaced" } else { key };
                 edge[key] = done[from].clone();

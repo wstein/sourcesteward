@@ -18,7 +18,7 @@ use super::Merge;
 use crate::replay::{chain, replay_commit_impl, write_commit, ReplayError, Status};
 
 /// A path that is in conflict in one new commit.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Open {
     pub path: BString,
     pub kind: Kind,
@@ -290,10 +290,21 @@ pub fn replay_keeping(
     tip: ObjectId,
     committer: &Signature,
 ) -> Result<(Vec<Kept>, ObjectId), ReplayError> {
+    replay_inputs(mem, onto, &chain(mem, old_base, tip)?, committer)
+}
+
+/// The original commits of a restack can span several saved ranges. Their
+/// order is known, but a later range started on a view, not on the old tip.
+pub(crate) fn replay_inputs(
+    mem: &gix::Repository,
+    onto: ObjectId,
+    inputs: &[ObjectId],
+    committer: &Signature,
+) -> Result<(Vec<Kept>, ObjectId), ReplayError> {
     let mut carried: BTreeMap<BString, Open> = BTreeMap::new();
     let mut kept = Vec::new();
     let mut new_tip = onto;
-    for commit in chain(mem, old_base, tip)? {
+    for &commit in inputs {
         let one = one(mem, commit, new_tip, &mut carried, committer)?;
         if let Some(new) = one.new {
             new_tip = new;

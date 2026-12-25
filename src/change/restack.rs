@@ -161,8 +161,8 @@ struct Member {
     ws: PathBuf,
     admin: PathBuf,
     onto: ObjectId,
-    // The conflict records cover the original replay through this
-    // commit. Later saves remain above it across every resolution.
+    // The original replay and any later saves through the last new
+    // conflict are derived. Clean saves above it remain separate.
     derived: Option<ObjectId>,
     head: ObjectId,
     kept: Vec<Kept>,
@@ -298,9 +298,9 @@ fn replay_above(
                     &format!("{e}. Rebase this Change by hand first"),
                 )
             })?;
-        let derived = head;
+        let mut derived = head;
         for &(from, tip) in &member.later {
-            let (tail, next) =
+            let (mut tail, next) =
                 replay_keeping(mem, head, from, tip, &committer).map_err(|error| {
                     problem(
                         cid,
@@ -308,6 +308,20 @@ fn replay_above(
                         &format!("cannot replay the saved work: {error}"),
                     )
                 })?;
+            // The replay carries the same open paths through later saves.
+            // A save which only carries them is still the owner's work:
+            // keep it above the boundary and do not give it a marker record.
+            let boundary = tail.iter().enumerate().rposition(|(i, one)| {
+                !one.open.is_empty() && (i == 0 || one.open != tail[i - 1].open)
+            });
+            if let Some(i) = boundary {
+                derived = tail[i]
+                    .new
+                    .ok_or_else(|| Refusal::failed("a conflict has no commit"))?;
+                for clean in &mut tail[i + 1..] {
+                    clean.open.clear();
+                }
+            }
             kept.extend(tail);
             head = next;
         }
@@ -435,6 +449,17 @@ fn stage(
             .derived
             .ok_or_else(|| Refusal::failed("the replay boundary is missing"))?;
         edge["derived"] = json!(derived.to_string());
+        // A later source descends from the previous marker view. It need
+        // not descend from the original input. Never walk across this gap.
+        if derived != member.onto {
+            let inputs = member
+                .kept
+                .iter()
+                .take_while(|one| one.parent != derived)
+                .map(|one| one.old.to_string())
+                .collect::<Vec<_>>();
+            edge["replay_inputs"] = json!(inputs);
+        }
         edge["later"] = json!(member
             .later
             .iter()
@@ -1009,7 +1034,7 @@ pub(super) fn continue_above(
                     ));
                 }
             }
-            super::resolve::check_saved_tail(ctx,&change,saved)?;
+            super::resolve::check_saved_tail(ctx, &change, saved)?;
             later.push((saved, change.head));
         }
         members.push(Member {

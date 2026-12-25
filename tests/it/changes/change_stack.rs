@@ -1450,6 +1450,82 @@ fn restack_done_previews_ignored_upper_paths_and_rechecks_after_the_preview() {
 }
 
 #[test]
+fn restack_done_resolves_a_conflict_in_saved_work_and_retains_the_clean_suffix() {
+    for (own, later) in [(false, false), (true, false), (true, true), (false, true)] {
+        let fx = lines_fixture();
+        let (a, a_ws, first) = below(&fx, "lower");
+        let (b, b_ws, next) = above(&fx, &first, "middle");
+        let (c, c_ws, _) = above(&fx, &next, "upper");
+        commit(&fx.path, "lower", "different\n", "Upstream");
+        if own {
+            commit(&fx.path, "middle", "other\n", "Also upstream");
+        }
+        change(&fx.path, &["restack", &a], 0);
+        commit(&b_ws, "shared", "from B\n", "Later in B");
+        if later {
+            commit(&b_ws, "another", "kept\n", "Above the conflict");
+        }
+        change(&b_ws, &["save", &b], 0);
+        commit(&a_ws, "shared", "from A\n", "Later in A");
+        change(&a_ws, &["save", &a], 0);
+        change(&fx.path, &["resolve", &c], 0);
+        super::change_resolve::solve(&a_ws, "lower", "lower solution\n");
+        let first = change(&fx.path, &["resolve", &a, "--done"], 0);
+        assert_eq!(first["next_conflict"]["change"], b, "{first}");
+        if own {
+            change(&fx.path, &["resolve", &b], 0);
+            super::change_resolve::solve(&b_ws, "middle", "middle solution\n");
+            change(&fx.path, &["resolve", &b, "--done"], 0);
+        }
+        let amend = later && !own;
+        if amend {
+            // A clean suffix stays above the boundary and can be amended
+            // independently without rewriting the newly recorded conflict.
+            std::fs::write(b_ws.join("another"), "edited later\n").unwrap();
+            git(&b_ws, &["commit", "-qa", "--amend", "--no-edit"]);
+            change(&b_ws, &["save", &b], 0);
+        }
+        let opened = change(&fx.path, &["resolve", if amend { &b } else { &c }], 0);
+        assert_eq!(opened["id"], b, "{opened}");
+        super::change_resolve::solve(&b_ws, "shared", "both\n");
+        let done = change(&fx.path, &["resolve", &b, "--done"], 0);
+        assert!(done["next_conflict"].is_null(), "{done}");
+        let mut updated = vec![&b_ws];
+        if !amend {
+            updated.push(&c_ws);
+        }
+        for ws in updated {
+            assert_eq!(git(ws, &["show", "HEAD:shared"]), "both");
+            assert_eq!(git(ws, &["show", "HEAD:lower"]), "lower solution");
+            if own {
+                assert_eq!(git(ws, &["show", "HEAD:middle"]), "middle solution");
+            }
+            if later {
+                assert_eq!(
+                    git(ws, &["show", "HEAD:another"]),
+                    if amend { "edited later" } else { "kept" }
+                );
+            }
+        }
+        if later {
+            assert_eq!(
+                git(&b_ws, &["log", "-1", "--format=%s"]),
+                "Above the conflict"
+            );
+        }
+        if amend {
+            // C still points at the previous stand, as the amendment broke the line.
+            assert_eq!(git(&c_ws, &["show", "HEAD:another"]), "kept");
+        } else {
+            assert_eq!(
+                git(&c_ws, &["rev-parse", "HEAD^"]),
+                git(&b_ws, &["rev-parse", "HEAD"])
+            );
+        }
+    }
+}
+
+#[test]
 fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_solution() {
     for hand in [false, true] {
         let fx = lines_fixture();
@@ -1470,12 +1546,12 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
         if hand {
             // A refusal cannot propagate B into C. Give C its own copy
             // as well and require that both exact stands survive.
-            std::fs::write(c_ws.join("middle"),"own solution\n").unwrap();
-            commit(&c_ws,"later","saved work\n","Keep the upper work");
-            change(&c_ws,&["save",&c],0);
-            for ws in [&b_ws,&c_ws] {
-                assert_eq!(git(ws,&["show","HEAD:later"]),"saved work");
-                assert_eq!(git(ws,&["show","HEAD:middle"]),"own solution");
+            std::fs::write(c_ws.join("middle"), "own solution\n").unwrap();
+            commit(&c_ws, "later", "saved work\n", "Keep the upper work");
+            change(&c_ws, &["save", &c], 0);
+            for ws in [&b_ws, &c_ws] {
+                assert_eq!(git(ws, &["show", "HEAD:later"]), "saved work");
+                assert_eq!(git(ws, &["show", "HEAD:middle"]), "own solution");
             }
         }
         let saved = git(&b_ws, &["rev-parse", "HEAD"]);
@@ -1484,24 +1560,71 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
             // D-10 forbids replaying work over the marker file it edited.
             // Stop before re-creating even the first marker, protecting the
             // exact stand, its subject, the correction and the upper work.
-            let before = git(&a_ws, &["rev-parse","HEAD"]);
+            let before = git(&a_ws, &["rev-parse", "HEAD"]);
             let opened = change(&fx.path, &["resolve", &c], 0);
-            assert_eq!(opened["id"],a);
-            super::change_resolve::solve(&a_ws,"lower","solved below\n");
+            assert_eq!(opened["id"], a);
+            super::change_resolve::solve(&a_ws, "lower", "solved below\n");
             let refused = change(&fx.path, &["resolve", &a, "--done"], 1);
-            assert_eq!(refused["error"]["code"], "resolve-later-commit", "{refused}");
-            assert!(refused["error"]["message"].as_str().unwrap().contains(&b),"{refused}");
-            assert_eq!(git(&b_ws, &["rev-parse","HEAD"]),saved);
-            assert_eq!(git(&c_ws, &["rev-parse","HEAD"]),saved_above);
-            change(&fx.path,&["resolve",&a,"--abort"],0);
-            assert_eq!(git(&a_ws, &["rev-parse","HEAD"]),before);
-            for ws in [&b_ws,&c_ws] {
-                assert_eq!(git(ws,&["show","HEAD:later"]),"saved work");
-                assert_eq!(git(ws,&["show","HEAD:middle"]),"own solution");
+            assert_eq!(
+                refused["error"]["code"], "resolve-later-commit",
+                "{refused}"
+            );
+            assert!(
+                refused["error"]["message"].as_str().unwrap().contains(&b),
+                "{refused}"
+            );
+            assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), saved);
+            assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), saved_above);
+            change(&fx.path, &["resolve", &a, "--abort"], 0);
+            assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), before);
+            for ws in [&b_ws, &c_ws] {
+                assert_eq!(git(ws, &["show", "HEAD:later"]), "saved work");
+                assert_eq!(git(ws, &["show", "HEAD:middle"]), "own solution");
             }
-            assert_eq!(git(&b_ws,&["log","-1","--format=%s"]),"Keep this work");
-            assert_eq!(git(&b_ws,&["rev-parse","HEAD"]),saved);
-            assert_eq!(git(&c_ws,&["rev-parse","HEAD"]),saved_above);
+            assert_eq!(git(&b_ws, &["log", "-1", "--format=%s"]), "Keep this work");
+            assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), saved);
+            assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), saved_above);
+            let message = refused["error"]["message"].as_str().unwrap();
+            assert!(
+                message.contains("replace") && message.contains(&saved),
+                "{refused}"
+            );
+            assert!(
+                message.contains("save") && message.contains("restore"),
+                "{refused}"
+            );
+            assert!(
+                message.contains("git commit --amend")
+                    && message.contains("git restore --source=HEAD^"),
+                "{refused}"
+            );
+            // Restore the marker in the replacement, then recover the edit
+            // from the original commit after solving both lower conflicts.
+            for (ws, id) in [(&b_ws, &b), (&c_ws, &c)] {
+                git(
+                    ws,
+                    &[
+                        "restore",
+                        "--source=HEAD^",
+                        "--staged",
+                        "--worktree",
+                        "--",
+                        "middle",
+                    ],
+                );
+                git(ws, &["commit", "--amend", "--no-edit"]);
+                change(ws, &["save", id], 0);
+            }
+            for file in ["lower", "second"] {
+                change(&fx.path, &["resolve", &a], 0);
+                super::change_resolve::solve(&a_ws, file, "solved below\n");
+                change(&fx.path, &["resolve", &a, "--done"], 0);
+            }
+            change(&fx.path, &["resolve", &b], 0);
+            git(&b_ws, &["restore", "--source", &saved, "--", "middle"]);
+            change(&fx.path, &["resolve", &b, "--done"], 0);
+            assert_eq!(git(&b_ws, &["show", "HEAD:middle"]), "own solution");
+            assert_eq!(git(&b_ws, &["show", "HEAD:later"]), "saved work");
             continue;
         }
         for file in ["lower", "second"] {
@@ -1520,14 +1643,7 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
         assert!(done["next_conflict"].is_null(), "{done}");
         for (id, ws) in [(&b, &b_ws), (&c, &c_ws)] {
             assert_eq!(git(ws, &["show", "HEAD:later"]), "saved work");
-            assert_eq!(
-                git(ws, &["show", "HEAD:middle"]),
-                if hand {
-                    "own solution"
-                } else {
-                    "solved middle"
-                }
-            );
+            assert_eq!(git(ws, &["show", "HEAD:middle"]), "solved middle");
             let shown = change(&fx.path, &["show", id], 0);
             assert_eq!(
                 shown["change"]["conflicts"],
@@ -1624,7 +1740,7 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
     for case in ["stage", "editing", "upper", "head", "stand"] {
         let fx = lines_fixture();
         let (a, a_ws, first) = below(&fx, "lower");
-        let (b, b_ws, next) = above(&fx, &first, "middle");
+        let (_, b_ws, next) = above(&fx, &first, "middle");
         let (c, c_ws, _) = above(&fx, &next, "upper");
         commit(&fx.path, "lower", "different\n", "Upstream");
         change(&fx.path, &["restack", &c], 0);
@@ -1723,7 +1839,6 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
             assert_eq!(git(ws, &["show", "HEAD:lower"]), "solved", "{case}");
         }
         assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), after);
-        let _ = &b;
     }
 }
 

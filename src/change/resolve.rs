@@ -1629,16 +1629,25 @@ fn solved_commit(
 /// A suffix saved after a stack replay may include an edit to the
 /// marker view itself. Reject it before replaying any lower solution,
 /// exactly as --done refuses later work in its own conflicted file.
-pub(super) fn check_saved_tail(ctx:&Ctx,change:&Change,from:ObjectId)->Result<()> {
-    let markers=conflict_gate::open_paths(ctx,change)?;
-    if markers.is_empty() {return Ok(())}
-    for commit in chain(&ctx.repo,from,change.head)? {
-        let parent=parents(&ctx.repo,commit)?[0];
-        let files=written_by(ctx,&change.id,parent,commit)?;
-        if let Some(marker)=markers.iter().find(|name|files.contains(*name)) {
+pub(super) fn check_saved_tail(ctx: &Ctx, change: &Change, from: ObjectId) -> Result<()> {
+    let markers = conflict_gate::open_paths(ctx, change)?;
+    if markers.is_empty() {
+        return Ok(());
+    }
+    for commit in chain(&ctx.repo, from, change.head)? {
+        let parent = parents(&ctx.repo, commit)?[0];
+        let files = written_by(ctx, &change.id, parent, commit)?;
+        if let Some(marker) = markers.iter().find(|name| files.contains(*name)) {
             return Err(Refusal::new(
                 "resolve-later-commit",
-                format!("{}: the saved commit {commit} edits the marker file {}. Keep the edit separately and replay the other work without it first",change.id,display_text(marker)),
+                format!(
+                    "{}: the saved commit {commit} edits the marker file {file}. After --abort, replace that commit \
+                     in its worktree with one that leaves {file} alone. For a last commit use `git restore \
+                     --source=HEAD^ --staged --worktree -- {file}` and `git commit --amend --no-edit --allow-empty`. \
+                     Run `stw change save {}`, solve the lower Change, then restore the edit with \
+                     `git restore --source={commit} -- {file}` in the upper resolve",
+                    change.id, change.id, file = shell_word(marker)
+                ),
                 format!("git show {commit}"),
             ));
         }
@@ -1794,16 +1803,38 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         .collect();
     let solved = solved_commit(&mem, at, &taken, &known_stands, &signer)?;
     let origin = &target.record.origin;
-    let (mut kept, computed) = replayed(
-        &cid,
-        replay_keeping(
-            &mem,
-            solved,
-            target.record.source,
-            origin.old_head,
-            &committer,
-        ),
-    )?;
+    // A replayed save can have a conflict of its own. Its original
+    // parent is the earlier marker view, not the tip of the first range.
+    let inputs = change
+        .facts("edge")
+        .filter(|edge| oid(&edge["derived"]) == Some(derived))
+        .filter_map(|edge| edge["replay_inputs"].as_array())
+        .last();
+    let (mut kept, computed) = if let Some(inputs) = inputs {
+        let start = inputs
+            .iter()
+            .position(|id| oid(id) == Some(target.record.source))
+            .ok_or_else(|| rewritten(&cid))?;
+        let remaining = inputs[start + 1..]
+            .iter()
+            .map(|value| oid(value).ok_or_else(|| rewritten(&cid)))
+            .collect::<Result<Vec<_>>>()?;
+        replayed(
+            &cid,
+            crate::conflicts::replay::replay_inputs(&mem, solved, &remaining, &committer),
+        )?
+    } else {
+        replayed(
+            &cid,
+            replay_keeping(
+                &mem,
+                solved,
+                target.record.source,
+                origin.old_head,
+                &committer,
+            ),
+        )?
+    };
     let mut open_paths = known.clone();
     for one in &pending {
         for path in &one.record.paths {
@@ -1913,6 +1944,12 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
         "resolves": pending.iter().map(|one| one.record.commit).chain([record])
             .map(|id| id.to_string()).collect::<Vec<_>>(),
     });
+    if inputs.is_some() {
+        note["done"]["replay_inputs"] = json!(kept
+            .iter()
+            .map(|one| one.old.to_string())
+            .collect::<Vec<_>>());
+    }
     set_note(ctx, &mut change, Some(note.clone()))?;
     journal::kill_point("resolve-after-note");
     finish(ctx, change, &note, continuation)

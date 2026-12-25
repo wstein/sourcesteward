@@ -1280,7 +1280,12 @@ without uncommitted work, and moves it (detached) to the conflict commit. The sa
 - `stw undo` takes a `--done` back. Opening and `--abort` save nothing and are no journal step.
 - Refused: a conflict commit or a commit of the rebase that was rewritten since (`resolve-rewritten`), and a later
   commit of your own that changes a file that is in conflict below it (`resolve-later-commit`). Leave with
-  `--abort`, then `stw undo`.
+  `--abort`. If you saved a marker edit, keep the old commit ID. Replace that commit with one that leaves
+  the marker file alone, then save the replacement. For a single last commit with other work, use
+  `git restore --source=HEAD^ --staged --worktree -- FILE`, `git commit --amend --no-edit`, and
+  `stw change save ID`. Keep an empty replacement with `--allow-empty` if the edit was the only change.
+  When the conflict opens again, recover the edit with `git restore --source=OLD -- FILE` and check it before
+  `--done`.
 
 The commands named above also refuse with `conflict-markers` when those commits bring a new whole marker line of
 `stw`, with or without a record: `<<<<<<< STW conflict 1 of 1` or `>>>>>>> STW end 1 of 1`, with at least seven
@@ -1308,7 +1313,11 @@ After a restack, `stw change resolve ID` on any member opens the oldest conflict
 in the worktree that owns it. Edit there. Use the same ID or the owner's ID with `--done` or
 `--abort`. Before `--done`, keep the worktrees above it clean. The solution becomes the new base
 for their work, including any conflicts still open. Commits saved since the restack follow the
-original work. A member that was closed or relinked, or whose saved commits were amended or
+original work. A conflict in this saved work opens in turn, with later clean commits above it.
+If an upper saved commit edits one of its open marker files, the lower `--done` stops before publishing
+(`resolve-later-commit`). Abort the lower resolve, replace and save the upper commit without that edit as
+described above, solve the lower Change, then take the edit from the old commit in the upper resolve.
+A member that was closed or relinked, or whose saved commits were amended or
 rewritten after the restack, stays behind with all the Changes above it.
 The output names them. A stopped `--done` resumes with `stw change resolve ID` in the same checkout. Each `--done` has its own `stw undo` in the
 checkout that ran it. Undo the solutions in reverse order, then undo the restack.
