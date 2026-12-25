@@ -36,7 +36,7 @@ A commit of a Change goes from the worktree to the target branch in these steps.
 file edits in the worktree             uncommitted
   |  stw change commit
   v
-commit on the detached HEAD            committed, not saved: only the worktree holds it
+commit on the detached HEAD            committed, not saved: the Change does not record it yet
   |  stw change save
   v
 saved head of the Change               the next patch set; the heads before it are kept
