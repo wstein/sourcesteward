@@ -81,6 +81,10 @@ fn temp_bases() -> Vec<PathBuf> {
 
 /// Make this process, and so every child, hermetic once: no ambient claim identity, and a repository search that
 /// starts in a temp dir stops at the temp base instead of finding a repository around it.
+///
+/// Safety of `remove_var` and `set_var`: they change the environment of the whole test process. `std` serializes them
+/// with its own reads and child starts, not with a `getenv` that C code of another thread calls directly. So call this
+/// before anything in the test that may do that.
 pub fn hermetic_env() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
