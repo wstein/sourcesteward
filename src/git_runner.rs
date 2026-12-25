@@ -2296,10 +2296,14 @@ impl Runner {
                 timeout: Duration::from_secs(2),
                 ..self.limits
             },
-            Op::DiffRange { .. } | Op::Worktree(WorktreeOp::StatusAll) => Limits {
-                max_stdout: 64 << 20,
-                ..self.limits
-            },
+            // The ignored names of one checkout can be as long as its full status.
+            Op::DiffRange { .. }
+            | Op::Worktree(WorktreeOp::StatusAll | WorktreeOp::Untracked { ignored: true }) => {
+                Limits {
+                    max_stdout: 64 << 20,
+                    ..self.limits
+                }
+            }
             // Moving or refreshing a large change worktree, or sending its objects, takes longer than a read.
             // ResetKeep moves files too; only its submodule-tolerant refresh retains the normal operation limit.
             Op::Worktree(

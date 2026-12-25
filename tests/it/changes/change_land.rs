@@ -1269,6 +1269,32 @@ fn leased_preview_of_a_checked_out_target_is_read_only() {
 }
 
 #[test]
+fn leased_preview_finds_a_blocker_after_a_megabyte_of_unrelated_ignored_names() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "z.log", "tracked");
+    git(&ws, &["add", "-f", "z.log"]);
+    git(&ws, &["commit", "-qm", "log"]);
+    json(&ws, &["save"], 0);
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    let base = main_head(&fx);
+    let mut args = leased(&id, &tip, &base);
+    args.push("--dry-run");
+    let prefix = "a".repeat(220);
+    for i in 0..4800 {
+        put(&fx.path, &format!("{prefix}-{i}.log"), "");
+    }
+    let clear = json(&fx.path, &args, 0);
+    assert_eq!(clear["writes"], j!([]));
+    put(&fx.path, "z.log", "local");
+    let blocked = json(&fx.path, &args, 1);
+    assert_eq!(blocked["error"]["code"], "target-worktree-dirty", "{blocked}");
+    assert!(blocked["error"]["message"].as_str().unwrap().contains("z.log"));
+    assert_eq!(blocked["writes"], j!([]));
+    assert_eq!(main_head(&fx), base);
+}
+
+#[test]
 fn leased_preview_protects_ignored_local_files() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
