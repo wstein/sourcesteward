@@ -845,6 +845,47 @@ fn apply_and_undo_take_more_records_than_the_soft_limit_of_open_files() {
     assert_eq!(refs(&fx), before);
 }
 
+/// `stw <args>` in the main work tree, with all three signals sent to the process itself at the step `at`.
+fn interrupted_at(fx: &Fx, args: &[&str], at: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .stdin(Stdio::null())
+        .args(args)
+        .env("STW_UNDO_INT_AT", at)
+        .output()
+        .unwrap()
+}
+
+/// The lock files that a ref transaction left behind.
+fn ref_locks(fx: &Fx) -> Vec<String> {
+    let mut found = Vec::new();
+    for n in 1..=3 {
+        let dir = fx.path.join(format!(".git/refs/stw/recovery/{}", id(n)));
+        for entry in fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if name.ends_with(".lock") {
+                found.push(name);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_signal_while_apply_writes_does_not_stop_it_half_way() {
+    for step in ["run-after-journal", "run-after-refs"] {
+        let (fx, _, _) = two_to_fill();
+        let before = refs(&fx);
+        let out = interrupted_at(&fx, &["change", "backfill-records", "--apply"], step);
+        assert_eq!(out.status.code(), Some(0), "{step}: {out:?}");
+        assert_eq!(row(&plan(&fx, &[]), &id(1))["reason"], "has-list", "{step}");
+        assert!(ref_locks(&fx).is_empty(), "{step}");
+        // the journal record is closed: undo takes the whole run back
+        top(&fx, "undo");
+        assert_eq!(refs(&fx), before, "{step}");
+    }
+}
+
 /// `--apply` paused between its plan and its write.
 fn paused_apply(fx: &Fx) -> (std::process::Child, std::path::PathBuf) {
     let release = fx.path.join(".git/release");

@@ -116,6 +116,9 @@ pub(super) fn journaled_meta(
             "stw change --all",
         ));
     }
+    // until the journal record is closed, no signal stops the run: a transaction ended half way leaves some records
+    // moved and lock files that refuse every later run
+    let _held = crate::signals::hold();
     let operation = journal::new_id(command);
     let mut record = journal::Journal::begin(&ctx.repo, operation.clone(), command, worktree, "");
     record
