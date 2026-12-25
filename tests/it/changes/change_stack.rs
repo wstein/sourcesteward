@@ -607,3 +607,294 @@ fn the_advice_for_a_commit_of_no_change_below_leads_on() {
     change(&fx.path, &["land", &upper], 0);
     assert_eq!(subjects(&fx, "main~2..main"), "On main\nupper");
 }
+
+#[test]
+fn restack_moves_both_sides_of_the_named_change_and_one_undo_restores_all_three() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "middle");
+    let (c, c_ws, third) = above(&fx, &second, "upper");
+    let target = commit(&fx.path, "new-target", "target\n", "Upstream");
+    let original = [&a_ws, &b_ws, &c_ws].map(|ws| git(ws, &["rev-parse", "HEAD"]));
+    let preview = change(&fx.path, &["restack", &b, "--dry-run"], 0);
+    assert_eq!(preview["stack"], serde_json::json!([a, b, c]), "{preview}");
+    assert_eq!(
+        original,
+        [&a_ws, &b_ws, &c_ws].map(|ws| git(ws, &["rev-parse", "HEAD"]))
+    );
+    let done = change(&fx.path, &["restack", &b], 0);
+    assert_eq!(done["stack"], preview["stack"], "{done}");
+    let mut parent = target;
+    for (name, ws) in [(&a, &a_ws), (&b, &b_ws), (&c, &c_ws)] {
+        assert_eq!(git(ws, &["rev-parse", "HEAD^"]), parent);
+        parent = git(ws, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            git(
+                &fx.path,
+                &["rev-parse", &format!("refs/stw/changes/{name}/head")]
+            ),
+            parent
+        );
+        assert_eq!(git(ws, &["status", "--porcelain"]), "");
+    }
+    assert_eq!(
+        std::fs::read_to_string(c_ws.join("new-target")).unwrap(),
+        "target\n"
+    );
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", done["operation"].as_str().unwrap()],
+        0,
+    );
+    for (ws, old) in [(&a_ws, first), (&b_ws, second), (&c_ws, third)] {
+        assert_eq!(
+            git(ws, &["rev-parse", "HEAD^{tree}"]),
+            git(ws, &["rev-parse", &format!("{old}^{{tree}}")])
+        );
+        assert!(!ws.join("new-target").exists());
+    }
+}
+
+#[test]
+fn restack_refuses_work_at_the_top_before_moving_the_bottom() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    std::fs::write(b_ws.join("upper"), "local edit\n").unwrap();
+    let refusal = change(&fx.path, &["restack", &a], 1);
+    assert!(
+        refusal["error"]["message"].as_str().unwrap().contains(&b),
+        "{refusal}"
+    );
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
+    assert_eq!(
+        std::fs::read_to_string(b_ws.join("upper")).unwrap(),
+        "local edit\n"
+    );
+}
+
+#[test]
+fn restack_keeps_separate_conflicts_and_a_clean_top_on_the_new_stack() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "middle");
+    let (_, c_ws, _) = above(&fx, &second, "upper");
+    commit(&fx.path, "lower", "new lower\n", "Upstream one");
+    let target = commit(&fx.path, "middle", "new middle\n", "Upstream two");
+    let doc = change(&fx.path, &["restack", &b], 0);
+    assert_eq!(doc["conflicted"], true, "{doc}");
+    let rows = doc["conflicts"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["change"], a);
+    assert_eq!(rows[1]["change"], b);
+    assert_eq!(rows[0]["path"], "lower");
+    assert_eq!(rows[1]["path"], "middle");
+    assert!(doc["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["command"] == format!("stw change resolve {a}")));
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD^"]), target, "{doc}");
+    assert_eq!(
+        git(&b_ws, &["rev-parse", "HEAD^"]),
+        git(&a_ws, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        git(&c_ws, &["rev-parse", "HEAD^"]),
+        git(&b_ws, &["rev-parse", "HEAD"])
+    );
+    for name in ["lower", "middle"] {
+        let file = std::fs::read_to_string(c_ws.join(name)).unwrap();
+        assert!(file.contains("<<<<<<<"), "{doc}: {file}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(c_ws.join("upper")).unwrap(),
+        "upper\n"
+    );
+    assert_eq!(git(&c_ws, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn restack_refuses_a_fork_but_a_leaf_names_the_sibling_it_leaves_where_it_is() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "left");
+    let (c, c_ws, sibling) = above(&fx, &first, "right");
+    let target = commit(&fx.path, "new-target", "target\n", "Upstream");
+    let refused = change(&fx.path, &["restack", &a], 1);
+    assert_eq!(refused["error"]["code"], "branched-stack", "{refused}");
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
+    let preview = change(&fx.path, &["restack", &b, "--dry-run"], 0);
+    assert_eq!(preview["left_behind"], serde_json::json!([c]), "{preview}");
+    let result = change(&fx.path, &["restack", &b], 0);
+    assert_eq!(result["stack"], serde_json::json!([a, b]), "{result}");
+    assert_eq!(result["left_behind"], serde_json::json!([c]), "{result}");
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD^"]), target);
+    assert_eq!(
+        git(&b_ws, &["rev-parse", "HEAD^"]),
+        git(&a_ws, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), sibling);
+    assert!(!c_ws.join("new-target").exists());
+}
+
+#[test]
+fn restack_saves_unrecorded_commits_and_undo_returns_to_that_stand() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "upper");
+    commit(&b_ws, "extra", "saved first\n", "Extra work");
+    let before = git(&b_ws, &["rev-parse", "HEAD^{tree}"]);
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let moved = change(&fx.path, &["restack", &a], 0);
+    assert_eq!(git(&b_ws, &["show", "HEAD:extra"]), "saved first");
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap()],
+        0,
+    );
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD^{tree}"]), before, "{b}");
+    assert_eq!(
+        git(&a_ws, &["rev-parse", "HEAD^{tree}"]),
+        git(&fx.path, &["rev-parse", &format!("{first}^{{tree}}")])
+    );
+}
+
+#[test]
+fn restack_does_not_replace_a_lower_conflict_when_an_upper_commit_edits_the_same_path() {
+    let fx = lines_fixture();
+    let (a, _, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "upper");
+    commit(&b_ws, "lower", "upper edit\n", "Edit lower");
+    change(&b_ws, &["save", &b], 0);
+    commit(&fx.path, "lower", "upstream\n", "Upstream");
+    let result = change(&fx.path, &["restack", &a], 0);
+    let shown = git(&b_ws, &["show", "HEAD:lower"]);
+    for side in ["upstream", "lower", "upper edit"] {
+        assert!(shown.contains(side), "{side}: {shown}, {result}");
+    }
+}
+
+#[test]
+fn restack_refuses_to_drop_an_unlanded_base_outside_the_named_line() {
+    let fx = lines_fixture();
+    git(&fx.path, &["checkout", "-q", "-b", "colleague"]);
+    let theirs = has(&fx, &fx.path, "theirs");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (b, b_ws, head) = above(&fx, &theirs, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let refused = change(&fx.path, &["restack", &b], 1);
+    assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn restack_moves_another_authors_stand_and_leaves_their_claim_with_them() {
+    let fx = lines_fixture();
+    let (a, a_ws, _) = below(&fx, "lower");
+    run(&fx.path, "terra-1", &["claim", &a], 0);
+    let target = commit(&fx.path, "new-target", "target\n", "Upstream");
+    run(&fx.path, "terra-2", &["change", "restack", &a], 0);
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD^"]), target);
+    let after = change(&fx.path, &["show", &a], 0);
+    assert_eq!(after["change"]["claim"]["agent"], "terra-1", "{after}");
+}
+
+#[test]
+fn restack_undo_recovers_when_all_saved_heads_moved_before_the_first_checkout() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .args(["change", "restack", &a])
+        .output()
+        .unwrap();
+    assert_eq!(stopped.status.code(), None, "{stopped:?}");
+    assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
+    for id in [&a, &b] {
+        let saved = git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{id}/head")],
+        );
+        assert_eq!(
+            git(&fx.path, &["show", &format!("{saved}:new-target")]),
+            "target"
+        );
+    }
+    let interrupted = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .arg("undo")
+        .output()
+        .unwrap();
+    assert_eq!(interrupted.status.code(), None, "{interrupted:?}");
+    run(&fx.path, "terra-1", &["undo"], 0);
+    for (id, ws, original) in [(&a, &a_ws, &first), (&b, &b_ws, &second)] {
+        let saved = git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{id}/head")],
+        );
+        assert_eq!(git(ws, &["rev-parse", "HEAD"]), saved);
+        assert_eq!(
+            git(ws, &["rev-parse", "HEAD^{tree}"]),
+            git(&fx.path, &["rev-parse", &format!("{original}^{{tree}}")])
+        );
+        assert_eq!(git(ws, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
+fn restack_checkout_failure_does_not_discard_local_edits_when_undo_recovers() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let dir = tempfile::tempdir().unwrap();
+    let path = super::change::fake_git(
+        dir.path(),
+        r#"
+case "$*" in
+    *"reset --keep --quiet "*)
+        if test -f "$0.moved"; then exit 1; fi
+        touch "$0.moved"
+        ;;
+esac"#,
+    );
+    let refused = super::change::json_with_path(&fx.path, &["restack", &a], &path, 1);
+    assert_eq!(refused["error"]["code"], "restack-checkout", "{refused}");
+    let hint = refused["error"]["next"].as_str().unwrap();
+    let op = hint.strip_prefix("stw undo ").unwrap();
+    assert!(a_ws.join("new-target").exists());
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
+    std::fs::write(b_ws.join("upper"), "local edit\n").unwrap();
+    run(&fx.path, "terra-1", &["undo", op], 1);
+    assert_eq!(
+        std::fs::read_to_string(b_ws.join("upper")).unwrap(),
+        "local edit\n"
+    );
+    assert!(a_ws.join("new-target").exists());
+    std::fs::write(b_ws.join("upper"), "upper\n").unwrap();
+    run(&fx.path, "terra-1", &["undo", op], 0);
+    for (id, ws, original) in [(&a, &a_ws, &first), (&b, &b_ws, &second)] {
+        assert_eq!(
+            git(ws, &["rev-parse", "HEAD"]),
+            git(
+                &fx.path,
+                &["rev-parse", &format!("refs/stw/changes/{id}/head")]
+            )
+        );
+        assert_eq!(
+            git(ws, &["rev-parse", "HEAD^{tree}"]),
+            git(&fx.path, &["rev-parse", &format!("{original}^{{tree}}")])
+        );
+    }
+}

@@ -7,6 +7,8 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local.
+`restack ID` moves the line of Changes below and above ID onto its branch, bottom first. Name a leaf at a fork.
+It names siblings left behind before moving the stack. `--dry-run` previews it. One `stw undo` takes the stack back.
 `rebase ID` replays the saved commits onto the branch or Change it follows. `--onto BRANCH` overrides that for one run.
 A conflict does not stop it:
 a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The

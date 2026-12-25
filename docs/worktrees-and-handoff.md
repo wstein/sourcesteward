@@ -1206,6 +1206,18 @@ of each remote: `main`, `master`, `init.defaultBranch` and the branch that the H
 has already is not new. Without any such branch, what the landed Changes brought is not new; with none of those either,
 every commit of the work is looked at.
 
+### Move a stack together
+
+`stw change restack ID --dry-run` lists the Changes from bottom to top and previews their new heads.
+`stw change restack ID` saves outstanding commits, then replays the line onto the branch below it.
+If B and C both follow A, naming A leaves all three in place and asks which line to move.
+Naming B moves A and B and tells you beforehand that C stays on the old stand of A.
+
+Keep the worktrees clean. A merge in the line or a conflict that cannot be recorded without loss
+stops the preview before any stand moves. Ordinary conflicts stay in the stack as replay continues
+through the upper Changes. Use the printed `stw undo` command to return the whole line to its
+previous stands, including the commits saved at the start.
+
 `stw change rebase ID [--onto BRANCH]` records one. It replays the saved commits of the Change and does not stop at a
 conflict: it ends with `rebased, N conflicts` in the first line and exit code 0. A file whose sides are text holds
 marker blocks of all of them. Any other file (binary, deleted on one side, a submodule, a file against a folder) is the version of the new base; your version is then in no file, and the output names it with

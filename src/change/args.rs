@@ -207,6 +207,14 @@ pub(super) enum ChangeCommand {
         #[arg(long, value_name = "SHA")]
         expect_target: String,
     },
+    /// Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
+    Restack {
+        /// Any Change of the stack or its unique prefix
+        id: String,
+        /// Compute the whole stack without moving refs or files
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
     Rebase {
         /// Change id or a unique prefix of at least 4 characters

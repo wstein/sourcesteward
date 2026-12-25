@@ -37,6 +37,7 @@ mod reconcile;
 mod repair;
 mod report;
 mod resolve;
+mod restack;
 mod rewrite;
 mod save;
 mod store;
@@ -127,6 +128,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
+        Some(ChangeCommand::Restack { .. }) => "change restack",
         Some(ChangeCommand::Rebase { .. }) => "change rebase",
         Some(ChangeCommand::Resolve { .. }) => "change resolve",
         Some(ChangeCommand::Land { .. }) => "change land",
@@ -370,6 +372,7 @@ fn execute(
             })();
             with_autosave(result, saved)
         }
+        Some(ChangeCommand::Restack { id, dry_run }) => restack::run(&ctx, &id, dry_run),
         Some(ChangeCommand::Rebase { id, onto, dry_run }) => {
             let saved = if dry_run {
                 require_savable(&ctx, &id)?;

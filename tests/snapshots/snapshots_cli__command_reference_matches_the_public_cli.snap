@@ -2050,6 +2050,7 @@ Commands:
   check             Reads the worktree: verify Change trailers above an exact base and print the review head
   list              Reads the open changes (the same as `stw change`)
   prepare           Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
+  restack           Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
   rebase            Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
   resolve           Changes the repository: open the oldest conflict of a change in its worktree; --done takes the edited files, --abort leaves it open
   land              Changes the repository: move the target to the work of a change (fast-forward only) and close it
@@ -2089,6 +2090,8 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local.
+`restack ID` moves the line of Changes below and above ID onto its branch, bottom first. Name a leaf at a fork.
+It names siblings left behind before moving the stack. `--dry-run` previews it. One `stw undo` takes the stack back.
 `rebase ID` replays the saved commits onto the branch or Change it follows. `--onto BRANCH` overrides that for one run.
 A conflict does not stop it:
 a text file holds marker blocks, any other holds the version of the new base and the output says where yours is. The
@@ -2699,6 +2702,39 @@ Options:
 
       --expect-target <SHA>
           Exact current target commit
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change restack`
+
+```text
+Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
+
+Usage: stw change restack [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Any Change of the stack or its unique prefix
+
+Options:
+      --dry-run
+          Compute the whole stack without moving refs or files
 
       --json
           Print one JSON object instead of text

@@ -283,11 +283,26 @@ fn check(
             format!("stw review status {cid}"),
         ))
     };
+    // Restack publishes all saved heads before the first checkout. Until
+    // checkout, HEAD and the local cache can still be at the old end of
+    // this specific edge. An interrupted undo may already have appended
+    // its chosen copy of that old end. Never waive the clean-tree check.
+    let waiting = !own
+        && head == wanted
+        && (change.head == was || Some(change.head) == chosen)
+        && change.facts("edge").any(|edge| {
+            edge["stack"].is_string()
+                && oid(&edge["old"]) == Some(wanted)
+                && oid(&edge["new"]) == Some(was)
+        });
+    if waiting {
+        super::land::require_prepare_worktree(&ctx, &ctx.top, &admin, head, &look)?;
+    }
     if let Some(chosen) = chosen {
         // an interrupted run goes on only from where it was or where it went
         if [change.head, head]
             .iter()
-            .any(|c| *c != was && *c != chosen)
+            .any(|c| *c != was && *c != chosen && !(waiting && *c == wanted))
         {
             return Err(moved(format!(
                 "{cid} is at {} and its worktree at {}, neither the stand before nor the one chosen \
@@ -303,14 +318,15 @@ fn check(
             requested()?;
         }
     } else {
-        if change.moved_outside() || !stands_for(&change, change.head, was) {
+        let earlier_cache = waiting && change.local.get("saved_head").and_then(oid) == Some(wanted);
+        if (change.moved_outside() && !earlier_cache) || !stands_for(&change, change.head, was) {
             return Err(moved(format!(
                 "the saved head of {cid} is {}, not the stand {} of this operation",
                 short(change.head),
                 short(was)
             )));
         }
-        if head != change.head {
+        if head != change.head && !waiting {
             return Err(moved(format!(
                 "the worktree is at {}, not at the saved head {}",
                 short(head),
