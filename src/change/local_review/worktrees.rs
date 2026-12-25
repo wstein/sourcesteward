@@ -205,9 +205,7 @@ impl LandedWork {
         let mut pending = BTreeSet::new();
         let mut ids = BTreeMap::new();
         let mut listed = BTreeMap::new();
-        // Each listed commit needs evidence on main. A cherry-pick can
-        // change its object id but still names the Change.
-        let mut remaining = BTreeMap::<usize, usize>::new();
+        let mut remaining = BTreeMap::<usize, BTreeSet<gix::ObjectId>>::new();
         for (index, id) in closed.iter().enumerate() {
             if Instant::now() >= deadline {
                 return None;
@@ -230,16 +228,17 @@ impl LandedWork {
                     candidates.entry(target).or_default().push(index);
                 }
             }
-            // Each landing fact is a complete account. A later derived
-            // account can identify the same landing by different commits.
-            if let Some(size) = change
-                .facts("commits")
-                .filter_map(|fact| fact["v"].as_array())
-                .map(Vec::len)
-                .filter(|&size| size > 0)
-                .min()
-            {
-                remaining.insert(index, size);
+            // The previous landing can already be on main when a reopened
+            // Change lands again. Only the latest list describes this landing.
+            if let Some(record) = change.facts("commits").last() {
+                let commits = record["v"]
+                    .as_array()?
+                    .iter()
+                    .map(|value| gix::ObjectId::from_hex(value.as_str()?.as_bytes()).ok())
+                    .collect::<Option<BTreeSet<_>>>()?;
+                if !commits.is_empty() {
+                    remaining.insert(index, commits);
+                }
             }
             for (commit, _) in super::super::membership::landed_facts(&change) {
                 listed.insert(commit, id.clone());
@@ -283,8 +282,27 @@ impl LandedWork {
                 if let Some(name) = display_change_id(ctx, &listed, oid)? {
                     if let Some(index) = ids.get(&name) {
                         if let Some(commits) = remaining.get_mut(index) {
-                            *commits = commits.saturating_sub(1);
-                            if *commits == 0 {
+                            if !commits.remove(&oid) && !listed.contains_key(&oid) {
+                                // A trailer alone cannot identify which patch was
+                                // cherry-picked, especially across two landings.
+                                if let Some(key) =
+                                    crate::patch_id::commit_patch_key(&ctx.repo, oid).ok()?
+                                {
+                                    for &candidate in commits.iter() {
+                                        if Instant::now() >= deadline {
+                                            return None;
+                                        }
+                                        if crate::patch_id::commit_patch_key(&ctx.repo, candidate)
+                                            .ok()?
+                                            == Some(key)
+                                        {
+                                            commits.remove(&candidate);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if commits.is_empty() {
                                 pending.remove(index);
                             }
                         } else {
