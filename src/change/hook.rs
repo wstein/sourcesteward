@@ -13,18 +13,21 @@ use super::{Ctx, Refusal, Report, Result};
 const NAME: &str = "commit-msg";
 const PREVIOUS: &str = "commit-msg.stw-original";
 const SCRIPT: &str = include_str!("commit-msg.sh");
+// Keep every shipped version available for byte-for-byte ownership checks.
+// The file is data for identification; only SCRIPT can ever be installed.
+const V1: &str = include_str!("commit-msg-v1.txt");
 const STATUS: &str = "stw change hook status";
 
 /// The wrapper calls the original in every worktree, including the main checkout.
 /// Refuse to skip a missing or disabled check.
-fn chained() -> String {
+fn chained(script: &str) -> String {
     let run = r#"previous="$0.stw-original"
 if [ ! -f "$previous" ] || [ -L "$previous" ] || [ ! -x "$previous" ]; then
     echo "commit-msg: check the original hook at $previous" >&2
     exit 1
 fi
 "$previous" "$@""#;
-    SCRIPT.replacen("set -eu", &format!("set -eu\n{run}"), 1)
+    script.replacen("set -eu", &format!("set -eu\n{run}"), 1)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,6 +35,7 @@ enum State {
     Absent,
     Installed,
     Chained,
+    Outdated { chain: bool },
     Foreign,
     Blocked(&'static str),
 }
@@ -42,6 +46,7 @@ impl State {
             Self::Absent => "absent",
             Self::Installed => "installed",
             Self::Chained => "chained",
+            Self::Outdated { .. } => "outdated",
             Self::Foreign => "foreign",
             Self::Blocked(_) => "blocked",
         }
@@ -81,16 +86,19 @@ fn inspect(dir: &Path) -> Result<State> {
             "commit-msg is a link or not an executable regular file",
         ));
     }
-    let wrapper = chained();
+    let wrapper = chained(SCRIPT);
+    let earlier = chained(V1);
     let mut bytes = Vec::new();
     crate::git_runner::open_owner_marker(&file)?
-        .take(wrapper.len() as u64 + 1)
+        .take(wrapper.len().max(earlier.len()) as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes == wrapper.as_bytes() {
-        return Ok(if backup.as_ref().is_some_and(executable) {
+    if bytes == wrapper.as_bytes() || bytes == earlier.as_bytes() {
+        return Ok(if !backup.as_ref().is_some_and(executable) {
+            State::Blocked("the original commit-msg hook is missing or not executable")
+        } else if bytes == wrapper.as_bytes() {
             State::Chained
         } else {
-            State::Blocked("the original commit-msg hook is missing or not executable")
+            State::Outdated { chain: true }
         });
     }
     if backup.is_some() {
@@ -98,6 +106,10 @@ fn inspect(dir: &Path) -> Result<State> {
     }
     Ok(if bytes == SCRIPT.as_bytes() {
         State::Installed
+    } else if bytes == V1.as_bytes() {
+        State::Outdated { chain: false }
+    } else if bytes.starts_with(b"#!/bin/sh\n# stw change hook v") {
+        State::Blocked("commit-msg was edited or requires another version of stw")
     } else {
         State::Foreign
     })
@@ -105,23 +117,29 @@ fn inspect(dir: &Path) -> Result<State> {
 
 /// Build a complete executable before exposing it under the name Git calls. A hard
 /// link reserves the backup name without overwriting anything and keeps the mode.
-fn install(dir: &Path, chain: bool) -> Result<()> {
+fn install(dir: &Path, before: State) -> Result<()> {
     fs::create_dir_all(dir)?;
     let file = dir.join(NAME);
     let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-    let contents = if chain { chained() } else { SCRIPT.to_owned() };
+    let contents = match before {
+        State::Foreign | State::Outdated { chain: true } => chained(SCRIPT),
+        _ => SCRIPT.to_owned(),
+    };
     staged.write_all(contents.as_bytes())?;
     staged
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o755))?;
     staged.as_file().sync_all()?;
-    if chain {
+    if before == State::Foreign {
         let backup = dir.join(PREVIOUS);
         fs::hard_link(&file, &backup)?;
         if let Err(error) = staged.persist(&file) {
             fs::remove_file(backup)?;
             return Err(error.error.into());
         }
+    } else if matches!(before, State::Outdated { .. }) {
+        // The previous hook already has its private name. Never chain the wrapper.
+        staged.persist(file).map_err(|error| error.error)?;
     } else {
         staged
             .persist_noclobber(file)
@@ -164,8 +182,9 @@ pub(super) fn run(ctx: &Ctx, action: HookCommand) -> Result<Report> {
         | (HookCommand::Remove, State::Absent)
         | (HookCommand::Install { .. }, State::Installed | State::Chained) => {}
         (_, State::Blocked(reason)) => return Err(Refusal::new("hook-blocked", reason, STATUS)),
-        (HookCommand::Install { chain: true }, State::Foreign) => {
-            install(&dir, true)?;
+        (HookCommand::Install { chain: true }, State::Foreign)
+        | (HookCommand::Install { .. }, State::Outdated { .. } | State::Absent) => {
+            install(&dir, before)?;
             report.writes.push("file");
         }
         (_, State::Foreign) => {
@@ -175,15 +194,11 @@ pub(super) fn run(ctx: &Ctx, action: HookCommand) -> Result<Report> {
                 STATUS,
             ));
         }
-        (HookCommand::Install { .. }, State::Absent) => {
-            install(&dir, false)?;
-            report.writes.push("file");
-        }
-        (HookCommand::Remove, State::Installed) => {
+        (HookCommand::Remove, State::Installed | State::Outdated { chain: false }) => {
             fs::remove_file(&file)?;
             report.writes.push("file");
         }
-        (HookCommand::Remove, State::Chained) => {
+        (HookCommand::Remove, State::Chained | State::Outdated { chain: true }) => {
             fs::rename(dir.join(PREVIOUS), &file)?;
             report.writes.push("file");
         }
@@ -200,6 +215,13 @@ pub(super) fn run(ctx: &Ctx, action: HookCommand) -> Result<Report> {
         state.name(),
         super::view::printable(&file.to_string_lossy())
     );
+    if let State::Outdated { chain } = state {
+        report.field("chained", json!(chain));
+        report.next(
+            "stw change hook install",
+            "update the script and keep its existing setup",
+        );
+    }
     if let State::Blocked(reason) = state {
         report.text.push_str(&format!("{reason}\n"));
         report.field("reason", json!(reason));

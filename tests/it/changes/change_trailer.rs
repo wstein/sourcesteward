@@ -506,3 +506,70 @@ fn the_commit_msg_hook_keeps_an_issue_number_as_a_subject_and_the_divider_as_tex
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
     }
 }
+
+#[test]
+fn the_commit_msg_hook_upgrades_and_removes_plain_and_chained_v1_without_rechaining() {
+    // The exact script and wrapper distributed in v1, independent of the current generator.
+    let old = include_str!("../../../src/change/commit-msg-v1.txt");
+    let wrapper = old.replacen(
+        "set -eu",
+        r#"set -eu
+previous="$0.stw-original"
+if [ ! -f "$previous" ] || [ -L "$previous" ] || [ ! -x "$previous" ]; then
+    echo "commit-msg: check the original hook at $previous" >&2
+    exit 1
+fi
+"$previous" "$@""#,
+        1,
+    );
+    for chain in [false, true] {
+        for upgrade in [false, true] {
+            let fx = fixture();
+            let dir = fx.path.join(".git/hooks");
+            let file = dir.join("commit-msg");
+            let previous = dir.join("commit-msg.stw-original");
+            let original = "#!/bin/sh\nexit 42\n";
+            let prior = if chain { wrapper.as_str() } else { old };
+            let write = |path: &Path, text: &str| {
+                fs::write(path, text).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            write(&file, prior);
+            if chain {
+                write(&previous, original);
+            }
+            assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "outdated");
+            if upgrade {
+                let report = json(&fx.path, &["hook", "install", "--chain"], 0);
+                assert_eq!(report["state"], if chain { "chained" } else { "installed" });
+                assert_ne!(fs::read_to_string(&file).unwrap(), prior);
+                assert_eq!(previous.exists(), chain);
+                if chain {
+                    assert_eq!(fs::read_to_string(&previous).unwrap(), original);
+                }
+            }
+            json(&fx.path, &["hook", "remove"], 0);
+            assert!(!previous.exists());
+            if chain {
+                assert_eq!(fs::read_to_string(&file).unwrap(), original);
+            } else {
+                assert!(!file.exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_commit_msg_hook_rejects_an_edited_v1_even_with_the_original_header() {
+    let fx = fixture();
+    let dir = fx.path.join(".git/hooks");
+    let file = dir.join("commit-msg");
+    let edited = "#!/bin/sh\n# stw change hook v1\nexit 42\n";
+    fs::write(&file, edited).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "blocked");
+    json(&fx.path, &["hook", "install", "--chain"], 1);
+    json(&fx.path, &["hook", "remove"], 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    assert!(!dir.join("commit-msg.stw-original").exists());
+}
