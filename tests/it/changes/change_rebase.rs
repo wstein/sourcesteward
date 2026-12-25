@@ -1004,6 +1004,31 @@ fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
 }
 
 #[test]
+fn the_squash_needs_undo_when_the_change_below_already_resolved_its_conflict() {
+    let (fx, lower, upper, above) = squash_inherited(false, true);
+    let worktree = fx.path.join(".worktrees").join(&lower);
+    change(&fx.path, &["resolve", &lower], 0);
+    std::fs::write(worktree.join("f"), FILE.replace("two", "both")).unwrap();
+    change(&fx.path, &["resolve", &lower, "--done"], 0);
+    upstream(&fx, "f", &FILE.replace("two", "later"));
+    let before = git(&above, &["rev-parse", "HEAD"]);
+    let refused = change(&fx.path, &["rebase", &upper, "--onto", "main"], 1);
+    assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
+    assert_eq!(refused["error"]["next"], "stw undo", "{refused}");
+    let reason = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        reason.contains(&format!("stw change rebase {upper}")),
+        "{refused}"
+    );
+    assert!(reason.contains(&lower), "{refused}");
+    assert!(reason.contains(&upper), "{refused}");
+    assert_eq!(git(&above, &["rev-parse", "HEAD"]), before);
+    undo(&above, "undo");
+    let retried = change(&above, &["rebase", &upper], 0);
+    assert_eq!(retried["conflicted"], false, "{retried}");
+}
+
+#[test]
 fn a_squashed_binary_conflict_keeps_the_target_in_place_in_both_orders() {
     for at_start in [true, false] {
         let (fx, _, upper, _) = squash_inherited(true, at_start);

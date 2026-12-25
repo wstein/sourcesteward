@@ -365,6 +365,21 @@ fn plan(
         }
     }
     if let Some(owner) = conflict_gate::replay_blocker(ctx, change)? {
+        // A squash can keep the markers even after the Change below has saved its resolution.
+        if owner != *cid
+            && ctx.load_for_status(&owner).is_ok_and(|below| {
+                conflict_gate::pending(ctx, &below).is_ok_and(|pending| pending.is_empty())
+            })
+        {
+            return Err(Refusal::new(
+                "conflicted",
+                format!(
+                    "{cid} would replay a conflict of {owner}, but {owner} has no open conflict left. \
+                     In the worktree of {cid}, undo the squash with `stw undo`, then run `stw change rebase {cid}`"
+                ),
+                "stw undo",
+            ));
+        }
         return Err(Refusal::new(
             "conflicted",
             format!("{cid} would replay an open conflict of {owner}. Resolve it before rebasing"),
