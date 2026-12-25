@@ -1243,6 +1243,17 @@ worktree moved, `stw change save ID` records it, and `stw undo` works from there
 `stw change resolve ID` opens the oldest open conflict. It needs the worktree of the Change at its saved head and
 without uncommitted work, and moves it (detached) to the conflict commit. The saved head does not move.
 
+Before asking for edits, `resolve` tries Git rerere for the whole conflict. Each path must have the same three
+regular text inputs, in the same order and under the same name, as a recorded resolution. The resolving commit
+must still be in the history of the Change that supplied it. Two different answers leave the choice to the user.
+Git runs with `-c rerere.enabled=true` in a temporary repository. Its example comes from the current conflict
+records, so undo taking the solution out of the history also takes it out of consideration. The user's Git config,
+index and rr-cache stay out of the replay.
+
+If Git reproduces every answer and the marker checks accept the result, the command finishes the resolution
+in the same call. The JSON field `resolved_by_rerere` counts the paths. The usual undo operation covers the
+whole line, including the later Changes restacked on the solution. Otherwise the command opens the files for editing.
+
 - Edit: replace every marker block by the wanted text, then run `stw change resolve ID --done`. The files are read
   from the worktree and checked against the recorded sides: a block that is left is refused (`resolve-open-blocks`),
   and any change outside the blocks or a damaged marker line too (`resolve-parse-mismatch`). Nothing is written

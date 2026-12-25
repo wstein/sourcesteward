@@ -5,6 +5,8 @@
 //! While it is open the worktree stands at the conflict commit and the local record of the Change holds a note; nothing
 //! that moves or records the head runs. The note of a `--done` holds its outcome before the worktree is touched, so
 //! that the next call finishes a run that was stopped.
+mod rerere;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -1166,12 +1168,20 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     require_free(&cid, ignored, "stw change resolve")?;
     let note = json!({"record": target.record.commit.to_string(), "commit": at.to_string(),
                       "head": change.head.to_string()});
-    set_note(ctx, &mut change, Some(note))?;
+    set_note(ctx, &mut change, Some(note.clone()))?;
     journal::kill_point("resolve-open-after-note");
     if let Err(refusal) = worktree.move_to(at) {
         set_note(ctx, &mut change, None)?;
         return Err(refusal);
     }
+    if let Some(reused) = rerere::replay(ctx, &files) {
+        let count = reused.len();
+        let mut done = done(ctx, change, &note, &[], Some(reused))?;
+        done.field("resolved_by_rerere", json!(count));
+        let _ = writeln!(done.text, "resolved by rerere: {count}");
+        return Ok(done);
+    }
+    report.field("resolved_by_rerere", json!(0));
     describe(&mut report, ctx, &cid, at, &files)?;
     Ok(report)
 }
@@ -1717,7 +1727,13 @@ fn require_own_commits_fit(
     ))
 }
 
-fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result<Report> {
+fn done(
+    ctx: &Ctx,
+    mut change: Change,
+    note: &Value,
+    given: &[String],
+    reused: Option<BTreeMap<String, (u16, ObjectId)>>,
+) -> Result<Report> {
     let cid = change.id.clone();
     let worktree = Worktree::of(ctx, &change)?;
     let (Some(at), Some(record), Some(saved)) = (
@@ -1775,6 +1791,27 @@ fn done(ctx: &Ctx, mut change: Change, note: &Value, given: &[String]) -> Result
     // refused before anything is built
     let signer = stamp::signer(&worktree.path)?;
     let tree = worktree.tree_with(ctx, tree_of(&ctx.repo, at)?, &known, &named)?;
+    let tree = if let Some(reused) = reused {
+        if tree != tree_of(&ctx.repo, at)? {
+            return Err(Refusal::failed("the conflict changed before rerere replay"));
+        }
+        let mut editor = ctx
+            .repo
+            .edit_tree(tree)
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+        for (path, (_, blob)) in reused {
+            let path: &BStr = path.as_bytes().as_bstr();
+            editor
+                .upsert(path, EntryKind::Blob, blob)
+                .map_err(|e| Refusal::failed(e.to_string()))?;
+        }
+        editor
+            .write()
+            .map_err(|e| Refusal::failed(e.to_string()))?
+            .detach()
+    } else {
+        tree
+    };
     let taken = take(ctx, &cid, &files, &named, tree)?;
 
     // the commits of the rebase, computed again from the originals on top of the solved one
@@ -2240,7 +2277,7 @@ pub(super) fn run(ctx: &Ctx, cid: &str, given: Option<Vec<String>>, leave: bool)
         Err(folder_gone(cid))
     } else {
         match given {
-            Some(given) => done(ctx, change, &note, &given),
+            Some(given) => done(ctx, change, &note, &given, None),
             None => open(ctx, change, Some(note)),
         }
     };

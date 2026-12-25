@@ -67,6 +67,72 @@ fn undo(ws: &Path, verb: &str) {
 }
 
 #[test]
+fn rerere_replays_a_live_solution_but_not_one_taken_back() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (probe, probe_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (next, next_ws, tip) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let upper = change(&fx.path, &["start", "--name", "upper", "--base", &tip], 0);
+    let above = upper["change"]["id"].as_str().unwrap();
+    let top = PathBuf::from(upper["change"]["worktree"].as_str().unwrap());
+    commit(&top, "later", "saved\n", "Keep this");
+    change(&top, &["save", above], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &id], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "wrong\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    undo(&ws, "undo");
+    change(&fx.path, &["rebase", &probe], 0);
+    let shown = change(&fx.path, &["resolve", &probe], 0);
+    assert_eq!(shown["resolved_by_rerere"], 0, "{shown}");
+    assert!(read(&probe_ws, "f").contains("STW conflict"));
+    change(&fx.path, &["resolve", &probe, "--abort"], 0);
+    change(&fx.path, &["resolve", &id], 0);
+    assert!(read(&ws, "f").contains("STW conflict"));
+    solve(&ws, "f", "both\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    change(&fx.path, &["restack", above], 0);
+    let done = change(&fx.path, &["resolve", &next], 0);
+    assert_eq!(done["resolved_by_rerere"], 1, "{done}");
+    assert_eq!(read(&next_ws, "f"), FILE.replace("two", "both"));
+    assert_eq!(conflicts(&fx, &next), serde_json::json!([]));
+    assert_eq!(read(&top, "f"), FILE.replace("two", "both"));
+    assert_eq!(read(&top, "later"), "saved\n");
+    assert_eq!(git(&top, &["rev-parse", "HEAD^"]), head(&next_ws));
+    assert!(!fx.path.join(".git/rr-cache").exists());
+    assert!(!fx.path.join(".git/MERGE_RR").exists());
+    undo(&fx.path, "undo");
+    assert!(read(&next_ws, "f").contains("STW conflict"));
+    undo(&fx.path, "redo");
+    assert_eq!(read(&top, "f"), FILE.replace("two", "both"));
+}
+
+#[test]
+fn rerere_leaves_two_different_answers_for_the_user() {
+    let fx = repo();
+    let mut changes = Vec::new();
+    for _ in 0..3 {
+        changes.push(saved(&fx, "f", &FILE.replace("two", "mine")));
+    }
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    for (id, _, _) in &changes {
+        change(&fx.path, &["rebase", id], 0);
+    }
+    let (third, folder, _) = changes.pop().unwrap();
+    for (id, _, _) in &changes {
+        change(&fx.path, &["resolve", id], 0);
+    }
+    for ((id, ws, _), answer) in changes.iter().zip(["one way\n", "another way\n"]) {
+        solve(ws, "f", answer);
+        change(&fx.path, &["resolve", id, "--done"], 0);
+    }
+    let open = change(&fx.path, &["resolve", &third], 0);
+    assert_eq!(open["resolved_by_rerere"], 0, "{open}");
+    assert!(read(&folder, "f").contains("STW conflict"));
+}
+
+#[test]
 fn a_conflict_is_opened_solved_and_taken_back() {
     let (fx, id, ws) = conflicted();
     let conflicted = head(&ws);

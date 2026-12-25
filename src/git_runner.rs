@@ -496,6 +496,9 @@ pub enum Op {
 /// Local Git plumbing for worktree checkpoints. Alternate indexes are owned by STW.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorktreeOp {
+    /// Fixed-name conflict stages in resolve's private scratch repository.
+    ResolutionStages,
+    ReuseResolution,
     IndexEntries,
     Untracked {
         ignored: bool,
@@ -646,6 +649,14 @@ impl WorktreeOp {
                 .collect::<Vec<_>>()
         };
         match self {
+            Self::ResolutionStages => v(&["update-index", "--index-info"]),
+            Self::ReuseResolution => v(&[
+                "-c",
+                "rerere.enabled=true",
+                "-c",
+                "rerere.autoupdate=false",
+                "rerere",
+            ]),
             Self::IndexEntries => v(&["ls-files", "--stage", "-z"]),
             Self::Untracked { ignored } => {
                 let mut args = v(&["ls-files", "--others", "--exclude-standard", "-z"]);

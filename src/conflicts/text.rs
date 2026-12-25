@@ -400,6 +400,34 @@ impl Document {
             .collect()
     }
 
+    /// Git rerere reads pairs of sides, without the stw labels or the base.
+    /// Keep a multi-way block or an ambiguous marker line for the user.
+    pub(crate) fn for_rerere(&self) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        for segment in &self.segments {
+            match segment {
+                Segment::Text(text) => out.extend_from_slice(text),
+                Segment::Block(block) => {
+                    let [ours, _, theirs] = block.terms.terms() else {
+                        return None;
+                    };
+                    out.extend_from_slice(b"<<<<<<< ours\n");
+                    for (i, side) in [ours, theirs].into_iter().enumerate() {
+                        out.extend_from_slice(side);
+                        if !side.is_empty() && !side.ends_with(b"\n") {
+                            return None;
+                        }
+                        if i == 0 {
+                            out.extend_from_slice(b"=======\n");
+                        }
+                    }
+                    out.extend_from_slice(b">>>>>>> theirs\n");
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// The merged text, every open gap as a marker block.
     pub fn render(&self) -> Vec<u8> {
         let mut frames = self.frames().into_iter();
