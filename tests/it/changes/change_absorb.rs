@@ -94,6 +94,38 @@ fn a_damaged_sibling_can_be_skipped_whether_open_or_abandoned() {
 }
 
 #[test]
+fn a_damaged_record_without_a_head_cannot_be_proved_outside_the_stack() {
+    let (fx, _id, ws, text) = two_commit_change();
+    let (other, _) = start(&fx.path);
+    let head = format!("refs/stw/changes/{other}/head");
+    git(&fx.path, &["update-ref", "-d", &head]);
+    assert_unreadable_sibling(&ws, &text, &other);
+}
+
+#[test]
+fn a_shallow_history_cannot_rule_out_a_damaged_sibling() {
+    let (fx, _id, ws, text) = two_commit_change();
+    let (other, _) = start(&fx.path);
+    let blob = git(&fx.path, &["hash-object", "-w", "f"]);
+    let meta = format!("refs/stw/changes/{other}/meta");
+    git(&fx.path, &["update-ref", &meta, &blob]);
+    // The boundary is below the stack so the worktree itself has a complete range.
+    let boundary = git(&fx.path, &["rev-parse", "main^"]);
+    fs::write(fx.path.join(".git/shallow"), format!("{boundary}\n")).unwrap();
+    assert_unreadable_sibling(&ws, &text, &other);
+}
+
+fn assert_unreadable_sibling(ws: &Path, text: &str, other: &str) {
+    stage(ws, "f", &with_line(text, 3, "l03 folded"));
+    let doc = json(ws, &["absorb", "--plan"], 1);
+    assert_eq!(doc["error"]["code"], "unreadable-record", "{doc}");
+    assert!(
+        doc["error"]["message"].as_str().unwrap().contains(other),
+        "{doc}"
+    );
+}
+
+#[test]
 fn a_damaged_record_holding_the_stack_tip_stops_absorb() {
     damaged_holder_stops_absorb("head");
 }
