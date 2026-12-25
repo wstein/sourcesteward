@@ -230,12 +230,26 @@ fn moved_to(ctx: &Ctx, change: &Change, base: ObjectId) -> Result<BTreeSet<Objec
             moves.push((old, new));
         }
     }
+    let mut left_work = false;
     for (old, new) in moves {
+        left_work |= made.contains(&old) && old != new;
         let brought = crate::repo::range_commits_excluding(&ctx.repo, new, &[old, base])?;
-        // A return may combine known work with commits a previous move
-        // brought in. Only the rest is ambiguous: it may be work below the tip.
-        if brought.iter().any(|id| made.contains(id)) {
-            if brought.iter().any(|id| !made.contains(id) && !moved.contains(id)) {
+        // Returning below the recorded tip is ambiguous too. A separate
+        // commit already known to have come from outside remains foreign.
+        let mut returning = brought.iter().any(|id| made.contains(id));
+        if left_work && !returning && !moved.contains(&new) {
+            for tip in &made {
+                if ctx.repo.has_object(*tip) && crate::repo::is_ancestor(&ctx.repo, new, *tip)? {
+                    returning = true;
+                    break;
+                }
+            }
+        }
+        if returning {
+            if brought
+                .iter()
+                .any(|id| !made.contains(id) && !moved.contains(id))
+            {
                 return Err(Refusal::new(
                     "origin-unknown",
                     "a move returned to recorded work",

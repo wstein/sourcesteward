@@ -444,6 +444,15 @@ fn a_move_of_head_takes_no_commit_that_work_made_and_names_none_that_it_brought(
 
 #[test]
 fn a_move_away_and_back_does_not_leave_just_the_top_commit_in_the_plan() {
+    returning_to_recorded_work(false);
+}
+
+#[test]
+fn a_return_below_the_known_tip_never_produces_a_partial_list() {
+    returning_to_recorded_work(true);
+}
+
+fn returning_to_recorded_work(below: bool) {
     let fx = fixture();
     let base = head(&fx);
     let first = on_main(&fx, "one", "first");
@@ -453,7 +462,14 @@ fn a_move_away_and_back_does_not_leave_just_the_top_commit_in_the_plan() {
     let mut meta: Value =
         serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &name])).unwrap();
     let facts = meta["facts"].as_array_mut().unwrap();
-    for (old, new) in [(&second, &base), (&base, &second)] {
+    let mut moves = vec![(&second, &base)];
+    if below {
+        moves.push((&base, &first));
+        moves.push((&first, &second));
+    } else {
+        moves.push((&base, &second));
+    }
+    for (old, new) in moves {
         facts.push(json!({"k": "edge", "old": old, "new": new, "origin": "foreign"}));
     }
     put_meta(&fx, &name, &meta.to_string());
