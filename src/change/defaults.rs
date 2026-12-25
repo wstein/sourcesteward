@@ -76,7 +76,7 @@ impl Landed {
 
     pub(super) fn read_for_stack(
         ctx: &Ctx,
-        stack: Option<(&str, ObjectId)>,
+        stack: Option<(&str, ObjectId, ObjectId)>,
         warnings: &mut Vec<String>,
     ) -> Result<Landed> {
         let mut out = Landed::default();
@@ -86,19 +86,13 @@ impl Landed {
             let change = match ctx.load(&cid) {
                 Ok(change) => change,
                 Err(error) => {
-                    let Some((own, base)) = stack else {
+                    let Some((own, base, tip)) = stack else {
                         return Err(error);
                     };
-                    // Only a live record held entirely at or below the excluded base
-                    // can be set aside. A missing head proves nothing.
-                    if cid == own
-                        || ctx.reference(&format!("{LIVE}{cid}/head"))? != Some(base)
-                        || ctx.reference(&format!("{CLOSED}{cid}/head"))?.is_some()
-                        || !ctx.refs_below(&format!("{LIVE}{cid}/pred/"))?.is_empty()
-                    {
+                    if cid == own || !outside_stack(ctx, &cid, base, tip)? {
                         return Err(error);
                     }
-                    warnings.push(format!("unreadable Change {cid} at the stack base"));
+                    warnings.push(format!("unreadable Change {cid} outside the stack"));
                     continue;
                 }
             };
@@ -129,4 +123,33 @@ impl Landed {
         }
         Ok(out)
     }
+}
+
+/// A damaged record can still protect work through its head or a predecessor.
+/// A sibling branch is disjoint only if it holds no commit above the stack base.
+fn outside_stack(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<bool> {
+    let mut held = BTreeSet::new();
+    for namespace in [LIVE, CLOSED] {
+        let prefix = format!("{namespace}{cid}/");
+        if ctx.reference(&format!("{prefix}meta"))?.is_none() {
+            continue;
+        }
+        let Some(head) = ctx.reference(&format!("{prefix}head"))? else {
+            return Ok(false);
+        };
+        held.insert(head);
+        for (_, pred) in ctx.refs_below(&format!("{prefix}pred/"))? {
+            held.insert(pred);
+        }
+    }
+    if held.is_empty() || ctx.repo.shallow_commits()?.is_some() {
+        return Ok(false);
+    }
+    // Excluding the record's refs must leave the entire stack intact, even
+    // if one of the held tips has moved beyond the worktree HEAD.
+    let mut hidden = vec![base];
+    hidden.extend(held);
+    let commits = crate::repo::range_commits(&ctx.repo, tip, base)?;
+    let free = crate::repo::range_commits_excluding(&ctx.repo, tip, &hidden)?;
+    Ok(commits.len() == free.len())
 }

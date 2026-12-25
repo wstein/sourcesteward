@@ -69,7 +69,7 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
     let _lock = request.apply.then(|| ctx.lock(cid)).transpose()?;
     // the same checks as `change commit`: an open change, its recorded worktree, a detached HEAD, no Git operation
     let admin = trailer::worktree(ctx, cid)?;
-    trailer::detached_head(ctx, &admin)?;
+    let tip = trailer::detached_head(ctx, &admin)?;
     let change = ctx.load(cid)?;
     super::resolve::require_closed(ctx, &change)?;
     if request.apply {
@@ -83,7 +83,7 @@ fn in_change(ctx: &Ctx, cid: &str, request: &Request) -> Result<Report> {
         ambiguous_newest: request.ambiguous_newest,
         change: Some(cid.to_string()),
         // a reopened change keeps the commits that have landed
-        protected: Landed::read_for_stack(ctx, Some((cid, base)), &mut warnings)?.tips,
+        protected: Landed::read_for_stack(ctx, Some((cid, base, tip)), &mut warnings)?.tips,
     };
     let mut report = fold_or_plan(ctx, request, &opts, &["local-ref", "worktree-head"])?;
     if !warnings.is_empty() {

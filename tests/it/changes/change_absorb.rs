@@ -71,6 +71,57 @@ fn a_damaged_unrelated_change_is_named_and_does_not_stop_absorb() {
 }
 
 #[test]
+fn a_damaged_sibling_can_be_skipped_whether_open_or_abandoned() {
+    for abandon in [false, true] {
+        let (fx, _id, ws, text) = two_commit_change();
+        let (other, side) = start(&fx.path);
+        commit(&side, "sibling", "other", "work on another branch");
+        json(&fx.path, &["save", &other], 0);
+        let namespace = if abandon {
+            json(&fx.path, &["abandon", &other, "--discard"], 0);
+            "recovery"
+        } else {
+            "changes"
+        };
+        let name = format!("refs/stw/{namespace}/{other}/meta");
+        let blob = git(&fx.path, &["hash-object", "-w", "f"]);
+        git(&fx.path, &["update-ref", &name, &blob]);
+        stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
+        let doc = plan(&ws, &[]);
+        assert_eq!(doc["summary"]["absorbed"], 1, "{doc}");
+        assert!(doc["warnings"].to_string().contains(&other), "{doc}");
+    }
+}
+
+#[test]
+fn a_damaged_record_holding_the_stack_tip_stops_absorb() {
+    damaged_holder_stops_absorb("head");
+}
+
+#[test]
+fn a_damaged_record_with_a_predecessor_holding_the_stack_stops_absorb() {
+    damaged_holder_stops_absorb("pred/1");
+}
+
+fn damaged_holder_stops_absorb(suffix: &str) {
+    let (fx, _id, ws, text) = two_commit_change();
+    let (other, _) = start(&fx.path);
+    let name = format!("refs/stw/changes/{other}");
+    let held = if suffix == "head" { "HEAD" } else { "HEAD^" };
+    let tip = git(&ws, &["rev-parse", held]);
+    let blob = git(&fx.path, &["hash-object", "-w", "f"]);
+    git(&fx.path, &["update-ref", &format!("{name}/{suffix}"), &tip]);
+    git(&fx.path, &["update-ref", &format!("{name}/meta"), &blob]);
+    stage(&ws, "f", &with_line(&text, 3, "l03 folded"));
+    let doc = json(&ws, &["absorb", "--plan"], 1);
+    assert_eq!(doc["error"]["code"], "unreadable-record", "{doc}");
+    assert!(
+        doc["error"]["message"].to_string().contains(&other),
+        "{doc}"
+    );
+}
+
+#[test]
 fn the_stack_is_the_commits_of_the_change_and_no_more() {
     let (_fx, id, ws, text) = two_commit_change();
     stage(&ws, "f", &with_line(&text, 3, "l03 again"));
