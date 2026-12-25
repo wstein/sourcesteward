@@ -103,6 +103,47 @@ pub fn entry(ctx: &Ctx, commit: ObjectId, path: &[u8]) -> Result<Entry> {
     Ok(found.map(|e| (e.mode().value(), e.object_id())))
 }
 
+/// The entries in one directory, by their raw Git names.
+type Directory = BTreeMap<Vec<u8>, (gix::objs::tree::EntryMode, ObjectId)>;
+
+/// Index the immediate children of each visited directory once per proof.
+/// A missing file and a directory at that same path are different entries.
+#[derive(Default)]
+struct ProofTrees {
+    directories: BTreeMap<ObjectId, Directory>,
+}
+
+impl ProofTrees {
+    fn lookup(&mut self, ctx: &Ctx, mut tree: ObjectId, path: &[u8]) -> Result<Entry> {
+        let mut parts = path.split(|byte| *byte == b'/').peekable();
+        while let Some(name) = parts.next() {
+            let directory = match self.directories.entry(tree) {
+                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    let mut children = BTreeMap::new();
+                    for item in ctx.repo.find_tree(tree)?.iter() {
+                        let item = item?;
+                        children
+                            .insert(item.filename().to_vec(), (item.mode(), item.id().detach()));
+                    }
+                    slot.insert(children)
+                }
+            };
+            let Some(&(mode, object)) = directory.get(name) else {
+                return Ok(None);
+            };
+            if parts.peek().is_none() {
+                return Ok(Some((mode.value(), object)));
+            }
+            if !mode.is_tree() {
+                return Ok(None);
+            }
+            tree = object;
+        }
+        Ok(None)
+    }
+}
+
 /// The paths of the files that differ between two commits, without rename detection.
 pub fn changed_paths(ctx: &Ctx, old: ObjectId, new: ObjectId) -> Result<BTreeSet<Vec<u8>>> {
     use gix::diff::tree_with_rewrites::Change as Diff;
@@ -153,6 +194,7 @@ fn patch_ids(ctx: &Ctx, commits: &[ObjectId]) -> Result<Vec<ObjectId>> {
 /// Every commit has the same patch in `merge base..against`, and the same names and modes changed there.
 fn by_patch_id(
     ctx: &Ctx,
+    trees: &mut ProofTrees,
     base: ObjectId,
     head: ObjectId,
     against: ObjectId,
@@ -176,8 +218,10 @@ fn by_patch_id(
         return Ok(None);
     }
     // a patch id does not carry a mode
+    let root = |id| -> Result<ObjectId> { Ok(ctx.repo.find_commit(id)?.tree_id()?.detach()) };
+    let (base, head, against) = (root(base)?, root(head)?, root(against)?);
     for path in &paths {
-        let mode = |c| -> Result<Option<u16>> { Ok(entry(ctx, c, path)?.map(|e| e.0)) };
+        let mut mode = |c| -> Result<Option<u16>> { Ok(trees.lookup(ctx, c, path)?.map(|e| e.0)) };
         let after = mode(head)?;
         if mode(base)? != after && mode(against)? != after {
             return Ok(None);
@@ -200,15 +244,18 @@ pub fn proof(
         return Ok(Err("there is no merge base".to_string()));
     };
     let base = base.detach();
-    if let Some(commits) = by_patch_id(ctx, base, head, against)? {
+    let mut trees = ProofTrees::default();
+    if let Some(commits) = by_patch_id(ctx, &mut trees, base, head, against)? {
         return Ok(Ok(
             json!({"kind": "patch-id", "against": target, "commits": commits}),
         ));
     }
     let paths = changed_paths(ctx, base, head)?;
+    let head = ctx.repo.find_commit(head)?.tree_id()?.detach();
+    let target_tree = ctx.repo.find_commit(against)?.tree_id()?.detach();
     let mut differing = BTreeMap::new();
     for path in &paths {
-        if entry(ctx, head, path)? != entry(ctx, against, path)? {
+        if trees.lookup(ctx, head, path)? != trees.lookup(ctx, target_tree, path)? {
             differing.insert(path.clone(), ());
         }
     }
