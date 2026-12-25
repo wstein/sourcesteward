@@ -501,6 +501,11 @@ the three-way merge of the saved commits onto a commit below the new head gives 
 change out or adds one, or whose conflicts were settled in another way than the merge does, is not proved by this and is
 judged by the other rules.
 
+Save right after such a squash. When the target moved on and several commits are squashed with `git merge --squash`, and
+the worktree goes to the target and back to the new commit before the first save, the proof is not reached: the old head
+stays a second work head, `stw change save` warns, and `stw change land` refuses with `several-work-heads`. When the new
+head holds all of the work, `stw change repair ID --discard-head OLD` drops the old head; it keeps a backup.
+
 `stw change save` stores for each new head whether it replaces the old one (`supersedes`). A rewrite that the save
 did not recognise at that time (for example a rebase with conflict resolution followed by commits) leaves the old head
 as a second work head, and `stw change land` then refuses with `review-outdated` or `several-work-heads`. Later saves
