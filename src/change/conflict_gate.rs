@@ -82,6 +82,13 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
     ObjectId::from_hex(value.as_str()?.as_bytes()).ok()
 }
 
+/// A rebase observed in Git has no replay plan. It can be a rewrite
+/// of a squash that kept the unresolved content. Only a recorded replay
+/// by stw proves that we replaced the base and replayed the own work.
+fn replaces_base(fact: &serde_json::Value) -> bool {
+    fact["kind"] == "rebase" && fact["replayed"].is_array() && fact["resolves"].is_null()
+}
+
 /// The saved heads of one Change in order, each with the records (indexes into `records`) whose conflict it holds.
 /// `start` is what its base brought.
 fn walk(
@@ -132,18 +139,17 @@ fn walk(
                 if let Some(known) = heads.get(&stand) {
                     now = known.clone();
                 }
-                // A rebase replaces the old base. An inherited conflict stays
-                // with that stand if none of its holders came along. Looking for
-                // the exact resolution SHA would miss an amended lower Change.
-                // A squash or an amend is not evidence that the base moved.
-                if fact["kind"] == "rebase"
-                    && fact["replayed"].is_array()
-                    && fact["resolves"].is_null()
-                {
-                    for index in now.clone() {
-                        if records[index].change != change.id
-                            && held(ctx, &holders[index], new)?.is_none()
-                        {
+                // Recompute the inherited side in both directions. The new
+                // base can bring in a lower conflict for the first time, or
+                // it can replace it with an amended form of its resolution.
+                if replaces_base(fact) {
+                    for (index, record) in records.iter().enumerate() {
+                        if record.change == change.id {
+                            continue;
+                        }
+                        if held(ctx, &holders[index], new)?.is_some() {
+                            now.insert(index);
+                        } else {
                             now.remove(&index);
                         }
                     }
@@ -224,31 +230,23 @@ fn records(ctx: &Ctx) -> Result<&[Known]> {
         let heads = walk(ctx, &change, &records, &holders, &BTreeSet::new())?;
         add(&mut holders, heads)?;
     }
-    // a Change that was started on a head with a conflict has it too, whatever it does to the commits below
+    // The first pass found the heads of each conflict owner. An open Change
+    // can inherit a conflict at start or on a later recorded rebase, even if
+    // it also made a conflict of its own. A subsequent squash keeps it.
     if !records.is_empty() {
         for cid in ctx.ids(LIVE)? {
-            if own.contains(&cid) {
-                continue;
-            }
             let change = ctx.load(&cid)?;
-            let Some(base) = change.facts("base").next().and_then(|f| oid(&f["v"])) else {
-                continue;
-            };
-            if ctx.repo.try_find_header(base)?.is_none() || arrived(base)? {
-                continue;
-            }
             let mut start = BTreeSet::new();
-            for (index, commits) in holders.iter().enumerate() {
-                for commit in commits {
-                    if ctx.repo.try_find_header(*commit)?.is_some()
-                        && is_ancestor(&ctx.repo, *commit, base)?
-                    {
-                        start.insert(index);
-                        break;
+            if let Some(base) = change.facts("base").next().and_then(|f| oid(&f["v"])) {
+                if ctx.repo.try_find_header(base)?.is_some() && !arrived(base)? {
+                    for (index, commits) in holders.iter().enumerate() {
+                        if records[index].change != cid && held(ctx, commits, base)?.is_some() {
+                            start.insert(index);
+                        }
                     }
                 }
             }
-            if !start.is_empty() {
+            if !start.is_empty() || change.facts("edge").any(replaces_base) {
                 let heads = walk(ctx, &change, &records, &holders, &start)?;
                 add(&mut holders, heads)?;
             }

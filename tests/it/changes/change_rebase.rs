@@ -602,6 +602,11 @@ fn a_change_started_on_a_conflict_keeps_it_when_it_squashes_the_commit_away() {
         0,
     );
     land_refused(&fx, &above, "stacked");
+    upstream(&fx, "other", "later\n");
+    git(&top, &["rebase", "main"]);
+    let main = git(&fx.path, &["rev-parse", "main"]);
+    change(&top, &["save", &above, "--base", &main], 0);
+    land_refused(&fx, &above, "manual rebase of the squash");
 }
 
 #[test]
@@ -929,15 +934,39 @@ fn the_upper_change_leaves_the_conflict_when_its_base_is_replaced_after_resoluti
     }
 }
 
-#[test]
-fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
-    let (fx, lower, ws) = conflicted(
-        "f",
-        &FILE.replace("two", "mine"),
-        Some(&FILE.replace("two", "upstream")),
-    );
-    let conflict = git(&ws, &["rev-parse", "HEAD"]);
-    let (upper, above, _) = on_top(&fx, &conflict, "above");
+/// Inherit the conflict either at start, or when rebase first moves
+/// the upper Change onto the lower head. Then put it into one own commit.
+fn squash_inherited(binary: bool, at_start: bool) -> (Fx, String, String, PathBuf) {
+    let fx = repo();
+    let (path, mine, theirs) = if binary {
+        ("b", "\0mine".to_string(), "\0theirs".to_string())
+    } else {
+        (
+            "f",
+            FILE.replace("two", "mine"),
+            FILE.replace("two", "theirs"),
+        )
+    };
+    let (lower, _, head) = saved(&fx, path, &mine);
+    let mut existing = (!at_start).then(|| on_top(&fx, &head, "above"));
+    upstream(&fx, path, &theirs);
+    let conflict = change(&fx.path, &["rebase", &lower], 0);
+    assert_eq!(conflict["conflicted"], true, "{conflict}");
+    let (upper, above, _) = if let Some(top) = existing.take() {
+        change(&fx.path, &["rebase", &top.0], 0);
+        top
+    } else {
+        on_top(&fx, conflict["head"].as_str().unwrap(), "above")
+    };
+    let check = || {
+        let doc = change(&fx.path, &["show", &upper], 0);
+        assert_eq!(
+            doc["change"]["conflicts"],
+            serde_json::json!([format!("{path} (from {lower})")]),
+            "{doc}"
+        );
+    };
+    check();
     git(&above, &["reset", "--soft", "main"]);
     git(
         &above,
@@ -945,23 +974,42 @@ fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
     );
     let base = git(&fx.path, &["rev-parse", "main"]);
     change(&above, &["save", &upper, "--base", &base], 0);
-    let before = git(&above, &["rev-parse", "HEAD"]);
-    let marked = read(&above, "f");
-    upstream(&fx, "f", &FILE.replace("two", "later"));
-    for dry in [true, false] {
-        let mut args = vec!["rebase", &upper, "--onto", "main"];
-        if dry {
-            args.push("--dry-run");
+    check();
+    (fx, lower, upper, above)
+}
+
+#[test]
+fn a_squashed_conflict_is_in_the_replay_even_when_the_change_below_made_it() {
+    for at_start in [true, false] {
+        let (fx, lower, upper, above) = squash_inherited(false, at_start);
+        let before = git(&above, &["rev-parse", "HEAD"]);
+        let marked = read(&above, "f");
+        upstream(&fx, "f", &FILE.replace("two", "later"));
+        for dry in [true, false] {
+            let mut args = vec!["rebase", &upper, "--onto", "main"];
+            if dry {
+                args.push("--dry-run");
+            }
+            let refused = change(&fx.path, &args, 1);
+            assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
+            assert_eq!(
+                refused["error"]["next"],
+                format!("stw change resolve {lower}"),
+                "{refused}"
+            );
+            assert_eq!(git(&above, &["rev-parse", "HEAD"]), before);
+            assert_eq!(read(&above, "f"), marked);
         }
-        let refused = change(&fx.path, &args, 1);
-        assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
-        assert_eq!(
-            refused["error"]["next"],
-            format!("stw change resolve {lower}"),
-            "{refused}"
-        );
-        assert_eq!(git(&above, &["rev-parse", "HEAD"]), before);
-        assert_eq!(read(&above, "f"), marked);
+    }
+}
+
+#[test]
+fn a_squashed_binary_conflict_keeps_the_target_in_place_in_both_orders() {
+    for at_start in [true, false] {
+        let (fx, _, upper, _) = squash_inherited(true, at_start);
+        let before = git(&fx.path, &["rev-parse", "main"]);
+        land_refused(&fx, &upper, "binary from the Change below");
+        assert_eq!(git(&fx.path, &["rev-parse", "main"]), before);
     }
 }
 
