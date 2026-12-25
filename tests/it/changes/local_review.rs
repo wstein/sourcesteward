@@ -3310,13 +3310,39 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         .find(|row| row["id"] == active)
         .unwrap();
     assert_eq!(ready_row["phase"], "ready-to-land", "{partial}");
-    assert!(
-        partial["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["id"] == "G00000000001" && row["phase"] == "unknown")
-    );
+    assert!(partial["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == "G00000000001" && row["phase"] == "unknown"));
+    let active_unknown = || {
+        let doc = status();
+        assert!(
+            doc["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == active && item["phase"] == "unknown"),
+            "{doc}"
+        );
+    };
+    let pred = "refs/stw/changes/G00000000001/pred/1";
+    git(&fx.path, &["update-ref", pred, &other]);
+    active_unknown();
+    git(&fx.path, &["update-ref", "-d", pred]);
+
+    // The metadata is readable, but the prior tip of the edge is malformed.
+    // Its recorded new tip remains a possible parent even without a pred ref.
+    let broken = serde_json::json!({
+        "schema": 1, "id": "G00000000001",
+        "facts": [{"k": "edge", "old": "invalid", "new": other}],
+    });
+    fs::write(&invalid, broken.to_string()).unwrap();
+    let malformed = git(&fx.path, &["hash-object", "-w", invalid.to_str().unwrap()]);
+    let meta = "refs/stw/changes/G00000000001/meta";
+    git(&fx.path, &["update-ref", meta, &malformed]);
+    active_unknown();
+    git(&fx.path, &["update-ref", meta, &blob]);
     git(&fx.path, &["update-ref", damaged, &other]);
     assert!(
         status()["items"]
