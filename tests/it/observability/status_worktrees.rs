@@ -396,6 +396,21 @@ fn one_of_two_landed_commits_on_main_still_leaves_integration_work() {
 }
 
 #[test]
+fn a_commit_on_main_with_the_change_id_and_another_patch_does_not_discharge_the_landing() {
+    let fx = fixture();
+    let dir = add_wt(&fx.path, "int", "integ");
+    let (id, _) = saved_change(&fx.path);
+    change(&fx.path, &["land", &id, "--into", "integ"], 0);
+    commit(
+        &fx.path,
+        "other",
+        "other\n",
+        &format!("Another patch\n\nStw-Id: {id}"),
+    );
+    assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
+}
+
+#[test]
 fn a_branch_is_integration_only_while_it_has_landed_work_not_on_main() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
