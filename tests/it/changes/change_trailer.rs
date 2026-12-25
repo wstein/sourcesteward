@@ -504,17 +504,21 @@ fn the_commit_msg_hook_respects_configured_cleanup_for_issue_subjects() {
         .unwrap();
     assert_eq!(stripped.status.code(), Some(1), "{stripped:?}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), before);
-    let kept = std::process::Command::new("git")
-        .current_dir(&ws)
-        .env("GIT_EDITOR", r##"sh -c 'echo "#99 x" > "$1"' editor"##)
-        .args(["-c", "commit.cleanup=whitespace", "commit"])
-        .output()
-        .unwrap();
-    assert!(kept.status.success(), "{kept:?}");
-    assert_eq!(
-        git(&ws, &["log", "-1", "--format=%B"]),
-        format!("#99 x\n\nStw-Id: {id}")
-    );
+    for cleanup in ["whitespace", "scissors", "verbatim"] {
+        stage(&ws, cleanup);
+        let kept = std::process::Command::new("git")
+            .current_dir(&ws)
+            .env("GIT_EDITOR", r##"sh -c 'echo "#99 x" > "$1"' editor"##)
+            .args(["-c", &format!("commit.cleanup={cleanup}"), "commit"])
+            .output()
+            .unwrap();
+        assert!(kept.status.success(), "{cleanup}: {kept:?}");
+        assert_eq!(
+            git(&ws, &["log", "-1", "--format=%B"]),
+            format!("#99 x\n\nStw-Id: {id}"),
+            "{cleanup}"
+        );
+    }
 }
 
 #[test]
