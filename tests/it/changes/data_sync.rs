@@ -54,6 +54,7 @@ fn a_long_data_push_reports_the_refused_ref_and_the_error_from_git_first() {
         .output()
         .unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "failed", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(
         message.contains("quota exceeded") && message.contains("D-1:"),

@@ -337,13 +337,23 @@ pub(super) fn push(ctx: &Ctx, remote: &str) -> Result<Vec<String>> {
             sent.sort();
             Ok(sent)
         }
-        Err(GitError::Exit { stderr, .. }) if stderr.contains("rejected") => Err(Refusal::new(
+        // A server-side refusal (quota, hook or policy) is not evidence of
+        // divergence. Only Git's local porcelain rejection says to fetch first.
+        Err(GitError::Exit { stderr, .. }) if stderr.lines().any(push_diverged) => Err(Refusal::new(
             "divergent-record",
             format!("the remote holds a record that is not an ancestor of yours; nothing was sent: {stderr}"),
             "stw data fetch",
         )),
         Err(error) => Err(Refusal::failed(format!("push of the data store: {error}"))),
     }
+}
+
+fn push_diverged(line: &str) -> bool {
+    let mut fields = line.split('\t');
+    fields.next() == Some("!")
+        && fields
+            .nth(1)
+            .is_some_and(|summary| summary.starts_with("[rejected]"))
 }
 
 /// What a fetch did to the local records.
