@@ -1,5 +1,5 @@
 #!/bin/sh
-# stw change hook v1
+# stw change hook v2
 set -eu
 export LC_ALL=C
 
@@ -25,10 +25,23 @@ do
     [ ! -e "$admin/$operation" ] || exit 0
 done
 
+# commit -v appends a patch after a commented scissors line. Git knows
+# the comment prefix. The patch can contain both a subject and an old id.
+cut=$(printf '%s\n' '------------------------ >8 ------------------------' | git stripspace --comment-lines)
+above=$(awk -v cut="$cut" '$0 == cut { exit } { print }' < "$1")
+# Git sets GIT_EDITOR=: when there was no editor (for example -m).
+# Its default cleanup then keeps comments: "#12 fix" is a real subject.
+if [ "${GIT_EDITOR-}" = : ]; then
+    message=$(printf '%s\n' "$above" | git stripspace)
+else
+    message=$(printf '%s\n' "$above" | git stripspace --strip-comments)
+fi
+case "$message" in
+    ''|fixup!\ *|squash!\ *|amend!\ *) exit 0 ;;
+esac
 # Keep existing lines, even a foreign or malformed one: save diagnoses it.
-# Do not turn an empty message into a commit or change the subject of a fixup.
-if grep -iq '^[[:space:]]*Stw-Id:' "$1" || grep -Eq '^(fixup|squash|amend)! ' "$1"; then
+if printf '%s\n' "$above" | grep -iq '^[[:space:]]*Stw-Id:'; then
     exit 0
 fi
-[ -n "$(git stripspace --strip-comments < "$1")" ] || exit 0
+# Git inserts the trailer above the scissors and keeps the editor buffer.
 git interpret-trailers --no-divider --in-place --trailer "Stw-Id: $id" -- "$1"

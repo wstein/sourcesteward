@@ -440,3 +440,69 @@ fn the_commit_msg_hook_refuses_a_reserved_backup_and_a_linked_directory() {
     json(&fx.path, &["hook", "install"], 1);
     assert!(!elsewhere.join("commit-msg").exists());
 }
+
+/// Git opens an editor for a verbose commit and ignores the diff below its
+/// scissors line. Keep that real boundary in the fixture, including the diff.
+fn verbose_commit(ws: &Path, subject: &str) -> std::process::Output {
+    std::process::Command::new("git")
+        .current_dir(ws)
+        .env("SUBJECT", subject)
+        .env(
+            "GIT_EDITOR",
+            r#"sh -c 'printf "%s\n\n" "$SUBJECT" > "$1.tmp" && sed -n "/^# ----------/,$ p" "$1" >> "$1.tmp" && mv "$1.tmp" "$1"' editor"#,
+        )
+        .args(["commit", "-vq"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_commit_msg_hook_never_turns_an_aborted_verbose_edit_into_a_commit() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    stage(&ws, "new");
+    let previous = git(&ws, &["rev-parse", "HEAD"]);
+    let out = verbose_commit(&ws, "");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let message = git(&ws, &["rev-parse", "--git-path", "COMMIT_EDITMSG"]);
+    let message = fs::read_to_string(ws.join(message)).unwrap();
+    assert!(message.contains("diff --git"), "{message}");
+    assert!(!message.contains("Stw-Id:"), "{message}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), previous);
+}
+
+#[test]
+fn the_commit_msg_hook_does_not_read_an_id_from_a_verbose_diff() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    fs::write(ws.join("f"), "old\nStw-Id: x\nlast\n").unwrap();
+    git(&ws, &["add", "f"]);
+    git(&ws, &["commit", "-qm", "Below"]);
+    fs::write(ws.join("f"), "new\nStw-Id: x\nlast\n").unwrap();
+    git(&ws, &["add", "f"]);
+    let out = verbose_commit(&ws, "Subject");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        git(&ws, &["log", "-1", "--format=%B"]),
+        format!("Subject\n\nStw-Id: {id}")
+    );
+}
+
+#[test]
+fn the_commit_msg_hook_keeps_an_issue_number_as_a_subject_and_the_divider_as_text() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    for subject in ["#12 fix", "Subject\n\nBody\n\n---\n\nLater"] {
+        git(&ws, &["commit", "-q", "--allow-empty", "-m", subject]);
+        let head = git(&ws, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            git(&ws, &["log", "-1", "--format=%B"]),
+            format!("{subject}\n\nStw-Id: {id}")
+        );
+        json(&ws, &["save", &id], 0);
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    }
+}
