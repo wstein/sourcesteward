@@ -220,6 +220,51 @@ fn work_that_the_target_has_already_only_closes() {
 }
 
 #[test]
+fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    for i in 0..10_000 {
+        put(&ws, &format!("wide/sub/{i:05}"), "same\n");
+    }
+    git(&ws, &["rm", "-q", "a"]);
+    git(&ws, &["add", "wide"]);
+    wcommit(&ws, "wide");
+    json(&ws, &["save"], 0);
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["merge", "-q", "--squash", &tip]);
+    put(&fx.path, "other", "only here");
+    git(&fx.path, &["add", "-A"]);
+    git(&fx.path, &["commit", "-qm", "also other"]);
+    let check = |exit| {
+        git(&fx.path, &["update-ref", "refs/remotes/o/r", "main"]);
+        json(&fx.path, &["land", &id, "--into", "o/r", "--dry-run"], exit)
+    };
+    let before = std::time::Instant::now();
+    let match_all = check(0);
+    eprintln!("10,000 siblings, landing preview: {:?}", before.elapsed());
+    assert_eq!(match_all["proof"]["kind"], "tree", "{match_all}");
+    assert_eq!(
+        match_all["proof"]["paths"].as_array().unwrap().len(),
+        10_001
+    );
+    commit(&fx.path, "wide/sub/09999", "different", "last file differs");
+    let last = check(1);
+    assert!(
+        last["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("wide/sub/09999"),
+        "{last}"
+    );
+    git(&fx.path, &["restore", "--source=HEAD^", "wide/sub/09999"]);
+    fs::create_dir(fx.path.join("a")).unwrap();
+    commit(&fx.path, "a/file", "replacement", "directory in place of a");
+    let directory = check(1);
+    assert_eq!(directory["error"]["code"], "not-landed", "{directory}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), tip);
+}
+
+#[test]
 fn content_that_differs_is_not_taken_for_landed() {
     let fx = repo();
     git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
