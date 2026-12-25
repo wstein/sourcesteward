@@ -1203,6 +1203,8 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     let run = target.is_run();
     // a run writes every ref in one transaction first: what is refused there leaves every worktree as it is
     if run {
+        // no signal stops the transaction: half of it would leave lock files that no further undo gets past
+        let _held = crate::signals::hold();
         run_refs(&plan, &undo.rec, my).map_err(|(code, message, next)| {
             refuse(
                 code,
@@ -1435,6 +1437,8 @@ fn run_refs(plan: &Plan, undo: &Record, my: &Path) -> Result<(), (&'static str, 
             _ => {}
         }
     }
+    // a step of its own: `before-refs` is met again after the transaction, where signals are not held
+    kill_point("run-before-refs");
     kill_point("before-refs");
     journal::pause_point("before-refs");
     crate::change::apply_refs(my, &stands, refs, plan.cmd.name())

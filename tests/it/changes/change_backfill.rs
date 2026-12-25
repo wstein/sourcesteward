@@ -886,6 +886,27 @@ fn a_signal_while_apply_writes_does_not_stop_it_half_way() {
     }
 }
 
+#[test]
+fn a_signal_while_undo_or_redo_moves_the_records_does_not_stop_it_half_way() {
+    let (fx, _, _) = two_to_fill();
+    let before = refs(&fx);
+    apply(&fx, &[], 0);
+    let after = refs(&fx);
+    for (command, wanted) in [("undo", &before), ("redo", &after)] {
+        for step in ["run-before-refs", "run-after-refs"] {
+            let out = interrupted_at(&fx, &[command], step);
+            assert_eq!(out.status.code(), Some(0), "{command} {step}: {out:?}");
+            assert_eq!(&refs(&fx), wanted, "{command} {step}");
+            assert!(ref_locks(&fx).is_empty(), "{command} {step}");
+            // back to where this step started, for the next one
+            let other = if command == "undo" { "redo" } else { "undo" };
+            if step == "run-before-refs" {
+                top(&fx, other);
+            }
+        }
+    }
+}
+
 /// `--apply` paused between its plan and its write.
 fn paused_apply(fx: &Fx) -> (std::process::Child, std::path::PathBuf) {
     let release = fx.path.join(".git/release");
