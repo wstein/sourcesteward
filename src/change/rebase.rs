@@ -104,18 +104,12 @@ pub(super) fn require_clear(
     match membership::check_below(ctx, cid, change.base()?, change.head, tip, lower)? {
         Ok(passed) => Ok(passed),
         Err(blocker) => {
-            if let (Some(below), Why::Open(other)) = (lower, &blocker.why) {
-                let target = ctx.load(below)?;
-                if blocker.dropped
-                    && matches!(super::follows::of(ctx, &target),
-                        Some((super::follows::Target::Change(id), _)) if id == *other)
-                {
-                    return Err(Refusal::new(
-                        "base-not-landed",
-                        format!("{below} does not carry the latest head of {other}. Rebase {below} before moving {cid}"),
-                        format!("stw change rebase {below}"),
-                    ));
-                }
+            if let (Some(below), Why::Open(other)) = (&blocker.move_first, &blocker.why) {
+                return Err(Refusal::new(
+                    "base-not-landed",
+                    format!("{below} does not carry the latest head of {other}. Rebase {below} before moving {cid}"),
+                    format!("stw change rebase {below}"),
+                ));
             }
             if let Why::Elsewhere(other) = &blocker.why {
                 if onto.local && landed_ahead(ctx, other, &onto.name, tip).unwrap_or(false) {

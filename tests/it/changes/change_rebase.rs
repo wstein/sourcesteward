@@ -1043,3 +1043,46 @@ fn the_middle_change_must_first_carry_the_latest_lower_head() {
     change(&fx.path, &["rebase", &c], 0);
     assert_eq!(read(&top, "first"), "latest\n");
 }
+
+#[test]
+fn the_uppermost_change_points_to_the_first_missing_rebase_in_a_longer_stack() {
+    let fx = repo();
+    let (a, ws, first) = saved(&fx, "first", "old\n");
+    let (b, _, second) = on_top(&fx, &first, "second");
+    let (c, top, head) = on_top(&fx, &second, "third");
+    let (d, last, last_head) = on_top(&fx, &head, "fourth");
+    let amend = |what: &str| {
+        std::fs::write(ws.join("first"), what).unwrap();
+        git(&ws, &["commit", "-qa", "--amend", "--no-edit"]);
+        change(&ws, &["save", &a], 0);
+    };
+    amend("fixed\n");
+    change(&fx.path, &["rebase", &b], 0);
+    change(&fx.path, &["rebase", &c], 0);
+    let middle_head = git(&top, &["rev-parse", "HEAD"]);
+    amend("latest\n");
+    let refuse = |id: &str, first: &str, missing: &str| {
+        let refused = change(&fx.path, &["rebase", id], 1);
+        assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
+        assert_eq!(
+            refused["error"]["next"],
+            format!("stw change rebase {first}"),
+            "{refused}"
+        );
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(missing),
+            "{refused}"
+        );
+        assert_eq!(git(&last, &["rev-parse", "HEAD"]), last_head);
+    };
+    refuse(&d, &b, &a);
+    assert_eq!(git(&top, &["rev-parse", "HEAD"]), middle_head);
+    change(&fx.path, &["rebase", &b], 0);
+    refuse(&d, &c, &b);
+    change(&fx.path, &["rebase", &c], 0);
+    change(&fx.path, &["rebase", &d], 0);
+    assert_eq!(read(&last, "first"), "latest\n");
+}

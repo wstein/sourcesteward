@@ -154,6 +154,8 @@ pub(super) struct Blocker {
     pub commit: ObjectId,
     /// The commit would be left out by a replay; else it would reach the target with the work.
     pub dropped: bool,
+    /// If this replay is missing a recorded lower head, move this Change first.
+    pub move_first: Option<String>,
     pub why: Why,
 }
 
@@ -183,19 +185,22 @@ pub(super) struct Passed {
     pub left_out: Vec<String>,
 }
 
+#[derive(Default)]
+struct Stack {
+    carried: BTreeSet<String>,
+    /// (the first Change to rebase, the missing Change it follows).
+    gap: Option<(String, String)>,
+}
+
 /// Only an open Change that the new target carries may replace its recorded
 /// earlier work. A link to an unrelated head alone is not evidence. Stop at
 /// the first closed Change: from there the proof of landing applies as usual.
-fn stack_below(
-    ctx: &Ctx,
-    own: &str,
-    first: Option<&str>,
-    tip: ObjectId,
-) -> Result<BTreeSet<String>> {
-    let mut stack = BTreeSet::new();
+fn stack_below(ctx: &Ctx, own: &str, first: Option<&str>, tip: ObjectId) -> Result<Stack> {
+    let mut stack = Stack::default();
+    let mut previous = own.to_owned();
     let mut next = first.map(str::to_string);
     while let Some(id) = next {
-        if id == own || stack.contains(&id) {
+        if id == own || stack.carried.contains(&id) {
             return Err(super::Refusal::new(
                 "follows-cycle",
                 format!("the stack below {own} loops back to {id}"),
@@ -203,10 +208,16 @@ fn stack_below(
             ));
         }
         let below = ctx.load(&id)?;
-        if below.closed || !is_ancestor(&ctx.repo, below.head, tip)? {
+        if below.closed {
             break;
         }
-        stack.insert(id);
+        if !is_ancestor(&ctx.repo, below.head, tip)? {
+            // Stop the proof here. Only the diagnostic can use this missing link.
+            stack.gap = Some((previous, id));
+            break;
+        }
+        previous.clone_from(&id);
+        stack.carried.insert(id);
         next = match super::follows::of(ctx, &below) {
             Some((super::follows::Target::Change(cid), _)) => Some(cid),
             _ => None,
@@ -289,7 +300,7 @@ pub(super) fn check_below(
                 if !change.closed {
                     // When rebasing onto the Change below, its new head replaces its
                     // own earlier work. A trailer alone never authorizes a drop.
-                    if dropped && stack.contains(id) && listed.contains(&id) {
+                    if dropped && stack.carried.contains(id) && listed.contains(&id) {
                         replaced.insert(id.to_string());
                         continue;
                     }
@@ -333,8 +344,20 @@ pub(super) fn check_below(
                 }
             },
         };
+        let move_first = match (&stack.gap, &why) {
+            (Some((first, missing)), Why::Open(other))
+                if dropped
+                    && first != cid
+                    && missing == other
+                    && listed.contains(&other.as_str()) =>
+            {
+                Some(first.clone())
+            }
+            _ => None,
+        };
         return Ok(Err(Blocker {
             commit,
+            move_first,
             dropped,
             why,
         }));
