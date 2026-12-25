@@ -508,6 +508,153 @@ fn the_commit_msg_hook_keeps_an_issue_number_as_a_subject_and_the_divider_as_tex
 }
 
 #[test]
+fn the_commit_msg_hook_keeps_autosquash_subjects_unchanged() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    for subject in ["fixup! Old", "squash! Old", "amend! Old"] {
+        git(&ws, &["commit", "-q", "--allow-empty", "-m", subject]);
+        assert_eq!(git(&ws, &["log", "-1", "--format=%B"]), subject);
+    }
+}
+
+#[test]
+fn the_commit_msg_hook_skips_other_operations_in_the_linked_worktree() {
+    let fx = fixture();
+    let (_, ws) = start(&fx.path);
+    json(&fx.path, &["hook", "install"], 0);
+    let admin = std::path::PathBuf::from(git(&ws, &["rev-parse", "--absolute-git-dir"]));
+    let msg = ws.join("a message");
+    fs::write(&msg, "Unchanged\n").unwrap();
+    for marker in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "sequencer",
+        "rebase-merge",
+        "rebase-apply",
+    ] {
+        let path = admin.join(marker);
+        fs::write(&path, "active\n").unwrap();
+        let out = std::process::Command::new(fx.path.join(".git/hooks/commit-msg"))
+            .current_dir(&ws)
+            .arg(&msg)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{marker}: {out:?}");
+        assert_eq!(fs::read_to_string(&msg).unwrap(), "Unchanged\n", "{marker}");
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn the_commit_msg_hook_refuses_a_real_custom_path_without_touching_either_directory() {
+    let fx = fixture();
+    let bin = crate::common::tempdir();
+    let own = fx.path.join("custom hooks");
+    fs::create_dir(&own).unwrap();
+    let custom = own.join("commit-msg");
+    fs::write(&custom, "keep").unwrap();
+    // Git passes -c to its subcommand. No config file is written or changed.
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_stw"),
+        bin.path().join("git-test-stw-hook"),
+    )
+    .unwrap();
+    let mut paths = vec![bin.path().to_path_buf()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(paths).unwrap();
+    for action in ["status", "install", "remove"] {
+        let out = std::process::Command::new("git")
+            .current_dir(&fx.path)
+            .env("PATH", &path)
+            .arg("-c")
+            .arg(format!("core.hooksPath={}", own.display()))
+            .args(["test-stw-hook", "change", "hook", action, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(action != "status")),
+            "{out:?}"
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["writes"], serde_json::json!([]));
+        let note = if action == "status" {
+            assert_eq!(doc["state"], "blocked", "{doc}");
+            assert_eq!(doc["hooks_path"], own.to_str().unwrap(), "{doc}");
+            &doc["reason"]
+        } else {
+            assert_eq!(doc["error"]["code"], "hook-blocked", "{doc}");
+            &doc["error"]["message"]
+        };
+        let note = note.as_str().unwrap();
+        assert!(
+            note.contains("src/change/commit-msg.sh") && note.contains(own.to_str().unwrap()),
+            "{note}"
+        );
+        assert!(!fx.path.join(".git/hooks/commit-msg").exists());
+        assert_eq!(fs::read_to_string(&custom).unwrap(), "keep");
+    }
+}
+
+#[test]
+fn the_commit_msg_hook_refuses_a_missing_original() {
+    blocked_original(true);
+}
+
+#[test]
+fn the_commit_msg_hook_refuses_a_disabled_original() {
+    blocked_original(false);
+}
+
+fn blocked_original(missing: bool) {
+    let fx = fixture();
+    let dir = fx.path.join(".git/hooks");
+    let file = dir.join("commit-msg");
+    let backup = dir.join("commit-msg.stw-original");
+    fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    json(&fx.path, &["hook", "install", "--chain"], 0);
+    let installed = fs::read(&file).unwrap();
+    if missing {
+        fs::remove_file(&backup).unwrap();
+    } else {
+        fs::set_permissions(&backup, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let status = json(&fx.path, &["hook", "status"], 0);
+    assert_eq!(status["state"], "blocked", "{status}");
+    let out = std::process::Command::new(&file)
+        .current_dir(&fx.path)
+        .arg("message")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    for action in ["install", "remove"] {
+        json(&fx.path, &["hook", action], 1);
+        assert_eq!(fs::read(&file).unwrap(), installed);
+    }
+}
+
+#[test]
+fn the_commit_msg_hook_does_not_enable_a_disabled_existing_hook() {
+    let fx = fixture();
+    let file = fx.path.join(".git/hooks/commit-msg");
+    fs::write(&file, "#!/bin/sh\nexit 42\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(json(&fx.path, &["hook", "status"], 0)["state"], "blocked");
+    for args in [
+        &["hook", "install"][..],
+        &["hook", "install", "--chain"],
+        &["hook", "remove"],
+    ] {
+        json(&fx.path, args, 1);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "#!/bin/sh\nexit 42\n");
+    }
+    assert_eq!(fs::metadata(file).unwrap().permissions().mode() & 0o111, 0);
+}
+
+#[test]
 fn the_commit_msg_hook_upgrades_and_removes_plain_and_chained_v1_without_rechaining() {
     // The exact script and wrapper distributed in v1, independent of the current generator.
     let old = include_str!("../../../src/change/commit-msg-v1.txt");
