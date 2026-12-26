@@ -2,7 +2,9 @@
 //! (D-20261223-156). The one place for readers.
 //!
 //! A record lists a commit through its `commits` facts (written when it lands: the numbers on the target) or because
-//! the commit lies on a walk from its head, predecessors or kept commits down to a base.
+//! the commit lies on a walk from its head, predecessors or kept commits down to a base. A commit of a default
+//! branch counts on such a walk only when its message names the change, it is the head, or it lies between the head and
+//! the last base of a landed change.
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 

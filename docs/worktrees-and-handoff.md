@@ -304,12 +304,15 @@ and leave the command's exit status unchanged.
 
 The records decide; the `Stw-Id` line counts only for a commit that no record lists. A record lists a commit when the
 commit lies on the first-parent line from its head, a predecessor or a kept commit down to a base, or when its change
-landed with it: closing a change as `landed` (by `land` or `reconcile`) writes a fact
+landed with it. A walk can run on into a default branch (local or remote-tracking); there it lists only a commit whose own
+`Stw-Id` line names the change, the head of the change, and what a landed change holds from its head down to its last
+base. Closing a change as `landed` (by `land` or
+`reconcile`) writes a fact
 `{"k":"commits","v":[SHA,...],"target":REF,"why":"land"|"reconcile"}` with the numbers its commits have on the target.
 The landed list holds the commits of the target above the base that
 name this change and no other. A commit without a `Stw-Id` line is never listed; a landing names such commits of its
 work (`possibly work of this change`, the first five in text, all in JSON `unlisted`), for after a rebase by hand they
-can be commits of others; the walk of the closed record still finds them. A squash merge
+can be commits of others. On a default branch a walk lists of them only the head of a change and what lies between the head and the last base of a landed one. A squash merge
 whose commit has no line closes without a list: that commit belongs to no change.
 A landed list counts before the saved work of another record. `stw change show HASH`, `reconcile`, `stw topic plan`
 and the worktree report read this order. `save`, `land`, `prepare` and `rewrite` still refuse a commit of the change

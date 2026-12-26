@@ -639,3 +639,137 @@ fn many_rebased_changes_do_not_claim_a_commit_of_main() {
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
+
+/// A record whose head, kept, replaced or predecessor tip lies on top of commits of main: the walk from it passes
+/// main down to the base. There only the commit that names the change counts.
+#[test]
+fn a_walk_into_main_claims_only_commits_that_name_the_change() {
+    for (fact, main_ref) in [
+        ("kept", None),
+        ("edge", None),
+        ("pred", None),
+        ("head", None),
+        ("kept", Some("refs/remotes/origin/main")),
+    ] {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        commit(&ws, "one", "1\n", "one");
+        json(&fx.path, &["save", &id], 0);
+        let base = git(&fx.path, &["rev-parse", "HEAD"]);
+        let tree = git(&fx.path, &["rev-parse", "HEAD^{tree}"]);
+        let on = |parent: &str, message: &str| {
+            git(
+                &fx.path,
+                &["commit-tree", &tree, "-p", parent, "-m", message],
+            )
+        };
+        let plain = on(&base, "main without a line");
+        let named = on(&plain, &format!("main with the line\n\nStw-Id: {id}"));
+        let other = on(&named, &format!("main of another\n\nStw-Id: {TRAILER_ID}"));
+        // work of the change that no default branch holds
+        let work = on(&other, "old work without a line");
+        match main_ref {
+            // only the remote-tracking branch holds the commits
+            Some(name) => git(&fx.path, &["update-ref", name, &other]),
+            None => git(&fx.path, &["reset", "-q", "--hard", &other]),
+        };
+        if fact == "pred" || fact == "head" {
+            let leaf = if fact == "pred" { "pred/1" } else { "head" };
+            let name = format!("refs/stw/changes/{id}/{leaf}");
+            git(&fx.path, &["update-ref", &name, &work]);
+        } else {
+            let mut meta = record(&fx, &id);
+            let entry = if fact == "kept" {
+                json!({"k": "kept", "at": 1, "v": work})
+            } else {
+                json!({"k": "edge", "at": 1, "kind": "amend", "old": work})
+            };
+            meta["facts"].as_array_mut().unwrap().push(entry);
+            let file = fx.path.join(".git/walk.json");
+            std::fs::write(&file, meta.to_string()).unwrap();
+            let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+            let name = format!("refs/stw/changes/{id}/meta");
+            git(&fx.path, &["update-ref", &name, &blob]);
+        }
+        let case = format!("{fact} {main_ref:?}");
+        for hash in [&plain, &other] {
+            let doc = json(&fx.path, &["show", hash], 1);
+            assert_eq!(doc["error"]["code"], "no-change", "{case}: {doc}");
+        }
+        for (hash, via) in [
+            (&named, json!(["record", "trailer"])),
+            (&work, json!(["record"])),
+        ] {
+            let doc = json(&fx.path, &["show", hash], 0);
+            assert_eq!(doc["change"]["id"], id.as_str(), "{case}: {doc}");
+            assert_eq!(doc["lookup"]["via"], via, "{case}: {doc}");
+        }
+    }
+}
+
+/// Old landed work has no line: from the head down to the last base it stays the change's. Below that base, and for a
+/// change that did not land, a walk into main claims nothing.
+#[test]
+fn a_landed_change_keeps_the_commits_down_to_its_last_base() {
+    // `adrift`: landed, but the head does not stand on the last base of the record
+    for case in ["landed", "adrift", "open", "abandoned"] {
+        let status = if case == "adrift" { "landed" } else { case };
+        let fx = fixture();
+        let root = git(&fx.path, &["rev-parse", "HEAD"]);
+        let tree = git(&fx.path, &["rev-parse", "HEAD^{tree}"]);
+        let on = |parent: &str, message: &str| {
+            git(
+                &fx.path,
+                &["commit-tree", &tree, "-p", parent, "-m", message],
+            )
+        };
+        let below = on(&root, "main below the change");
+        let base = on(&below, "last base");
+        let one = on(&base, "one without a line");
+        let two = on(&one, "two without a line");
+        let three = on(&two, "three without a line");
+        git(&fx.path, &["reset", "-q", "--hard", &three]);
+        // a kept tip on top of the older main commit: its walk runs down to the first base
+        let old = on(&below, "old work");
+        let last = if case == "adrift" {
+            on(&root, "elsewhere")
+        } else {
+            base.clone()
+        };
+        let meta = json!({"schema": 1, "id": TRAILER_ID, "facts": [
+            {"k": "status", "v": status},
+            {"k": "base", "v": root},
+            {"k": "base", "v": last},
+            {"k": "kept", "v": old},
+        ]});
+        let file = fx.path.join(".git/landed.json");
+        std::fs::write(&file, meta.to_string()).unwrap();
+        let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+        let space = if status == "open" {
+            "changes"
+        } else {
+            "recovery"
+        };
+        for (leaf, value) in [("head", &three), ("meta", &blob)] {
+            let name = format!("refs/stw/{space}/{TRAILER_ID}/{leaf}");
+            git(&fx.path, &["update-ref", &name, value]);
+        }
+        for hash in [&one, &two] {
+            let exit = i32::from(case != "landed");
+            let doc = json(&fx.path, &["show", hash], exit);
+            if case == "landed" {
+                assert_eq!(doc["change"]["id"], TRAILER_ID, "{case}: {doc}");
+            } else {
+                assert_eq!(doc["error"]["code"], "no-change", "{case}: {doc}");
+            }
+        }
+        for hash in [&base, &below] {
+            let doc = json(&fx.path, &["show", hash], 1);
+            assert_eq!(doc["error"]["code"], "no-change", "{case}: {doc}");
+        }
+        for hash in [&three, &old] {
+            let doc = json(&fx.path, &["show", hash], 0);
+            assert_eq!(doc["change"]["id"], TRAILER_ID, "{case}: {doc}");
+        }
+    }
+}

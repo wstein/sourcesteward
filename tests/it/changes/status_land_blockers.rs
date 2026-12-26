@@ -432,3 +432,18 @@ fn a_child_of_an_unlanded_base_says_waiting_for_base() {
     );
     assert_eq!(item["land_blocker_next"], format!("stw change land {parent}"), "{item}");
 }
+
+#[test]
+fn a_walk_of_another_record_into_main_does_not_hide_the_commit_count() {
+    let fx = fixture();
+    let (other, _) = start(&fx.path);
+    let (id, _ws, head) = cleared(&fx);
+    // main holds the work, and an earlier form of the other change lies on top of it
+    git(&fx.path, &["reset", "-q", "--hard", &head]);
+    let tree = format!("{head}^{{tree}}");
+    let old = git(&fx.path, &["commit-tree", &tree, "-p", &head, "-m", "old"]);
+    let pred = format!("refs/stw/changes/{other}/pred/1");
+    git(&fx.path, &["update-ref", &pred, &old]);
+    let item = row(&fx, &id);
+    assert_eq!(item["commit_count"], 1, "{item}");
+}

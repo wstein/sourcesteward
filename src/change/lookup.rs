@@ -2,9 +2,11 @@
 //!
 //! A record lists a commit when the commit lies on the first-parent line from the head of the change or
 //! from one of its predecessors down to the base (at most [`WALK_LIMIT`] commits from each). That is
-//! the proof. A trailer `Stw-Id: ID` in the last paragraph of the message is a claim that anyone can
-//! write: it names a change only for a commit that no record lists, and it is shown beside the record
-//! in every case.
+//! the proof. Below the head, what a default branch holds is listed that way only when its message names
+//! the change (or it is work of a landed change, from its head down to its last base): a walk from a kept or
+//! replaced head runs on into the history of that branch. A trailer `Stw-Id: ID` in
+//! the last paragraph of the message is otherwise a claim that anyone can write: it names a change only
+//! for a commit that no record lists, and it is shown beside the record in every case.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gix::bstr::ByteSlice;
@@ -12,8 +14,9 @@ use gix::ObjectId;
 
 use super::membership::{Membership, Source};
 use super::store::{Change, Ctx, CLOSED, LIVE};
-use super::{id, printable, Refusal, Result};
+use super::{defaults, id, printable, Refusal, Result};
 use crate::output::short;
+use crate::repo::shallow_boundary;
 
 /// Commits that the walk from one tip of a change looks at.
 const WALK_LIMIT: usize = 200;
@@ -174,6 +177,78 @@ fn find_commit(ctx: &Ctx, hex: &str) -> Result<Commit> {
 pub(super) struct WalkMemo {
     tips: HashMap<String, Vec<ObjectId>>,
     parents: HashMap<ObjectId, Option<ObjectId>>,
+    /// What the default branches hold, local and remote-tracking; read when a walk first needs it.
+    on_default: Option<HashSet<ObjectId>>,
+}
+
+/// May a walk of the record list `commit`? The head of the change is the record's own word, and so is what a landed
+/// change holds from its head down to its last base. Any other commit of a default branch needs a `Stw-Id` line that
+/// names the change. `deadline` bounds the first read of the default branches.
+fn may_list(
+    ctx: &Ctx,
+    change: &Change,
+    commit: ObjectId,
+    deadline: Option<std::time::Instant>,
+    memo: &mut WalkMemo,
+) -> Result<bool> {
+    if commit == change.head {
+        return Ok(true);
+    }
+    let found = ctx.repo.find_commit(commit)?;
+    if trailer_ids(found.message_raw()?).contains(&change.id) {
+        return Ok(true);
+    }
+    let held = match &mut memo.on_default {
+        Some(held) => held,
+        unread => unread.insert(on_default_branches(ctx, deadline)?),
+    };
+    Ok(!held.contains(&commit) || landed_work(ctx, change, commit, memo)?)
+}
+
+/// Is `commit` work of a landed change: on the first-parent line from its head down to its last base? A head whose
+/// line does not reach that base holds none.
+fn landed_work(ctx: &Ctx, change: &Change, commit: ObjectId, memo: &mut WalkMemo) -> Result<bool> {
+    if change.status() != "landed" {
+        return Ok(false);
+    }
+    let Ok(last) = change.base() else {
+        return Ok(false);
+    };
+    let mut current = change.head;
+    let mut found = false;
+    for _ in 0..WALK_LIMIT {
+        if current == last {
+            return Ok(found);
+        }
+        found |= current == commit;
+        match first_parent(ctx, current, memo) {
+            Some(Some(parent)) => current = parent,
+            _ => break,
+        }
+    }
+    Ok(false)
+}
+
+/// Every commit that a default branch reaches; a shallow clone ends where git ends it.
+fn on_default_branches(
+    ctx: &Ctx,
+    deadline: Option<std::time::Instant>,
+) -> Result<HashSet<ObjectId>> {
+    let names = defaults::default_names(ctx)?;
+    let mut next = defaults::default_tips(ctx, &names)?;
+    next.extend(defaults::remote_default_tips(ctx, &names)?);
+    let shallow = shallow_boundary(&ctx.repo)?;
+    let mut held = HashSet::new();
+    while let Some(id) = next.pop() {
+        if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+            return Err(Refusal::failed("recorded ownership walk is incomplete"));
+        }
+        if !held.insert(id) || shallow.contains(&id) {
+            continue;
+        }
+        next.extend(ctx.repo.find_commit(id)?.parent_ids().map(|p| p.detach()));
+    }
+    Ok(held)
 }
 
 /// Where the walks of a record start (head, predecessors, replaced heads, kept commits) and where they end (every
@@ -216,7 +291,7 @@ pub(super) fn tips_and_bases(
     Ok((tips, bases))
 }
 
-/// The commits that one walk of a record lists, from each tip down to a base along first parents.
+/// The commits that one walk of a record lists, from each tip down to a base along first parents (see [`may_list`]).
 pub(super) fn walked(ctx: &Ctx, change: &Change, memo: &mut WalkMemo) -> Result<Vec<ObjectId>> {
     change.base()?;
     let (tips, bases) = tips_and_bases(ctx, change, memo)?;
@@ -230,7 +305,9 @@ pub(super) fn walked(ctx: &Ctx, change: &Change, memo: &mut WalkMemo) -> Result<
             let Some(parent) = first_parent(ctx, current, memo) else {
                 break;
             };
-            out.push(current);
+            if may_list(ctx, change, current, None, memo)? {
+                out.push(current);
+            }
             match parent {
                 Some(parent) => current = parent,
                 None => break,
@@ -275,6 +352,10 @@ pub(super) fn lists_before(
         true
     };
     let (tips, bases) = tips_and_bases(ctx, change, memo)?;
+    // a commit that cannot be read is left to the walk, which says that it is incomplete
+    if ctx.repo.has_object(wanted) && !may_list(ctx, change, wanted, deadline, memo)? {
+        return Ok(false);
+    }
     for tip in tips {
         let mut current = tip;
         // Status may prove an unrelated tip absent even when its recorded
@@ -417,6 +498,35 @@ mod tests {
     use super::*;
 
     const ID: &str = "K7M39QW2X4TB";
+
+    #[test]
+    fn the_read_of_the_default_branches_stops_at_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let author = gix::actor::SignatureRef {
+            name: "T".into(),
+            email: "t@example.com".into(),
+            time: "0 +0000",
+        };
+        let tree = repo.empty_tree().id().detach();
+        let tip = repo
+            .commit_as(
+                author,
+                author,
+                "refs/heads/main",
+                "one",
+                tree,
+                None::<ObjectId>,
+            )
+            .unwrap()
+            .detach();
+        let Ok(ctx) = Ctx::open(dir.path()) else {
+            panic!("the new repository opens");
+        };
+        let past = std::time::Instant::now();
+        assert!(on_default_branches(&ctx, Some(past)).is_err());
+        assert!(on_default_branches(&ctx, None).is_ok_and(|held| held.contains(&tip)));
+    }
 
     #[test]
     fn a_trailer_value_of_12_to_64_characters_is_an_id() {
