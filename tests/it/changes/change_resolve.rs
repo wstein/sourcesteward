@@ -69,7 +69,8 @@ fn undo(ws: &Path, verb: &str) {
 #[test]
 fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     let (fx, id, ws) = conflicted();
-    change(&fx.path, &["resolve", &id], 0);
+    let first = change(&fx.path, &["resolve", &id], 0);
+    assert_eq!(first["rerere_files"], serde_json::json!([]));
     solve(&ws, "f", "both\n");
     change(&fx.path, &["resolve", &id, "--done"], 0);
     let base = git(&fx.path, &["rev-parse", "main^"]);
@@ -79,13 +80,21 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     commit(&top, "f", &FILE.replace("two", "mine"), "Same conflict");
     change(&top, &["save", upper], 0);
     change(&fx.path, &["rebase", upper, "--onto", "main"], 0);
-    let reused = change(&top, &["resolve", upper], 0);
+    let reused = change(&fx.path, &["resolve", upper], 0);
     assert_eq!(reused["resolved_by_rerere"], 1, "{reused}");
     let op = reused["operation"].as_str().unwrap();
     assert_eq!(reused["undo"], format!("stw undo {op}"));
     assert_eq!(reused["rerere_files"], serde_json::json!(["f"]));
+    let wrong = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["undo", op, "--force", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(wrong.status.code(), Some(1), "{wrong:?}");
+    let refusal: Value = serde_json::from_slice(&wrong.stdout).unwrap();
+    assert_eq!(refusal["error"]["code"], "foreign-operation", "{refusal}");
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .current_dir(&top)
+        .current_dir(reused["undo_worktree"].as_str().unwrap())
         .args(["undo", op])
         .output()
         .unwrap();
@@ -93,11 +102,36 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     for _ in 0..2 {
         let open = change(&top, &["resolve", upper], 0);
         assert_eq!(open["resolved_by_rerere"], 0, "{open}");
+        assert_eq!(open["rerere_files"], serde_json::json!([]));
         assert!(read(&top, "f").contains("STW conflict"));
     }
     solve(&top, "f", "chosen again\n");
     change(&top, &["resolve", upper, "--done"], 0);
     assert_eq!(read(&top, "f"), FILE.replace("two", "chosen again"));
+}
+
+#[test]
+fn rerere_lists_only_the_written_file_when_another_file_still_needs_an_answer() {
+    let fx = repo();
+    upstream(&fx, "g", "base\n");
+    let (a, a_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (b, b_ws) = super::change::start(&fx.path);
+    std::fs::write(b_ws.join("g"), "other\n").unwrap();
+    commit(&b_ws, "f", &FILE.replace("two", "mine"), "Both files");
+    change(&b_ws, &["save", &b], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    upstream(&fx, "g", "new\n");
+    change(&fx.path, &["rebase", &a], 0);
+    change(&fx.path, &["resolve", &a], 0);
+    solve(&a_ws, "f", "known\n");
+    change(&fx.path, &["resolve", &a, "--done"], 0);
+    change(&fx.path, &["rebase", &b], 0);
+    let open = change(&fx.path, &["resolve", &b], 0);
+    assert_eq!(open["rerere_files"], serde_json::json!(["f"]), "{open}");
+    assert_eq!(open["files"][0]["markers"], false, "{open}");
+    assert_eq!(open["files"][1]["markers"], true, "{open}");
+    assert_eq!(read(&b_ws, "f"), FILE.replace("two", "known"));
+    assert!(read(&b_ws, "g").contains("STW conflict"));
 }
 
 #[test]
@@ -136,6 +170,7 @@ fn rerere_restores_each_hunk_in_the_new_context_and_combines_separate_examples()
     assert!(shown.contains("resolved by rerere: 1"), "{shown}");
     assert!(shown.contains("  wrote: f"), "{shown}");
     assert!(shown.contains("undo: stw undo save-"), "{shown}");
+    assert!(shown.contains(&format!(" in {}", c_ws.display())), "{shown}");
     assert_eq!(
         read(&c_ws, "f"),
         FILE.replace("two", "lower")
@@ -574,6 +609,10 @@ fn a_damaged_view_is_refused_and_nothing_is_written() {
         view.replacen("<<<<<<<", "<<<<<", 1),
     ] {
         std::fs::write(ws.join("f"), &damaged).unwrap();
+        let open = change(&fx.path, &["resolve", &id], 0);
+        assert_eq!(open["files"][0]["damaged"], true, "{open}");
+        let shown = text(&stw(&fx.path, &["resolve", &id]));
+        assert!(shown.contains("damaged"), "{shown}");
         refused(
             &fx.path,
             &["resolve", &id, "--done"],
@@ -582,6 +621,10 @@ fn a_damaged_view_is_refused_and_nothing_is_written() {
         assert_eq!(read(&ws, "f"), damaged);
     }
     std::fs::remove_file(ws.join("f")).unwrap();
+    let missing = change(&fx.path, &["resolve", &id], 0);
+    assert_eq!(missing["files"][0]["missing"], true, "{missing}");
+    let shown = text(&stw(&fx.path, &["resolve", &id]));
+    assert!(shown.contains("--done f"), "{shown}");
     let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-confirm");
     assert!(message.contains("f"), "{message}");
 }

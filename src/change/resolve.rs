@@ -1059,32 +1059,38 @@ fn describe(
     for file in files {
         // A partial replay may have solved every block in just this file.
         // Solved text files still need no explicit path after --done.
-        let markers = file.view.as_ref().is_some_and(|document| {
+        let state = file.view.as_ref().and_then(|document| {
             let path = worktree.path.join(&file.path);
             if worktree.closed_to_git(&file.path)
                 || !path.symlink_metadata().is_ok_and(|m| m.is_file())
             {
-                return false;
+                return None;
             }
-            std::fs::read(path)
-                .is_ok_and(|bytes| matches!(document.read_back(&bytes), Err(Refused::Open(_))))
+            let bytes = std::fs::read(path).ok()?;
+            Some(document.read_back(&bytes).map(|_| ()))
         });
-        if markers {
-            let _ = writeln!(
-                report.text,
-                "  {}: replace every marker block by the wanted text",
-                file.shown()
-            );
-        } else if file.view.is_some() {
-            let _ = writeln!(report.text, "  {}: check the solution", file.shown());
-        } else {
-            named.push(shell_word(&file.path));
-            let _ = writeln!(
-                report.text,
-                "  {}: no marker blocks; make the file what it should be (or delete it) and name it after --done",
-                file.shown()
-            );
-        }
+        let mut row = json!({"path": file.path, "markers": false});
+        let action = match state {
+            Some(Ok(())) => "check the solution",
+            Some(Err(Refused::Open(_))) => {
+                row["markers"] = json!(true);
+                "replace every marker block by the wanted text"
+            }
+            Some(Err(Refused::Mismatch)) => {
+                row["damaged"] = json!(true);
+                "damaged marker block or changed context; restore the context and change only the blocks"
+            }
+            None => {
+                named.push(shell_word(&file.path));
+                if file.view.is_some() {
+                    row["missing"] = json!(true);
+                    "missing or no longer a regular file; name it after --done"
+                } else {
+                    "no marker blocks; make the file what it should be (or delete it) and name it after --done"
+                }
+            }
+        };
+        let _ = writeln!(report.text, "  {}: {action}", file.shown());
         for (label, side) in file.labels() {
             match side {
                 Some(side) => {
@@ -1095,7 +1101,7 @@ fn describe(
                 }
             }
         }
-        rows.push(json!({"path": file.path, "markers": markers}));
+        rows.push(row);
     }
     let done = match named.is_empty() {
         true => format!("stw change resolve {cid} --done"),
@@ -1135,6 +1141,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     let worktree = Worktree::of(ctx, &change)?;
     let mut report = Report::new("opened");
     report.field("resolved_by_rerere", json!(0));
+    report.field("rerere_files", json!([]));
     if let Some(note) = note {
         let (Some(at), Some(record)) = (oid(&note["commit"]), oid(&note["record"])) else {
             return Err(Refusal::failed(
@@ -2264,7 +2271,18 @@ fn finish(
     if let Some(operation) = &operation {
         report.field("operation", json!(operation));
         report.field("undo", json!(format!("stw undo {operation}")));
-        let _ = writeln!(report.text, "undo: stw undo {operation}");
+        // A single saved stand belongs to the Change worktree. A stack
+        // belongs to the checkout where the run began, even after a resume.
+        if let Ok(Some(record)) = journal::load(&ctx.repo, operation) {
+            report.field("undo_worktree", json!(record.worktree));
+            let _ = writeln!(
+                report.text,
+                "undo: stw undo {operation} in {}",
+                display_text(&record.worktree)
+            );
+        } else {
+            let _ = writeln!(report.text, "undo: stw undo {operation}");
+        }
     }
     let fresh = Ctx::open(&ctx.top)?;
     let change = fresh.load(&cid)?;

@@ -1288,7 +1288,9 @@ unknown blocks keeps the known answers in the worktree and the other blocks as n
 the session leaves all edits in place. `--done` still requires every marker to be solved. The JSON field
 `resolved_by_rerere` counts paths with at least one answer from Git, including when showing that open
 session again. The text lists the paths written by rerere (`rerere_files` in JSON). When a solution moves
-the saved stand, the report gives the operation ID and the command to undo it (`operation` and `undo`).
+the saved stand, the report gives the operation ID, the command to undo it and the worktree in which
+to run it (`operation`, `undo` and `undo_worktree`). For a single Change, run the command in its worktree,
+even when you ran `resolve` from the main checkout. For a stack, use the checkout that started the operation.
 If replay could not finish while the original session was still open, `rerere_refusal`
 explains why.
 
