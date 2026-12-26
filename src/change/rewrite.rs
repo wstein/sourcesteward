@@ -88,16 +88,16 @@ fn change_of(ctx: &Ctx, message: &[u8]) -> Result<String> {
         .lines()
         .rev()
         .find_map(|line| line.strip_prefix("Stw-Id: ").map(str::to_string));
-    match named {
-        // a landed or abandoned Change is found too, to be refused as closed
-        Some(cid)
-            if ctx.ids(super::store::LIVE)?.contains(&cid)
-                || ctx.ids(super::store::CLOSED)?.contains(&cid) =>
-        {
-            Ok(cid)
+    if let Some(cid) = named {
+        // A closed Change is found too, to be refused as closed. A listing can miss a
+        // record during a ref replacement, so read the whole id by its own name.
+        for namespace in [super::store::LIVE, super::store::CLOSED] {
+            if let Some((id, _)) = ctx.whole_id(namespace, &cid, "/meta")? {
+                return Ok(id);
+            }
         }
-        _ => save::current_id(ctx),
     }
+    save::current_id(ctx)
 }
 
 /// The commits from `target` up to `head` along single parents, oldest first.
