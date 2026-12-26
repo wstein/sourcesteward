@@ -318,6 +318,8 @@ pub enum Op {
     /// `--no-prune-tags` keeps `fetch.pruneTags` / `remote.origin.pruneTags` from deleting a local tag (a plan
     /// must not delete one). Same transports as `FetchOrigin`.
     FetchOriginNoPruneTags,
+    /// Read the advertised default branch and tip without updating any refs.
+    OriginHead,
     /// `git submodule sync -- <path>` in the superproject: rewrites the submodule's `remote.origin.url` and the
     /// superproject's `submodule.<name>.url` from `.gitmodules`. Local, no network (`stw sync --submodules`).
     SubmoduleSync {
@@ -969,6 +971,7 @@ impl Op {
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
+            | Op::OriginHead
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
             | Op::DataPush { .. }
@@ -1061,6 +1064,15 @@ impl Op {
                 // the first one); the option does
                 "--upload-pack=git-upload-pack",
                 "origin",
+            ]),
+            Op::OriginHead => v(&[
+                "ls-remote",
+                "--symref",
+                "--exit-code",
+                "--upload-pack=git-upload-pack",
+                "--",
+                "origin",
+                "HEAD",
             ]),
             Op::FetchOriginNoPruneTags => v(&[
                 "fetch",
@@ -1382,6 +1394,7 @@ impl Op {
             Op::FetchOrigin
             | Op::FetchOriginPrune { .. }
             | Op::FetchOriginNoPruneTags
+            | Op::OriginHead
             | Op::FetchPullHead { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
@@ -1471,9 +1484,10 @@ impl Op {
     /// Value of `GIT_ALLOW_PROTOCOL` of the child. The `stw add` operations are local: no transport at all.
     fn allow_protocol(&self) -> &'static str {
         match self {
-            Op::FetchOrigin | Op::FetchOriginPrune { .. } | Op::FetchOriginNoPruneTags => {
-                "file:ssh:git:http:https"
-            }
+            Op::FetchOrigin
+            | Op::FetchOriginPrune { .. }
+            | Op::FetchOriginNoPruneTags
+            | Op::OriginHead => "file:ssh:git:http:https",
             Op::PublishBranch { .. }
             | Op::PushFastForward { .. }
             | Op::DeleteRemoteBranch { .. }

@@ -16,7 +16,11 @@ fn raises_only_the_gitlink_after_fetch() {
             .output()
             .unwrap();
         assert_eq!(out.status.success(), ok, "{args:?} {out:?}");
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        if exe == "git" {
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        } else {
+            String::from_utf8(out.stderr).unwrap()
+        }
     };
     let git = |args: &[&str]| run("git", args, true);
     git(&["init", "-b", "main"]);
@@ -84,7 +88,47 @@ fn raises_only_the_gitlink_after_fetch() {
         "remote.origin.fetch",
         "+refs/heads/*:refs/remotes/origin/*",
     ]);
-    raise(&["--dry-run"], true);
+    let mapping = |value: &str| {
+        git(&[
+            "-C",
+            "projects/demo",
+            "config",
+            "remote.origin.fetch",
+            value,
+        ])
+    };
+    mapping("refs/heads/*:refs/remotes/origin/*");
+    let no_force = raise(&["--dry-run"], false);
+    assert!(no_force.contains("fetch mapping"), "{no_force}");
+    mapping("+refs/heads/*:refs/remotes/origin/*");
+    let remote_head = |branch: &str| git(&["-C", "remote.git", "symbolic-ref", "HEAD", branch]);
+    remote_head("refs/heads/side");
+    let stale = raise(&["--dry-run"], false);
+    assert!(stale.contains("default branch"), "{stale}");
+    remote_head("refs/heads/main");
+
+    let snapshot = || {
+        let mut files = std::collections::BTreeMap::new();
+        for name in [
+            ".git/index",
+            ".git/HEAD",
+            ".git/refs/heads/main",
+            ".gitmodules",
+            "projects/demo/.git",
+        ] {
+            files.insert(name, std::fs::read(dir.path().join(name)).unwrap());
+        }
+        (
+            files,
+            git(&["show-ref"]),
+            git(&["-C", "projects/demo", "show-ref"]),
+            git(&["status", "--porcelain"]),
+        )
+    };
+    let before = snapshot();
+    let warning = raise(&["--dry-run"], true);
+    assert_eq!(before, snapshot());
+    assert!(warning.contains("CI status unknown"), "{warning}");
     git(&[
         "-C",
         "projects/demo",
@@ -101,7 +145,19 @@ fn raises_only_the_gitlink_after_fetch() {
     git(&["add", "other"]);
     raise(&[], false);
     git(&["reset"]);
+    let key = dir.path().join("signer");
+    run(
+        "ssh-keygen",
+        &["-q", "-t", "ed25519", "-N", "", "-f", key.to_str().unwrap()],
+        true,
+    );
+    git(&["config", "user.signingkey", key.to_str().unwrap()]);
+    git(&["config", "gpg.format", "ssh"]);
+    git(&["config", "commit.gpgsign", "true"]);
     raise(&[], true);
+    assert!(git(&["cat-file", "commit", "HEAD"]).contains("gpgsig -----BEGIN SSH SIGNATURE-----"));
+    let same = raise(&[], false);
+    assert!(same.contains("already at"), "{same}");
     assert_eq!(git(&["rev-parse", "HEAD:projects/demo"]), new);
     raise(&["--to", &old], false);
     assert_eq!(git(&["-C", "projects/demo", "rev-parse", "HEAD"]), local);

@@ -60,11 +60,9 @@ fn raise(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) ->
         .plumbing()
         .strings_by("remote", Some("origin".into()), "fetch")
         .unwrap_or_default();
-    if specs.len() != 1
-        || specs[0].to_string().trim_start_matches('+') != "refs/heads/*:refs/remotes/origin/*"
-    {
+    if specs.len() != 1 || specs[0].to_string() != "+refs/heads/*:refs/remotes/origin/*" {
         return Err(Error::repository(
-            "expected the standard origin fetch mapping for all branches",
+            "expected the standard origin fetch mapping +refs/heads/*:refs/remotes/origin/*",
         ));
     }
     let client = crate::github::Client::from_env();
@@ -80,6 +78,7 @@ fn raise(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) ->
         .ok_or_else(|| Error::repository("no origin default branch"))?;
     let tip =
         repo::resolve(&sub, &branch).ok_or_else(|| Error::repository("missing origin tip"))?;
+    verify_origin(&dir, &branch, tip)?;
     let target = match to {
         Some(id) => gix::ObjectId::from_hex(id.as_bytes())
             .map_err(|_| Error::usage("--to needs a full commit id"))?,
@@ -91,7 +90,10 @@ fn raise(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) ->
             "target is outside the origin default branch",
         ));
     }
-    if old == target || !repo::is_ancestor(&sub, old, target)? {
+    if old == target {
+        return Err(Error::repository("gitlink already at the target commit"));
+    }
+    if !repo::is_ancestor(&sub, old, target)? {
         return Err(Error::repository(
             "target must descend from the current gitlink",
         ));
@@ -167,5 +169,24 @@ fn raise(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) ->
     lock.commit()
         .map_err(|e| Error::repository(format!("commit {id} made but index update failed: {e}")))?;
     println!("committed {id}");
+    Ok(())
+}
+
+/// A fetch may leave stale remote-tracking refs, including origin/HEAD.
+/// Require the server to advertise the same branch and object together.
+fn verify_origin(dir: &std::path::Path, branch: &str, tip: gix::ObjectId) -> Result<()> {
+    use crate::git_runner::{self, Op};
+    let output = git_runner::shared()
+        .run(dir, Op::OriginHead)
+        .map_err(|e| Error::repository(e.to_string()))?;
+    let name = branch
+        .strip_prefix("refs/remotes/origin/")
+        .ok_or_else(|| Error::repository("invalid origin default branch"))?;
+    let expected = format!("ref: refs/heads/{name}\tHEAD\n{tip}\tHEAD\n");
+    if output.stdout != expected.as_bytes() {
+        return Err(Error::repository(
+            "origin default branch or tip differs from the fetched tracking ref; check origin/HEAD",
+        ));
+    }
     Ok(())
 }
