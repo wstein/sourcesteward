@@ -314,3 +314,24 @@ fn a_commit_after_a_checkout_of_the_base_is_no_replacement() {
     assert_eq!(edge["old"], old.as_str(), "{edge}");
     assert_eq!(edge["supersedes"], false, "{edge}");
 }
+
+#[test]
+fn an_expired_reflog_does_not_make_a_local_rewrite_a_foreign_move() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let base = git(&ws, &["rev-parse", "HEAD"]);
+    own(&ws, "a", "mine\n", "feat: original");
+    own(&ws, "b", "more\n", "feat: more");
+    json(&ws, &["save", &id], 0);
+    git(&ws, &["reset", "--soft", &base]);
+    git(
+        &ws,
+        &["commit", "-qm", &format!("feat: folded\n\nStw-Id: {id}")],
+    );
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    // The latest entry was expired and the log still names older work.
+    git(&ws, &["reflog", "delete", "HEAD@{0}"]);
+    let saved = json(&ws, &["save", &id], 0);
+    assert_eq!(saved["kind"], "rewrite", "{saved}");
+    assert_eq!(saved["new_head"], tip);
+}

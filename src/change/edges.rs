@@ -153,15 +153,18 @@ fn moving(subject: &str) -> bool {
             && subject.ends_with(": Fast-forward"))
 }
 
-/// `work`: this worktree created the commit; `foreign`: HEAD only moved there; `unknown`: no reflog.
+/// `work`: this worktree created the commit; `foreign`: HEAD only moved there; `unknown`: no reflog entry for this head.
 fn origin(sha: ObjectId, log: &[Entry]) -> &'static str {
-    if log.is_empty() {
-        "unknown"
-    } else if log.iter().any(|e| e.new == sha && !moving(&e.subject)) {
-        "work"
-    } else {
-        "foreign"
+    // Expiration can remove just the entries for this head. Only a recorded move
+    // to the requested commit is evidence of a foreign checkout.
+    let mut origin = "unknown";
+    for entry in log.iter().filter(|e| e.new == sha) {
+        if !moving(&entry.subject) {
+            return "work";
+        }
+        origin = "foreign";
     }
+    origin
 }
 
 /// Patch ids of the commits, oldest first; a commit without a patch (merge, empty) has none.
