@@ -37,10 +37,14 @@ landing, without a topic branch.
   to inspect saved commits.
 - Set `STW_ACTOR` to identify the caller before starting a Change. The deprecated `STW_AGENT` alias warns.
   JSON includes `actor` alongside the deprecated `agent` field.
+- `stw change path ID` prints the worktree path. `stw change diff --since-review` compares with the last
+  nonzero Code-Review vote, including a negative vote.
+- `stw push` moves the default branch forward only. Preview outgoing commits with `stw push --plan`.
+  The workspace settings file must authorize the origin before private records can be sent.
 - `stw sync` fetches public records under `refs/stw/data` from origin. `stw push --data` sends the default branch
   first and then public records. With `--all`, projects go before the workspace.
 - `stw --version` includes the target operating system and architecture.
-- `stw gitlink raise` checks ancestry against origin and commits the updated submodule pointer locally.
+- `stw repo bump` checks ancestry against origin and commits the updated submodule pointer locally.
 - **Local review.** `stw review start`, `post`, `comment`, `resolve`, `status` and `inbox` review a Change in the
   repository. A CLEAR vote is bound to the exact head and carries over a proven pure rebase.
 - **Changelog per Change.** `stw review start` can propose an entry (`--changelog`, `--changelog-skip`).
@@ -65,11 +69,17 @@ See [Review and watch](review-and-watch.md).
 ## Breaking changes since 0.6.0
 
 - `stw absorb` is removed. Use `stw change absorb`, which also works on your own branch without a Change.
-- The command group `stw workspace` is now `stw worktree`, without an alias. `worktree-plan` and
-  `worktree-apply` are `add-plan` and `add-apply`. JSON fields and error codes say `worktree` instead of
+- The `workspace` command group is now `stw worktree`, without an alias. The former plan and apply
+  commands now use the names `add-plan` and `add-apply`. JSON fields and error codes say `worktree` instead of
   `workspace`. The worktree JSON schema version rises from 1 to 2.
 
 ## Changes since 0.7.0-dev builds
+
+- Replace `stw change set --follows` with `stw change restack ID --onto TARGET`.
+- Replace `stw data push` with `stw push --data`, which also sends the default branch.
+- Without a terminal, `stw change start`, `rebase` and `restack` require a caller even for previews
+  (`actor-required`). This also applies to `save`, `prepare` and `rewrite reword` when replacing a head
+  with a current CLEAR. Different values for `STW_ACTOR` and `STW_AGENT` cause `actor-conflict`.
 
 - `stw change` uses JSON schema version 3.
 - `stw change land` and `abandon` move the whole worktree, ignored files included, to `.worktrees/.trash/` instead
@@ -91,7 +101,7 @@ See [Review and watch](review-and-watch.md).
 ### Changes
 
 - `stw change reconcile` closes open Changes whose work is on the target already. `stw sync` does this too.
-- `stw change set` renames a Change (`--name`), postpones it (`--postponed`), and records what it follows, a work item
+- `stw change set` renames a Change (`--name`), postpones it (`--postponed`), and records a work item
   and a topic. `change list` filters by label, work item and topic and shows unsaved counts.
 - `prepare`, `land` and `publish` save outstanding commits first and refuse when a save would leave commits out.
 - Commits of a Change carry an `Stw-Id` trailer. `save` adds a missing one; `stw change hook install` sets up an
