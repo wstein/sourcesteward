@@ -207,6 +207,9 @@ pub(super) fn save_reporting(
         }
     };
     let lacking = stamp::missing(ctx, &cid, stamp_base, head)?;
+    if !lacking.is_empty() || head != change.head {
+        local_review::protect_clear(ctx, &change, "save")?;
+    }
     let mut stamped = None;
     if !lacking.is_empty() && !dry_run {
         let done = stamp::apply(ctx, &cid, stamp_base, head, &path)?;

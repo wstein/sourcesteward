@@ -711,6 +711,7 @@ fn run_in(ws: &std::path::Path, args: &[&str], kill: Option<&str>) -> std::proce
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
     command
         .current_dir(ws)
+        .envs((args.get(1) == Some(&"rebase")).then_some(("STW_ACTOR", "script")))
         .args(args)
         .stdin(std::process::Stdio::null());
     if let Some(step) = kill {

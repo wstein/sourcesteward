@@ -1035,6 +1035,7 @@ fn restack_undo_recovers_when_all_saved_heads_moved_before_the_first_checkout() 
     let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .env("STW_ACTOR", "script")
         .args(["change", "restack", &a])
         .output()
         .unwrap();
@@ -2440,6 +2441,7 @@ fn restack_autostash_pins_both_worktrees_across_an_interruption_and_undo() {
         let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
             .current_dir(&fx.path)
             .env("STW_UNDO_KILL_AT", point)
+            .env("STW_ACTOR", "script")
             .args(["change", "restack", &a, "--autostash"])
             .output()
             .unwrap();
@@ -2516,6 +2518,7 @@ fn late_obstruction(point: &str, tracked: bool) {
         )
         .env("STW_UNDO_PAUSE_AT", point)
         .env("STW_UNDO_PAUSE_FILE", &wait)
+        .env("STW_ACTOR", "script")
         .args(["change", "restack", &b, "--autostash", "--json"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -2664,6 +2667,7 @@ fn exercise_park(case: &str) {
             },
         )
         .env("STW_UNDO_PAUSE_FILE", &wait)
+        .env("STW_ACTOR", "script")
         .args(["change", "restack", &a, "--autostash", "--json"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

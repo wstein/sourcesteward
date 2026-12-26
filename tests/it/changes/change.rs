@@ -43,11 +43,19 @@ pub(crate) fn fixture() -> Fx {
     fx
 }
 
+fn caller(args: &[&str]) -> Option<(&'static str, &'static str)> {
+    match args.first().copied()? {
+        "start" => Some(("STW_ACTOR", "human")),
+        "restack" | "rebase" => Some(("STW_ACTOR", "script")),
+        _ => None,
+    }
+}
+
 pub(crate) fn stw(dir: &Path, args: &[&str]) -> Output {
     assert!(dir.is_absolute(), "unconfined");
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
-        .envs((args.first() == Some(&"start")).then_some(("STW_ACTOR", "human")))
+        .envs(caller(args))
         .stdin(Stdio::null())
         .arg("change")
         .args(args)
@@ -118,7 +126,7 @@ pub(crate) fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
         .env("PATH", path)
-        .envs((args.first() == Some(&"start")).then_some(("STW_ACTOR", "human")))
+        .envs(caller(args))
         .stdin(Stdio::null())
         .arg("change")
         .args(args)

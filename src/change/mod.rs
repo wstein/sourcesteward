@@ -197,10 +197,28 @@ fn open_place(
     Ctx::open(&dir)
 }
 
+fn require_move_actor(action: &str) -> Result<()> {
+    claim::Who::caller(claim::Role::Author)
+        .map(|_| ())
+        .ok_or_else(|| {
+            Refusal::usage(
+                "actor-required",
+                format!("set STW_ACTOR before {action} so a review can be carried to the new head"),
+                format!("STW_ACTOR=script stw change {action} --help"),
+            )
+        })
+}
+
 fn execute(
     args: ChangeArgs,
     repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> Result<Report> {
+    // A rebase can auto-save or stash before the replay. Check the preview and the write alike.
+    match &args.command {
+        Some(ChangeCommand::Rebase { .. }) => require_move_actor("rebase")?,
+        Some(ChangeCommand::Restack { .. }) => require_move_actor("restack")?,
+        _ => {}
+    }
     let ctx = open_place(args.place, "stw change", repository)?;
     match args.command {
         None => overview(&ctx, args.all, &[], None, None),

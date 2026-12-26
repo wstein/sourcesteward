@@ -1835,6 +1835,41 @@ pub(in crate::change) fn public_result(
     })
 }
 
+/// An unnamed caller cannot record a carry. Check the saved head before a rewrite can replace it.
+pub(in crate::change) fn protect_clear(
+    ctx: &Ctx,
+    change: &Change,
+    action: &str,
+) -> crate::change::Result<()> {
+    let Err(missing) = super::super::require_move_actor(action) else {
+        return Ok(());
+    };
+    let checked = (|| -> Result<bool> {
+        let Some(tip) = store::tip(ctx, &change.id)? else {
+            return Ok(false);
+        };
+        let history = store::read(&ctx.repo, &change.id, Some(tip))?;
+        let subject = Subject::load(ctx, change.clone())?;
+        let review = Review::from_subject(ctx, &subject, &history)?;
+        Ok(subject
+            .versions
+            .last()
+            .is_some_and(|&ps| ps.head == change.head && review.overview(ps).ready()))
+    })();
+    match checked {
+        Ok(true) => Err(missing),
+        Ok(false) => Ok(()),
+        Err(issue) => Err(crate::change::Refusal::new(
+            "review-unreadable",
+            format!(
+                "the review cannot be read ({}: {})",
+                issue.code, issue.message
+            ),
+            format!("stw review status {}", change.id),
+        )),
+    }
+}
+
 /// Is a review of the saved head requested and not yet answered with a CLEAR or findings?
 pub(in crate::change) fn pending_request(ctx: &Ctx, cid: &str) -> crate::change::Result<bool> {
     let checked = (|| -> Result<bool> {

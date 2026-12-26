@@ -107,6 +107,16 @@ earlier blob (`git log -g` on the ref, or the op log), or close the Change and s
 
 ### Carry over a pure rebase by itself
 
+Set `STW_ACTOR` before `stw change restack` or `stw change rebase`, including
+`--onto` and `--dry-run`. A terminal supplies `human`. Without a caller these
+commands refuse with `actor-required` (exit 2) before an auto-save, stash or replay.
+
+A current CLEAR, including a carried one, also requires a caller before
+`save` records a different head or stamps commits, `prepare` rebases, or
+`rewrite reword` plans or applies a new message. The same check applies to
+`save --dry-run`. A save with an unchanged head and no stamps and a prepare
+without a rebase keep the current review.
+
 `stw change prepare` (after its rebase) and `stw change save` (when the saved edge is a `rebase` or a `rewrite`,
 also with `--base REV`) try `stw review carry` for the new head, as the agent named by `STW_ACTOR`. There is no
 option that skips or relaxes a condition. The CLEAR of the directly preceding patch set carries only when all of

@@ -229,6 +229,7 @@ fn two_restack_at_once_cannot_close_a_circle() {
         .stderr(Stdio::piped())
         .env("STW_UNDO_PAUSE_AT", "before-meta-ref")
         .env("STW_UNDO_PAUSE_FILE", &pause)
+        .env("STW_ACTOR", "script")
         .args(["change", "restack", &one, "--onto", &two, "--json"])
         .spawn()
         .unwrap();
@@ -241,6 +242,7 @@ fn two_restack_at_once_cannot_close_a_circle() {
         .current_dir(&fx.path)
         .stdin(Stdio::null())
         .env("STW_CHANGE_MOVE_WAIT", "1")
+        .env("STW_ACTOR", "script")
         .args(["change", "restack", &two, "--onto", &one, "--json"])
         .output()
         .unwrap();

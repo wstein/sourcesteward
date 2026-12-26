@@ -1658,6 +1658,7 @@ pub fn prepare(
         let plan = if is_ancestor(&ctx.repo, old, head)? {
             None
         } else {
+            super::local_review::protect_clear(ctx, &change, "prepare")?;
             Some(plan_rebase(
                 ctx, &change, &place, head, old, &target, false,
             )?)

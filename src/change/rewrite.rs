@@ -267,6 +267,7 @@ pub(super) fn run(ctx: &Ctx, request: Request) -> Result<Report> {
             )
         })?;
     let cid = change_of(ctx, ctx.repo.find_commit(target)?.message_raw()?)?;
+    local_review::protect_clear(ctx, &ctx.load(&cid)?, "rewrite reword")?;
     let lock = request.apply.then(|| ctx.lock(&cid)).transpose()?;
     let plan = make(ctx, &request, cid, target)?;
     if !request.apply {
