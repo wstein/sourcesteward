@@ -14,7 +14,7 @@ mod conflict_gate;
 mod conflict_records;
 mod data;
 mod push;
-pub(crate) use push::{PushArgs,run as run_push};
+pub(crate) use push::{run as run_push, PushArgs};
 mod data_cmd;
 mod defaults;
 mod doctor;
