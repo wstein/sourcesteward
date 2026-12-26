@@ -1,0 +1,19 @@
+{
+  "changelog": {
+    "text": "Inspect saved Changes with stw change diff, log and path. Compare against carried reviews with --since-review, or redirect diff --raw for an exact patch."
+  },
+  "commits": [
+    "b2b3d2523793e3b7124233380e7dbd182544b73d",
+    "558936510a4a1ff379aa8bbfcb74687f8b9e995c",
+    "93395c2ef5ee8c4042d9959bd56fe59b06d76c91",
+    "129ca683d264c34ee8e6de95a7c589dce72e3c5f"
+  ],
+  "head": "b2b3d2523793e3b7124233380e7dbd182544b73d",
+  "id": "ZXZBMGSHRWPM6",
+  "review": {
+    "head": "b2b3d2523793e3b7124233380e7dbd182544b73d",
+    "reviewer": "claude-rev-inspect",
+    "verdict": "clear"
+  },
+  "v": 1
+}
