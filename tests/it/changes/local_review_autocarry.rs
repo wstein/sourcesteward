@@ -230,7 +230,7 @@ fn a_carry_does_not_cover_a_head_that_came_after_it() {
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
     assert_carried(&fx, &id, &report, &old, 1);
     commit(&ws, "more.txt", "more\n", "More work");
-    change(&ws, &["save", &id], 0);
+    run(&ws, "terra-1", &["change", "save", &id], 0);
     let added = git(&ws, &["rev-parse", "HEAD"]);
     let refused = land_reviewed(&fx, &id, &added, &tip, 1);
     assert_eq!(refused["error"]["code"], "review-required");
@@ -370,7 +370,7 @@ fn findings_and_a_clear_of_an_older_head_are_not_carried() {
         &ws2,
         &["commit", "-q", "--amend", "-m", "Work one, reworded"],
     );
-    change(&ws2, &["save", &id], 0);
+    run(&ws2, "terra-1", &["change", "save", &id], 0);
     let second = git(&ws2, &["rev-parse", "HEAD"]);
     assert_ne!(first, second);
     let tip = advance(&fx, "upstream", "one\n");
@@ -401,7 +401,7 @@ fn work_added_after_a_carry_is_not_carried_by_the_next_rebase() {
     assert_carried(&fx, &id, &report, &old, 1);
     let carried = report["head"].as_str().unwrap().to_owned();
     commit(&ws, "more.txt", "more\n", "More work");
-    change(&ws, &["save", &id], 0);
+    run(&ws, "terra-1", &["change", "save", &id], 0);
     let added = git(&ws, &["rev-parse", "HEAD"]);
     let second = advance(&fx, "upstream2", "two\n");
     let report = prepare(&fx, "terra-1", &id, &added, &second);
@@ -446,25 +446,155 @@ fn save_carries_after_a_git_rebase_that_it_recognizes() {
     review(&fx.path, "terra-1", &["check", &id], 0);
 }
 
+fn unnamed(repo: &Path, args: &[&str], exit: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_remove("STW_AGENT")
+        .env_remove("STW_ACTOR")
+        .stdin(std::process::Stdio::null())
+        .arg("change")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    if exit == 2 {
+        assert_eq!(doc["error"]["code"], "actor-required", "{doc}");
+        assert!(doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("STW_ACTOR"));
+        assert_eq!(doc["writes"], serde_json::json!([]));
+    }
+    doc
+}
+
 #[test]
-fn save_without_an_agent_name_carries_nothing() {
+fn unnamed_stack_moves_refuse_before_autosave_even_in_the_preview() {
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "work", "work\n", "Work");
+    let before = crate::common::tree_snapshot(&fx.path);
+    for action in ["rebase", "restack"] {
+        for extra in [&[][..], &["--onto", "main"]] {
+            for preview in [true, false] {
+                let mut args = vec![action, &id];
+                args.extend_from_slice(extra);
+                if preview {
+                    args.push("--dry-run");
+                }
+                unnamed(&fx.path, &args, 2);
+                assert_eq!(crate::common::tree_snapshot(&fx.path), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn unnamed_rewrites_are_allowed_before_a_clear() {
+    let fx = lines_fixture();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "a", "one\n", "One");
+    unnamed(&ws, &["save", &id], 0);
+    let args = ["rewrite", "reword", &head, "-m", "New heading"];
+    let plan = unnamed(&ws, &args, 0);
+    let mut apply = args.to_vec();
+    apply.extend(["--apply", "--plan-sum", plan["plan_sum"].as_str().unwrap()]);
+    unnamed(&ws, &apply, 0);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let tip = advance(&fx, "upstream", "one\n");
+    git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
+    unnamed(&ws, &["save", &id, "--dry-run"], 0);
+    unnamed(&ws, &["save", &id], 0);
+}
+
+#[test]
+fn unnamed_prepare_only_refuses_a_rebase_of_a_clear() {
+    let fx = lines_fixture();
+    let (id, _, head) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "one\n");
+    let before = crate::common::tree_snapshot(&fx.path);
+    unnamed(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            TARGET,
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &tip,
+        ],
+        2,
+    );
+    assert_eq!(crate::common::tree_snapshot(&fx.path), before);
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+}
+
+#[test]
+fn unnamed_prepare_without_replay_keeps_a_clear() {
+    let fx = lines_fixture();
+    let (id, ws, head) = cleared(&fx);
+    let base = git(&ws, &["rev-parse", "HEAD^"]);
+    git(&fx.path, &["update-ref", TARGET, &base]);
+    unnamed(
+        &fx.path,
+        &[
+            "prepare",
+            &id,
+            "--into",
+            TARGET,
+            "--expect-head",
+            &head,
+            "--expect-target",
+            &base,
+        ],
+        0,
+    );
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+}
+
+#[test]
+fn unnamed_reword_checks_the_review_before_planning_and_applying() {
+    let fx = lines_fixture();
+    let (id, ws, head) = cleared(&fx);
+    let args = ["rewrite", "reword", &head, "-m", "New heading"];
+    let sum = run(
+        &ws,
+        "terra-1",
+        &["change", "rewrite", "reword", &head, "-m", "New heading"],
+        0,
+    )["plan_sum"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before = crate::common::tree_snapshot(&fx.path);
+    unnamed(&ws, &args, 2);
+    let mut apply = args.to_vec();
+    apply.extend(["--apply", "--plan-sum", &sum]);
+    unnamed(&ws, &apply, 2);
+    assert_eq!(crate::common::tree_snapshot(&fx.path), before);
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+}
+
+#[test]
+fn unnamed_save_of_a_rewrite_preserves_the_clear() {
     let fx = lines_fixture();
     let (id, ws, _) = cleared(&fx);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let tip = advance(&fx, "upstream", "one\n");
     git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
-    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .current_dir(&ws)
-        .env_remove("STW_AGENT")
-        .stdin(std::process::Stdio::null())
-        .args(["change", "save", &id, "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let saved: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(saved["carry"]["carried"], false, "{saved}");
-    assert_eq!(saved["carry"]["reason"], "unknown-agent");
-    assert_eq!(version(&fx, &id, 1)["verdict"], "no-review");
+    let before = crate::common::tree_snapshot(&fx.path);
+    for args in [vec!["save", id.as_str(), "--dry-run"], vec!["save", &id]] {
+        unnamed(&ws, &args, 2);
+        assert_eq!(crate::common::tree_snapshot(&fx.path), before);
+    }
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+    let saved = run(&ws, "terra-1", &["change", "save", &id], 0);
+    assert_eq!(saved["carry"]["carried"], true);
+    assert_eq!(version(&fx, &id, 1)["verdict"], "clear-carried");
 }
 
 #[test]
@@ -1095,7 +1225,7 @@ fn change_inspect_carried_clear_is_the_baseline_after_rebase_and_more_work() {
     let args = ["diff", &id, "--since-review"];
     assert_eq!(change(&fx.path, &args, 0)["diff"], "");
     commit(&ws, "more.txt", "extra\n", "Further work");
-    change(&ws, &["save", &id], 0);
+    run(&ws, "terra-1", &["change", "save", &id], 0);
     let delta = change(&fx.path, &args, 0);
     assert_eq!(delta["from"], report["head"]);
     let patch = delta["diff"].as_str().unwrap();
