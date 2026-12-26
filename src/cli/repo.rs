@@ -1,4 +1,4 @@
-//! Raise a checked-out submodule's recorded commit without changing its checkout.
+//! Bump a checked-out submodule's recorded commit without changing its checkout.
 use crate::error::{Error, Result};
 use crate::{add, repo, sync::fetch};
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[derive(clap::Subcommand)]
 pub(super) enum Action {
     /// Fetch origin, verify ancestry and commit only the existing gitlink locally
-    Raise {
+    Bump {
         /// Checked-out submodule path relative to the workspace
         repo: String,
         /// Workspace directory
@@ -22,7 +22,7 @@ pub(super) enum Action {
 }
 
 pub(super) fn run(
-    Action::Raise {
+    Action::Bump {
         repo: path,
         root,
         to,
@@ -35,14 +35,14 @@ pub(super) fn run(
     let root = add::absolute_root(&root)?;
     let child = super::selected_repo(Some(&root), Some(&path))?;
     if child.path == root.join(&path) && repo::submodule_paths(&root).contains(&path) {
-        raise(&root, &path, to.as_deref(), dry_run)?;
+        bump(&root, &path, to.as_deref(), dry_run)?;
     } else {
         return Err(Error::usage("expected a direct checked-out submodule"));
     }
     Ok(0)
 }
 
-fn raise(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> Result<()> {
+fn bump(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> Result<()> {
     let ws = repo::open(root)?;
     let parent = ws.head_commit()?;
     let tree = parent.tree_id()?.detach();
@@ -134,7 +134,7 @@ fn raise(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) ->
         return Err(Error::repository("workspace busy or HEAD moved"));
     }
     let remote = branch.trim_start_matches("refs/remotes/");
-    let subject = format!("chore: raise {path} to {target}");
+    let subject = format!("chore: bump {path} to {target}");
     let message = format!(
         "{subject}\n\nAfter git -C {path} fetch origin:\n\
          git -C {path} branch -r --contains {target}: {remote} ({tip})\n\

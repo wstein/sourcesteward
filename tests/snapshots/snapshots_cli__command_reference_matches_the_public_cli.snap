@@ -14,7 +14,7 @@ SourceSteward: Plan Git changes, inspect branch history, and hand off work acros
 Usage: stw <COMMAND>
 
 Commands:
-  gitlink      Update existing workspace submodules
+  repo         Update existing workspace submodules
   status       Where am I in every repository (read-only)
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
@@ -60,16 +60,16 @@ Exit codes:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw gitlink`
+## `stw repo`
 
 ```text
 Update existing workspace submodules
 
-Usage: stw gitlink <COMMAND>
+Usage: stw repo <COMMAND>
 
 Commands:
-  raise  Fetch origin, verify ancestry and commit only the existing gitlink locally
-  help   Print this message or the help of the given subcommand(s)
+  bump  Fetch origin, verify ancestry and commit only the existing gitlink locally
+  help  Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -78,12 +78,12 @@ Options:
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
 
-## `stw gitlink raise`
+## `stw repo bump`
 
 ```text
 Fetch origin, verify ancestry and commit only the existing gitlink locally
 
-Usage: stw gitlink raise [OPTIONS] <REPO>
+Usage: stw repo bump [OPTIONS] <REPO>
 
 Arguments:
   <REPO>

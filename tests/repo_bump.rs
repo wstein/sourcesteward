@@ -3,7 +3,7 @@ use common::FixtureCommand as _;
 use std::process::Command;
 
 #[test]
-fn raises_only_the_gitlink_after_fetch() {
+fn bumps_only_the_gitlink_after_fetch() {
     let dir = tempfile::tempdir().unwrap();
     let run = |exe: &str, args: &[&str], ok: bool| {
         let out = Command::new(exe)
@@ -63,10 +63,16 @@ fn raises_only_the_gitlink_after_fetch() {
     let old = git(&["rev-parse", "HEAD:projects/demo"]);
     let first = git(&["rev-parse", "HEAD"]);
     let new = git(&["-C", "source", "rev-parse", "HEAD"]);
-    let raise = |extra: &[&str], ok| {
+    let legacy = run(
+        env!("CARGO_BIN_EXE_stw"),
+        &["gitlink", "raise", "--help"],
+        false,
+    );
+    assert!(legacy.contains("unrecognized subcommand"), "{legacy}");
+    let bump = |extra: &[&str], ok| {
         run(
             env!("CARGO_BIN_EXE_stw"),
-            &[&["gitlink", "raise", "projects/demo"][..], extra].concat(),
+            &[&["repo", "bump", "projects/demo"][..], extra].concat(),
             ok,
         )
     };
@@ -86,7 +92,7 @@ fn raises_only_the_gitlink_after_fetch() {
         "remote.origin.fetch",
         "+refs/heads/side:refs/remotes/origin/side",
     ]);
-    raise(&["--dry-run"], false);
+    bump(&["--dry-run"], false);
     assert_eq!(git(&["rev-parse", "HEAD"]), first);
     git(&[
         "-C",
@@ -105,12 +111,12 @@ fn raises_only_the_gitlink_after_fetch() {
         ])
     };
     mapping("refs/heads/*:refs/remotes/origin/*");
-    let no_force = raise(&["--dry-run"], false);
+    let no_force = bump(&["--dry-run"], false);
     assert!(no_force.contains("fetch mapping"), "{no_force}");
     mapping("+refs/heads/*:refs/remotes/origin/*");
     let remote_head = |branch: &str| git(&["-C", "remote.git", "symbolic-ref", "HEAD", branch]);
     remote_head("refs/heads/side");
-    let stale = raise(&["--dry-run"], false);
+    let stale = bump(&["--dry-run"], false);
     assert!(stale.contains("default branch"), "{stale}");
     remote_head("refs/heads/main");
 
@@ -133,7 +139,7 @@ exec "{real_git}/git" "$@"
     .unwrap();
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let denied = raise(&["--dry-run"], false);
+    let denied = bump(&["--dry-run"], false);
     assert!(
         denied.contains("credential helper") && denied.contains("ls-remote"),
         "{denied}"
@@ -159,7 +165,7 @@ exec "{real_git}/git" "$@"
         )
     };
     let before = snapshot();
-    let warning = raise(&["--dry-run"], true);
+    let warning = bump(&["--dry-run"], true);
     assert_eq!(before, snapshot());
     assert!(warning.contains("CI status unknown"), "{warning}");
     git(&[
@@ -171,12 +177,12 @@ exec "{real_git}/git" "$@"
         "local",
     ]);
     let local = git(&["-C", "projects/demo", "rev-parse", "HEAD"]);
-    raise(&["--to", &local], false);
+    bump(&["--to", &local], false);
     assert_eq!(git(&["-C", "projects/demo", "rev-parse", "HEAD"]), local);
     assert_eq!(git(&["rev-parse", "HEAD:projects/demo"]), old);
     std::fs::write(dir.path().join("other"), "staged").unwrap();
     git(&["add", "other"]);
-    raise(&[], false);
+    bump(&[], false);
     git(&["reset"]);
     let key = dir.path().join("signer");
     run(
@@ -187,12 +193,12 @@ exec "{real_git}/git" "$@"
     git(&["config", "user.signingkey", key.to_str().unwrap()]);
     git(&["config", "gpg.format", "ssh"]);
     git(&["config", "commit.gpgsign", "true"]);
-    raise(&[], true);
+    bump(&[], true);
     assert!(git(&["cat-file", "commit", "HEAD"]).contains("gpgsig -----BEGIN SSH SIGNATURE-----"));
-    let same = raise(&[], false);
+    let same = bump(&[], false);
     assert!(same.contains("already at"), "{same}");
     assert_eq!(git(&["rev-parse", "HEAD:projects/demo"]), new);
-    raise(&["--to", &old], false);
+    bump(&["--to", &old], false);
     assert_eq!(git(&["-C", "projects/demo", "rev-parse", "HEAD"]), local);
     assert!(git(&["diff", "--cached", "--name-only"]).is_empty());
     let body = git(&["log", "-1", "--format=%B"]);

@@ -782,6 +782,20 @@ Only `github.com` remotes are used for REST; the fetch offers the token to `gith
 `x-access-token`. HTTPS from `ureq` uses the platform trust store (on Linux, the system CA bundle). Certificate
 verification stays on. The Mozilla roots bundled with ureq are not used. The check class of a head needs `Checks: Read` for `ready-check` and `status` (a classic token has it with the scope `repo`; GitHub App tokens can have `Checks: Read`, and the documented check-run endpoint does not list fine-grained personal access tokens). `status` also needs `Actions: Read` for `green` and `none`, and reads the Actions runs in place of the check runs when GitHub answers 403 for those (see "CI of the default branch in `stw status`"). Both ways also read `/statuses`, which needs `Commit statuses: Read`. `STW_GITHUB_API_URL` points the REST calls at another base URL (tests, GitHub Enterprise).
 
+## stw repo bump
+
+Run `stw repo bump projects/demo --dry-run` from the workspace to preview a new
+commit for a direct, checked-out submodule. Even a preview fetches origin in
+the submodule. Check the proposed target and CI, then omit `--dry-run` to
+record the pin locally. The command leaves the submodule checkout in place.
+
+The workspace index must match HEAD. The default target is the tip advertised
+by origin's default branch. Use `--to <full-commit-id>` to pin an earlier
+commit on that branch. The current pin must be an ancestor of the target.
+The local commit records both checks. The installed Git checks the advertised
+branch and tip with `git ls-remote`. Private HTTPS repositories need a Git
+credential helper for that check. Use `--root PATH` to select the workspace.
+
 ## stw add
 
 `stw add OWNER/REPO [PATH]` (`REPO` alone takes the owner of the workspace's GitHub origin; `PATH` defaults to

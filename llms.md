@@ -8,6 +8,11 @@ the installed binary.
 - [Review and Watch guide](docs/review-and-watch.md) describes the Watch event stream, journal, review evidence and exit status.
 - [README](README.md) explains repository selection and workspace use.
 
+Preview an existing submodule update with `stw repo bump projects/demo --dry-run`.
+It fetches origin and verifies the default branch and ancestry. Check the target
+and CI before using `stw repo bump projects/demo --to <full-commit-id>` to
+create a local workspace commit. See [workspace commands](docs/status-and-sync.md#stw-repo-bump).
+
 Before moving a Change, preview `stw change restack ID --onto ID|BRANCH --dry-run`.
 Inspect `follows`, `stack`, `moves` and `conflicts` in JSON. The named target stays put.
 Without `--dry-run` one operation changes the link and moves the selected Change and its successors.
