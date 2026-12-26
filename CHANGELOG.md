@@ -44,8 +44,10 @@ See the [0.7.0 release notes](docs/release-notes-0.7.md) for highlights, upgrade
 - `stw --version` includes the target operating system and architecture.
 - `stw repo bump` checks ancestry against origin and commits the updated submodule pointer locally.
 - **Watch local Changes and GitHub.** New in 0.7, `stw watch --changes` reports local patch sets, reviews,
-  claims and landing without network access. To watch GitHub events in 0.6 and 0.7, select pull requests
-  (`--prs`), reviews (`--reviews`), issues (`--issues`), workflow runs (`--workflows`), discussions
+  claims, label changes, messages and landing without network access. To watch GitHub events in 0.6 and 0.7,
+  select pull requests
+  (`--prs`), reviews (`--reviews`), issues (`--issues`), failed workflow runs outside open PR head checks
+  (`--workflows`), discussions
   (`--discussions`), wiki updates (`--wiki`) or branch tips (`--branch NAME`).
 - **Local review.** `stw review start`, `post`, `comment`, `resolve`, `status` and `inbox` review a Change in the
   repository. A CLEAR vote is bound to the exact head and carries over a proven pure rebase.
