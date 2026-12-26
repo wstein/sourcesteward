@@ -362,6 +362,39 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
 }
 
 #[test]
+fn finding_numbers_continue_across_patch_sets() {
+    let fx = fixture();
+    let (id, worktree, prior) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let comment = |head: &str| {
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "comment",
+                "--head",
+                head,
+                "--file",
+                "notes.txt",
+                "--line",
+                "2",
+                "--severity",
+                "nit",
+                "--text",
+                "Review text",
+            ],
+            0,
+        )["id"]
+            .clone()
+    };
+    assert_eq!(comment(&prior), "c1");
+    let head = commit(&worktree, "notes.txt", "first\nupdated\n", "Next patch set");
+    change(&worktree, &["save", &id], 0);
+    assert_eq!(comment(&head), "c2");
+    assert_eq!(comment(&head), "c3");
+}
+
+#[test]
 fn inherited_request_without_claim_does_not_transfer_owner_or_enable_self_clear() {
     let fx = fixture();
     let (id, worktree, prior) = saved(&fx.path);
@@ -4518,7 +4551,10 @@ fn resolve_by_change_keeps_same_change_order_and_legacy_fields() {
         0,
     );
     assert_eq!(
-        cross_resolution(&fx.path, "terra-1", &later, &a, &from, 1)["code"],
+        review(&fx.path, "terra-1", &[
+            "resolve", "--head", &later, "c2", "--resolved", "--by-head", &from, "--by-change", &a,
+            "--note", "Follow-up evidence",
+        ], 1)["code"],
         "not-a-version"
     );
 }

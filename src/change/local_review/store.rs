@@ -141,7 +141,7 @@ pub(super) fn oid(text: &str) -> Option<ObjectId> {
 fn finding(id: &str) -> bool {
     id.strip_prefix('c')
         .and_then(|n| n.parse::<u16>().ok())
-        .is_some_and(|n| n > 0 && n <= 300 && id == format!("c{n}"))
+        .is_some_and(|n| n > 0 && usize::from(n) <= LIMIT && id == format!("c{n}"))
 }
 
 fn vote_fields(entry: &Value, kind: &str) -> bool {
@@ -431,6 +431,8 @@ pub(in crate::change) fn read_with_budget(
     entries.reverse();
     let mut heads = BTreeMap::new();
     let mut comments = BTreeMap::new();
+    let mut total_comments = 0usize;
+    let mut continuous = false;
     for entry in &entries {
         let head = text(entry, "head");
         let base = text(entry, "base");
@@ -449,7 +451,13 @@ pub(in crate::change) fn read_with_budget(
         if entry["kind"] == "comment" {
             let count = comments.entry(head).or_insert(0usize);
             *count += 1;
-            if *count > 300 || text(entry, "id") != format!("c{count}") {
+            total_comments += 1;
+            // Older histories restart at c1 per head. Once the sequences diverge
+            // and the writer uses the Change total, require it from then on.
+            let id = text(entry, "id");
+            let global = id == format!("c{total_comments}");
+            continuous |= global && total_comments != *count;
+            if *count > 300 || (!global && (continuous || id != format!("c{count}"))) {
                 return Err(Issue::incomplete("review comment IDs or count are invalid"));
             }
         }
@@ -636,7 +644,11 @@ pub(super) fn append(
             if count >= 300 {
                 return Err(Issue::incomplete("patch set reached 300 comments"));
             }
-            entry["id"] = json!(format!("c{}", count + 1));
+            let total = history
+                .iter()
+                .filter(|old| old["kind"] == "comment")
+                .count();
+            entry["id"] = json!(format!("c{}", total + 1));
         }
         if !valid(&entry, &subject) {
             return Err(Issue::incomplete("invalid review action"));
