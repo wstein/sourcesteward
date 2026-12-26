@@ -1,0 +1,22 @@
+{
+  "changelog": {
+    "text": "Send default branches with stw push. Use --all for child repositories first, --data for records and --plan for a preview. Private records require a matching external declaration in stw/workspace.json. This replaces stw data push."
+  },
+  "commits": [
+    "46b041282b4c14b0e0809c9bb60eafd6d840bbbb",
+    "65235627608a65594bcb5d110f8cfd7e1bea0f61",
+    "78c2317cace14ddc0931692f1339cbbbf589fd10",
+    "a2be3edc36659b039e5140a5a544c2face8ea439",
+    "b24322333d6ea6e53c217c999f0df036bf77e91c",
+    "cc9f93c891171cbd96e7a601fa0f1c75c734d449",
+    "07c19a738b2b461b982b413b173da20d27d9d4bc"
+  ],
+  "head": "46b041282b4c14b0e0809c9bb60eafd6d840bbbb",
+  "id": "T0G2HX37PBPM9",
+  "review": {
+    "head": "46b041282b4c14b0e0809c9bb60eafd6d840bbbb",
+    "reviewer": "claude-rev-push",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
