@@ -405,6 +405,12 @@ pub fn open_isolated(path: &Path) -> Result<gix::Repository> {
     Ok(gix::open_opts(path, gix::open::Options::isolated())?)
 }
 
+/// Inspect the objects Git transports, ignoring local replacement refs and external config.
+pub(crate) fn open_original_objects(path: &Path) -> Result<gix::Repository> {
+    let options = gix::open::Options::isolated().config_overrides(["core.useReplaceRefs=false"]);
+    Ok(gix::open_opts(path, options)?)
+}
+
 /// The top level of the work tree that contains `dir`, if there is one.
 pub fn top_level(dir: &Path) -> Option<PathBuf> {
     discover::discover(dir).and_then(|r| r.workdir().map(Path::to_path_buf))

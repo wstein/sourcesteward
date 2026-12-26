@@ -258,10 +258,7 @@ pub(crate) fn run(
             if args.data {
                 // Git transports original objects. No local replacement may mask
                 // a private event, change a tree or change a parent during inspection.
-                let raw = gix::open_opts(
-                    &ctx.top,
-                    gix::open::Options::isolated().config_overrides(["core.useReplaceRefs=false"]),
-                )?;
+                let raw = crate::repo::open_original_objects(&ctx.top)?;
                 for (cat, id) in data::list(&ctx, None)? {
                     if !data::is_public(&cat) {
                         continue;

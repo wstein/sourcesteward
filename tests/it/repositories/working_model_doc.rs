@@ -192,7 +192,7 @@ fn the_working_model_draws_the_life_of_a_commit_and_of_a_change() {
         "findings",
         "CLEAR",
         "stw change land",
-        "git push",
+        "stw push",
         "open",
         "landed",
         "abandoned",

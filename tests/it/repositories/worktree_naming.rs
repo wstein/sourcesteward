@@ -81,6 +81,25 @@ fn files_about_worktrees_do_not_say_workspace() {
     let mut found = Vec::new();
     for file in worktree_files() {
         let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        // Push targets the superproject and its submodules. Check the rest of each line too.
+        let text = if file.ends_with("src/change/push.rs") {
+            [
+                "Send a workspace from the leaves up",
+                "workspace repository",
+                "workspace settings",
+                "workspace visibility file",
+                "stw/workspace.json",
+                "workspace_settings",
+                "WorkspaceSettings",
+                "Workspace root",
+                "no workspace root",
+                "--workspace-settings",
+            ]
+            .iter()
+            .fold(text, |text, phrase| text.replace(phrase, ""))
+        } else {
+            text
+        };
         for (n, line) in text.lines().enumerate() {
             if line.to_ascii_lowercase().contains("workspace")
                 && !MAY_SAY_WORKSPACE.iter().any(|ok| line.contains(ok))
