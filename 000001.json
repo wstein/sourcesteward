@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "Change rebase explains when keeping a folder would undo a deletion and reports blocked-deletion in JSON. The stored conflict kind remains modify-delete."
+  },
+  "commits": [
+    "5df45fd3e6d17750eb8a32861042c320b0f951d9"
+  ],
+  "head": "5df45fd3e6d17750eb8a32861042c320b0f951d9",
+  "id": "S0AKST5T7HK7T",
+  "review": {
+    "head": "5df45fd3e6d17750eb8a32861042c320b0f951d9",
+    "reviewer": "claude-rev-prodnit2",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
