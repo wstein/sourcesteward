@@ -3854,7 +3854,10 @@ Options:
           Send every workspace repository, submodules before their parents
 
       --data
-          Also send public records
+          Also send public records and records authorized by workspace settings
+
+      --workspace-settings <FILE>
+          External workspace JSON declaring which checkout and origin pairs are private
 
       --dry-run
           List outgoing commits and records without changing refs

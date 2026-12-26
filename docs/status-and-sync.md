@@ -932,8 +932,27 @@ A local branch behind origin sends no commits. For a gitlink, any branch on
 the child origin can contain the named commit. Fetch missing history before
 retrying. A linked checkout uses the main worktree for submodule access.
 
-With `--data`, a debt-ledger record containing any event with `"private": true`
-stays local. The preview lists records that cannot fast-forward under
+A debt-ledger record with any event marked `"private": true` stays local by
+default. The entire chain travels on an update. A later public event keeps
+the earlier private event in that chain. The preview and the send show the
+count and reason per repository (`withheld_records` in JSON), omitting the
+withheld IDs and contents.
+
+To send these records, pass `--data --workspace-settings /path/to/workspace.json`.
+Keep this file outside the repositories being sent. For example:
+
+```json
+{"repositories":[{"path":"/work/team/tools","origin":"git@example.org:team/tools.git","visibility":"private"}]}
+```
+
+Use the absolute, canonical main checkout path and the exact effective origin
+URL from `git remote get-url --push origin`. Only a matching `private` entry
+authorizes sending private records. An omitted file, an absent entry, an
+explicit `public` entry or a different URL leaves them local. The command
+reads only the file you name. It refuses duplicate declarations and files
+inside a target checkout. Use the same settings for the preview and the send.
+
+The preview lists records that cannot fast-forward under
 `blocked_records`. A blocked record prevents the atomic record update in its
 repository. In JSON, `writes` includes `remote-refs` after a successful update.
 Each repository row shows `branch_sent` and `records_sent`, including updates

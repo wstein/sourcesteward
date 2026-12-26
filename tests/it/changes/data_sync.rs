@@ -517,7 +517,7 @@ fn push_skips_a_branch_behind_origin_and_accepts_a_release_gitlink() {
             "config",
             "-f",
             ".gitmodules",
-            "submodule.child.path",
+            "submodule.another-name.path",
             "child",
         ],
     );
@@ -527,7 +527,7 @@ fn push_skips_a_branch_behind_origin_and_accepts_a_release_gitlink() {
             "config",
             "-f",
             ".gitmodules",
-            "submodule.child.url",
+            "submodule.another-name.url",
             child_remote.to_str().unwrap(),
         ],
     );
@@ -562,6 +562,7 @@ fn push_skips_a_branch_behind_origin_and_accepts_a_release_gitlink() {
     let (code, doc) = data(&linked, &["push", "--plan"], "");
     assert_eq!(code, 0, "{doc}");
     git(&one.path, &["rm", "-qf", "child"]);
+    assert!(one.path.join(".git/modules/another-name").is_dir());
     git(&one.path, &["commit", "-qm", "remove child"]);
     let (code, doc) = data(&one.path, &["push", "--all"], "");
     assert_eq!(code, 0, "{doc}");
@@ -598,4 +599,112 @@ fn private_events_are_not_sent_and_a_failed_record_send_reports_the_branch() {
         git(&one.path, &["rev-parse", "main"])
     );
     assert_eq!(remote_refs(&bare), "refs/stw/data/decisions/X");
+}
+
+#[test]
+fn push_reports_only_the_number_and_reason_of_withheld_ledger_records() {
+    let (_keep, bare, one, _) = pair();
+    for key in ["sensitive-id-1", "sensitive-id-2"] {
+        let (code, doc) = data(
+            &one.path,
+            &["append", "debt-ledger", key],
+            r#"{"private":true,"text":"sensitive-detail"}"#,
+        );
+        assert_eq!(code, 0, "{doc}");
+    }
+    for flag in [Some("--plan"), None] {
+        let mut args = vec!["push", "--data"];
+        args.extend(flag);
+        let (code, doc) = data(&one.path, &args, "");
+        assert_eq!(code, 0, "{doc}");
+        assert_eq!(
+            doc["repositories"][0]["withheld_records"],
+            json!({"count":2,"reason":"private debt-ledger records"}),
+            "{doc}"
+        );
+        assert!(!doc.to_string().contains("sensitive"), "{doc}");
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&one.path)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            text.contains("withheld: 2 private debt-ledger records"),
+            "{text}"
+        );
+        assert!(!text.contains("sensitive"), "{text}");
+        assert_eq!(remote_refs(&bare), "");
+    }
+}
+
+#[test]
+fn push_private_data_requires_an_external_workspace_declaration_for_the_exact_target() {
+    let (keep, bare, one, _) = pair();
+    let (_other, other, _, _) = pair();
+    let source = one.path.canonicalize().unwrap();
+    let settings = keep.path().join("workspace-settings.json");
+    let policy = |visibility: &str, url: &Path| {
+        json!({"repositories":[{"path":source,"origin":url,"visibility":visibility}]}).to_string()
+    };
+    let (code, doc) = data(
+        &one.path,
+        &["append", "debt-ledger", "hidden"],
+        r#"{"private":true,"text":"sensitive-detail"}"#,
+    );
+    assert_eq!(code, 0, "{doc}");
+    let (_code, _) = data(
+        &one.path,
+        &["append", "debt-ledger", "hidden"],
+        r#"{"state":"updated"}"#,
+    );
+    let local = one.path.join("workspace-settings.json");
+    std::fs::write(&local, policy("private", &bare)).unwrap();
+    let (code, doc) = data(&one.path, &["push", "--data"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["repositories"][0]["withheld_records"]["count"], 1);
+    assert_eq!(remote_refs(&bare), "");
+    let run = |file: &Path, plan: bool| {
+        let mut args = vec![
+            "push",
+            "--data",
+            "--workspace-settings",
+            file.to_str().unwrap(),
+        ];
+        if plan {
+            args.push("--dry-run")
+        }
+        data(&one.path, &args, "")
+    };
+    let (code, doc) = run(&local, false);
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(remote_refs(&bare), "");
+    for content in [
+        json!({"repositories":[]}).to_string(),
+        policy("public", &bare),
+        policy("private", &other),
+    ] {
+        std::fs::write(&settings, content).unwrap();
+        let (code, doc) = run(&settings, false);
+        assert_eq!(code, 0, "{doc}");
+        assert_eq!(
+            doc["repositories"][0]["withheld_records"]["count"], 1,
+            "{doc}"
+        );
+        assert!(!doc.to_string().contains("hidden"), "{doc}");
+        assert_eq!(remote_refs(&bare), "");
+    }
+    std::fs::write(&settings, policy("private", &bare)).unwrap();
+    let (code, doc) = run(&settings, true);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["repositories"][0]["withheld_records"]["count"], 0);
+    assert_eq!(
+        doc["repositories"][0]["records"],
+        json!(["debt-ledger/hidden"])
+    );
+    assert_eq!(remote_refs(&bare), "");
+    let (code, doc) = run(&settings, false);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(remote_refs(&bare), "refs/stw/data/debt-ledger/hidden");
 }

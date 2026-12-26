@@ -18,9 +18,12 @@ pub(crate) struct PushArgs {
     /// Send every workspace repository, submodules before their parents
     #[arg(long, conflicts_with = "repo")]
     all: bool,
-    /// Also send public records
+    /// Also send public records and records authorized by workspace settings
     #[arg(long)]
     data: bool,
+    /// External workspace JSON declaring which checkout and origin pairs are private
+    #[arg(long, requires = "data", value_name = "FILE")]
+    workspace_settings: Option<PathBuf>,
     /// List outgoing commits and records without changing refs
     #[arg(long, visible_alias = "plan")]
     dry_run: bool,
@@ -33,6 +36,73 @@ pub(crate) struct PushArgs {
     /// Select a workspace repository
     #[arg(long)]
     repo: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceSettings {
+    repositories: Vec<Destination>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Destination {
+    path: PathBuf,
+    origin: String,
+    visibility: Visibility,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Visibility {
+    Public,
+    Private,
+}
+
+impl WorkspaceSettings {
+    /// Only an explicit file supplied by the caller can grant access. A checkout must
+    /// not be able to carry such a grant into the workspace with its own tracked files.
+    fn read(path: Option<&Path>, repos: &[RepoRef]) -> Result<Self> {
+        let Some(file) = path else {
+            return Ok(Self::default());
+        };
+        let file = file.canonicalize()?;
+        if !file.is_file() || file.metadata()?.len() > 1024 * 1024 {
+            return Err(Refusal::failed(
+                "workspace settings must be a regular file of at most 1 MiB",
+            ));
+        }
+        for r in repos {
+            let ctx = Ctx::open(&r.path)?;
+            if [&ctx.top, &ctx.main, &ctx.common]
+                .iter()
+                .any(|dir| file.starts_with(dir))
+            {
+                return Err(Refusal::failed(
+                    "workspace settings must be outside the repositories being sent",
+                ));
+            }
+        }
+        let settings: Self = serde_json::from_slice(&std::fs::read(file)?)
+            .map_err(|_| Refusal::failed("invalid workspace settings JSON"))?;
+        let mut seen = std::collections::BTreeSet::new();
+        for dest in &settings.repositories {
+            if !dest.path.is_absolute()
+                || dest.origin.is_empty()
+                || dest.origin.contains(['\n', '\r'])
+                || !seen.insert((&dest.path, &dest.origin))
+            {
+                return Err(Refusal::failed("workspace settings need a unique absolute checkout path and origin URL per destination"));
+            }
+        }
+        Ok(settings)
+    }
+
+    fn is_private(&self, ctx: &Ctx, url: &str) -> bool {
+        self.repositories.iter().any(|r| {
+            r.path == ctx.main && r.origin == url && matches!(r.visibility, Visibility::Private)
+        })
+    }
 }
 
 pub(crate) fn run(
@@ -66,11 +136,13 @@ pub(crate) fn run(
         } else {
             vec![select(args.root.as_deref(), args.repo.as_deref())?]
         };
+        let settings = WorkspaceSettings::read(args.workspace_settings.as_deref(), &repos)?;
         repos.sort_by_key(|r| std::cmp::Reverse(r.path.components().count()));
         let mut available = BTreeMap::new();
         for r in repos {
             let ctx = Ctx::open(&r.path)?;
-            let mut remote = origin_refs(&ctx.top)?;
+            let (mut remote, url) = origin_refs(&ctx.top)?;
+            let private = settings.is_private(&ctx, &url);
             let (branch, old) = default_branch(&ctx, &remote)?;
             let tip = ctx
                 .reference(&branch)?
@@ -143,6 +215,7 @@ pub(crate) fn run(
             }
             let mut records = Vec::new();
             let mut blocked = Vec::new();
+            let mut withheld = 0usize;
             let mut outgoing = Vec::new();
             if args.data {
                 for (cat, id) in data::list(&ctx, None)? {
@@ -157,12 +230,14 @@ pub(crate) fn run(
                     if old == Some(&oid.to_string()) {
                         continue;
                     }
-                    // The entire chain travels. A private event keeps its record local even after a later edit.
-                    if cat == "debt-ledger"
+                    // The entire chain travels. Later edits cannot make a private event public.
+                    if !private
+                        && cat == "debt-ledger"
                         && data::events(&ctx, &cat, &id)?
                             .iter()
                             .any(|e| e["private"] == true)
                     {
+                        withheld += 1;
                         continue;
                     }
                     let label = format!("{cat}/{id}");
@@ -197,6 +272,12 @@ pub(crate) fn run(
             for record in &records {
                 report.text.push_str(&format!("  {record}\n"));
             }
+            let reason = "private debt-ledger records";
+            if withheld > 0 {
+                report
+                    .text
+                    .push_str(&format!("  withheld: {withheld} {reason}\n"));
+            }
             for name in &blocked {
                 report.text.push_str(&format!(
                     "  blocked: {name}, fetch before sending records\n"
@@ -208,6 +289,7 @@ pub(crate) fn run(
                 "commits": commits,
                 "records": records,
                 "blocked_records": blocked,
+                "withheld_records":{"count":withheld,"reason":reason},
                 "branch_sent": false,
                 "records_sent": []
             }));
@@ -281,7 +363,7 @@ pub(crate) fn run(
 }
 
 type Refs = BTreeMap<String, String>;
-fn origin_refs(path: &Path) -> Result<Refs> {
+fn origin_refs(path: &Path) -> Result<(Refs, String)> {
     let urls = |push| {
         git_runner::shared()
             .run(path, Op::OriginUrls { push })
@@ -309,12 +391,18 @@ fn origin_refs(path: &Path) -> Result<Refs> {
     let out = git_runner::shared()
         .run(path, Op::OriginRefs)
         .map_err(|e| Refusal::failed(format!("{}: {e}", path.display())))?;
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .rev()
-        .filter_map(|line| line.split_once('\t'))
-        .map(|(value, name)| (name.to_owned(), value.to_owned()))
-        .collect())
+    let url = std::str::from_utf8(&fetch)?
+        .trim_end_matches('\n')
+        .to_owned();
+    Ok((
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .rev()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(value, name)| (name.to_owned(), value.to_owned()))
+            .collect(),
+        url,
+    ))
 }
 
 fn default_branch(ctx: &Ctx, refs: &Refs) -> Result<(String, Option<gix::ObjectId>)> {
@@ -340,6 +428,50 @@ fn default_branch(ctx: &Ctx, refs: &Refs) -> Result<(String, Option<gix::ObjectI
         .map(|oid| gix::ObjectId::from_hex(oid.as_bytes()))
         .transpose()?;
     Ok((branch, old))
+}
+
+/// Git stores a removed checkout under the section name. The same path may have had
+/// different names in earlier commits, so only consult the tree containing this gitlink.
+fn module_name(ctx: &Ctx, tree: &gix::Tree<'_>, relative: &Path) -> Result<PathBuf> {
+    let Some(file) = tree.lookup_entry_by_path(".gitmodules")? else {
+        return Ok(relative.to_path_buf());
+    };
+    if !matches!(file.mode().value(), 0o100644 | 0o100755)
+        || ctx.repo.find_header(file.id().detach())?.size() > 1024 * 1024
+    {
+        return Err(Refusal::failed("invalid .gitmodules blob"));
+    }
+    let blob = ctx.repo.find_blob(file.id())?;
+    let cfg = gix::config::File::from_bytes_no_includes(
+        &blob.data,
+        gix::config::file::Metadata::from(gix::config::Source::Worktree),
+        Default::default(),
+    )?;
+    let mut matched = None;
+    for section in cfg.sections_by_name("submodule").into_iter().flatten() {
+        if section.value("path").as_deref().map(|p| p.as_ref())
+            != Some(relative.as_os_str().as_encoded_bytes())
+        {
+            continue;
+        }
+        let name = section
+            .header()
+            .subsection_name()
+            .ok_or_else(|| Refusal::failed("missing submodule name"))?;
+        let name = Path::new(std::str::from_utf8(name)?);
+        if name.as_os_str().is_empty()
+            || !name
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            || matched.replace(name.to_path_buf()).is_some()
+        {
+            return Err(Refusal::failed(format!(
+                "ambiguous or unsafe submodule name at {}",
+                relative.display()
+            )));
+        }
+    }
+    Ok(matched.unwrap_or_else(|| relative.to_path_buf()))
 }
 
 fn check_links(ctx: &Ctx, tree: &gix::Tree<'_>, available: &BTreeMap<PathBuf, Refs>) -> Result<()> {
@@ -374,7 +506,7 @@ fn check_links(ctx: &Ctx, tree: &gix::Tree<'_>, available: &BTreeMap<PathBuf, Re
             (path.clone(), child.repo)
         } else {
             let modules = ctx.common.join("modules");
-            let admin = modules.join(relative);
+            let admin = modules.join(module_name(ctx, tree, relative)?);
             if admin.canonicalize().ok().as_ref() != Some(&admin) {
                 return Err(missing());
             }
@@ -385,9 +517,11 @@ fn check_links(ctx: &Ctx, tree: &gix::Tree<'_>, available: &BTreeMap<PathBuf, Re
         let refs = if let Some(refs) = available.get(&path) {
             refs
         } else {
-            inspected = origin_refs(&dir).map_err(|error| {
-                Refusal::failed(format!("{}: {}", missing().message, error.message))
-            })?;
+            inspected = origin_refs(&dir)
+                .map_err(|error| {
+                    Refusal::failed(format!("{}: {}", missing().message, error.message))
+                })?
+                .0;
             &inspected
         };
         let mut found = false;
