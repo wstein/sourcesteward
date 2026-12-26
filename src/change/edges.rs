@@ -726,6 +726,7 @@ fn oid(value: &serde_json::Value) -> Option<ObjectId> {
 /// Commits created in the worktree that neither head contains and no later edit replaced.
 fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Result<Vec<ObjectId>> {
     let mut candidates: Vec<ObjectId> = Vec::new();
+    let mut seen = BTreeSet::new();
     let mut previous = None;
     // commits made by one rebase run, and the head it started from; only its last commit is a result. A detached rebase
     // logs no end, so a run that was quit halfway looks like a finished one: the commits up to the head the run started from
@@ -745,7 +746,8 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
             } else {
                 made.len().saturating_sub(1)
             };
-            candidates.retain(|c| !made[..dropped].contains(c));
+            let dropped: BTreeSet<_> = made[..dropped].iter().copied().collect();
+            candidates.retain(|c| !dropped.contains(c));
             if let (Some(from), Some(end), false) = (from, end, aborted) {
                 // `from` is the top of everything the run could have replayed: when the end of the run has taken
                 // over all of it, every commit below it was rewritten too
@@ -765,6 +767,7 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     for entry in log.iter().rev() {
         let kind = action(&entry.subject);
         let in_rebase = kind.contains("rebase");
+        let count = candidates.len();
         if in_rebase && kind.ends_with("(start)") {
             close(ctx, &mut run, &mut candidates, false, previous)?;
             run = Some((Vec::new(), previous));
@@ -786,7 +789,10 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
             }
             candidates = left;
         }
-        if !moving(&entry.subject) && !candidates.contains(&entry.new) {
+        if candidates.len() != count {
+            seen = candidates.iter().copied().collect();
+        }
+        if !moving(&entry.subject) && seen.insert(entry.new) {
             candidates.push(entry.new);
             if let (Some((made, _)), true) = (run.as_mut(), in_rebase) {
                 made.push(entry.new);
@@ -814,30 +820,38 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     });
     // A commit below a head that the record already names (a kept commit, an old or new head of an edge) is part of that
     // head: the reflog lists the commits of a rewritten chain one by one, the record keeps only its tip.
-    let mut below = Vec::new();
-    for c in candidates.drain(..) {
-        let mut part = false;
-        for k in known.iter().filter(|k| ctx.repo.find_commit(**k).is_ok()) {
-            part |= is_ancestor(&ctx.repo, c, *k)?;
-        }
-        if !part {
-            below.push(c);
-        }
-    }
-    candidates = below;
     // A head that only moved HEAD says nothing about earlier commits.
     let new_is_work = origin(new, log) == "work";
     let head_is_work = change.facts("edge").any(|e| {
         oid(&e["new"]) == Some(change.head) && e["origin"].as_str().unwrap_or("work") == "work"
     });
-    let mut left = Vec::new();
-    for c in candidates {
-        let contained = (new_is_work && is_ancestor(&ctx.repo, c, new)?)
-            || (head_is_work && is_ancestor(&ctx.repo, c, change.head)?);
-        if !contained {
-            left.push(c);
+    // Eliminate every ancestor of the known heads in one walk. A separate ancestry
+    // check for every reflog entry repeats the same prefix of a long linear history.
+    if new_is_work {
+        known.insert(new);
+    }
+    if head_is_work {
+        known.insert(change.head);
+    }
+    let mut left: BTreeSet<_> = candidates.iter().copied().collect();
+    if !left.is_empty() {
+        let tips: Vec<_> = known
+            .into_iter()
+            .filter(|tip| ctx.repo.find_commit(*tip).is_ok())
+            .collect();
+        if !tips.is_empty() {
+            for entry in ctx.repo.rev_walk(tips).all()? {
+                left.remove(&entry?.id);
+                if left.is_empty() {
+                    break;
+                }
+            }
         }
     }
+    let left: Vec<_> = candidates
+        .into_iter()
+        .filter(|c| left.contains(c))
+        .collect();
     // nor does a commit below a head that a later edit replaced: the next command sees the same reflog
     let replaced: Vec<ObjectId> = change
         .facts("edge")
