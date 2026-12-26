@@ -6,6 +6,8 @@
 
 See the [0.7.0 release notes](docs/release-notes-0.7.md) for highlights, upgrade instructions and breaking changes.
 
+- `stw change repair --discard-head` prints a `git cherry-pick` command with the full discarded commit ID.
+  It works after the backup ref expires as long as Git still has the commits.
 - **Changes.** `stw change start` creates a Change in a detached worktree under `.worktrees/`. `save`, `commit`,
   `absorb`, `rewrite reword`, `prepare`, `publish`, `land`, `abandon` and `reopen` cover its life cycle.
   `land` moves the local target fast-forward only and never pushes.

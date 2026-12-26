@@ -5,6 +5,8 @@ landing, without a topic branch.
 
 ## Highlights
 
+- `stw change repair --discard-head` prints a `git cherry-pick` command with the full discarded commit ID.
+  It works after the backup ref expires as long as Git still has the commits.
 - **Changes.** `stw change start` creates a Change in a detached worktree under `.worktrees/`. `save`, `commit`,
   `absorb`, `rewrite reword`, `prepare`, `publish`, `land`, `abandon` and `reopen` cover its life cycle.
   `land` moves the local target fast-forward only and never pushes.
@@ -123,7 +125,6 @@ See [Review and watch](review-and-watch.md).
 ## Fixed
 
 - Interrupts during `sync restore` no longer leave some refs or files only partly restored.
-
 - `stw status` keeps open Changes when reading statistics is slow, counts commits faster in workspaces with many
   closed Changes, and keeps its columns aligned with long names.
 - Unreadable or nested submodules no longer block unrelated paths or mark a clean checkout as dirty.
