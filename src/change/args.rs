@@ -55,6 +55,8 @@ pub(super) struct Place {
 #[derive(Subcommand)]
 pub(super) enum ChangeCommand {
     /// Changes the repository: a new change and its detached worktree in .worktrees/
+    ///
+    /// Set STW_ACTOR to the agent, person or script name. At a terminal the default is human.
     Start {
         /// What the change is for (required, not blank)
         #[arg(long, value_name = "TEXT")]
@@ -333,7 +335,7 @@ pub(super) enum ChangeCommand {
         id: String,
         #[command(subcommand)]
         action: Option<label::Action>,
-        /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+        /// Agent ID [default: STW_ACTOR, then human at a terminal, else unknown]
         #[arg(long, alias = "as", global = true)]
         agent: Option<String>,
         /// Preview a label change without writing

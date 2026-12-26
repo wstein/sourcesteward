@@ -47,6 +47,7 @@ pub(crate) fn stw(dir: &Path, args: &[&str]) -> Output {
     assert!(dir.is_absolute(), "unconfined");
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
+        .envs((args.first() == Some(&"start")).then_some(("STW_ACTOR", "human")))
         .stdin(Stdio::null())
         .arg("change")
         .args(args)
@@ -102,6 +103,7 @@ pub(crate) fn run_with_path(dir: &Path, args: &[&str], path: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
         .env("PATH", path)
+        .envs((args.first() == Some(&"start")).then_some(("STW_ACTOR", "human")))
         .stdin(Stdio::null())
         .arg("change")
         .args(args)
@@ -142,8 +144,16 @@ pub(crate) fn text(v: &Value) -> String {
 /// (id, worktree) of a new change.
 pub(crate) fn start(dir: &Path) -> (String, PathBuf) {
     let doc = json(dir, &["start", "--name", "work"], 0);
+    let id = text(&doc["change"]["id"]);
+    // Most callers need a free Change for a subsequent claim or review.
+    let released = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(dir)
+        .args(["claim", &id, "--as", "human", "--release"])
+        .output()
+        .unwrap();
+    assert!(released.status.success(), "{released:?}");
     (
-        text(&doc["change"]["id"]),
+        id,
         PathBuf::from(text(&doc["change"]["worktree"])),
     )
 }

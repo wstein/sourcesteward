@@ -4,7 +4,7 @@ use crate::common::{FixtureCommand as _, Fx};
 #[test]
 fn children_of_a_fixture_do_not_see_the_ambient_agent_and_model() {
     let _fx = Fx::new();
-    for name in ["STW_AGENT", "STW_MODEL"] {
+    for name in ["STW_AGENT", "STW_ACTOR", "STW_MODEL"] {
         let out = std::process::Command::new("sh")
             .args(["-c", &format!("printf %s \"${{{name}-unset}}\"")])
             .output()

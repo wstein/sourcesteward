@@ -16,7 +16,7 @@ pub(super) fn record(change: &mut Change) {
     );
 }
 
-/// `{agent, model}` or `null`. Only the stored fact says who started: a claim names who works now, so a record
+/// `{actor, model}` or `null`. Only the stored fact says who started: a claim names who works now, so a record
 /// from before the fact existed has no author. A record can come from another clone, so what `start` would refuse
 /// is left out here as well.
 pub(crate) fn author_json(change: &Change) -> Value {
@@ -25,7 +25,7 @@ pub(crate) fn author_json(change: &Change) -> Value {
     };
     match fact["v"].as_str().filter(|agent| claim::valid_agent(agent)) {
         Some(agent) => json!({
-            "agent": agent,
+            "actor": agent,
             "model": fact["model"].as_str().filter(|model| claim::valid_model(model)),
         }),
         None => Value::Null,

@@ -43,7 +43,7 @@ impl FixtureCommand for std::process::Command {
 
 /// Variables of the calling shell that change what `stw` does (claim identity). Tests that need one set it
 /// on their own command.
-const AMBIENT_ENV: [&str; 2] = ["STW_AGENT", "STW_MODEL"];
+const AMBIENT_ENV: [&str; 3] = ["STW_AGENT", "STW_ACTOR", "STW_MODEL"];
 
 /// The `GIT_CEILING_DIRECTORIES` value that keeps a repository search from leaving the test temp areas upwards: each
 /// base (the directory the tests create their temp dirs in), as given and canonical (a symlinked `TMPDIR`), then the

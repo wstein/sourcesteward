@@ -21,7 +21,7 @@ pub(crate) struct Options {
     /// Repository or worktree directory
     #[arg(short = 'C', value_name = "PATH", default_value = ".")]
     repo: PathBuf,
-    /// Agent ID (overrides STW_AGENT)
+    /// Agent ID (overrides STW_ACTOR)
     #[arg(long = "as", value_name = "AGENT")]
     agent: Option<String>,
     /// Optional display label (overrides STW_MODEL)
@@ -1056,7 +1056,7 @@ fn auto_carry(ctx: &Ctx, cid: &str, mode: Msg) -> Result<Option<Value>> {
         return Err(Issue::new(
             1,
             "unknown-agent",
-            "the carrying agent must be named with STW_AGENT",
+            "the carrying agent must be named with STW_ACTOR",
         ));
     }
     let reviewer = review.overview(old).assessment.author;

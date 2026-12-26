@@ -12,9 +12,9 @@ pub(crate) struct Who {
 }
 
 impl Who {
-    /// The caller of a command, from `STW_AGENT` and `STW_MODEL` (the rule of `stw claim`). The agent
-    /// `human` (no `STW_AGENT` at a terminal) always has the role `human`. A caller that cannot be
-    /// named (`unknown`: no `STW_AGENT`, no terminal) takes no claim: it would only block the named
+    /// The caller of a command, from `STW_ACTOR` and `STW_MODEL` (the rule of `stw claim`). The agent
+    /// `human` (no `STW_ACTOR` at a terminal) always has the role `human`. A caller that cannot be
+    /// named (`unknown`: no `STW_ACTOR`, no terminal) takes no claim: it would only block the named
     /// agents that follow.
     pub(crate) fn caller(role: Role) -> Option<Self> {
         let agent = claim_agent(None).ok().filter(|agent| agent != "unknown")?;

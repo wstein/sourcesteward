@@ -7,18 +7,18 @@ use serde_json::{json, Value};
 
 use super::change::{commit, fixture, git};
 
-/// One `stw` call as `agent` (no `STW_AGENT` when `None`), always with `--json`.
+/// One `stw` call as `agent` (no `STW_ACTOR` when `None`), always with `--json`.
 fn stw_as(repo: &Path, agent: Option<&str>, args: &[&str], exit: i32) -> Value {
     let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
     command
         .current_dir(repo)
         .stdin(Stdio::null())
-        .env_remove("STW_AGENT")
+        .env_remove("STW_ACTOR")
         .env_remove("STW_MODEL")
         .args(args)
         .arg("--json");
     if let Some(agent) = agent {
-        command.env("STW_AGENT", agent).env("STW_MODEL", "sonnet");
+        command.env("STW_ACTOR", agent).env("STW_MODEL", "sonnet");
     }
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
@@ -26,11 +26,17 @@ fn stw_as(repo: &Path, agent: Option<&str>, args: &[&str], exit: i32) -> Value {
 }
 
 fn started(repo: &Path, agent: Option<&str>) -> (String, std::path::PathBuf) {
-    let doc = stw_as(repo, agent, &["change", "start", "--name", "work"], 0);
-    (
-        doc["change"]["id"].as_str().unwrap().to_owned(),
-        doc["change"]["worktree"].as_str().unwrap().into(),
-    )
+    let doc = stw_as(
+        repo,
+        agent.or(Some("human")),
+        &["change", "start", "--name", "work"],
+        0,
+    );
+    let id = doc["change"]["id"].as_str().unwrap().to_owned();
+    if agent.is_none() {
+        stw_as(repo, Some("human"), &["claim", &id, "--release"], 0);
+    }
+    (id, doc["change"]["worktree"].as_str().unwrap().into())
 }
 
 fn claim_ref(id: &str) -> String {
@@ -68,7 +74,7 @@ fn saved(repo: &Path, agent: &str) -> (String, std::path::PathBuf, String) {
 }
 
 #[test]
-fn start_claims_as_author_and_an_unnamed_caller_takes_none() {
+fn start_claims_as_author() {
     let fx = fixture();
     let (id, _) = started(&fx.path, Some("author-1"));
     let stored = record(&fx.path, &id).unwrap();
@@ -82,12 +88,6 @@ fn start_claims_as_author_and_an_unnamed_caller_takes_none() {
     assert_eq!(claim["model"], "sonnet");
     assert!(claim["since"].as_str().unwrap().ends_with('Z'));
     assert!(claim.get("git_name").is_none(), "{claim}");
-
-    // no STW_AGENT and no terminal: the caller is `unknown` and takes no claim, the field is null
-    let (free, _) = started(&fx.path, None);
-    assert!(record(&fx.path, &free).is_none());
-    let shown = stw_as(&fx.path, None, &["change", "show", &free], 0);
-    assert_eq!(shown["change"]["claim"], Value::Null, "{shown}");
 }
 
 #[test]

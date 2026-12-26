@@ -6,18 +6,18 @@ use serde_json::{json, Value};
 
 use super::change::{commit, fixture, git};
 
-/// One `stw` call as `agent` with `model` (no `STW_AGENT` when `None`).
+/// One `stw` call as `agent` with `model` (no `STW_ACTOR` when `None`).
 fn stw(repo: &Path, agent: Option<&str>, args: &[&str]) -> Output {
     assert!(repo.is_absolute(), "unconfined");
     let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
     command
         .current_dir(repo)
         .stdin(Stdio::null())
-        .env_remove("STW_AGENT")
+        .env_remove("STW_ACTOR")
         .env_remove("STW_MODEL")
         .args(args);
     if let Some(agent) = agent {
-        command.env("STW_AGENT", agent).env("STW_MODEL", "sonnet");
+        command.env("STW_ACTOR", agent).env("STW_MODEL", "sonnet");
     }
     command.output().unwrap()
 }
@@ -55,7 +55,7 @@ fn row(repo: &Path, id: &str) -> Value {
 }
 
 fn author() -> Value {
-    json!({"agent": "author-1", "model": "sonnet"})
+    json!({"actor": "author-1", "model": "sonnet"})
 }
 
 fn meta_ref(id: &str) -> String {
@@ -118,13 +118,50 @@ fn no_take_release_review_abandon_or_reopen_changes_the_author() {
 }
 
 #[test]
-fn a_start_without_an_agent_has_no_author_and_none_is_guessed_later() {
+fn start_requires_a_named_actor_before_writing_and_checks_the_alias() {
     let fx = fixture();
-    let (id, _) = started(&fx.path, None);
-    assert_eq!(shown(&fx.path, &id)["author"], Value::Null);
-    run(&fx.path, Some("author-2"), &["claim", &id]);
-    assert_eq!(shown(&fx.path, &id)["author"], Value::Null);
-    assert_eq!(row(&fx.path, &id)["author"], Value::Null);
+    let start = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_stw"));
+        cmd.current_dir(&fx.path)
+            .stdin(Stdio::null())
+            .env_remove("STW_ACTOR")
+            .env_remove("STW_AGENT")
+            .args(["change", "start", "--name", "script", "--json"]);
+        cmd
+    };
+    let refs = git(&fx.path, &["for-each-ref"]);
+    for out in [
+        start().output().unwrap(),
+        start().env("STW_ACTOR", "").output().unwrap(),
+        start()
+            .env("STW_ACTOR", "alice")
+            .env("STW_AGENT", "bob")
+            .output()
+            .unwrap(),
+    ] {
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("STW_ACTOR")
+                || String::from_utf8_lossy(&out.stdout).contains("STW_ACTOR"),
+            "{out:?}"
+        );
+        assert_eq!(git(&fx.path, &["for-each-ref"]), refs);
+        assert!(!fx.path.join(".worktrees").exists());
+    }
+    for same in [false, true] {
+        let mut cmd = start();
+        if same {
+            cmd.env("STW_ACTOR", "script");
+        }
+        let out = cmd.env("STW_AGENT", "script").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["change"]["author"]["actor"], "script");
+        assert_eq!(doc["change"]["claim"]["agent"], "script");
+        let warning = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(warning.lines().count(), 1);
+        assert!(warning.contains("STW_AGENT") && warning.contains("STW_ACTOR"));
+    }
 }
 
 #[test]
@@ -207,7 +244,7 @@ fn a_stored_model_that_start_would_refuse_is_left_out() {
         forge_author(&fx.path, &id, "model", &model);
         assert_eq!(
             shown(&fx.path, &id)["author"],
-            json!({"agent": "author-1", "model": null}),
+            json!({"actor": "author-1", "model": null}),
             "{model:?}"
         );
     }

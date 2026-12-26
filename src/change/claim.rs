@@ -56,7 +56,7 @@ pub(crate) struct ClaimArgs {
     /// Work the claim records [default: human for the agent human, else author]
     #[arg(long, value_enum)]
     role: Option<Role>,
-    /// Agent ID [default: STW_AGENT, then human at a terminal, else unknown]
+    /// Agent ID [default: STW_ACTOR, then human at a terminal, else unknown]
     #[arg(long = "as", value_name = "AGENT")]
     agent: Option<String>,
     /// Optional model label for display [default: STW_MODEL]
@@ -176,18 +176,24 @@ pub(crate) fn valid_agent(agent: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
 }
 
+/// All command paths, including owner-only commands, resolve the same caller.
+pub(crate) fn actor_env() -> Option<std::ffi::OsString> {
+    std::env::var_os("STW_ACTOR").or_else(|| std::env::var_os("STW_AGENT"))
+}
+
 pub(crate) fn claim_agent(explicit: Option<&str>) -> error::Result<String> {
     let agent = match explicit {
         Some(agent) => agent.to_owned(),
-        None => match std::env::var("STW_AGENT") {
-            Ok(agent) => agent,
-            Err(std::env::VarError::NotPresent) => if io::stdin().is_terminal() {
+        None => match actor_env() {
+            Some(agent) => agent
+                .into_string()
+                .map_err(|_| error::Error::usage("STW_ACTOR is not valid UTF-8"))?,
+            None => if io::stdin().is_terminal() {
                 "human"
             } else {
                 "unknown"
             }
             .to_owned(),
-            Err(_) => return Err(error::Error::usage("STW_AGENT is not valid UTF-8")),
         },
     };
     if valid_agent(&agent) {

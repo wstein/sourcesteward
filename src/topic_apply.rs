@@ -3,7 +3,7 @@
 //! The state is read again and compared field by field with the plan; any deviation refuses the run with no push and no
 //! delete (the fetch has updated remote-tracking refs). When the state is equal: push `topic:main` (fast-forward only,
 //! never forced, no tags), then delete the topic branch on the remote and locally. Only the owner runs it: a set
-//! `STW_AGENT` refuses.
+//! `STW_ACTOR` refuses.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -137,7 +137,7 @@ fn step(n: u8, status: &str, text: impl Into<String>) -> Value {
     json!({"step": n, "status": status, "text": text.into()})
 }
 
-/// Apply the plan in `file`. `client` reads GitHub; the caller has checked `STW_AGENT`.
+/// Apply the plan in `file`. `client` reads GitHub; the caller has checked `STW_ACTOR`.
 pub fn apply(
     client: &Client,
     plan: Value,

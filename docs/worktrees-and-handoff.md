@@ -93,7 +93,11 @@ A different owner, including `human`, causes the check to exit 1. A planned
 override can use `--check --force` to report the override without changing
 ownership. `--steal TARGET` takes ownership and records the previous owner.
 Claims older than seven days are marked stale and remain in effect until
-released or taken over. Set `STW_AGENT` to reuse an identity across commands.
+released or taken over. Set `STW_ACTOR` to reuse an identity across commands.
+An actor can be an agent, a person or a script. Use 1–40 lowercase ASCII letters,
+digits, dots, underscores or hyphens. The deprecated alias `STW_AGENT` still works
+and prints one warning on stderr. If both names are set, their values must match.
+
 An optional `--model MODEL` (or `STW_MODEL`) is recorded for display. Only the
 agent ID determines ownership.
 
@@ -113,7 +117,7 @@ because of a claim beyond the check above.
 
 | Step | Claim |
 | --- | --- |
-| `change start` | the caller takes it as `author` (a caller without `STW_AGENT` and without a terminal is `unknown` and takes none) |
+| `change start` | the caller takes it as `author` (at a terminal the default is `human` with role `human`) |
 | `review start --reviewer X` | the claim goes to the first reviewer as `reviewer`, the author's claim is recorded as `previous` (not with `--wip` or without a reviewer) |
 | `review post` by that reviewer | the claim goes back to the owner of the work as `author` (released when no owner is recorded); a post by another agent leaves it |
 | `change land` | the lander holds it while landing; released at the end, restored if the landing fails |
@@ -272,9 +276,12 @@ The fields `work_item` and `topic` (`null` when not set) appear in `stw change l
 (`subjects[]`). Text output adds them in short form: `[WI-142 · topic stack-1]` in `list` and `review status`,
 ` · WI-142 · topic stack-1` in `status`, and the lines `work_item` and `topic` in `show`.
 
-`stw change start` also records the author of the Change: the agent of `STW_AGENT` with its model label, `human` for a
-caller at a terminal without it, and none for a caller that cannot be named. No claim, take-over, review, landing or
-reopening changes it, and it is shown only: it gives no rights. `author` is `{agent, model}` or `null` and appears where
+`stw change start` records the caller from `STW_ACTOR` and the optional model label.
+With no name at a terminal it records `human`. Without a terminal, set a name
+before starting, for example `STW_ACTOR=nightly stw change start --name "Update fixtures"`.
+An absent or invalid name, including the reserved `unknown`, stops creation with
+`actor-required` (exit 2) before the first write. No claim, take-over, review, landing or
+reopening changes it, and it is shown only: it gives no rights. `author` is `{actor, model}` or `null` and appears where
 `work_item` does; `show` prints an `author` line. A Change that was started before the author was recorded has no
 author (`null`): a claim says who works now, not who started, so nothing is derived from it. A stored name or model that
 `start` would refuse is left out. The `claim` object carries `previous` (`{agent, since}`), the holder
@@ -1454,7 +1461,7 @@ and neutral checks block, as do running checks and failing or pending commit sta
 The plan does not know which checks are expected: a check that was never started is not detected, and one green check is
 enough. The owner checks that every expected check has run.
 
-`stw topic apply FILE [--dry-run] [--resume]` is for the owner and refuses when `STW_AGENT` is set (also empty). It reads
+`stw topic apply FILE [--dry-run] [--resume]` is for the owner and refuses when `STW_ACTOR` is set (also empty). It reads
 the whole state again and compares it field by field with the plan; any deviation refuses (exit 2; no push, no delete; the fetch updates remote-tracking refs).
 The plan has no expiry. When equal it prints the summary, pushes `topic:main` (fast-forward, no force, no tags),
 fetches, waits for the pull request to be `MERGED` (`STW_TOPIC_PR_WAIT` seconds, 0 to 600, default 30), deletes the

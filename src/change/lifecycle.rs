@@ -305,6 +305,13 @@ pub(super) fn start(
         return Ok(report);
     }
 
+    if claim::Who::caller(claim::Role::Author).is_none() {
+        return Err(Refusal::usage(
+            "actor-required",
+            "set STW_ACTOR to a valid caller name (agent, person or script) or use a terminal",
+            "STW_ACTOR=script stw change start --name \"<what the change does>\"",
+        ));
+    }
     let mut known = ctx.ids(LIVE)?;
     known.extend(ctx.ids(CLOSED)?);
     let cid = std::iter::repeat_with(|| id::encode(id::random()))

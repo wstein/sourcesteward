@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 pub(super) const TOPIC_HELP: &str = "\
 `plan` reads (git, the GitHub API and the local reviews) and writes one plan file: the state of the world and the steps
 `apply` would take. The read starts with `git fetch origin`, which writes the remote-tracking refs; nothing else is
-written. `apply` is for the owner and refuses when STW_AGENT is set (also when it is empty). It reads the whole state
+written. `apply` is for the owner and refuses when STW_ACTOR is set (also when it is empty). It reads the whole state
 again and compares it field by field with the plan; any deviation refuses with exit 2, with no push and no delete (the fetch has updated remote-tracking refs). Only when
 everything is equal it pushes the topic to main (fast-forward only, no force, no tags), waits for GitHub to report the
 pull request as merged, then deletes the topic branch on the remote (only while it is still at the planned head) and
@@ -277,7 +277,7 @@ fn run_plan(a: TopicPlanArgs) -> u8 {
             } else {
                 (
                     format!("stw topic apply {}", file.display()),
-                    "the owner takes the steps (refused when STW_AGENT is set)".to_string(),
+                    "the owner takes the steps (refused when STW_ACTOR is set)".to_string(),
                 )
             };
             if a.json {
@@ -313,11 +313,11 @@ fn run_plan(a: TopicPlanArgs) -> u8 {
 
 fn run_apply_topic(a: TopicApplyArgs) -> u8 {
     let result = (|| -> std::result::Result<topic_apply::Done, Stop> {
-        // before anything is read: also an empty STW_AGENT refuses, on every path
-        if std::env::var_os("STW_AGENT").is_some() {
+        // before anything is read: also an empty STW_ACTOR refuses, on every path
+        if crate::change::claim::actor_env().is_some() {
             return Err(Stop::refused(
                 "owner-only",
-                "STW_AGENT is set; only the owner runs apply",
+                "STW_ACTOR is set; only the owner runs apply",
                 "ask the owner to run: stw topic apply FILE",
             ));
         }

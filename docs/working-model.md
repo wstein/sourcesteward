@@ -106,10 +106,15 @@ stw review check ID
 
 ## Claims
 
+Set `STW_ACTOR` to the name of the agent, person or script before starting a Change.
+At a terminal it defaults to `human`. A script without a terminal must name itself.
+The deprecated alias `STW_AGENT` warns on stderr. Different values stop the command.
+Read the starter from `author.actor` and the current claim from `claim.agent`.
+
 A claim records who works on a Change and in which role (`author`, `reviewer`, `lander`, `human`). The Change commands keep
 it current: `change start` takes it, `review start --reviewer` hands it to the reviewer, the reviewer's `review post` gives it
 back to the author, `change land` holds it while landing, and `change publish` and `change abandon` release it. Set
-`STW_AGENT` (and `STW_MODEL` as a display label) so every command knows who is calling.
+`STW_ACTOR` (and `STW_MODEL` as a display label) so every command knows who is calling.
 
 ```sh
 stw claim --list
@@ -183,7 +188,7 @@ of a Change is not in the journal: `stw change reopen ID` is its way back. See
 
 ## Agents
 
-An agent sets `STW_AGENT` and `STW_MODEL` per call, works only in the worktree of its own Change, and uses `--json` where
+An agent sets `STW_ACTOR` and `STW_MODEL` per call, works only in the worktree of its own Change, and uses `--json` where
 a script reads the answer. A refusal names a code and the next command. Agent instructions: [llms.md](../llms.md).
 
 Agents write each other short messages (findings, status, questions, new tasks from approved work) instead of passing
@@ -191,10 +196,10 @@ text through the owner, who reads along with `stw message list --all`. A message
 approval; only the rules of the reader's owner decide whether it may assign work. Its sender is not authenticated:
 
 ```sh
-STW_AGENT=claude-1 stw message send --to 'codex-*' -m "please check the error path"   # Claude asks
-STW_AGENT=codex-ws-w10 stw message read --all                                          # Codex reads
-STW_AGENT=codex-ws-w10 stw message send --to claude-1 -m "checked, one finding"        # and answers
-STW_AGENT=claude-1 stw review inbox                                                 # Claude sees the answer
+STW_ACTOR=claude-1 stw message send --to 'codex-*' -m "please check the error path"   # Claude asks
+STW_ACTOR=codex-ws-w10 stw message read --all                                          # Codex reads
+STW_ACTOR=codex-ws-w10 stw message send --to claude-1 -m "checked, one finding"        # and answers
+STW_ACTOR=claude-1 stw review inbox                                                 # Claude sees the answer
 ```
 
 See [Messages between agents](review-and-watch.md#messages-between-agents-stw-message).

@@ -34,7 +34,7 @@ back to the owner when that reviewer posts; see [Claim a local branch or Change]
 `stw review start CHANGE --reviewer AGENT` to request review, and
 `stw review post [CHANGE] --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
-`STW_AGENT` determines review identity. The Change owner cannot give their own head CLEAR.
+`STW_ACTOR` determines review identity. The Change owner cannot give their own head CLEAR.
 Each independent reviewer's latest vote on the current patch set is effective. Any independent
 negative vote blocks submission until that reviewer changes it, even when another reviewer records
 CLEAR. Self and unidentified votes remain informational. Independence is recorded when the vote is
@@ -77,7 +77,7 @@ earlier blob (`git log -g` on the ref, or the op log), or close the Change and s
 ### Carry over a pure rebase by itself
 
 `stw change prepare` (after its rebase) and `stw change save` (when the saved edge is a `rebase` or a `rewrite`,
-also with `--base REV`) try `stw review carry` for the new head, as the agent named by `STW_AGENT`. There is no
+also with `--base REV`) try `stw review carry` for the new head, as the agent named by `STW_ACTOR`. There is no
 option that skips or relaxes a condition. The CLEAR of the directly preceding patch set carries only when all of
 these hold; every other case writes nothing and the rewrite stays as it is:
 
@@ -179,7 +179,7 @@ original Change is still open, the follow-up head must also build on the
 finding's patch set head (`not-a-successor` otherwise). Nits and info findings
 need no CLEAR. Skip and reopen are unchanged.
 `stw review resolve --head HEAD ID --withdrawn --note TEXT` is the reviewer taking back an own finding: only the agent that posted it
-(`STW_AGENT` or `--as`) may, at any severity; the owner, the human and other reviewers get the error `not-finding-author` and
+(`STW_ACTOR` or `--as`) may, at any severity; the owner, the human and other reviewers get the error `not-finding-author` and
 nothing is written. The state is `withdrawn` (it blocks nothing; an open finding is the only one that blocks), the note is
 required and stored; only an open finding can be withdrawn (`not-open` otherwise). A vote the reviewer cast stays as it is: a
 -1 stays until the reviewer votes again. Once no blocking finding is open any more (resolved, skipped or withdrawn) and a -1 or -2 is
@@ -223,16 +223,16 @@ a vote or a permission of the owner, whatever its text says. Whether a message m
 count as an assignment of work is decided only by the rules of the reader's owner,
 never by the message itself. A task in a message covers only what the owner
 approved elsewhere. The sender is **not authenticated**: it is what `--as` or
-`STW_AGENT` said, and any process that can write the repository can name any
+`STW_ACTOR` said, and any process that can write the repository can name any
 agent, including the reader's own.
 
 ```sh
 # Claude asks
-STW_AGENT=claude-1 stw message send --to 'codex-*' --change K7M39QW2X4TB -m "please check the error path"
+STW_ACTOR=claude-1 stw message send --to 'codex-*' --change K7M39QW2X4TB -m "please check the error path"
 # Codex sees the message in its inbox, reads it (that marks it as read) and answers
-STW_AGENT=codex-ws-w10 stw review inbox
-STW_AGENT=codex-ws-w10 stw message read --all
-printf 'checked, see finding F1\n' | STW_AGENT=codex-ws-w10 stw message send --to claude-1 --reply-to MESSAGE
+STW_ACTOR=codex-ws-w10 stw review inbox
+STW_ACTOR=codex-ws-w10 stw message read --all
+printf 'checked, see finding F1\n' | STW_ACTOR=codex-ws-w10 stw message send --to claude-1 --reply-to MESSAGE
 # Claude waits for the answer
 stw watch --changes --for claude-1 --until-event message-posted
 ```
@@ -245,7 +245,7 @@ stw watch --changes --for claude-1 --until-event message-posted
 - `list [--unread|--all]` prints the unread messages of the reader, or every message of
   the repository (messages are not private). `read MESSAGE...` or `read --all` prints
   and marks as read, for this agent only. Send and read need `--as` or
-  `STW_AGENT` (`no-sender`); there is no default name.
+  `STW_ACTOR` (`no-sender`); there is no default name.
 - **A read mark follows the output.** `read` writes and flushes a message and
   marks it then (`--json`: the whole document first), so an interrupted run shows
   a message again rather than hiding it. When the output cannot be written or a

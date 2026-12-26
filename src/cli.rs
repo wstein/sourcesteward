@@ -237,6 +237,13 @@ pub fn main() -> ExitCode {
             });
         }
     };
+    if let Some(alias) = std::env::var_os("STW_AGENT") {
+        eprintln!("warning: STW_AGENT is deprecated; use STW_ACTOR");
+        if std::env::var_os("STW_ACTOR").is_some_and(|actor| actor != alias) {
+            eprintln!("stw: STW_ACTOR and STW_AGENT disagree");
+            return ExitCode::from(exit::USAGE);
+        }
+    }
     match run(cli.command) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {

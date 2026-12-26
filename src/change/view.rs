@@ -547,7 +547,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             for name in names {
                 let _ = writeln!(text, "  {:<15} {}", "earlier name", display_text(name));
             }
-            if let Some(agent) = doc["author"]["agent"].as_str() {
+            if let Some(agent) = doc["author"]["actor"].as_str() {
                 let model = doc["author"]["model"].as_str();
                 let model =
                     model.map_or_else(String::new, |model| format!(" ({})", display_text(model)));

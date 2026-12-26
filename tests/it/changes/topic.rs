@@ -194,6 +194,7 @@ impl W {
         let mut c = Command::new(env!("CARGO_BIN_EXE_stw"));
         c.current_dir(&self.fx.path)
             .env_remove("STW_AGENT")
+            .env_remove("STW_ACTOR")
             .env_remove("STW_MODEL")
             .env("GH_TOKEN", "TEST-TOKEN")
             .env("STW_GITHUB_API_URL", &self.api.url)
@@ -740,7 +741,7 @@ fn plan_refuses_an_out_file_inside_the_repository() {
 // ---- apply: refusals ----
 
 #[test]
-fn apply_refuses_when_stw_agent_is_set_also_empty_and_on_every_path() {
+fn apply_refuses_when_stw_actor_is_set_also_empty_and_on_every_path() {
     let w = world(true);
     w.plan();
     for value in ["someone", ""] {
@@ -750,7 +751,7 @@ fn apply_refuses_when_stw_agent_is_set_also_empty_and_on_every_path() {
             &["--resume"],
             &["--dry-run", "--resume"],
         ] {
-            let o = w.apply_with(extra, None, &[("STW_AGENT", value)]);
+            let o = w.apply_with(extra, None, &[("STW_ACTOR", value)]);
             assert_eq!(o.status.code(), Some(2), "{value:?} {extra:?} {o:?}");
             assert!(s(&o).contains("owner-only"), "{o:?}");
         }
@@ -1345,7 +1346,7 @@ fn topic_help_names_both_commands() {
         .unwrap();
     let t = String::from_utf8_lossy(&out.stdout);
     assert!(
-        t.contains("plan") && t.contains("apply") && t.contains("STW_AGENT"),
+        t.contains("plan") && t.contains("apply") && t.contains("STW_ACTOR"),
         "{t}"
     );
 }
