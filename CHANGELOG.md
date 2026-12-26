@@ -28,11 +28,22 @@ See the [0.7.0 release notes](docs/release-notes-0.7.md) for highlights, upgrade
 - `stw change recover ID --list` lists pinned autostash edits. `stw change recover ID REF` restores the selected
   edits in a new detached worktree. After saving them, use `stw change recover ID --drop REF` to remove only that
   pin. Both commands take the full ref from the list.
+- `stw change restack ID --onto TARGET` moves the selected Change and its descendants to another Change or branch.
+- `stw change land ID --stack` lands saved Changes bottom first. Each landing range needs CLEAR. The command
+  skips auto-save.
+- `stw change diff` escapes control characters for display. Use `--raw` for the exact patch and `stw change log`
+  to inspect saved commits.
+- Set `STW_ACTOR` to identify the caller before starting a Change. The deprecated `STW_AGENT` alias warns.
+  JSON includes `actor` alongside the deprecated `agent` field.
+- `stw sync` fetches public records under `refs/stw/data` from origin. `stw push --data` sends the default branch
+  first and then public records. With `--all`, projects go before the workspace.
+- `stw --version` includes the target operating system and architecture.
+- `stw gitlink raise` checks ancestry against origin and commits the updated submodule pointer locally.
 - **Local review.** `stw review start`, `post`, `comment`, `resolve`, `status` and `inbox` review a Change in the
   repository. A CLEAR vote is bound to the exact head and carries over a proven pure rebase.
 - **Changelog per Change.** `stw review start` can propose an entry (`--changelog`, `--changelog-skip`).
   `stw change land` takes, replaces or skips it and writes it with the review result to the public change record
-  (`stw data read changes CHANGE`; `stw data push` sends it).
+  (`stw data read changes CHANGE`; `stw push --data` sends it).
 - **Claims, messages and records.** `stw claim` shows who works on a Change. `stw message` passes short messages
   between agents. `stw data` stores records under `refs/stw/data`; records are pushed only on request.
 - `stw change repair --discard-head` prints a `git cherry-pick` command with the full discarded commit ID.
