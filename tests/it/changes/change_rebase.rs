@@ -241,6 +241,68 @@ fn rebase_autostash_reapplies_the_index_and_the_unstaged_diff_and_does_not_touch
 }
 
 #[test]
+fn recover_drop_checks_the_change_owner_and_prints_the_original_oid() {
+    use super::local_review_autocarry::run;
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "work", "saved\n");
+    run(&ws, "alice", &["claim", &id], 0);
+    std::fs::write(ws.join("f"), "edits\n").unwrap();
+    let oid = git(&ws, &["stash", "create"]);
+    let pin = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-010203040506");
+    git(&ws, &["update-ref", &pin, &oid]);
+    let drop = ["change", "recover", &id, "--drop", &pin];
+    let no = run(&ws, "bob", &drop, 1);
+    assert_eq!(no["error"]["code"], "claimed-by-other", "{no}");
+    assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
+    let list = run(&ws, "bob", &["change", "recover", &id, "--list"], 0);
+    assert_eq!(list["pins"][0]["oid"], oid);
+    let restored = run(&ws, "bob", &["change", "recover", &id], 0);
+    assert_eq!(restored["ref"], pin);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_AGENT", "alice")
+        .args(drop)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let line = String::from_utf8(out.stdout).unwrap();
+    assert!(line.contains(&pin) && line.contains(&oid), "{line}");
+    assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
+}
+
+#[test]
+fn recover_a_missing_registered_checkout_leaves_no_empty_path_and_gives_a_way_back() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "work", "saved\n");
+    std::fs::write(ws.join("f"), "my edit\n").unwrap();
+    let oid = git(&ws, &["stash", "create"]);
+    let pin = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-010203040506");
+    git(&ws, &["update-ref", &pin, &oid]);
+    let first = change(&ws, &["recover", &id], 0);
+    let worktree = PathBuf::from(first["worktree"].as_str().unwrap());
+    assert!(worktree.starts_with(fx.path.join(".worktrees")));
+    let blocked = change(&ws, &["recover", &id], 1);
+    let why = blocked["error"]["message"].as_str().unwrap();
+    assert!(
+        why.contains("git worktree remove")
+            && why.contains("stw change recover")
+            && why.contains("pin"),
+        "{blocked}"
+    );
+    assert_eq!(read(&worktree, "f"), "my edit\n");
+    // Simulate a user removing only this disposable recovery checkout.
+    std::fs::remove_dir_all(&worktree).unwrap();
+    let failed = change(&ws, &["recover", &id], 1);
+    assert_eq!(failed["error"]["code"], "recovery-failed", "{failed}");
+    assert!(!worktree.exists(), "{failed}");
+    assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
+    git(&ws, &["worktree", "remove", worktree.to_str().unwrap()]);
+    let restored = change(&ws, &["recover", &id], 0);
+    assert_eq!(restored["ref"], pin);
+    assert_eq!(read(&worktree, "f"), "my edit\n");
+}
+
+#[test]
 fn recover_rejects_a_commit_that_is_not_a_stash_before_creating_a_worktree() {
     let fx = repo();
     let (id, ws, head) = saved(&fx, "work", "work\n");

@@ -485,7 +485,13 @@ fn effective(repo: &gix::Repository, rec: &Record) -> Result<Vec<RefChange>, Ref
     Ok(out)
 }
 
-struct Lock(#[allow(dead_code)] std::fs::File);
+pub(crate) struct Lock(#[allow(dead_code)] std::fs::File);
+
+/// Outside a Change, only the journal lock protects parked edits until
+/// undo has either restored them or handed their pin to the caller.
+pub(crate) fn lock_for_pin_drop(repo: &gix::Repository) -> Result<Lock, (&'static str, String)> {
+    lock(repo, Cmd::Undo).map_err(|e| (e.code, e.message))
+}
 
 fn lock(repo: &gix::Repository, cmd: Cmd) -> Result<Lock, Refusal> {
     let dir = journal::dir_of(repo);

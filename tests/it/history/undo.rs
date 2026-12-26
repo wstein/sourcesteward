@@ -623,6 +623,52 @@ fn a_changed_tracked_file_stops_the_undo_of_a_sync() {
 }
 
 #[test]
+fn recover_drop_waits_for_the_branch_undo_and_hides_the_copy_from_status() {
+    use crate::absorption::absorb_fx::{wait_bounded, wait_for_file};
+    let (fx, _, _) = behind();
+    sync(&fx);
+    std::fs::write(fx.r.join("b.txt"), "mine\n").unwrap();
+    let mark = fx.s.join("release");
+    let mut child = fx.stw_spawn_env(
+        &fx.r,
+        &["undo", "--autostash", "--json"],
+        &[
+            ("STW_UNDO_PAUSE_AT", "autostash-before-publish"),
+            ("STW_UNDO_PAUSE_FILE", mark.to_str().unwrap()),
+        ],
+    );
+    wait_for_file(&fx.s.join("release.reached"), &mut child, "parked edits");
+    let pin = fx.g(&[
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/stw/autostash/undo/",
+    ]);
+    let oid = rev(&fx, &pin);
+    let call = fx.stw_at(
+        &fx.r,
+        &["change", "recover", "undo", "--drop", &pin, "--json"],
+        &[],
+    );
+    let after = fx.g(&[
+        "for-each-ref",
+        "--format=%(objectname)",
+        "refs/stw/autostash/undo/",
+    ]);
+    std::fs::write(&mark, "").unwrap();
+    let done = wait_bounded(child, "undo with parked edits");
+    assert_eq!(call.rc, 1, "{}/{}", call.out, call.err);
+    assert_eq!(json(&call)["error"]["code"], "busy");
+    assert_eq!(after, oid);
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(rev(&fx, &pin), oid);
+    let copy = fx.stw_at(&fx.r, &["change", "recover", "undo", "--json"], &[]);
+    assert_eq!(copy.rc, 0, "{}/{}", copy.out, copy.err);
+    assert_eq!(fx.g(&["status", "--porcelain"]), "");
+    let ws = PathBuf::from(json(&copy)["worktree"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(ws.join("b.txt")).unwrap(), "mine\n");
+}
+
+#[test]
 fn undo_autostash_moves_a_synced_branch_and_preserves_the_index() {
     let (fx, old, _) = behind();
     sync(&fx);

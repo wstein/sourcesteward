@@ -1245,8 +1245,14 @@ repository. Use `undo` for ID when undo moved a branch outside a Change.
 - Recovery creates a detached worktree in `.worktrees/stw-recover-<pin suffix>` at the original commit
   and restores the index and unstaged edits there. It leaves the original checkout and the pin in place.
   An existing directory blocks recovery, even when empty. The JSON fields are `ref`, `oid`, `head` and `worktree`.
+  If recovery stopped after adding the worktree, inspect its index and files first. Save any edits.
+  For a clean registered worktree run `git worktree remove PATH`, then repeat `stw change recover ID REF`.
+  The pin stays in place. If only the directory was removed, inspect `git worktree list` and remove
+  the missing registration with the same command before retrying.
 - Check both layers with `git diff --cached` and `git diff` in the new worktree. Once you have saved the edits,
   `stw change recover ID --drop REF` removes only that exact pin. It leaves both worktrees in place.
+  Only the owner of a claimed Change may drop its pins. A branch undo holds its pins until it finishes.
+  Keep the printed object ID: it still identifies a dropped stash until Git prunes the object.
 
 `stw undo --autostash` restores the previous saved heads and carries restored edits with them.
 Without autostash, put those edits aside first. Undo leaves recovery refs in place.

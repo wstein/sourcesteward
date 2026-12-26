@@ -38,7 +38,20 @@ pub(super) fn run(
     } else {
         ctx.resolve_for_write(typed)?
     };
-    let _lock = if list { None } else { Some(ctx.lock(&id)?) };
+    let _undo_guard = if id == "undo" && drop.is_some() {
+        Some(
+            crate::undo::lock_for_pin_drop(&ctx.repo).map_err(|(code, message)| {
+                Refusal::new(code, message, "stw change recover undo --list")
+            })?,
+        )
+    } else {
+        None
+    };
+    let _lock = if list || id == "undo" {
+        None
+    } else {
+        Some(ctx.lock(&id)?)
+    };
     let prefix = format!("{PREFIX}{id}/");
     let mut pins = Vec::new();
     for (name, oid) in ctx.refs_below(&prefix)? {
@@ -97,9 +110,12 @@ pub(super) fn run(
     report.field("ref", json!(pin.name));
     report.field("oid", json!(pin.oid.to_string()));
     if drop.is_some() {
+        if id != "undo" {
+            super::repair::require_owner(ctx, &id, "drops a recovery pin")?;
+        }
         ctx.update_refs_for(&[(pin.name.clone(), Some(pin.oid), None)], "change recover")?;
         report.writes = vec!["local-ref"];
-        report.text = format!("dropped {}\n", pin.name);
+        report.text = format!("dropped {}  {}\n", pin.name, pin.oid);
         return Ok(report);
     }
     // A pin made by "git stash create" has exactly two parents. Its
@@ -151,7 +167,10 @@ pub(super) fn run(
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             return Err(Refusal::new(
                 "recovery-exists",
-                format!("{} already exists; inspect it first", path.display()),
+                format!(
+                    "{} already exists; the pin is kept. Inspect both layers and save any edits. If this is a clean recovery worktree, use git worktree remove on it, then retry stw change recover {id} {}",
+                    path.display(), pin.name
+                ),
                 inspect,
             ));
         }
@@ -165,16 +184,21 @@ pub(super) fn run(
             &inspect,
         )
     };
-    git_runner::shared()
-        .run(
-            &ctx.main,
-            Op::Worktree(WorktreeOp::AddWorktree {
-                path: dir.into(),
-                base,
-                checkout: true,
-            }),
-        )
-        .map_err(|e| fail(e.to_string()))?;
+    let added = git_runner::shared().run(
+        &ctx.main,
+        Op::Worktree(WorktreeOp::AddWorktree {
+            path: dir.into(),
+            base,
+            checkout: true,
+        }),
+    );
+    if let Err(error) = added {
+        // Only the empty directory reserved by this attempt. Preserve a
+        // partial checkout and the ref on any failure.
+        let _ = fs::remove_dir(&path);
+        return Err(fail(error.to_string()));
+    }
+    let _ = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
     git_runner::shared()
         .run(&path, Op::Worktree(WorktreeOp::ApplyStash { oid }))
         .map_err(|e| fail(e.to_string()))?;
