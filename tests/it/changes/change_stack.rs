@@ -1272,6 +1272,120 @@ fn restack_reports_the_clear_that_moves_with_a_clean_member() {
 }
 
 #[test]
+fn undo_parent_also_reconnects_children_outside_the_record() {
+    for reword in [false, true] {
+        let fx = lines_fixture();
+        let (a, a_ws, first) = below(&fx, "lower");
+        let (_, b_ws, second) = above(&fx, &first, "middle");
+        let (_, c_ws, _) = above(&fx, &second, "upper");
+        let (_, sibling, _) = above(&fx, &first, "sibling");
+        if reword {
+            let message = git(&a_ws, &["log", "-1", "--format=%B"]);
+            git(
+                &a_ws,
+                &["commit", "--amend", "-m", &format!("Reworded {message}")],
+            );
+            change(&a_ws, &["save", &a], 0);
+        } else {
+            advance(&fx, "upstream", "one\n");
+            change(&a_ws, &["rebase", &a], 0);
+        }
+        // A tree-preserving move may keep local files in the child.
+        std::fs::write(b_ws.join("middle"), "dirty\n").unwrap();
+        let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&a_ws)
+            .env(
+                "STW_UNDO_KILL_AT",
+                if reword {
+                    "run-after-refs"
+                } else {
+                    "after-prepare"
+                },
+            )
+            .env("STW_AGENT", "terra-1")
+            .arg("undo")
+            .output()
+            .unwrap();
+        assert_eq!(stopped.status.code(), None, "{stopped:?}");
+        run(&a_ws, "terra-1", &["undo"], 0);
+        let head = |ws: &Path| git(ws, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            std::fs::read_to_string(b_ws.join("middle")).unwrap(),
+            "dirty\n"
+        );
+        assert_ne!(head(&a_ws), first);
+        for ws in [&b_ws, &sibling] {
+            assert_eq!(git(ws, &["rev-parse", "HEAD^"]), head(&a_ws));
+        }
+        assert_eq!(git(&c_ws, &["rev-parse", "HEAD^"]), head(&b_ws));
+        let redone = run(&a_ws, "terra-1", &["redo"], 0);
+        if reword {
+            assert_eq!(git(&b_ws, &["rev-parse", "HEAD^"]), head(&a_ws), "{redone}");
+        } else {
+            assert_eq!(git(&b_ws, &["rev-parse", "HEAD^"]), first);
+        }
+    }
+}
+
+#[test]
+fn restack_undo_reuses_the_restored_parent_for_an_empty_child() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let started = change(
+        &fx.path,
+        &["start", "--name", "follower", "--base", &first],
+        0,
+    );
+    let ws = PathBuf::from(started["change"]["worktree"].as_str().unwrap());
+    let message = git(&a_ws, &["log", "-1", "--format=%B"]);
+    git(
+        &a_ws,
+        &["commit", "--amend", "-m", &format!("Reworded {message}")],
+    );
+    change(&a_ws, &["save", &a], 0);
+    advance(&fx, "upstream", "one\n");
+    let moved = change(&fx.path, &["restack", &a], 0);
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap()],
+        0,
+    );
+    assert_eq!(
+        git(&ws, &["rev-parse", "HEAD"]),
+        git(&a_ws, &["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
+fn restack_undo_redo_resolves_the_original_conflict_before_the_suffix() {
+    let fx = lines_fixture();
+    let (_, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "middle");
+    commit(&b_ws, "suffix", "more\n", "Second");
+    change(&b_ws, &["save", &b], 0);
+    commit(&fx.path, "middle", "upstream\n", "Upstream");
+    let moved = change(&fx.path, &["restack", &b], 0);
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap()],
+        0,
+    );
+    run(&fx.path, "terra-1", &["redo"], 0);
+    assert_eq!(
+        git(&b_ws, &["rev-parse", "HEAD^^"]),
+        git(&a_ws, &["rev-parse", "HEAD"])
+    );
+    change(&fx.path, &["resolve", &b], 0);
+    assert!(!b_ws.join("suffix").exists());
+    super::change_resolve::solve(&b_ws, "middle", "solved\n");
+    change(&fx.path, &["resolve", &b, "--done"], 0);
+    assert_eq!(git(&b_ws, &["show", "HEAD^:middle"]), "solved");
+    assert_eq!(git(&b_ws, &["show", "HEAD:suffix"]), "more");
+}
+
+#[test]
 fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");

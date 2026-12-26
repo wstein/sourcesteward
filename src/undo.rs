@@ -283,6 +283,7 @@ struct Plan {
     /// The operation that goes back or comes again: the target of an undo, the operation behind the undo of a redo.
     subject: Record,
     steps: Vec<Step>,
+    parents: std::collections::BTreeMap<String, String>,
     carry: Vec<crate::change::autostash::UndoMove>,
     /// The `undo` record that was interrupted and is finished now.
     resume: Option<Record>,
@@ -587,6 +588,30 @@ fn plan_for(
     let mut carry = Vec::new();
     let base_command = base_command_of(records, cmd, target)?;
     let subject = subject_of(records, cmd, target);
+    let mut expanded = target.clone();
+    let mut parents = std::collections::BTreeMap::new();
+    if (target.is_run() || target.is_stand())
+        && target
+            .refs
+            .iter()
+            .any(|e| crate::change::stand_change(&e.name).is_some())
+    {
+        if target.is_stand() && !mine(target, my) {
+            return Err(refuse(
+                "foreign-operation",
+                "undo in the change worktree",
+                cmd.line(),
+            ));
+        }
+        parents = crate::change::stack_returns(my, &mut expanded, resume.as_ref())
+            .map_err(|(code, message, next)| refuse(code, message, next))?;
+        if expanded.refs.len() > target.refs.len() {
+            for entry in &mut expanded.refs {
+                entry.kind.get_or_insert(RefKind::Stand);
+            }
+        }
+    }
+    let target = &expanded;
     // a run moves the worktrees that it names; whose run it is was checked with the record
     let run = target.is_run();
     // the refs of an interrupted rerun moved already: only the worktrees are left to follow
@@ -886,6 +911,7 @@ fn plan_for(
             target: target.clone(),
             subject: subject.clone(),
             steps,
+            parents,
             carry,
             resume,
             notes,
@@ -1007,6 +1033,7 @@ fn plan_for(
         target: target.clone(),
         subject: subject.clone(),
         steps,
+        parents,
         carry,
         resume,
         notes,
@@ -1076,6 +1103,7 @@ impl Plan {
             target: target.clone(),
             subject: target.clone(),
             steps: Vec::new(),
+            parents: Default::default(),
             carry: Vec::new(),
             resume: None,
             notes: Vec::new(),
@@ -1226,7 +1254,7 @@ fn execute_plan(
             );
             let mut entries = Vec::new();
             // Stack runs journal their members from the bottom up.
-            let mut parent = None;
+            let mut restored = std::collections::BTreeMap::new();
             for s in &plan.steps {
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
                 entries.push(journal::Planned {
@@ -1237,11 +1265,19 @@ fn execute_plan(
                     before: oid(&s.current).map_err(failed)?,
                     after: match &s.kind {
                         Kind::Stand(back) => {
+                            let parent = plan
+                                .parents
+                                .get(&back.cid)
+                                .and_then(|id| restored.get(id))
+                                .copied();
                             let made = back
                                 .copy(parent)
                                 .map_err(|(code, message, next)| refuse(code, message, next))?;
                             if target.is_run() {
-                                parent = Some((back.cid.as_str(), back.wanted, made));
+                                restored.insert(
+                                    back.cid.clone(),
+                                    (back.cid.as_str(), back.wanted, made),
+                                );
                             }
                             Some(made)
                         }

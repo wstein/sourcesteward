@@ -1950,10 +1950,7 @@ fn done(
     // the commits of the rebase, computed again from the originals on top of the solved one
     let derived = derived_tip(&change).ok_or_else(|| rewritten(&cid))?;
     let range = chain(&ctx.repo, change.base()?, change.head)?;
-    let restores: Vec<_> = change
-        .facts("edge")
-        .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
-        .collect();
+    let restores: Vec<_> = super::conflict_gate::restored_pairs(&change);
     let stands = copies(&restores, derived);
     let from = range
         .iter()

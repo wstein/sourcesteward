@@ -119,11 +119,17 @@ older `stw` after an undo keeps the undone commit. `stw oplog undo` moves local 
 `change save` (also the save that `review start`, `prepare`, `land` and `publish` run first) and the rebase of
 `prepare` and `land` write a record (`<id>.stand.json`) of the move of the saved head. `stw undo` in the worktree of the
 change brings the stand before back, and `stw redo` the one that was taken back. The content returns as a new commit
-(same tree, parents, author and message) that is saved as the next patch set, and HEAD and the files of the worktree
+(same tree, author and message, usually the same parents) that is saved as the next patch set, and HEAD and the files of the worktree
 (both stands with the same files, as after `change rewrite reword`: only HEAD moves, changed and staged files stay and
 are no reason to refuse)
 move with it. Nothing is deleted: the earlier heads stay predecessors of the change, and a vote stays with the head it
 was given for, so the new head needs its own review.
+
+When the restored parent has the same tree as the child's saved base, undo and redo reconnect the child's
+linear commits to the fresh parent. An empty child takes that head directly. This includes children outside
+the original operation and their descendants, even when only the parent was saved or rebased. The worktrees
+move together, so a missing child worktree can stop the operation. Local edits stay when the files match.
+If the parent files differ from the child's base, the child keeps that base.
 
 A commit or absorb of the worktree that is older than a save is part of that saved stand and is not offered on its own.
 The first saved stand has none before it (`stw change abandon` gives up the change).

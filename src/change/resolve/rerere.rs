@@ -90,10 +90,7 @@ fn answer_for(ctx: &Ctx, records: &[Record], file: &File, block: &Block) -> Opti
         }
         let change = ctx.load(&record.change).ok()?;
         let commit = record.resolved_by?;
-        let pairs = change
-            .facts("edge")
-            .filter_map(|edge| Some((oid(&edge["new"])?, oid(&edge["restores"])?)))
-            .collect::<Vec<_>>();
+        let pairs = crate::change::conflict_gate::restored_pairs(&change);
         let mut active = false;
         for id in copies(&pairs, commit) {
             if ctx.repo.try_find_header(id).ok()?.is_some()

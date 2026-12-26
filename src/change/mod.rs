@@ -100,7 +100,7 @@ pub(crate) use run::{apply_refs, lock_change, meta_change, ChangeLock};
 use save::*;
 pub(crate) use save::{autosave, autosave_for_review, left_unsaved, require_savable};
 use shared::*;
-pub(crate) use stand::{stand_change, stand_owner, stand_return, StandReturn};
+pub(crate) use stand::{stack_returns, stand_change, stand_owner, stand_return, StandReturn};
 use view::*;
 
 const NAME_LIMIT: usize = 120;

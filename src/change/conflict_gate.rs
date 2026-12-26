@@ -60,6 +60,22 @@ struct Known {
     resolutions: Vec<ObjectId>,
 }
 
+/// Heads and intermediate commits restored by undo. Older edges only name the head.
+pub(super) fn restored_pairs(change: &Change) -> Vec<(ObjectId, ObjectId)> {
+    let mut pairs = Vec::new();
+    for edge in change.facts("edge") {
+        if let (Some(new), Some(old)) = (oid(&edge["new"]), oid(&edge["restores"])) {
+            pairs.push((new, old));
+            for pair in edge["copies"].as_array().into_iter().flatten() {
+                if let (Some(copy), Some(original)) = (oid(&pair[0]), oid(&pair[1])) {
+                    pairs.push((copy, original));
+                }
+            }
+        }
+    }
+    pairs
+}
+
 /// `commit` and every copy of it, or commit that it is a copy of.
 pub(super) fn copies(pairs: &[(ObjectId, ObjectId)], commit: ObjectId) -> Vec<ObjectId> {
     let mut found = vec![commit];
@@ -225,10 +241,7 @@ fn records(ctx: &Ctx) -> Result<&[Known]> {
             continue;
         }
         let change = ctx.load(&record.change)?;
-        let restores = change
-            .facts("edge")
-            .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
-            .collect();
+        let restores = restored_pairs(&change);
         pairs.insert(record.change.clone(), restores);
         let heads = walk(ctx, &change, &records, &holders, &BTreeSet::new())?;
         add(&mut holders, heads)?;
@@ -324,10 +337,7 @@ pub(super) struct Pending {
 }
 
 pub(super) fn pending(ctx: &Ctx, change: &Change) -> Result<Vec<Pending>> {
-    let restores: Vec<_> = change
-        .facts("edge")
-        .filter_map(|e| Some((oid(&e["new"])?, oid(&e["restores"])?)))
-        .collect();
+    let restores: Vec<_> = restored_pairs(&change);
     let mut found = Vec::new();
     for known in records(ctx)? {
         if known.record.change == change.id

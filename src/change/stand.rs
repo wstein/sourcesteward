@@ -1,7 +1,7 @@
 //! Saved stands of a change in the journal, and their return by `stw undo` and `stw redo`.
 //!
 //! `save` (and the restack of `prepare` and `land`) records the move of `refs/stw/changes/<ID>/head`. Taking it back
-//! writes the earlier stand as a NEW commit (same tree, parents, author and message, a new committer time) and saves it
+//! writes the earlier stand as a NEW commit (same tree, author and message, a new committer time) and saves it
 //! as the next patch set: the review store holds a head at one position only, and a vote stays with the exact head it
 //! was given for.
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,103 @@ use crate::journal;
 /// The ref that a stand entry of the journal names.
 fn stand_ref(cid: &str) -> String {
     format!("{LIVE}{cid}/head")
+}
+
+/// Include descendants that still use the tree being restored. Resume
+/// takes membership from its prepared record, never from new children.
+pub(crate) fn stack_returns(
+    top: &Path,
+    target: &mut journal::Record,
+    resume: Option<&journal::Record>,
+) -> std::result::Result<BTreeMap<String, String>, Failure> {
+    expand_stack(top, target, resume).map_err(failure)
+}
+
+fn expand_stack(
+    top: &Path,
+    target: &mut journal::Record,
+    resume: Option<&journal::Record>,
+) -> Result<BTreeMap<String, String>> {
+    let ctx = Ctx::open(top)?;
+    let mut links = BTreeMap::new();
+    let mut heads = BTreeMap::new();
+    for entry in &target.refs {
+        if let (Some(cid), Some(before)) = (stand_change(&entry.name), entry.before.as_deref()) {
+            heads.insert(
+                cid.to_owned(),
+                journal::parse_oid(before).map_err(Refusal::failed)?,
+            );
+        }
+    }
+    let mut children = BTreeMap::<String, Vec<String>>::new();
+    for id in ctx.ids(LIVE)? {
+        let change = ctx.load(&id)?;
+        if let Some((super::follows::Target::Change(parent), _)) = super::follows::of(&ctx, &change)
+        {
+            children.entry(parent).or_default().push(id);
+        }
+    }
+    // Existing entries retain their original order. Additional children
+    // follow their parent. Their own content to restore is the current
+    // saved stand, so both sides of the synthetic input entry agree. Only
+    // the real move (including its fresh id) goes into the undo journal.
+    let mut i = 0;
+    while i < target.refs.len() {
+        let entry = &target.refs[i];
+        i += 1;
+        let Some(cid) = stand_change(&entry.name).map(str::to_owned) else {
+            continue;
+        };
+        let Some(old) = heads.get(&cid).copied() else {
+            continue;
+        };
+        for child in children.remove(&cid).unwrap_or_default() {
+            if heads.contains_key(&child) {
+                links.insert(child, cid.clone());
+                continue;
+            }
+            let name = stand_ref(&child);
+            let saved = resume.and_then(|r| r.refs.iter().find(|e| e.name == name));
+            if resume.is_some() && saved.is_none() {
+                continue;
+            }
+            let change = ctx.load(&child)?;
+            let wanted = match saved {
+                Some(e) => journal::parse_oid(e.before.as_deref().unwrap_or_default())
+                    .map_err(Refusal::failed)?,
+                None => change.head,
+            };
+            let Some(base) = base_of(&change, wanted) else {
+                continue;
+            };
+            if !super::trailer::names_only(&ctx, &cid, base)?
+                || ctx.repo.find_commit(base)?.tree_id()? != ctx.repo.find_commit(old)?.tree_id()?
+            {
+                continue;
+            }
+            let place = close::place(&ctx, &change)?;
+            let (ws, _) = place.here().ok_or_else(|| {
+                Refusal::new(
+                    "no-worktree",
+                    format!("{child}: restore its worktree before undo"),
+                    format!("stw change show {child}"),
+                )
+            })?;
+            target.refs.push(journal::RefChange {
+                n: target.refs.len() as u32 + 1,
+                name,
+                before: Some(wanted.to_string()),
+                after: Some(wanted.to_string()),
+                state: journal::STATE_COMPLETED.into(),
+                moved: true,
+                worktree: crate::output::p2s(ws),
+                kind: Some(journal::RefKind::Stand),
+            });
+            heads.insert(child.clone(), wanted);
+            links.insert(child, cid.clone());
+        }
+    }
+    Ok(links)
 }
 
 /// The change id of a journal entry that names a saved stand.
@@ -443,6 +540,15 @@ impl StandReturn {
     fn write_copy(&self, parent: Option<(&str, ObjectId, ObjectId)>) -> Result<ObjectId> {
         let repo = &self.ctx.repo;
         let change = self.ctx.load(&self.cid)?;
+        // An empty child has no commit of its own to copy.
+        if let Some((cid, old, new)) = parent {
+            if base_of(&change, self.wanted) == Some(self.wanted)
+                && super::trailer::names_only(&self.ctx, cid, self.wanted)?
+                && repo.find_commit(self.wanted)?.tree_id()? == repo.find_commit(old)?.tree_id()?
+            {
+                return Ok(new);
+            }
+        }
         let known: BTreeSet<ObjectId> = change
             .facts("edge")
             .flat_map(|e| [oid(&e["old"]), oid(&e["new"])])
@@ -528,12 +634,8 @@ impl StandReturn {
             return Ok(Vec::new());
         }
         let mut next = change.clone();
-        next.add_fact(
-            "edge",
-            json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
-                   "detected": false, "origin": "work", "supersedes": true,
-                   "restores": self.wanted.to_string()}),
-        );
+        let mut copies = Vec::new();
+        let mut new_base = None;
         if let Some(mut base) = base_of(&change, self.wanted) {
             // Recover the base from the prepared copy even after a crash.
             let mut original = self.wanted;
@@ -550,6 +652,11 @@ impl StandReturn {
                 let (Some(old), Some(new)) = (single(original)?, single(restored)?) else {
                     break;
                 };
+                // The head has its own restores link. A conflict can also
+                // belong to an earlier commit below the head.
+                if original != self.wanted {
+                    copies.push([restored.to_string(), original.to_string()]);
+                }
                 original = old;
                 restored = new;
             }
@@ -557,8 +664,18 @@ impl StandReturn {
                 base = restored;
             }
             if base != change.base()? {
-                next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
+                new_base = Some(base);
             }
+        }
+        next.add_fact(
+            "edge",
+            json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
+                   "detected": false, "origin": "work", "supersedes": true,
+                   "restores": self.wanted.to_string(), "copies": copies}),
+        );
+        // The base belongs to the new head, so record it after its edge.
+        if let Some(base) = new_base {
+            next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
         }
         let pred = super::edges::next_pred(&change);
         let meta = ctx.write_record(&next.meta)?;
