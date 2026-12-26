@@ -5,9 +5,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::error::{Error, Kind, Result, exit};
+use crate::error::{exit, Error, Kind, Result};
 use crate::github::GithubState;
 use crate::output::{self, print_json};
 use crate::repo::{self, RepoRef};
@@ -90,7 +90,7 @@ use inspect_cmd::*;
 mod topic_cmd;
 use topic_cmd::*;
 
-pub use status_cmd::{MAX_TIMEOUT, MIN_TIMEOUT, parse_timeout};
+pub use status_cmd::{parse_timeout, MAX_TIMEOUT, MIN_TIMEOUT};
 
 const EXIT_CODES: &str = "\
 Exit codes:

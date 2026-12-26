@@ -1439,10 +1439,7 @@ fn a_topic_with_a_conflict_commit_is_neither_planned_nor_applied() {
     .unwrap();
     let refused = w.apply(&[]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert!(
-        s(&refused).contains("blocker: conflicted:"),
-        "{refused:?}"
-    );
+    assert!(s(&refused).contains("blocker: conflicted:"), "{refused:?}");
     assert_eq!(w.remote("refs/heads/main"), main);
     w.blocked("conflicted");
 }

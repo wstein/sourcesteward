@@ -307,7 +307,14 @@ fn a_remote_tracking_branch_proves_and_never_moves() {
 /// The work is in `origin/<branch>`; the local branch is behind it. Returns the id, the worktree and the work head.
 fn landed_upstream(fx: &Fx, branch: &str) -> (String, PathBuf, String) {
     let (id, ws, head) = change_with(fx, "one");
-    git(&fx.path, &["update-ref", &format!("refs/remotes/origin/{branch}"), &head]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            &head,
+        ],
+    );
     (id, ws, head)
 }
 
@@ -383,7 +390,13 @@ fn a_target_that_diverged_from_upstream_is_refused_and_untouched() {
     commit(&fx.path, "local", "l\n", "only here");
     git(&fx.path, &["switch", "-q", "main"]);
     let doc = refused(&fx, &ws, &[&id, "--into", "release"], "landed-upstream");
-    assert!(doc["error"]["message"].as_str().unwrap().contains("diverged"), "{doc}");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("diverged"),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -936,7 +949,14 @@ fn a_head_of_unclear_origin_is_work_that_must_land() {
     let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
     let made = git(
         &ws,
-        &["commit-tree", &tree, "-p", "HEAD", "-m", &format!("made elsewhere\n\nStw-Id: {id}")],
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            "HEAD",
+            "-m",
+            &format!("made elsewhere\n\nStw-Id: {id}"),
+        ],
     );
     git(
         &ws,
@@ -950,7 +970,14 @@ fn a_head_of_unclear_origin_is_work_that_must_land() {
     let tree = git(&ws, &["rev-parse", "HEAD^{tree}"]);
     let above = git(
         &ws,
-        &["commit-tree", &tree, "-p", &one, "-m", &format!("on top\n\nStw-Id: {id}")],
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &one,
+            "-m",
+            &format!("on top\n\nStw-Id: {id}"),
+        ],
     );
     git(&ws, &["reset", "-q", "--hard", &above]);
     refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
@@ -1333,8 +1360,14 @@ fn leased_preview_finds_a_blocker_after_a_megabyte_of_unrelated_ignored_names() 
     assert_eq!(clear["writes"], j!([]));
     put(&fx.path, "z.log", "local");
     let blocked = json(&fx.path, &args, 1);
-    assert_eq!(blocked["error"]["code"], "target-worktree-dirty", "{blocked}");
-    assert!(blocked["error"]["message"].as_str().unwrap().contains("z.log"));
+    assert_eq!(
+        blocked["error"]["code"], "target-worktree-dirty",
+        "{blocked}"
+    );
+    assert!(blocked["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("z.log"));
     assert_eq!(blocked["writes"], j!([]));
     assert_eq!(main_head(&fx), base);
 }
@@ -2034,10 +2067,24 @@ fn a_landing_with_an_expected_target_does_not_take_the_upstream_tip() {
     let doc = refused(
         &fx,
         &ws,
-        &[&id, "--into", "refs/heads/main", "--expect-target", &main, "--expect-head", &head],
+        &[
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-target",
+            &main,
+            "--expect-head",
+            &head,
+        ],
         "landed-upstream",
     );
-    assert!(doc["error"]["message"].as_str().unwrap().contains("--expect-target"), "{doc}");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--expect-target"),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -2047,9 +2094,19 @@ fn the_target_takes_the_upstream_tip_when_upstream_has_more_than_the_work() {
     let (id, _ws, head) = landed_upstream(&fx, "release");
     let tip = git(
         &fx.path,
-        &["commit-tree", &format!("{head}^{{tree}}"), "-p", &head, "-m", "later upstream"],
+        &[
+            "commit-tree",
+            &format!("{head}^{{tree}}"),
+            "-p",
+            &head,
+            "-m",
+            "later upstream",
+        ],
     );
-    git(&fx.path, &["update-ref", "refs/remotes/origin/release", &tip]);
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/release", &tip],
+    );
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
     assert_eq!(doc["moved_to"], tip.as_str(), "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), tip);

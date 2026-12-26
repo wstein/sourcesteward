@@ -84,7 +84,8 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
         let mut taken = false;
         if kept.contains(tip) {
             for other in tips.iter().filter(|other| !kept.contains(*other)) {
-                taken |= super::edges::all_taken_over(ctx, *tip, *other, super::edges::Taken::Kept)?;
+                taken |=
+                    super::edges::all_taken_over(ctx, *tip, *other, super::edges::Taken::Kept)?;
             }
         }
         if !taken {

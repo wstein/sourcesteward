@@ -246,7 +246,10 @@ fn merged_side(own_side: bool) -> (crate::common::Fx, String, String) {
     gcommit(&ws, "side", "s\n", &message);
     let side = git(&ws, &["rev-parse", "HEAD"]);
     git(&ws, &["checkout", "-q", "--detach", &head]);
-    git(&ws, &["merge", "-q", "--no-ff", "-m", "merge the side", &side]);
+    git(
+        &ws,
+        &["merge", "-q", "--no-ff", "-m", "merge the side", &side],
+    );
     (fx, id, base)
 }
 

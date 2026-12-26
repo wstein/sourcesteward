@@ -950,9 +950,6 @@ fn a_ref_that_the_transaction_cannot_take_names_the_command_to_run_again() {
     fs::write(fx.path.join(lock), "").unwrap();
     let doc = apply(&fx, &[], 1);
     assert_eq!(doc["error"]["code"], "moved-since", "{doc}");
-    assert_eq!(
-        doc["error"]["next"], "stw change backfill-records",
-        "{doc}"
-    );
+    assert_eq!(doc["error"]["next"], "stw change backfill-records", "{doc}");
     assert_eq!(refs(&fx), before);
 }

@@ -339,7 +339,9 @@ fn text_from_commits_is_masked_and_an_evidence_line_has_at_most_120_characters()
 // ---- the rebase section: landed via, the mapping, what remains, the pull request ----
 
 use crate::common::FakeRoutes;
-use crate::tidying::tidy_rebase_plan::{client, commits_body, get, moved, no_sim, plan_api, report};
+use crate::tidying::tidy_rebase_plan::{
+    client, commits_body, get, moved, no_sim, plan_api, report,
+};
 use stw::tidy::PrApi;
 use stw::tidy_rebase::{ApiReason, MapEntry};
 

@@ -123,7 +123,11 @@ fn no_test_signs_with_the_config_of_the_caller() {
         let (id, ws) = crate::changes::change::start(&fx.path);
         std::fs::write(ws.join("b"), "b\n").unwrap();
         for args in [&["add", "-A"][..], &["commit", "-qm", "direct"]] {
-            let out = Command::new("git").current_dir(&ws).args(args).output().unwrap();
+            let out = Command::new("git")
+                .current_dir(&ws)
+                .args(args)
+                .output()
+                .unwrap();
             assert!(out.status.success(), "{out:?}");
         }
         crate::changes::change::json(&fx.path, &["save", &id], 0);
@@ -132,9 +136,16 @@ fn no_test_signs_with_the_config_of_the_caller() {
     let caller = crate::common::tempdir();
     let mark_of_signer = caller.path().join("signed");
     let program = caller.path().join("signer");
-    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark_of_signer.display())).unwrap();
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark_of_signer.display()),
+    )
+    .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let config = format!("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {}\n", program.display());
+    let config = format!(
+        "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {}\n",
+        program.display()
+    );
     std::fs::write(caller.path().join(".gitconfig"), &config).unwrap();
     std::fs::create_dir_all(caller.path().join(".config/git")).unwrap();
     std::fs::write(caller.path().join(".config/git/config"), &config).unwrap();
@@ -143,7 +154,11 @@ fn no_test_signs_with_the_config_of_the_caller() {
     for mark in [None, Some("1".into()), Some(real)] {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child
-            .args(["--exact", "harness::no_test_signs_with_the_config_of_the_caller", "--nocapture"])
+            .args([
+                "--exact",
+                "harness::no_test_signs_with_the_config_of_the_caller",
+                "--nocapture",
+            ])
             .env_remove(crate::common::isolate::MARK)
             .env("STW_TEST_GUARD_CHILD", "1")
             .env("HOME", caller.path())
@@ -153,8 +168,14 @@ fn no_test_signs_with_the_config_of_the_caller() {
             child.env(crate::common::isolate::MARK, mark);
         }
         let out = child.output().unwrap();
-        assert!(out.status.success() && !mark_of_signer.exists(), "{mark:?}: {out:?}");
-        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+        assert!(
+            out.status.success() && !mark_of_signer.exists(),
+            "{mark:?}: {out:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "{out:?}"
+        );
     }
 }
 
@@ -184,7 +205,10 @@ fn a_run_removes_the_homes_that_killed_runs_left() {
     let link = base.path().join(format!("stw-test-home-{gone}-2"));
     std::os::unix::fs::symlink(&other, &link).unwrap();
     let out = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "harness::a_run_removes_the_homes_that_killed_runs_left"])
+        .args([
+            "--exact",
+            "harness::a_run_removes_the_homes_that_killed_runs_left",
+        ])
         .env_remove(crate::common::isolate::MARK)
         .env("STW_TEST_LEFT_CHILD", "1")
         .env("TMPDIR", base.path())

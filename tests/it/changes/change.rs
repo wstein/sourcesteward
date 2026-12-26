@@ -800,7 +800,10 @@ fn list_counts_no_commit_of_a_fetched_main_that_is_ahead_of_the_local_one() {
     for i in 0..3 {
         commit(&fx.path, "fetched", &format!("{i}\n"), "fetched");
     }
-    git(&fx.path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        &fx.path,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
     git(&fx.path, &["reset", "--hard", &local]);
     git(&ws, &["rebase", "origin/main"]);
     let doc = json(&fx.path, &["list"], 0);

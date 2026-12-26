@@ -226,7 +226,10 @@ fn an_unreadable_hooks_directory_gives_no_install_advice() {
         eprintln!("directory modes do not prevent reads here: not run");
         return;
     }
-    assert!(text.contains("the hooks directory is not readable"), "{text}");
+    assert!(
+        text.contains("the hooks directory is not readable"),
+        "{text}"
+    );
     assert!(!text.contains("install with"), "{text}");
     let fields = hooks(&serde_json::from_slice(&json_output.stdout).unwrap());
     assert_eq!(

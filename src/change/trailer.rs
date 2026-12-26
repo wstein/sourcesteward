@@ -479,12 +479,7 @@ pub(super) const HELD_CODE: &str = "commits-held-by-a-branch";
 /// Adding a missing `Stw-Id` writes every commit from the lowest one without the line up to `head` anew, so all of them
 /// must be the Change's: a commit that only a branch holds would drop out of the line, its content folded into the next
 /// own commit or, at the head, lost from it. Below that lowest commit nothing is written and such a commit may stay.
-pub(super) fn require_unbroken(
-    ctx: &Ctx,
-    cid: &str,
-    base: ObjectId,
-    head: ObjectId,
-) -> Result<()> {
+pub(super) fn require_unbroken(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> Result<()> {
     let own = own_commits(ctx, cid, base, head, None)?;
     let mut lowest = None;
     for oid in &own {
@@ -521,7 +516,8 @@ pub(super) fn require_unbroken(
         }
         at = parent.detach();
     }
-    let (Some(top), Some(bottom), Some(lowest_other)) = (run.first(), run.last(), lowest_other) else {
+    let (Some(top), Some(bottom), Some(lowest_other)) = (run.first(), run.last(), lowest_other)
+    else {
         return Ok(());
     };
     let mut named = Vec::new();
@@ -600,8 +596,7 @@ pub(super) fn require_all(
             ));
         }
         if has_foreign(ctx, cid, oid)? {
-            let mut named =
-                super::lookup::trailer_ids(ctx.repo.find_commit(oid)?.message_raw()?);
+            let mut named = super::lookup::trailer_ids(ctx.repo.find_commit(oid)?.message_raw()?);
             named.retain(|id| id != cid);
             let named = match named.is_empty() {
                 true => String::new(),

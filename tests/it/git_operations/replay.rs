@@ -1042,7 +1042,11 @@ fn committer_ignores_the_environment() {
             "STW_REPLAY_ENV_CASES",
             format!("{}|{}", with_config.path.display(), without.path.display()),
         )
-        .args(["git_operations::replay::env_child", "--exact", "--nocapture"])
+        .args([
+            "git_operations::replay::env_child",
+            "--exact",
+            "--nocapture",
+        ])
         .output()
         .unwrap();
     let text =

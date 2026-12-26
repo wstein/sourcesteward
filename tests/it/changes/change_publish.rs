@@ -980,11 +980,19 @@ fn publish_refuses_the_default_and_integration_branches_before_anything_is_sent(
     // what origin/HEAD names, and what the HEAD of the chosen remote names
     git(
         &fx.path,
-        &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        ],
     );
     git(
         &fx.path,
-        &["symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/release/next"],
+        &[
+            "symbolic-ref",
+            "refs/remotes/fork/HEAD",
+            "refs/remotes/fork/release/next",
+        ],
     );
     refused("trunk", &[]);
     refused("Trunk", &[]);

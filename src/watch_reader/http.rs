@@ -442,10 +442,12 @@ pub fn read_endpoint_allowed(endpoint: &str) -> bool {
         return page.is_some_and(check_page);
     }
     if let Some(query) = tail.strip_prefix("actions/runs?status=") {
-        return query.split_once("&per_page=25&page=").is_some_and(|(status, page)| {
-            WORKFLOW_STATUSES.contains(&status)
-                && digits_from_one(page).is_some_and(|page| page <= MAX_RECENT_WORKFLOW_PAGES)
-        });
+        return query
+            .split_once("&per_page=25&page=")
+            .is_some_and(|(status, page)| {
+                WORKFLOW_STATUSES.contains(&status)
+                    && digits_from_one(page).is_some_and(|page| page <= MAX_RECENT_WORKFLOW_PAGES)
+            });
     }
     if let Some(id) = tail.strip_prefix("actions/runs/") {
         return is_number_from_one(id);
@@ -1344,7 +1346,12 @@ impl WatchHttp {
 
     pub fn workflow_run(&self, repo: &str, id: u64) -> Result<WatchResponse, WatchError> {
         let base = Self::repo_path(repo)?;
-        self.fetch(Kind::Actions, &format!("{base}/actions/runs/{id}"), "", false)
+        self.fetch(
+            Kind::Actions,
+            &format!("{base}/actions/runs/{id}"),
+            "",
+            false,
+        )
     }
 
     /// `actions/runs?head_sha=SHA` page 1 to 10: the fallback for a token that cannot read check runs.

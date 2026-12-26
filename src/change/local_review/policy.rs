@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gix::ObjectId;
 use gix::objs::tree::EntryKind;
-use serde_json::{Value, json};
+use gix::ObjectId;
+use serde_json::{json, Value};
 
 use super::{
-    Issue, Result,
     store::{self, text},
     versions::{PatchSet, Subject},
+    Issue, Result,
 };
 use crate::change::store::Ctx;
 
@@ -442,7 +442,12 @@ impl PatchReview<'_> {
     /// Every -1 or -2 that is left asks for a new vote of its author (and at least one is left, so the verdict is
     /// `findings`), and no blocking finding of any reviewer is open.
     pub fn revote_needed(&self) -> bool {
-        let mut negative = self.assessment.votes.iter().filter(|(_, vote)| vote.value < 0).peekable();
+        let mut negative = self
+            .assessment
+            .votes
+            .iter()
+            .filter(|(_, vote)| vote.value < 0)
+            .peekable();
         negative.peek().is_some()
             && !self.blocking()
             && negative.all(|(author, _)| self.revote_for(author))
@@ -480,7 +485,11 @@ pub(super) fn patch_id(ctx: &Ctx, base: ObjectId, head: ObjectId) -> Result<Stri
 /// kind says nothing about the content, whether it was renewed or newly added. A rewritten commit without one keeps the
 /// CLEAR only where the old one had none, or where the rewrite may drop it (`may_drop`: the stamp of `save`, which signs
 /// only where Git is set to sign). This is structural comparison, not signature validation.
-fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>, may_drop: bool) -> bool {
+fn same_extra_headers(
+    a: &gix::objs::CommitRef<'_>,
+    b: &gix::objs::CommitRef<'_>,
+    may_drop: bool,
+) -> bool {
     let signed = |key: &[u8]| matches!(key, b"gpgsig" | b"gpgsig-sha256");
     let others = |commit: &gix::objs::CommitRef<'_>| -> Vec<(Vec<u8>, Vec<u8>)> {
         commit
@@ -500,7 +509,10 @@ fn same_extra_headers(a: &gix::objs::CommitRef<'_>, b: &gix::objs::CommitRef<'_>
             .filter(|header| signed(header.0.as_ref()))
             .map(|header| {
                 let key: &[u8] = header.0.as_ref();
-                (key.to_vec(), crate::commit_write::signature_block(header.1.as_ref()).is_some())
+                (
+                    key.to_vec(),
+                    crate::commit_write::signature_block(header.1.as_ref()).is_some(),
+                )
             })
             .collect()
     };
@@ -572,11 +584,12 @@ pub(super) fn compare_msg_only(
                         .rposition(|b| *b != b'\n')
                         .map_or(0, |last| last + 1)];
                     crate::change::trailer::lacks_trailer(ctx, before).unwrap_or(false)
-                        && crate::change::trailer::prepared_message(ctx, cid, trimmed)
-                            .is_ok_and(|mut text| {
+                        && crate::change::trailer::prepared_message(ctx, cid, trimmed).is_ok_and(
+                            |mut text| {
                                 text.push(b'\n');
                                 text == new_text
-                            })
+                            },
+                        )
                 }
             };
             if !ok {
@@ -887,15 +900,24 @@ mod tests {
         let regenerated = raw(&block("SSH SIGNATURE", "new"));
         let pgp = raw(&block("PGP SIGNATURE", "new"));
         let unsigned = raw("");
-        let other = raw(&format!("{}custom-header extra\n", block("SSH SIGNATURE", "new")));
+        let other = raw(&format!(
+            "{}custom-header extra\n",
+            block("SSH SIGNATURE", "new")
+        ));
         fn decode(bytes: &[u8]) -> gix::objs::CommitRef<'_> {
             gix::objs::CommitRef::from_bytes(bytes, gix::hash::Kind::Sha1).unwrap()
         }
         let source = decode(ssh.as_bytes());
         let none = decode(unsigned.as_bytes());
         for new in [&regenerated, &pgp] {
-            assert!(same_extra_headers(&source, &decode(new.as_bytes()), false), "{new}");
-            assert!(same_extra_headers(&none, &decode(new.as_bytes()), false), "{new}");
+            assert!(
+                same_extra_headers(&source, &decode(new.as_bytes()), false),
+                "{new}"
+            );
+            assert!(
+                same_extra_headers(&none, &decode(new.as_bytes()), false),
+                "{new}"
+            );
         }
         // a signature is dropped only by a rewrite that may drop it
         assert!(!same_extra_headers(&source, &none, false));
@@ -903,7 +925,11 @@ mod tests {
         assert!(same_extra_headers(&none, &none, false));
         // every other header stays
         for may_drop in [false, true] {
-            assert!(!same_extra_headers(&source, &decode(other.as_bytes()), may_drop));
+            assert!(!same_extra_headers(
+                &source,
+                &decode(other.as_bytes()),
+                may_drop
+            ));
         }
         // a signature header holds one whole block of a known kind and nothing else
         let whole = block("SSH SIGNATURE", "new");
@@ -911,13 +937,17 @@ mod tests {
             "gpgsig not a signature\n".to_string(),
             "gpgsig -----BEGIN SSH SIGNATURE-----\n new\n".to_string(),
             "gpgsig -----BEGIN SSH SIGNATURE-----\n -----END SSH SIGNATURE-----\n".to_string(),
-            "gpgsig -----BEGIN SSH SIGNATURE-----\n new\n -----END PGP SIGNATURE-----\n".to_string(),
+            "gpgsig -----BEGIN SSH SIGNATURE-----\n new\n -----END PGP SIGNATURE-----\n"
+                .to_string(),
             format!("{} trailing\n", whole),
             format!("{} {}", whole, whole.trim_start_matches("gpgsig ")),
             format!("{whole}{whole}"),
         ] {
             let junk = raw(&junk);
-            assert!(!same_extra_headers(&source, &decode(junk.as_bytes()), false), "{junk}");
+            assert!(
+                !same_extra_headers(&source, &decode(junk.as_bytes()), false),
+                "{junk}"
+            );
         }
     }
 
@@ -925,14 +955,24 @@ mod tests {
     fn legacy_carry_cannot_replace_the_same_reviewers_current_negative_vote() {
         let clear = json!({"kind":"review", "author":"sol-1", "head":"old", "patch_id":"patch",
             "line":"Review: CLEAR head=old patch-id=patch pr=none", "votes":{"Code-Review":2}});
-        let source = score(&[&clear], &BTreeSet::from(["terra".to_owned()]), "terra", &BTreeMap::new());
+        let source = score(
+            &[&clear],
+            &BTreeSet::from(["terra".to_owned()]),
+            "terra",
+            &BTreeMap::new(),
+        );
         assert_eq!(source.verdict, "clear");
         let previous = BTreeMap::from([("old".to_owned(), source)]);
         let negative = json!({"kind":"review", "author":"sol-1", "head":"new", "patch_id":"patch",
             "line":"Review: FINDINGS head=new patch-id=patch pr=none", "votes":{"Code-Review":-1}});
         let carry =
             json!({"kind":"carry", "author":"sol-2", "from":"old", "votes":{"Code-Review":2}});
-        let result = score(&[&negative, &carry], &BTreeSet::from(["terra".to_owned()]), "terra", &previous);
+        let result = score(
+            &[&negative, &carry],
+            &BTreeSet::from(["terra".to_owned()]),
+            "terra",
+            &previous,
+        );
         assert_eq!(result.verdict, "findings");
         assert_eq!(result.selected_vote().unwrap().1.value, -1);
     }
@@ -940,7 +980,12 @@ mod tests {
     #[test]
     fn legacy_independent_negative_without_a_protocol_line_still_vetoes() {
         let negative = json!({"kind":"review", "author":"sol-1", "votes":{"Code-Review":-1}});
-        let result = score(&[&negative], &BTreeSet::from(["terra".to_owned()]), "terra", &BTreeMap::new());
+        let result = score(
+            &[&negative],
+            &BTreeSet::from(["terra".to_owned()]),
+            "terra",
+            &BTreeMap::new(),
+        );
         assert_eq!(result.verdict, "findings");
     }
 
@@ -949,7 +994,12 @@ mod tests {
         let request = json!({"kind":"request", "author":"terra-1"});
         let negative = json!({"kind":"review", "author":"terra-1", "head":"head", "patch_id":"patch",
             "line":"Review: FINDINGS head=head patch-id=patch pr=none", "votes":{"Code-Review":-2}});
-        let result = score(&[&request, &negative], &BTreeSet::from(["terra-2".to_owned()]), "", &BTreeMap::new());
+        let result = score(
+            &[&request, &negative],
+            &BTreeSet::from(["terra-2".to_owned()]),
+            "",
+            &BTreeMap::new(),
+        );
         assert_eq!(result.verdict, "no-review");
         assert!(result.selected_vote().is_none());
         assert_eq!(result.informational["terra-1"].value, -2);

@@ -87,7 +87,10 @@ fn sparse_index_is_refused_before_planning() {
     fx.g(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
     fx.g(&["sparse-checkout", "set", "a"]);
     fx.stage1("a/file.txt", "first\nchanged\n");
-    assert!(fx.g(&["ls-files", "--sparse"]).lines().any(|path| path == "b/"));
+    assert!(fx
+        .g(&["ls-files", "--sparse"])
+        .lines()
+        .any(|path| path == "b/"));
     let index = fx.r.join(".git/index");
     let before = std::fs::read(&index).unwrap();
     let head = fx.g(&["rev-parse", "HEAD"]);
@@ -121,7 +124,10 @@ fn an_index_entry_at_only_stage_one_is_refused() {
     fx.commit1("a.txt", "base\n", "feat: base");
     let blob = fx.g(&["rev-parse", "HEAD:a.txt"]);
     fx.index_info(format!("0 {}\ta.txt\n100644 {blob} 1\ta.txt\n", "0".repeat(40)).as_bytes());
-    assert_eq!(fx.g(&["ls-files", "--stage"]), format!("100644 {blob} 1\ta.txt"));
+    assert_eq!(
+        fx.g(&["ls-files", "--stage"]),
+        format!("100644 {blob} 1\ta.txt")
+    );
     fx.error("unmerged-index", &[]);
 }
 

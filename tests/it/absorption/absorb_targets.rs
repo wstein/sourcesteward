@@ -428,7 +428,13 @@ fn the_fixup_subject_trims_each_line_of_the_first_paragraph() {
     let fx = Fx::on_topic();
     let text = l(6);
     fx.stage1("a.txt", &text);
-    fx.g(&["commit", "-q", "--cleanup=verbatim", "-m", "feat: first  \ncontinued\t  \n\nbody"]);
+    fx.g(&[
+        "commit",
+        "-q",
+        "--cleanup=verbatim",
+        "-m",
+        "feat: first  \ncontinued\t  \n\nbody",
+    ]);
     fx.stage1("a.txt", &replace_line(&text, 2, "fixed"));
     let plan = fx.plan(&[]);
     assert_eq!(plan["fixups"][0]["subject"], "fixup! feat: first continued");

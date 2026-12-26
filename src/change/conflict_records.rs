@@ -184,9 +184,10 @@ pub(super) fn all(ctx: &Ctx) -> Result<Vec<Record>> {
         let reference = reference.map_err(|e| Refusal::failed(e.to_string()))?;
         let name = reference.name().as_bstr().to_string();
         let change = name.strip_prefix(RECORDS).unwrap_or_default();
-        records.extend(current(ctx, change).map_err(|refusal| {
-            invalid(format!("{name}: {}", refusal.message))
-        })?);
+        records.extend(
+            current(ctx, change)
+                .map_err(|refusal| invalid(format!("{name}: {}", refusal.message)))?,
+        );
     }
     Ok(records)
 }

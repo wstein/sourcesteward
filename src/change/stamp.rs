@@ -28,7 +28,12 @@ pub(super) struct Done {
 
 /// The own commits without a `Stw-Id` line, oldest first. A commit with a line that is not this Change's is refused and
 /// never repaired; a repeated line of this Change (a squash) is accepted.
-pub(super) fn missing(ctx: &Ctx, cid: &str, base: ObjectId, head: ObjectId) -> Result<Vec<ObjectId>> {
+pub(super) fn missing(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    head: ObjectId,
+) -> Result<Vec<ObjectId>> {
     let mut out = Vec::new();
     for oid in trailer::own_commits(ctx, cid, base, head, None)? {
         if trailer::lacks_trailer(ctx, oid)? {
@@ -73,8 +78,8 @@ fn fail(message: impl Into<String>) -> Refusal {
 
 /// The signing setting of the worktree `ws`.
 pub(super) fn signer(ws: &Path) -> Result<crate::commit_write::Signer> {
-    let repo = crate::repo::open_for_commit(ws)
-        .map_err(|e| fail(format!("opening the worktree: {e}")))?;
+    let repo =
+        crate::repo::open_for_commit(ws).map_err(|e| fail(format!("opening the worktree: {e}")))?;
     Ok(crate::commit_write::Signer::load(&repo)?)
 }
 
@@ -118,7 +123,8 @@ pub(super) fn apply(
         .map(gix::Id::detach)
         .ok_or_else(|| fail("the first commit of the change has no parent"))?;
     let mut parent = was;
-    let repo = crate::repo::open_for_commit(worktree).map_err(|e| fail(format!("opening the worktree: {e}")))?;
+    let repo = crate::repo::open_for_commit(worktree)
+        .map_err(|e| fail(format!("opening the worktree: {e}")))?;
     let committer = crate::replay::configured_committer(&repo, gix::date::Time::now_utc())
         .map_err(|e| fail(format!("the rewrite has no committer: {e}")))?;
     let signer = crate::commit_write::Signer::load(&repo)?;
@@ -128,13 +134,18 @@ pub(super) fn apply(
         let decoded = commit.decode()?;
         // a commit that is left out of `line` would drop out of the history (`trailer::require_unbroken`)
         if commit.parent_ids().next().map(gix::Id::detach) != Some(was) {
-            return Err(fail("the commits to rewrite are not one line; nothing was moved"));
+            return Err(fail(
+                "the commits to rewrite are not one line; nothing was moved",
+            ));
         }
         was = oid;
         let lacks = trailer::lacks_trailer(ctx, oid)?;
         let message = if lacks {
             let raw: &[u8] = decoded.message.as_ref();
-            let end = raw.iter().rposition(|b| *b != b'\n').map_or(0, |last| last + 1);
+            let end = raw
+                .iter()
+                .rposition(|b| *b != b'\n')
+                .map_or(0, |last| last + 1);
             let trimmed = &raw[..end];
             let mut text = trailer::prepared_message(ctx, cid, trimmed)?;
             text.push(b'\n');
@@ -158,7 +169,9 @@ pub(super) fn apply(
         parent = new;
     }
     if was != old {
-        return Err(fail("the head is not a commit of the change; nothing was moved"));
+        return Err(fail(
+            "the head is not a commit of the change; nothing was moved",
+        ));
     }
     let new_head = parent;
     if new_head == old {
@@ -263,14 +276,25 @@ mod tests {
     fn the_head_moves_only_from_the_head_that_was_read() {
         let dir = tempfile::tempdir().unwrap();
         let mut repo = gix::init(dir.path()).unwrap();
-        repo.committer_or_set_fallback("T", "t@example.com").unwrap();
+        repo.committer_or_set_fallback("T", "t@example.com")
+            .unwrap();
         let (a, b) = (commit(&repo, None, "a"), commit(&repo, None, "b"));
         let c = commit(&repo, None, "c");
         std::fs::write(dir.path().join(".git/HEAD"), format!("{a}\n")).unwrap();
         // HEAD moved to `a` by someone else while the stamp read `b`: nothing moves
         assert!(move_head(&repo, b, c, MESSAGE).is_err());
-        assert_eq!(std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap().trim(), a.to_string());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".git/HEAD"))
+                .unwrap()
+                .trim(),
+            a.to_string()
+        );
         move_head(&repo, a, c, MESSAGE).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap().trim(), c.to_string());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".git/HEAD"))
+                .unwrap()
+                .trim(),
+            c.to_string()
+        );
     }
 }

@@ -145,8 +145,15 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
     assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
     let reason = item["land_blocker_reason"].as_str().unwrap();
     assert!(reason.starts_with("2 work heads: "), "{item}");
-    assert!(reason.contains(&head[..8]) && reason.contains(" and "), "{item}");
-    assert_eq!(item["land_blocker_next"], format!("stw change repair {id}"), "{item}");
+    assert!(
+        reason.contains(&head[..8]) && reason.contains(" and "),
+        "{item}"
+    );
+    assert_eq!(
+        item["land_blocker_next"],
+        format!("stw change repair {id}"),
+        "{item}"
+    );
     let text = status_text(&fx);
     assert!(text.contains("land blocked: several-work-heads"), "{text}");
     assert!(
@@ -222,8 +229,15 @@ fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
     assert_eq!(item["land_blocker"], "unsaved", "{item}");
-    assert_eq!(item["land_blocker_reason"], "the worktree is ahead of the saved head", "{item}");
-    assert_eq!(item["land_blocker_next"], format!("stw change save {id}"), "{item}");
+    assert_eq!(
+        item["land_blocker_reason"], "the worktree is ahead of the saved head",
+        "{item}"
+    );
+    assert_eq!(
+        item["land_blocker_next"],
+        format!("stw change save {id}"),
+        "{item}"
+    );
     assert!(status_text(&fx).contains("land blocked: unsaved"));
     assert_eq!(change_reasons(&fx), ["unsaved", "blocked"]);
 }
@@ -234,7 +248,12 @@ fn a_commit_with_another_changes_trailer_gives_the_foreign_commit_reason() {
     let (id, ws) = start(&fx.path);
     let (other, other_ws) = start(&fx.path);
     // the commit has the trailer of another open change that records it as its head: no own commit, so save leaves it
-    let theirs = gcommit(&ws, "one", "1\n", &format!("Other trailer\n\nStw-Id: {other}"));
+    let theirs = gcommit(
+        &ws,
+        "one",
+        "1\n",
+        &format!("Other trailer\n\nStw-Id: {other}"),
+    );
     git(&other_ws, &["checkout", "-q", "--detach", &theirs]);
     change(&other_ws, &["save", &other], 0);
     change(&ws, &["save", &id], 0);
@@ -406,17 +425,29 @@ fn a_new_patch_set_after_a_clear_says_review_outdated() {
     assert_eq!(item["land_blocker"], "review-outdated", "{item}");
     assert_eq!(
         item["land_blocker_reason"],
-        format!("the CLEAR is on {}, the saved head is {}", &first[..8], &second[..8]),
+        format!(
+            "the CLEAR is on {}, the saved head is {}",
+            &first[..8],
+            &second[..8]
+        ),
         "{item}"
     );
-    assert_eq!(item["land_blocker_next"], format!("stw review status {id}"), "{item}");
+    assert_eq!(
+        item["land_blocker_next"],
+        format!("stw review status {id}"),
+        "{item}"
+    );
 }
 
 #[test]
 fn a_child_of_an_unlanded_base_says_waiting_for_base() {
     let fx = fixture();
     let (parent, _pws, parent_head) = cleared(&fx);
-    let doc = change(&fx.path, &["start", "--name", "Child", "--base", &parent_head], 0);
+    let doc = change(
+        &fx.path,
+        &["start", "--name", "Child", "--base", &parent_head],
+        0,
+    );
     let id = doc["change"]["id"].as_str().unwrap().to_owned();
     let ws = Path::new(doc["change"]["worktree"].as_str().unwrap()).to_path_buf();
     let head = owned(&ws, &id, "child");
@@ -430,7 +461,11 @@ fn a_child_of_an_unlanded_base_says_waiting_for_base() {
         format!("waits for its base change {parent} to land"),
         "{item}"
     );
-    assert_eq!(item["land_blocker_next"], format!("stw change land {parent}"), "{item}");
+    assert_eq!(
+        item["land_blocker_next"],
+        format!("stw change land {parent}"),
+        "{item}"
+    );
 }
 
 #[test]

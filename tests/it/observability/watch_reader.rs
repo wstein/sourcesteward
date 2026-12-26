@@ -2602,7 +2602,7 @@ fn recent_workflows_keep_a_bounded_window_across_large_pages() {
 
 #[test]
 fn workflow_poll_detects_fast_and_late_failures_once() {
-    use stw::watch::cycle::{Seen, advance_seen};
+    use stw::watch::cycle::{advance_seen, Seen};
     use stw::watch::event::Details;
     use stw::watch::state::State;
 
@@ -2614,13 +2614,18 @@ fn workflow_poll_detects_fast_and_late_failures_once() {
             "",
         )
     };
-    let failed = |id| serde_json::json!({
-        "id":id,"status":"completed","conclusion":"failure","name":"CI",
-        "head_sha":sha('b'),"head_branch":"main","event":"push","run_attempt":1
-    });
+    let failed = |id| {
+        serde_json::json!({
+            "id":id,"status":"completed","conclusion":"failure","name":"CI",
+            "head_sha":sha('b'),"head_branch":"main","event":"push","run_attempt":1
+        })
+    };
     let forge = Forge::start(&[
         workflow_page("queued", serde_json::json!([])),
-        workflow_page("in_progress", serde_json::json!([{"id":1,"status":"in_progress"}])),
+        workflow_page(
+            "in_progress",
+            serde_json::json!([{"id":1,"status":"in_progress"}]),
+        ),
         workflow_page("failure", serde_json::json!([failed(2)])),
     ]);
     let mut observer = observer_over(&forge).with_prs(false).with_workflows(true);
@@ -2631,11 +2636,16 @@ fn workflow_poll_detects_fast_and_late_failures_once() {
     });
     let mut state: State = serde_json::from_value(legacy_state).unwrap();
     let mut poll = || {
-        let observation = observer.observe("o/r", &Hints::default(), None, &cancel).unwrap();
+        let observation = observer
+            .observe("o/r", &Hints::default(), None, &cancel)
+            .unwrap();
         let active = observation.active_workflows;
         let events = advance_seen(
             &mut state,
-            &[Seen { repo:"o/r".into(), result:Ok(observation) }],
+            &[Seen {
+                repo: "o/r".into(),
+                result: Ok(observation),
+            }],
             1_700_000_000,
             10,
         );
@@ -2651,14 +2661,24 @@ fn workflow_poll_detects_fast_and_late_failures_once() {
     ]);
     let (active, events) = poll();
     assert_eq!(active, 0);
-    let ids: std::collections::BTreeSet<_> = events.iter().map(|event| match &event.details {
-        Details::WorkflowCompleted(run) => run.run_id,
-        other => panic!("unexpected event: {other:?}"),
-    }).collect();
+    let ids: std::collections::BTreeSet<_> = events
+        .iter()
+        .map(|event| match &event.details {
+            Details::WorkflowCompleted(run) => run.run_id,
+            other => panic!("unexpected event: {other:?}"),
+        })
+        .collect();
     assert_eq!(events.len(), 2);
     assert_eq!(ids, [1, 3].into());
     assert!(poll().1.is_empty());
-    assert_eq!(forge.take_log().iter().filter(|r| r.uri == "repos/o/r/actions/runs/1").count(), 1);
+    assert_eq!(
+        forge
+            .take_log()
+            .iter()
+            .filter(|r| r.uri == "repos/o/r/actions/runs/1")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -2676,12 +2696,22 @@ fn graph_check_rollup_reads_exact_head_and_falls_back_on_partial_data() {
     let mut routes = standard_routes(&head);
     routes.push(route("graphql", 200, &graph_reply.to_string(), ""));
     let forge = Forge::start(&routes);
-    let observer = || observer_over(&forge).with_graph_sources(
-        stw::github::Client::with_base(TOKEN.into(), stw::auth::TokenSource::Env, forge.base.clone()),
-        false, false, false,
-    );
+    let observer = || {
+        observer_over(&forge).with_graph_sources(
+            stw::github::Client::with_base(
+                TOKEN.into(),
+                stw::auth::TokenSource::Env,
+                forge.base.clone(),
+            ),
+            false,
+            false,
+            false,
+        )
+    };
     let cancel = AtomicBool::new(false);
-    let result = observer().observe("o/r", &hints(1, vec![]), None, &cancel).unwrap();
+    let result = observer()
+        .observe("o/r", &hints(1, vec![]), None, &cancel)
+        .unwrap();
     let checks = result.prs[0].checks.as_ref().unwrap();
     assert_eq!(checks.via, stw::watch_reader::obs::ChecksVia::Graphql);
     assert_eq!(checks.runs[0].conclusion, "failure");
@@ -2692,9 +2722,17 @@ fn graph_check_rollup_reads_exact_head_and_falls_back_on_partial_data() {
     let mut partial = graph_reply;
     partial["errors"] = serde_json::json!([{"message":"partial response"}]);
     forge.set_routes(&[route("graphql", 200, &partial.to_string(), "")]);
-    let result = observer().observe("o/r", &hints(1, vec![]), None, &cancel).unwrap();
-    assert_eq!(result.prs[0].checks.as_ref().unwrap().via, stw::watch_reader::obs::ChecksVia::CheckRuns);
-    assert!(forge.take_log().iter().any(|r| r.uri.contains("/check-runs?")));
+    let result = observer()
+        .observe("o/r", &hints(1, vec![]), None, &cancel)
+        .unwrap();
+    assert_eq!(
+        result.prs[0].checks.as_ref().unwrap().via,
+        stw::watch_reader::obs::ChecksVia::CheckRuns
+    );
+    assert!(forge
+        .take_log()
+        .iter()
+        .any(|r| r.uri.contains("/check-runs?")));
 }
 
 #[test]

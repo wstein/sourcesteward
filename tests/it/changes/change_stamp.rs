@@ -26,7 +26,11 @@ fn trailers(ws: &Path, rev: &str, id: &str) -> usize {
 fn backups(fx: &Fx) -> String {
     git(
         &fx.path,
-        &["for-each-ref", "--format=%(refname) %(objectname)", "refs/stw/backup"],
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/stw/backup",
+        ],
     )
 }
 
@@ -59,7 +63,10 @@ fn save_adds_missing_trailers_to_plain_git_commits() {
     for rev in [head.clone(), format!("{head}~1")] {
         assert_eq!(trailers(&ws, &rev, &id), 1, "{rev}");
     }
-    assert_eq!(git(&ws, &["log", "--format=%s", &format!("{base}..{head}")]), "two\none");
+    assert_eq!(
+        git(&ws, &["log", "--format=%s", &format!("{base}..{head}")]),
+        "two\none"
+    );
     assert_eq!(doc["stamped"].as_array().map(Vec::len), Some(2), "{doc}");
     json(&ws, &["check", "--base", &base], 0);
     // the backup ref holds the head before the rewrite; the op log names the move
@@ -123,7 +130,12 @@ fn land_refuses_a_foreign_trailer_and_names_the_fix() {
     let main = git(&fx.path, &["rev-parse", "main"]);
     let doc = json(&fx.path, &["land", &id], 1);
     refused(&doc, "foreign-change-trailer");
-    assert!(doc["error"]["next"].as_str().is_some_and(|n| n.starts_with("stw change")), "{doc}");
+    assert!(
+        doc["error"]["next"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("stw change")),
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), foreign);
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
 }
@@ -170,7 +182,11 @@ fn save_base_refuses_a_commit_without_trailer_and_names_save() {
     plain(&ws, "b", "one");
     let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
     refused(&doc, "base-foreign-commit");
-    assert_eq!(doc["error"]["next"], format!("stw change save {id}"), "{doc}");
+    assert_eq!(
+        doc["error"]["next"],
+        format!("stw change save {id}"),
+        "{doc}"
+    );
     json(&fx.path, &["save", &id], 0);
     json(&fx.path, &["save", &id, "--base", &base], 0);
 }
@@ -183,10 +199,17 @@ fn land_refuses_a_commit_without_trailer_and_names_save() {
     let main = git(&fx.path, &["rev-parse", "main"]);
     // a dry run saves nothing; a worktree with a stray file is not saved first (S1)
     fs::write(ws.join("stray"), "x\n").unwrap();
-    for args in [vec!["land", id.as_str(), "--dry-run"], vec!["land", id.as_str()]] {
+    for args in [
+        vec!["land", id.as_str(), "--dry-run"],
+        vec!["land", id.as_str()],
+    ] {
         let doc = json(&fx.path, &args, 1);
         refused(&doc, "missing-change-trailer");
-        assert_eq!(doc["error"]["next"], format!("stw change save {id}"), "{doc}");
+        assert_eq!(
+            doc["error"]["next"],
+            format!("stw change save {id}"),
+            "{doc}"
+        );
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
         assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
     }
@@ -204,7 +227,11 @@ fn land_of_a_clean_worktree_stamps_by_the_auto_save_and_lands() {
     let one = plain(&ws, "b", "one");
     let doc = json(&fx.path, &["land", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["auto_save"]["previous_head"].as_str().map(str::len), Some(40), "{doc}");
+    assert_eq!(
+        doc["auto_save"]["previous_head"].as_str().map(str::len),
+        Some(40),
+        "{doc}"
+    );
     let landed = git(&fx.path, &["rev-parse", "main"]);
     assert_ne!(landed, one);
     assert_eq!(trailers(&fx.path, &landed, &id), 1);
@@ -220,7 +247,10 @@ fn prepare_refuses_a_saved_head_without_trailer_and_names_save() {
     let tree = format!("{head}^{{tree}}");
     let parent = format!("{head}^");
     let bare = git(&ws, &["commit-tree", &tree, "-p", &parent, "-m", "one"]);
-    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare],
+    );
     git(&ws, &["checkout", "-q", "--detach", &bare]);
     let target = git(&fx.path, &["rev-parse", "main"]);
     let doc = json(
@@ -238,7 +268,11 @@ fn prepare_refuses_a_saved_head_without_trailer_and_names_save() {
         1,
     );
     refused(&doc, "missing-change-trailer");
-    assert_eq!(doc["error"]["next"], format!("stw change save {id}"), "{doc}");
+    assert_eq!(
+        doc["error"]["next"],
+        format!("stw change save {id}"),
+        "{doc}"
+    );
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), target);
 }
 
@@ -253,14 +287,33 @@ fn prepare_refuses_a_saved_head_with_a_foreign_trailer() {
     let parent = format!("{head}^");
     let bare = git(
         &ws,
-        &["commit-tree", &tree, "-p", &parent, "-m", &format!("one\n\nStw-Id: {other}")],
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-m",
+            &format!("one\n\nStw-Id: {other}"),
+        ],
     );
-    git(&fx.path, &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/head"), &bare],
+    );
     git(&ws, &["checkout", "-q", "--detach", &bare]);
     let target = git(&fx.path, &["rev-parse", "main"]);
     let doc = json(
         &fx.path,
-        &["prepare", &id, "--into", "refs/heads/main", "--expect-head", &bare, "--expect-target", &target],
+        &[
+            "prepare",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &bare,
+            "--expect-target",
+            &target,
+        ],
         1,
     );
     refused(&doc, "foreign-change-trailer");
@@ -298,7 +351,11 @@ fn land_and_prepare_refuse_a_commit_without_trailer_that_a_ref_points_at() {
         let main = git(&fx.path, &["rev-parse", "main"]);
         let doc = json(&fx.path, &["land", &id], 1);
         refused(&doc, "missing-change-trailer");
-        assert_eq!(doc["error"]["next"], format!("stw change save {id}"), "{doc}");
+        assert_eq!(
+            doc["error"]["next"],
+            format!("stw change save {id}"),
+            "{doc}"
+        );
         assert_eq!(git(&fx.path, &["rev-parse", "main"]), main);
         assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     }

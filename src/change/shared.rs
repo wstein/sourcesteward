@@ -57,4 +57,3 @@ pub(super) fn require_open(change: &Change) -> Result<()> {
     }
     Ok(())
 }
-

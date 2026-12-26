@@ -56,7 +56,10 @@ fn assert_replaced(fx: &Fx, id: &str, ws: &Path, old: &str, what: &str) {
 fn a_git_amend_with_other_content_replaces_the_old_head() {
     let (fx, id, ws, old) = saved(1);
     write_f(&ws, 8, "l08 more");
-    git(&ws, &["commit", "-q", "-a", "--amend", "-m", "own1, changed"]);
+    git(
+        &ws,
+        &["commit", "-q", "-a", "--amend", "-m", "own1, changed"],
+    );
     assert_replaced(&fx, &id, &ws, &old, "git commit --amend");
 }
 
@@ -110,7 +113,10 @@ fn an_edit_of_a_lower_commit_that_also_changes_its_message_replaces_the_old_head
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     write_f(&ws, 9, "l09 lower");
-    git(&ws, &["commit", "-q", "-a", "--amend", "-m", "own1, other words"]);
+    git(
+        &ws,
+        &["commit", "-q", "-a", "--amend", "-m", "own1, other words"],
+    );
     git(&ws, &["rebase", "--continue"]);
     assert_replaced(&fx, &id, &ws, &old, "edit with a new message");
 }
@@ -136,7 +142,10 @@ fn a_reset_without_a_new_commit_is_no_replacement() {
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
     // the preview answers as the run: its auto-save would leave the commit out
     assert_eq!(refused["error"]["code"], "commits-would-drop", "{refused}");
-    assert!(refused["error"]["message"].as_str().unwrap().contains(&old), "{refused}");
+    assert!(
+        refused["error"]["message"].as_str().unwrap().contains(&old),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -160,12 +169,21 @@ fn commits_made_once_more_with_other_messages_replace_the_old_head() {
     git(&ws, &["checkout", "-q", "--detach", "HEAD~3"]);
     for commit in commits.lines() {
         git(&ws, &["cherry-pick", commit]);
-        git(&ws, &["commit", "-q", "--amend", "-m", &format!("again {commit}")]);
+        git(
+            &ws,
+            &["commit", "-q", "--amend", "-m", &format!("again {commit}")],
+        );
     }
     write_f(&ws, 10, "l10 more");
     git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "one more"], 0);
-    assert_replaced(&fx, &id, &ws, &old, "cherry-picked again with other messages");
+    assert_replaced(
+        &fx,
+        &id,
+        &ws,
+        &old,
+        "cherry-picked again with other messages",
+    );
 }
 
 /// Commits that were not made once more are not replaced by a checkout of the base and a commit.
@@ -192,7 +210,10 @@ fn the_commits_of_a_rewritten_chain_are_not_kept_one_by_one() {
     git(&ws, &["checkout", "-q", "--detach", "HEAD~3"]);
     for commit in commits.lines() {
         git(&ws, &["cherry-pick", commit]);
-        git(&ws, &["commit", "-q", "--amend", "-m", &format!("again {commit}")]);
+        git(
+            &ws,
+            &["commit", "-q", "--amend", "-m", &format!("again {commit}")],
+        );
     }
     let first = json(&ws, &["save"], 0);
     let before = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].clone();
@@ -202,7 +223,10 @@ fn the_commits_of_a_rewritten_chain_are_not_kept_one_by_one() {
     assert_eq!(before, after);
     let shown = after.to_string();
     for lower in commits.lines().take(2) {
-        assert!(!shown.contains(lower), "{lower} of the old chain was kept: {shown}");
+        assert!(
+            !shown.contains(lower),
+            "{lower} of the old chain was kept: {shown}"
+        );
     }
     assert!(shown.contains(&old), "{shown}");
 }
@@ -234,5 +258,8 @@ fn a_kept_tip_covers_the_commits_below_it_on_the_next_look() {
     let again = json(&ws, &["save"], 0);
     assert_eq!(again["outcome"], "unchanged", "{first} {again}");
     let shown = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
-    assert!(!shown.contains(&lower), "{lower} below the kept tip was kept too: {shown}");
+    assert!(
+        !shown.contains(&lower),
+        "{lower} below the kept tip was kept too: {shown}"
+    );
 }

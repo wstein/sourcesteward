@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tinytemplate::TinyTemplate;
 
 use super::event::{Details, Event, Kind};
@@ -246,14 +246,12 @@ mod tests {
     #[test]
     fn rejects_duplicate_and_unknown_template_entries() {
         assert!(parse_templates_toml("[templates]\nmerged = 'a'\nmerged = 'b'").is_err());
-        assert!(
-            merge(
-                BTreeMap::new(),
-                None,
-                &["merged=a".into(), "merged=b".into()]
-            )
-            .is_err()
-        );
+        assert!(merge(
+            BTreeMap::new(),
+            None,
+            &["merged=a".into(), "merged=b".into()]
+        )
+        .is_err());
         for (event, text) in [
             ("unknown", "text"),
             ("merged", "{details.old}"),

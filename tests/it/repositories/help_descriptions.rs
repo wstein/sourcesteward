@@ -65,11 +65,18 @@ fn every_option_of_change_review_and_claim_has_a_description() {
     for group in ["change", "review", "claim"] {
         walk(&mut vec![group.to_string()], &mut missing);
     }
-    assert!(missing.is_empty(), "no description in the help:\n{}", missing.join("\n"));
+    assert!(
+        missing.is_empty(),
+        "no description in the help:\n{}",
+        missing.join("\n")
+    );
 }
 
 #[test]
 fn the_check_finds_an_option_without_text() {
     let text = "Usage: stw x\n\nOptions:\n      --a <A>\n          \n\n      --b\n          Does b\n\n      --c <C>\n          \n          [default: 1]\n\nOther:\n";
-    assert_eq!(undescribed(text), vec!["--a <A>".to_string(), "--c <C>".to_string()]);
+    assert_eq!(
+        undescribed(text),
+        vec!["--a <A>".to_string(), "--c <C>".to_string()]
+    );
 }

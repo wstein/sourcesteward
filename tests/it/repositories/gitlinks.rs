@@ -314,10 +314,7 @@ fn a_repository_below_an_unchecked_gitlink_has_its_own_root() {
 fn accepted_gitlink_names_drop_a_trailing_separator() {
     let t = setup();
     std::fs::create_dir_all(t.ws.join("a/b")).unwrap();
-    assert_eq!(
-        stw::repo::accepted_name(&t.ws, "a/b/"),
-        Some("a/b".into())
-    );
+    assert_eq!(stw::repo::accepted_name(&t.ws, "a/b/"), Some("a/b".into()));
 }
 
 #[test]
@@ -326,7 +323,14 @@ fn a_submodule_of_a_linked_worktree_uses_that_checkout_as_superproject() {
     let linked = t.w.base.join("linked");
     t.w.git(
         &t.ws,
-        &["worktree", "add", "-q", "-b", "linked", linked.to_str().unwrap()],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
     );
     t.w.git(&t.w.base, &["clone", "-q", "o.git", "linked/sub"]);
     t.w.git(&linked, &["add", "sub"]);

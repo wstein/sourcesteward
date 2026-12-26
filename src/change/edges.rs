@@ -131,7 +131,10 @@ pub fn made_here(repo: &gix::Repository, admin: &Path) -> BTreeSet<ObjectId> {
             continue;
         }
         if let Ok(walk) = repo.rev_walk([entry.new]).with_hidden([entry.old]).all() {
-            made.extend(walk.take(REFLOG_LIMIT).filter_map(|info| Some(info.ok()?.id)));
+            made.extend(
+                walk.take(REFLOG_LIMIT)
+                    .filter_map(|info| Some(info.ok()?.id)),
+            );
         }
     }
     made

@@ -122,11 +122,9 @@ fn only_one_of_eight_competing_agents_claims_a_branch() {
     });
     let successes = calls.iter().filter(|call| call.status.success()).count();
     assert_eq!(successes, 1, "{calls:?}");
-    assert!(
-        calls
-            .iter()
-            .all(|call| matches!(call.status.code(), Some(0 | 1)))
-    );
+    assert!(calls
+        .iter()
+        .all(|call| matches!(call.status.code(), Some(0 | 1))));
 }
 
 fn put_claim(repo: &Path, name: &str, value: &Value) {
@@ -222,11 +220,9 @@ fn branch_claim_from_another_checkout_marks_only_the_named_worktree() {
             "owner-agent",
         ],
     );
-    assert!(
-        fs::read_to_string(path)
-            .unwrap()
-            .contains("author=reviewer\n")
-    );
+    assert!(fs::read_to_string(path)
+        .unwrap()
+        .contains("author=reviewer\n"));
     assert!(!fx.path.join(".git/owner-agent").exists());
 }
 

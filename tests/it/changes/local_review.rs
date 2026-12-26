@@ -2564,7 +2564,14 @@ fn reviewed_land_after_a_manual_fast_forward_says_how_to_close() {
     // the command it names closes the Change
     let closed = change(
         &fx.path,
-        &["land", &id, "--into", "refs/heads/main", "--expect-head", &head],
+        &[
+            "land",
+            &id,
+            "--into",
+            "refs/heads/main",
+            "--expect-head",
+            &head,
+        ],
         0,
     );
     assert_eq!(closed["outcome"], "done", "{closed}");
@@ -3482,13 +3489,11 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
     active_unknown();
     git(&fx.path, &["update-ref", meta, &blob]);
     git(&fx.path, &["update-ref", damaged, &other]);
-    assert!(
-        status()["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["id"] == active && row["phase"] == "unknown")
-    );
+    assert!(status()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == active && row["phase"] == "unknown"));
     // Without a head the broken record might be the base of any Change.
     git(&fx.path, &["update-ref", "-d", damaged]);
     let incomplete = status();
@@ -4246,7 +4251,10 @@ fn repository_status_count_survives_bounded_rows() {
         .unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     let projection = &value["repos"][0]["open_changes"];
-    let listed = change(&fx.path, &["list"], 0)["changes"].as_array().unwrap().len();
+    let listed = change(&fx.path, &["list"], 0)["changes"]
+        .as_array()
+        .unwrap()
+        .len();
     assert_eq!(listed, 101, "the fixture records must be valid ids");
     assert_eq!(projection["count"], 101);
     assert_eq!(projection["truncated"], true);
@@ -4572,7 +4580,12 @@ fn resolve_by_change_accepts_landed_and_historical_target_heads() {
     git(&worktree, &["add", "follow-up.txt"]);
     git(
         &worktree,
-        &["commit", "--amend", "-qm", &format!("Rewrite evidence\n\nStw-Id: {b}")],
+        &[
+            "commit",
+            "--amend",
+            "-qm",
+            &format!("Rewrite evidence\n\nStw-Id: {b}"),
+        ],
     );
     let latest = git(&worktree, &["rev-parse", "HEAD"]);
     let ancestry = Command::new("git")
@@ -4656,10 +4669,24 @@ fn resolve_by_change_keeps_same_change_order_and_legacy_fields() {
         0,
     );
     assert_eq!(
-        review(&fx.path, "terra-1", &[
-            "resolve", "--head", &later, "c2", "--resolved", "--by-head", &from, "--by-change", &a,
-            "--note", "Follow-up evidence",
-        ], 1)["code"],
+        review(
+            &fx.path,
+            "terra-1",
+            &[
+                "resolve",
+                "--head",
+                &later,
+                "c2",
+                "--resolved",
+                "--by-head",
+                &from,
+                "--by-change",
+                &a,
+                "--note",
+                "Follow-up evidence",
+            ],
+            1
+        )["code"],
         "not-a-version"
     );
 }
@@ -5306,8 +5333,17 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
             &fx.path,
             agent,
             &[
-                "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity",
-                "blocking", "--text", "Wrong",
+                "comment",
+                "--head",
+                &head,
+                "--file",
+                "notes.txt",
+                "--line",
+                "1",
+                "--severity",
+                "blocking",
+                "--text",
+                "Wrong",
             ],
             0,
         )
@@ -5320,7 +5356,12 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
             &fx.path,
             agent,
             &[
-                "post", "--head", &head, "--vote", "Code-Review=+2", "--body-file",
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
                 reason.to_str().unwrap(),
             ],
             exit,
@@ -5338,20 +5379,32 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
         let doc = withdraw(agent, &["--note", "not mine"], 1);
         assert_eq!(doc["code"], "not-finding-author", "{agent}: {doc}");
     }
-    let chain = git(&fx.path, &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")]);
+    let chain = git(
+        &fx.path,
+        &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")],
+    );
     withdraw("sol-1", &["--note", " "], 2);
     assert_eq!(
-        git(&fx.path, &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")]),
+        git(
+            &fx.path,
+            &["rev-list", "--count", &format!("refs/stw/review/{id}/meta")]
+        ),
         chain
     );
 
     let doc = withdraw("sol-1", &["--note", "Misread the diff"], 0);
     assert!(doc["warning"].is_null(), "{doc}");
-    let chain = git(&fx.path, &["log", "--format=%B", &format!("refs/stw/review/{id}/meta")]);
+    let chain = git(
+        &fx.path,
+        &["log", "--format=%B", &format!("refs/stw/review/{id}/meta")],
+    );
     assert!(chain.contains("Stw-State: withdrawn"), "{chain}");
     clear("sol-2", 0);
     // a withdrawn finding is closed: it cannot be withdrawn twice
-    assert_eq!(withdraw("sol-1", &["--note", "again"], 1)["code"], "not-open");
+    assert_eq!(
+        withdraw("sol-1", &["--note", "again"], 1)["code"],
+        "not-open"
+    );
     let reference = format!("refs/stw/review/{id}/meta");
     let before = git(&fx.path, &["rev-parse", &reference]);
     let denied = review(
@@ -5367,7 +5420,12 @@ fn a_reviewer_withdraws_an_own_finding_and_nobody_else_can() {
     );
     assert_eq!(git(&fx.path, &["rev-parse", &reference]), before);
     // the owner still reopens it
-    review(&fx.path, "terra-1", &["resolve", "--head", &head, "c1", "--reopen"], 0);
+    review(
+        &fx.path,
+        "terra-1",
+        &["resolve", "--head", &head, "c1", "--reopen"],
+        0,
+    );
     assert_eq!(clear("sol-3", 1)["code"], "clear-with-open-blocking");
 }
 
@@ -5380,8 +5438,17 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
         &fx.path,
         "sol-1",
         &[
-            "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
-            "--text", "Wrong",
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Wrong",
         ],
         0,
     );
@@ -5389,27 +5456,58 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
         &fx.path,
         "sol-1",
         &[
-            "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
-            "--text", "Also wrong",
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Also wrong",
         ],
         0,
     );
-    review(&fx.path, "sol-1", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
     let next = |fx: &crate::common::Fx| {
         let status = review(&fx.path, "terra-1", &["status", &id], 0);
         let row = &status["subjects"][0];
-        (row["workflow"]["next_action"].clone(), row["versions"][0]["verdict"].clone())
+        (
+            row["workflow"]["next_action"].clone(),
+            row["versions"][0]["verdict"].clone(),
+        )
     };
     // an open blocking finding: fix it
     assert_eq!(next(&fx), ("fix-findings".into(), "findings".into()));
     let blocked = review(&fx.path, "terra-1", &["check", &id], 1);
-    assert!(blocked["message"].as_str().unwrap().contains("Open blocking findings."), "{blocked}");
+    assert!(
+        blocked["message"]
+            .as_str()
+            .unwrap()
+            .contains("Open blocking findings."),
+        "{blocked}"
+    );
 
     // one of two findings is withdrawn: the other one still blocks
     review(
         &fx.path,
         "sol-1",
-        &["resolve", "--head", &head, "c2", "--withdrawn", "--note", "Misread the diff"],
+        &[
+            "resolve",
+            "--head",
+            &head,
+            "c2",
+            "--withdrawn",
+            "--note",
+            "Misread the diff",
+        ],
         0,
     );
     assert_eq!(next(&fx), ("fix-findings".into(), "findings".into()));
@@ -5417,18 +5515,32 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
     review(
         &fx.path,
         "sol-1",
-        &["resolve", "--head", &head, "c1", "--withdrawn", "--note", "Misread the diff"],
+        &[
+            "resolve",
+            "--head",
+            &head,
+            "c1",
+            "--withdrawn",
+            "--note",
+            "Misread the diff",
+        ],
         0,
     );
     assert_eq!(next(&fx), ("re-vote".into(), "findings".into()));
     let checked = review(&fx.path, "terra-1", &["check", &id], 1);
     let message = checked["message"].as_str().unwrap();
     assert_eq!(checked["code"], "findings", "{checked}");
-    assert!(message.contains("Re-vote needed: sol-1 votes again"), "{checked}");
+    assert!(
+        message.contains("Re-vote needed: sol-1 votes again"),
+        "{checked}"
+    );
     assert!(!message.contains("Open blocking findings."), "{checked}");
     // the -1 keeps its effect until then (D-20261218-06)
     let status = review(&fx.path, "terra-1", &["status", &id], 0);
-    assert_eq!(status["subjects"][0]["phase"], "changes-requested", "{status}");
+    assert_eq!(
+        status["subjects"][0]["phase"], "changes-requested",
+        "{status}"
+    );
 
     // the new vote of the same reviewer ends it
     let reason = fx.path.join("revote-reason");
@@ -5436,7 +5548,15 @@ fn a_minus_one_with_every_blocking_finding_resolved_asks_for_a_new_vote() {
     review(
         &fx.path,
         "sol-1",
-        &["post", "--head", &head, "--vote", "Code-Review=+2", "--body-file", reason.to_str().unwrap()],
+        &[
+            "post",
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
         0,
     );
     assert_eq!(next(&fx), ("ready".into(), "clear".into()));
@@ -5448,24 +5568,51 @@ fn a_new_vote_is_asked_per_reviewer_not_for_the_whole_patch_set() {
     let (id, _, head) = saved(&fx.path);
     review(&fx.path, "terra-1", &["start", &id], 0);
     // sol-1 votes -1 without a finding; sol-2 votes -1 with two blocking findings
-    review(&fx.path, "sol-1", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
     for text in ["Wrong", "Also wrong"] {
         review(
             &fx.path,
             "sol-2",
             &[
-                "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
-                "--text", text,
+                "comment",
+                "--head",
+                &head,
+                "--file",
+                "notes.txt",
+                "--line",
+                "1",
+                "--severity",
+                "blocking",
+                "--text",
+                text,
             ],
             0,
         );
     }
-    review(&fx.path, "sol-2", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
+    review(
+        &fx.path,
+        "sol-2",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
     let withdraw = |finding: &str| {
         review(
             &fx.path,
             "sol-2",
-            &["resolve", "--head", &head, finding, "--withdrawn", "--note", "Misread the diff"],
+            &[
+                "resolve",
+                "--head",
+                &head,
+                finding,
+                "--withdrawn",
+                "--note",
+                "Misread the diff",
+            ],
             0,
         )
     };
@@ -5473,13 +5620,21 @@ fn a_new_vote_is_asked_per_reviewer_not_for_the_whole_patch_set() {
         let status = review(&fx.path, "terra-1", &["status", &id], 0);
         status["subjects"][0]["workflow"]["next_action"].clone()
     };
-    let check = || review(&fx.path, "terra-1", &["check", &id], 1)["message"].as_str().unwrap().to_owned();
+    let check = || {
+        review(&fx.path, "terra-1", &["check", &id], 1)["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
 
     // one finding of sol-2 is still open: nobody is asked to vote again
     withdraw("c1");
     assert_eq!(next(), "fix-findings");
     let message = check();
-    assert!(message.contains("Code-Review=-1 from sol-2 requests changes."), "{message}");
+    assert!(
+        message.contains("Code-Review=-1 from sol-2 requests changes."),
+        "{message}"
+    );
     assert!(!message.contains("Re-vote needed"), "{message}");
 
     // every finding of sol-2 is closed: sol-2 votes again, sol-1 has nothing to fix or to resolve, so the
@@ -5487,9 +5642,15 @@ fn a_new_vote_is_asked_per_reviewer_not_for_the_whole_patch_set() {
     withdraw("c2");
     assert_eq!(next(), "fix-findings");
     let message = check();
-    assert!(message.contains("Re-vote needed: sol-2 votes again"), "{message}");
+    assert!(
+        message.contains("Re-vote needed: sol-2 votes again"),
+        "{message}"
+    );
     assert!(!message.contains("Re-vote needed: sol-1"), "{message}");
-    assert!(message.contains("Code-Review=-1 from sol-1 requests changes."), "{message}");
+    assert!(
+        message.contains("Code-Review=-1 from sol-1 requests changes."),
+        "{message}"
+    );
 }
 
 #[test]
@@ -5502,23 +5663,48 @@ fn an_open_blocking_finding_of_another_reviewer_keeps_fix_findings() {
             &fx.path,
             agent,
             &[
-                "comment", "--head", &head, "--file", "notes.txt", "--line", "1", "--severity", "blocking",
-                "--text", text,
+                "comment",
+                "--head",
+                &head,
+                "--file",
+                "notes.txt",
+                "--line",
+                "1",
+                "--severity",
+                "blocking",
+                "--text",
+                text,
             ],
             0,
         )
     };
     comment("sol-2", "Wrong");
-    review(&fx.path, "sol-2", &["post", "--head", &head, "--vote", "Code-Review=-1"], 0);
     review(
         &fx.path,
         "sol-2",
-        &["resolve", "--head", &head, "c1", "--withdrawn", "--note", "Misread the diff"],
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    review(
+        &fx.path,
+        "sol-2",
+        &[
+            "resolve",
+            "--head",
+            &head,
+            "c1",
+            "--withdrawn",
+            "--note",
+            "Misread the diff",
+        ],
         0,
     );
     let status = |action: &str| {
         let status = review(&fx.path, "terra-1", &["status", &id], 0);
-        assert_eq!(status["subjects"][0]["workflow"]["next_action"], action, "{status}");
+        assert_eq!(
+            status["subjects"][0]["workflow"]["next_action"], action,
+            "{status}"
+        );
     };
     status("re-vote");
     // sol-3 has no vote but an open blocking finding

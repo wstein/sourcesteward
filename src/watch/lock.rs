@@ -48,7 +48,9 @@ pub fn acquire_with(dir: &Path, attempts: u32, pause: Duration) -> Result<DirLoc
         match file.try_lock() {
             Ok(()) => {
                 file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| WatchError::Io(format!("cannot set the mode of {}: {e}", path.display())))?;
+                    .map_err(|e| {
+                        WatchError::Io(format!("cannot set the mode of {}: {e}", path.display()))
+                    })?;
                 file.set_len(0)
                     .and_then(|()| {
                         file.write_all_at(format!("{}\n", std::process::id()).as_bytes(), 0)

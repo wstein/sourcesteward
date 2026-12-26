@@ -7,11 +7,11 @@
 use std::fmt::Write as _;
 
 use gix::ObjectId;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::edges::{self, Healed};
 use super::proof::work_heads;
-use super::store::{Change, Ctx, LIVE, Worktree};
+use super::store::{Change, Ctx, Worktree, LIVE};
 use super::{
     claim, close, current_id, describe, land, trailer, write_update, Refusal, Report, Result,
 };
@@ -384,11 +384,10 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
     report.text = text;
     report.field(
         "discarded",
-        json!(
-            lost.iter()
-                .map(|(c, s)| json!({"commit": c.to_string(), "subject": s}))
-                .collect::<Vec<_>>()
-        ),
+        json!(lost
+            .iter()
+            .map(|(c, s)| json!({"commit": c.to_string(), "subject": s}))
+            .collect::<Vec<_>>()),
     );
     report.field("kept_head", json!(keep.to_string()));
     report.field("backup_ref", json!(backup));

@@ -725,7 +725,9 @@ fn watch_cycle_go_messages_are_format_dependent() {
     for (name, scenario) in scenarios() {
         if scenario["kind"] == "watch-cycles" {
             assert!(
-                arr(&scenario, "format_dependent").iter().any(|field| field == "go_message"),
+                arr(&scenario, "format_dependent")
+                    .iter()
+                    .any(|field| field == "go_message"),
                 "{name}: go_message must be format-dependent"
             );
         }
@@ -918,18 +920,18 @@ fn the_validator_rejects_an_event_outside_an_otherwise_gapless_journal() {
         .unwrap();
     event["ordinal"] = Value::from(0);
     assert_eq!(scenario["expected_journal_ordinals"], journal);
-    assert!(check_scenario(&scenario, &name).iter().any(|problem| {
-        problem.contains("event ordinals must be gapless and equal")
-    }));
+    assert!(check_scenario(&scenario, &name)
+        .iter()
+        .any(|problem| { problem.contains("event ordinals must be gapless and equal") }));
 }
 
 #[test]
 fn the_validator_rejects_an_empty_vector_case_name() {
     let (name, mut scenario) = sample("vectors");
     scenario["cases"][0]["name"] = Value::from("");
-    assert!(check_scenario(&scenario, &name).iter().any(|problem| {
-        problem.contains("case name `` is empty or repeated")
-    }));
+    assert!(check_scenario(&scenario, &name)
+        .iter()
+        .any(|problem| { problem.contains("case name `` is empty or repeated") }));
 }
 
 #[test]
@@ -1151,7 +1153,10 @@ fn the_driver_installs_successful_stub_output_only_after_export() {
     fs::write(out.join("notes.txt"), "keep").unwrap();
     let (code, err) = run_driver(
         &[m.to_str().unwrap(), out.to_str().unwrap()],
-        &[("TMPDIR", tmp.path().to_str().unwrap()), ("GO", go.to_str().unwrap())],
+        &[
+            ("TMPDIR", tmp.path().to_str().unwrap()),
+            ("GO", go.to_str().unwrap()),
+        ],
     );
     assert_eq!(code, 0, "{err}");
     assert!(!out.join("old.json").exists());

@@ -25,7 +25,15 @@ impl Held {
         let other = real(&tmp.path().join("other"));
         git(
             &fx.path,
-            &["worktree", "add", "-q", "-b", "topic", other.to_str().unwrap(), "HEAD"],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "topic",
+                other.to_str().unwrap(),
+                "HEAD",
+            ],
         );
         Held {
             fx,
@@ -69,7 +77,12 @@ impl Held {
                 if let Some(id) = trailer {
                     message.push_str(&format!("\n\nStw-Id: {id}"));
                 }
-                Self::write(&self.other, name, &message, Some("Col League <col@example.com>"))
+                Self::write(
+                    &self.other,
+                    name,
+                    &message,
+                    Some("Col League <col@example.com>"),
+                )
             })
             .collect();
         git(&self.ws, &["merge", "-q", "--ff-only", "topic"]);
@@ -81,7 +94,18 @@ impl Held {
         [
             git(&self.ws, &["rev-parse", "HEAD"]),
             git(&self.ws, &["status", "--porcelain"]),
-            git(&self.fx.path, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes", "refs/stw/backup", "refs/stw/changes", "refs/stw/review"]),
+            git(
+                &self.fx.path,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname) %(objectname)",
+                    "refs/heads",
+                    "refs/remotes",
+                    "refs/stw/backup",
+                    "refs/stw/changes",
+                    "refs/stw/review",
+                ],
+            ),
             git(&self.fx.path, &["worktree", "list", "--porcelain"]),
         ]
     }
@@ -108,7 +132,11 @@ fn refused(dir: &Path, args: &[&str]) -> (String, String) {
     let out = stw(dir, args);
     assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let error = if doc["error"].is_object() { &doc["error"] } else { &doc };
+    let error = if doc["error"].is_object() {
+        &doc["error"]
+    } else {
+        &doc
+    };
     let text = |key: &str| error[key].as_str().unwrap_or_default().to_string();
     (text("code"), text("message"))
 }
@@ -152,8 +180,19 @@ fn shaped(shape: &str) -> (Held, Vec<String>) {
             held.own("a");
             let x = held.foreign(&["x"], None);
             held.own("b");
-            git(&held.fx.path, &["update-ref", "refs/remotes/origin/topic", &x[0]]);
-            git(&held.fx.path, &["worktree", "remove", "--force", held.other.to_str().unwrap()]);
+            git(
+                &held.fx.path,
+                &["update-ref", "refs/remotes/origin/topic", &x[0]],
+            );
+            git(
+                &held.fx.path,
+                &[
+                    "worktree",
+                    "remove",
+                    "--force",
+                    held.other.to_str().unwrap(),
+                ],
+            );
             git(&held.fx.path, &["branch", "-qD", "topic"]);
             x
         }
@@ -235,10 +274,16 @@ fn save_and_its_dry_run_refuse_every_shape_and_write_nothing() {
             for commit in &named {
                 assert!(message.contains(&commit[..7]), "{shape}: {message}");
             }
-            assert!(message.contains("Col League <col@example.com>"), "{shape}: {message}");
+            assert!(
+                message.contains("Col League <col@example.com>"),
+                "{shape}: {message}"
+            );
             assert!(message.contains("topic"), "{shape}: {message}");
             assert!(message.contains("foreign "), "{shape}: {message}");
-            assert!(message.contains("git rebase --no-update-refs --onto "), "{shape}: {message}");
+            assert!(
+                message.contains("git rebase --no-update-refs --onto "),
+                "{shape}: {message}"
+            );
             assert!(!message.contains("--base"), "{shape}: {message}");
             assert_eq!(held.state(), before, "{shape} {args:?}");
         }
@@ -261,8 +306,15 @@ fn the_auto_save_passes_the_refusal_on_to_land_review_start_rebase_prepare_and_p
             vec!["change", "rebase", id, "--dry-run"],
             vec!["change", "publish", id, "--branch", "x", "--dry-run"],
             vec![
-                "change", "prepare", id, "--into", "refs/heads/main", "--expect-head", &saved,
-                "--expect-target", &target,
+                "change",
+                "prepare",
+                id,
+                "--into",
+                "refs/heads/main",
+                "--expect-head",
+                &saved,
+                "--expect-target",
+                &target,
             ],
             vec!["change", "publish", id, "--branch", "x"],
         ] {
@@ -290,7 +342,10 @@ fn land_with_a_commit_of_another_branch_between_own_ones_changes_nothing() {
 /// Every command the refusal names between backticks that starts with `start`.
 fn advised(message: &str, start: &str) -> Vec<String> {
     let commands = message.split('`').skip(1).step_by(2);
-    commands.filter(|c| c.starts_with(start)).map(str::to_string).collect()
+    commands
+        .filter(|c| c.starts_with(start))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Save, running the advised command that starts with `start` after each refusal; the number of runs.
@@ -321,7 +376,10 @@ fn subjects(held: &Held) -> Vec<String> {
 }
 
 fn branches(held: &Held) -> String {
-    git(&held.fx.path, &["for-each-ref", "refs/heads/topic", "refs/remotes"])
+    git(
+        &held.fx.path,
+        &["for-each-ref", "refs/heads/topic", "refs/remotes"],
+    )
 }
 
 #[test]
@@ -335,11 +393,29 @@ fn the_advised_line_keeps_every_commit_and_makes_it_the_changes() {
             doc.to_string()
         };
         assert!(next.contains("ifexists=replace"), "{shape}: {next}");
-        assert_eq!(follow(&held, shape, "git rebase --no-update-refs --exec"), 1, "{shape}");
+        assert_eq!(
+            follow(&held, shape, "git rebase --no-update-refs --exec"),
+            1,
+            "{shape}"
+        );
         assert_eq!(subjects(&held), before, "{shape}");
-        let lines = git(&held.ws, &["log", "--format=%(trailers:key=Stw-Id,valueonly,separator=%x2C)", "main..HEAD"]);
-        assert!(lines.lines().all(|line| line == held.id), "{shape}: {lines}");
-        assert_eq!(branches(&held), others, "{shape}: the branch keeps its commits");
+        let lines = git(
+            &held.ws,
+            &[
+                "log",
+                "--format=%(trailers:key=Stw-Id,valueonly,separator=%x2C)",
+                "main..HEAD",
+            ],
+        );
+        assert!(
+            lines.lines().all(|line| line == held.id),
+            "{shape}: {lines}"
+        );
+        assert_eq!(
+            branches(&held),
+            others,
+            "{shape}: the branch keeps its commits"
+        );
     }
 }
 
@@ -357,7 +433,11 @@ fn the_advised_onto_takes_only_the_other_commits_out() {
         for name in ["f-x", "f-y", "f-z"] {
             assert!(!files.lines().any(|file| file == name), "{shape}: {files}");
         }
-        assert_eq!(branches(&held), others, "{shape}: the branch keeps its commits");
+        assert_eq!(
+            branches(&held),
+            others,
+            "{shape}: the branch keeps its commits"
+        );
     }
 }
 
@@ -381,7 +461,9 @@ fn a_branch_on_commits_that_absorb_wrote_leaves_them_the_changes() {
         fs::write(held.ws.join("f-b"), "fixed\n").unwrap();
         git(&held.ws, &["add", "f-b"]);
         let plan = change(&held.ws, &["absorb"], 0);
-        let sum = plan["plan_sum"].as_str().unwrap_or_else(|| panic!("{plan}"));
+        let sum = plan["plan_sum"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{plan}"));
         change(&held.ws, &["absorb", "--apply", "--plan-sum", sum], 0);
     });
 }
@@ -416,7 +498,10 @@ fn review_start_passes_on_the_refusal_of_an_earlier_head() {
     change(&held.fx.path, &["save", &held.id], 0);
     git(&held.ws, &["reset", "-q", "--hard", &first]);
     let before = held.state();
-    let (code, message) = refused(&held.fx.path, &["review", "start", &held.id, "--reviewer", "rev-1"]);
+    let (code, message) = refused(
+        &held.fx.path,
+        &["review", "start", &held.id, "--reviewer", "rev-1"],
+    );
     assert_eq!(code, "head-seen-before", "{message}");
     assert_eq!(held.state(), before);
 }
@@ -452,7 +537,10 @@ fn a_commit_below_every_missing_line_stays_as_it_is() {
                 _ => held.head_ref(),
             };
             let line = git(&held.fx.path, &["log", "--format=%H %s", &tip]);
-            assert!(line.contains(&format!("{} foreign x", x[0])), "{shape} {command}: {line}");
+            assert!(
+                line.contains(&format!("{} foreign x", x[0])),
+                "{shape} {command}: {line}"
+            );
         }
     }
 }
@@ -460,7 +548,15 @@ fn a_commit_below_every_missing_line_stays_as_it_is() {
 #[test]
 fn without_a_branch_that_holds_it_the_commit_is_stamped_with_its_author() {
     let (held, _) = shaped("middle");
-    git(&held.fx.path, &["worktree", "remove", "--force", held.other.to_str().unwrap()]);
+    git(
+        &held.fx.path,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            held.other.to_str().unwrap(),
+        ],
+    );
     git(&held.fx.path, &["branch", "-qD", "topic"]);
     change(&held.fx.path, &["save", &held.id], 0);
     let line = git(&held.ws, &["log", "--format=%an %s", "main..HEAD"]);
@@ -474,7 +570,10 @@ fn review_start_passes_on_every_refusal_of_the_save() {
     change(&held.fx.path, &["save", &held.id], 0);
     Held::write(&held.ws, "b", "own b\n\nStw-Id: ZZZZZZZZZZZZZ", None);
     let before = held.state();
-    let (code, message) = refused(&held.fx.path, &["review", "start", &held.id, "--reviewer", "rev-1"]);
+    let (code, message) = refused(
+        &held.fx.path,
+        &["review", "start", &held.id, "--reviewer", "rev-1"],
+    );
     assert_eq!(code, "invalid-change-trailer", "{message}");
     assert_eq!(held.state(), before);
     // `land` keeps its own answer for it
@@ -497,11 +596,21 @@ fn change_commit_succeeds_in_such_a_line_and_only_the_save_refuses() {
 #[test]
 fn the_advised_commands_take_empty_commits_and_quote_the_parent() {
     let (held, x) = shaped("middle");
-    git(&held.ws, &["commit", "-q", "--allow-empty", "-m", "own empty"]);
+    git(
+        &held.ws,
+        &["commit", "-q", "--allow-empty", "-m", "own empty"],
+    );
     let (_, message) = refused(&held.fx.path, &["change", "save", &held.id]);
-    assert_eq!(message.matches(&format!("'{}^'", x[0])).count(), 2, "{message}");
+    assert_eq!(
+        message.matches(&format!("'{}^'", x[0])).count(),
+        2,
+        "{message}"
+    );
     let before = subjects(&held);
-    assert_eq!(follow(&held, "empty", "git rebase --no-update-refs --exec"), 1);
+    assert_eq!(
+        follow(&held, "empty", "git rebase --no-update-refs --exec"),
+        1
+    );
     assert_eq!(subjects(&held), before);
 }
 
@@ -514,7 +623,9 @@ fn a_fold_whose_old_head_is_gone_does_not_make_the_line_own() {
     let log = Path::new(&admin).join("logs/HEAD");
     let gone = "1".repeat(head.len());
     let mut entries = fs::read_to_string(&log).unwrap();
-    entries.push_str(&format!("{gone} {head} T <t@example.com> 0 +0000\tabsorb: gone\n"));
+    entries.push_str(&format!(
+        "{gone} {head} T <t@example.com> 0 +0000\tabsorb: gone\n"
+    ));
     fs::write(&log, entries).unwrap();
     let (code, message) = refused(&held.fx.path, &["change", "save", &held.id]);
     assert_eq!(code, HELD, "{message}");

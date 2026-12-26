@@ -1261,12 +1261,10 @@ fn change_commit_does_not_mistake_a_hook_refusal_for_a_signing_failure() {
         .unwrap();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["error"]["code"], "failed", "{doc}");
-    assert!(
-        doc["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("failed to write commit object")
-    );
+    assert!(doc["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("failed to write commit object"));
     assert_eq!(s.state(), before);
 }
 

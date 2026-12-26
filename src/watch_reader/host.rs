@@ -1317,7 +1317,10 @@ impl<R: WatchRead> HostObserver<R> {
                 }",
                 "variables": {"owner": owner, "name": name, "oid": sha, "after": cursor}
             })).ok()?;
-            if response.get("errors").is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty)) {
+            if response
+                .get("errors")
+                .is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty))
+            {
                 return None;
             }
             let commit = &response["data"]["repository"]["object"];

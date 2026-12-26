@@ -170,7 +170,10 @@ fn rerere_restores_each_hunk_in_the_new_context_and_combines_separate_examples()
     assert!(shown.contains("resolved by rerere: 1"), "{shown}");
     assert!(shown.contains("  wrote: f"), "{shown}");
     assert!(shown.contains("undo: stw undo save-"), "{shown}");
-    assert!(shown.contains(&format!(" in {}", c_ws.display())), "{shown}");
+    assert!(
+        shown.contains(&format!(" in {}", c_ws.display())),
+        "{shown}"
+    );
     assert_eq!(
         read(&c_ws, "f"),
         FILE.replace("two", "lower")

@@ -21,7 +21,10 @@ impl FixtureCommand for std::process::Command {
         hermetic_env();
         // not GIT_CONFIG_GLOBAL: the isolated HOME holds the config, and a test that sets a HOME of its own means
         // the one there
-        for name in isolate::VARS.into_iter().filter(|name| *name != "GIT_CONFIG_GLOBAL") {
+        for name in isolate::VARS
+            .into_iter()
+            .filter(|name| *name != "GIT_CONFIG_GLOBAL")
+        {
             if let Some(value) = std::env::var_os(name) {
                 self.env(name, value);
             }

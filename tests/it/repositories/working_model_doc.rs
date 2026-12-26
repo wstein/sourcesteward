@@ -90,7 +90,11 @@ fn the_working_model_names_only_commands_and_options_of_the_help() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/working-model.md");
     let text = fs::read_to_string(&path).unwrap();
     let lines = stw_lines(&text);
-    assert!(lines.len() >= 20, "found only {} command lines", lines.len());
+    assert!(
+        lines.len() >= 20,
+        "found only {} command lines",
+        lines.len()
+    );
     let mut wrong = Vec::new();
     for line in &lines {
         let words: Vec<&str> = line.split_whitespace().skip(1).collect();
@@ -113,7 +117,10 @@ fn the_working_model_names_only_commands_and_options_of_the_help() {
             && next.chars().all(|c| c.is_ascii_lowercase() || c == '-')
             && next.starts_with(|c: char| c.is_ascii_lowercase());
         if lowercase_word && !subcommands(&help).is_empty() {
-            wrong.push(format!("{line}: `{}` has no command {next}", path.join(" ")));
+            wrong.push(format!(
+                "{line}: `{}` has no command {next}",
+                path.join(" ")
+            ));
         }
         for word in words.iter().filter(|w| w.starts_with("--")) {
             let flag = word.split('=').next().unwrap();

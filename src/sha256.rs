@@ -81,5 +81,8 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
 
 /// Lowercase hex digest of `data`.
 pub fn hex(data: &[u8]) -> String {
-    digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
+    digest(data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

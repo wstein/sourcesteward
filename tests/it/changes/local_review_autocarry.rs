@@ -366,7 +366,10 @@ fn findings_and_a_clear_of_an_older_head_are_not_carried() {
     // a CLEAR of the head before the previous one: the message is amended, the diff stays the same
     let fx = lines_fixture();
     let (id, ws2, first) = cleared(&fx);
-    git(&ws2, &["commit", "-q", "--amend", "-m", "Work one, reworded"]);
+    git(
+        &ws2,
+        &["commit", "-q", "--amend", "-m", "Work one, reworded"],
+    );
     change(&ws2, &["save", &id], 0);
     let second = git(&ws2, &["rev-parse", "HEAD"]);
     assert_ne!(first, second);
@@ -486,7 +489,14 @@ fn reordered_or_squashed_commits_with_the_same_total_diff_are_not_carried() {
 
     let (fx, id, saved) = rewritten(&|ws, one, two, id| {
         git(ws, &["cherry-pick", "--no-commit", one, two]);
-        git(ws, &["commit", "-qm", &format!("Work one and two\n\nStw-Id: {id}")]);
+        git(
+            ws,
+            &[
+                "commit",
+                "-qm",
+                &format!("Work one and two\n\nStw-Id: {id}"),
+            ],
+        );
     });
     assert_eq!(saved["carry"]["carried"], false, "{saved}");
     assert_eq!(saved["carry"]["reason"], "range-diff-not-equal");
@@ -572,7 +582,13 @@ fn forge_skipping_carry(fx: &Fx, id: &str, first: &str, last: &str, base: &str) 
     let tree = git(&fx.path, &["rev-parse", &format!("{tip}^{{tree}}")]);
     let carry = git(
         &fx.path,
-        &["log", "--format=%H", "--grep=^Review action: carry", "-1", &meta],
+        &[
+            "log",
+            "--format=%H",
+            "--grep=^Review action: carry",
+            "-1",
+            &meta,
+        ],
     );
     let message = git(&fx.path, &["show", "-s", "--format=%B", &carry]);
     let patch = message
@@ -605,7 +621,16 @@ fn forge_skipping_carry(fx: &Fx, id: &str, first: &str, last: &str, base: &str) 
     let forged = git(
         &fx.path,
         &[
-            "commit-tree", &tree, "-p", &tip, "-p", last, "-p", base, "-m", &message,
+            "commit-tree",
+            &tree,
+            "-p",
+            &tip,
+            "-p",
+            last,
+            "-p",
+            base,
+            "-m",
+            &message,
         ],
     );
     git(&fx.path, &["update-ref", &meta, &forged, &tip]);
@@ -621,7 +646,10 @@ fn land_reviewed_follows_the_whole_chain_of_a_carried_clear() {
     let refused = land_reviewed(&fx, &id, &last, &tip, 1);
     assert_eq!(refused["error"]["code"], "review-required");
     assert!(
-        refused["error"]["message"].as_str().unwrap().contains("FINDINGS"),
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("FINDINGS"),
         "{refused}"
     );
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), tip);
@@ -684,7 +712,10 @@ fn save_carries_a_clear_over_the_added_stw_id_line() {
 fn save_does_not_carry_a_clear_over_another_change_of_the_message() {
     let fx = lines_fixture();
     let (id, ws, old) = cleared_without_trailer(&fx);
-    git(&ws, &["commit", "-q", "--amend", "-m", "Work one, reworded"]);
+    git(
+        &ws,
+        &["commit", "-q", "--amend", "-m", "Work one, reworded"],
+    );
     let doc = run(&ws, "terra-1", &["change", "save", &id], 0);
     assert_ne!(doc["new_head"], old.as_str(), "{doc}");
     assert_eq!(doc["carry"]["carried"], false, "{doc}");
@@ -777,7 +808,10 @@ fn a_reviewer_who_owns_the_work_by_now_does_not_carry() {
     assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
     let tip = advance(&fx, "upstream", "one\n");
     let report = prepare(&fx, "terra-1", &id, &old, &tip);
-    assert_eq!(report["carry"]["reason"], "reviewer-not-independent", "{report}");
+    assert_eq!(
+        report["carry"]["reason"], "reviewer-not-independent",
+        "{report}"
+    );
 }
 
 /// Indented lines under one flush-left line: that line is the heading of every hunk further down.

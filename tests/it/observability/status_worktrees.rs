@@ -1009,7 +1009,10 @@ fn the_id_column_of_the_open_changes_fits_ids_of_12_and_13_characters() {
     let header = text.lines().find(|l| l.contains("Stw-Id ")).unwrap();
     // the column of the phase: the first character after the id and its padding
     let phase = |id: &str| {
-        let row = text.lines().find(|l| l.trim_start().starts_with(id)).unwrap();
+        let row = text
+            .lines()
+            .find(|l| l.trim_start().starts_with(id))
+            .unwrap();
         let after = row.find(id).unwrap() + id.len();
         after + row[after..].len() - row[after..].trim_start().len()
     };

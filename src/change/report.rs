@@ -18,7 +18,11 @@ pub(crate) struct Refusal {
 pub(super) type Result<T> = std::result::Result<T, Refusal>;
 
 impl Refusal {
-    pub(super) fn new(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
+    pub(super) fn new(
+        code: &'static str,
+        message: impl Into<String>,
+        next: impl Into<String>,
+    ) -> Refusal {
         Refusal {
             code,
             message: message.into(),
@@ -30,7 +34,11 @@ impl Refusal {
         }
     }
 
-    pub(super) fn usage(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
+    pub(super) fn usage(
+        code: &'static str,
+        message: impl Into<String>,
+        next: impl Into<String>,
+    ) -> Refusal {
         Refusal {
             exit: exit::USAGE,
             ..Refusal::new(code, message, next)
@@ -109,7 +117,12 @@ impl Report {
     }
 }
 
-pub(super) fn document(command: &str, outcome: &str, writes: &[&str], next: &[(String, String)]) -> Value {
+pub(super) fn document(
+    command: &str,
+    outcome: &str,
+    writes: &[&str],
+    next: &[(String, String)],
+) -> Value {
     json!({
         "schema_version": 3,
         "command": command,
@@ -179,4 +192,3 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
         }
     }
 }
-

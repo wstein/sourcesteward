@@ -46,14 +46,23 @@ fn start_records_both_and_list_and_show_report_them() {
     assert_eq!(started["change"]["topic"], "stack-1");
     let id = started["change"]["id"].as_str().unwrap();
     let doc = shown(&fx.path, id);
-    assert_eq!((&doc["work_item"], &doc["topic"]), (&json!("WI-142"), &json!("stack-1")));
+    assert_eq!(
+        (&doc["work_item"], &doc["topic"]),
+        (&json!("WI-142"), &json!("stack-1"))
+    );
     let listed = change(&fx.path, &["list"], 0);
     assert_eq!(listed["changes"][0]["work_item"], "WI-142");
     assert_eq!(listed["changes"][0]["topic"], "stack-1");
     let text = String::from_utf8(change_cmd(&fx.path, &["list"]).stdout).unwrap();
-    assert!(text.contains("WI-142") && text.contains("stack-1"), "{text}");
+    assert!(
+        text.contains("WI-142") && text.contains("stack-1"),
+        "{text}"
+    );
     let text = String::from_utf8(change_cmd(&fx.path, &["show", id]).stdout).unwrap();
-    assert!(text.contains("work_item") && text.contains("WI-142"), "{text}");
+    assert!(
+        text.contains("work_item") && text.contains("WI-142"),
+        "{text}"
+    );
     assert!(text.contains("topic") && text.contains("stack-1"), "{text}");
 }
 
@@ -65,7 +74,10 @@ fn the_metadata_is_a_record_fact_and_never_a_commit_trailer() {
     let ws = Path::new(started["change"]["worktree"].as_str().unwrap());
     commit(ws, "f", "f\n", &format!("Add f\n\nStw-Id: {id}"));
     let message = git(ws, &["log", "-1", "--format=%B"]);
-    assert!(!message.contains(ISSUE) && !message.contains("Topic"), "{message}");
+    assert!(
+        !message.contains(ISSUE) && !message.contains("Topic"),
+        "{message}"
+    );
     let doc = change(&fx.path, &["show", id], 0);
     let kinds: Vec<&str> = doc["change"]["history"]
         .as_array()
@@ -73,7 +85,10 @@ fn the_metadata_is_a_record_fact_and_never_a_commit_trailer() {
         .iter()
         .filter_map(|fact| fact["k"].as_str())
         .collect();
-    assert!(kinds.contains(&"wi") && kinds.contains(&"topic"), "{kinds:?}");
+    assert!(
+        kinds.contains(&"wi") && kinds.contains(&"topic"),
+        "{kinds:?}"
+    );
 }
 
 #[test]
@@ -98,9 +113,30 @@ fn any_other_work_item_is_refused_with_bad_work_item_and_writes_nothing() {
     let (id, _) = start(&fx.path);
     let before = shown(&fx.path, &id);
     for value in [
-        "wi-1", "WI-", "WI-1a", "WI 1", "#26", "26", "a/b", "a/b#", "a/b#0", "a/b#01", "a/b#x",
-        "a b/c#1", "-a/b#1", "a-/b#1", "a/b/c#1", "a/.#1", "a/..#1", "WI-1\n", "WI-1234567890123",
-        "https://github.com/a/b/issues/1", "a/b#1 ", "ä/b#1", "WI-1,WI-2", "",
+        "wi-1",
+        "WI-",
+        "WI-1a",
+        "WI 1",
+        "#26",
+        "26",
+        "a/b",
+        "a/b#",
+        "a/b#0",
+        "a/b#01",
+        "a/b#x",
+        "a b/c#1",
+        "-a/b#1",
+        "a-/b#1",
+        "a/b/c#1",
+        "a/.#1",
+        "a/..#1",
+        "WI-1\n",
+        "WI-1234567890123",
+        "https://github.com/a/b/issues/1",
+        "a/b#1 ",
+        "ä/b#1",
+        "WI-1,WI-2",
+        "",
     ] {
         if value.is_empty() {
             continue;
@@ -137,7 +173,16 @@ fn a_topic_is_a_short_lowercase_slug() {
     }
     let too_long = "a".repeat(41);
     for value in [
-        "Upper", "a b", "a--b", "-a", "a-", "a_b", "a/b", "ä", "a\n", too_long.as_str(),
+        "Upper",
+        "a b",
+        "a--b",
+        "-a",
+        "a-",
+        "a_b",
+        "a/b",
+        "ä",
+        "a\n",
+        too_long.as_str(),
     ] {
         let doc = set(&fx.path, &id, &[&format!("--topic={value}")], 2);
         assert_eq!(doc["error"]["code"], "bad-topic", "{value:?}: {doc}");
@@ -150,7 +195,10 @@ fn set_replaces_and_an_empty_value_removes() {
     let (id, _) = start(&fx.path);
     set(&fx.path, &id, &["--wi", "WI-1", "--topic", "one"], 0);
     let doc = set(&fx.path, &id, &["--topic", "two"], 0);
-    assert_eq!(doc["change"]["work_item"], "WI-1", "a field that is not named stays: {doc}");
+    assert_eq!(
+        doc["change"]["work_item"], "WI-1",
+        "a field that is not named stays: {doc}"
+    );
     assert_eq!(doc["change"]["topic"], "two");
     let doc = set(&fx.path, &id, &["--topic", ""], 0);
     assert_eq!(doc["change"]["topic"], Value::Null, "{doc}");
@@ -235,7 +283,10 @@ fn list_filters_by_work_item_topic_and_label() {
     assert_eq!(ids(&["--wi", "WI-2"]), vec![id(&b)]);
     assert_eq!(ids(&["--wi", ISSUE]), vec![id(&c)]);
     assert_eq!(ids(&["--wi", "WI-1", "--topic", "alpha"]), vec![id(&a)]);
-    assert_eq!(ids(&["--wi", "WI-1", "--topic", "beta"]), Vec::<String>::new());
+    assert_eq!(
+        ids(&["--wi", "WI-1", "--topic", "beta"]),
+        Vec::<String>::new()
+    );
     assert_eq!(
         change(&fx.path, &["list", "--wi", "bad"], 2)["error"]["code"],
         "bad-work-item"
@@ -251,7 +302,13 @@ fn status_row(repo: &Path, id: &str) -> Value {
         .current_dir(repo)
         .env("STW_AGENT", "owner")
         .env_remove("STW_MODEL")
-        .args(["status", "--root", repo.to_str().unwrap(), "--offline", "--json"])
+        .args([
+            "status",
+            "--root",
+            repo.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -301,7 +358,10 @@ fn status_and_review_status_carry_the_fields() {
     assert!(text.contains("WI-7") && text.contains("big-plan"), "{text}");
     change(&fx.path, &["set", &id, "--wi", "", "--topic", ""], 0);
     let row = status_row(&fx.path, &id);
-    assert_eq!((&row["work_item"], &row["topic"]), (&Value::Null, &Value::Null));
+    assert_eq!(
+        (&row["work_item"], &row["topic"]),
+        (&Value::Null, &Value::Null)
+    );
 }
 
 #[test]
@@ -522,7 +582,10 @@ fn set_takes_a_name_with_the_other_fields_in_one_call() {
     let text = String::from_utf8(text.stdout).unwrap();
     let (line, note) = text.split_once('\n').unwrap();
     assert_eq!(line, format!("set {id} \"three\" [WI-3 · topic t]"));
-    assert!(note.starts_with("note: stw undo does not take back a rename"), "{text}");
+    assert!(
+        note.starts_with("note: stw undo does not take back a rename"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -577,7 +640,10 @@ fn a_name_keeps_the_latest_sixteen_values_and_earlier_ones_are_escaped() {
     set(&fx.path, &id, &["--name", "new"], 0);
     let text = String::from_utf8(change_cmd(&fx.path, &["show", &id]).stdout).unwrap();
     assert!(text.contains(r"earlier name    odd\u{202e}"), "{text}");
-    assert!(!text.contains("earlier name    new"), "the name is not an earlier one: {text}");
+    assert!(
+        !text.contains("earlier name    new"),
+        "the name is not an earlier one: {text}"
+    );
     assert!(!text.contains('\u{202e}'), "{text}");
     for number in 1..=17 {
         set(&fx.path, &id, &["--name", &format!("n{number}")], 0);
@@ -607,7 +673,10 @@ fn undo_right_after_a_rename_names_the_older_operation_it_takes_and_keeps_the_na
         String::from_utf8(output.stdout).unwrap()
     };
     let planned = undo(&["--dry-run"]);
-    assert!(planned.contains("would undo commit-") && planned.contains("(commit, "), "{planned}");
+    assert!(
+        planned.contains("would undo commit-") && planned.contains("(commit, "),
+        "{planned}"
+    );
     assert!(!planned.contains("name"), "{planned}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
     let done = undo(&[]);
