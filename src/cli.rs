@@ -30,6 +30,7 @@ use review_cmd::*;
 
 #[path = "cli/common.rs"]
 mod common_cmd;
+mod gitlink;
 use common_cmd::*;
 
 #[path = "cli/ci.rs"]
@@ -120,6 +121,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Update existing workspace submodules
+    #[command(subcommand)]
+    Gitlink(gitlink::Action),
     /// Where am I in every repository (read-only)
     #[command(after_help = EXIT_CODES)]
     Status(StatusArgs),
@@ -252,6 +256,7 @@ fn git_command_label(command: &Command) -> &'static str {
     match command {
         Command::Status(a) if a.fetch => "status --fetch",
         Command::Status(_) => "status",
+        Command::Gitlink(_) => "gitlink raise",
         Command::Add(_) => "add",
         Command::Worktree { .. } => "worktree",
         Command::Change(_) => "change",
@@ -388,6 +393,7 @@ fn run(command: Command) -> Result<u8> {
             }
             Ok(exit::OK)
         }
+        Command::Gitlink(action) => gitlink::run(action),
         Command::Add(a) => run_add(a),
         Command::Worktree { command } => crate::worktree::run(command),
         Command::Undo(args) => Ok(crate::undo::run(args, |root, name| {

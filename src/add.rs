@@ -439,6 +439,25 @@ fn commit_submodule(ws: &Path, req: &Request, runner: &Runner, undo: &mut Undo) 
             .ok_or_else(|| refused(format!("{path} has no file mode in the index")))?;
         tree.upsert(path, mode.kind(), entry.id)?;
     }
+    let subject = format!("add {} submodule", req.repo.as_str());
+    commit_binding(
+        &repo,
+        signer,
+        parent,
+        tree.write()?.detach(),
+        &subject,
+        format!("{subject}\n"),
+    )
+}
+
+pub(crate) fn commit_binding(
+    repo: &gix::Repository,
+    signer: crate::commit_write::Signer,
+    parent: Option<gix::ObjectId>,
+    tree: gix::ObjectId,
+    subject: &str,
+    message: String,
+) -> Result<String> {
     let now = gix::date::Time::now_local_or_utc();
     // from the config only, as for `git commit`, whose environment names nobody
     let signature = |role: &str| -> Result<gix::actor::Signature> {
@@ -455,19 +474,18 @@ fn commit_submodule(ws: &Path, req: &Request, runner: &Runner, undo: &mut Undo) 
             time: now,
         })
     };
-    let subject = format!("add {} submodule", req.repo.as_str());
     let commit = gix::objs::Commit {
-        tree: tree.write()?.detach(),
+        tree,
         parents: parent.into_iter().collect(),
         author: signature("author")?,
         committer: signature("committer")?,
         encoding: None,
-        message: format!("{subject}\n").into(),
+        message: message.into(),
         extra_headers: Vec::new(),
     };
     let committer = commit.committer.clone();
-    let id = signer.write(&repo, commit)?;
-    move_head(&repo, parent, id, &subject, &committer)?;
+    let id = signer.write(repo, commit)?;
+    move_head(repo, parent, id, subject, &committer)?;
     Ok(id.to_string())
 }
 

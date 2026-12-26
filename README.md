@@ -107,6 +107,13 @@ pin drift. With GitHub access it can also list issues and review evidence.
 `stw sync --plan` previews upstream updates. `stw add` registers an
 existing GitHub repository as a submodule of the workspace.
 
+Run `stw gitlink raise projects/demo --dry-run` to fetch origin and preview
+a fast-forward of an existing submodule pin. Omit `--dry-run` to create
+one local workspace commit with both ancestry checks. The index must match
+HEAD. The submodule checkout stays in place. Use `--to <full-commit-id>`
+to select an ancestor of the origin default branch tip. Check CI before
+publishing, especially when the target differs from the CI head.
+
 ### Check a pull request before handoff
 
 ```sh

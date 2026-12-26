@@ -14,6 +14,7 @@ SourceSteward: Plan Git changes, inspect branch history, and hand off work acros
 Usage: stw <COMMAND>
 
 Commands:
+  gitlink      Update existing workspace submodules
   status       Where am I in every repository (read-only)
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
@@ -54,6 +55,51 @@ Exit codes:
   2  usage error or unusable workspace (nothing was done)
 
 --json prints one JSON object with "schema_version" (see README.md).
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw gitlink`
+
+```text
+Update existing workspace submodules
+
+Usage: stw gitlink <COMMAND>
+
+Commands:
+  raise  Fetch origin, verify ancestry and commit only the existing gitlink locally
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw gitlink raise`
+
+```text
+Fetch origin, verify ancestry and commit only the existing gitlink locally
+
+Usage: stw gitlink raise [OPTIONS] <REPO>
+
+Arguments:
+  <REPO>
+          Checked-out submodule path relative to the workspace
+
+Options:
+      --root <ROOT>
+          Workspace directory
+
+      --to <TO>
+          Full commit id on the origin default branch (defaults to its tip)
+
+      --dry-run
+          Fetch and verify without writing the workspace index or HEAD
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```

@@ -7,6 +7,7 @@ SourceSteward: Plan Git changes, inspect branch history, and hand off work acros
 Usage: stw <COMMAND>
 
 Commands:
+  gitlink      Update existing workspace submodules
   status       Where am I in every repository (read-only)
   tidy         Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
   sync         Fast-forward every repository to its upstream (--plan or --dry-run only shows what it would do)
