@@ -662,7 +662,7 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool, enabled: bool) -> Resul
         if !dry_run {
             for item in &members {
                 if let Some((mut row, line)) =
-                    super::save::autosave_for_review(ctx, &item.change.id)?
+                    super::autostash::save_for_move(ctx, &item.change.id, enabled)?
                 {
                     row["id"] = json!(item.change.id);
                     saves.push(row);

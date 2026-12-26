@@ -25,6 +25,25 @@ impl Options {
     }
 }
 
+/// Keep the normal save guards and the save record when a replay carries
+/// edits as well as commits. Other commands still require clean worktrees.
+pub(super) fn save_for_move(
+    ctx: &Ctx,
+    id: &str,
+    enabled: bool,
+) -> Result<Option<(serde_json::Value, String)>> {
+    if enabled {
+        super::save::require_savable(ctx, id)?;
+        if let Some((_, None)) = super::save::left_unsaved(ctx, id) {
+            let done = super::save::save(ctx, Some(id), None, None, false)?;
+            let mut fields = serde_json::Value::Object(done.fields);
+            fields["line"] = json!(done.text.trim_end());
+            return Ok(Some((fields, done.text)));
+        }
+    }
+    super::save::autosave_for_review(ctx, id)
+}
+
 pub(super) fn check(
     ctx: &Ctx,
     ws: &Path,
@@ -99,6 +118,39 @@ struct Backup<'a> {
     paths: Vec<String>,
 }
 
+fn unsupported(why: &str) -> Refusal {
+    Refusal::new("autostash-unsupported", why, "git status --short")
+}
+
+fn validate_paths(ctx: &Ctx, item: &Move<'_>, paths: &[String]) -> Result<()> {
+    let index = git(item.ws, WorktreeOp::IndexEntries)?;
+    let links = index
+        .split(|b| *b == 0)
+        .filter(|line| line.starts_with(b"160000 "))
+        .filter_map(|line| line.splitn(2, |b| *b == b'\t').nth(1))
+        .collect::<std::collections::BTreeSet<_>>();
+    let original = ctx.repo.find_commit(item.old)?.tree()?;
+    for path in paths {
+        let bytes = path.as_bytes();
+        if links.contains(bytes)
+            || super::proof::entry(ctx, item.old, bytes)?.is_some_and(|(mode, _)| mode == 0o160000)
+        {
+            return Err(unsupported("save submodule changes before autostash"));
+        }
+        let components = bytes.split(|b| *b == b'/').collect::<Vec<_>>();
+        for end in 1..=components.len() {
+            if let Some(entry) = original.lookup_entry(components[..end].iter().copied())? {
+                if entry.mode().is_tree() == (end == components.len()) {
+                    return Err(unsupported(
+                        "save file/directory replacements before autostash",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn tracked(ws: &Path) -> Result<Vec<String>> {
     let status = git(ws, WorktreeOp::StatusAll)?;
     let mut names = Vec::new();
@@ -106,6 +158,9 @@ fn tracked(ws: &Path) -> Result<Vec<String>> {
     while let Some(row) = parts.next().filter(|row| !row.is_empty()) {
         if row.starts_with(b"?? ") {
             continue;
+        }
+        if row[1] == b'D' && matches!(row[0], b'A' | b'R' | b'C') {
+            return Err(unsupported("a newly staged file is missing on disk"));
         }
         let mut path = |bytes: &[u8]| -> Result<()> {
             names.push(
@@ -145,6 +200,31 @@ impl Backup<'_> {
             Hex40::parse(&self.oid.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
         git(self.item.ws, WorktreeOp::ApplyStash { oid })?;
         Ok(())
+    }
+
+    // Reapply only on the original or the planned head, never over newer edits.
+    // No failure here may prevent the next independent recovery.
+    fn rollback(&self, ctx: &Ctx) -> Result<()> {
+        let repo = crate::repo::open(self.item.ws)?;
+        let actual = repo.head_id()?.detach();
+        if actual != self.item.old && actual != self.item.new {
+            return Err(Refusal::failed("worktree moved outside replay"));
+        }
+        let clean = tracked(self.item.ws)?.is_empty();
+        if !clean && actual != self.item.old {
+            return Err(Refusal::failed("worktree changed after publication"));
+        }
+        if clean {
+            if actual != self.item.old && !applicable(ctx, self)? {
+                return Err(Refusal::failed("edits conflict with the new head"));
+            }
+            self.restore()?;
+        }
+        if actual == self.item.old && layers(ctx, capture(self.item.ws)?)? != layers(ctx, self.oid)?
+        {
+            return Err(Refusal::failed("worktree changed"));
+        }
+        ctx.update_refs(&[(self.name.clone(), Some(self.oid), None)])
     }
 
     fn park(&self, ctx: &Ctx) -> Result<()> {
@@ -225,6 +305,7 @@ pub(super) fn around<'a, T>(
         if paths.is_empty() {
             continue;
         }
+        validate_paths(ctx, &item, &paths)?;
         let oid = capture(item.ws)?;
         if layers(ctx, oid)?.0 != item.old {
             return Err(Refusal::failed("worktree moved during autostash"));
@@ -253,50 +334,48 @@ pub(super) fn around<'a, T>(
         .iter()
         .map(|one| (one.name.clone(), None, Some(one.oid)))
         .collect::<Vec<_>>();
+    let _hold = crate::signals::hold();
     ctx.update_refs(&refs)?;
-    let retain = |mut error: Refusal| {
+    let result = (|| {
+        crate::journal::kill_point("autostash-before-clean");
+        crate::journal::pause_point("autostash-before-clean");
         for backup in &backups {
-            error.message.push_str(&format!(
-                "; local work from {} kept at {}",
-                backup.item.ws.display(),
-                backup.name
-            ));
+            backup.park(ctx)?;
+        }
+        crate::journal::kill_point("autostash-before-publish");
+        crate::journal::pause_point("autostash-before-publish");
+        for item in &moves {
+            item.preview(planned)?;
+        }
+        publish()
+    })()
+    .map_err(|mut error| {
+        for backup in &backups {
+            if let Err(failure) = backup.rollback(ctx) {
+                error.message.push_str(&format!(
+                    "; {}: {} kept at {}",
+                    backup.item.ws.display(),
+                    failure.message,
+                    backup.name
+                ));
+                error.next = format!("git stash apply --index {}", backup.name);
+            }
         }
         error
-    };
-    crate::journal::kill_point("autostash-before-clean");
-    for backup in &backups {
-        backup.park(ctx).map_err(&retain)?;
-    }
-    crate::journal::kill_point("autostash-before-publish");
-    crate::journal::pause_point("autostash-before-publish");
-    for item in &moves {
-        if let Err(mut blocked) = item.preview(planned) {
-            for backup in &backups {
-                if tracked(backup.item.ws)?.is_empty() && backup.restore().is_ok() {
-                    ctx.update_refs(&[(backup.name.clone(), Some(backup.oid), None)])?;
-                } else {
-                    blocked
-                        .message
-                        .push_str(&format!("; work kept at {}", backup.name));
-                }
-            }
-            return Err(blocked);
-        }
-    }
-    let result = publish().map_err(&retain)?;
+    })?;
     crate::journal::kill_point("autostash-after-publish");
     let mut rows = Vec::new();
     for backup in &backups {
         let id = backup.item.id;
         let ws = backup.item.ws;
         let name = &backup.name;
-        if applicable(ctx, backup).map_err(&retain)?
-            && tracked(ws).map_err(&retain)?.is_empty()
+        if applicable(ctx, backup).unwrap_or(false)
+            && tracked(ws).is_ok_and(|edits| edits.is_empty())
             && backup.restore().is_ok()
+            && ctx
+                .update_refs(&[(name.clone(), Some(backup.oid), None)])
+                .is_ok()
         {
-            ctx.update_refs(&[(name.clone(), Some(backup.oid), None)])
-                .map_err(&retain)?;
             rows.push(json!({"id":id,"restored":true}));
         } else {
             report.text.push_str(&format!("{id}: local edits kept at {name}. Recover on its first parent in a clean worktree.\n"));

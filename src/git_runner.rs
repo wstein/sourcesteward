@@ -2341,6 +2341,8 @@ impl Runner {
                 WorktreeOp::RemoveWorktree { .. }
                 | WorktreeOp::MoveWorktree { .. }
                 | WorktreeOp::MoveHead { .. }
+                | WorktreeOp::RestorePaths { .. }
+                | WorktreeOp::ApplyStash { .. }
                 | WorktreeOp::ResetBeside { .. }
                 | WorktreeOp::RefreshIndex {
                     ignore_submodules: false,
@@ -2372,6 +2374,8 @@ impl Runner {
                 WorktreeOp::RemoveWorktree { .. }
                 | WorktreeOp::MoveWorktree { .. }
                 | WorktreeOp::MoveHead { .. }
+                | WorktreeOp::RestorePaths { .. }
+                | WorktreeOp::ApplyStash { .. }
                 | WorktreeOp::ResetBeside { .. },
             )
             | Op::ResetKeep { .. }

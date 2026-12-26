@@ -2119,6 +2119,15 @@ fn late_obstruction(point: &str, tracked: bool) {
     let wait = fx.path.join("release");
     let process = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
+        // A refusal from the final check alone would miss the earlier race.
+        .env(
+            "STW_UNDO_KILL_AT",
+            if point == "autostash-before-recheck" {
+                "autostash-before-clean"
+            } else {
+                "unused"
+            },
+        )
         .env("STW_UNDO_PAUSE_AT", point)
         .env("STW_UNDO_PAUSE_FILE", &wait)
         .args(["change", "restack", &b, "--autostash", "--json"])
@@ -2130,6 +2139,12 @@ fn late_obstruction(point: &str, tracked: bool) {
     let start = std::time::Instant::now();
     while !marker.exists() && start.elapsed() < std::time::Duration::from_secs(20) {
         std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if point == "autostash-before-publish" {
+        assert_eq!(
+            std::fs::read_to_string(a_ws.join("lower")).unwrap(),
+            "lower\n"
+        );
     }
     std::fs::write(b_ws.join("incoming"), "later\n").unwrap();
     std::fs::write(wait, "").unwrap();
@@ -2148,4 +2163,213 @@ fn late_obstruction(point: &str, tracked: bool) {
         std::fs::read_to_string(a_ws.join("lower")).unwrap(),
         if tracked { "edited\n" } else { "lower\n" }
     );
+
+    assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/autostash/"]), "");
+}
+
+#[test]
+fn autostash_saves_the_commit_below_both_edit_layers_before_replay() {
+    for command in ["restack", "rebase"] {
+        let fx = lines_fixture();
+        let (id, ws, _) = below(&fx, "lower");
+        let saved = commit(&ws, "later", "saved\n", "Later");
+        commit(&fx.path, "incoming", "target\n", "Upstream");
+        std::fs::write(ws.join("lower"), "staged\n").unwrap();
+        git(&ws, &["add", "lower"]);
+        std::fs::write(ws.join("lower"), "edited\n").unwrap();
+        change(&fx.path, &[command, &id, "--autostash"], 0);
+        assert_eq!(git(&ws, &["show", ":lower"]), "staged");
+        assert_eq!(
+            std::fs::read_to_string(ws.join("lower")).unwrap(),
+            "edited\n"
+        );
+        assert_eq!(git(&ws, &["show", "HEAD:later"]), "saved");
+        git(
+            &ws,
+            &[
+                "restore",
+                "--source=HEAD",
+                "--staged",
+                "--worktree",
+                "--",
+                "lower",
+            ],
+        );
+        if command == "restack" {
+            run(&fx.path, "terra-1", &["undo"], 0);
+        } else {
+            let undone = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+                .current_dir(&ws)
+                .arg("undo")
+                .output()
+                .unwrap();
+            assert!(undone.status.success(), "{undone:?}");
+        }
+        assert_eq!(
+            git(&ws, &["rev-parse", "HEAD^{tree}"]),
+            git(&ws, &["rev-parse", &format!("{saved}^{{tree}}")])
+        );
+    }
+}
+
+#[test]
+fn restack_autostash_refuses_a_staged_addition_deleted_on_disk_before_cleaning() {
+    let fx = lines_fixture();
+    let (a, ws, first) = below(&fx, "lower");
+    commit(&fx.path, "incoming", "target\n", "Upstream");
+    std::fs::write(ws.join("n"), "new\n").unwrap();
+    git(&ws, &["add", "n"]);
+    std::fs::remove_file(ws.join("n")).unwrap();
+    let refused = change(&fx.path, &["restack", &a, "--autostash"], 1);
+    assert_eq!(refused["error"]["code"], "autostash-unsupported");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(&ws, &["show", ":n"]), "new");
+    assert!(!ws.join("n").exists());
+}
+
+#[test]
+fn restack_autostash_local_edit_between_pin_and_clean_is_not_discarded() {
+    exercise_park("autostash-before-clean");
+}
+#[test]
+fn restack_autostash_publish_failure_returns_both_layers_to_every_clean_worktree() {
+    exercise_park("autostash-before-publish");
+}
+#[cfg(unix)]
+#[test]
+fn restack_autostash_ctrl_c_returns_the_edits() {
+    exercise_park("interrupt");
+}
+
+fn exercise_park(case: &str) {
+    let fx = lines_fixture();
+    let (a, wa, first) = below(&fx, "lower");
+    let (_, wb, second) = above(&fx, &first, "upper");
+    commit(&fx.path, "incoming", "target\n", "Upstream");
+    for (ws, path) in [(&wa, "lower"), (&wb, "upper")] {
+        std::fs::write(ws.join(path), "stage\n").unwrap();
+        git(ws, &["add", path]);
+        std::fs::write(ws.join(path), "edit\n").unwrap();
+    }
+    let wait = fx.path.join("release");
+    let before = case == "autostash-before-clean";
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env(
+            "STW_UNDO_PAUSE_AT",
+            if before {
+                case
+            } else {
+                "autostash-before-publish"
+            },
+        )
+        .env("STW_UNDO_PAUSE_FILE", &wait)
+        .args(["change", "restack", &a, "--autostash", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !wait.with_extension("reached").exists()
+        && start.elapsed() < std::time::Duration::from_secs(20)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(wait.with_extension("reached").exists());
+    if before {
+        std::fs::write(wa.join("lower"), "changed during parking\n").unwrap();
+    } else if case == "interrupt" {
+        #[cfg(unix)]
+        assert!(std::process::Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success());
+    } else {
+        std::fs::write(
+            std::path::PathBuf::from(git(&wb, &["rev-parse", "--absolute-git-dir"]))
+                .join("index.lock"),
+            "busy",
+        )
+        .unwrap();
+    }
+    std::fs::write(wait, "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    if case == "interrupt" {
+        assert!(out.status.success(), "{out:?}");
+    } else {
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        // The lower checkout can already have moved when Git finds
+        // index.lock at the upper one. Its edits still have to return.
+        if before {
+            assert_eq!(git(&wa, &["rev-parse", "HEAD"]), first);
+        }
+        assert_eq!(git(&wb, &["rev-parse", "HEAD"]), second);
+    }
+    assert_eq!(git(&wa, &["show", ":lower"]), "stage");
+    assert_eq!(
+        std::fs::read_to_string(wa.join("lower")).unwrap(),
+        if before {
+            "changed during parking\n"
+        } else {
+            "edit\n"
+        }
+    );
+    if case == "autostash-before-publish" {
+        let pin = git(
+            &wb,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
+        );
+        assert_eq!(pin.lines().count(), 1);
+        assert!(String::from_utf8_lossy(&out.stdout).contains(&pin));
+        assert_eq!(git(&wb, &["show", &format!("{pin}^2:upper")]), "stage");
+        assert_eq!(git(&wb, &["show", &format!("{pin}:upper")]), "edit");
+    } else {
+        assert_eq!(git(&wb, &["show", ":upper"]), "stage");
+        assert_eq!(std::fs::read_to_string(wb.join("upper")).unwrap(), "edit\n");
+    }
+}
+#[test]
+fn restack_autostash_checks_unsupported_upper_edits_before_cleaning_the_lower_member() {
+    for case in ["gitlink", "folder"] {
+        let fx = lines_fixture();
+        let (id, wa, first) = below(&fx, "lower");
+        let (_, wb, second) = above(&fx, &first, "upper");
+        commit(&fx.path, "incoming", "target\n", "Upstream");
+        std::fs::write(wa.join("lower"), "staged\n").unwrap();
+        git(&wa, &["add", "lower"]);
+        std::fs::write(wa.join("lower"), "unstaged\n").unwrap();
+        if case == "folder" {
+            git(&wb, &["rm", "upper"]);
+            std::fs::create_dir(wb.join("upper")).unwrap();
+            std::fs::write(wb.join("upper/n"), "new\n").unwrap();
+            git(&wb, &["add", "upper/n"]);
+        } else {
+            git(
+                &wb,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("160000,{first},linked"),
+                ],
+            );
+            std::fs::write(wb.join("upper"), "edits\n").unwrap();
+        }
+        let status = git(&wb, &["status", "--porcelain"]);
+        let refused = change(&fx.path, &["restack", &id, "--autostash"], 1);
+        assert_eq!(
+            refused["error"]["code"], "autostash-unsupported",
+            "{refused}"
+        );
+        assert_eq!(git(&wa, &["show", ":lower"]), "staged");
+        assert_eq!(
+            std::fs::read_to_string(wa.join("lower")).unwrap(),
+            "unstaged\n"
+        );
+        assert_eq!(git(&wb, &["status", "--porcelain"]), status);
+        assert_eq!(git(&wa, &["rev-parse", "HEAD"]), first);
+        assert_eq!(git(&wb, &["rev-parse", "HEAD"]), second);
+        assert_eq!(git(&wa, &["for-each-ref", "refs/stw/autostash/"]), "");
+    }
 }

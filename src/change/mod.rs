@@ -386,7 +386,11 @@ fn execute(
                 require_savable(&ctx, &id)?;
                 None
             } else {
-                autosave(&ctx, &id)?
+                if local.enabled(&ctx) {
+                    autostash::save_for_move(&ctx, &id, true)?
+                } else {
+                    autosave(&ctx, &id)?
+                }
             };
             let result = (|| {
                 let (cid, _lock) = open_change(&ctx, &id)?;
