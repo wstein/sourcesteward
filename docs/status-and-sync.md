@@ -938,7 +938,8 @@ and the send examine the event trees of all commits in the record history,
 including merge parents. Replacing a tree cannot make an earlier event public.
 Both reports name the withheld category and ID, count, reason and option
 (`withheld_records.ids`, `count`, `reason` and `option` in JSON). Event text
-stays out of the report.
+stays out of the report. The report also shows the default settings file
+(`withheld_records.default_file` in JSON, null when no absolute base exists).
 
 For `--data`, stw reads `$XDG_CONFIG_HOME/stw/workspace.json` when
 `XDG_CONFIG_HOME` is an absolute path. Otherwise it reads
@@ -946,7 +947,7 @@ For `--data`, stw reads `$XDG_CONFIG_HOME/stw/workspace.json` when
 that location every destination counts as public. Use
 `--workspace-settings /path/to/workspace.json` to replace this lookup for
 one invocation. A missing explicit file, an unreadable file or invalid JSON
-stops the operation before any update.
+stops the operation before any update. The error names the selected file.
 
 Keep this file outside the repositories being sent. For example:
 

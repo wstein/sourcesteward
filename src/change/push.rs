@@ -60,28 +60,37 @@ enum Visibility {
 }
 
 impl WorkspaceSettings {
-    /// One external declaration, chosen before any push. The command-line
-    /// override replaces the user settings instead of merging permissions.
-    fn read(path: Option<&Path>, repos: &[RepoRef]) -> Result<Self> {
-        let file = if let Some(selected) = path {
-            selected.to_owned()
-        } else {
-            let absolute = |key: &str| {
-                std::env::var_os(key)
-                    .map(PathBuf::from)
-                    .filter(|dir| dir.is_absolute())
-            };
-            let Some(config) = absolute("XDG_CONFIG_HOME")
-                .or_else(|| absolute("HOME").map(|dir| dir.join(".config")))
-            else {
-                return Ok(Self::default());
-            };
-            let candidate = config.join("stw/workspace.json");
-            if !candidate.try_exists()? {
-                return Ok(Self::default());
-            }
-            candidate
+    fn default_path() -> Option<PathBuf> {
+        let absolute = |key: &str| {
+            std::env::var_os(key)
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
         };
+        absolute("XDG_CONFIG_HOME")
+            .or_else(|| absolute("HOME").map(|dir| dir.join(".config")))
+            .map(|config| config.join("stw/workspace.json"))
+    }
+
+    /// The override replaces the user settings instead of merging permissions.
+    fn read(path: Option<&Path>, repos: &[RepoRef]) -> Result<Self> {
+        let default = Self::default_path();
+        let Some(file) = path.or(default.as_deref()) else {
+            return Ok(Self::default());
+        };
+        if path.is_none()
+            && !file
+                .try_exists()
+                .map_err(|error| Refusal::failed(format!("{}: {error}", file.display())))?
+        {
+            return Ok(Self::default());
+        }
+        Self::read_file(file, repos).map_err(|mut error| {
+            error.message = format!("{}: {}", file.display(), error.message);
+            error
+        })
+    }
+
+    fn read_file(file: &Path, repos: &[RepoRef]) -> Result<Self> {
         let file = file.canonicalize()?;
         if !file.is_file() || file.metadata()?.len() > 1024 * 1024 {
             return Err(Refusal::failed(
@@ -247,6 +256,12 @@ pub(crate) fn run(
             let mut withheld = Vec::new();
             let mut outgoing = Vec::new();
             if args.data {
+                // Git transports original objects. No local replacement may mask
+                // a private event, change a tree or change a parent during inspection.
+                let raw = gix::open_opts(
+                    &ctx.top,
+                    gix::open::Options::isolated().config_overrides(["core.useReplaceRefs=false"]),
+                )?;
                 for (cat, id) in data::list(&ctx, None)? {
                     if !data::is_public(&cat) {
                         continue;
@@ -260,13 +275,13 @@ pub(crate) fn run(
                         continue;
                     }
                     let label = format!("{cat}/{id}");
-                    if !private && has_private_event(&ctx, oid)? {
+                    if !private && has_private_event(&raw, oid)? {
                         withheld.push(label);
                         continue;
                     }
                     if let Some(old) = old {
                         let base = gix::ObjectId::from_hex(old.as_bytes())?;
-                        if !repo::is_ancestor(&ctx.repo, base, oid).unwrap_or(false) {
+                        if !repo::is_ancestor(&raw, base, oid).unwrap_or(false) {
                             blocked.push(label);
                             continue;
                         }
@@ -297,11 +312,17 @@ pub(crate) fn run(
             }
             let reason = "private records";
             let option = "--workspace-settings";
+            let default_file = WorkspaceSettings::default_path();
             if !withheld.is_empty() {
                 report.text.push_str(&format!(
                     "  withheld: {} {reason} (requires {option})\n",
                     withheld.len()
                 ));
+                if let Some(path) = &default_file {
+                    report
+                        .text
+                        .push_str(&format!("    default: {}\n", path.display()));
+                }
                 for id in &withheld {
                     report.text.push_str(&format!("    {id}\n"));
                 }
@@ -317,7 +338,7 @@ pub(crate) fn run(
                 "commits": commits,
                 "records": records,
                 "blocked_records": blocked,
-                "withheld_records":{"count":withheld.len(),"reason":reason,"ids":withheld,"option":option},
+                "withheld_records":{"count":withheld.len(),"reason":reason,"ids":withheld,"option":option,"default_file":default_file.as_deref().map(|p|p.to_string_lossy())},
                 "branch_sent": false,
                 "records_sent": []
             }));
@@ -392,7 +413,7 @@ pub(crate) fn run(
 
 /// A push sends parent commits as well as the tip. Traverse the actual edges,
 /// including merge parents. A missing object or malformed tree must stop the send.
-fn has_private_event(ctx: &Ctx, tip: gix::ObjectId) -> Result<bool> {
+fn has_private_event(repo: &gix::Repository, tip: gix::ObjectId) -> Result<bool> {
     let mut pending = vec![tip];
     let mut commits = std::collections::BTreeSet::new();
     let mut events = std::collections::BTreeSet::new();
@@ -400,11 +421,11 @@ fn has_private_event(ctx: &Ctx, tip: gix::ObjectId) -> Result<bool> {
         if !commits.insert(id) {
             continue;
         }
-        let commit = ctx.repo.find_commit(id)?;
+        let commit = repo.find_commit(id)?;
         pending.extend(commit.parent_ids().map(|parent| parent.detach()));
         for event in data::tree_entries(&commit.tree()?)? {
             if events.insert(event.oid) {
-                let blob = ctx.repo.find_blob(event.oid)?;
+                let blob = repo.find_blob(event.oid)?;
                 let value: serde_json::Value = serde_json::from_slice(&blob.data)
                     .map_err(|_| Refusal::failed("invalid record event in outgoing history"))?;
                 if value["private"] == true {

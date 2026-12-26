@@ -617,9 +617,13 @@ fn push_names_withheld_records_without_printing_event_text() {
         args.extend(flag);
         let (code, doc) = data(&one.path, &args, "");
         assert_eq!(code, 0, "{doc}");
+        let withheld = &doc["repositories"][0]["withheld_records"];
+        assert_eq!(withheld["count"], 2, "{doc}");
+        assert_eq!(withheld["reason"], "private records", "{doc}");
+        assert_eq!(withheld["option"], "--workspace-settings", "{doc}");
         assert_eq!(
-            doc["repositories"][0]["withheld_records"],
-            json!({"count":2,"reason":"private records","ids":["debt-ledger/sensitive-id-1","debt-ledger/sensitive-id-2"],"option":"--workspace-settings"}),
+            withheld["ids"],
+            json!(["debt-ledger/sensitive-id-1", "debt-ledger/sensitive-id-2"]),
             "{doc}"
         );
         assert!(!doc.to_string().contains("sensitive-detail"), "{doc}");
@@ -905,4 +909,99 @@ fn push_discovers_workspace_settings_in_isolated_xdg_and_home_with_explicit_over
     let (ok, doc) = run(Some(&xdg), None, false);
     assert!(ok, "{doc}");
     assert_eq!(remote_refs(&bare), "refs/stw/data/backlog/hidden");
+}
+
+#[test]
+fn push_checks_actual_record_commits_under_replacement_refs() {
+    let (_keep, bare, one, _) = pair();
+    let (code, doc) = data(
+        &one.path,
+        &["append", "backlog", "hidden"],
+        r#"{"private":true,"text":"replacement-secret"}"#,
+    );
+    assert_eq!(code, 0, "{doc}");
+    let (code, doc) = data(&one.path, &["append", "decisions", "ordinary"], "{}");
+    assert_eq!(code, 0, "{doc}");
+    git(
+        &one.path,
+        &[
+            "replace",
+            "refs/stw/data/backlog/hidden",
+            "refs/stw/data/decisions/ordinary",
+        ],
+    );
+    for option in [Some("--plan"), None] {
+        let mut args = vec!["push", "--data"];
+        args.extend(option);
+        let (code, doc) = data(&one.path, &args, "");
+        assert_eq!(code, 0, "{doc}");
+        assert_eq!(
+            doc["repositories"][0]["withheld_records"]["ids"],
+            json!(["backlog/hidden"]),
+            "{doc}"
+        );
+        assert!(!doc.to_string().contains("replacement-secret"));
+        if option.is_some() {
+            assert_eq!(remote_refs(&bare), "");
+        }
+    }
+    assert_eq!(remote_refs(&bare), "refs/stw/data/decisions/ordinary");
+}
+
+#[test]
+fn push_identifies_the_selected_settings_file_in_diagnostics_and_withheld_reports() {
+    let (keep, bare, one, _) = pair();
+    let home = keep.path().join("throwaway-home");
+    let config = keep.path().join("xdg");
+    let default = config.join("stw/workspace.json");
+    let override_file = keep.path().join("missing-workspace.json");
+    std::fs::create_dir_all(default.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let (code, doc) = data(
+        &one.path,
+        &["append", "decisions", "private"],
+        r#"{"private":true}"#,
+    );
+    assert_eq!(code, 0, "{doc}");
+    let run = |selected: Option<&Path>, json: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
+        cmd.current_dir(&one.path)
+            .args(["push", "--data", "--plan"])
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config);
+        if let Some(selected) = selected {
+            cmd.arg("--workspace-settings").arg(selected);
+        }
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.output().unwrap()
+    };
+    for json in [true, false] {
+        let result = run(None, json);
+        let out = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success()
+                && out.contains(default.to_str().unwrap())
+                && out.contains("--workspace-settings"),
+            "{result:?}"
+        );
+        let result = run(Some(&override_file), json);
+        assert!(!result.status.success(), "{result:?}");
+        let message = if json { &result.stdout } else { &result.stderr };
+        assert!(
+            String::from_utf8_lossy(message).contains(override_file.to_str().unwrap()),
+            "{result:?}"
+        );
+        std::fs::write(&default, "not a JSON file").unwrap();
+        let result = run(None, json);
+        assert!(!result.status.success(), "{result:?}");
+        let message = if json { &result.stdout } else { &result.stderr };
+        assert!(
+            String::from_utf8_lossy(message).contains(default.to_str().unwrap()),
+            "{result:?}"
+        );
+        std::fs::write(&default, r#"{"repositories":[]}"#).unwrap();
+    }
+    assert_eq!(remote_refs(&bare), "");
 }
