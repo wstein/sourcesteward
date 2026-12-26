@@ -815,6 +815,7 @@ fn conflict_listing_survives_damaged_records() {
         let fx = lines_fixture();
         let (a, _, first) = below(&fx, "lower");
         let (b, _, _) = above(&fx, &first, "upper");
+        below(&fx, "extra");
         commit(&fx.path, "lower", "incoming\n", "Upstream");
         change(&fx.path, &["restack", &a], 0);
         let reference = if damage == "meta" {
@@ -842,7 +843,9 @@ fn conflict_listing_survives_damaged_records() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|finding| finding["code"] == code),
+                .filter(|finding| finding["code"] == code)
+                .count()
+                == 1,
             "{doc}"
         );
         let out = super::change::stw(&fx.path, &[]);

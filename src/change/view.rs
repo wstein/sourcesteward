@@ -110,7 +110,14 @@ pub(super) fn overview(
     let mut report = Report::new("shown");
     let mut changes = Vec::new();
     let mut findings: Vec<Value> = Vec::new();
+    let mut read_errors = std::collections::BTreeSet::new();
     let mut find = |code: &str, id: &str, message: String| {
+        // Conflict discovery reads the same damaged record for every open Change.
+        if matches!(code, "unreadable-record" | "invalid-conflict-record")
+            && !read_errors.insert((code.to_owned(), message.clone()))
+        {
+            return;
+        }
         findings.push(json!({"code": code, "id": id, "message": message}));
     };
     let live = ctx.ids(LIVE)?;
