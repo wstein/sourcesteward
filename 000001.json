@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Fix outgoing branch checks in `stw push`."
+  },
+  "commits": [
+    "2ec6ae811a1bc311e708aac95a40b252b8e85f8f",
+    "9b3adbec114e90044f3190091393f091734084b4"
+  ],
+  "head": "2ec6ae811a1bc311e708aac95a40b252b8e85f8f",
+  "id": "KKVEYG3KCTJXC",
+  "review": {
+    "head": "2ec6ae811a1bc311e708aac95a40b252b8e85f8f",
+    "reviewer": "claude-rev-kw1w",
+    "verdict": "clear"
+  },
+  "v": 1
+}
