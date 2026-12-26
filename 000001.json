@@ -1,0 +1,19 @@
+{
+  "changelog": {
+    "text": "Land a reviewed stack bottom first with stw change land ID --stack, including a target checked out in the main or a linked worktree."
+  },
+  "commits": [
+    "89428b48615bc609eb32a1e2fa99f8d13636c96b",
+    "1e6b795b88291e501f4b79a3e23b5160a594e8c7",
+    "8e9524a22ad5d135ce4bb0d0ed0a7ee72e646ac4",
+    "191447d64bd13c578005687b9a1f088b0f21b2e7"
+  ],
+  "head": "89428b48615bc609eb32a1e2fa99f8d13636c96b",
+  "id": "RAJG5P6DVDMSG",
+  "review": {
+    "head": "89428b48615bc609eb32a1e2fa99f8d13636c96b",
+    "reviewer": "claude-rev-stack",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
