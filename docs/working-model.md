@@ -55,7 +55,8 @@ remote branch
 `stw review start`, `stw change prepare`, `stw change rebase`, `stw change restack`, `stw change land` and `stw change publish` save first by
 themselves. They do so only when the worktree is clean, detached and in no Git operation, and its HEAD was moved by new
 or rewritten work. A save never takes uncommitted edits. `land` asks for the CLEAR only with `--reviewed`, which needs
-the exact head and target. The guide describes this auto-save under
+the exact head and target. The exception is `land --stack`. It reads saved heads without an auto-save and always
+requires CLEAR on every landing range. The guide describes this auto-save under
 [Fold into a Change](worktrees-and-handoff.md#fold-into-a-change-stw-change-absorb).
 
 The Change that holds these commits has three states.
