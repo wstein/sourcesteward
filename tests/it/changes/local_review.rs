@@ -1515,7 +1515,15 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
             }
             "count" => {
                 git(&worktree, &["reset", "--hard", &base]);
-                git(&worktree, &["commit", "--allow-empty", "-m", &amended]);
+                git(
+                    &worktree,
+                    &[
+                        "commit",
+                        "--allow-empty",
+                        "-m",
+                        &format!("Extra commit\n\nStw-Id: {id}"),
+                    ],
+                );
                 git(&worktree, &["cherry-pick", &first, &old]);
             }
             "merge" => {
@@ -1551,7 +1559,22 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 git(&worktree, &["commit", "--amend", "-m", &amended]);
             }
         }
-        change(&worktree, &["save", &id], 0);
+        // A named save can open the carry request. Use the same base as the
+        // explicit review below for rewrites which would otherwise infer one.
+        if matches!(
+            mode,
+            "intermediate-tree"
+                | "count"
+                | "valid-chain"
+                | "signature"
+                | "header"
+                | "committer-mail"
+                | "encoding"
+        ) {
+            change(&worktree, &["save", &id, "--base", &base], 0);
+        } else {
+            change(&worktree, &["save", &id], 0);
+        }
         let new = git(&worktree, &["rev-parse", "HEAD"]);
         if matches!(
             mode,

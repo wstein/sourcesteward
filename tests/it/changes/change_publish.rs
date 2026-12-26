@@ -609,6 +609,7 @@ fn the_push_gives_the_credential_helper_the_workspace_name_but_no_token() {
         .env("GH_TOKEN", "SECRET-VALUE")
         .stdin(std::process::Stdio::null())
         .args(["change", "publish", &id, "--branch", "explicit", "--json"])
+        .env("STW_ACTOR", "script")
         .output()
         .unwrap();
     stop.store(true, std::sync::atomic::Ordering::SeqCst);

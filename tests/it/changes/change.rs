@@ -46,7 +46,7 @@ pub(crate) fn fixture() -> Fx {
 fn caller(args: &[&str]) -> Option<(&'static str, &'static str)> {
     match args.first().copied()? {
         "start" => Some(("STW_ACTOR", "human")),
-        "restack" | "rebase" => Some(("STW_ACTOR", "script")),
+        "restack" | "rebase" | "save" | "prepare" | "publish" => Some(("STW_ACTOR", "script")),
         _ => None,
     }
 }

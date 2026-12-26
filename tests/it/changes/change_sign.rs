@@ -83,6 +83,7 @@ impl Signing {
         command
             .current_dir(dir)
             .stdin(Stdio::null())
+            .env("STW_ACTOR", "human")
             .env("HOME", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", self.home.path().join(".gitconfig"))

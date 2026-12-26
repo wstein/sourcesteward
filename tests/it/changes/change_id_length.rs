@@ -140,6 +140,7 @@ fn run(dir: &Path, args: &[&str]) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
         .env_remove("STW_AGENT")
+        .env("STW_ACTOR", "script")
         .env_remove("STW_MODEL")
         .args(args)
         .arg("--json")
