@@ -1272,6 +1272,28 @@ fn restack_reports_the_clear_that_moves_with_a_clean_member() {
 }
 
 #[test]
+fn undo_does_not_touch_a_reviewed_child_on_an_unchanged_ancestor() {
+    for pending in [false, true] {
+        let fx = lines_fixture();
+        let (a, a_ws, first) = below(&fx, "lower");
+        let (b, b_ws, second) = above(&fx, &first, "middle");
+        let (_, c_ws, third) = above(&fx, &second, "upper");
+        for file in ["two", "three"] {
+            commit(&a_ws, file, "more\n", file);
+            change(&a_ws, &["save", &a], 0);
+        }
+        review(&fx.path, "terra-1", &["start", &b], 0);
+        if !pending {
+            vote(&fx, "sol-1", &second, "Code-Review=+2");
+        }
+        run(&a_ws, "terra-1", &["undo"], 0);
+        assert_eq!(git(&a_ws, &["rev-parse", "HEAD^"]), first);
+        assert_eq!(git(&b_ws, &["rev-parse", "HEAD"]), second);
+        assert_eq!(git(&c_ws, &["rev-parse", "HEAD"]), third);
+    }
+}
+
+#[test]
 fn undo_reconnects_a_grandchild_to_the_copy_of_an_earlier_commit() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");

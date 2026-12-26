@@ -96,6 +96,9 @@ fn expand_stack(
     // follow their parent. Their own content to restore is the current
     // saved stand, so both sides of the synthetic input entry agree. Only
     // the real move (including its fresh id) goes into the undo journal.
+    // A fresh tip alone leaves all earlier commits intact. Only when
+    // reconnecting the change to a fresh base do we also rebuild its suffix.
+    let mut rebuilt = BTreeSet::new();
     let mut i = 0;
     while i < target.refs.len() {
         let entry = &target.refs[i];
@@ -107,25 +110,33 @@ fn expand_stack(
             continue;
         };
         for child in children.remove(&cid).unwrap_or_default() {
-            if heads.contains_key(&child) {
-                links.insert(child, cid.clone());
-                continue;
+            let recorded = heads.get(&child).copied();
+            if recorded.is_some() {
+                links.insert(child.clone(), cid.clone());
             }
             let name = stand_ref(&child);
             let saved = resume.and_then(|r| r.refs.iter().find(|e| e.name == name));
-            if resume.is_some() && saved.is_none() {
+            if recorded.is_none() && resume.is_some() && saved.is_none() {
                 continue;
             }
             let change = ctx.load(&child)?;
-            let wanted = match saved {
-                Some(e) => journal::parse_oid(e.before.as_deref().unwrap_or_default())
+            let wanted = match (recorded, saved) {
+                (Some(id), _) => id,
+                (_, Some(e)) => journal::parse_oid(e.before.as_deref().unwrap_or_default())
                     .map_err(Refusal::failed)?,
-                None => change.head,
+                (_, None) => change.head,
             };
             let Some(base) = base_of(&change, wanted) else {
                 continue;
             };
-            if parent_copy(&ctx, &cid, base, old, old)?.is_none() {
+            let Some(source) = parent_copy(&ctx, &cid, base, old, old)? else {
+                continue;
+            };
+            if source != old && !rebuilt.contains(&cid) {
+                continue;
+            }
+            rebuilt.insert(child.clone());
+            if recorded.is_some() {
                 continue;
             }
             let place = close::place(&ctx, &change)?;
