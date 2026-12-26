@@ -1,0 +1,20 @@
+{
+  "changelog": {
+    "text": "Set STW_ACTOR before starting a Change without a terminal. STW_AGENT warns and conflicting names are refused. JSON reports author.actor and adds actor alongside the deprecated agent field in claims, review inbox and watch events."
+  },
+  "commits": [
+    "0b6304132cbcaf2fc0cd12f9107cfbaee64c2763",
+    "b27e4d685f2dd7473dd902e372ec90afa4f77888",
+    "0b20477a84b03a2852c47082c579aab9a44d2e3c",
+    "645384fdca4df62ca074bfa37376ac682dbc4cb4",
+    "d2d7d06a531e40c87302299ba5de0a8cf21bc492"
+  ],
+  "head": "0b6304132cbcaf2fc0cd12f9107cfbaee64c2763",
+  "id": "GCJA08ZD3AT1E",
+  "review": {
+    "head": "0b6304132cbcaf2fc0cd12f9107cfbaee64c2763",
+    "reviewer": "claude-rev-actor",
+    "verdict": "clear"
+  },
+  "v": 1
+}
