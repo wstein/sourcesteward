@@ -158,7 +158,11 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
             } else {
                 if let Some(bytes) = report.patch {
                     use std::io::Write;
-                    if let Err(error) = std::io::stdout().lock().write_all(&bytes) {
+                    let mut out = std::io::stdout().lock();
+                    if let Err(error) = out.write_all(&bytes).and_then(|_| out.flush()) {
+                        if error.kind() == std::io::ErrorKind::BrokenPipe {
+                            return exit::OK;
+                        }
                         eprintln!("cannot write patch: {error}");
                         return exit::FAILED;
                     }

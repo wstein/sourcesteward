@@ -187,3 +187,35 @@ fn a_stream_ends_at_the_next_event_after_its_reader_left() {
     start(&fx.path);
     assert_quiet(&finish(child), 1);
 }
+
+#[test]
+fn raw_patch_ignores_a_closed_reader_but_reports_other_write_errors() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let lines = "one line of a long patch\n".repeat(65536);
+    super::change::commit(&ws, "long", &lines, "long patch");
+    change(&ws, &["save", &id], 0);
+    let args = ["change", "diff", "--raw"];
+    let mut child = stw(&ws, &args).spawn().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    drop(reader);
+    assert!(first.starts_with("diff --git "), "{first:?}");
+    assert_quiet(&finish(child), 0);
+    assert_quiet(&unread(&ws, &args), 0);
+
+    #[cfg(target_os = "linux")]
+    {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let out = stw(&ws, &args).stdout(full).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("cannot write patch"),
+            "{out:?}"
+        );
+    }
+}
