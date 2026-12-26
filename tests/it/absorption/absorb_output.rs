@@ -145,10 +145,14 @@ fn text_output_agrees_with_json() {
         )
     );
     assert_eq!(&lines[5..7], ["", "next"]);
-    assert!(lines[7]
-        .trim_start()
-        .starts_with("stw change absorb --apply --plan-sum "));
-    assert_eq!(lines.len(), 8);
+    let plan = fx.plan(&[]);
+    let sum = plan["plan_sum"].as_str().unwrap();
+    assert_eq!(
+        lines[7],
+        format!("  stw change absorb --apply --plan-sum {sum}")
+    );
+    assert_eq!(lines[8], "    fold the plan");
+    assert_eq!(lines.len(), 9);
     assert!(
         !o.out.contains("git "),
         "no git command for the caller to type"
