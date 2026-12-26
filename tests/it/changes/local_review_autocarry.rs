@@ -580,6 +580,20 @@ fn unnamed_reword_checks_the_review_before_planning_and_applying() {
 }
 
 #[test]
+fn unnamed_land_propagates_the_actor_refusal_before_auto_save() {
+    let fx = lines_fixture();
+    let (id, ws, head) = cleared(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let tip = advance(&fx, "upstream", "one\n");
+    git(&ws, &["rebase", "-q", "--onto", &tip, &base]);
+    let before = crate::common::tree_snapshot(&fx.path);
+    unnamed(&fx.path, &["land", &id, "--into", "staging"], 2);
+    assert_eq!(crate::common::tree_snapshot(&fx.path), before);
+    assert_eq!(version(&fx, &id, 0)["head"], head);
+    assert_eq!(version(&fx, &id, 0)["verdict"], "clear");
+}
+
+#[test]
 fn unnamed_save_of_a_rewrite_preserves_the_clear() {
     let fx = lines_fixture();
     let (id, ws, _) = cleared(&fx);
