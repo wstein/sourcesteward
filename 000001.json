@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "f6b3fb8cb5a68497935c191d87cf85caf3dff93c"
+  ],
+  "head": "f6b3fb8cb5a68497935c191d87cf85caf3dff93c",
+  "id": "MWE2TC0CP36F0",
+  "review": {
+    "head": "f6b3fb8cb5a68497935c191d87cf85caf3dff93c",
+    "reviewer": "claude-rev-red181",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
