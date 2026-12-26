@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Use stw undo --autostash to carry staged and unstaged edits across worktrees. If edits conflict, undo prints a recovery command for a new worktree at the original head."
+  },
+  "commits": [
+    "7755d1e9b579e67b2641c45d3d65f0db1195a3ea",
+    "0937a25892ab34a4f3c9f16e241b760db88d3aad"
+  ],
+  "head": "7755d1e9b579e67b2641c45d3d65f0db1195a3ea",
+  "id": "HZ5R5C9QS2485",
+  "review": {
+    "head": "7755d1e9b579e67b2641c45d3d65f0db1195a3ea",
+    "reviewer": "claude-rev-w136",
+    "verdict": "clear"
+  },
+  "v": 1
+}
