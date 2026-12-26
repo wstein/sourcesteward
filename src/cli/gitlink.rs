@@ -178,7 +178,12 @@ fn verify_origin(dir: &std::path::Path, branch: &str, tip: gix::ObjectId) -> Res
     use crate::git_runner::{self, Op};
     let output = git_runner::shared()
         .run(dir, Op::OriginHead)
-        .map_err(|e| Error::repository(e.to_string()))?;
+        .map_err(|e| {
+            Error::repository(format!(
+                "git ls-remote failed: {e}. For private HTTPS repositories, configure a Git credential helper. \
+                 stw does not pass its GitHub token to git ls-remote."
+            ))
+        })?;
     let name = branch
         .strip_prefix("refs/remotes/origin/")
         .ok_or_else(|| Error::repository("invalid origin default branch"))?;

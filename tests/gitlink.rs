@@ -8,7 +8,14 @@ fn raises_only_the_gitlink_after_fetch() {
     let run = |exe: &str, args: &[&str], ok: bool| {
         let out = Command::new(exe)
             .fixture_env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env(
+                "PATH",
+                std::env::join_paths(
+                    std::iter::once(dir.path().join("bin"))
+                        .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+                )
+                .unwrap(),
+            )
             .current_dir(dir.path())
             .env("HOME", dir.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -106,6 +113,32 @@ fn raises_only_the_gitlink_after_fetch() {
     let stale = raise(&["--dry-run"], false);
     assert!(stale.contains("default branch"), "{stale}");
     remote_head("refs/heads/main");
+
+    // Fail only the advertisement read after a successful local fetch.
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let shim = bin.join("git");
+    let real_git = git(&["--exec-path"]);
+    std::fs::write(
+        &shim,
+        format!(
+            r#"#!/bin/sh
+for arg do
+    if [ "$arg" = ls-remote ]; then exit 128; fi
+done
+exec "{real_git}/git" "$@"
+"#
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let denied = raise(&["--dry-run"], false);
+    assert!(
+        denied.contains("credential helper") && denied.contains("ls-remote"),
+        "{denied}"
+    );
+    std::fs::remove_file(shim).unwrap();
 
     let snapshot = || {
         let mut files = std::collections::BTreeMap::new();
