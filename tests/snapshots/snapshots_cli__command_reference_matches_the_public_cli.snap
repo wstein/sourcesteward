@@ -1981,7 +1981,8 @@ commit` or `change absorb` in the same worktree) is refused as
 `file-in-the-way` (an untracked or ignored file stands where `sync` put a file), `unfinished-undo` (an interrupted undo
 is finished by `stw undo` first), `unfinished-redo` (an interrupted redo is finished by `stw redo` first). Only the ref moves, unless the operation moved index and files
 (`sync`): then `git reset --keep` runs in that worktree and a changed tracked file refuses with `dirty-worktree`. The
-operations are the ones `stw undo` covers: `sync`, `tidy`, `restack`, `change commit`, `change absorb`.
+operations are the ones `stw undo` covers: `sync`, `tidy`, `restack`, `change commit`, `change absorb`,
+`change save`, `change rebase`, `change restack` and `change resolve` (including automatic rerere).
 
 A kill during a redo leaves a record that the next `stw redo` finishes; both values stay held below refs/stw/op/ (for the
 HEAD of a change worktree: refs/stw/op-head/). A redo that can no longer be finished because a ref moved is closed as
