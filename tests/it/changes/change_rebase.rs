@@ -280,7 +280,12 @@ fn recover_a_missing_registered_checkout_leaves_no_empty_path_and_gives_a_way_ba
     git(&ws, &["update-ref", &pin, &oid]);
     let first = change(&ws, &["recover", &id], 0);
     let worktree = PathBuf::from(first["worktree"].as_str().unwrap());
-    assert!(worktree.starts_with(fx.path.join(".worktrees")));
+    // The fixture's temporary directory may use a symlink (macOS /var).
+    let expected_root = fx.path.canonicalize().unwrap().join(".worktrees");
+    assert!(
+        worktree.starts_with(&expected_root),
+        "{worktree:?} outside {expected_root:?}"
+    );
     let blocked = change(&ws, &["recover", &id], 1);
     let why = blocked["error"]["message"].as_str().unwrap();
     assert!(
