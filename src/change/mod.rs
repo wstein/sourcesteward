@@ -446,6 +446,7 @@ fn execute(
             plan_sum,
         }) => backfill::run(&ctx, into.as_deref(), apply, plan_sum.as_deref()),
         Some(ChangeCommand::Land {
+            stack,
             changelog,
             id,
             into,
@@ -456,6 +457,20 @@ fn execute(
             expires_days,
             dry_run,
         }) => {
+            let options = land::Options {
+                changelog,
+                into,
+                checks: check,
+                expect_head,
+                expect_target,
+                reviewed: reviewed || stack,
+                expires_days,
+                dry_run,
+            };
+            if stack {
+                let ctx = Ctx::open(&ctx.main)?;
+                return land::stack(&ctx, &id, options);
+            }
             let saved = if dry_run {
                 require_savable(&ctx, &id)?;
                 None
@@ -466,16 +481,6 @@ fn execute(
             let result = (|| {
                 let ctx = Ctx::open(&ctx.main)?;
                 let (cid, _lock) = open_change(&ctx, &id)?;
-                let options = land::Options {
-                    changelog,
-                    into,
-                    checks: check,
-                    expect_head,
-                    expect_target,
-                    reviewed,
-                    expires_days,
-                    dry_run,
-                };
                 land::land(&ctx, &cid, options)
             })();
             with_autosave(result, saved)

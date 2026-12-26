@@ -2971,6 +2971,9 @@ Arguments:
           Change id or a unique prefix of at least 4 characters
 
 Options:
+      --stack
+          Land this Change and all open Changes below it bottom first, requiring CLEAR on every exact range
+
       --changelog <TEXT>
           One public changelog line for this Change
 

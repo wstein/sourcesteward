@@ -261,6 +261,9 @@ pub(super) enum ChangeCommand {
     },
     /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
     Land {
+        /// Land this Change and all open Changes below it bottom first, requiring CLEAR on every exact range
+        #[arg(long, conflicts_with_all = ["reviewed", "check", "changelog", "changelog_skip"])]
+        stack: bool,
         #[command(flatten)]
         changelog: super::changelog::ChangelogOptions,
         /// Change id or a unique prefix of at least 4 characters

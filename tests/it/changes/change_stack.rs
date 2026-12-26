@@ -2903,3 +2903,80 @@ fn restack_keeps_a_rename_blocked_by_a_directory_through_replay_and_undo() {
         assert_eq!(std::fs::read_to_string(ws.join("taken")).unwrap(), own);
     }
 }
+
+#[test]
+fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
+    let fx = lines_fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(&fx.path, &["branch", "-f", "staging", &base]);
+    let (a, _, first) = below(&fx, "lower");
+    let (b, _, second) = above(&fx, &first, "middle");
+    let (c, _, _) = above(&fx, &second, "higher");
+    let args = ["land", &b, "--stack", "--into", TARGET];
+    review(&fx.path, "terra-1", &["start", &a], 0);
+    vote(&fx, "sol-1", &first, "Code-Review=+2");
+    let refused = change(&fx.path, &args, 1);
+    assert_eq!(refused["error"]["code"], "review-required");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), base);
+    review(&fx.path, "terra-1", &["start", &b], 0);
+    vote(&fx, "sol-1", &second, "Code-Review=+2");
+    let refs = git(&fx.path, &["show-ref"]);
+    let mut preview = args.to_vec();
+    preview.push("--dry-run");
+    let plan = change(&fx.path, &preview, 0);
+    assert_eq!(plan["stack"], serde_json::json!([a, b]));
+    assert_eq!(git(&fx.path, &["show-ref"]), refs);
+    for (expected_head, expected_target, reason) in [
+        (&first, &base, "review-outdated"),
+        (&second, &first, "target-outdated"),
+    ] {
+        let rejected = change(
+            &fx.path,
+            &[
+                "land",
+                &b,
+                "--stack",
+                "--into",
+                TARGET,
+                "--expect-head",
+                expected_head,
+                "--expect-target",
+                expected_target,
+            ],
+            1,
+        );
+        assert_eq!(rejected["error"]["code"], reason);
+        assert_eq!(git(&fx.path, &["show-ref"]), refs);
+    }
+    let checkout = change(&fx.path, &["land", &b, "--stack"], 1);
+    assert_eq!(checkout["error"]["code"], "target-checked-out");
+    assert_eq!(git(&fx.path, &["show-ref"]), refs);
+    let landed = change(&fx.path, &args, 0);
+    assert_eq!(landed["stack"], plan["stack"]);
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
+    change(&fx.path, &["show", &c], 0);
+}
+
+#[test]
+fn land_stack_reports_a_late_ref_lock_and_can_resume_after_it_is_released() {
+    let fx = lines_fixture();
+    git(&fx.path, &["branch", "-f", "staging", "HEAD"]);
+    let (a, _, first) = below(&fx, "lower");
+    let (b, _, second) = above(&fx, &first, "upper");
+    for (id, head) in [(&a, &first), (&b, &second)] {
+        review(&fx.path, "terra-1", &["start", id], 0);
+        vote(&fx, "sol-1", head, "Code-Review=+2");
+    }
+    let args = ["land", &b, "--stack", "--into", TARGET];
+    let lock = fx.path.join(format!(".git/refs/stw/changes/{b}/head.lock"));
+    std::fs::write(&lock, "busy").unwrap();
+    let failure = change(&fx.path, &args, 1);
+    let message = failure["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&format!("landed: [{a}]")), "{failure}");
+    assert!(message.contains(&format!("pending: [{b}]")), "{failure}");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), first);
+    std::fs::remove_file(lock).unwrap();
+    let retry = change(&fx.path, &args, 0);
+    assert_eq!(retry["stack"], serde_json::json!([b]));
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
+}

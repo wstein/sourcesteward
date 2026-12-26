@@ -64,6 +64,29 @@ A reviewed landing of an unchecked-out target leases the target, review history,
 
 For a message-only amendment, use `stw review carry --msg-only --from OLD --to NEW` explicitly. Both saved versions must belong to the same Change and share the same exact recorded base. The proof compares up to 200 ordered linear commits, preserving every tree, mapped parent, author identity and date, committer identity, encoding, and other semantic headers. Git may regenerate the committer timestamp. The rewritten commit may carry a new, renewed or different kind of signature, if the header holds one whole block of a known kind; a signature that is gone is refused, except by the carry of `change rewrite reword` where Git is not set to sign. This check does not validate signatures. Both ranges must have exactly the canonical Change trailer, with no review protocol or `Refs-Finding` lines in the new messages. The canonical range patch ID must match. Existing carry review, blocker, and chain-depth checks still apply. The action records `proof: "msg-only"` in status JSON and `Stw-Carry-Proof` in the local review commit. Older review records remain readable; older readers cannot read the new proof trailer.
 
+### Land a reviewed stack
+
+Use `stw change land ID --stack --into refs/heads/staging --dry-run` to see the
+landing order. Name the highest Change to include. The command walks down
+the saved follows links to the first closed Change or branch. It leaves
+higher Changes and siblings open. JSON lists the IDs in `stack`, bottom first.
+
+Save each Change first. Each saved head must fast-forward the previous tip
+and have an independent CLEAR for exactly that range. The target must be
+a local branch checked out nowhere. The command checks all the ranges and
+the ordinary reviewed landing gates before moving the first ref. Optional
+`--expect-head` pins the named Change, and `--expect-target` pins the initial
+target. Each Change uses its own changelog proposal.
+
+Omit `--dry-run` to apply the plan. Each step leases its own target and
+reviewed refs. A concurrent edit or I/O error can stop the run after earlier
+Changes landed. Read the landed and pending lists and inspect the failing
+Change with `stw change show ID`. If its target moved before closing failed,
+verify the head on the target and finish closing that Change with plain
+`stw change land ID --into refs/heads/staging --expect-head SHA`. After fixing
+the cause, preview the remaining open stack again and rerun. As with a
+single landing, `stw undo` does not reverse a landing.
+
 ### One broken entry blocks only itself
 
 A Change entry whose edges repeat a head cannot be read as a sequence of patch sets. It blocks the operations on that Change only

@@ -714,13 +714,13 @@ fn tips_of_a_closing(
 /// released once it is landed.
 pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     if options.dry_run {
-        return land_checked(ctx, cid, options);
+        return land_checked(ctx, cid, &options, None);
     }
     let taken = ctx.load(cid).ok().and_then(|change| {
         let who = super::claim::Who::caller(super::claim::Role::Lander)?;
         super::claim::take(ctx, cid, &who, change.head).ok()
     });
-    match land_checked(ctx, cid, options) {
+    match land_checked(ctx, cid, &options, None) {
         Ok(mut report) => {
             super::claim::forget(ctx, cid, &mut report);
             Ok(report)
@@ -734,7 +734,111 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
 }
 
-fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
+/// Hold every Change lock through both passes. The preview uses the preceding
+/// saved head as the virtual target, never writing a temporary branch.
+pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> {
+    use super::follows;
+    let mut cid = ctx.resolve_for_write(typed)?;
+    let mut locks = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut members = Vec::new();
+    loop {
+        if !seen.insert(cid.clone()) {
+            return Err(Refusal::new(
+                "follows-cycle",
+                format!("stack loops back to {cid}"),
+                "stw change follows",
+            ));
+        }
+        super::save::require_savable(ctx, &cid)?;
+        locks.push(ctx.lock(&cid)?);
+        let change = ctx.load(&cid)?;
+        if change.closed && !members.is_empty() {
+            break;
+        }
+        super::require_open(&change)?;
+        let below = follows::of(ctx, &change);
+        members.push((cid, change.head));
+        let Some((follows::Target::Change(parent), _)) = below else {
+            break;
+        };
+        cid = parent;
+    }
+    crate::signals::arm_stop().map_err(Refusal::failed)?;
+    if let Some(expected) = &options.expect_head {
+        require_reviewed(
+            &[members[0].1],
+            Some(super::full_id(expected)?),
+            &members[0].0,
+        )?;
+    }
+    members.reverse();
+    require_readable_target(ctx, options.into.as_deref())?;
+    let target = target(ctx, options.into.as_deref())?;
+    let mut base = ctx
+        .reference(&target.refname)?
+        .ok_or_else(|| Refusal::failed("target disappeared"))?;
+    if let Some(expected) = &options.expect_target {
+        target_lease(&target, super::full_id(expected)?, Some(base))?;
+    }
+    if target_checkout(ctx, &target)?.is_some() {
+        return Err(checked_out_lease(&target));
+    }
+    let ids: Vec<_> = members.iter().map(|(id, _)| id.as_str()).collect();
+    let mut report = Report::new(if options.dry_run { "planned" } else { "done" });
+    report.field("stack", json!(ids));
+    let mut plan = Vec::new();
+    for (cid, head) in &members {
+        let step = Options {
+            changelog: Default::default(),
+            into: Some(target.refname.clone()),
+            checks: Vec::new(),
+            expect_head: Some(head.to_string()),
+            expect_target: Some(base.to_string()),
+            reviewed: true,
+            expires_days: options.expires_days,
+            dry_run: true,
+        };
+        let preview = land_checked(ctx, cid, &step, Some(base)).map_err(|mut refusal| {
+            refusal.message = format!("stack preflight for {cid}: {}", refusal.message);
+            refusal
+        })?;
+        report.text.push_str(&format!("{cid}: {}", preview.text));
+        plan.push((cid, step));
+        base = *head;
+    }
+    if !options.dry_run {
+        report.text.clear();
+        for (index, (cid, mut step)) in plan.into_iter().enumerate() {
+            step.dry_run = false;
+            let done = land(ctx, cid, step).map_err(|mut error| {
+                let landed = ids[..index].join(", ");
+                let pending = ids[index..].join(", ");
+                error.message = format!(
+                    "stack stopped at {cid}; landed: [{landed}]; pending: [{pending}]. {}",
+                    error.message
+                );
+                error.writes.extend_from_slice(&report.writes);
+                error
+            })?;
+            for write in done.writes {
+                if !report.writes.contains(&write) {
+                    report.writes.push(write);
+                }
+            }
+            report.next.extend(done.next);
+            report.text.push_str(&format!("{cid}: {}", done.text));
+        }
+    }
+    Ok(report)
+}
+
+fn land_checked(
+    ctx: &Ctx,
+    cid: &str,
+    options: &Options,
+    planned_base: Option<ObjectId>,
+) -> Result<Report> {
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
     super::meta::require_not_postponed(&change)?;
@@ -793,7 +897,13 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
     require_readable_target(ctx, options.into.as_deref())?;
     let target = target(ctx, options.into.as_deref())?;
-    let current = ctx.reference(&target.refname)?;
+    let current = match planned_base {
+        Some(base) => {
+            debug_assert!(options.dry_run);
+            Some(base)
+        }
+        None => ctx.reference(&target.refname)?,
+    };
     if let Some(expected) = lease {
         // a run that was killed after the fast-forward and before the close finds the target past the
         // lease with the work in it: it only closes, whatever the target holds now
