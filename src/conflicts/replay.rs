@@ -525,6 +525,72 @@ impl Step<'_> {
         })
     }
 
+    /// Record files at their actual names. A directory has no blob of its own.
+    fn keep_path(&self, path: &BString, kind: Kind) -> Result<Open, ReplayError> {
+        let sides = [
+            (None, entry(self.repo, self.parent, path)?),
+            (None, entry(self.repo, self.base, path)?),
+            (None, entry(self.repo, self.own, path)?),
+        ];
+        self.open(path, kind, sides, false, None)
+    }
+
+    /// Revisit only displaced versions. Keep the new base at a blocked
+    /// name, with one record per affected path, then let the caller check
+    /// every version again, including anything this restoration displaced.
+    fn keep_collisions(
+        &self,
+        tree: ObjectId,
+        lost: &BTreeSet<BString>,
+        own: &Difference,
+        theirs: &Difference,
+        before: &BTreeSet<BString>,
+        carried: &mut BTreeMap<BString, Open>,
+    ) -> Result<ObjectId, ReplayError> {
+        let repo = self.repo;
+        let mut repair = repo.edit_tree(tree).map_err(git_err)?;
+        for path in lost {
+            if before.contains(path) {
+                continue;
+            }
+            let directory = a_folder(repo, [self.parent, self.own], path)?;
+            let deleted =
+                entry(repo, self.own, path)?.is_none() && entry(repo, self.base, path)?.is_some();
+            // Replacing a marker at the destination also displaces
+            // the other version that the record names at its source.
+            let mut affected = BTreeSet::from([path.clone()]);
+            for (from, to) in own.renames.iter().chain(&theirs.renames) {
+                if from == path || to == path {
+                    affected.extend([from.clone(), to.clone()]);
+                }
+            }
+            let renamed = affected.len() > 1;
+            if !directory && !deleted && !renamed {
+                continue;
+            }
+            if directory {
+                affected.extend(own.files.iter().filter(|file| related(path, file)).cloned());
+            }
+            for name in affected {
+                if before.contains(&name) {
+                    continue;
+                }
+                restore(repo, &mut repair, self.parent, &name)?;
+                let kind = if directory {
+                    Kind::FileDirectory
+                } else if renamed {
+                    Kind::Rename
+                } else {
+                    Kind::ModifyDelete
+                };
+                if entry(repo, self.parent, &name)? != entry(repo, self.own, &name)? {
+                    carried.insert(name.clone(), self.keep_path(&name, kind)?);
+                }
+            }
+        }
+        Ok(repair.write().map_err(git_err)?.detach())
+    }
+
     /// What the step would lose. Every version that the commit or the new parent has changed, created or renamed
     /// is in `tree` as it is, or went into a clean merge at its path (of the engine, or of a formula here), or is a side
     /// of an open conflict that names it; a deletion is not undone; and what a conflict says about the files is so.
@@ -884,9 +950,8 @@ fn one(
         }
         checked = Some((own, theirs, handled));
     }
-    let found = fresh.len() + carried.len();
     carried.extend(fresh);
-    let tree = editor.write().map_err(git_err)?.detach();
+    let mut tree = editor.write().map_err(git_err)?.detach();
     // without a conflict, here or from before, the tree is the merge itself: what it gives is the measure
     if let Some((own, theirs, handled)) = checked {
         let engine = Engine {
@@ -894,7 +959,11 @@ fn one(
             conflicts: step.conflicts.iter().map(|c| &c.path).collect(),
             handled: &handled,
         };
-        let lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
+        let mut lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
+        if !lost.is_empty() {
+            tree = files.keep_collisions(tree, &lost, &own, &theirs, &before, carried)?;
+            lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
+        }
         if !lost.is_empty() {
             let paths: Vec<String> = lost.iter().map(ToString::to_string).collect();
             return Err(ReplayError::Unsupported(
@@ -902,7 +971,10 @@ fn one(
                 "a version would be gone, in no file and named by no conflict",
             ));
         }
-        if conflicted && found == 0 && step.conflicts.iter().all(|c| !handled.contains(&c.path)) {
+        if conflicted
+            && carried.is_empty()
+            && step.conflicts.iter().all(|c| !handled.contains(&c.path))
+        {
             let path = step.conflicts.first().map(|c| c.path.to_string());
             return Err(ReplayError::Unsupported(
                 path.unwrap_or_default(),
@@ -959,12 +1031,20 @@ fn carry(
         if new_name != old_name && path == old_name {
             let taken = raw_entry(repo, files.parent, &new_name)?;
             if taken.is_some() && taken != raw_entry(repo, files.base, &new_name)? {
-                return Err(ReplayError::Unsupported(
-                    new_name.to_string(),
-                    "the new name of a file in conflict is taken",
-                ));
+                restored.insert(new_name.clone());
+                // The old record may be a marker view. Its first term is the
+                // unmarked base; keeping the view would orphan its markers.
+                if open.view {
+                    put(editor, &old_name, open.terms.terms()[0].side)?;
+                } else {
+                    restored.insert(old_name.clone());
+                }
+                open.view = false;
+                open.in_tree = false;
+                open.kind = Kind::Rename;
+            } else {
+                put(editor, &old_name, None)?;
             }
-            put(editor, &old_name, None)?;
             path = new_name.clone();
         }
         let mut terms = open.terms.clone().into_terms();
@@ -1099,16 +1179,22 @@ fn renamed_files(
             }
         }
         if two_names {
-            // a third file that the other side has under one of the two names would be written over
-            for (name, tree, own_side) in [(&o, files.own, ours), (&m, files.parent, mine)] {
+            let mut blocked = false;
+            for (name, tree, side) in [(&o, files.own, ours), (&m, files.parent, mine)] {
                 if let Some(name) = name {
-                    if entry(repo, tree, name)?.is_some_and(|there| Some(there) != own_side) {
-                        return Err(ReplayError::Unsupported(
-                            name.to_string(),
-                            "two files would take one name",
-                        ));
+                    if raw_entry(repo, tree, name)?.is_some_and(|there| Some(there) != side) {
+                        blocked = true;
                     }
                 }
+            }
+            if blocked {
+                for name in [Some(from), o.as_ref(), m.as_ref()].into_iter().flatten() {
+                    restored.insert(name.clone());
+                    if entry(repo, files.own, name)? != entry(repo, files.parent, name)? {
+                        fresh.insert(name.clone(), files.keep_path(name, Kind::Rename)?);
+                    }
+                }
+                continue;
             }
             // each side keeps its file under its name
             if o.as_ref() != Some(from) && m.as_ref() != Some(from) {

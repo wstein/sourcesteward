@@ -2443,3 +2443,64 @@ fn restack_autostash_checks_unsupported_upper_edits_before_cleaning_the_lower_me
         assert_eq!(git(&wa, &["for-each-ref", "refs/stw/autostash/"]), "");
     }
 }
+
+#[test]
+fn restack_keeps_a_rename_blocked_by_a_directory_through_replay_and_undo() {
+    let fx = lines_fixture();
+    let (a, wa) = start(&fx.path);
+    git(&wa, &["mv", "lines.txt", "taken"]);
+    let own = LINES.replace("l2", "own");
+    let first = commit(&wa, "taken", &own, "Rename into taken");
+    change(&wa, &["save", &a], 0);
+    let (b, wb, old) = above(&fx, &first, "another");
+    let upstream = LINES.replace("l2", "upstream");
+    commit(&fx.path, "lines.txt", &upstream, "Upstream edit");
+    std::fs::create_dir(fx.path.join("taken")).unwrap();
+    commit(&fx.path, "taken/leaf", "base file\n", "Add a directory");
+    let report = change(&fx.path, &["restack", &b], 0);
+    let row = report["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "taken")
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(row["change"], a);
+    let blob = row["own"].as_str().unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(git(&fx.path, &["cat-file", "-p", blob]), own.trim_end());
+    for ws in [&wa, &wb] {
+        assert_eq!(
+            std::fs::read_to_string(ws.join("taken/leaf")).unwrap(),
+            "base file\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ws.join("lines.txt")).unwrap(),
+            upstream
+        );
+        assert_eq!(git(ws, &["status", "--porcelain"]), "");
+    }
+    assert_eq!(
+        std::fs::read_to_string(wb.join("another")).unwrap(),
+        "another\n"
+    );
+    let pins = git(
+        &fx.path,
+        &["ls-tree", "-r", &format!("refs/stw/data/conflict-pins/{a}")],
+    );
+    assert!(pins.contains(blob), "{pins}: {blob}");
+    change(&fx.path, &["resolve", &b], 0);
+    change(&fx.path, &["resolve", &b, "--abort"], 0);
+    assert_eq!(git(&wa, &["show", "HEAD:taken/leaf"]), "base file");
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", report["operation"].as_str().unwrap()],
+        0,
+    );
+    for (ws, original) in [(&wa, first), (&wb, old)] {
+        assert_eq!(
+            git(ws, &["rev-parse", "HEAD^{tree}"]),
+            git(ws, &["rev-parse", &format!("{original}^{{tree}}")])
+        );
+        assert_eq!(std::fs::read_to_string(ws.join("taken")).unwrap(), own);
+    }
+}

@@ -1259,10 +1259,17 @@ Renamed files are kept too, one row per file, as `g (was f)`:
   with `git show <oid>` when it is in no file. The objects are pinned below `refs/stw/data/conflict-pins/`.
 - A new file in a folder that the other side renamed stays at its own path; the output names the other place.
 
-Every replayed commit is checked: each version that the Change or the new base has changed, created or renamed is in
-the new commit as it is, went into a clean merge, or is a side of a conflict that names it. A rebase for which that
-does not hold is refused, as is one with more renamed candidates than can be paired, or one that would move a file in
-conflict onto a name that the new base has already: the command says why, names the paths and changes nothing.
+A rename can meet a folder, a file with the same destination, or a name already in use when
+a later commit moves a conflict. In a rebase or restack the new base keeps the occupied paths.
+The conflict records name the other files, including a third file in the way of two renames.
+They also record a deletion that keeping the new base would otherwise undo. Use the printed
+`git show <oid>` to read a version missing from the checkout. Choose where to put it before
+finishing the resolution.
+
+Every replayed commit is checked. Each version that the Change or the new base has changed,
+created or renamed is in the new commit as it is, went into a clean merge or is a side of a
+conflict that names it. If that check still fails or there are too many rename candidates to
+pair, the command refuses before writing and names the paths.
 
 `stw undo` in the worktree takes the rebase back like a saved stand: the earlier content comes back as a new commit,
 without the conflict, and `stw redo` brings the conflict back; it blocks as before. When a rebase is stopped after the

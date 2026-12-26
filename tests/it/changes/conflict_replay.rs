@@ -427,29 +427,27 @@ fn a_third_file_on_one_of_two_new_names_is_not_written_over() {
     let (fx, base) = Fx::new(&[("f", Some(FILE))]);
     // the commit renames `f` to `g` and adds another file under the name that the new base gives `f`
     let work: Files = &[("f", None), ("g", Some(&own)), ("h", Some(third))];
-    let refused = fx.try_replay(base, &[work], &[("f", None), ("h", Some(FILE))]);
-    match refused {
-        Err(ReplayError::Unsupported(path, why)) => {
-            assert_eq!((path.as_str(), why), ("h", "two files would take one name"));
-        }
-        Err(other) => panic!("{other}"),
-        Ok(done) => panic!("{:?}", done.files(0)),
-    }
+    let r = fx.replay(base, &[work], &[("f", None), ("h", Some(FILE))]);
+    assert_eq!(r.files(0), ["h"]);
+    assert_eq!(r.file(0, "h").unwrap(), FILE);
+    assert_eq!(last_side(&r, "h").unwrap(), third);
+    assert_eq!(last_side(&r, "g").unwrap(), own);
+    assert!(r.kept[0].open.iter().all(|one| !one.in_tree && !one.view));
 }
 
 /// The folder of the new base stays where the conflict is, and with it a file that the commit deleted there. The
 /// deletion would be gone without a word.
 #[test]
-fn a_deletion_that_the_result_would_undo_refuses_the_rebase() {
+fn a_deletion_that_the_result_would_undo_has_its_own_row() {
     let (fx, base) = Fx::new(&[("d/e", Some(FILE)), ("d/f", Some("a\nb\nc\nd\ne\n"))]);
     let work: Files = &[("d/e", None), ("d/f", None), ("d", Some("now a file\n"))];
-    match fx.try_replay(base, &[work], &[("d/e", None), ("moved", Some(FILE))]) {
-        Err(ReplayError::Unsupported(path, why)) => {
-            assert_eq!((path.as_str(), why), ("d/f", LOST));
-        }
-        Err(other) => panic!("{other}"),
-        Ok(done) => panic!("{:?}", done.files(0)),
-    }
+    let r = fx.replay(base, &[work], &[("d/e", None), ("moved", Some(FILE))]);
+    assert_eq!(r.files(0), ["d/f", "moved"]);
+    assert_eq!(last_side(&r, "d").unwrap(), "now a file\n");
+    assert!(r.kept[0]
+        .open
+        .iter()
+        .any(|o| o.path == "d/f" && o.terms.terms().last().unwrap().side.is_none()));
 }
 
 #[test]
@@ -740,16 +738,6 @@ fn random_changes_never_lose_a_version() {
     );
 }
 
-/// The replay of `work` onto `onto` is refused, and these paths are named.
-fn refused(base: &[(&str, Option<&str>)], work: &[Files], onto: Files) -> (String, &'static str) {
-    let (fx, base) = Fx::new(base);
-    match fx.try_replay(base, work, onto) {
-        Err(ReplayError::Unsupported(paths, why)) => (paths, why),
-        Err(other) => panic!("{other}"),
-        Ok(done) => panic!("{:?} {:?}", done.files(work.len() - 1), done.kept),
-    }
-}
-
 #[test]
 fn an_own_file_at_the_place_that_a_renamed_folder_suggests_stays() {
     let (fx, base) = Fx::new(&[("dir/a", Some(FILE))]);
@@ -765,17 +753,20 @@ fn an_own_file_at_the_place_that_a_renamed_folder_suggests_stays() {
 }
 
 #[test]
-fn a_rename_onto_the_name_of_a_folder_is_refused() {
+fn a_rename_onto_a_folder_keeps_the_folder_and_records_the_file() {
     let own = FILE.replace("one", "mine");
     for upstream in ["two", "seven"] {
         let theirs = FILE.replace(upstream, "upstream");
-        let (paths, why) = refused(
-            &[("f", Some(FILE))],
+        let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+        let r = fx.replay(
+            base,
             &[&[("f", None), ("n", Some(&own))]],
             &[("f", Some(&theirs)), ("n/i", Some("i\n"))],
         );
-        assert_eq!(why, LOST);
-        assert!(paths.contains('n'), "{paths}");
+        assert_eq!(r.files(0), ["f", "n/i"]);
+        assert_eq!(r.file(0, "f").unwrap(), theirs);
+        assert_eq!(r.file(0, "n/i").unwrap(), "i\n");
+        assert_eq!(last_side(&r, "n").unwrap(), own);
     }
     // a folder of the commit against a file of the new base, and a folder of the commit where the new base renames to
     let file = "a\nb\nc\nd\ne\n";
@@ -788,15 +779,17 @@ fn a_rename_onto_the_name_of_a_folder_is_refused() {
     assert_eq!(r.files(0), ["n"]);
     assert_eq!(last_side(&r, "n/f").unwrap(), own);
     assert!(r.kept[0].open.iter().all(|o| !o.view && !o.in_tree));
-    let (_, why) = refused(
-        &[("f", Some(FILE))],
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
         &[&[("f", Some(&own)), ("n/i", Some("i\n"))]],
         &[("f", None), ("n", Some(FILE))],
     );
-    assert_eq!(why, LOST);
+    assert_eq!(r.files(0), ["n"]);
+    assert_eq!(r.file(0, "n").unwrap(), FILE);
+    assert_eq!(last_side(&r, "f").unwrap(), own);
+    assert_eq!(last_side(&r, "n/i").unwrap(), "i\n");
 }
-
-const LOST: &str = "a version would be gone, in no file and named by no conflict";
 
 #[test]
 fn an_edit_of_the_new_base_to_a_file_that_another_replaces_has_a_row() {
@@ -820,14 +813,28 @@ fn an_edit_of_the_new_base_to_a_file_that_another_replaces_has_a_row() {
 #[test]
 fn a_record_does_not_move_onto_a_file_of_the_new_base() {
     let (own, theirs) = (FILE.replace("two", "mine"), FILE.replace("two", "upstream"));
-    let (paths, why) = refused(
-        &[("f", Some(FILE))],
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
         &[&[("f", Some(&own))], &[("f", None), ("g2", Some(&own))]],
         &[("f", Some(&theirs)), ("g2", Some("a\nb\nc\nd\ne\n"))],
     );
+    assert_eq!(r.file(1, "f").unwrap(), theirs);
+    assert_eq!(r.file(1, "g2").unwrap(), "a\nb\nc\nd\ne\n");
     assert_eq!(
-        (paths.as_str(), why),
-        ("g2", "the new name of a file in conflict is taken")
+        r.kept[1]
+            .open
+            .iter()
+            .find(|row| row.path == "g2")
+            .unwrap()
+            .terms
+            .terms()
+            .last()
+            .unwrap()
+            .side
+            .unwrap()
+            .oid,
+        r.mem.write_blob(&own).unwrap().detach()
     );
 }
 
@@ -999,16 +1006,20 @@ fn random_names_never_lose_a_line() {
     );
 }
 
-/// The row would say that the file holds marker blocks, but the folder of the commit takes the place of the view.
 #[test]
-fn a_view_that_is_not_in_the_file_refuses_the_rebase() {
+fn a_folder_blocking_the_view_keeps_the_parent_without_markers() {
     let (own, theirs) = (FILE.replace("one", "mine"), FILE.replace("one", "upstream"));
-    let (_, why) = refused(
-        &[("f", Some(FILE))],
+    let (fx, base) = Fx::new(&[("f", Some(FILE))]);
+    let r = fx.replay(
+        base,
         &[&[("f", Some(&own)), ("n/i", Some("i\n"))]],
         &[("f", None), ("n", Some(&theirs))],
     );
-    assert_eq!(why, LOST);
+    assert_eq!(r.files(0), ["n"]);
+    assert_eq!(r.file(0, "n").unwrap(), theirs);
+    assert!(r.kept[0].open.iter().all(|one| !one.view));
+    assert_eq!(last_side(&r, "f").unwrap(), own);
+    assert_eq!(last_side(&r, "n/i").unwrap(), "i\n");
 }
 
 /// Lines from a very small set, so that many repeat, and one that only this side wrote.
