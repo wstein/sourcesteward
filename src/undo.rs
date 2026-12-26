@@ -547,6 +547,24 @@ fn is_undone(records: &[Record], rec: &Record) -> bool {
     }
 }
 
+/// A single saved stand can grow into a run when undo reconnects its
+/// children. The original owner check follows undo and redo records too.
+fn original_stand<'a>(records: &'a [Record], mut op: &'a Record) -> Option<&'a str> {
+    for _ in 0..=records.len() {
+        if op.is_stand() {
+            return op
+                .refs
+                .iter()
+                .find_map(|e| crate::change::stand_change(&e.name));
+        }
+        if !op.is_undo() {
+            return None;
+        }
+        op = records.iter().find(|r| r.id == op.undo_of)?;
+    }
+    None
+}
+
 /// The operation that `target` takes back (an undo: the target itself) or puts back (a redo: the operation of the undo).
 fn subject_of<'a>(records: &'a [Record], cmd: Cmd, target: &'a Record) -> &'a Record {
     match cmd {
@@ -588,6 +606,7 @@ fn plan_for(
     let mut carry = Vec::new();
     let base_command = base_command_of(records, cmd, target)?;
     let subject = subject_of(records, cmd, target);
+    let owner = original_stand(records, target);
     let mut expanded = target.clone();
     let mut parents = std::collections::BTreeMap::new();
     if (target.is_run() || target.is_stand())
@@ -775,8 +794,15 @@ fn plan_for(
                 return Err(failed(format!("{} has an incomplete entry", subject.id)));
             };
             let there = if run { Path::new(&e.worktree) } else { my };
-            let back = crate::change::stand_return(there, &e.name, was, wanted, chosen, !run)
-                .map_err(|(code, message, next)| refuse(code, message, next))?;
+            let back = crate::change::stand_return(
+                there,
+                &e.name,
+                was,
+                wanted,
+                chosen,
+                !run || owner == crate::change::stand_change(&e.name),
+            )
+            .map_err(|(code, message, next)| refuse(code, message, next))?;
             // an interrupted run is done when both moved; else it goes on with the commit it chose
             done = chosen.is_some_and(|c| back.from == c && back.head == c);
             steps.push(Step {
@@ -1157,6 +1183,18 @@ fn describe(plan: &Plan, verb: &str) -> String {
             let stays = val(&s.current);
             let _ = writeln!(out, "  {}  stays at {stays}  ({why})", shown(&s.entry.name));
             continue;
+        }
+        if let Kind::Stand(back) = &s.kind {
+            if let Some(parent) = plan.parents.get(&back.cid).filter(|_| from == to) {
+                let _ = writeln!(
+                    out,
+                    "  {}  {} -> onto the restored commit of {}  (index and files stay)",
+                    shown(&s.entry.name),
+                    val(&from),
+                    parent
+                );
+                continue;
+            }
         }
         let _ = writeln!(
             out,
@@ -1772,6 +1810,10 @@ fn decide(
         for u in &unfinished {
             // a run of which a ref moved is not left halfway
             if u.is_run() {
+                if let Some(cid) = original_stand(&records, u) {
+                    crate::change::stand_owner(&top, cid)
+                        .map_err(|(code, message, next)| refuse(code, message, next))?;
+                }
                 finish_moved |=
                     u.state == STATE_PREPARED && (run_written(repo, u) || !nothing_done(repo, u));
                 continue;

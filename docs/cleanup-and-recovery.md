@@ -128,8 +128,10 @@ was given for, so the new head needs its own review.
 When the restored parent has the same tree as the child's saved base, undo and redo reconnect the child's
 linear commits to the fresh parent. An empty child takes that head directly. This includes children outside
 the original operation and their descendants, even when only the parent was saved or rebased. The worktrees
-move together, so a missing child worktree can stop the operation. Local edits stay when the files match.
-If the parent files differ from the child's base, the child keeps that base.
+move together. A missing child worktree, unsaved commits, a pending review or an open conflict resolution
+in the child can stop the undo. Later work on the child can also stop redo. Local edits stay when the files match.
+A child based on an earlier commit within the rebuilt parent follows the copy of that commit and stays the
+same number of commits behind. If the parent files differ and there is no such copy, the child keeps its base.
 
 A commit or absorb of the worktree that is older than a save is part of that saved stand and is not offered on its own.
 The first saved stand has none before it (`stw change abandon` gives up the change).

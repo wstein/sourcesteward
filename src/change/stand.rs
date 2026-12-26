@@ -30,6 +30,44 @@ pub(crate) fn stack_returns(
     expand_stack(top, target, resume).map_err(failure)
 }
 
+/// The saved base can name an earlier commit within the parent's linear
+/// suffix. Walk both copies in lockstep to find its corresponding commit.
+/// Only an exact ancestor qualifies below the tip: an unrelated commit
+/// with matching files could belong to another version of the parent.
+fn parent_copy(
+    ctx: &Ctx,
+    cid: &str,
+    base: ObjectId,
+    mut old: ObjectId,
+    mut new: ObjectId,
+) -> Result<Option<ObjectId>> {
+    let repo = &ctx.repo;
+    if !super::trailer::names_only(ctx, cid, base)? {
+        return Ok(None);
+    }
+    let matching_tip =
+        (repo.find_commit(base)?.tree_id()? == repo.find_commit(old)?.tree_id()?).then_some(new);
+    while old != base && super::trailer::names_only(ctx, cid, old)? {
+        let single = |at| -> Result<Option<ObjectId>> {
+            let commit = repo.find_commit(at)?;
+            let mut ids = commit.parent_ids();
+            Ok(ids
+                .next()
+                .filter(|_| ids.next().is_none())
+                .map(|id| id.detach()))
+        };
+        let (Some(before), Some(after)) = (single(old)?, single(new)?) else {
+            return Ok(None);
+        };
+        if repo.find_commit(before)?.tree_id()? != repo.find_commit(after)?.tree_id()? {
+            return Ok(matching_tip);
+        }
+        old = before;
+        new = after;
+    }
+    Ok((old == base).then_some(new).or(matching_tip))
+}
+
 fn expand_stack(
     top: &Path,
     target: &mut journal::Record,
@@ -87,9 +125,7 @@ fn expand_stack(
             let Some(base) = base_of(&change, wanted) else {
                 continue;
             };
-            if !super::trailer::names_only(&ctx, &cid, base)?
-                || ctx.repo.find_commit(base)?.tree_id()? != ctx.repo.find_commit(old)?.tree_id()?
-            {
+            if parent_copy(&ctx, &cid, base, old, old)?.is_none() {
                 continue;
             }
             let place = close::place(&ctx, &change)?;
@@ -502,11 +538,9 @@ impl StandReturn {
             return Ok(parents);
         };
         let repo = &self.ctx.repo;
-        if !super::trailer::names_only(&self.ctx, cid, base)?
-            || repo.find_commit(base)?.tree_id()? != repo.find_commit(old)?.tree_id()?
-        {
+        let Some(new) = parent_copy(&self.ctx, cid, base, old, new)? else {
             return Ok(parents);
-        }
+        };
         let mut at = *tip;
         let mut suffix = Vec::new();
         while at != base {
@@ -542,11 +576,10 @@ impl StandReturn {
         let change = self.ctx.load(&self.cid)?;
         // An empty child has no commit of its own to copy.
         if let Some((cid, old, new)) = parent {
-            if base_of(&change, self.wanted) == Some(self.wanted)
-                && super::trailer::names_only(&self.ctx, cid, self.wanted)?
-                && repo.find_commit(self.wanted)?.tree_id()? == repo.find_commit(old)?.tree_id()?
-            {
-                return Ok(new);
+            if base_of(&change, self.wanted) == Some(self.wanted) {
+                if let Some(copy) = parent_copy(&self.ctx, cid, self.wanted, old, new)? {
+                    return Ok(copy);
+                }
             }
         }
         let known: BTreeSet<ObjectId> = change

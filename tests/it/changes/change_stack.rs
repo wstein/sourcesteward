@@ -1272,6 +1272,36 @@ fn restack_reports_the_clear_that_moves_with_a_clean_member() {
 }
 
 #[test]
+fn undo_reconnects_a_grandchild_to_the_copy_of_an_earlier_commit() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "middle");
+    let (_, c_ws, _) = above(&fx, &second, "upper");
+    commit(&b_ws, "later", "another\n", "Later");
+    change(&b_ws, &["save", &b], 0);
+    advance(&fx, "upstream", "one\n");
+    change(&a_ws, &["rebase", &a], 0);
+    let preview = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&a_ws)
+        .env("STW_AGENT", "terra-1")
+        .args(["undo", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(preview.stdout).unwrap();
+    assert!(
+        text.contains(&format!("onto the restored commit of {b}")),
+        "{text}"
+    );
+    run(&a_ws, "terra-1", &["undo"], 0);
+    assert_eq!(
+        git(&c_ws, &["rev-parse", "HEAD^"]),
+        git(&b_ws, &["rev-parse", "HEAD^"])
+    );
+    assert_ne!(git(&c_ws, &["rev-parse", "HEAD^"]), second);
+    assert!(!c_ws.join("later").exists());
+}
+
+#[test]
 fn undo_parent_also_reconnects_children_outside_the_record() {
     for reword in [false, true] {
         let fx = lines_fixture();
@@ -1290,6 +1320,12 @@ fn undo_parent_also_reconnects_children_outside_the_record() {
             advance(&fx, "upstream", "one\n");
             change(&a_ws, &["rebase", &a], 0);
         }
+        run(&fx.path, "terra-1", &["claim", &a], 0);
+        let foreign = |args: &[&str]| {
+            let denied = run(&a_ws, "other-1", args, 1);
+            assert_eq!(denied["error"]["code"], "claimed-by-other", "{denied}");
+        };
+        foreign(&["undo"]);
         // A tree-preserving move may keep local files in the child.
         std::fs::write(b_ws.join("middle"), "dirty\n").unwrap();
         let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -1307,6 +1343,8 @@ fn undo_parent_also_reconnects_children_outside_the_record() {
             .output()
             .unwrap();
         assert_eq!(stopped.status.code(), None, "{stopped:?}");
+        foreign(&["undo", "--abort"]);
+        foreign(&["undo"]);
         run(&a_ws, "terra-1", &["undo"], 0);
         let head = |ws: &Path| git(ws, &["rev-parse", "HEAD"]);
         assert_eq!(
@@ -1318,6 +1356,7 @@ fn undo_parent_also_reconnects_children_outside_the_record() {
             assert_eq!(git(ws, &["rev-parse", "HEAD^"]), head(&a_ws));
         }
         assert_eq!(git(&c_ws, &["rev-parse", "HEAD^"]), head(&b_ws));
+        foreign(&["redo"]);
         let redone = run(&a_ws, "terra-1", &["redo"], 0);
         if reword {
             assert_eq!(git(&b_ws, &["rev-parse", "HEAD^"]), head(&a_ws), "{redone}");
