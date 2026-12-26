@@ -231,6 +231,160 @@ fn a_clear_stays_with_its_head_and_an_open_request_refuses_the_undo() {
 }
 
 #[test]
+fn undo_autostash_keeps_the_pin_across_a_kill_before_moving_the_head() {
+    let (_fx, id, ws, _, original) = two_stands();
+    fs::write(ws.join("f"), "stage\n").unwrap();
+    git(&ws, &["add", "f"]);
+    fs::write(ws.join("f"), "edit\n").unwrap();
+    killed(&ws, &["undo", "--autostash"], "autostash-before-publish");
+    let pin = git(
+        &ws,
+        &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
+    );
+    assert!(
+        pin.starts_with(&format!("refs/stw/autostash/{id}/")),
+        "{pin}"
+    );
+    assert_eq!(head(&ws), original);
+    assert_eq!(git(&ws, &["show", &format!("{pin}^2:f")]), "stage");
+    assert_eq!(git(&ws, &["show", &format!("{pin}:f")]), "edit");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    run(&ws, &["undo", "--autostash"], 0);
+    assert_eq!(
+        git(
+            &ws,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"]
+        ),
+        pin
+    );
+}
+
+#[test]
+fn undo_autostash_rolls_back_both_layers_after_a_ref_lock_refusal() {
+    let (fx, id, ws, _, _) = two_stands();
+    fs::write(ws.join("f"), "stage\n").unwrap();
+    git(&ws, &["add", "f"]);
+    fs::write(ws.join("f"), "edit\n").unwrap();
+    let lock = fx
+        .path
+        .join(format!(".git/refs/stw/changes/{id}/head.lock"));
+    fs::write(&lock, "").unwrap();
+    let failed = run(&ws, &["undo", "--autostash"], 1);
+    assert!(
+        failed["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("lock"),
+        "{failed}"
+    );
+    assert_eq!(git(&ws, &["show", ":f"]), "stage");
+    assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "edit\n");
+    assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
+}
+
+#[test]
+fn undo_autostash_carries_both_layers_and_honours_the_override() {
+    let (fx, id, ws, first, second) = two_stands();
+    fs::write(ws.join("f"), "index\n").unwrap();
+    git(&ws, &["add", "f"]);
+    fs::write(ws.join("f"), "local\n").unwrap();
+    fs::write(ws.join("loose"), "mine\n").unwrap();
+    git(&ws, &["config", "rebase.autoStash", "true"]);
+    refused(
+        &ws,
+        &["undo", "--no-autostash"],
+        "dirty-worktree",
+        &fx,
+        &id,
+        &ws,
+    );
+    let planned = run(&ws, &["undo", "--autostash", "--dry-run"], 0);
+    assert_eq!(planned["outcome"], "planned");
+    assert!(planned["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .ends_with(" --autostash"));
+    assert_eq!(head(&ws), second);
+    assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash"]), "");
+    let done = run(&ws, &["undo"], 0);
+    assert_eq!(
+        done["autostash"],
+        json!([{"id":id, "restored":true}]),
+        "{done}"
+    );
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+    assert_eq!(git(&ws, &["show", ":f"]), "index");
+    assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "local\n");
+    assert_eq!(fs::read_to_string(ws.join("loose")).unwrap(), "mine\n");
+    assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash"]), "");
+}
+
+#[test]
+fn undo_autostash_text_prints_a_recovery_line_that_runs_as_is() {
+    let (_fx, _, ws, _, _) = two_stands();
+    fs::write(ws.join("g"), "staged\n").unwrap();
+    git(&ws, &["add", "g"]);
+    fs::write(ws.join("g"), "local\n").unwrap();
+    let done = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_AGENT", "author-1")
+        .args(["undo", "--autostash"])
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+    let printed = String::from_utf8(done.stdout).unwrap();
+    let command = printed
+        .lines()
+        .find(|line| line.trim_start().starts_with("git worktree add"))
+        .unwrap_or_else(|| panic!("{printed}"));
+    let recovered = Command::new("sh")
+        .current_dir(&ws)
+        .args(["-c", command])
+        .output()
+        .unwrap();
+    assert!(recovered.status.success(), "{recovered:?}");
+    let path = fs::read_dir(&ws)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .find(|e| e.file_name().to_string_lossy().starts_with("stw-recover-"))
+        .unwrap()
+        .path();
+    assert_eq!(git(&path, &["show", ":g"]), "staged");
+    assert_eq!(fs::read_to_string(path.join("g")).unwrap(), "local\n");
+}
+
+#[test]
+fn undo_autostash_conflict_recovers_the_original_index_and_file_from_the_printed_command() {
+    let (_fx, _, ws, _, _) = two_stands();
+    fs::write(ws.join("g"), "staged\n").unwrap();
+    git(&ws, &["add", "g"]);
+    fs::write(ws.join("g"), "local\n").unwrap();
+    let old = head(&ws);
+    let done = run(&ws, &["undo", "--autostash"], 0);
+    assert_eq!(done["autostash"][0]["restored"], false, "{done}");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    let command = done["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["command"].as_str())
+        .find(|cmd| cmd.starts_with("git worktree add"))
+        .unwrap();
+    let cwd = ws.join("recover here");
+    fs::create_dir(&cwd).unwrap();
+    let output = Command::new("sh")
+        .current_dir(&cwd)
+        .args(["-c", command])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let recovered = fs::read_dir(cwd).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(head(&recovered), old);
+    assert_eq!(git(&recovered, &["show", ":g"]), "staged");
+    assert_eq!(fs::read_to_string(recovered.join("g")).unwrap(), "local\n");
+}
+
+#[test]
 fn local_work_another_agent_and_a_closed_change_refuse_the_undo() {
     let (fx, id, ws, _, second) = two_stands();
     run(&fx.path, &["claim", &id], 0);

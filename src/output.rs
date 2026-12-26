@@ -47,3 +47,12 @@ pub fn print_json(v: &Value) {
         serde_json::to_string(v).expect("JSON value serializes")
     );
 }
+
+/// Keep compound shell commands directly copyable.
+pub(crate) fn next_line(command: &str, why: &str) -> String {
+    if command.contains(" && ") {
+        format!("  {command}\n    {why}")
+    } else {
+        format!("  {command:<34} {why}")
+    }
+}

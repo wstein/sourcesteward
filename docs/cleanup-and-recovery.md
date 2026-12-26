@@ -68,11 +68,25 @@ Earlier dev builds can miss newer operations when choosing what to undo.
 `stw undo` takes back the newest operation of the current worktree, `stw undo ID` a named one; `stw oplog operations`
 lists them. Records older than 30 days go, but the newest 50 stay.
 
+`stw undo --autostash [ID]` carries tracked edits across worktree moves, including all members
+of a restacked line. Set `rebase.autoStash=true` to enable it by default. `--no-autostash`
+overrides the setting. The last flag wins. A dry run checks the paths and writes no stash.
+Ref-only moves and stands with the same files leave local work in place. Move untracked and
+ignored files that block a checkout aside first. Conflicted indexes still block undo.
+
+Before cleaning any worktree, stw pins both the staged and unstaged edits of every dirty member
+under `refs/stw/autostash/`. It leaves the Git stash list alone. If the edits conflict with the
+restored files, the undo finishes and keeps the pin. Run the printed command from the repository
+to create a separate worktree at the pre-undo head and apply both layers there. In JSON, see
+`autostash[].restored`, `autostash[].kept` and `next[].command`. After an interruption,
+`git for-each-ref refs/stw/autostash/` lists the pins. For each pin REF, choose a fresh directory
+and run `git worktree add --detach RECOVERY 'REF^1' && git -C RECOVERY stash apply --index REF`.
+
 - Every ref must still stand where the operation left it, else `moved-since` and nothing is written.
 - An operation of another worktree is `foreign-operation`; `--force` overrides only that. A branch checked out in
   another worktree is `checked-out-elsewhere`; `--force` does not override it.
 - Only the ref moves back, unless the operation moved index and files too (`sync`): then `git reset --keep` runs and a
-  changed tracked file is `dirty-worktree`. A staged change that `absorb` left over does not matter.
+  changed tracked file is `dirty-worktree` unless autostash is enabled. A staged change that `absorb` left over does not matter.
 - An undo that was killed leaves a record that the next `stw undo` finishes; nothing is lost, both values stay held.
   When a ref moved and nothing of it was done, it is closed as failed; `stw undo --abort` closes it in any case.
 - Not undone: ignored files of a worktree that `tidy` removed (the output names them), anything on a remote.
@@ -126,7 +140,7 @@ not asked, and nothing is pushed.
 
 Refused, and nothing changes: `change-closed` (landed or abandoned), `published` (other files), `commit-landed`, `review-running` (a review of the head
 is requested and not answered), `claimed-by-other`, `foreign-operation`, `moved-since` (a commit on top of the saved
-head, or a later save), `dirty-worktree` (a tracked file is changed), `file-in-the-way`, `operation-in-progress`,
+head, or a later save), `dirty-worktree` (a tracked file is changed without autostash), `file-in-the-way`, `operation-in-progress`,
 `worktree-on-branch`. An interrupted run is finished by the next `stw undo` (or `stw redo`); it runs the same checks of
 the files first. `--abort` closes it only while the saved head has not moved; once it has, `--abort` finishes the run,
 so that saved head, worktree and local state agree. Both are for the owner of a claimed change. Before the saved head

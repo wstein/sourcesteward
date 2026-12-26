@@ -4,7 +4,7 @@
 mod absorb;
 mod args;
 pub(crate) mod author;
-mod autostash;
+pub(crate) mod autostash;
 mod backfill;
 mod changelog;
 pub(crate) mod claim;

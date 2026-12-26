@@ -623,6 +623,21 @@ fn a_changed_tracked_file_stops_the_undo_of_a_sync() {
 }
 
 #[test]
+fn undo_autostash_moves_a_synced_branch_and_preserves_the_index() {
+    let (fx, old, _) = behind();
+    sync(&fx);
+    std::fs::write(fx.r.join("a.txt"), "stage\n").unwrap();
+    fx.g(&["add", "a.txt"]);
+    std::fs::write(fx.r.join("a.txt"), "edit\n").unwrap();
+    let done = undo(&fx, &["--autostash"]);
+    assert_eq!(done.rc, 0, "{}/{}", done.out, done.err);
+    assert_eq!(rev(&fx, "HEAD"), old);
+    assert_eq!(fx.g(&["show", ":a.txt"]), "stage");
+    assert_eq!(fs_read(&fx, "a.txt"), "edit\n");
+    assert_eq!(fx.g(&["for-each-ref", "refs/stw/autostash/"]), "");
+}
+
+#[test]
 fn an_untracked_file_does_not_stop_the_undo_of_a_sync() {
     let (fx, old, _new) = behind();
     sync(&fx);

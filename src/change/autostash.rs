@@ -5,8 +5,8 @@ use gix::ObjectId;
 use serde_json::json;
 use std::path::Path;
 
-#[derive(clap::Args, Clone, Copy)]
-pub(super) struct Options {
+#[derive(clap::Args, Clone, Copy, Default)]
+pub(crate) struct Options {
     /// Carry tracked edits and the index across the move (default: rebase.autoStash)
     #[arg(long, overrides_with = "no_autostash")]
     autostash: bool,
@@ -17,7 +17,11 @@ pub(super) struct Options {
 
 impl Options {
     pub(super) fn enabled(self, ctx: &Ctx) -> bool {
-        self.choose(ctx.repo.config_snapshot().boolean("rebase.autoStash"))
+        self.for_repo(&ctx.repo)
+    }
+
+    pub(crate) fn for_repo(self, repo: &gix::Repository) -> bool {
+        self.choose(repo.config_snapshot().boolean("rebase.autoStash"))
     }
 
     fn choose(self, configured: Option<bool>) -> bool {
@@ -90,7 +94,11 @@ impl Move<'_> {
                             self.id,
                             String::from_utf8_lossy(file)
                         ),
-                        format!("stw change show {}", self.id),
+                        if self.id == "undo" {
+                            "git status --short".into()
+                        } else {
+                            format!("stw change show {}", self.id)
+                        },
                     ));
                 }
             }
@@ -285,6 +293,58 @@ fn applicable(ctx: &Ctx, backup: &Backup<'_>) -> Result<bool> {
         current = outcome.tree.write()?.detach();
     }
     Ok(true)
+}
+
+/// Undo plans own the worktree paths and IDs until publication has finished.
+pub(crate) struct UndoMove {
+    pub id: String,
+    pub ws: std::path::PathBuf,
+    pub old: ObjectId,
+    pub new: ObjectId,
+}
+
+impl UndoMove {
+    fn item(&self) -> Move<'_> {
+        Move {
+            id: &self.id,
+            ws: &self.ws,
+            old: self.old,
+            new: self.new,
+        }
+    }
+
+    pub(crate) fn preview(
+        &self,
+        repo: &gix::Repository,
+    ) -> std::result::Result<(), super::stand::Failure> {
+        self.item().preview(repo).map_err(super::stand::failure)?;
+        let paths = tracked(&self.ws).map_err(super::stand::failure)?;
+        if !paths.is_empty() {
+            let ctx = Ctx::open(&self.ws).map_err(super::stand::failure)?;
+            validate_paths(&ctx, &self.item(), &paths).map_err(super::stand::failure)?;
+        }
+        Ok(())
+    }
+}
+
+/// Use the same pinning, rollback and recovery commands for undo as for replay.
+pub(crate) fn around_undo<T>(
+    top: &Path,
+    moves: &[UndoMove],
+    publish: impl FnOnce() -> std::result::Result<T, super::stand::Failure>,
+) -> std::result::Result<(T, Report), super::stand::Failure> {
+    let ctx = Ctx::open(top).map_err(super::stand::failure)?;
+    let mut report = Report::new("done");
+    let done = around(
+        &ctx,
+        &ctx.repo,
+        true,
+        moves.iter().map(UndoMove::item),
+        &mut report,
+        || publish().map_err(|(code, message, next)| Refusal::new(code, message, next)),
+    )
+    .map_err(super::stand::failure)?;
+    Ok((done, report))
 }
 
 /// Pin all edits before cleaning any worktree. On failure, restore each

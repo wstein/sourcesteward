@@ -88,7 +88,7 @@ ref of it is still where the operation left it. `--dry-run` shows what would hap
 
 In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
 stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
-head. It is refused when the change is landed or published (a reword is taken back also then), a review is open, or files are changed (a stand with the
+head. It is refused when the change is landed or published (a reword is taken back also then), a review is open, or files are changed without autostash (a stand with the
 same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
 `foreign-operation` also with `--force`.
 
@@ -96,8 +96,12 @@ A ref that moved since (new commit, another operation) is refused with `moved-si
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
 checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not override it. Only the ref
 moves back, unless the operation moved index and files (`sync`): then `git reset --keep` runs in that worktree and a
-changed tracked file refuses with `dirty-worktree`; an untracked or ignored file that stands where the undo puts a
+changed tracked file stops the undo with `dirty-worktree` unless autostash is enabled. An untracked or ignored file that stands where the undo puts a
 file refuses with `file-in-the-way`. A staged change that `change absorb` left over does not matter.
+
+Use `--autostash` to carry staged and unstaged edits across each worktree move, or set rebase.autoStash.
+`--no-autostash` requires clean tracked files. Move untracked files in the way aside. If edits conflict,
+run the printed command from the repository to recover both layers in a new worktree at the original head.
 
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/ (for the HEAD
@@ -118,6 +122,8 @@ Exit codes:
 pub(crate) struct UndoArgs {
     /// Operation id (a unique prefix of at least 4 characters is enough) [default: the newest of this worktree]
     pub id: Option<String>,
+    #[command(flatten)]
+    pub autostash: crate::change::autostash::Options,
     /// Show what would happen and write nothing
     #[arg(long)]
     pub dry_run: bool,
@@ -204,6 +210,7 @@ impl From<RedoArgs> for UndoArgs {
     fn from(a: RedoArgs) -> UndoArgs {
         UndoArgs {
             id: a.id,
+            autostash: Default::default(),
             dry_run: a.dry_run,
             abort: a.abort,
             force: a.force,
@@ -276,6 +283,7 @@ struct Plan {
     /// The operation that goes back or comes again: the target of an undo, the operation behind the undo of a redo.
     subject: Record,
     steps: Vec<Step>,
+    carry: Vec<crate::change::autostash::UndoMove>,
     /// The `undo` record that was interrupted and is finished now.
     resume: Option<Record>,
     notes: Vec<String>,
@@ -574,7 +582,9 @@ fn plan_for(
     target: &Record,
     my: &Path,
     resume: Option<Record>,
+    autostash: bool,
 ) -> Result<Plan, Refusal> {
+    let mut carry = Vec::new();
     let base_command = base_command_of(records, cmd, target)?;
     let subject = subject_of(records, cmd, target);
     // a run moves the worktrees that it names; whose run it is was checked with the record
@@ -876,13 +886,14 @@ fn plan_for(
             target: target.clone(),
             subject: subject.clone(),
             steps,
+            carry,
             resume,
             notes,
             _stands: stands,
             _metas: metas,
         });
     }
-    // a worktree that moves with `reset --keep` must be clean and free of an operation in progress
+    // Validate all moving worktrees before parking edits or writing the journal.
     for s in &steps {
         let moving = match &s.kind {
             Kind::Reset(dir) => {
@@ -913,7 +924,8 @@ fn plan_for(
                 ));
             }
             let ch = status::changes_opts(&r, false, true).map_err(failed)?;
-            if ch.dirty_paths > 0 || ch.conflicts > 0 {
+            let carry_edits = autostash && from.is_some() && to.is_some() && from != to;
+            if (ch.dirty_paths > 0 && !carry_edits) || ch.conflicts > 0 {
                 // a run stopped while git moved the files leaves a part of them changed; no way out may discard
                 let way = match &resume {
                     Some(_) => {
@@ -957,6 +969,20 @@ fn plan_for(
                     "stw status",
                 ));
             }
+            if let (true, Some(old), Some(new)) = (carry_edits, from, to) {
+                let item = crate::change::autostash::UndoMove {
+                    id: match &s.kind {
+                        Kind::Stand(back) => back.cid.clone(),
+                        _ => "undo".into(),
+                    },
+                    ws: dir.clone(),
+                    old: journal::parse_oid(old).map_err(failed)?,
+                    new: journal::parse_oid(new).map_err(failed)?,
+                };
+                item.preview(repo)
+                    .map_err(|(code, message, next)| refuse(code, message, next))?;
+                carry.push(item);
+            }
         }
     }
     Ok(Plan {
@@ -964,6 +990,7 @@ fn plan_for(
         target: target.clone(),
         subject: subject.clone(),
         steps,
+        carry,
         resume,
         notes,
         _stands: stands,
@@ -1032,6 +1059,7 @@ impl Plan {
             target: target.clone(),
             subject: target.clone(),
             steps: Vec::new(),
+            carry: Vec::new(),
             resume: None,
             notes: Vec::new(),
             _stands: Vec::new(),
@@ -1137,7 +1165,22 @@ fn exists_edit(
 }
 
 /// Do the plan. The caller holds the lock.
-fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Report, Refusal> {
+fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Report, Refusal> {
+    let moves = std::mem::take(&mut plan.carry);
+    if moves.is_empty() {
+        return execute_plan(repo, &mut plan, my);
+    }
+    let (mut done, edits) = crate::change::autostash::around_undo(my, &moves, || {
+        execute_plan(repo, &mut plan, my).map_err(|r| (r.code, r.message, r.next))
+    })
+    .map_err(|(code, message, next)| refuse(code, message, next))?;
+    done.fields.extend(edits.fields);
+    done.text.push_str(&edits.text);
+    done.next.splice(..0, edits.next);
+    Ok(done)
+}
+
+fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Report, Refusal> {
     kill_point("start");
     let cmd = plan.cmd;
     let target = &plan.target;
@@ -1206,7 +1249,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     if run {
         // no signal stops the transaction: half of it would leave lock files that no further undo gets past
         let _held = crate::signals::hold();
-        run_refs(&plan, &undo.rec, my).map_err(|(code, message, next)| {
+        run_refs(plan, &undo.rec, my).map_err(|(code, message, next)| {
             refuse(
                 code,
                 format!("{message}; run {} again to finish {undo_id}", cmd.line()),
@@ -1327,7 +1370,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     kill_point("after-refs");
     for s in plan.steps.iter().filter(|s| !s.done) {
         let parse = |v: &Option<String>| v.as_deref().and_then(|x| journal::parse_oid(x).ok());
-        let (from, to) = values(&plan, s);
+        let (from, to) = values(plan, s);
         let (old, new) = (parse(&from), parse(&to));
         // the op log lists commits, and the HEAD of a run is the one of its worktree
         let there = match s.entry.kind {
@@ -1371,7 +1414,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
     kill_point("after-undone-by");
     journal::retain(repo, journal::now_secs());
 
-    let mut text = describe(&plan, cmd.past());
+    let mut text = describe(plan, cmd.past());
     for n in plan.notes.iter().chain(plan.subject.notes.iter()) {
         let _ = writeln!(text, "not {}: {n}", cmd.past());
     }
@@ -1391,7 +1434,7 @@ fn execute_plan(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Rep
         "{}: {undo_id}; {hint}the refs it replaced are held below {prefix}{undo_id}/",
         cmd.name()
     );
-    let mut r = report("done", Some(undo_id), &plan, text);
+    let mut r = report("done", Some(undo_id), plan, text);
     r.writes = vec!["local-ref", "file"];
     match cmd {
         _ if !complete => {}
@@ -1587,6 +1630,7 @@ fn decide(
     cmd: Cmd,
 ) -> Result<Report, Refusal> {
     let (repo, top) = (repo, top.to_path_buf());
+    let autostash = cmd == Cmd::Undo && args.autostash.for_repo(repo);
     let (records, damaged) = journal::list_checked(repo).map_err(failed)?;
     for d in &damaged {
         eprintln!("warning: a damaged journal record is skipped: {d}");
@@ -1798,7 +1842,15 @@ fn decide(
                 cmd.line(),
             ))
         } else {
-            plan_for(repo, &records, cmd, target, &top, Some((*u).clone()))
+            plan_for(
+                repo,
+                &records,
+                cmd,
+                target,
+                &top,
+                Some((*u).clone()),
+                autostash,
+            )
         };
         let plan = match plan {
             Ok(plan) => plan,
@@ -1846,7 +1898,7 @@ fn decide(
                 + &describe(&plan, &format!("would finish the {} of", cmd.name()));
             return Ok(report("planned", None, &plan, text));
         }
-        let mut r = execute_plan(repo, plan, &top)?;
+        let mut r = carry_and_execute(repo, plan, &top)?;
         r.text = intro + &r.text;
         return Ok(r);
     }
@@ -1994,7 +2046,7 @@ fn decide(
             ));
         }
     }
-    let plan = plan_for(repo, &records, cmd, target, &top, None)?;
+    let plan = plan_for(repo, &records, cmd, target, &top, None, autostash)?;
     if plan.nothing_left() {
         if !args.dry_run {
             // done outside the journal (`sync restore`, by hand): the record is not offered again
@@ -2012,11 +2064,14 @@ fn decide(
     if args.dry_run {
         let text = describe(&plan, &format!("would {}", cmd.name()));
         let mut r = report("planned", None, &plan, text);
-        r.next
-            .push((format!("{} {}", cmd.line(), target.id), "do it".into()));
+        let flag = if autostash { " --autostash" } else { "" };
+        r.next.push((
+            format!("{} {}{flag}", cmd.line(), target.id),
+            "do it".into(),
+        ));
         return Ok(r);
     }
-    execute_plan(repo, plan, &top)
+    carry_and_execute(repo, plan, &top)
 }
 
 /// The first operation after the undo `u` that changed a ref of this repository (design 6.5: after a new operation
@@ -2149,7 +2204,7 @@ fn run_cmd(
                 if !rep.next.is_empty() {
                     println!("\nnext");
                     for (c, w) in &rep.next {
-                        println!("  {c:<34} {w}");
+                        println!("{}", crate::output::next_line(c, w));
                     }
                 }
             }

@@ -1909,7 +1909,7 @@ ref of it is still where the operation left it. `--dry-run` shows what would hap
 
 In the worktree of a change an unsaved commit or absorb moves only the detached HEAD back; index and files stay. A saved
 stand comes back as a new commit, saved as the next patch set, and HEAD and files move with it: a vote stays with the old
-head. It is refused when the change is landed or published (a reword is taken back also then), a review is open, or files are changed (a stand with the
+head. It is refused when the change is landed or published (a reword is taken back also then), a review is open, or files are changed without autostash (a stand with the
 same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
 `foreign-operation` also with `--force`.
 
@@ -1917,8 +1917,12 @@ A ref that moved since (new commit, another operation) is refused with `moved-si
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
 checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not override it. Only the ref
 moves back, unless the operation moved index and files (`sync`): then `git reset --keep` runs in that worktree and a
-changed tracked file refuses with `dirty-worktree`; an untracked or ignored file that stands where the undo puts a
+changed tracked file stops the undo with `dirty-worktree` unless autostash is enabled. An untracked or ignored file that stands where the undo puts a
 file refuses with `file-in-the-way`. A staged change that `change absorb` left over does not matter.
+
+Use `--autostash` to carry staged and unstaged edits across each worktree move, or set rebase.autoStash.
+`--no-autostash` requires clean tracked files. Move untracked files in the way aside. If edits conflict,
+run the printed command from the repository to recover both layers in a new worktree at the original head.
 
 Not undone, and named in the output: removed worktrees and their ignored files (`tidy`), anything on a remote. A kill
 during an undo leaves a record that the next `stw undo` finishes; both values stay held below refs/stw/op/ (for the HEAD
@@ -1942,6 +1946,12 @@ Arguments:
           Operation id (a unique prefix of at least 4 characters is enough) [default: the newest of this worktree]
 
 Options:
+      --autostash
+          Carry tracked edits and the index across the move (default: rebase.autoStash)
+
+      --no-autostash
+          Require clean worktrees even when rebase.autoStash is set
+
       --dry-run
           Show what would happen and write nothing
 

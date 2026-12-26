@@ -91,10 +91,10 @@ impl From<crate::commit_write::SignError> for Refusal {
 pub(crate) struct Report {
     pub(super) outcome: &'static str,
     pub(super) writes: Vec<&'static str>,
-    pub(super) next: Vec<(String, String)>,
+    pub(crate) next: Vec<(String, String)>,
     /// The fields of this command.
-    pub(super) fields: Map<String, Value>,
-    pub(super) text: String,
+    pub(crate) fields: Map<String, Value>,
+    pub(crate) text: String,
 }
 
 impl Report {
@@ -158,12 +158,7 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
                 if !report.next.is_empty() {
                     text.push_str("\nnext\n");
                     for (command, why) in &report.next {
-                        // Keep compound shell commands directly copyable.
-                        if command.contains(" && ") {
-                            let _ = writeln!(text, "  {command}\n    {why}");
-                        } else {
-                            let _ = writeln!(text, "  {command:<34} {why}");
-                        }
+                        let _ = writeln!(text, "{}", crate::output::next_line(command, why));
                     }
                 }
                 print!("{text}");

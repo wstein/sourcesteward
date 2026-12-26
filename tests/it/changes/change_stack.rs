@@ -719,25 +719,26 @@ fn restack_autostash_moves_an_empty_follower_without_absorbing_its_local_files()
     assert_eq!(git(&ws, &["show", "HEAD:lower"]), "lower");
     assert_eq!(git(&ws, &["stash", "list"]), "");
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
-    // Undo must not discard the restored edit. With that edit put aside,
-    // undo restores the old saved heads throughout the line.
+    // Undo also moves the empty follower. Check and pin both worktrees.
     let op = moved["operation"].as_str().unwrap();
     run(&fx.path, "terra-1", &["undo", op], 1);
     assert_eq!(git(&ws, &["status", "--porcelain"]), dirty);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), lower);
-    git(
-        &ws,
-        &[
-            "restore",
-            "--source=HEAD",
-            "--staged",
-            "--worktree",
-            "--",
-            "lower",
-            "new",
-        ],
+    std::fs::write(a_ws.join("lower"), "lower edit\n").unwrap();
+    let undone = run(&fx.path, "terra-1", &["undo", op, "--autostash"], 0);
+    assert_eq!(undone["autostash"].as_array().unwrap().len(), 2, "{undone}");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), dirty);
+    assert_eq!(git(&ws, &["show", ":lower"]), "index edit");
+    assert_eq!(git(&ws, &["show", ":new"]), "staged file");
+    assert_eq!(
+        std::fs::read_to_string(ws.join("lower")).unwrap(),
+        "worktree edit\n"
     );
-    run(&fx.path, "terra-1", &["undo", op], 0);
+    assert_eq!(
+        std::fs::read_to_string(a_ws.join("lower")).unwrap(),
+        "lower edit\n"
+    );
+    assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/autostash/"]), "");
     for folder in [&a_ws, &ws] {
         assert_eq!(
             git(folder, &["rev-parse", "HEAD^{tree}"]),
