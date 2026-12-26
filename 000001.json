@@ -1,0 +1,18 @@
+{
+  "changelog": {
+    "text": "Show the operating system and architecture in stw --version and -V."
+  },
+  "commits": [
+    "0efddf005e0008eb8770dcf250a42152c78d443c",
+    "b3ce0731aa3566a67682ed7386a174b746426555",
+    "025c490fdee1d4ac391fd79262e9c41b834af0ad"
+  ],
+  "head": "0efddf005e0008eb8770dcf250a42152c78d443c",
+  "id": "NJ4DWDKBC5ZKJ",
+  "review": {
+    "head": "0efddf005e0008eb8770dcf250a42152c78d443c",
+    "reviewer": "claude-rev-version",
+    "verdict": "clear"
+  },
+  "v": 1
+}
