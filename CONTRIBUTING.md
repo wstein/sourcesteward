@@ -22,8 +22,7 @@ cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-c
 
 ## Release notes
 
-Do not edit `CHANGELOG.md`. Its existing `Unreleased` block is frozen input for the next release draft.
-Exception: a release Change may maintain the block `Draft of X`; the frozen `Unreleased` block stays unchanged.
+The release Change updates `CHANGELOG.md` and the release notes.
 Propose one entry for the whole Change with `stw review start ID --changelog "List Changes by topic."`.
 Use `--changelog-skip` when the Change has no user-visible effects. At landing, check
 `stw change land ID --dry-run` and supply either option again to override the proposal.
