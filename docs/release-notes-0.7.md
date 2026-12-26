@@ -17,6 +17,9 @@ landing, without a topic branch.
   `rebase.autoStash`. When the edits do not fit the new head, a ref under `refs/stw/autostash/` keeps them and the
   output names it. The stash list is not used.
 - `stw undo --autostash` carries staged and unstaged edits across worktree moves during undo.
+  Undo also honors `rebase.autoStash`. Use `--no-autostash` to require clean tracked files.
+- When keeping a folder would undo a deletion, `stw change rebase` reports `blocked-deletion` in JSON.
+  The stored conflict remains `modify-delete`.
 - **Conflict reuse.** `stw change resolve` uses Git rerere on each conflict block. It reuses an earlier solution when
   the block matches, and leaves the remaining blocks for manual editing.
 - **Undo and redo.** `stw undo` takes back operations of `sync`, `tidy` and `restack`, and of `change commit`,
@@ -36,6 +39,13 @@ Before writing new journal IDs, upgrade every client sharing the journal to 0.7.
 Development builds need commit `f020b2b` or later. Older readers can miss operations when choosing what to undo.
 New operation IDs have 12 hexadecimal suffix digits. Readers also accept four digits.
 
+Older development builds can overlook saved-stand and multi-ref undo records and offer an earlier operation.
+See [Cleanup and recovery](cleanup-and-recovery.md) before sharing a journal.
+
+Upgrade all readers of a shared review history before continuing finding numbers across patch sets or writing
+`Stw-Independent`, `Stw-Deliver` or `Stw-Carry-Proof` trailers. Older readers reject these histories.
+See [Review and watch](review-and-watch.md).
+
 ## Breaking changes since 0.6.0
 
 - `stw absorb` is removed. Use `stw change absorb`, which also works on your own branch without a Change.
@@ -52,14 +62,13 @@ New operation IDs have 12 hexadecimal suffix digits. Readers also accept four di
   for 30 days and landed entries for 3 days, then remove the oldest entries as needed to meet the 2 GiB limit.
 - `stw change start` requires a non-empty `--name`.
 - New Change and message IDs have 13 characters. Existing IDs keep their length.
-
 - `stw change save` no longer drops a commit of another branch that lies between or above your commits.
 - `stw` no longer attributes a commit of a default branch without a matching `Stw-Id` line to a Change through
   its kept or replaced heads.
 - `stw change land` accepts Changes whose earlier commits the head already contains, and no longer refuses with
   `several-work-heads` after a squash onto a moved target.
-- Interrupts during `undo`, `redo`, `sync restore` and record writes no longer leave a part of the refs or files
-  moved. An interrupted undo or redo can be finished or aborted.
+- Long lists of ignored files no longer stop a landing preview.
+- An interrupted undo or redo can be finished or aborted.
 
 ## New
 
@@ -113,11 +122,12 @@ New operation IDs have 12 hexadecimal suffix digits. Readers also accept four di
 
 ## Fixed
 
+- Interrupts during `sync restore` no longer leave some refs or files only partly restored.
+
 - `stw status` keeps open Changes when reading statistics is slow, counts commits faster in workspaces with many
   closed Changes, and keeps its columns aligned with long names.
 - Unreadable or nested submodules no longer block unrelated paths or mark a clean checkout as dirty.
 - Text output escapes control and invisible characters from names, paths, reasons and Git messages, and marks
   truncated text.
 - Ancestry checks follow the commit graph even when commit dates are out of order.
-- Long lists of ignored files no longer stop a landing preview.
 - `stw watch --all` no longer reports switched-off discussions or wikis as errors.
