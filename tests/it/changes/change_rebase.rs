@@ -130,6 +130,97 @@ fn a_version_that_is_in_no_file_is_named_with_the_way_to_see_it() {
 }
 
 #[test]
+fn rebase_autostash_reapplies_the_index_and_the_unstaged_diff_and_does_not_touch_the_stash_list() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "saved\n");
+    let new = upstream(&fx, "up", "also here\n");
+    std::fs::write(ws.join("f"), "stage only\n").unwrap();
+    git(&ws, &["add", "f"]);
+    std::fs::write(ws.join("f"), "after staging\n").unwrap();
+    std::fs::write(ws.join("untracked"), "loose\n").unwrap();
+    let existing = git(&ws, &["stash", "create"]);
+    git(&ws, &["stash", "store", "-m", "fixture", &existing]);
+    let reflog = git(&ws, &["reflog", "show", "--format=%H %gs", "refs/stash"]);
+    let top = git(&ws, &["rev-parse", "HEAD"]);
+    let refused = change(&fx.path, &["rebase", &id, "--no-autostash"], 1);
+    assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
+    let before = tree_snapshot(&fx.path);
+    change(&fx.path, &["rebase", &id, "--autostash", "--dry-run"], 0);
+    assert_eq!(before, tree_snapshot(&fx.path));
+    let moved = change(&fx.path, &["rebase", &id, "--autostash"], 0);
+    assert_ne!(moved["head"], head, "{moved}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD^"]), new);
+    assert_eq!(git(&ws, &["show", ":f"]), "stage only");
+    assert_eq!(read(&ws, "f"), "after staging\n");
+    assert_eq!(read(&ws, "untracked"), "loose\n");
+    assert_eq!(
+        git(&ws, &["show", "HEAD:f"]),
+        git(&fx.path, &["show", &format!("{top}:f")])
+    );
+    assert_eq!(
+        git(&ws, &["reflog", "show", "--format=%H %gs", "refs/stash"]),
+        reflog
+    );
+    assert_eq!(git(&ws, &["rev-parse", "refs/stash"]), existing);
+
+    assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
+}
+
+#[test]
+fn rebase_autostash_retains_the_original_layers_on_each_conflict_and_names_the_way_back() {
+    let fx = repo();
+    let (id, ws, old) = saved(&fx, "work", "work\n");
+    let mut previous = Vec::new();
+    for round in ["first", "second"] {
+        let saved = git(&ws, &["rev-parse", "HEAD"]);
+        let incoming = format!("changed on main {round}\n");
+        upstream(&fx, "f", &incoming);
+        std::fs::write(ws.join("keep"), format!("staged {round}\n")).unwrap();
+        git(&ws, &["add", "keep"]);
+        std::fs::write(ws.join("keep"), format!("unstaged {round}\n")).unwrap();
+        std::fs::write(ws.join("f"), format!("my answer {round}\n")).unwrap();
+        let moved = change(&fx.path, &["rebase", &id, "--autostash"], 0);
+        let backup = moved["autostash"][0]["kept"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{moved}"));
+        assert!(
+            backup.starts_with(&format!("refs/stw/autostash/{id}/")),
+            "{moved}"
+        );
+        assert_eq!(git(&ws, &["rev-parse", &format!("{backup}^1")]), saved);
+        assert_eq!(
+            git(&ws, &["show", &format!("{backup}^2:keep")]),
+            format!("staged {round}")
+        );
+        assert_eq!(
+            git(&ws, &["show", &format!("{backup}:keep")]),
+            format!("unstaged {round}")
+        );
+        assert_eq!(
+            git(&ws, &["show", &format!("{backup}:f")]),
+            format!("my answer {round}")
+        );
+        assert_eq!(read(&ws, "f"), incoming);
+        assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+        assert_eq!(git(&ws, &["stash", "list"]), "");
+        assert!(moved["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["command"]
+                .as_str()
+                .is_some_and(|s| s.contains(backup))));
+        previous.push(backup.to_owned());
+    }
+    assert_ne!(previous[0], previous[1]);
+    assert_eq!(git(&ws, &["rev-parse", &format!("{}^1", previous[0])]), old);
+    assert_eq!(
+        git(&ws, &["show", &format!("{}:f", previous[0])]),
+        "my answer first"
+    );
+}
+
+#[test]
 fn unsaved_work_stops_the_rebase_and_nothing_moves() {
     let fx = repo();
     let (id, ws, head) = saved(&fx, "work", "work\n");
@@ -1110,4 +1201,72 @@ fn the_uppermost_change_points_to_the_first_missing_rebase_in_a_longer_stack() {
     change(&fx.path, &["rebase", &c], 0);
     change(&fx.path, &["rebase", &d], 0);
     assert_eq!(read(&last, "first"), "latest\n");
+}
+
+#[test]
+fn rebase_autostash_overlapping_staged_edits_stay_pinned_through_undo() {
+    let fx = repo();
+    let (id, ws, original) = saved(&fx, "work", "saved\n");
+    upstream(&fx, "f", "their change\n");
+    std::fs::write(ws.join("f"), "my staged change\n").unwrap();
+    git(&ws, &["add", "f"]);
+    std::fs::write(ws.join("f"), "my unstaged change\n").unwrap();
+    let moved = change(&fx.path, &["rebase", &id, "--autostash"], 0);
+    let pin = moved["autostash"][0]["kept"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{moved}"));
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    assert_eq!(read(&ws, "f"), "their change\n");
+    undo(&ws, "undo");
+    assert_eq!(git(&ws, &["rev-parse", &format!("{pin}^1")]), original);
+    assert_eq!(
+        git(&ws, &["show", &format!("{pin}^2:f")]),
+        "my staged change"
+    );
+    assert_eq!(
+        git(&ws, &["show", &format!("{pin}:f")]),
+        "my unstaged change"
+    );
+    assert_eq!(read(&ws, "f"), FILE);
+}
+
+#[test]
+fn rebase_autostash_preview_refuses_untracked_subtree_and_parent_before_replay() {
+    for (incoming, loose) in [("incoming", "incoming/note"), ("incoming/note", "incoming")] {
+        let fx = repo();
+        let (id, ws, head) = saved(&fx, "work", "saved\n");
+        std::fs::create_dir_all(fx.path.join(incoming).parent().unwrap()).unwrap();
+        upstream(&fx, incoming, "upstream\n");
+        std::fs::create_dir_all(ws.join(loose).parent().unwrap()).unwrap();
+        std::fs::write(ws.join(loose), "local\n").unwrap();
+        let before = tree_snapshot(&fx.path);
+        let refused = change(&fx.path, &["rebase", &id, "--autostash", "--dry-run"], 1);
+        assert_eq!(
+            refused["error"]["code"], "untracked-in-the-way",
+            "{refused}"
+        );
+        assert_eq!(read(&ws, loose), "local\n");
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+        assert_eq!(tree_snapshot(&fx.path), before);
+    }
+}
+
+#[test]
+fn rebase_autostash_does_not_restore_head_over_a_loose_replacement_for_a_staged_deletion() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "saved\n");
+    git(&fx.path, &["rm", "f"]);
+    git(&fx.path, &["commit", "-qm", "Delete on main"]);
+    git(&ws, &["rm", "f"]);
+    std::fs::write(ws.join("f"), "irreplaceable\n").unwrap();
+    let original = git(&ws, &["status", "--porcelain"]);
+    let refused = change(&fx.path, &["rebase", &id, "--autostash"], 1);
+    assert_eq!(
+        refused["error"]["code"], "untracked-in-the-way",
+        "{refused}"
+    );
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&ws, &["status", "--porcelain"]), original);
+    assert_eq!(read(&ws, "f"), "irreplaceable\n");
+    assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
 }

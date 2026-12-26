@@ -1206,6 +1206,24 @@ of each remote: `main`, `master`, `init.defaultBranch` and the branch that the H
 has already is not new. Without any such branch, what the landed Changes brought is not new; with none of those either,
 every commit of the work is looked at.
 
+### Carry local edits across a rebase or restack
+
+`stw change rebase ID --autostash` and `stw change restack ID --autostash` carry the index and
+unstaged changes separately in each worktree that moves. Both follow `rebase.autoStash` by default.
+`--no-autostash` requires a clean worktree even when that setting is on. A loose file stays where it is.
+If it blocks the new tree, move it aside and try again. A dry run writes no stash.
+
+The command pins the edits under `refs/stw/autostash/ID/` before clearing tracked paths. Your
+stash list stays intact. A successful restore removes its pin. If edits conflict with the new head,
+the output names the pin (`autostash[].kept` in JSON). After an interruption,
+`git for-each-ref refs/stw/autostash/` lists the recovery points. For a pin named REF, inspect
+`git diff REF^1 REF^2` for the index and `git diff REF^2 REF` for the unstaged edits.
+To recover both layers, make a clean worktree at the original commit with
+`git worktree add --detach RECOVERY REF^1`, then run `git -C RECOVERY stash apply --index REF`.
+Undo restores the previous saved heads. Put restored edits aside first. Undo leaves recovery refs in place.
+
+### Replay one Change
+
 `stw change rebase ID [--onto BRANCH]` records one. It replays the saved commits of the Change and does not stop at a
 conflict: it ends with `rebased, N conflicts` in the first line and exit code 0. A file whose sides are text holds
 marker blocks of all of them. Any other file (binary, deleted on one side, a submodule, a file against a folder) is the version of the new base; your version is then in no file, and the output names it with
@@ -1319,8 +1337,7 @@ An older `stw` does not know these refusals.
 If B and C both follow A, naming A leaves all three in place and asks which line to move.
 Naming B moves A and B and tells you beforehand that C stays on the old stand of A.
 
-Uncommitted edits in any member stop the whole operation before the first save.
-There is no automatic stash for this command yet. Commit or put the edits aside first.
+By default, uncommitted edits in any member stop the whole operation before the first save. Use `--autostash` to carry them as described above.
 A published member that would move stops the run, because undo could not restore it. A merge in the line or a conflict that cannot be recorded without loss
 stops the preview before any stand moves. Ordinary conflicts stay in the stack as replay continues
 through the upper Changes. Use the printed `stw undo` command to return the whole line to its

@@ -499,6 +499,12 @@ pub enum WorktreeOp {
     /// Fixed-name conflict stages in resolve's private scratch repository.
     ResolutionStages,
     ReuseResolution,
+    /// A snapshot of tracked edits without an update to refs/stash.
+    CreateStash,
+    /// Reapply a pinned snapshot, including the saved index.
+    ApplyStash {
+        oid: Hex40,
+    },
     IndexEntries,
     Untracked {
         ignored: bool,
@@ -662,6 +668,8 @@ impl WorktreeOp {
                 "rerere.autoupdate=false",
                 "rerere",
             ]),
+            Self::CreateStash => v(&["stash", "create"]),
+            Self::ApplyStash { oid } => v(&["stash", "apply", "--index", oid.as_str()]),
             Self::IndexEntries => v(&["ls-files", "--stage", "-z"]),
             Self::Untracked { ignored } => {
                 let mut args = v(&["ls-files", "--others", "--exclude-standard", "-z"]);

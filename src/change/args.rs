@@ -209,6 +209,8 @@ pub(super) enum ChangeCommand {
     },
     /// Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
     Restack {
+        #[command(flatten)]
+        local: super::autostash::Options,
         /// Any Change of the stack or its unique prefix
         id: String,
         /// Compute the whole stack without moving refs or files
@@ -217,6 +219,8 @@ pub(super) enum ChangeCommand {
     },
     /// Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
     Rebase {
+        #[command(flatten)]
+        local: super::autostash::Options,
         /// Change id or a unique prefix of at least 4 characters
         id: String,
         /// Branch to rebase onto instead of the branch or Change it follows

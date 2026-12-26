@@ -173,7 +173,7 @@ struct Member {
 }
 
 /// Check every worktree before saving or replaying the bottom one.
-fn inspect(ctx: &Ctx, stack: &Stack) -> Result<Vec<Member>> {
+fn inspect(ctx: &Ctx, stack: &Stack, enabled: bool) -> Result<Vec<Member>> {
     let mut members: Vec<Member> = Vec::new();
     for cid in &stack.ids {
         let change = ctx.load(cid)?;
@@ -190,7 +190,7 @@ fn inspect(ctx: &Ctx, stack: &Stack) -> Result<Vec<Member>> {
         })?;
         let look = format!("stw change show {cid}");
         let update = close::unsaved(ctx, &change, &place)?;
-        land::require_prepare_worktree(ctx, ws, admin, update.change.head, &look).map_err(
+        super::autostash::check(ctx, ws, admin, update.change.head, &look, enabled).map_err(
             |mut failure| {
                 failure.message = format!("{cid}: {}", failure.message);
                 failure
@@ -351,7 +351,7 @@ fn access(ctx: &Ctx, stack: &Stack) -> Result<Vec<super::store::Lock>> {
     keys.iter().map(|cid| ctx.lock(cid)).collect()
 }
 
-fn stable(ctx: &Ctx, stack: &Stack, members: &[Member]) -> Result<()> {
+fn stable(ctx: &Ctx, stack: &Stack, members: &[Member], enabled: bool) -> Result<()> {
     let now = Ctx::open(&ctx.top)?;
     if now.reference(&stack.branch)? != Some(stack.tip) {
         return Err(problem(
@@ -360,10 +360,10 @@ fn stable(ctx: &Ctx, stack: &Stack, members: &[Member]) -> Result<()> {
             "the branch moved. Preview the stack again",
         ));
     }
-    verify_members(&now, members)
+    verify_members(&now, members, enabled)
 }
 
-fn verify_members(now: &Ctx, members: &[Member]) -> Result<()> {
+fn verify_members(now: &Ctx, members: &[Member], enabled: bool) -> Result<()> {
     for one in members {
         let cid = &one.change.id;
         let fresh = now.load(cid)?;
@@ -375,12 +375,13 @@ fn verify_members(now: &Ctx, members: &[Member]) -> Result<()> {
             ));
         }
         stamp::head_still(now, &one.admin, fresh.head)?;
-        land::require_prepare_worktree(
+        super::autostash::check(
             now,
             &one.ws,
             &one.admin,
             fresh.head,
             &format!("stw change show {cid}"),
+            enabled,
         )?;
     }
     Ok(())
@@ -526,9 +527,11 @@ fn publish(
     stack: &Stack,
     members: &[Member],
     mut mem: gix::Repository,
+    enabled: bool,
+    report: &mut Report,
 ) -> Result<Option<String>> {
     let _repo = ctx.repo_lock()?;
-    stable(ctx, stack, members)?;
+    stable(ctx, stack, members, enabled)?;
     if let Some(mut objects) = mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo
@@ -537,7 +540,14 @@ fn publish(
                 .map_err(|e| Refusal::failed(format!("writing stack objects: {e}")))?;
         }
     }
-    publish_members(ctx, &stack.ids, members, None)
+    super::autostash::around(
+        ctx,
+        &ctx.repo,
+        enabled,
+        members.iter().map(local_move),
+        report,
+        || publish_members(ctx, &stack.ids, members, None),
+    )
 }
 
 fn publish_members(
@@ -616,12 +626,26 @@ fn publish_members(
     Ok(Some(operation))
 }
 
-pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
+fn local_move(one: &Member) -> super::autostash::Move<'_> {
+    super::autostash::Move {
+        id: &one.change.id,
+        ws: &one.ws,
+        old: one.change.head,
+        new: one.head,
+    }
+}
+
+pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool, enabled: bool) -> Result<Report> {
     let cid = ctx.resolve_for_write(typed)?;
     let stack = discover(ctx, &cid)?;
-    let mut members = inspect(ctx, &stack)?;
+    let mut members = inspect(ctx, &stack, enabled)?;
     let preview = replay(ctx, &stack, &mut members, true)?;
     preflight(ctx, &preview, &members)?;
+    if enabled {
+        for one in &members {
+            local_move(one).preview(&preview)?;
+        }
+    }
     let mut report = Report::new(if dry_run { "planned" } else { "done" });
     report.field("stack", json!(stack.ids));
     report.field("left_behind", json!(stack.left_behind));
@@ -663,7 +687,7 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
         let mem = if dry_run {
             preview
         } else {
-            members = inspect(&again, &stack)?;
+            members = inspect(&again, &stack, enabled)?;
             let mem = replay(&again, &stack, &mut members, false)?;
             preflight(&again, &mem, &members)?;
             mem
@@ -725,7 +749,7 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool) -> Result<Report> {
             report.next(format!("stw change restack {cid}"), "apply this stack");
             return Ok(report);
         }
-        if let Some(operation) = publish(&again, &stack, &members, mem)? {
+        if let Some(operation) = publish(&again, &stack, &members, mem, enabled, &mut report)? {
             report.writes = vec!["local-ref", "file", "worktree"];
             let fresh = Ctx::open(&ctx.top)?;
             let mut carries = BTreeMap::new();
@@ -1079,7 +1103,7 @@ impl Continuation {
             .ok_or_else(|| problem(&owner.id, "no-worktree", "restore the worktree first"))?;
         let mut ids = line(ctx, owner);
         ids.truncate(ids.len() - self.left_behind.len());
-        verify_members(ctx, &self.members)?;
+        verify_members(ctx, &self.members, false)?;
         let mut first = owner.clone();
         first.local.remove(super::resolve::NOTE);
         self.members.insert(

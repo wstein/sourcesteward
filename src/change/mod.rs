@@ -4,6 +4,7 @@
 mod absorb;
 mod args;
 pub(crate) mod author;
+mod autostash;
 mod backfill;
 pub(crate) mod claim;
 mod clone_cmd;
@@ -372,8 +373,15 @@ fn execute(
             })();
             with_autosave(result, saved)
         }
-        Some(ChangeCommand::Restack { id, dry_run }) => restack::run(&ctx, &id, dry_run),
-        Some(ChangeCommand::Rebase { id, onto, dry_run }) => {
+        Some(ChangeCommand::Restack { id, dry_run, local }) => {
+            restack::run(&ctx, &id, dry_run, local.enabled(&ctx))
+        }
+        Some(ChangeCommand::Rebase {
+            id,
+            onto,
+            dry_run,
+            local,
+        }) => {
             let saved = if dry_run {
                 require_savable(&ctx, &id)?;
                 None
@@ -382,7 +390,7 @@ fn execute(
             };
             let result = (|| {
                 let (cid, _lock) = open_change(&ctx, &id)?;
-                rebase::run(&ctx, &cid, onto.as_deref(), dry_run)
+                rebase::run(&ctx, &cid, onto.as_deref(), dry_run, local.enabled(&ctx))
             })();
             with_autosave(result, saved)
         }

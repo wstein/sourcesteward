@@ -586,7 +586,13 @@ fn apply(
     Ok(operation)
 }
 
-pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Result<Report> {
+pub(super) fn run(
+    ctx: &Ctx,
+    cid: &str,
+    onto: Option<&str>,
+    dry_run: bool,
+    enabled: bool,
+) -> Result<Report> {
     let look = format!("stw change show {cid}");
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
@@ -603,7 +609,7 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
         .here()
         .ok_or_else(|| Refusal::new("no-worktree", "rebase requires the Change worktree", &look))?;
     if !dry_run {
-        land::require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
+        super::autostash::check(ctx, ws, admin, change.head, &look, enabled)?;
         if close::unsaved(ctx, &change, &place)?.changed {
             return Err(Refusal::new(
                 "unsaved-head",
@@ -632,6 +638,15 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
         return Ok(report);
     }
     let mut plan = plan(ctx, &change, Some(ws), &target, tip)?;
+    let item = super::autostash::Move {
+        id: cid,
+        ws,
+        old: change.head,
+        new: plan.head,
+    };
+    if enabled {
+        item.preview(&plan.mem)?;
+    }
     if dry_run {
         report.outcome = "planned";
         describe(&mut report, cid, &target, &plan, false);
@@ -647,7 +662,7 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
         return Ok(report);
     }
     let _repository = ctx.repo_lock()?;
-    land::require_prepare_worktree(ctx, ws, admin, change.head, &look)?;
+    super::autostash::check(ctx, ws, admin, change.head, &look, enabled)?;
     // the plan holds for the target it was computed against
     let fresh = Ctx::open(&ctx.top)?;
     let saved = fresh.load(cid)?;
@@ -665,7 +680,10 @@ pub(super) fn run(ctx: &Ctx, cid: &str, onto: Option<&str>, dry_run: bool) -> Re
     if crate::signals::stopped() {
         return Err(Refusal::interrupted());
     }
-    let operation = apply(ctx, &change, ws, admin, &mut plan)?;
+    let planned = plan.mem.clone();
+    let operation = super::autostash::around(ctx, &planned, enabled, [item], &mut report, || {
+        apply(ctx, &change, ws, admin, &mut plan)
+    })?;
     report.writes = vec!["local-ref", "worktree", "file"];
     describe(&mut report, cid, &target, &plan, true);
     // a fresh handle: it reads the records that were just written
