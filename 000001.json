@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Move a Change and its successors with stw change restack ID --onto ID|BRANCH. Preview conflicts and the link with --dry-run, undo both together, or repair a stale link after a manual rebase with stw change repair."
+  },
+  "commits": [
+    "6720cddd478e95a633212a595bb2ab4e0113a1a5",
+    "c595cf2385a356aea05feb22e0dd15c56b59e44f"
+  ],
+  "head": "6720cddd478e95a633212a595bb2ab4e0113a1a5",
+  "id": "PGC2FW1GX9Q81",
+  "review": {
+    "head": "6720cddd478e95a633212a595bb2ab4e0113a1a5",
+    "reviewer": "claude-rev-onto",
+    "verdict": "clear"
+  },
+  "v": 1
+}
