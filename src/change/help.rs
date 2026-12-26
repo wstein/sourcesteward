@@ -1,6 +1,7 @@
 //! Public long help for the Change command.
 pub(crate) const HELP: &str = "\
 A change is an id, a base, a current head, its predecessors and a status, kept below refs/stw/changes/.
+The list marks conflicts at the saved head, including inherited ones. JSON lists their paths in `conflicts`.
 It works in a detached worktree in .worktrees/, so no branch is blocked and none is created.
 `land` closes a change whose work the target has (ancestor, patch ids or the changed paths), else it
 moves the local target to it, fast-forward only, after a rebase when the target moved on; a conflict
@@ -17,7 +18,7 @@ work, a base that is not on the target, a Change that holds an open conflict, an
 `--dry-run` shows the plan. `stw undo` takes a rebase back.
 For `rebase` and `restack`, use `--autostash` to carry staged and unstaged edits or set rebase.autoStash.
 `--no-autostash` requires a clean worktree. Move untracked files in the way aside. If the edits cannot be
-put back, the output names the recovery ref and how to use it.
+put back, run the printed command from the repository to recover both layers in a new worktree.
 `resolve ID` opens the oldest conflict in its owner's worktree. After a restack, ID can name any member of the
 selected line.
 Git rerere can finish a resolution when every block matches. Edit the remaining markers after a partial match.

@@ -813,11 +813,28 @@ fn restack_keeps_separate_conflicts_and_a_clean_top_on_the_new_stack() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");
     let (b, b_ws, second) = above(&fx, &first, "middle");
-    let (_, c_ws, _) = above(&fx, &second, "upper");
+    let (top, c_ws, _) = above(&fx, &second, "upper");
     commit(&fx.path, "lower", "new lower\n", "Upstream one");
     let target = commit(&fx.path, "middle", "new middle\n", "Upstream two");
     let doc = change(&fx.path, &["restack", &b], 0);
     assert_eq!(doc["conflicted"], true, "{doc}");
+    let output = super::change::stw(&fx.path, &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .matches("(in conflict)")
+            .count(),
+        3
+    );
+    let list = change(&fx.path, &[], 0);
+    for id in [&a, &b, &top] {
+        let row = list["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap();
+        assert!(!row["conflicts"].as_array().unwrap().is_empty(), "{row}");
+    }
     let rows = doc["conflicts"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["change"], a);
@@ -2345,6 +2362,29 @@ fn exercise_park(case: &str) {
             } else {
                 "upper"
             };
+            let command = message
+                .split('`')
+                .find(|part| part.starts_with("git worktree add") && part.contains(pin))
+                .unwrap();
+            let cwd = fx.path.join(format!("rescue '{path}'"));
+            std::fs::create_dir(&cwd).unwrap();
+            let out = std::process::Command::new("sh")
+                .current_dir(&cwd)
+                .args(["-c", command])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let recovered = std::fs::read_dir(&cwd)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_eq!(git(&recovered, &["show", &format!(":{path}")]), "stage");
+            assert_eq!(
+                std::fs::read_to_string(recovered.join(path)).unwrap(),
+                "edit\n"
+            );
             assert_eq!(git(&wa, &["show", &format!("{pin}^2:{path}")]), "stage");
             assert_eq!(git(&wa, &["show", &format!("{pin}:{path}")]), "edit");
         }
@@ -2388,7 +2428,7 @@ fn exercise_park(case: &str) {
         assert!(next.starts_with("stw undo restack-"), "{doc}");
         let msg = doc["error"]["message"].as_str().unwrap();
         assert!(
-            msg.contains(&format!("git stash apply --index {pin}")) && msg.contains("after undo"),
+            msg.contains(&format!("stash apply --index {pin}")) && msg.contains("after undo"),
             "{doc}"
         );
         assert!(String::from_utf8_lossy(&out.stdout).contains(&pin));

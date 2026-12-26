@@ -216,6 +216,9 @@ pub(super) fn overview(
                     }
                 })
             };
+            if !change.closed {
+                doc["conflicts"] = json!(super::conflict_gate::open_paths(ctx, &change)?);
+            }
             doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
             doc["unsaved_commits"] = json!(commits);
             let at = change.facts("base").next().and_then(|f| f["at"].as_u64());
@@ -330,6 +333,12 @@ pub(super) fn overview(
             }
             if !c["behind"].is_null() && c["behind"]["state"] != "current" {
                 let _ = write!(name, " ({})", follows::distance_text(c));
+            }
+            if c["conflicts"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+            {
+                name.push_str(" (in conflict)");
             }
             let resting = c["postponed"]["reason"].as_str();
             if let Some(reason) = resting {

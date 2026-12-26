@@ -137,6 +137,10 @@ branches are kept. Nothing prunes while reading.
 Change, else `{agent, model, role, since, git_name?, previous?}` (`model` is `null`
 without a label; `git_name` only for the agent `human`; `previous` only after a take-over or hand-over).
 
+The list marks each open Change whose saved head holds an unresolved conflict with `(in conflict)`.
+This includes conflicts inherited from a lower Change. In JSON, `conflicts` lists the paths
+as in `show`, including the originating Change for inherited paths. The lifecycle status stays open.
+
 The `UNSAVED` column of `stw change list` shows the number of unsaved commits
 and changed files separately, or `no` if both counts are zero and HEAD is
 unchanged. Commits reachable from the saved head or a local default branch
@@ -1228,7 +1232,8 @@ Then recover each remaining pin on its original head as described below.
 
 The command pins the edits under `refs/stw/autostash/ID/` before clearing tracked paths. Your
 stash list stays intact. A successful restore removes its pin. If edits conflict with the new head,
-the output names the pin (`autostash[].kept` in JSON). After an interruption,
+the output names the pin (`autostash[].kept` in JSON). Run the printed command from the repository.
+It creates a detached recovery worktree for each pin and applies the edits there with the index. After an interruption,
 `git for-each-ref refs/stw/autostash/` lists the recovery points. For a pin named REF, inspect
 `git diff REF^1 REF^2` for the index and `git diff REF^2 REF` for the unstaged edits.
 To recover both layers, make a clean worktree at the original commit with

@@ -195,6 +195,14 @@ fn capture(ws: &Path) -> Result<ObjectId> {
 }
 
 impl Backup<'_> {
+    fn recovery(&self) -> String {
+        let name = &self.name;
+        let dir = format!("stw-recover-{}", name.rsplit('/').next().unwrap());
+        format!(
+            "git worktree add --detach {dir} {name}^1 && git -C {dir} stash apply --index {name}"
+        )
+    }
+
     fn restore(&self) -> Result<()> {
         let oid =
             Hex40::parse(&self.oid.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
@@ -361,16 +369,13 @@ pub(super) fn around<'a, T>(
                 // Undo requires clean worktrees. Retain the operation ID and
                 // report every pin, even when several checkouts failed.
                 if error.next.starts_with("stw undo ") {
-                    error.message.push_str(&format!(
-                        "; run `{}` first, then after undo in a clean checkout of {} run `git stash apply --index {}`",
-                        error.next, backup.item.old, backup.name
-                    ));
-                } else {
-                    error.message.push_str(&format!(
-                        "; recover in a clean checkout of {} with `git stash apply --index {}`",
-                        backup.item.old, backup.name
-                    ));
+                    error
+                        .message
+                        .push_str(&format!("; after undo (`{}`)", error.next));
                 }
+                error
+                    .message
+                    .push_str(&format!("; recover with `{}`", backup.recovery()));
             }
         }
         error
@@ -390,10 +395,12 @@ pub(super) fn around<'a, T>(
         {
             rows.push(json!({"id":id,"restored":true}));
         } else {
-            report.text.push_str(&format!("{id}: local edits kept at {name}. Recover on its first parent in a clean worktree.\n"));
+            report
+                .text
+                .push_str(&format!("{id}: local edits kept at {name}.\n"));
             report.next(
-                format!("git stash apply --index {name}"),
-                "recover both layers in a clean checkout of the original head",
+                backup.recovery(),
+                "recover staged and unstaged edits in a new worktree at the original head",
             );
             rows.push(json!({"id":id,"restored":false,"kept":name}));
         }
