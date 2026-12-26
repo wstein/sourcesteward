@@ -369,6 +369,12 @@ pub enum Op {
         base: Hex40,
         head: Hex40,
     },
+    /// Exact saved endpoints with literal path filters after the option terminator.
+    ChangeDiff {
+        base: Hex40,
+        head: Hex40,
+        paths: Vec<String>,
+    },
     /// Bounded local net file and line counts for two exact commit trees.
     DiffNumstat {
         base: Hex40,
@@ -952,7 +958,7 @@ impl Op {
         match self {
             Op::RangeDiff { .. } => Version(2, 41, 0),
             // `git diff` and `git patch-id --stable` (2.0) with options that exist since 2.30 or are ignored
-            Op::DiffRange { .. } | Op::PatchIdStable => Version(2, 30, 0),
+            Op::ChangeDiff { .. } | Op::DiffRange { .. } | Op::PatchIdStable => Version(2, 30, 0),
             Op::DiffNumstat { .. } => Version(2, 46, 0),
             // `--no-update-refs` and `rebase.updateRefs` exist since 2.38
             Op::SyncRebase { .. } => Version(2, 38, 0),
@@ -1232,6 +1238,20 @@ impl Op {
                 a.push(format!("{}..{}", new_base.as_str(), new_head.as_str()));
                 a
             }
+            Op::ChangeDiff { base, head, paths } => {
+                let mut args = v(&[
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-renames",
+                    base.as_str(),
+                    head.as_str(),
+                    "--",
+                ]);
+                args.extend(paths.iter().map(|path| format!(":(top,literal){path}")));
+                args
+            }
             Op::DiffRange { base, head } => {
                 let mut a = v(&["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
                 a.push(format!("{}...{}", base.as_str(), head.as_str()));
@@ -1405,7 +1425,7 @@ impl Op {
             Op::BlameLines { .. } => {
                 &["--literal-pathspecs", "-c", "core.attributesFile=/dev/null"]
             }
-            Op::DiffRange { .. } | Op::DiffNumstat { .. } => &[
+            Op::ChangeDiff { .. } | Op::DiffRange { .. } | Op::DiffNumstat { .. } => &[
                 "-c",
                 "diff.ignoreSubmodules=none",
                 "-c",
@@ -2182,7 +2202,10 @@ impl Runner {
         ) {
             set("GIT_ATTR_NOSYSTEM", "1".into());
         }
-        if matches!(op, Op::DiffRange { .. } | Op::DiffNumstat { .. }) {
+        if matches!(
+            op,
+            Op::ChangeDiff { .. } | Op::DiffRange { .. } | Op::DiffNumstat { .. }
+        ) {
             set("GIT_NO_REPLACE_OBJECTS", "1".into());
         }
         if let Op::Worktree(worktree) = op {
@@ -2193,7 +2216,10 @@ impl Runner {
         }
         if matches!(
             op,
-            Op::BlameLines { .. } | Op::DiffNumstat { .. } | Op::Worktree(_)
+            Op::ChangeDiff { .. }
+                | Op::BlameLines { .. }
+                | Op::DiffNumstat { .. }
+                | Op::Worktree(_)
         ) {
             // a partial clone must not fetch a missing object: the call fails instead
             set("GIT_NO_LAZY_FETCH", "1".into());
@@ -2342,7 +2368,8 @@ impl Runner {
                 ..self.limits
             },
             // The ignored names of one checkout can be as long as its full status.
-            Op::DiffRange { .. }
+            Op::ChangeDiff { .. }
+            | Op::DiffRange { .. }
             | Op::Worktree(WorktreeOp::StatusAll | WorktreeOp::Untracked { ignored: true }) => {
                 Limits {
                     max_stdout: 64 << 20,

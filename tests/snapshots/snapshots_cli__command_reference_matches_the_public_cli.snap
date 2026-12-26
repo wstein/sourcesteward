@@ -2125,6 +2125,9 @@ Commands:
   abandon           Changes the repository: close a change without landing it and remove its worktree
   reopen            Changes the repository: bring a closed change back into a worktree (the way back of abandon and land)
   purge             Changes the repository: delete old or large entries of the trash of closed worktrees (a plan; --apply deletes)
+  diff              Print the saved patch from base to head, optionally limited to literal repository paths
+  path              Print the local worktree path alone
+  log               List saved commits from base to head, newest first
   show              Reads one change with its history, by its id or by one of its commits
   help              Print this message or the help of the given subcommand(s)
 
@@ -3413,6 +3416,102 @@ Options:
       --plan-sum <SUM>
           The plan_sum of the plan to apply
 
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change diff`
+
+```text
+Print the saved patch from base to head, optionally limited to literal repository paths
+
+Usage: stw change diff [OPTIONS] [ID] [-- <PATHS>...]
+
+Arguments:
+  [ID]
+          Change id or prefix [default: current Change worktree]
+
+  [PATHS]...
+          Literal paths from the repository root
+
+Options:
+      --since-review
+          Compare with the last reviewed head, refusing an incompatible base
+
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change path`
+
+```text
+Print the local worktree path alone
+
+Usage: stw change path [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print one JSON object instead of text
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --repo <NAME>
+          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw change log`
+
+```text
+List saved commits from base to head, newest first
+
+Usage: stw change log [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Change id or prefix [default: current Change worktree]
+
+Options:
       --json
           Print one JSON object instead of text
 

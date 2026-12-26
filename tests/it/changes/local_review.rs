@@ -6010,3 +6010,36 @@ fn changelog_no_proposal_and_no_verdict_keeps_the_change_local() {
     let (exit, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
     assert_eq!(doc["error"]["code"], "not-found", "{exit} {doc}");
 }
+
+#[test]
+fn change_inspect_since_review_uses_vote_and_excludes_upstream() {
+    let fx = fixture();
+    let (id, ws, head) = saved(&fx.path);
+    review(
+        &fx.path,
+        "coordinator",
+        &["start", &id, "--model", "Terra/1", "--reviewer", "sol-1"],
+        0,
+    );
+    change(&ws, &["diff", "--since-review"], 1);
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    assert_eq!(change(&ws, &["diff", "--since-review"], 0)["diff"], "");
+    commit(&ws, "extra", "added\n", "fix: additional");
+    change(&ws, &["save"], 0);
+    let delta = change(&fx.path, &["diff", &id, "--since-review"], 0);
+    assert_eq!(delta["from"], head);
+    let patch = delta["diff"].as_str().unwrap();
+    assert!(
+        patch.contains("+added") && !patch.contains("+first"),
+        "{delta}"
+    );
+    commit(&fx.path, "upstream", "unrelated\n", "other");
+    change(&ws, &["rebase", &id], 0);
+    let error = change(&ws, &["diff", "--since-review"], 1);
+    assert_eq!(error["error"]["code"], "review-base-changed", "{error}");
+}

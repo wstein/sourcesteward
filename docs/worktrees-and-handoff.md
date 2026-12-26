@@ -151,6 +151,18 @@ alongside any changed files. Unavailable counts show `unknown`. The list's
 JSON rows carry `unsaved_commits` and `unsaved_files` (numbers, or `null` when
 unknown); `unsaved_head` remains the changed HEAD's SHA, or `null`.
 
+### Inspect saved work
+
+Use `stw change path ID` to print the verified local worktree path, for example
+`cd "$(stw change path "$id")"`. In that worktree, omit the ID for either command below.
+
+- `stw change log [ID]` lists commits reachable from the saved head excluding those reachable from the base.
+- `stw change diff [ID] [-- PATH...]` prints the saved patch. Paths are literal and relative to the repository root.
+  Add `--since-review` to compare with the last nonzero Code-Review vote, including a negative vote.
+  A request alone has no reviewed head. If the base changed, use the full patch to avoid including upstream edits.
+
+Each command accepts `--json` and reads the Change without saving worktree edits.
+
 ### How far a Change is behind
 
 `stw change show ID` names the branch or Change it follows. A distance of `behind 2` means that two commits of that

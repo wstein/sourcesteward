@@ -9,6 +9,7 @@ pub(crate) mod change_broken_entry;
 pub(crate) mod change_close;
 mod change_follows;
 pub(crate) mod change_id_length;
+mod change_inspect;
 pub(crate) mod change_kept_rewritten;
 pub(crate) mod change_land;
 pub(crate) mod change_lookup;

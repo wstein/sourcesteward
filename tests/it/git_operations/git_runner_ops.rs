@@ -380,6 +380,14 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             Version(2, 36, 0),
         ),
         (
+            Op::ChangeDiff {
+                base: h('e'),
+                head: h('f'),
+                paths: vec!["a".into()],
+            },
+            Version(2, 30, 0),
+        ),
+        (
             Op::DiffRange {
                 base: h('e'),
                 head: h('f'),
@@ -442,6 +450,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::DataPush { .. }
         | Op::UpdateBranchCas { .. }
         | Op::RangeDiff { .. }
+        | Op::ChangeDiff { .. }
         | Op::DiffRange { .. }
         | Op::DiffNumstat { .. }
         | Op::PatchIdStable

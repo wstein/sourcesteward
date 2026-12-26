@@ -128,3 +128,34 @@ pub(super) fn label_owners(ctx: &super::Ctx, cid: &str) -> super::Result<Vec<Str
     }
     Ok(owners)
 }
+
+/// Only actual votes establish an inspection baseline. Requests and automatic carry records are not reviews.
+pub(super) fn reviewed_head(
+    ctx: &super::Ctx,
+    change: &super::Change,
+) -> super::Result<gix::ObjectId> {
+    let cid = &change.id;
+    let next = format!("stw review status {cid}");
+    let read = || store::read(&ctx.repo, cid, store::tip(ctx, cid)?);
+    let history = read().map_err(|e| super::Refusal::new("unreadable-review", e.message, &next))?;
+    let row = history
+        .iter()
+        .rev()
+        .find(|row| {
+            matches!(store::text(row, "kind"), "review" | "vote")
+                && row["votes"]["Code-Review"].as_i64().is_some_and(|v| v != 0)
+        })
+        .ok_or_else(|| {
+            super::Refusal::new("no-review", "no Code-Review vote for this Change", &next)
+        })?;
+    let base = change.base()?;
+    let head = store::oid(store::text(row, "head"))
+        .ok_or_else(|| super::Refusal::new("unreadable-review", "missing reviewed head", &next))?;
+    if head != change.head
+        && (store::oid(store::text(row, "base")) != Some(base)
+            || !crate::repo::is_ancestor(&ctx.repo, base, head)?)
+    {
+        return Err(super::Refusal::new("review-base-changed","the reviewed base differs after a rebase; a direct diff could include unrelated upstream changes",format!("stw change diff {cid}")));
+    }
+    Ok(head)
+}

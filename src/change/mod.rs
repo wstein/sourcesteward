@@ -23,6 +23,7 @@ mod head_stand;
 mod help;
 mod hook;
 mod id;
+mod inspect;
 mod label;
 mod land;
 mod lifecycle;
@@ -128,6 +129,9 @@ pub(crate) fn run(
         Some(ChangeCommand::List { .. }) => "change list",
         Some(ChangeCommand::Label { .. }) => "change label",
         Some(ChangeCommand::Set { .. }) => "change set",
+        Some(ChangeCommand::Diff { .. }) => "change diff",
+        Some(ChangeCommand::Log { .. }) => "change log",
+        Some(ChangeCommand::Path { .. }) => "change path",
         Some(ChangeCommand::Show { .. }) => "change show",
         Some(ChangeCommand::Abandon { .. }) => "change abandon",
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
@@ -303,6 +307,13 @@ fn execute(
             },
         ),
         Some(ChangeCommand::Check { id, base }) => trailer::check(&ctx, id.as_deref(), &base),
+        Some(ChangeCommand::Diff {
+            id,
+            since_review,
+            paths,
+        }) => inspect::diff(&ctx, id.as_deref(), since_review, paths),
+        Some(ChangeCommand::Log { id }) => inspect::log(&ctx, id.as_deref()),
+        Some(ChangeCommand::Path { id }) => inspect::path(&ctx, &id),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),
         Some(ChangeCommand::Abandon {
             id,

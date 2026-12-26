@@ -383,6 +383,24 @@ pub(super) enum ChangeCommand {
         #[arg(long, value_name = "SUM")]
         plan_sum: Option<String>,
     },
+    /// Print the saved patch from base to head, optionally limited to literal repository paths
+    Diff {
+        /// Change id or prefix [default: current Change worktree]
+        id: Option<String>,
+        /// Compare with the last reviewed head, refusing an incompatible base
+        #[arg(long)]
+        since_review: bool,
+        /// Literal paths from the repository root
+        #[arg(last = true)]
+        paths: Vec<String>,
+    },
+    /// Print the local worktree path alone
+    Path { id: String },
+    /// List saved commits from base to head, newest first
+    Log {
+        /// Change id or prefix [default: current Change worktree]
+        id: Option<String>,
+    },
     /// Reads one change with its history, by its id or by one of its commits
     Show {
         /// Change id (or a unique prefix of at least 4 characters) or commit hash (full or abbreviated, at
