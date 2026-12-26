@@ -21,7 +21,7 @@ pub(crate) struct PushArgs {
     /// Also send public records and records authorized by workspace settings
     #[arg(long)]
     data: bool,
-    /// External workspace JSON declaring which checkout and origin pairs are private
+    /// Override the workspace visibility file ($XDG_CONFIG_HOME/stw/workspace.json or ~/.config/stw/workspace.json)
     #[arg(long, requires = "data", value_name = "FILE")]
     workspace_settings: Option<PathBuf>,
     /// List outgoing commits and records without changing refs
@@ -60,11 +60,27 @@ enum Visibility {
 }
 
 impl WorkspaceSettings {
-    /// Only an explicit file supplied by the caller can grant access. A checkout must
-    /// not be able to carry such a grant into the workspace with its own tracked files.
+    /// One external declaration, chosen before any push. The command-line
+    /// override replaces the user settings instead of merging permissions.
     fn read(path: Option<&Path>, repos: &[RepoRef]) -> Result<Self> {
-        let Some(file) = path else {
-            return Ok(Self::default());
+        let file = if let Some(selected) = path {
+            selected.to_owned()
+        } else {
+            let absolute = |key: &str| {
+                std::env::var_os(key)
+                    .map(PathBuf::from)
+                    .filter(|dir| dir.is_absolute())
+            };
+            let Some(config) = absolute("XDG_CONFIG_HOME")
+                .or_else(|| absolute("HOME").map(|dir| dir.join(".config")))
+            else {
+                return Ok(Self::default());
+            };
+            let candidate = config.join("stw/workspace.json");
+            if !candidate.try_exists()? {
+                return Ok(Self::default());
+            }
+            candidate
         };
         let file = file.canonicalize()?;
         if !file.is_file() || file.metadata()?.len() > 1024 * 1024 {
@@ -72,11 +88,20 @@ impl WorkspaceSettings {
                 "workspace settings must be a regular file of at most 1 MiB",
             ));
         }
+        // A linked checkout can be anywhere. Its .git file still identifies the
+        // same common directory, including when a nested repository hides it.
+        let mut enclosing = std::collections::BTreeSet::new();
+        for dir in file.ancestors().skip(1) {
+            if dir.join(".git").try_exists()? {
+                enclosing.insert(Ctx::open(dir)?.common);
+            }
+        }
         for r in repos {
             let ctx = Ctx::open(&r.path)?;
-            if [&ctx.top, &ctx.main, &ctx.common]
-                .iter()
-                .any(|dir| file.starts_with(dir))
+            if enclosing.contains(&ctx.common)
+                || [&ctx.top, &ctx.main, &ctx.common]
+                    .iter()
+                    .any(|dir| file.starts_with(dir))
             {
                 return Err(Refusal::failed(
                     "workspace settings must be outside the repositories being sent",
@@ -136,7 +161,11 @@ pub(crate) fn run(
         } else {
             vec![select(args.root.as_deref(), args.repo.as_deref())?]
         };
-        let settings = WorkspaceSettings::read(args.workspace_settings.as_deref(), &repos)?;
+        let settings = if args.data {
+            WorkspaceSettings::read(args.workspace_settings.as_deref(), &repos)?
+        } else {
+            WorkspaceSettings::default()
+        };
         repos.sort_by_key(|r| std::cmp::Reverse(r.path.components().count()));
         let mut available = BTreeMap::new();
         for r in repos {
@@ -215,7 +244,7 @@ pub(crate) fn run(
             }
             let mut records = Vec::new();
             let mut blocked = Vec::new();
-            let mut withheld = 0usize;
+            let mut withheld = Vec::new();
             let mut outgoing = Vec::new();
             if args.data {
                 for (cat, id) in data::list(&ctx, None)? {
@@ -230,17 +259,11 @@ pub(crate) fn run(
                     if old == Some(&oid.to_string()) {
                         continue;
                     }
-                    // The entire chain travels. Later edits cannot make a private event public.
-                    if !private
-                        && cat == "debt-ledger"
-                        && data::events(&ctx, &cat, &id)?
-                            .iter()
-                            .any(|e| e["private"] == true)
-                    {
-                        withheld += 1;
+                    let label = format!("{cat}/{id}");
+                    if !private && has_private_event(&ctx, oid)? {
+                        withheld.push(label);
                         continue;
                     }
-                    let label = format!("{cat}/{id}");
                     if let Some(old) = old {
                         let base = gix::ObjectId::from_hex(old.as_bytes())?;
                         if !repo::is_ancestor(&ctx.repo, base, oid).unwrap_or(false) {
@@ -272,11 +295,16 @@ pub(crate) fn run(
             for record in &records {
                 report.text.push_str(&format!("  {record}\n"));
             }
-            let reason = "private debt-ledger records";
-            if withheld > 0 {
-                report
-                    .text
-                    .push_str(&format!("  withheld: {withheld} {reason}\n"));
+            let reason = "private records";
+            let option = "--workspace-settings";
+            if !withheld.is_empty() {
+                report.text.push_str(&format!(
+                    "  withheld: {} {reason} (requires {option})\n",
+                    withheld.len()
+                ));
+                for id in &withheld {
+                    report.text.push_str(&format!("    {id}\n"));
+                }
             }
             for name in &blocked {
                 report.text.push_str(&format!(
@@ -289,7 +317,7 @@ pub(crate) fn run(
                 "commits": commits,
                 "records": records,
                 "blocked_records": blocked,
-                "withheld_records":{"count":withheld,"reason":reason},
+                "withheld_records":{"count":withheld.len(),"reason":reason,"ids":withheld,"option":option},
                 "branch_sent": false,
                 "records_sent": []
             }));
@@ -360,6 +388,32 @@ pub(crate) fn run(
     report.field("dry_run", json!(args.dry_run));
     report.field("pushed", json!(sent));
     render_report("push", args.json, Ok(report))
+}
+
+/// A push sends parent commits as well as the tip. Traverse the actual edges,
+/// including merge parents. A missing object or malformed tree must stop the send.
+fn has_private_event(ctx: &Ctx, tip: gix::ObjectId) -> Result<bool> {
+    let mut pending = vec![tip];
+    let mut commits = std::collections::BTreeSet::new();
+    let mut events = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !commits.insert(id) {
+            continue;
+        }
+        let commit = ctx.repo.find_commit(id)?;
+        pending.extend(commit.parent_ids().map(|parent| parent.detach()));
+        for event in data::tree_entries(&commit.tree()?)? {
+            if events.insert(event.oid) {
+                let blob = ctx.repo.find_blob(event.oid)?;
+                let value: serde_json::Value = serde_json::from_slice(&blob.data)
+                    .map_err(|_| Refusal::failed("invalid record event in outgoing history"))?;
+                if value["private"] == true {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 type Refs = BTreeMap<String, String>;

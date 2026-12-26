@@ -3857,7 +3857,7 @@ Options:
           Also send public records and records authorized by workspace settings
 
       --workspace-settings <FILE>
-          External workspace JSON declaring which checkout and origin pairs are private
+          Override the workspace visibility file ($XDG_CONFIG_HOME/stw/workspace.json or ~/.config/stw/workspace.json)
 
       --dry-run
           List outgoing commits and records without changing refs

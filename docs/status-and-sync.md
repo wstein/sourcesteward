@@ -932,13 +932,22 @@ A local branch behind origin sends no commits. For a gitlink, any branch on
 the child origin can contain the named commit. Fetch missing history before
 retrying. A linked checkout uses the main worktree for submodule access.
 
-A debt-ledger record with any event marked `"private": true` stays local by
-default. The entire chain travels on an update. A later public event keeps
-the earlier private event in that chain. The preview and the send show the
-count and reason per repository (`withheld_records` in JSON), omitting the
-withheld IDs and contents.
+Any record with an event marked `"private": true` stays local by default.
+This covers changes, backlog, decisions, debt-ledger and logbook. The preview
+and the send examine the event trees of all commits in the record history,
+including merge parents. Replacing a tree cannot make an earlier event public.
+Both reports name the withheld category and ID, count, reason and option
+(`withheld_records.ids`, `count`, `reason` and `option` in JSON). Event text
+stays out of the report.
 
-To send these records, pass `--data --workspace-settings /path/to/workspace.json`.
+For `--data`, stw reads `$XDG_CONFIG_HOME/stw/workspace.json` when
+`XDG_CONFIG_HOME` is an absolute path. Otherwise it reads
+`$HOME/.config/stw/workspace.json` when `HOME` is absolute. With no file at
+that location every destination counts as public. Use
+`--workspace-settings /path/to/workspace.json` to replace this lookup for
+one invocation. A missing explicit file, an unreadable file or invalid JSON
+stops the operation before any update.
+
 Keep this file outside the repositories being sent. For example:
 
 ```json
@@ -949,8 +958,8 @@ Use the absolute, canonical main checkout path and the exact effective origin
 URL from `git remote get-url --push origin`. Only a matching `private` entry
 authorizes sending private records. An omitted file, an absent entry, an
 explicit `public` entry or a different URL leaves them local. The command
-reads only the file you name. It refuses duplicate declarations and files
-inside a target checkout. Use the same settings for the preview and the send.
+refuses duplicate declarations and files inside any worktree of a target
+repository. Use the same settings for the preview and the send.
 
 The preview lists records that cannot fast-forward under
 `blocked_records`. A blocked record prevents the atomic record update in its
