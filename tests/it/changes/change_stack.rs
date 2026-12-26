@@ -2246,6 +2246,11 @@ fn restack_autostash_an_edit_while_parked_keeps_the_original_pin() {
     exercise_park("concurrent");
 }
 
+#[test]
+fn restack_autostash_a_conflict_on_the_moved_head_keeps_both_pins_without_markers() {
+    exercise_park("conflict");
+}
+
 fn exercise_park(case: &str) {
     let fx = lines_fixture();
     let (a, wa, first) = below(&fx, "lower");
@@ -2255,6 +2260,10 @@ fn exercise_park(case: &str) {
         std::fs::write(ws.join(path), "stage\n").unwrap();
         git(ws, &["add", path]);
         std::fs::write(ws.join(path), "edit\n").unwrap();
+    }
+    if case == "conflict" {
+        commit(&fx.path, "lines.txt", "upstream\n", "Replace lines");
+        std::fs::write(wa.join("lines.txt"), "local\n").unwrap();
     }
     let wait = fx.path.join("release");
     let before = case == "autostash-before-clean";
@@ -2313,6 +2322,33 @@ fn exercise_park(case: &str) {
             assert_eq!(git(&wa, &["rev-parse", "HEAD"]), first);
         }
         assert_eq!(git(&wb, &["rev-parse", "HEAD"]), second);
+    }
+    if case == "conflict" {
+        assert_ne!(git(&wa, &["rev-parse", "HEAD"]), first);
+        assert_eq!(git(&wa, &["ls-files", "--unmerged"]), "");
+        assert_eq!(git(&wa, &["status", "--porcelain"]), "");
+        assert_eq!(
+            std::fs::read_to_string(wa.join("lines.txt")).unwrap(),
+            "upstream\n"
+        );
+        let pins = git(
+            &wa,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
+        );
+        assert_eq!(pins.lines().count(), 2, "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let message = report["error"]["message"].as_str().unwrap();
+        for pin in pins.lines() {
+            assert!(message.contains(pin), "{report}");
+            let path = if pin.contains(&format!("/{a}/")) {
+                "lower"
+            } else {
+                "upper"
+            };
+            assert_eq!(git(&wa, &["show", &format!("{pin}^2:{path}")]), "stage");
+            assert_eq!(git(&wa, &["show", &format!("{pin}:{path}")]), "edit");
+        }
+        return;
     }
     if case == "concurrent" {
         assert_eq!(
