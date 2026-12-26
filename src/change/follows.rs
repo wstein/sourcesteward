@@ -300,10 +300,10 @@ pub(super) fn distance_text(doc: &Value) -> String {
     }
 }
 
-/// The branch or Change that a typed value of `set --follows` names for `own`; a Change that leads back to `own`
+/// The branch or Change that a typed value of `restack --onto` names for `own`; a Change that leads back to `own`
 /// is refused.
 pub(super) fn resolve(ctx: &Ctx, own: &str, typed: &str) -> Result<Target> {
-    let next = "stw change set ID --follows BRANCH|ID";
+    let next = "stw change restack ID --onto ID|BRANCH";
     let full = typed.starts_with("refs/heads/") || typed.starts_with("refs/remotes/");
     let names = if full {
         vec![typed.to_string()]
@@ -336,16 +336,71 @@ pub(super) fn resolve(ctx: &Ctx, own: &str, typed: &str) -> Result<Target> {
     Ok(Target::Change(cid))
 }
 
-/// Without its record, `change` follows what its base says: that may not lead back to it either.
-pub(super) fn check_removal(ctx: &Ctx, change: &Change) -> Result<()> {
-    let derived = change
-        .base()
-        .ok()
-        .and_then(|base| derive(ctx, &change.id, base));
-    match derived {
-        Some(Target::Change(below)) => refuse_cycle(ctx, &change.id, &below),
-        _ => Ok(()),
+/// A manual rebase can change the parent without changing the saved
+/// link. A stale parent tip alone is not proof: the child can be behind.
+pub(super) fn repair_link(ctx: &Ctx, change: &mut Change) -> Result<bool> {
+    let Some(base) = super::trailer::own_base(ctx, &change.id, change.head)? else {
+        return Ok(false);
+    };
+    let current = recorded(change);
+    let valid = match &current {
+        Some(Target::Branch(name)) => ctx
+            .reference(name)?
+            .is_some_and(|tip| holds(ctx, tip, base)),
+        Some(Target::Change(id)) => heads(ctx).get(&base).is_some_and(|ids| ids.contains(id)),
+        None => return Ok(false),
+    };
+    if valid {
+        return Ok(false);
     }
+    let mut candidates = Vec::new();
+    if let Some(ids) = heads(ctx).get(&base) {
+        for id in ids {
+            if *id != change.id && !ctx.load(id)?.closed {
+                candidates.push(Target::Change(id.clone()));
+            }
+        }
+    }
+    for reference in ctx.repo.references()?.all()? {
+        let mut reference = reference.map_err(|e| Refusal::failed(e.to_string()))?;
+        let name = reference.name().as_bstr().to_string();
+        if (name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
+            && !name.ends_with("/HEAD")
+            && reference.peel_to_id()?.detach() == base
+        {
+            candidates.push(Target::Branch(name));
+        }
+    }
+    let target = match candidates.as_slice() {
+        [] => return Ok(false),
+        [only] => only,
+        _ => {
+            return Err(Refusal::new(
+                "ambiguous-base",
+                format!(
+                    "{}: several targets name {base}: {}",
+                    change.id,
+                    candidates
+                        .iter()
+                        .map(Target::value)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                format!("stw change restack {} --onto ID|BRANCH", change.id),
+            ))
+        }
+    };
+    if let Target::Change(id) = target {
+        refuse_cycle(ctx, &change.id, id)?;
+    }
+    if change.base()? != base {
+        change.add_fact(
+            "base",
+            serde_json::json!({"v":base.to_string(),"why":"repair"}),
+        );
+    }
+    change.add_fact(KIND, serde_json::json!({"v":target.value()}));
+    Ok(true)
 }
 
 /// Refuse when `first` is `own` or leads back to it.
@@ -357,7 +412,7 @@ fn refuse_cycle(ctx: &Ctx, own: &str, first: &str) -> Result<()> {
             return Err(Refusal::new(
                 "follows-cycle",
                 format!("change {own} would follow itself"),
-                "stw change set ID --follows BRANCH|ID",
+                "stw change restack ID --onto ID|BRANCH",
             ));
         }
         if !seen.insert(at.clone()) {

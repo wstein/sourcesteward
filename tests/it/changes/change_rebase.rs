@@ -599,7 +599,7 @@ fn the_branch_it_follows_wins_even_with_two_default_branches() {
     let (id, ws, _) = saved(&fx, "work", "work\n");
     git(&fx.path, &["checkout", "-qb", "release"]);
     let release = upstream(&fx, "release", "release\n");
-    change(&fx.path, &["set", &id, "--follows", "release"], 0);
+    super::change_follows::legacy_link(&fx, &id, "refs/heads/release");
     git(&fx.path, &["checkout", "-q", "main"]);
     git(&fx.path, &["branch", "master"]);
     let main = upstream(&fx, "main_file", "main\n");
@@ -1197,7 +1197,7 @@ fn a_follows_link_never_drops_an_unrelated_change_or_a_trailer_alone() {
             head
         };
         let (top, ws, before) = on_top(&fx, &base, "above");
-        change(&fx.path, &["set", &top, "--follows", &below], 0);
+        super::change_follows::legacy_link(&fx, &top, &format!("change:{below}"));
         let refused = change(&fx.path, &["rebase", &top], 1);
         assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
         let message = refused["error"]["message"].as_str().unwrap();
@@ -1245,9 +1245,9 @@ fn rebase_rechecks_the_target_and_the_follows_record_under_the_lock() {
         git(&fx.path, &["branch", "release", "main~1"]);
         let (reference, value) = if changed_record {
             let reference = format!("refs/stw/changes/{id}/meta");
-            change(&fx.path, &["set", &id, "--follows", "release"], 0);
+            super::change_follows::legacy_link(&fx, &id, "refs/heads/release");
             let meta = git(&fx.path, &["rev-parse", &reference]);
-            change(&fx.path, &["set", &id, "--follows", "main"], 0);
+            super::change_follows::legacy_link(&fx, &id, "refs/heads/main");
             (reference, meta)
         } else {
             (

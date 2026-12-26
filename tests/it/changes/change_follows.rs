@@ -44,6 +44,11 @@ fn rewrite(fx: &Fx, id: &str, edit: impl FnOnce(&mut Vec<Value>)) {
     );
 }
 
+/// Simulate a pre-0.7 record edited separately from its commits.
+pub(super) fn legacy_link(fx: &Fx, id: &str, value: &str) {
+    rewrite(fx, id, |facts| facts.push(json!({"k":"follows","v":value})));
+}
+
 fn forget(fx: &Fx, id: &str) {
     rewrite(fx, id, |facts| facts.retain(|f| f["k"] != "follows"));
 }
@@ -115,7 +120,7 @@ fn a_base_that_two_changes_had_names_neither() {
 }
 
 #[test]
-fn set_records_replaces_and_removes_it() {
+fn restack_records_and_replaces_the_link() {
     let fx = fixture();
     let (low, head) = saved(&fx, "low", None);
     let (up, _) = saved(&fx, "up", Some(&head));
@@ -123,26 +128,24 @@ fn set_records_replaces_and_removes_it() {
     let meta = reference(&fx, &up, "meta");
     let plan = change(
         &fx.path,
-        &["set", &up, "--follows", "release", "--dry-run"],
+        &["restack", &up, "--onto", "release", "--dry-run"],
         0,
     );
     assert_eq!(plan["outcome"], "planned", "{plan}");
     assert_eq!(reference(&fx, &up, "meta"), meta);
 
-    change(&fx.path, &["set", &up, "--follows", "release"], 0);
+    change(&fx.path, &["restack", &up, "--onto", "release"], 0);
     assert_eq!(follows(&fx, &up), branch("refs/heads/release", "recorded"));
-    change(&fx.path, &["set", &up, "--follows", &low], 0);
+    change(&fx.path, &["restack", &up, "--onto", &low], 0);
     assert_eq!(follows(&fx, &up), on(&low, "recorded"));
-    let same = change(&fx.path, &["set", &up, "--follows", &low], 0);
-    assert_eq!(same["outcome"], "unchanged", "{same}");
-    change(&fx.path, &["set", &up, "--follows", "main"], 0);
+    let same = change(&fx.path, &["restack", &up, "--onto", &low], 0);
+    assert!(same["operation"].is_null(), "{same}");
+    change(&fx.path, &["restack", &up, "--onto", "main"], 0);
     assert_eq!(follows(&fx, &up), branch("refs/heads/main", "recorded"));
-    change(&fx.path, &["set", &up, "--follows", ""], 0);
-    assert_eq!(follows(&fx, &up), on(&low, "derived"));
 }
 
 #[test]
-fn set_refuses_itself_a_circle_and_a_name_of_nothing() {
+fn restack_refuses_itself_a_circle_and_a_name_of_nothing() {
     let fx = fixture();
     let (low, head) = saved(&fx, "low", None);
     let (up, top) = saved(&fx, "up", Some(&head));
@@ -154,7 +157,7 @@ fn set_refuses_itself_a_circle_and_a_name_of_nothing() {
         (&low, third.as_str(), "follows-cycle"),
         (&low, "no-such-thing", "unknown-follows"),
     ] {
-        let no = change(&fx.path, &["set", id, "--follows", value], 1);
+        let no = change(&fx.path, &["restack", id, "--onto", value], 1);
         assert_eq!(no["error"]["code"], code, "{value}: {no}");
         assert_eq!(state(&fx), before, "{value}");
     }
@@ -191,20 +194,22 @@ fn a_change_without_commits_of_its_own_is_not_the_one_below() {
 }
 
 #[test]
-fn removing_the_record_never_closes_a_circle() {
+fn set_follows_refuses_with_the_replacement_and_no_write() {
     let fx = fixture();
-    let (low, head) = saved(&fx, "low", None);
-    let (up, _) = saved(&fx, "up", Some(&head));
-    change(&fx.path, &["set", &up, "--follows", "main"], 0);
-    change(&fx.path, &["set", &low, "--follows", &up], 0);
+    let (a, _) = saved(&fx, "lower", None);
     let before = state(&fx);
-    let no = change(&fx.path, &["set", &up, "--follows", ""], 1);
-    assert_eq!(no["error"]["code"], "follows-cycle", "{no}");
+    let refused = change(&fx.path, &["set", &a, "--follows", "main"], 2);
+    assert!(
+        refused
+            .to_string()
+            .contains(&format!("stw change restack {a} --onto main")),
+        "{refused}"
+    );
     assert_eq!(state(&fx), before);
 }
 
 #[test]
-fn two_set_at_once_cannot_close_a_circle() {
+fn two_restack_at_once_cannot_close_a_circle() {
     let fx = fixture();
     let (one, _) = saved(&fx, "one", None);
     let (two, _) = saved(&fx, "two", None);
@@ -217,7 +222,7 @@ fn two_set_at_once_cannot_close_a_circle() {
         .stderr(Stdio::piped())
         .env("STW_UNDO_PAUSE_AT", "before-meta-ref")
         .env("STW_UNDO_PAUSE_FILE", &pause)
-        .args(["change", "set", &one, "--follows", &two, "--json"])
+        .args(["change", "restack", &one, "--onto", &two, "--json"])
         .spawn()
         .unwrap();
     let start = std::time::Instant::now();
@@ -229,20 +234,26 @@ fn two_set_at_once_cannot_close_a_circle() {
         .current_dir(&fx.path)
         .stdin(Stdio::null())
         .env("STW_CHANGE_MOVE_WAIT", "1")
-        .args(["change", "set", &two, "--follows", &one, "--json"])
+        .args(["change", "restack", &two, "--onto", &one, "--json"])
         .output()
         .unwrap();
     fs::write(&pause, "").unwrap();
     let out = first.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let no: Value = serde_json::from_slice(&second.stdout).unwrap();
-    assert_eq!(no["error"]["code"], "repository-busy", "{no}");
-    let later = change(&fx.path, &["set", &two, "--follows", &one], 1);
+    assert!(
+        matches!(
+            no["error"]["code"].as_str(),
+            Some("repository-busy" | "change-busy")
+        ),
+        "{no}"
+    );
+    let later = change(&fx.path, &["restack", &two, "--onto", &one], 1);
     assert_eq!(later["error"]["code"], "follows-cycle", "{later}");
 }
 
 #[test]
-fn set_names_the_changes_that_a_prefix_fits() {
+fn restack_names_the_changes_that_a_prefix_fits() {
     let fx = fixture();
     let (low, _) = saved(&fx, "low", None);
     let (up, _) = saved(&fx, "up", None);
@@ -255,7 +266,7 @@ fn set_names_the_changes_that_a_prefix_fits() {
         git(&fx.path, &["update-ref", &name, &at]);
     }
     let prefix = &low[..low.len() - 1];
-    let no = change(&fx.path, &["set", &up, "--follows", prefix], 1);
+    let no = change(&fx.path, &["restack", &up, "--onto", prefix], 1);
     assert_eq!(no["error"]["code"], "ambiguous-id", "{no}");
     assert!(text(&no["error"]["message"]).contains(&twin), "{no}");
 }
@@ -325,7 +336,7 @@ fn show_and_list_count_only_the_missing_work_of_the_target() {
         assert!(out.contains("behind 2"), "{out}");
     }
     git(&fx.path, &["branch", "side"]);
-    change(&fx.path, &["set", &up, "--follows", "side"], 0);
+    legacy_link(&fx, &up, "refs/heads/side");
     git(&fx.path, &["branch", "-d", "side"]);
     behind(&up, json!({"state": "unknown", "commits": null}));
     let out = String::from_utf8(stw(&fx.path, &["show", &up]).stdout).unwrap();
@@ -338,7 +349,7 @@ fn the_display_distinguishes_a_rewritten_and_a_closed_target() {
     let (low, _) = saved(&fx, "low", None);
     let (_, other) = saved(&fx, "other", None);
     let (up, _) = saved(&fx, "up", Some(&other));
-    change(&fx.path, &["set", &up, "--follows", &low], 0);
+    legacy_link(&fx, &up, &format!("change:{low}"));
     let check = |phase: &str| {
         let doc = change(&fx.path, &["show", &up], 0);
         assert_eq!(
@@ -382,7 +393,7 @@ fn the_branch_distance_starts_at_the_base_and_counts_every_merge_parent_once() {
     let fx = fixture();
     let (own, head) = saved(&fx, "own", None);
     git(&fx.path, &["branch", "topic", &head]);
-    change(&fx.path, &["set", &own, "--follows", "topic"], 0);
+    legacy_link(&fx, &own, "refs/heads/topic");
     let shown = || change(&fx.path, &["show", &own], 0)["change"]["behind"].clone();
     assert_eq!(shown(), json!({"state": "behind", "commits": 1}));
     commit(&fx.path, "new", "one\n", "independent");
@@ -482,8 +493,8 @@ fn the_same_tip_has_different_meanings_for_a_branch_and_a_lower_change() {
     let (first, _) = saved(&fx, "first", Some(&other));
     let (second, _) = saved(&fx, "second", Some(&other));
     git(&fx.path, &["branch", "side", &tip]);
-    change(&fx.path, &["set", &first, "--follows", "side"], 0);
-    change(&fx.path, &["set", &second, "--follows", &low], 0);
+    legacy_link(&fx, &first, "refs/heads/side");
+    legacy_link(&fx, &second, &format!("change:{low}"));
     let list = change(&fx.path, &["list"], 0);
     let rows = list["changes"].as_array().unwrap();
     let distance = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap()["behind"].clone();
@@ -492,4 +503,130 @@ fn the_same_tip_has_different_meanings_for_a_branch_and_a_lower_change() {
         distance(&second),
         json!({"state": "rewritten", "commits": null})
     );
+}
+
+#[test]
+fn onto_moves_the_selected_suffix_and_undo_restores_the_link() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    let (b, second) = saved(&fx, "middle", Some(&first));
+    let (c, third) = saved(&fx, "upper", Some(&second));
+    let (d, target) = saved(&fx, "other", None);
+    let head = |id: &str| {
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{id}/head")],
+        )
+    };
+    let preview = change(&fx.path, &["restack", &b, "--onto", &d, "--dry-run"], 0);
+    assert_eq!(preview["stack"], json!([b, c]));
+    assert_eq!(preview["follows"], on(&d, "recorded"));
+    assert_eq!(head(&b), second);
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    let moved = change(&fx.path, &["restack", &b, "--onto", &d], 0);
+    assert_eq!(head(&a), first);
+    assert_eq!(head(&d), target);
+    assert_eq!(
+        git(&fx.path, &["rev-parse", &format!("{}^", head(&b))]),
+        target
+    );
+    assert_eq!(
+        git(&fx.path, &["rev-parse", &format!("{}^", head(&c))]),
+        head(&b)
+    );
+    assert_eq!(follows(&fx, &b), on(&d, "recorded"));
+    change_undo(&fx, moved["operation"].as_str().unwrap());
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    assert_eq!(
+        git(&fx.path, &["rev-parse", &format!("{}^", head(&b))]),
+        first
+    );
+    assert_eq!(
+        git(&fx.path, &["rev-parse", &format!("{}^{{tree}}", head(&c))]),
+        git(&fx.path, &["rev-parse", &format!("{third}^{{tree}}")])
+    );
+}
+
+fn change_undo(fx: &Fx, id: &str) {
+    super::local_review_autocarry::run(&fx.path, "terra-1", &["undo", id], 0);
+}
+
+#[test]
+fn onto_can_change_just_the_record_and_undo_it() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    git(&fx.path, &["branch", "side", &first]);
+    let (b, second) = saved(&fx, "upper", Some(&first));
+    let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
+    assert_eq!(follows(&fx, &b), branch("refs/heads/side", "recorded"));
+    change_undo(&fx, moved["operation"].as_str().unwrap());
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/changes/{b}/head")]
+        ),
+        second
+    );
+}
+
+#[test]
+fn repair_finds_the_parent_after_a_manual_rebase_and_refuses_two_matching_targets() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    let (b, _) = saved(&fx, "upper", Some(&first));
+    let (d, target) = saved(&fx, "other", None);
+    let doc = change(&fx.path, &["show", &b], 0);
+    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    git(&ws, &["rebase", "--onto", &target, &first]);
+    change(&ws, &["save", &b], 0);
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    git(&fx.path, &["branch", "alias", &target]);
+    let no = change(&fx.path, &["repair", &b], 1);
+    assert_eq!(no["error"]["code"], "ambiguous-base", "{no}");
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    git(&fx.path, &["branch", "-m", "alias", "other-name"]);
+    git(&fx.path, &["branch", "-f", "other-name", "main"]);
+    let plan = change(&fx.path, &["repair", &b, "--dry-run"], 0);
+    assert_eq!(plan["follows"], on(&d, "recorded"));
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    change(&fx.path, &["repair", &b], 0);
+    assert_eq!(follows(&fx, &b), on(&d, "recorded"));
+}
+
+#[test]
+fn onto_rejects_a_closed_target_without_touching_the_child() {
+    let fx = fixture();
+    let (a, _) = saved(&fx, "lower", None);
+    let (b, _) = saved(&fx, "upper", None);
+    change(&fx.path, &["abandon", &a], 0);
+    let before = state(&fx);
+    let no = change(&fx.path, &["restack", &b, "--onto", &a], 1);
+    assert!(
+        no["error"]["message"].as_str().unwrap().contains(&a),
+        "{no}"
+    );
+    assert_eq!(state(&fx), before);
+}
+
+#[test]
+fn onto_previews_and_keeps_a_conflict_against_a_branch() {
+    let fx = fixture();
+    let (a, _) = saved(&fx, "file", None);
+    git(&fx.path, &["checkout", "-qb", "release"]);
+    commit(&fx.path, "file", "other\n", "Upstream");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let before = state(&fx);
+    let plan = change(
+        &fx.path,
+        &["restack", &a, "--onto", "release", "--dry-run"],
+        0,
+    );
+    assert_eq!(plan["conflicts"][0]["path"], "file", "{plan}");
+    assert_eq!(state(&fx), before);
+    let moved = change(&fx.path, &["restack", &a, "--onto", "release"], 0);
+    assert_eq!(moved["conflicts"], plan["conflicts"]);
+    assert_eq!(follows(&fx, &a), branch("refs/heads/release", "recorded"));
+    change_undo(&fx, moved["operation"].as_str().unwrap());
+    assert_eq!(follows(&fx, &a), branch("refs/heads/main", "recorded"));
 }

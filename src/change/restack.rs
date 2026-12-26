@@ -20,6 +20,7 @@ struct Stack {
     ids: Vec<String>,
     left_behind: Vec<String>,
     branch: String,
+    link: Option<String>,
     tip: ObjectId,
 }
 
@@ -33,7 +34,10 @@ fn problem(cid: &str, code: &'static str, cause: &str) -> Refusal {
 
 /// Discover both sides of the requested Change. Only follow recorded or
 /// unambiguous links. Two children cannot be replayed as one sequence.
-fn discover(ctx: &Ctx, cid: &str) -> Result<Stack> {
+fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
+    let selected = onto
+        .map(|typed| follows::resolve(ctx, cid, typed))
+        .transpose()?;
     let mut above: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut targets = BTreeMap::new();
     for id in ctx.ids(LIVE)? {
@@ -47,54 +51,65 @@ fn discover(ctx: &Ctx, cid: &str) -> Result<Stack> {
     }
     let mut cursor = cid.to_owned();
     let mut seen = BTreeSet::new();
-    let branch = loop {
-        if !seen.insert(cursor.clone()) {
-            return Err(problem(
-                &cursor,
-                "follows-cycle",
-                "break the follows cycle with stw change set",
-            ));
+    let branch = if let Some(target) = &selected {
+        match target {
+            Target::Branch(name) => name.clone(),
+            Target::Change(id) => {
+                let below = ctx.load(id)?;
+                super::require_open(&below)?;
+                format!("{LIVE}{id}/head")
+            }
         }
-        match targets.get(&cursor) {
-            Some(Target::Branch(name)) => break name.clone(),
-            Some(Target::Change(parent)) => {
-                let below = ctx.load(parent)?;
-                if !below.closed {
-                    cursor = parent.clone();
-                    continue;
-                }
-                if below.status() == "landed" {
-                    if let Some(name) = below
-                        .facts("closed")
-                        .last()
-                        .and_then(|f| f["proof"]["target_ref"].as_str())
-                    {
-                        break name.to_string();
-                    }
-                }
+    } else {
+        loop {
+            if !seen.insert(cursor.clone()) {
                 return Err(problem(
                     &cursor,
-                    "base-not-landed",
-                    &format!("check the closed Change {parent} and set --follows BRANCH"),
+                    "follows-cycle",
+                    "break the follows cycle with stw change restack ID --onto BRANCH",
                 ));
             }
-            None => {
-                let mut choices = Vec::new();
-                for name in super::defaults::default_names(ctx)? {
-                    if ctx.reference(&format!("refs/heads/{name}"))?.is_some()
-                        && !choices.contains(&name)
-                    {
-                        choices.push(name);
+            match targets.get(&cursor) {
+                Some(Target::Branch(name)) => break name.clone(),
+                Some(Target::Change(parent)) => {
+                    let below = ctx.load(parent)?;
+                    if !below.closed {
+                        cursor = parent.clone();
+                        continue;
                     }
-                }
-                if choices.len() != 1 {
+                    if below.status() == "landed" {
+                        if let Some(name) = below
+                            .facts("closed")
+                            .last()
+                            .and_then(|f| f["proof"]["target_ref"].as_str())
+                        {
+                            break name.to_string();
+                        }
+                    }
                     return Err(problem(
                         &cursor,
-                        "unknown-base",
-                        "set --follows BRANCH to name the branch below the stack",
+                        "base-not-landed",
+                        &format!("check the closed Change {parent} and restack ID --onto BRANCH"),
                     ));
                 }
-                break choices.remove(0);
+                None => {
+                    let mut choices = Vec::new();
+                    for name in super::defaults::default_names(ctx)? {
+                        if ctx.reference(&format!("refs/heads/{name}"))?.is_some()
+                            && !choices.contains(&name)
+                        {
+                            choices.push(name);
+                        }
+                    }
+                    if choices.len() != 1 {
+                        return Err(problem(
+                            &cursor,
+                            "unknown-base",
+                            "restack ID --onto BRANCH to name the branch below the stack",
+                        ));
+                    }
+                    break choices.remove(0);
+                }
             }
         }
     };
@@ -140,7 +155,15 @@ fn discover(ctx: &Ctx, cid: &str) -> Result<Stack> {
             }
         }
     }
-    let target = land::target(ctx, Some(&branch))?;
+    let target = if let Some(Target::Change(id)) = &selected {
+        land::Target {
+            refname: branch.clone(),
+            name: id.clone(),
+            local: false,
+        }
+    } else {
+        land::target(ctx, Some(&branch))?
+    };
     let tip = ctx.reference(&target.refname)?.ok_or_else(|| {
         problem(
             cid,
@@ -152,11 +175,13 @@ fn discover(ctx: &Ctx, cid: &str) -> Result<Stack> {
         ids,
         left_behind,
         branch: target.refname,
+        link: selected.map(|t| t.value()),
         tip,
     })
 }
 
 struct Member {
+    link: Option<String>,
     change: Change,
     ws: PathBuf,
     admin: PathBuf,
@@ -216,13 +241,24 @@ fn inspect(ctx: &Ctx, stack: &Stack, enabled: bool) -> Result<Vec<Member>> {
                 lower.head,
             )
         } else {
-            (land::target(ctx, Some(&stack.branch))?, stack.tip)
+            (
+                land::Target {
+                    name: stack.branch.clone(),
+                    refname: stack.branch.clone(),
+                    local: stack.branch.starts_with("refs/heads/"),
+                },
+                stack.tip,
+            )
         };
-        super::rebase::require_clear(ctx, &update.change, &target, tip)?;
+        let explicit = members.is_empty() && stack.link.is_some();
+        if !explicit {
+            super::rebase::require_clear(ctx, &update.change, &target, tip)?;
+        }
         let base = update.change.base()?;
         // A fast-forward would retain the commits between tip and base.
         // Restack always replays just base..head when the parent moves.
-        if base != tip
+        if !explicit
+            && base != tip
             && is_ancestor(&ctx.repo, tip, base)?
             && super::proof::proof(ctx, base, tip)?.is_err()
         {
@@ -245,6 +281,10 @@ fn inspect(ctx: &Ctx, stack: &Stack, enabled: bool) -> Result<Vec<Member>> {
             }
         }
         members.push(Member {
+            link: stack
+                .link
+                .clone()
+                .filter(|v| members.is_empty() && change.value(follows::KIND) != Some(v.as_str())),
             later: Vec::new(),
             source: (base, update.change.head),
             change: update.change,
@@ -347,6 +387,9 @@ fn replay_above(
 fn access(ctx: &Ctx, stack: &Stack) -> Result<Vec<super::store::Lock>> {
     super::run::room_for_locks();
     let mut keys = stack.ids.clone();
+    if let Some(id) = super::stand::stand_change(&stack.branch) {
+        keys.push(id.to_owned());
+    }
     keys.sort();
     keys.iter().map(|cid| ctx.lock(cid)).collect()
 }
@@ -475,6 +518,10 @@ fn stage(
             .map(|one| one.record.commit.to_string())
             .collect::<Vec<_>>());
     }
+    if let Some(link) = &member.link {
+        edge["prior_link"] = json!(change.value(follows::KIND).unwrap_or(""));
+        update.change.add_fact(follows::KIND, json!({"v":link}));
+    }
     update.change.add_fact("edge", edge);
     if let Some(done) = done {
         update.mark_resolved(done);
@@ -532,6 +579,21 @@ fn publish(
 ) -> Result<Option<String>> {
     let _repo = ctx.repo_lock()?;
     stable(ctx, stack, members, enabled)?;
+    if let Some(link) = &stack.link {
+        let fresh = Ctx::open(&ctx.top)?;
+        let current = discover(
+            &fresh,
+            &stack.ids[0],
+            Some(link.trim_start_matches("change:")),
+        )?;
+        if current.branch != stack.branch || current.tip != stack.tip || current.ids != stack.ids {
+            return Err(problem(
+                &stack.ids[0],
+                "stack-moved",
+                "preview the new stack again",
+            ));
+        }
+    }
     if let Some(mut objects) = mem.objects.take_object_memory() {
         for (_, (kind, data)) in objects.drain() {
             ctx.repo
@@ -560,10 +622,8 @@ fn publish_members(
         .iter()
         .filter(|one| one.head != one.change.head)
         .collect();
-    if moves.is_empty() {
-        return Ok(None);
-    }
-    let planned: Vec<_> = moves
+    let mut edits = Vec::new();
+    let mut planned: Vec<_> = moves
         .iter()
         .map(|one| journal::Planned {
             name: format!("{LIVE}{}/head", one.change.id),
@@ -574,6 +634,28 @@ fn publish_members(
             kind: Some(journal::RefKind::Stand),
         })
         .collect();
+    // A different name can identify the same commit. In that case the
+    // journal needs only the record, with its exact old and new values.
+    if let Some(one) = members.first().filter(|m| m.head == m.change.head) {
+        if let Some(link) = &one.link {
+            let mut updated = one.change.clone();
+            updated.add_fact(follows::KIND, json!({"v":link}));
+            let meta = ctx.write_record(&updated.meta)?;
+            let name = format!("{LIVE}{}/meta", updated.id);
+            edits.push((name.clone(), updated.meta_oid, Some(meta)));
+            planned.push(journal::Planned {
+                name,
+                before: updated.meta_oid,
+                after: Some(meta),
+                moved: false,
+                worktree: String::new(),
+                kind: Some(journal::RefKind::Meta),
+            });
+        }
+    }
+    if planned.is_empty() {
+        return Ok(None);
+    }
     if !journal::run_fits(&planned) {
         return Err(problem(
             &ids[0],
@@ -583,7 +665,6 @@ fn publish_members(
     }
     let action = if done.is_some() { "resolve" } else { "restack" };
     let operation = journal::new_id(action);
-    let mut edits = Vec::new();
     for one in &moves {
         let solved = done.filter(|_| one.change.id == members[0].change.id);
         stage(ctx, one, ids, &operation, solved, &mut edits)?;
@@ -593,6 +674,7 @@ fn publish_members(
     record
         .prepare_refs(&ctx.repo, &planned)
         .map_err(|e| Refusal::failed(format!("journal: {e}")))?;
+    journal::pause_point("before-meta-ref");
     journal::kill_point("run-after-journal");
     let result = ctx.update_refs_for(&edits, action);
     let finish = match &result {
@@ -635,9 +717,15 @@ fn local_move(one: &Member) -> super::autostash::Move<'_> {
     }
 }
 
-pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool, enabled: bool) -> Result<Report> {
+pub(super) fn run(
+    ctx: &Ctx,
+    typed: &str,
+    onto: Option<&str>,
+    dry_run: bool,
+    enabled: bool,
+) -> Result<Report> {
     let cid = ctx.resolve_for_write(typed)?;
-    let stack = discover(ctx, &cid)?;
+    let stack = discover(ctx, &cid, onto)?;
     let mut members = inspect(ctx, &stack, enabled)?;
     let preview = replay(ctx, &stack, &mut members, true)?;
     preflight(ctx, &preview, &members)?;
@@ -648,6 +736,16 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool, enabled: bool) -> Resul
     }
     let mut report = Report::new(if dry_run { "planned" } else { "done" });
     report.field("stack", json!(stack.ids));
+    if let Some(link) = &stack.link {
+        let mut planned = members[0].change.clone();
+        planned.add_fact(follows::KIND, json!({"v":link}));
+        let edge = follows::json(ctx, &planned);
+        report.text.push_str(&format!(
+            "{cid} follows {}\n",
+            edge["value"].as_str().unwrap_or_default()
+        ));
+        report.field("follows", edge);
+    }
     report.field("left_behind", json!(stack.left_behind));
     if !stack.left_behind.is_empty() {
         let warning = format!("{} stay on the earlier base", stack.left_behind.join(", "));
@@ -672,7 +770,7 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool, enabled: bool) -> Resul
         }
         let _locks = access(ctx, &stack)?;
         let again = Ctx::open(&ctx.top)?;
-        let current = discover(&again, &cid)?;
+        let current = discover(&again, &cid, onto)?;
         if current.ids != stack.ids
             || current.left_behind != stack.left_behind
             || current.tip != stack.tip
@@ -746,11 +844,19 @@ pub(super) fn run(ctx: &Ctx, typed: &str, dry_run: bool, enabled: bool) -> Resul
         report.field("conflicts", json!(conflicts));
         if dry_run {
             report.text.push_str("nothing was written\n");
-            report.next(format!("stw change restack {cid}"), "apply this stack");
+            let suffix = onto.map(|v| format!(" --onto {v}")).unwrap_or_default();
+            report.next(
+                format!("stw change restack {cid}{suffix}"),
+                "apply this stack",
+            );
             return Ok(report);
         }
         if let Some(operation) = publish(&again, &stack, &members, mem, enabled, &mut report)? {
-            report.writes = vec!["local-ref", "file", "worktree"];
+            report.writes = if members.iter().all(|m| m.head == m.change.head) {
+                vec!["local-ref"]
+            } else {
+                vec!["local-ref", "file", "worktree"]
+            };
             let fresh = Ctx::open(&ctx.top)?;
             let mut carries = BTreeMap::new();
             for one in members.iter().filter(|one| one.head != one.change.head) {
@@ -893,6 +999,7 @@ pub(super) fn resume_checkouts(
             original.local.remove(super::resolve::NOTE);
         }
         waiting.push(Member {
+            link: None,
             change: original,
             ws: ws.to_path_buf(),
             admin: admin.to_path_buf(),
@@ -1062,6 +1169,7 @@ pub(super) fn continue_above(
             later.push((saved, change.head));
         }
         members.push(Member {
+            link: None,
             source,
             later,
             derived: None,
@@ -1109,6 +1217,7 @@ impl Continuation {
         self.members.insert(
             0,
             Member {
+                link: None,
                 later: Vec::new(),
                 source: (owner.base()?, owner.head),
                 change: first,

@@ -72,7 +72,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
+    /// Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
     Set {
         /// Change id or a unique prefix of at least 4 characters
         id: String,
@@ -85,8 +85,7 @@ pub(super) enum ChangeCommand {
         /// Topic: a short slug such as stack-1
         #[arg(long, value_name = "NAME")]
         topic: Option<String>,
-        /// What the change sits on: a branch or another change; an empty value goes back to what its base says
-        #[arg(long, value_name = "BRANCH|ID")]
+        #[arg(long, hide = true, value_name = "BRANCH|ID")]
         follows: Option<String>,
         /// Postpone the change, with a short reason; save, rewrite reword, review start and land refuse it until --no-postponed
         #[arg(long, value_name = "REASON", conflicts_with = "no_postponed")]
@@ -112,7 +111,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes a change: judge the stored edges again and mark those that replaced their old head
+    /// Changes a change: check rewrite edges and repair an unambiguous base link after a manual rebase and save
     Repair {
         /// Change id or a unique prefix of at least 4 characters [default: that of the current worktree]
         id: Option<String>,
@@ -213,7 +212,10 @@ pub(super) enum ChangeCommand {
         local: super::autostash::Options,
         /// Any Change of the stack or its unique prefix
         id: String,
-        /// Compute the whole stack without moving refs or files
+        /// Move this Change and its successors onto an open Change or branch and record the new base
+        #[arg(long, value_name = "ID|BRANCH")]
+        onto: Option<String>,
+        /// Preview the moves, new link and conflicts without changing refs or files
         #[arg(long)]
         dry_run: bool,
     },

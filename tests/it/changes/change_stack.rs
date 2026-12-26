@@ -1209,7 +1209,7 @@ fn restack_refuses_to_drop_a_foreign_commit_between_two_members() {
     let extra = commit(&fx.path, "mine", "keep me\n", "No Change");
     git(&fx.path, &["checkout", "-q", "main"]);
     let (b, b_ws, second) = above(&fx, &extra, "upper");
-    change(&fx.path, &["set", &b, "--follows", &a], 0);
+    super::change_follows::legacy_link(&fx, &b, &format!("change:{a}"));
     commit(&fx.path, "upstream", "updated\n", "Target");
     let refused = change(&fx.path, &["restack", &b], 1);
     assert_eq!(refused["error"]["code"], "base-not-landed", "{refused}");
@@ -1539,7 +1539,7 @@ fn restack_rechecks_the_target_and_links_after_the_plan_before_writing() {
         let (reference, replacement) = if relink {
             let name = format!("refs/stw/changes/{b}/meta");
             let old = git(&fx.path, &["rev-parse", &name]);
-            change(&fx.path, &["set", &b, "--follows", "main"], 0);
+            super::change_follows::legacy_link(&fx, &b, "refs/heads/main");
             let fresh = git(&fx.path, &["rev-parse", &name]);
             git(&fx.path, &["update-ref", &name, &old]);
             (name, fresh)
@@ -1714,7 +1714,7 @@ fn restack_done_leaves_a_closed_or_relinked_top_behind_and_names_it() {
         if close {
             change(&fx.path, &["abandon", &c], 0);
         } else {
-            change(&fx.path, &["set", &c, "--follows", "main"], 0);
+            super::change_follows::legacy_link(&fx, &c, "refs/heads/main");
         }
         change(&fx.path, &["resolve", &a], 0);
         super::change_resolve::solve(&a_ws, "lower", "solved\n");

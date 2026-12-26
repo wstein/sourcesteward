@@ -52,16 +52,19 @@ pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
             ));
         }
     };
-    let (next, healed) = edges::repair(ctx, &change, &edges::reflog(&admin))?;
+    let (mut next, healed) = edges::repair(ctx, &change, &edges::reflog(&admin))?;
+    let _repo = (!dry_run).then(|| ctx.repo_lock()).transpose()?;
+    let relinked = super::follows::repair_link(ctx, &mut next)?;
+    let unchanged = healed.is_empty() && !relinked;
     let before = heads_text(ctx, &change);
     let after = heads_text(ctx, &next);
-    let mut report = Report::new(match (healed.is_empty(), dry_run) {
+    let mut report = Report::new(match (unchanged, dry_run) {
         (true, _) => "unchanged",
         (false, true) => "planned",
         (false, false) => "done",
     });
     let mut stored = change.clone();
-    if !healed.is_empty() && !dry_run {
+    if !unchanged && !dry_run {
         let meta = ctx.write_record(&next.meta)?;
         ctx.update_refs_for(
             &[(format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta))],
@@ -103,6 +106,19 @@ pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
         });
         text
     };
+    if relinked {
+        let link = super::follows::json(ctx, &next);
+        if healed.is_empty() {
+            report.text.clear();
+        }
+        let _ = writeln!(
+            report.text,
+            "{} {cid}: follows {}",
+            if dry_run { "would repair" } else { "repaired" },
+            link["value"].as_str().unwrap_or_default()
+        );
+        report.field("follows", link);
+    }
     if after.len() > 1 {
         let _ = writeln!(
             report.text,

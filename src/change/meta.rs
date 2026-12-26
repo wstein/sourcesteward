@@ -267,22 +267,6 @@ fn rename(change: &mut Change, name: Option<&str>) -> bool {
     true
 }
 
-/// Record what the Change follows; an empty value removes the record. Returns whether a fact was appended.
-fn follow(ctx: &Ctx, change: &mut Change, typed: &str) -> Result<bool> {
-    let value = match typed {
-        "" => String::new(),
-        typed => super::follows::resolve(ctx, &change.id, typed)?.value(),
-    };
-    if change.value(super::follows::KIND).unwrap_or("") == value {
-        return Ok(false);
-    }
-    if value.is_empty() {
-        super::follows::check_removal(ctx, change)?;
-    }
-    add_capped(change, super::follows::KIND, &value);
-    Ok(true)
-}
-
 /// Record a value: no fact when nothing changes. Returns whether a fact was appended.
 pub(super) fn record(change: &mut Change, wi: Option<&str>, topic: Option<&str>) -> bool {
     let mut changed = false;
@@ -311,11 +295,18 @@ pub(super) fn run(
     postponed: Option<Option<String>>,
     dry_run: bool,
 ) -> Result<Report> {
+    if let Some(target) = follows {
+        return Err(Refusal::usage(
+            "removed-follows",
+            "--follows has moved to change restack --onto",
+            format!("stw change restack {typed} --onto {target}"),
+        ));
+    }
     let unnamed = name.is_none() && wi.is_none() && topic.is_none() && follows.is_none();
     if unnamed && postponed.is_none() {
         return Err(Refusal::usage(
             "usage",
-            "name --name TEXT, --wi ID, --topic NAME (an empty value removes these two), --follows BRANCH|ID, --postponed REASON or --no-postponed",
+            "name --name TEXT, --wi ID, --topic NAME (an empty value removes these two), --postponed REASON or --no-postponed",
             "stw change set --help",
         ));
     }
@@ -348,22 +339,13 @@ pub(super) fn run(
     let (cid, _lock) = open_change(ctx, typed)?;
     let change = ctx.load(&cid)?;
     require_open(&change)?;
-    // two `set` at once could each pass the check for a circle and close one together
-    let _repository = match follows {
-        Some(_) => Some(ctx.repo_lock()?),
-        None => None,
-    };
     let mut updated = change.clone();
     let renamed = rename(&mut updated, name.as_deref());
-    let followed = match follows {
-        Some(typed) => follow(ctx, &mut updated, typed)?,
-        None => false,
-    };
     let recorded = record(&mut updated, wi, topic);
     let rested = postponed
         .as_ref()
         .is_some_and(|reason| postpone(&mut updated, reason.as_deref()));
-    let changed = recorded || renamed || rested || followed;
+    let changed = recorded || renamed || rested;
     let outcome = if !changed {
         "unchanged"
     } else if dry_run {
@@ -390,11 +372,6 @@ pub(super) fn run(
         },
         tag(&doc["work_item"], &doc["topic"])
     );
-    if followed {
-        if let Some(line) = super::follows::line(&doc["follows"]) {
-            report.text.push_str(&format!("follows {line}\n"));
-        }
-    }
     if renamed && !dry_run {
         report.text.push_str(RENAME_NOTE);
     }

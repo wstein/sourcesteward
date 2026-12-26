@@ -8,6 +8,9 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local.
+Use `restack ID --onto ID|BRANCH --dry-run` to preview a new lower change or branch and conflicts.
+Without `--dry-run`, the target stays put. One undo restores both the old link and the commits.
+`repair ID` can correct a stale link after a manual rebase and save. Multiple matches stop the repair.
 `restack ID` moves the line of Changes below and above ID onto its branch, bottom first. Name a leaf at a fork.
 It names siblings left behind before moving the stack. `--dry-run` previews it. One `stw undo` takes the stack back.
 `rebase ID` replays the saved commits onto the branch or Change it follows. `--onto BRANCH` overrides that for one run.
@@ -45,8 +48,8 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
-A change follows what it sits on: a default branch or the change below it. `start` records it, `set ID --follows BRANCH|ID`
-changes it (an empty value goes back to what the base says), and `show` and `list --json` give it as `follows`; `(derived)`
+A change follows what it sits on: a default branch or the change below it. `start` records it, `restack ID --onto ID|BRANCH`
+moves this change and its successors and updates the link in one operation, and `show` and `list --json` give it as `follows`; `(derived)`
 marks what no record says and was read from the base.
 `set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
 stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,

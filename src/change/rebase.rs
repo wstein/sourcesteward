@@ -41,7 +41,7 @@ fn onto_target(ctx: &Ctx, change: &Change, onto: Option<&str>) -> Result<Target>
                 return Err(Refusal::new(
                     "follows-cycle",
                     format!("{cid} cannot follow itself"),
-                    format!("stw change set {cid} --follows BRANCH"),
+                    format!("stw change restack {cid} --onto BRANCH"),
                 ));
             }
             if !below.closed {

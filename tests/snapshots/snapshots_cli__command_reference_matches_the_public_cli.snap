@@ -2057,9 +2057,9 @@ Usage: stw change [OPTIONS] [COMMAND]
 
 Commands:
   start             Changes the repository: a new change and its detached worktree in .worktrees/
-  set               Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
+  set               Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
   save              Changes a change: record the head of its worktree (commit, amend, rebase, rewrite); a pure rebase carries the CLEAR
-  repair            Changes a change: judge the stored edges again and mark those that replaced their old head
+  repair            Changes a change: check rewrite edges and repair an unambiguous base link after a manual rebase and save
   hook              Manage the optional commit-msg hook that adds Stw-Id in a Change worktree
   commit            Changes the worktree: commit staged files with the Change's Stw-Id trailer
   absorb            Changes the worktree or your own branch: fold the staged changes into your own commits (a plan; --apply folds)
@@ -2109,6 +2109,9 @@ moves the local target to it, fast-forward only, after a rebase when the target 
 changes nothing: run `save` before a rebase by hand that may conflict. It never pushes. `publish` pushes
 one work head to an explicitly named remote branch (--branch NAME) and creates no local branch;
 refs/stw/ stays local.
+Use `restack ID --onto ID|BRANCH --dry-run` to preview a new lower change or branch and conflicts.
+Without `--dry-run`, the target stays put. One undo restores both the old link and the commits.
+`repair ID` can correct a stale link after a manual rebase and save. Multiple matches stop the repair.
 `restack ID` moves the line of Changes below and above ID onto its branch, bottom first. Name a leaf at a fork.
 It names siblings left behind before moving the stack. `--dry-run` previews it. One `stw undo` takes the stack back.
 `rebase ID` replays the saved commits onto the branch or Change it follows. `--onto BRANCH` overrides that for one run.
@@ -2146,8 +2149,8 @@ Use `commit` to author commits with that trailer and `check --base SHA` to verif
 Use `label ID add|rm|list` for local categories; `list --label LABEL` filters Changes.
 `start --wi ID --topic NAME` and `set ID --wi ID --topic NAME` record the work item (`WI-<digits>`, leading zeros removed, or `<owner>/<repo>#<n>`) and a topic slug of a change (an empty value removes);
 `list --wi ID --topic NAME` filters. Both are facts of the record, never a commit trailer.
-A change follows what it sits on: a default branch or the change below it. `start` records it, `set ID --follows BRANCH|ID`
-changes it (an empty value goes back to what the base says), and `show` and `list --json` give it as `follows`; `(derived)`
+A change follows what it sits on: a default branch or the change below it. `start` records it, `restack ID --onto ID|BRANCH`
+moves this change and its successors and updates the link in one operation, and `show` and `list --json` give it as `follows`; `(derived)`
 marks what no record says and was read from the base.
 `set ID --name TEXT` renames an open change (checked like `start --name`; never empty). Head, commits, CLEAR and votes
 stay; `show` lists the earlier names. `stw undo` does not take back a `set`: it takes the newest operation before it,
@@ -2224,7 +2227,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change set`
 
 ```text
-Changes a change: set its name or what it follows, postpone it, or set or remove its work item and topic (an empty value removes these two)
+Changes a change: set its name, postpone it, or set or remove its work item and topic (an empty value removes these two)
 
 Usage: stw change set [OPTIONS] <ID>
 
@@ -2241,9 +2244,6 @@ Options:
 
       --topic <NAME>
           Topic: a short slug such as stack-1
-
-      --follows <BRANCH|ID>
-          What the change sits on: a branch or another change; an empty value goes back to what its base says
 
       --postponed <REASON>
           Postpone the change, with a short reason; save, rewrite reword, review start and land refuse it until --no-postponed
@@ -2314,7 +2314,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change repair`
 
 ```text
-Changes a change: judge the stored edges again and mark those that replaced their old head
+Changes a change: check rewrite edges and repair an unambiguous base link after a manual rebase and save
 
 Usage: stw change repair [OPTIONS] [ID]
 
@@ -2767,8 +2767,11 @@ Options:
       --no-autostash
           Require clean worktrees even when rebase.autoStash is set
 
+      --onto <ID|BRANCH>
+          Move this Change and its successors onto an open Change or branch and record the new base
+
       --dry-run
-          Compute the whole stack without moving refs or files
+          Preview the moves, new link and conflicts without changing refs or files
 
       --json
           Print one JSON object instead of text

@@ -1384,6 +1384,17 @@ An older `stw` does not know these refusals.
 
 ## Move a stack together
 
+To put B on D and keep C above B, run `stw change restack B --onto D --dry-run`. The preview shows the new
+link and conflicts. Omit `--dry-run` to move B and C and record that B follows D. D and the Changes below B
+stay in place. A branch such as `--onto release` also works. A closed Change or a cycle stops the operation.
+When the commits already sit on the target, only the link changes. The printed `stw undo` takes back the
+link and the commits together. This replaces `change set --follows`.
+
+After a manual Git rebase and `stw change save B`, use `stw change repair B --dry-run` to compare the
+record with the parent of the Change's own commits. With one matching open Change or branch,
+`stw change repair B` corrects the link without replay. With several matches, name the intended one
+with `stw change restack B --onto ID` or `--onto BRANCH`.
+
 `stw change restack ID --dry-run` lists the Changes from bottom to top and previews their new heads.
 `stw change restack ID` saves outstanding commits, then replays the line onto the branch below it.
 If B and C both follow A, naming A leaves all three in place and asks which line to move.

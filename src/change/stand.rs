@@ -711,12 +711,20 @@ impl StandReturn {
                 new_base = Some(base);
             }
         }
-        next.add_fact(
-            "edge",
-            json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
+        let mut edge = json!({"old": change.head.to_string(), "new": to.to_string(), "kind": "undo",
                    "detected": false, "origin": "work", "supersedes": true,
-                   "restores": self.wanted.to_string(), "copies": copies}),
-        );
+                   "restores": self.wanted.to_string(), "copies": copies});
+        // Undo and redo alternate the recorded link with the saved stand.
+        if let Some(previous) = change
+            .facts("edge")
+            .filter(|f| oid(&f["new"]) == Some(change.head))
+            .last()
+            .and_then(|f| f["prior_link"].as_str())
+        {
+            edge["prior_link"] = json!(change.value(super::follows::KIND).unwrap_or(""));
+            next.add_fact(super::follows::KIND, json!({"v":previous}));
+        }
+        next.add_fact("edge", edge);
         // The base belongs to the new head, so record it after its edge.
         if let Some(base) = new_base {
             next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));

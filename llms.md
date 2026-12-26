@@ -8,6 +8,12 @@ the installed binary.
 - [Review and Watch guide](docs/review-and-watch.md) describes the Watch event stream, journal, review evidence and exit status.
 - [README](README.md) explains repository selection and workspace use.
 
+Before moving a Change, preview `stw change restack ID --onto ID|BRANCH --dry-run`.
+Inspect `follows`, `stack`, `moves` and `conflicts` in JSON. The named target stays put.
+Without `--dry-run` one operation changes the link and moves the selected Change and its successors.
+Use the returned undo command to restore both. After a manual rebase and save, preview
+`stw change repair ID --dry-run`. If several targets match, ask which to use.
+
 `stw message send|list|read` passes short messages between agents of one repository,
 for example `STW_AGENT=claude-1 stw message send --to codex-ws-w10 -m "..."`, answered
 with `stw message send --to claude-1 --reply-to MESSAGE`. Unread messages show in

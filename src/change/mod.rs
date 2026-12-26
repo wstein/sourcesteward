@@ -376,9 +376,12 @@ fn execute(
             })();
             with_autosave(result, saved)
         }
-        Some(ChangeCommand::Restack { id, dry_run, local }) => {
-            restack::run(&ctx, &id, dry_run, local.enabled(&ctx))
-        }
+        Some(ChangeCommand::Restack {
+            id,
+            onto,
+            dry_run,
+            local,
+        }) => restack::run(&ctx, &id, onto.as_deref(), dry_run, local.enabled(&ctx)),
         Some(ChangeCommand::Rebase {
             id,
             onto,

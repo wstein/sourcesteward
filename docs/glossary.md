@@ -20,7 +20,7 @@ The terms of `stw`, with one place each where the details are. A term marked **p
 - **finding**: a comment of a review on a line of the saved tree, with the severity `blocking`, `nit` or `info`. An open
   blocking finding keeps the Change from being approved. See [Review](working-model.md#review).
 - **follows**: what a Change sits on, a default branch or the Change below it. `stw change start` records it and
-  `stw change set ID --follows BRANCH|ID` changes it; for a record without it, it is read from the base and marked
+  `stw change restack ID --onto ID|BRANCH` changes it; for a record without it, it is read from the base and marked
   `derived`. No command rebases along it: see
   [A Change on top of another Change](worktrees-and-handoff.md#a-change-on-top-of-another-change).
 - **journal**: the records of the operations that `stw undo` can take back.
