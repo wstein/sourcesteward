@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "939ff38fa905b439ce7919fb6bd4888dd8ebb4e4",
+    "53929f0912af579bdf8d1be5f3e7aad896132b9d"
+  ],
+  "head": "939ff38fa905b439ce7919fb6bd4888dd8ebb4e4",
+  "id": "K7B462571RZV1",
+  "review": {
+    "head": "939ff38fa905b439ce7919fb6bd4888dd8ebb4e4",
+    "reviewer": "claude-rev-prodnit",
+    "verdict": "clear"
+  },
+  "v": 1
+}
