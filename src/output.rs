@@ -35,9 +35,17 @@ pub fn engine() -> String {
     format!("stw {}", version_text())
 }
 
-/// Version of this binary with the build revision, and the pinned gix: `0.7.0-dev+ab12cd34 (gitoxide 0.91.0)`.
+/// Build revision, pinned gix and target platform, e.g. `0.7.0-dev+ab12cd34 (gitoxide 0.91.0, linux arm64)`.
 pub fn version_text() -> String {
-    format!("{} (gitoxide {GIX_VERSION})", crate::version::full())
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!(
+        "{} (gitoxide {GIX_VERSION}, {} {arch})",
+        crate::version::full(),
+        std::env::consts::OS
+    )
 }
 
 /// One compact JSON document on stdout, newline-terminated.

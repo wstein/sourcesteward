@@ -228,16 +228,28 @@ fn json_names_why_pull_requests_were_not_read() {
     );
 }
 
-#[test]
-fn version_flag_names_the_build_revision_and_the_pinned_gix() {
+fn expected_engine() -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
     let version =
         stw::version::format_version(env!("CARGO_PKG_VERSION"), option_env!("STW_BUILD_REV"));
+    format!(
+        "stw {version} (gitoxide {}, {} {arch})",
+        stw::output::GIX_VERSION,
+        std::env::consts::OS
+    )
+}
+
+#[test]
+fn version_flag_names_the_build_revision_pinned_gix_and_platform() {
     for flag in ["--version", "-V"] {
         let o = stw(&[flag]);
         assert_eq!(code(&o), 0);
         assert_eq!(
             String::from_utf8(o.stdout).unwrap(),
-            format!("stw {version} (gitoxide {})\n", stw::output::GIX_VERSION),
+            format!("{}\n", expected_engine()),
             "{flag}"
         );
     }
@@ -245,12 +257,7 @@ fn version_flag_names_the_build_revision_and_the_pinned_gix() {
 
 #[test]
 fn engine_has_the_same_version_as_the_flag() {
-    let version =
-        stw::version::format_version(env!("CARGO_PKG_VERSION"), option_env!("STW_BUILD_REV"));
-    assert_eq!(
-        stw::output::engine(),
-        format!("stw {version} (gitoxide {})", stw::output::GIX_VERSION)
-    );
+    assert_eq!(stw::output::engine(), expected_engine());
 }
 
 #[test]
