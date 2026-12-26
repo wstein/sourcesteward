@@ -5,8 +5,6 @@ landing, without a topic branch.
 
 ## Highlights
 
-- `stw change repair --discard-head` prints a `git cherry-pick` command with the full discarded commit ID.
-  It works after the backup ref expires as long as Git still has the commits.
 - **Changes.** `stw change start` creates a Change in a detached worktree under `.worktrees/`. `save`, `commit`,
   `absorb`, `rewrite reword`, `prepare`, `publish`, `land`, `abandon` and `reopen` cover its life cycle.
   `land` moves the local target fast-forward only and never pushes.
@@ -84,6 +82,8 @@ See [Review and watch](review-and-watch.md).
   optional `commit-msg` hook. `commit` and `prepare` warn about malformed subjects and missing changelog trailers.
 - Commits written by `stw` are signed where Git is configured to sign.
 - `stw change repair` fixes the stored predecessor links of a Change and discards a stray second head.
+  `stw change repair --discard-head` prints a `git cherry-pick` command with the full discarded commit ID.
+  It works after the backup ref expires as long as Git still has the commits.
 - `stw change rebase` and `restack` keep the new base at names that two things need and record the other
   versions for resolution.
 - `stw change resolve` lists the files that rerere wrote, the files that still need edits and the command that
