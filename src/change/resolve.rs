@@ -582,22 +582,28 @@ impl Worktree {
         output_id(&self.git(WorktreeOp::WriteTree(index))?)
     }
 
-    /// Whether `git add` can reach `path`: it fails beyond a link or a file and in a repository.
-    fn closed_to_git(&self, path: &str) -> bool {
+    /// The first path Git cannot cross and its type.
+    fn obstruction<'a>(&self, path: &'a str) -> Option<(&'a str, std::fs::FileType)> {
         let ends = path
             .match_indices('/')
             .map(|(at, _)| at)
             .chain([path.len()]);
         for end in ends {
-            let one = self.path.join(&path[..end]);
-            match one.symlink_metadata() {
-                Err(_) => break,
-                Ok(found) if !found.is_dir() => return end < path.len(),
-                Ok(_) if is_repository(&one) => return true,
-                Ok(_) => {}
+            let prefix = &path[..end];
+            let one = self.path.join(prefix);
+            let found = one.symlink_metadata().ok()?;
+            if !found.is_dir() {
+                return (end < path.len()).then_some((prefix, found.file_type()));
+            }
+            if is_repository(&one) {
+                return Some((prefix, found.file_type()));
             }
         }
-        false
+        None
+    }
+
+    fn closed_to_git(&self, path: &str) -> bool {
+        self.obstruction(path).is_some()
     }
 
     /// The files of `paths` that stand in the folder and that neither `head` nor, with the same content, `result`
@@ -1059,17 +1065,36 @@ fn describe(
     for file in files {
         // A partial replay may have solved every block in just this file.
         // Solved text files still need no explicit path after --done.
+        let mut row = json!({"path": file.path, "markers": false});
         let state = file.view.as_ref().and_then(|document| {
             let path = worktree.path.join(&file.path);
-            if worktree.closed_to_git(&file.path)
-                || !path.symlink_metadata().is_ok_and(|m| m.is_file())
-            {
+            if let Some((parent, kind)) = worktree.obstruction(&file.path) {
+                if parent == file.path {
+                    row["non_regular"] = json!(true);
+                } else {
+                    row["blocked_parent"] = json!(parent);
+                    if !kind.is_dir() && !kind.is_symlink() {
+                        row["missing"] = json!(true);
+                    }
+                }
                 return None;
+            }
+            match path.symlink_metadata() {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => {
+                    row["non_regular"] = json!(true);
+                    return None;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    row["missing"] = json!(true);
+                    return None;
+                }
+                Err(_) => return None,
             }
             let bytes = std::fs::read(path).ok()?;
             Some(document.read_back(&bytes).map(|_| ()))
         });
-        let mut row = json!({"path": file.path, "markers": false});
+        let blocked;
         let action = match state {
             Some(Ok(())) => "check the solution",
             Some(Err(Refused::Open(_))) => {
@@ -1082,9 +1107,19 @@ fn describe(
             }
             None => {
                 named.push(shell_word(&file.path));
-                if file.view.is_some() {
-                    row["missing"] = json!(true);
-                    "missing or no longer a regular file; name it after --done"
+                if let Some(parent) = row["blocked_parent"].as_str() {
+                    blocked = format!(
+                        "blocked by {}; restore access to the folder and check the file before --done",
+                        display_text(parent)
+                    );
+                    &blocked
+                } else if row["missing"] == true {
+                    "missing; name it after --done"
+                } else if row["non_regular"] == true {
+                    "no longer a regular file; name it after --done"
+                } else if file.view.is_some() {
+                    row["unreadable"] = json!(true);
+                    "make the file readable and check it before --done"
                 } else {
                     "no marker blocks; make the file what it should be (or delete it) and name it after --done"
                 }

@@ -627,6 +627,69 @@ fn conflicts_of_two_commits_come_one_after_the_other_without_nested_markers() {
 }
 
 #[test]
+fn resolve_names_a_blocked_parent_separately() {
+    let (fx, id, ws) = cell("conflict", "file");
+    let folder = ws.join("a");
+    std::fs::create_dir(folder.join(".git")).unwrap();
+    let report = change(&fx.path, &["resolve", &id], 0);
+    let row = &report["files"][0];
+    assert_eq!(row["blocked_parent"], "a", "{report}");
+    assert!(row.get("non_regular").is_none(), "{report}");
+    assert!(row.get("missing").is_none(), "{report}");
+    let shown = text(&stw(&fx.path, &["resolve", &id]));
+    assert!(shown.contains("blocked by a"), "{shown}");
+    std::fs::rename(&folder, ws.join("original")).unwrap();
+    std::fs::write(&folder, "replacement").unwrap();
+    let report = change(&fx.path, &["resolve", &id], 0);
+    let row = &report["files"][0];
+    assert_eq!(row["blocked_parent"], "a", "{report}");
+    assert_eq!(row["missing"], true, "{report}");
+    assert!(row.get("non_regular").is_none(), "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_names_an_unreadable_view_and_requests_read_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    let path = ws.join("f");
+    let original = path.metadata().unwrap().permissions();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        std::fs::set_permissions(path, original).unwrap();
+        return;
+    }
+    let report = change(&fx.path, &["resolve", &id], 0);
+    let shown = text(&stw(&fx.path, &["resolve", &id]));
+    std::fs::set_permissions(path, original).unwrap();
+    assert_eq!(report["files"][0]["unreadable"], true, "{report}");
+    assert!(shown.contains("make the file readable"), "{shown}");
+}
+
+#[test]
+fn resolve_distinguishes_non_regular_paths_from_missing_files() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    let path = ws.join("f");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let report = change(&fx.path, &["resolve", &id], 0);
+    let row = &report["files"][0];
+    assert!(row.get("missing").is_none(), "{report}");
+    assert_eq!(row["non_regular"], true, "{report}");
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir(&path).unwrap();
+        std::os::unix::fs::symlink("absent", &path).unwrap();
+        let report = change(&fx.path, &["resolve", &id], 0);
+        let row = &report["files"][0];
+        assert!(row.get("missing").is_none(), "{report}");
+        assert_eq!(row["non_regular"], true, "{report}");
+    }
+}
+
+#[test]
 fn a_damaged_view_is_refused_and_nothing_is_written() {
     let (fx, id, ws) = conflicted();
     change(&fx.path, &["resolve", &id], 0);
