@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Change resolve distinguishes missing files, non-regular paths, blocked parent folders and unreadable files."
+  },
+  "commits": [
+    "c9f246c53bbe04f7a05f80ef56f4a61b5b5a41a9",
+    "8bab66fbd1e4390caa7cb26e86f38c223cb8eb0a"
+  ],
+  "head": "c9f246c53bbe04f7a05f80ef56f4a61b5b5a41a9",
+  "id": "YJFKRKS8QE5N9",
+  "review": {
+    "head": "c9f246c53bbe04f7a05f80ef56f4a61b5b5a41a9",
+    "reviewer": "claude-rev-prodnit2",
+    "verdict": "clear"
+  },
+  "v": 1
+}
