@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "The help for `stw change path` describes the Change ID and its minimum prefix length."
+  },
+  "commits": [
+    "52702a379976245c99bf75f5890f348c21bb2f93"
+  ],
+  "head": "52702a379976245c99bf75f5890f348c21bb2f93",
+  "id": "K8B8YQE1GEWKH",
+  "review": {
+    "head": "52702a379976245c99bf75f5890f348c21bb2f93",
+    "reviewer": "claude-rev-red181",
+    "verdict": "clear"
+  },
+  "v": 1
+}
