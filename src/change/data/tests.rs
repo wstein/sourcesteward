@@ -256,3 +256,15 @@ fn two_fetch_runs_allocate_different_namespaces() {
     assert_ne!(first, second);
     assert_ne!(prefix, other);
 }
+
+#[test]
+fn the_read_only_check_refuses_over_the_record_size_limit_like_an_append() {
+    let fx = Fixture::new();
+    let event = json!({"text": "x".repeat(600_000)});
+    ok(check_append(&fx.ctx, "changes", "big", &event));
+    ok(append(&fx.ctx, "changes", "big", &event));
+    let checked = check_append(&fx.ctx, "changes", "big", &event).unwrap_err();
+    let staged = stage_append(&fx.ctx, "changes", "big", &event).unwrap_err();
+    assert_eq!(checked.code, "invalid-data-record");
+    assert_eq!(checked.message, staged.message);
+}
