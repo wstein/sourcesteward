@@ -20,12 +20,12 @@ pub(crate) fn data(dir: &Path, args: &[&str], input: &str) -> (i32, Value) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // A refused append can exit before reading stdin. Check its response below.
+    let mut pipe = child.stdin.take().unwrap();
+    if let Err(error) = pipe.write_all(input.as_bytes()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
+    drop(pipe);
     let out = child.wait_with_output().unwrap();
     let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
     (out.status.code().unwrap(), doc)
