@@ -1,0 +1,25 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "b6b9d515998dd5c1de254d0004191c0ce5ccdb3e",
+    "cb35aa7f1ae8d93ea0cd8c8063136e89a9261cf6",
+    "ceb7c06cf435fc14078014cc215375ef69c40260",
+    "3f9d1da94cf366919b06598e1082c2c981eff9d3",
+    "63a704646542d6f854de953d8e329062f82463a2",
+    "509e3a36f18bababd684ebe2bdf41ab7405a3127",
+    "11df9a78ff7c28d29128fa7b3633eed685574817",
+    "4ea18b64b4959f9b2e4b2238c14df4c2e7eff450",
+    "fdb47625bb6e4b7bd57070144e001897a4533bf2",
+    "1718eed733b046a8cdf6485d048e09f2e655979b"
+  ],
+  "head": "b6b9d515998dd5c1de254d0004191c0ce5ccdb3e",
+  "id": "Z7NS2Q2RFWG83",
+  "review": {
+    "head": "b6b9d515998dd5c1de254d0004191c0ce5ccdb3e",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
