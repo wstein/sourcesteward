@@ -54,7 +54,17 @@ pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
     };
     let (mut next, healed) = edges::repair(ctx, &change, &edges::reflog(&admin))?;
     let _repo = (!dry_run).then(|| ctx.repo_lock()).transpose()?;
-    let relinked = super::follows::repair_link(ctx, &mut next)?;
+    // Independent rewrite evidence can still heal an edge when there is
+    // no safe choice of parent. Leave the link alone and name the problem.
+    let mut unlinked = None;
+    let relinked = match super::follows::repair_link(ctx, &mut next) {
+        Ok(done) => done,
+        Err(e) if !healed.is_empty() && matches!(e.code, "ambiguous-base" | "unknown-base") => {
+            unlinked = Some(e);
+            false
+        }
+        Err(e) => return Err(e),
+    };
     let unchanged = healed.is_empty() && !relinked;
     let before = heads_text(ctx, &change);
     let after = heads_text(ctx, &next);
@@ -106,6 +116,11 @@ pub fn run(ctx: &Ctx, typed: Option<&str>, dry_run: bool) -> Result<Report> {
         });
         text
     };
+    if let Some(e) = unlinked {
+        let _ = writeln!(report.text, "{}", e.message);
+        report.field("link_refusal", json!({"code":e.code,"message":e.message}));
+        report.next(e.next, "name the target explicitly");
+    }
     if relinked {
         let link = super::follows::json(ctx, &next);
         if healed.is_empty() {

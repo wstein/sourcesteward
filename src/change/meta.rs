@@ -296,6 +296,11 @@ pub(super) fn run(
     dry_run: bool,
 ) -> Result<Report> {
     if let Some(target) = follows {
+        let target = if target.is_empty() {
+            "ID|BRANCH"
+        } else {
+            target
+        };
         return Err(Refusal::usage(
             "removed-follows",
             "--follows has moved to change restack --onto",

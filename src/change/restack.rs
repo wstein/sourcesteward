@@ -143,6 +143,16 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
                 ids.push(cursor.clone());
             }
             many => {
+                if onto.is_some() {
+                    return Err(problem(
+                        &cursor,
+                        "branched-stack",
+                        &format!(
+                            "{} follow it. A fork cannot move together. Move each child first with stw change restack ID --onto BRANCH",
+                            many.join(", ")
+                        ),
+                    ));
+                }
                 return Err(problem(
                     &cursor,
                     "branched-stack",
@@ -151,7 +161,7 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
                         many.join(", "),
                         many[0]
                     ),
-                ))
+                ));
             }
         }
     }
@@ -251,6 +261,24 @@ fn inspect(ctx: &Ctx, stack: &Stack, enabled: bool) -> Result<Vec<Member>> {
             )
         };
         let explicit = members.is_empty() && stack.link.is_some();
+        // A new link can leave the recorded lower Changes behind. It
+        // cannot silently drop unrelated commits between them and the base.
+        if explicit {
+            let base = update.change.base()?;
+            if !is_ancestor(&ctx.repo, base, tip)? && super::proof::proof(ctx, base, tip)?.is_err()
+            {
+                let known = super::membership::Membership::read(ctx)?;
+                for commit in range_commits(&ctx.repo, base, tip)? {
+                    if known.of(ctx, commit)?.source > super::membership::Source::Saved {
+                        return Err(Refusal::new(
+                            "base-not-landed",
+                            format!("{cid}: no Change lists {commit} below the base. Save that work before moving the stack"),
+                            format!("git show {commit}"),
+                        ));
+                    }
+                }
+            }
+        }
         if !explicit {
             super::rebase::require_clear(ctx, &update.change, &target, tip)?;
         }

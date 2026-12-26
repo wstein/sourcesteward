@@ -1,4 +1,4 @@
-//! `follows`: what a Change sits on, recorded by `start` and `set`, and read from the base of older records.
+//! `follows`: what a Change sits on, recorded by `start`, `restack --onto` and `repair`, and read from the base of older records.
 use std::fs;
 use std::process::{Command, Stdio};
 
@@ -204,6 +204,13 @@ fn set_follows_refuses_with_the_replacement_and_no_write() {
             .to_string()
             .contains(&format!("stw change restack {a} --onto main")),
         "{refused}"
+    );
+    let empty = change(&fx.path, &["set", &a, "--follows", ""], 2);
+    assert!(
+        empty
+            .to_string()
+            .contains(&format!("stw change restack {a} --onto ID|BRANCH")),
+        "{empty}"
     );
     assert_eq!(state(&fx), before);
 }
@@ -629,4 +636,104 @@ fn onto_previews_and_keeps_a_conflict_against_a_branch() {
     assert_eq!(follows(&fx, &a), branch("refs/heads/release", "recorded"));
     change_undo(&fx, moved["operation"].as_str().unwrap());
     assert_eq!(follows(&fx, &a), branch("refs/heads/main", "recorded"));
+}
+
+#[test]
+fn onto_refuses_to_drop_work_that_no_change_owns() {
+    let fx = fixture();
+    let (_, first) = saved(&fx, "lower", None);
+    git(&fx.path, &["checkout", "-qb", "private", &first]);
+    let extra = commit(&fx.path, "mine", "keep me\n", "No Change");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let (b, _) = saved(&fx, "upper", Some(&extra));
+    let before = state(&fx);
+    for args in [
+        vec!["restack", &b, "--onto", "main", "--dry-run"],
+        vec!["restack", &b, "--onto", "main"],
+    ] {
+        let no = change(&fx.path, &args, 1);
+        assert_eq!(no["error"]["code"], "base-not-landed", "{no}");
+        assert_eq!(state(&fx), before);
+    }
+}
+
+#[test]
+fn onto_two_undos_and_redo_follow_the_restored_heads() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    let (b, _) = saved(&fx, "upper", Some(&first));
+    let (d, _) = saved(&fx, "other", None);
+    let moved = change(&fx.path, &["restack", &b, "--onto", &d], 0);
+    let doc = change(&fx.path, &["show", &d], 0);
+    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    commit(&ws, "later", "later\n", "More");
+    change(&ws, &["save", &d], 0);
+    let again = change(&fx.path, &["restack", &b], 0);
+    change_undo(&fx, again["operation"].as_str().unwrap());
+    change_undo(&fx, moved["operation"].as_str().unwrap());
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    super::local_review_autocarry::run(&fx.path, "terra-1", &["redo"], 0);
+    assert_eq!(follows(&fx, &b), on(&d, "recorded"));
+}
+
+#[test]
+fn repair_prefers_the_local_default_branch_even_after_it_advances() {
+    for (advance, remote) in [(true, false), (false, true), (true, true)] {
+        let fx = fixture();
+        let (_, first) = saved(&fx, "lower", None);
+        let (b, _) = saved(&fx, "upper", Some(&first));
+        let doc = change(&fx.path, &["show", &b], 0);
+        let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+        git(&ws, &["rebase", "--onto", "main", &first]);
+        change(&ws, &["save", &b], 0);
+        if remote {
+            git(
+                &fx.path,
+                &["update-ref", "refs/remotes/origin/main", "main"],
+            );
+        }
+        if advance {
+            commit(&fx.path, "later", "later\n", "More");
+        }
+        change(&fx.path, &["repair", &b], 0);
+        assert_eq!(follows(&fx, &b), branch("refs/heads/main", "recorded"));
+    }
+}
+
+#[test]
+fn onto_undo_after_resolution_restores_the_original_link() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    let (b, second) = saved(&fx, "file", Some(&first));
+    let (c, _) = saved(&fx, "upper", Some(&second));
+    git(&fx.path, &["checkout", "-qb", "release"]);
+    commit(&fx.path, "file", "other\n", "Upstream");
+    git(&fx.path, &["checkout", "-q", "main"]);
+    let moved = change(&fx.path, &["restack", &b, "--onto", "release"], 0);
+    change(&fx.path, &["resolve", &c], 0);
+    let doc = change(&fx.path, &["show", &b], 0);
+    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    super::change_resolve::solve(&ws, "file", "solved\n");
+    let done = change(&fx.path, &["resolve", &b, "--done"], 0);
+    change_undo(&fx, done["operation"].as_str().unwrap());
+    change_undo(&fx, moved["operation"].as_str().unwrap());
+    assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    super::local_review_autocarry::run(&fx.path, "terra-1", &["redo"], 0);
+    assert_eq!(follows(&fx, &b), branch("refs/heads/release", "recorded"));
+}
+
+#[test]
+fn onto_refuses_a_fork_without_suggesting_a_move_of_the_whole_line() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    saved(&fx, "left", Some(&first));
+    saved(&fx, "right", Some(&first));
+    let before = state(&fx);
+    let no = change(&fx.path, &["restack", &a, "--onto", "main"], 1);
+    assert_eq!(no["error"]["code"], "branched-stack");
+    assert!(
+        no["error"]["message"].as_str().unwrap().contains("--onto"),
+        "{no}"
+    );
+    assert_eq!(state(&fx), before);
 }

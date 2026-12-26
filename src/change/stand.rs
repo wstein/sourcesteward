@@ -717,9 +717,14 @@ impl StandReturn {
         // Undo and redo alternate the recorded link with the saved stand.
         if let Some(previous) = change
             .facts("edge")
-            .filter(|f| oid(&f["new"]) == Some(change.head))
+            .filter_map(|fact| {
+                let prior = fact["prior_link"].as_str()?;
+                let from = oid(&fact["new"])?;
+                let to = oid(&fact["old"])?;
+                (stands_for(&change, change.head, from) && stands_for(&change, self.wanted, to))
+                    .then_some(prior)
+            })
             .last()
-            .and_then(|f| f["prior_link"].as_str())
         {
             edge["prior_link"] = json!(change.value(super::follows::KIND).unwrap_or(""));
             next.add_fact(super::follows::KIND, json!({"v":previous}));

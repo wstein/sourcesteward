@@ -353,26 +353,36 @@ pub(super) fn repair_link(ctx: &Ctx, change: &mut Change) -> Result<bool> {
     if valid {
         return Ok(false);
     }
+    // Use the same ordered evidence as derive. A local default branch
+    // wins over its tracking ref, even when the branch advanced after save.
     let mut candidates = Vec::new();
-    if let Some(ids) = heads(ctx).get(&base) {
-        for id in ids {
-            if *id != change.id && !ctx.load(id)?.closed {
-                candidates.push(Target::Change(id.clone()));
+    if let Some((name, _)) = tips(ctx).iter().find(|(_, tip)| holds(ctx, *tip, base)) {
+        candidates.push(Target::Branch(name.clone()));
+    } else {
+        if let Some(ids) = heads(ctx).get(&base) {
+            for id in ids {
+                if *id != change.id && !ctx.load(id)?.closed {
+                    candidates.push(Target::Change(id.clone()));
+                }
+            }
+        }
+        for reference in ctx.repo.references()?.all()? {
+            let mut reference = reference.map_err(|e| Refusal::failed(e.to_string()))?;
+            let name = reference.name().as_bstr().to_string();
+            if (name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
+                && !name.ends_with("/HEAD")
+                && reference.peel_to_id()?.detach() == base
+            {
+                candidates.push(Target::Branch(name));
             }
         }
     }
-    for reference in ctx.repo.references()?.all()? {
-        let mut reference = reference.map_err(|e| Refusal::failed(e.to_string()))?;
-        let name = reference.name().as_bstr().to_string();
-        if (name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
-            && !name.ends_with("/HEAD")
-            && reference.peel_to_id()?.detach() == base
-        {
-            candidates.push(Target::Branch(name));
-        }
-    }
     let target = match candidates.as_slice() {
-        [] => return Ok(false),
+        [] => return Err(Refusal::new(
+            "unknown-base",
+            format!("{}: the saved link does not match {base}, and no open Change or branch names that base", change.id),
+            format!("stw change restack {} --onto ID|BRANCH", change.id),
+        )),
         [only] => only,
         _ => {
             return Err(Refusal::new(
