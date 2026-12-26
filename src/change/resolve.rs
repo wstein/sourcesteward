@@ -1104,6 +1104,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     let cid = change.id.clone();
     let worktree = Worktree::of(ctx, &change)?;
     let mut report = Report::new("opened");
+    report.field("resolved_by_rerere", json!(0));
     if let Some(note) = note {
         let (Some(at), Some(record)) = (oid(&note["commit"]), oid(&note["record"])) else {
             return Err(Refusal::failed(
@@ -1128,6 +1129,10 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
             .into_iter()
             .find(|one| one.commit == record)
             .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
+        if let Some(count) = note["reused"].as_u64() {
+            report.field("resolved_by_rerere", json!(count));
+            let _ = writeln!(report.text, "resolved by rerere: {count}");
+        }
         let files = files(ctx, &cid, &record, at)?;
         describe(&mut report, ctx, &cid, at, &files)?;
         return Ok(report);
@@ -1166,7 +1171,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     written_by(ctx, &cid, change.head, at)?;
     let ignored = land::ignored_in_the_way(ctx, &worktree.path, change.head, at)?;
     require_free(&cid, ignored, "stw change resolve")?;
-    let note = json!({"record": target.record.commit.to_string(), "commit": at.to_string(),
+    let mut note = json!({"record": target.record.commit.to_string(), "commit": at.to_string(),
                       "head": change.head.to_string()});
     set_note(ctx, &mut change, Some(note.clone()))?;
     journal::kill_point("resolve-open-after-note");
@@ -1174,14 +1179,56 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
         set_note(ctx, &mut change, None)?;
         return Err(refusal);
     }
-    if let Some(reused) = rerere::replay(ctx, &files) {
-        let count = reused.len();
-        let mut done = done(ctx, change, &note, &[], Some(reused))?;
-        done.field("resolved_by_rerere", json!(count));
-        let _ = writeln!(done.text, "resolved by rerere: {count}");
-        return Ok(done);
+    if let Some(reused) = rerere::replay(ctx, &target.record, &files) {
+        let count = reused.changed.len();
+        if !reused.complete {
+            // The session owns the marker view. Recheck that it still
+            // has no edits before replacing just the matching gaps.
+            land::require_prepare_worktree(
+                ctx,
+                &worktree.path,
+                &worktree.admin,
+                at,
+                &format!("stw change resolve {cid}"),
+            )?;
+            let paths = reused.changed.keys().cloned().collect();
+            let tree = replay_tree(ctx, tree_of(&ctx.repo, at)?, reused.changed)?;
+            worktree.git(WorktreeOp::ApplyAnswers {
+                source: hex(tree)?,
+                paths,
+            })?;
+            note["reused"] = json!(count);
+            set_note(ctx, &mut change, Some(note))?;
+            report.field("resolved_by_rerere", json!(count));
+            let _ = writeln!(report.text, "resolved by rerere: {count}");
+            describe(&mut report, ctx, &cid, at, &files)?;
+            return Ok(report);
+        }
+        match done(ctx, change, &note, &[], Some(reused.changed)) {
+            Ok(mut solved) => {
+                solved.field("resolved_by_rerere", json!(count));
+                let _ = writeln!(solved.text, "resolved by rerere: {count}");
+                return Ok(solved);
+            }
+            Err(reason) => {
+                // A failed attempt may already be publishing a solution.
+                // Only an unchanged opening note can still be edited.
+                let current = ctx.load(&cid)?;
+                if current.local.get(NOTE) != Some(&note) || worktree.head(ctx, &cid)? != at {
+                    return Err(reason);
+                }
+                report.field(
+                    "rerere_refusal",
+                    json!({"code": reason.code, "message": reason.message}),
+                );
+                let _ = writeln!(
+                    report.text,
+                    "rerere left the resolve open: {}",
+                    reason.message
+                );
+            }
+        }
     }
-    report.field("resolved_by_rerere", json!(0));
     describe(&mut report, ctx, &cid, at, &files)?;
     Ok(report)
 }
@@ -1727,6 +1774,27 @@ fn require_own_commits_fit(
     ))
 }
 
+fn replay_tree(
+    ctx: &Ctx,
+    tree: ObjectId,
+    reused: BTreeMap<String, (u16, ObjectId)>,
+) -> Result<ObjectId> {
+    let mut editor = ctx
+        .repo
+        .edit_tree(tree)
+        .map_err(|e| Refusal::failed(e.to_string()))?;
+    for (path, (_, blob)) in reused {
+        let path: &BStr = path.as_bytes().as_bstr();
+        editor
+            .upsert(path, EntryKind::Blob, blob)
+            .map_err(|e| Refusal::failed(e.to_string()))?;
+    }
+    Ok(editor
+        .write()
+        .map_err(|e| Refusal::failed(e.to_string()))?
+        .detach())
+}
+
 fn done(
     ctx: &Ctx,
     mut change: Change,
@@ -1795,20 +1863,7 @@ fn done(
         if tree != tree_of(&ctx.repo, at)? {
             return Err(Refusal::failed("the conflict changed before rerere replay"));
         }
-        let mut editor = ctx
-            .repo
-            .edit_tree(tree)
-            .map_err(|e| Refusal::failed(e.to_string()))?;
-        for (path, (_, blob)) in reused {
-            let path: &BStr = path.as_bytes().as_bstr();
-            editor
-                .upsert(path, EntryKind::Blob, blob)
-                .map_err(|e| Refusal::failed(e.to_string()))?;
-        }
-        editor
-            .write()
-            .map_err(|e| Refusal::failed(e.to_string()))?
-            .detach()
+        replay_tree(ctx, tree, reused)?
     } else {
         tree
     };

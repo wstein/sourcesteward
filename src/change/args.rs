@@ -226,7 +226,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes the repository: open the oldest conflict of the line in its owner’s worktree; --done replays the Changes above, --abort leaves it open
+    /// Changes the repository: resolve the oldest conflict with Git rerere when every block matches, or open it in its owner’s worktree
     Resolve {
         /// Change id or a unique prefix of at least 4 characters
         id: String,

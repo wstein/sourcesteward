@@ -400,32 +400,72 @@ impl Document {
             .collect()
     }
 
-    /// Git rerere reads pairs of sides, without the stw labels or the base.
-    /// Keep a multi-way block or an ambiguous marker line for the user.
-    pub(crate) fn for_rerere(&self) -> Option<Vec<u8>> {
+    /// Split a recorded edit at its unchanged lines. Unlike a human --done,
+    /// replay needs exactly one possible boundary for every pair of gaps.
+    pub(crate) fn answers(&self, answer: &[u8]) -> Option<Vec<Vec<u8>>> {
+        use gix::bstr::ByteSlice;
+        let checked = self.read_back(answer).ok()?;
+        let mut rest = checked.as_slice();
+        let mut answers = Vec::new();
+        for (i, segment) in self.segments.iter().enumerate() {
+            match segment {
+                Segment::Text(context) => rest = rest.strip_prefix(context.as_slice())?,
+                Segment::Block(_) => {
+                    let end = match self.segments.get(i + 1) {
+                        None => rest.len(),
+                        Some(Segment::Block(_)) => return None,
+                        Some(Segment::Text(after)) if i + 2 == self.segments.len() => {
+                            rest.strip_suffix(after.as_slice())?.len()
+                        }
+                        Some(Segment::Text(after)) => {
+                            let at = rest.find(after.as_slice())?;
+                            if rest.rfind(after.as_slice())? != at {
+                                return None;
+                            }
+                            at
+                        }
+                    };
+                    let (solved, tail) = rest.split_at(end);
+                    if !solved.is_empty() && !solved.ends_with(b"\n") && !tail.is_empty() {
+                        return None;
+                    }
+                    answers.push(solved.to_vec());
+                    rest = tail;
+                }
+            }
+        }
+        rest.is_empty().then_some(answers)
+    }
+
+    /// Keep unresolved frames, including their original block numbers,
+    /// and require precisely those frames to survive the marker parser.
+    pub(crate) fn with_answers(&self, answers: &[Option<Vec<u8>>]) -> Option<Vec<u8>> {
+        let frames = self.frames();
+        let mut open = Vec::new();
+        let mut at = 0;
         let mut out = Vec::new();
         for segment in &self.segments {
             match segment {
                 Segment::Text(text) => out.extend_from_slice(text),
-                Segment::Block(block) => {
-                    let [ours, _, theirs] = block.terms.terms() else {
-                        return None;
-                    };
-                    out.extend_from_slice(b"<<<<<<< ours\n");
-                    for (i, side) in [ours, theirs].into_iter().enumerate() {
-                        out.extend_from_slice(side);
-                        if !side.is_empty() && !side.ends_with(b"\n") {
-                            return None;
-                        }
-                        if i == 0 {
-                            out.extend_from_slice(b"=======\n");
-                        }
+                Segment::Block(_) => {
+                    if let Some(answer) = answers.get(at)? {
+                        out.extend_from_slice(answer);
+                    } else {
+                        open.push(at);
+                        out.extend_from_slice(frames.get(at)?);
                     }
-                    out.extend_from_slice(b">>>>>>> theirs\n");
+                    at += 1;
                 }
             }
         }
-        Some(out)
+        if answers.len() != at {
+            return None;
+        }
+        match self.read_back(&out) {
+            Ok(verified) if open.is_empty() => Some(verified),
+            Err(Refused::Open(left)) if left == open => Some(out),
+            _ => None,
+        }
     }
 
     /// The merged text, every open gap as a marker block.
@@ -645,4 +685,20 @@ impl Document {
             Err(Refused::Open(open))
         }
     }
+}
+
+#[test]
+fn rerere_rejects_marker_answers_and_ambiguous_boundaries() {
+    use crate::conflicts::Merge;
+    const FILE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+    let sides = ["mine", "base", "theirs"].map(|term| Side {
+        label: term.into(),
+        text: FILE.replace("two", term).replace("six", term).into_bytes(),
+    });
+    let view = Document::merge(&Merge::new(sides.to_vec()).unwrap());
+    assert_eq!(view.blocks().count(), 2);
+    let fake = vec![Some(view.render()), Some(b"answer\n".to_vec())];
+    assert!(view.with_answers(&fake).is_none());
+    let duplicated = "one\nboth\nthree\nfour\nfive\nthree\nfour\nfive\nagain\nseven\n";
+    assert!(view.answers(duplicated.as_bytes()).is_none());
 }

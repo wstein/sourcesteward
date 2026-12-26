@@ -67,6 +67,235 @@ fn undo(ws: &Path, verb: &str) {
 }
 
 #[test]
+fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
+    let (fx, id, ws) = conflicted();
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "both\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    let base = git(&fx.path, &["rev-parse", "main^"]);
+    let created = change(&fx.path, &["start", "--name", "second", "--base", &base], 0);
+    let upper = created["change"]["id"].as_str().unwrap();
+    let top = PathBuf::from(created["change"]["worktree"].as_str().unwrap());
+    commit(&top, "f", &FILE.replace("two", "mine"), "Same conflict");
+    change(&top, &["save", upper], 0);
+    change(&fx.path, &["rebase", upper, "--onto", "main"], 0);
+    let reused = change(&top, &["resolve", upper], 0);
+    assert_eq!(reused["resolved_by_rerere"], 1, "{reused}");
+    undo(&top, "undo");
+    for _ in 0..2 {
+        let open = change(&top, &["resolve", upper], 0);
+        assert_eq!(open["resolved_by_rerere"], 0, "{open}");
+        assert!(read(&top, "f").contains("STW conflict"));
+    }
+    solve(&top, "f", "chosen again\n");
+    change(&top, &["resolve", upper, "--done"], 0);
+    assert_eq!(read(&top, "f"), FILE.replace("two", "chosen again"));
+}
+
+#[test]
+fn rerere_restores_each_hunk_in_the_new_context_and_combines_separate_examples() {
+    let fx = repo();
+    let left = FILE.replace("two", "mine");
+    let right = FILE.replace("six", "mine too");
+    let (a, a_ws, _) = saved(&fx, "f", &left);
+    let (b, b_ws, _) = saved(&fx, "f", &right);
+    let (c, c_ws, _) = saved(&fx, "f", &left.replace("six", "mine too"));
+    upstream(
+        &fx,
+        "f",
+        &FILE
+            .replace("two", "upstream")
+            .replace("six", "also upstream"),
+    );
+    for (id, ws, answer) in [(&a, &a_ws, "lower\n"), (&b, &b_ws, "upper\n")] {
+        change(&fx.path, &["rebase", id], 0);
+        change(&fx.path, &["resolve", id], 0);
+        solve(ws, "f", answer);
+        change(&fx.path, &["resolve", id, "--done"], 0);
+    }
+    upstream(
+        &fx,
+        "f",
+        &FILE
+            .replace("two", "upstream")
+            .replace("six", "also upstream")
+            .replace("four", "new context"),
+    );
+    change(&fx.path, &["rebase", &c], 0);
+    let done = change(&fx.path, &["resolve", &c], 0);
+    assert_eq!(done["resolved_by_rerere"], 1, "{done}");
+    assert_eq!(
+        read(&c_ws, "f"),
+        FILE.replace("two", "lower")
+            .replace("four", "new context")
+            .replace("six", "upper")
+    );
+    assert_eq!(conflicts(&fx, &c), serde_json::json!([]));
+}
+
+#[test]
+fn rerere_lets_a_person_finish_the_unmatched_gap_without_losing_context_or_the_first_answer() {
+    let fx = repo();
+    let (a, a_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (b, b_ws, _) = saved(
+        &fx,
+        "f",
+        &FILE.replace("two", "mine").replace("six", "different"),
+    );
+    let new = FILE
+        .replace("two", "upstream")
+        .replace("six", "later")
+        .replace("four", "changed context");
+    upstream(&fx, "f", &new);
+    change(&fx.path, &["rebase", &a], 0);
+    change(&fx.path, &["resolve", &a], 0);
+    solve(&a_ws, "f", "known\n");
+    change(&fx.path, &["resolve", &a, "--done"], 0);
+    change(&fx.path, &["rebase", &b], 0);
+    let at = head(&b_ws);
+    let cache = fx.path.join(".git/rr-cache/existing");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("postimage"), "my answer\n").unwrap();
+    for _ in 0..2 {
+        let open = change(&fx.path, &["resolve", &b], 0);
+        assert_eq!(open["resolved_by_rerere"], 1, "{open}");
+        let contents = read(&b_ws, "f");
+        assert!(
+            contents.starts_with("one\nknown\nthree\nchanged context\nfive\n"),
+            "{contents}"
+        );
+        assert_eq!(
+            contents.matches("<<<<<<< STW conflict").count(),
+            1,
+            "{contents}"
+        );
+        assert_eq!(head(&b_ws), at);
+        assert_eq!(git(&b_ws, &["diff", "--cached", "--name-only"]), "");
+    }
+    refused(&fx.path, &["resolve", &b, "--done"], "resolve-open-blocks");
+    solve(&b_ws, "f", "chosen by hand\n");
+    change(&fx.path, &["resolve", &b, "--done"], 0);
+    assert_eq!(
+        read(&b_ws, "f"),
+        new.replace("upstream", "known")
+            .replace("later", "chosen by hand")
+    );
+    assert_eq!(
+        std::fs::read_to_string(cache.join("postimage")).unwrap(),
+        "my answer\n"
+    );
+    assert_eq!(
+        std::fs::read_dir(cache.parent().unwrap()).unwrap().count(),
+        1
+    );
+    assert!(!fx.path.join(".git/MERGE_RR").exists());
+    undo(&b_ws, "undo");
+    let manual = change(&fx.path, &["resolve", &b], 0);
+    assert_eq!(manual["resolved_by_rerere"], 0, "{manual}");
+    assert_eq!(read(&b_ws, "f").matches("<<<<<<< STW conflict").count(), 2);
+}
+
+#[test]
+fn rerere_refusal_keeps_an_editable_open_resolve_and_explains_why() {
+    let fx = repo();
+    let (a, a_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (b, b_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &a], 0);
+    change(&fx.path, &["resolve", &a], 0);
+    solve(&a_ws, "f", "both\n");
+    change(&fx.path, &["resolve", &a, "--done"], 0);
+    change(&fx.path, &["rebase", &b], 0);
+    let edited = read(&b_ws, "f").replace("one\n", "ONE\n");
+    commit(&b_ws, "f", &edited, "Save later work on the same path");
+    change(&b_ws, &["save", &b], 0);
+    let report = change(&fx.path, &["resolve", &b], 0);
+    assert_eq!(report["resolved_by_rerere"], 0, "{report}");
+    assert_eq!(
+        report["rerere_refusal"]["code"], "resolve-later-commit",
+        "{report}"
+    );
+    assert!(read(&b_ws, "f").contains("STW conflict"));
+    assert_eq!(
+        change(&fx.path, &["resolve", &b], 0)["resolved_by_rerere"],
+        0
+    );
+    change(&fx.path, &["resolve", &b, "--abort"], 0);
+    assert_eq!(read(&b_ws, "f"), edited);
+}
+
+#[test]
+fn rerere_retains_unicode_context_without_a_last_newline_and_a_later_commit() {
+    let fx = repo();
+    let (a, a_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    let (b, b_ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    upstream(&fx, "f", &FILE.replace("two", "other"));
+    change(&fx.path, &["rebase", &a], 0);
+    change(&fx.path, &["resolve", &a], 0);
+    solve(&a_ws, "f", "beide\n");
+    change(&fx.path, &["resolve", &a, "--done"], 0);
+    let next = FILE
+        .replace("two", "other")
+        .replace("seven\n", "Änderung unten");
+    upstream(&fx, "f", &next);
+    change(&fx.path, &["rebase", &b], 0);
+    commit(&b_ws, "later", "saved later\n", "Keep my subject");
+    change(&b_ws, &["save", &b], 0);
+    let report = change(&fx.path, &["resolve", &b], 0);
+    assert_eq!(report["resolved_by_rerere"], 1, "{report}");
+    assert_eq!(read(&b_ws, "f"), next.replace("other", "beide"));
+    assert_eq!(read(&b_ws, "later"), "saved later\n");
+    assert_eq!(git(&b_ws, &["log", "-1", "--format=%s"]), "Keep my subject");
+    assert_eq!(git(&b_ws, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn rerere_keeps_base_path_mode_and_side_order_part_of_the_key() {
+    for different in ["path", "base", "mode", "reversed"] {
+        let fx = repo();
+        let other = if different == "path" { "other" } else { "f" };
+        if different == "path" {
+            upstream(&fx, other, FILE);
+        }
+        let (one, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+        let old = git(&fx.path, &["rev-parse", "HEAD"]);
+        upstream(&fx, "f", &FILE.replace("two", "theirs"));
+        change(&fx.path, &["rebase", &one], 0);
+        change(&fx.path, &["resolve", &one], 0);
+        solve(&ws, "f", "both\n");
+        change(&fx.path, &["resolve", &one, "--done"], 0);
+        git(&fx.path, &["switch", "-q", "-c", "later", &old]);
+        if different == "base" {
+            upstream(&fx, other, &FILE.replace("two", "new base"));
+        }
+        let start = change(
+            &fx.path,
+            &["start", "--name", "alternative", "--base", "later"],
+            0,
+        );
+        let id = start["change"]["id"].as_str().unwrap();
+        let top = PathBuf::from(start["change"]["worktree"].as_str().unwrap());
+        let (mine, theirs) = if different == "reversed" {
+            ("theirs", "mine")
+        } else {
+            ("mine", "theirs")
+        };
+        commit(&top, other, &FILE.replace("two", mine), "Same sides");
+        if different == "mode" {
+            git(&top, &["update-index", "--chmod=+x", "--", other]);
+            git(&top, &["commit", "-q", "--amend", "--no-edit"]);
+            git(&top, &["restore", "--worktree", "--", other]);
+        }
+        change(&top, &["save", id], 0);
+        upstream(&fx, other, &FILE.replace("two", theirs));
+        change(&fx.path, &["rebase", id, "--onto", "later"], 0);
+        let manual = change(&fx.path, &["resolve", id], 0);
+        assert_eq!(manual["resolved_by_rerere"], 0, "{different}: {manual}");
+        assert!(read(&top, other).contains("STW conflict"), "{different}");
+    }
+}
+
+#[test]
 fn rerere_replays_a_live_solution_but_not_one_taken_back() {
     let fx = repo();
     let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
@@ -106,6 +335,32 @@ fn rerere_replays_a_live_solution_but_not_one_taken_back() {
     assert!(read(&next_ws, "f").contains("STW conflict"));
     undo(&fx.path, "redo");
     assert_eq!(read(&top, "f"), FILE.replace("two", "both"));
+}
+
+#[cfg(unix)]
+#[test]
+fn rerere_does_not_substitute_the_stored_blob_when_git_fails_or_returns_other_bytes() {
+    for fail in [true, false] {
+        let fx = repo();
+        let (one, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+        let (two, top, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+        upstream(&fx, "f", &FILE.replace("two", "upstream"));
+        change(&fx.path, &["rebase", &one], 0);
+        change(&fx.path, &["resolve", &one], 0);
+        solve(&ws, "f", "both\n");
+        change(&fx.path, &["resolve", &one, "--done"], 0);
+        change(&fx.path, &["rebase", &two], 0);
+        let fixture = tempfile::tempdir().unwrap();
+        let script = if fail {
+            "exit 1"
+        } else {
+            r#"if test -f file && ! grep -q '^<<<<<<<' file; then printf 'spoofed\n' >file; fi"#
+        };
+        let path = super::change::fake_git_wrapping(fixture.path(), " rerere", ":", script);
+        let open = super::change::json_with_path(&fx.path, &["resolve", &two], &path, 0);
+        assert_eq!(open["resolved_by_rerere"], 0, "{fail}: {open}");
+        assert!(read(&top, "f").contains("STW conflict"));
+    }
 }
 
 #[test]

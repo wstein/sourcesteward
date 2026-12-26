@@ -558,6 +558,11 @@ pub enum WorktreeOp {
     RestorePaths {
         paths: Vec<String>,
     },
+    /// Only the named conflict files, leaving the index and HEAD at their marker view.
+    ApplyAnswers {
+        source: Hex40,
+        paths: Vec<String>,
+    },
     /// `git restore --source=<source> --staged -- <path>...`: the index of these paths only, no file is touched.
     RestoreIndex {
         source: Hex40,
@@ -792,6 +797,13 @@ impl WorktreeOp {
             }
             Self::RestorePaths { paths } => {
                 let mut args = v(&["restore", "--source=HEAD", "--staged", "--worktree", "--"]);
+                args.extend(paths.iter().cloned());
+                args
+            }
+            Self::ApplyAnswers { source, paths } => {
+                let mut args = v(&["restore", "--worktree"]);
+                args.push(format!("--source={}", source.as_str()).into());
+                args.push("--".into());
                 args.extend(paths.iter().cloned());
                 args
             }

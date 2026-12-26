@@ -1243,16 +1243,22 @@ worktree moved, `stw change save ID` records it, and `stw undo` works from there
 `stw change resolve ID` opens the oldest open conflict. It needs the worktree of the Change at its saved head and
 without uncommitted work, and moves it (detached) to the conflict commit. The saved head does not move.
 
-Before asking for edits, `resolve` tries Git rerere for the whole conflict. Each path must have the same three
-regular text inputs, in the same order and under the same name, as a recorded resolution. The resolving commit
-must still be in the history of the Change that supplied it. Two different answers leave the choice to the user.
-Git runs with `-c rerere.enabled=true` in a temporary repository. Its example comes from the current conflict
-records, so undo taking the solution out of the history also takes it out of consideration. The user's Git config,
-index and rr-cache stay out of the replay.
+Before asking for edits, `resolve` tries Git rerere on each conflict block. The same file can have different
+lines around a block. Each block needs one clear answer for the same path and the same three regular text
+sides in the same order, including the base. Answers to different blocks can come from different Changes.
+The recorded solution or a copy restored by redo must still be in the history of the Change that supplied it.
+An undone solution is not an example. When you take back an automatic solution with `stw undo`, reopening
+that conflict lets you edit the files even if another Change still has a matching answer.
 
-If Git reproduces every answer and the marker checks accept the result, the command finishes the resolution
-in the same call. The JSON field `resolved_by_rerere` counts the paths. The usual undo operation covers the
-whole line, including the later Changes restacked on the solution. Otherwise the command opens the files for editing.
+Git runs with `-c rerere.enabled=true` in a temporary repository. Its private index and rr-cache disappear
+after the attempt. Git must reproduce the recorded answers and the reconstructed file must pass the same
+marker checks as a manual solution. If all paths pass, `resolve` finishes the resolution in that call,
+including the Changes above it. Otherwise the command opens the files for editing. A file with both known and
+unknown blocks keeps the known answers in the worktree and the other blocks as numbered markers. Reopening
+the session leaves all edits in place. `--done` still requires every marker to be solved. The JSON field
+`resolved_by_rerere` counts paths with at least one answer from Git, including when showing that open
+session again. If replay could not finish while the original session was still open, `rerere_refusal`
+explains why.
 
 - Edit: replace every marker block by the wanted text, then run `stw change resolve ID --done`. The files are read
   from the worktree and checked against the recorded sides: a block that is left is refused (`resolve-open-blocks`),

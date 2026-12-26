@@ -2052,7 +2052,7 @@ Commands:
   prepare           Rebase and save a Change for review without moving the target; a pure rebase carries the CLEAR
   restack           Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
   rebase            Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
-  resolve           Changes the repository: open the oldest conflict of the line in its owner’s worktree; --done replays the Changes above, --abort leaves it open
+  resolve           Changes the repository: resolve the oldest conflict with Git rerere when every block matches, or open it in its owner’s worktree
   land              Changes the repository: move the target to the work of a change (fast-forward only) and close it
   reconcile         Changes the repository: close the open changes whose work reached the target without land (a ff merge, a rebase merge)
   backfill-records  Changes the repository with --apply: the list of commits that records of landed changes lack
@@ -2099,7 +2099,10 @@ conflict is recorded and blocks `land`, also after an amend or a squash; `resolv
 work, a base that is not on the target, a Change that holds an open conflict, and a conflict that would lose a version;
 `--dry-run` shows the plan. `stw undo` takes a rebase back.
 `resolve ID` opens the oldest conflict in its owner's worktree. After a restack, ID can name any member of the
-selected line. `--done` replays the Changes above the solution. Replace every marker block, then run
+selected line.
+Git rerere can finish a resolution when every block matches. Edit the remaining markers after a partial match.
+After `stw undo` the same conflict opens for manual editing. `resolved_by_rerere` counts paths with reused answers.
+`--done` replays the Changes above the solution. Replace every marker block, then run
 `resolve ID --done`; name every file without marker blocks after `--done`, and it is taken as it is then, or as deleted.
 The commits that follow are computed again, and the next conflict is named. `--abort` leaves the conflict open and keeps
 what was edited in a commit. While a resolve is open, nothing saves, rebases, lands or undoes this change. `stw undo`
@@ -2794,7 +2797,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw change resolve`
 
 ```text
-Changes the repository: open the oldest conflict of the line in its owner’s worktree; --done replays the Changes above, --abort leaves it open
+Changes the repository: resolve the oldest conflict with Git rerere when every block matches, or open it in its owner’s worktree
 
 Usage: stw change resolve [OPTIONS] <ID>
 
