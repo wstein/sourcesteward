@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "43e720be7484e8bfd9224e4419c82a2df17d1c8e"
+  ],
+  "head": "43e720be7484e8bfd9224e4419c82a2df17d1c8e",
+  "id": "ZEM6FR33927KZ",
+  "review": {
+    "head": "43e720be7484e8bfd9224e4419c82a2df17d1c8e",
+    "reviewer": "claude-rev-ci",
+    "verdict": "clear"
+  },
+  "v": 1
+}
