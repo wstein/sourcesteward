@@ -1118,6 +1118,69 @@ esac"#,
 }
 
 #[test]
+fn restack_undo_preserves_a_child_base_with_different_files() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "middle");
+    std::fs::write(a_ws.join("lower"), "amended\n").unwrap();
+    git(&a_ws, &["commit", "-qa", "--amend", "--no-edit"]);
+    change(&a_ws, &["save", &a], 0);
+    advance(&fx, "upstream", "one\n");
+    let moved = change(&fx.path, &["restack", &b], 0);
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap()],
+        0,
+    );
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD^"]), first);
+}
+
+#[test]
+fn restack_undo_keeps_the_child_on_the_reworded_parent() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, second) = above(&fx, &first, "middle");
+    commit(&b_ws, "extra", "extra\n", "More");
+    change(&b_ws, &["save", &b], 0);
+    let child = git(&b_ws, &["rev-parse", "HEAD"]);
+    let (_, c_ws, _) = above(&fx, &child, "upper");
+    let message = git(&a_ws, &["log", "-1", "--format=%B"]);
+    git(
+        &a_ws,
+        &["commit", "--amend", "-m", &format!("Reworded {message}")],
+    );
+    change(&a_ws, &["save", &a], 0);
+    let parent = git(&a_ws, &["rev-parse", "HEAD"]);
+    assert_ne!(parent, first);
+    advance(&fx, "upstream", "one\n");
+    let moved = change(&fx.path, &["restack", &b], 0);
+    let interrupted = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "after-prepare")
+        .args(["undo", moved["operation"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(interrupted.status.code(), None, "{interrupted:?}");
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap()],
+        0,
+    );
+    let parent = git(&a_ws, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        git(&c_ws, &["rev-parse", "HEAD^"]),
+        git(&b_ws, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD^^"]), parent);
+    assert_eq!(
+        git(&b_ws, &["rev-parse", "HEAD^^{tree}"]),
+        git(&b_ws, &["rev-parse", &format!("{second}^{{tree}}")])
+    );
+}
+
+#[test]
 fn restack_keeps_an_unmoved_parent_and_is_idempotent_after_an_amend() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");

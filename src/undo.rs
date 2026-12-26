@@ -1225,6 +1225,8 @@ fn execute_plan(
                 &target.id,
             );
             let mut entries = Vec::new();
+            // Stack runs journal their members from the bottom up.
+            let mut parent = None;
             for s in &plan.steps {
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
                 entries.push(journal::Planned {
@@ -1234,10 +1236,15 @@ fn execute_plan(
                     // new commit with the old content
                     before: oid(&s.current).map_err(failed)?,
                     after: match &s.kind {
-                        Kind::Stand(back) => Some(
-                            back.copy()
-                                .map_err(|(code, message, next)| refuse(code, message, next))?,
-                        ),
+                        Kind::Stand(back) => {
+                            let made = back
+                                .copy(parent)
+                                .map_err(|(code, message, next)| refuse(code, message, next))?;
+                            if target.is_run() {
+                                parent = Some((back.cid.as_str(), back.wanted, made));
+                            }
+                            Some(made)
+                        }
                         _ => oid(&s.entry.before).map_err(failed)?,
                     },
                     moved: !matches!(s.kind, Kind::RefOnly),

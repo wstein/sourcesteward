@@ -383,11 +383,64 @@ impl StandReturn {
     }
 
     /// The new commit that holds the content of `wanted`: one that was never a head of the change.
-    pub(crate) fn copy(&self) -> std::result::Result<ObjectId, Failure> {
-        self.write_copy().map_err(failure)
+    pub(crate) fn copy(
+        &self,
+        parent: Option<(&str, ObjectId, ObjectId)>,
+    ) -> std::result::Result<ObjectId, Failure> {
+        self.write_copy(parent).map_err(failure)
     }
 
-    fn write_copy(&self) -> Result<ObjectId> {
+    /// Reconnect only a linear suffix whose base is a stand of the preceding
+    /// Change with identical files. Keep the journal's original stand intact.
+    fn aligned_parents(
+        &self,
+        change: &Change,
+        parent: Option<(&str, ObjectId, ObjectId)>,
+        parents: Vec<ObjectId>,
+        signer: &crate::commit_write::Signer,
+    ) -> Result<Vec<ObjectId>> {
+        let (Some((cid, old, new)), Some(base), [tip]) =
+            (parent, base_of(change, self.wanted), parents.as_slice())
+        else {
+            return Ok(parents);
+        };
+        let repo = &self.ctx.repo;
+        if !super::trailer::names_only(&self.ctx, cid, base)?
+            || repo.find_commit(base)?.tree_id()? != repo.find_commit(old)?.tree_id()?
+        {
+            return Ok(parents);
+        }
+        let mut at = *tip;
+        let mut suffix = Vec::new();
+        while at != base {
+            if !super::trailer::names_only(&self.ctx, &self.cid, at)? {
+                return Ok(parents);
+            }
+            let commit = repo.find_commit(at)?;
+            let Some(next) = commit.parent_ids().next() else {
+                return Ok(parents);
+            };
+            if commit.parent_ids().count() != 1 {
+                return Ok(parents);
+            }
+            at = next.detach();
+            suffix.push(commit);
+        }
+        let mut onto = new;
+        for commit in suffix.into_iter().rev() {
+            let mut copy = commit
+                .decode()
+                .map_err(|e| Refusal::failed(e.to_string()))?
+                .to_owned()?;
+            copy.parents = vec![onto].into();
+            copy.extra_headers
+                .retain(|(key, _)| key != "gpgsig" && key != "gpgsig-sha256");
+            onto = signer.write(repo, copy)?;
+        }
+        Ok(vec![onto])
+    }
+
+    fn write_copy(&self, parent: Option<(&str, ObjectId, ObjectId)>) -> Result<ObjectId> {
         let repo = &self.ctx.repo;
         let change = self.ctx.load(&self.cid)?;
         let known: BTreeSet<ObjectId> = change
@@ -413,6 +466,7 @@ impl StandReturn {
         let signer = crate::repo::open_for_commit(&self.worktree)
             .map_err(|e| Refusal::failed(format!("opening the worktree: {e}")))
             .and_then(|worktree| Ok(crate::commit_write::Signer::load(&worktree)?))?;
+        let parents = self.aligned_parents(&change, parent, parents, &signer)?;
         // every round writes another commit, so one of the first `known.len() + 1` is new
         for _ in 0..=known.len() {
             let copy = gix::objs::Commit {
@@ -480,7 +534,28 @@ impl StandReturn {
                    "detected": false, "origin": "work", "supersedes": true,
                    "restores": self.wanted.to_string()}),
         );
-        if let Some(base) = base_of(&change, self.wanted) {
+        if let Some(mut base) = base_of(&change, self.wanted) {
+            // Recover the base from the prepared copy even after a crash.
+            let mut original = self.wanted;
+            let mut restored = to;
+            while original != base && original != restored {
+                let single = |id| -> Result<Option<ObjectId>> {
+                    let commit = ctx.repo.find_commit(id)?;
+                    let mut parents = commit.parent_ids();
+                    Ok(parents
+                        .next()
+                        .filter(|_| parents.next().is_none())
+                        .map(|p| p.detach()))
+                };
+                let (Some(old), Some(new)) = (single(original)?, single(restored)?) else {
+                    break;
+                };
+                original = old;
+                restored = new;
+            }
+            if original == base {
+                base = restored;
+            }
             if base != change.base()? {
                 next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
             }
