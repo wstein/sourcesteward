@@ -2087,6 +2087,46 @@ esac"#,
 }
 
 #[test]
+fn undo_autostash_names_each_stack_pin_when_finishing_after_the_ref_transaction() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "upper");
+    commit(&fx.path, "new-target", "target\n", "Upstream");
+    let moved = change(&fx.path, &["restack", &a], 0);
+    let operation = moved["operation"].as_str().unwrap();
+    for (ws, path) in [(&a_ws, "lower"), (&b_ws, "upper")] {
+        std::fs::write(ws.join(path), "edit\n").unwrap();
+    }
+    let stopped = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_UNDO_KILL_AT", "run-after-refs")
+        .env("STW_AGENT", "terra-1")
+        .args(["undo", operation, "--autostash"])
+        .output()
+        .unwrap();
+    assert!(stopped.status.code().is_none(), "{stopped:?}");
+    let done = run(&fx.path, "terra-1", &["undo"], 0);
+    let kept = done["autostash"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{done}"));
+    assert_eq!(kept.len(), 2);
+    for id in [&a, &b] {
+        let row = kept.iter().find(|row| row["id"] == *id).unwrap();
+        let pin = row["kept"].as_str().unwrap();
+        assert!(
+            done["next"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["command"].as_str().is_some_and(
+                    |command| command.ends_with(&format!("stash apply --index {pin}"))
+                )),
+            "{done}"
+        );
+    }
+}
+
+#[test]
 fn restack_autostash_pins_both_worktrees_across_an_interruption_and_undo() {
     for point in ["autostash-before-publish", "autostash-after-publish"] {
         let fx = lines_fixture();

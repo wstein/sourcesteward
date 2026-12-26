@@ -949,6 +949,23 @@ fn plan_for(
             let blocked =
                 files_in_the_way(repo, dir, from.as_deref(), to.as_deref()).map_err(failed)?;
             if !blocked.is_empty() {
+                // A staged addition can occupy a path absent from HEAD.
+                // Moving that file alone would leave an incomplete stash.
+                if carry_edits {
+                    let index = r.index_or_empty().map_err(failed)?;
+                    if let Some(path) = blocked.iter().find(|p| {
+                        index
+                            .entries()
+                            .iter()
+                            .any(|e| e.path(&index) == p.as_bytes())
+                    }) {
+                        return Err(refuse(
+                            "file-in-the-way",
+                            format!("{}: the undo would overwrite the staged file {path}; unstage it, move it aside, then run the same command again", worktrees::show(dir)),
+                            "git status --short",
+                        ));
+                    }
+                }
                 let more = blocked.len().saturating_sub(3);
                 let mut shown = blocked
                     .iter()
@@ -1168,10 +1185,11 @@ fn exists_edit(
 fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Result<Report, Refusal> {
     let moves = std::mem::take(&mut plan.carry);
     if moves.is_empty() {
-        return execute_plan(repo, &mut plan, my);
+        return execute_plan(repo, &mut plan, my, false);
     }
-    let (mut done, edits) = crate::change::autostash::around_undo(my, &moves, || {
-        execute_plan(repo, &mut plan, my).map_err(|r| (r.code, r.message, r.next))
+    let target = plan.target.id.clone();
+    let (mut done, edits) = crate::change::autostash::around_undo(my, &moves, &target, || {
+        execute_plan(repo, &mut plan, my, true).map_err(|r| (r.code, r.message, r.next))
     })
     .map_err(|(code, message, next)| refuse(code, message, next))?;
     done.fields.extend(edits.fields);
@@ -1180,10 +1198,21 @@ fn carry_and_execute(repo: &gix::Repository, mut plan: Plan, my: &Path) -> Resul
     Ok(done)
 }
 
-fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Report, Refusal> {
+fn execute_plan(
+    repo: &gix::Repository,
+    plan: &mut Plan,
+    my: &Path,
+    carry: bool,
+) -> Result<Report, Refusal> {
     kill_point("start");
     let cmd = plan.cmd;
     let target = &plan.target;
+    let line = cmd.line();
+    let retry = if carry {
+        "stw undo --autostash"
+    } else {
+        line.as_str()
+    };
     // the undo record: one entry per ref, in the direction of the undo
     let mut undo = match plan.resume.clone() {
         Some(rec) => Journal::from_record(repo, rec),
@@ -1220,11 +1249,7 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
             }
             // all entries in one write: a record with a part of them never exists
             j.prepare_refs(repo, &entries).map_err(|e| {
-                refuse(
-                    "journal-failed",
-                    format!("{e}; nothing was changed"),
-                    cmd.line(),
-                )
+                refuse("journal-failed", format!("{e}; nothing was changed"), retry)
             })?;
             j
         }
@@ -1239,8 +1264,8 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
     let write_failed = |e: String| {
         refuse(
             "journal-failed",
-            format!("{e}; run {} again to finish {undo_id}", cmd.line()),
-            cmd.line(),
+            format!("{e}; run {retry} again to finish {undo_id}"),
+            retry,
         )
     };
 
@@ -1252,8 +1277,8 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
         run_refs(plan, &undo.rec, my).map_err(|(code, message, next)| {
             refuse(
                 code,
-                format!("{message}; run {} again to finish {undo_id}", cmd.line()),
-                next,
+                format!("{message}; run {retry} again to finish {undo_id}"),
+                if next == line { retry.to_owned() } else { next },
             )
         })?;
         undo.mark_written(repo).map_err(write_failed)?;
@@ -1283,9 +1308,9 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
                         format!(
                             "git reset --keep refused in {}: {e}; run {} again after fixing it",
                             worktrees::show(dir),
-                            cmd.line()
+                            retry
                         ),
-                        cmd.line(),
+                        retry,
                     )
                 })?;
             kill_point("after-reset");
@@ -1299,8 +1324,8 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
             back.apply(to).map_err(|(code, message, _)| {
                 refuse(
                     code,
-                    format!("{message}; run {} again to finish {undo_id}", cmd.line()),
-                    cmd.line(),
+                    format!("{message}; run {retry} again to finish {undo_id}"),
+                    retry,
                 )
             })?;
         }
@@ -1312,8 +1337,8 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
                 back.follow(to).map_err(|(code, message, _)| {
                     refuse(
                         code,
-                        format!("{message}; run {} again to finish {undo_id}", cmd.line()),
-                        cmd.line(),
+                        format!("{message}; run {retry} again to finish {undo_id}"),
+                        retry,
                     )
                 })?;
                 kill_point("run-between-worktrees");
@@ -1363,7 +1388,7 @@ fn execute_plan(repo: &gix::Repository, plan: &mut Plan, my: &Path) -> Result<Re
                 refuse(
                     "moved-since",
                     format!("a ref changed while the {} ran ({e}); nothing of this transaction was written", cmd.name()),
-                    cmd.line(),
+                    retry,
                 )
             })?;
     }
@@ -1619,7 +1644,41 @@ fn execute(
             ));
         }
     }
-    decide(&repo, &top, args, cmd)
+    let mut done = decide(&repo, &top, args, cmd)?;
+    if cmd == Cmd::Undo && done.outcome == "done" {
+        report_undo_pins(&top, &mut done);
+    }
+    Ok(done)
+}
+
+/// A retry may have no dirty worktrees left. Report earlier pins along with
+/// any edits that this execution could not restore.
+fn report_undo_pins(top: &Path, done: &mut Report) {
+    use crate::change::autostash::{undo_pins, RECOVER};
+    let Some(target) = done.fields.get("target").and_then(Value::as_str) else {
+        return;
+    };
+    let pins = match undo_pins(top, target) {
+        Ok(pins) => pins,
+        Err((_, message, _)) => {
+            eprintln!(
+                "warning: {message}; inspect edits with git for-each-ref refs/stw/autostash/"
+            );
+            return;
+        }
+    };
+    for pin in pins {
+        let rows = done.fields.entry("autostash").or_insert_with(|| json!([]));
+        let Some(rows) = rows.as_array_mut() else {
+            return;
+        };
+        if rows.iter().any(|row| row["kept"] == pin.name) {
+            continue;
+        }
+        rows.push(json!({"id":pin.id, "restored":false, "kept":pin.name}));
+        let _ = writeln!(done.text, "{}: local edits kept at {}.", pin.id, pin.name);
+        done.next.insert(0, (pin.command, RECOVER.into()));
+    }
 }
 
 /// The undo or redo to do, after the lock was taken; called again after an interrupted one was closed.

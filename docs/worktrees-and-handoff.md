@@ -1228,8 +1228,8 @@ directory or the reverse, and newly staged files missing from disk (`autostash-u
 Commit those edits or put them aside first.
 
 If parking or moving fails, stw tries to put both layers back in every affected worktree.
-A failed restore keeps its pin. When the error names `stw undo`, put any edits already restored
-aside and run that undo first. Applying a pin first would leave edits that block undo.
+A failed restore keeps its pin. When the error names `stw undo`, run that command first. Add
+`--autostash` to carry edits already restored across the undo, or put them aside first.
 Then recover each remaining pin on its original head as described below.
 
 The command pins the edits under `refs/stw/autostash/ID/` before clearing tracked paths. Your
@@ -1240,7 +1240,8 @@ It creates a detached recovery worktree for each pin and applies the edits there
 `git diff REF^1 REF^2` for the index and `git diff REF^2 REF` for the unstaged edits.
 To recover both layers, make a clean worktree at the original commit with
 `git worktree add --detach RECOVERY REF^1`, then run `git -C RECOVERY stash apply --index REF`.
-Undo restores the previous saved heads. Put restored edits aside first. Undo leaves recovery refs in place.
+`stw undo --autostash` restores the previous saved heads and carries restored edits with them.
+Without autostash, put those edits aside first. Undo leaves recovery refs in place.
 
 ### Replay one Change
 

@@ -48,9 +48,9 @@ pub fn print_json(v: &Value) {
     );
 }
 
-/// Keep compound shell commands directly copyable.
+/// Keep long and compound shell commands directly copyable.
 pub(crate) fn next_line(command: &str, why: &str) -> String {
-    if command.contains(" && ") {
+    if command.chars().count() > 34 || command.contains(" && ") {
         format!("  {command}\n    {why}")
     } else {
         format!("  {command:<34} {why}")

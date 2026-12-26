@@ -230,6 +230,88 @@ fn a_clear_stays_with_its_head_and_an_open_request_refuses_the_undo() {
     );
 }
 
+fn check_recovery(done: &Value, pin: &str) {
+    assert_eq!(done["autostash"][0]["kept"], pin, "{done}");
+    let command = done["next"][0]["command"].as_str().unwrap();
+    assert!(
+        command.starts_with("git worktree add")
+            && command.contains(pin)
+            && command.ends_with(&format!("stash apply --index {pin}")),
+        "{done}"
+    );
+}
+
+#[test]
+fn undo_autostash_rerun_at_completion_names_the_kept_pin() {
+    for point in ["before-finish", "after-finish"] {
+        let (_fx, _, ws, _, _) = two_stands();
+        fs::write(ws.join("f"), "saved edit\n").unwrap();
+        killed(&ws, &["undo", "--autostash"], point);
+        let pin = git(
+            &ws,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
+        );
+        let done = run(&ws, &["undo"], 0);
+        check_recovery(&done, &pin);
+    }
+}
+
+#[test]
+fn undo_autostash_names_a_staged_addition_that_would_be_overwritten() {
+    let (fx, id, ws, _, _) = two_stands();
+    git(&ws, &["rm", "f"]);
+    git(&ws, &["commit", "-qm", "Remove f"]);
+    save(&fx, &id);
+    fs::write(ws.join("f"), "replacement\n").unwrap();
+    git(&ws, &["add", "f"]);
+    let failed = run(&ws, &["undo", "--autostash"], 1);
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("staged") && message.contains("unstage") && message.contains("move"),
+        "{failed}"
+    );
+    assert_eq!(git(&ws, &["show", ":f"]), "replacement");
+    git(&ws, &["restore", "--staged", "--", "f"]);
+    fs::rename(ws.join("f"), ws.join("kept")).unwrap();
+    run(&ws, &["undo", "--autostash"], 0);
+    assert_eq!(
+        fs::read_to_string(ws.join("kept")).unwrap(),
+        "replacement\n"
+    );
+    assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "one\n");
+}
+
+#[test]
+fn undo_autostash_dry_run_prints_an_executable_next_line() {
+    let (_fx, _, ws, first, _) = two_stands();
+    fs::write(ws.join("f"), "local\n").unwrap();
+    let done = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .env("STW_AGENT", "author-1")
+        .args(["undo", "--autostash", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+    let printed = String::from_utf8(done.stdout).unwrap();
+    let command = printed
+        .lines()
+        .find(|line| line.trim_start().starts_with("stw undo "))
+        .unwrap_or_else(|| panic!("{printed}"));
+    let result = Command::new("sh")
+        .current_dir(&ws)
+        .env("STW_AGENT", "author-1")
+        .env("STW_BIN", env!("CARGO_BIN_EXE_stw"))
+        .args([
+            "-c",
+            &format!("stw() {{ \"$STW_BIN\" \"$@\"; }}\n{command}"),
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
+    assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "local\n");
+}
+
 #[test]
 fn undo_autostash_keeps_the_pin_across_a_kill_before_moving_the_head() {
     let (_fx, id, ws, _, original) = two_stands();
@@ -249,7 +331,8 @@ fn undo_autostash_keeps_the_pin_across_a_kill_before_moving_the_head() {
     assert_eq!(git(&ws, &["show", &format!("{pin}^2:f")]), "stage");
     assert_eq!(git(&ws, &["show", &format!("{pin}:f")]), "edit");
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");
-    run(&ws, &["undo", "--autostash"], 0);
+    let done = run(&ws, &["undo"], 0);
+    check_recovery(&done, &pin);
     assert_eq!(
         git(
             &ws,
@@ -280,6 +363,14 @@ fn undo_autostash_rolls_back_both_layers_after_a_ref_lock_refusal() {
     assert_eq!(git(&ws, &["show", ":f"]), "stage");
     assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "edit\n");
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
+    let retry = failed["error"]["next"].as_str().unwrap();
+    assert_eq!(retry, "stw undo --autostash", "{failed}");
+    assert!(failed["error"]["message"].as_str().unwrap().contains(retry));
+    fs::remove_file(lock).unwrap();
+    let args = retry.split_whitespace().skip(1).collect::<Vec<_>>();
+    run(&ws, &args, 0);
+    assert_eq!(git(&ws, &["show", ":f"]), "stage");
+    assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "edit\n");
 }
 
 #[test]

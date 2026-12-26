@@ -202,15 +202,12 @@ fn capture(ws: &Path) -> Result<ObjectId> {
         })
 }
 
-impl Backup<'_> {
-    fn recovery(&self) -> String {
-        let name = &self.name;
-        let dir = format!("stw-recover-{}", name.rsplit('/').next().unwrap());
-        format!(
-            "git worktree add --detach {dir} '{name}^1' && git -C {dir} stash apply --index {name}"
-        )
-    }
+fn recovery(name: &str) -> String {
+    let dir = format!("stw-recover-{}", name.rsplit('/').next().unwrap());
+    format!("git worktree add --detach {dir} '{name}^1' && git -C {dir} stash apply --index {name}")
+}
 
+impl Backup<'_> {
     fn restore(&self) -> Result<()> {
         let oid =
             Hex40::parse(&self.oid.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
@@ -295,6 +292,50 @@ fn applicable(ctx: &Ctx, backup: &Backup<'_>) -> Result<bool> {
     Ok(true)
 }
 
+pub(crate) struct UndoPin {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+}
+
+pub(crate) const RECOVER: &str =
+    "recover staged and unstaged edits in a new worktree at the original head";
+
+/// The pins precede the undo journal. Link them to the operation being undone
+/// so a retry can find them even after a kill before the first journal write.
+pub(crate) fn undo_pins(
+    top: &Path,
+    target: &str,
+) -> std::result::Result<Vec<UndoPin>, super::stand::Failure> {
+    let ctx = Ctx::open(top).map_err(super::stand::failure)?;
+    let prefix = "refs/stw/autostash/";
+    let mut pins = Vec::new();
+    for (name, _) in ctx.refs_below(prefix).map_err(super::stand::failure)? {
+        let Some((id, suffix)) = name.strip_prefix(prefix).and_then(|s| s.split_once('/')) else {
+            continue;
+        };
+        let Some(stash) = suffix
+            .strip_prefix(target)
+            .and_then(|s| s.strip_prefix('-'))
+        else {
+            continue;
+        };
+        // Recovery commands include the ref name in shell input.
+        if (id == "undo" || super::id::is_canonical(id))
+            && crate::journal::valid_id(target)
+            && stash.starts_with("stash-")
+            && crate::journal::valid_id(stash)
+        {
+            pins.push(UndoPin {
+                id: id.into(),
+                command: recovery(&name),
+                name,
+            });
+        }
+    }
+    Ok(pins)
+}
+
 /// Undo plans own the worktree paths and IDs until publication has finished.
 pub(crate) struct UndoMove {
     pub id: String,
@@ -331,14 +372,15 @@ impl UndoMove {
 pub(crate) fn around_undo<T>(
     top: &Path,
     moves: &[UndoMove],
+    target: &str,
     publish: impl FnOnce() -> std::result::Result<T, super::stand::Failure>,
 ) -> std::result::Result<(T, Report), super::stand::Failure> {
     let ctx = Ctx::open(top).map_err(super::stand::failure)?;
     let mut report = Report::new("done");
-    let done = around(
+    let done = park_and_publish(
         &ctx,
         &ctx.repo,
-        true,
+        Some(target),
         moves.iter().map(UndoMove::item),
         &mut report,
         || publish().map_err(|(code, message, next)| Refusal::new(code, message, next)),
@@ -360,6 +402,17 @@ pub(super) fn around<'a, T>(
     if !enabled {
         return publish();
     }
+    park_and_publish(ctx, planned, None, items, report, publish)
+}
+
+fn park_and_publish<'a, T>(
+    ctx: &Ctx,
+    planned: &gix::Repository,
+    undo_of: Option<&str>,
+    items: impl IntoIterator<Item = Move<'a>>,
+    report: &mut Report,
+    publish: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let moves = items.into_iter().collect::<Vec<_>>();
     crate::journal::pause_point("autostash-before-recheck");
     let mut backups = Vec::new();
@@ -378,11 +431,12 @@ pub(super) fn around<'a, T>(
         if layers(ctx, oid)?.0 != item.old {
             return Err(Refusal::failed("worktree moved during autostash"));
         }
-        let name = format!(
-            "refs/stw/autostash/{}/{}",
-            item.id,
-            crate::journal::new_id("stash")
-        );
+        let stash = crate::journal::new_id("stash");
+        let suffix = match undo_of {
+            Some(target) => format!("{target}-{stash}"),
+            None => stash,
+        };
+        let name = format!("refs/stw/autostash/{}/{suffix}", item.id);
         backups.push(Backup {
             item,
             name,
@@ -435,7 +489,7 @@ pub(super) fn around<'a, T>(
                 }
                 error
                     .message
-                    .push_str(&format!("; recover with `{}`", backup.recovery()));
+                    .push_str(&format!("; recover with `{}`", recovery(&backup.name)));
             }
         }
         error
@@ -458,10 +512,7 @@ pub(super) fn around<'a, T>(
             report
                 .text
                 .push_str(&format!("{id}: local edits kept at {name}.\n"));
-            report.next(
-                backup.recovery(),
-                "recover staged and unstaged edits in a new worktree at the original head",
-            );
+            report.next(recovery(&backup.name), RECOVER);
             rows.push(json!({"id":id,"restored":false,"kept":name}));
         }
     }
