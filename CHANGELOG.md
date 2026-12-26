@@ -23,6 +23,11 @@ See the [0.7.0 release notes](docs/release-notes-0.7.md) for highlights, upgrade
 - **Undo and redo.** `stw undo` takes back operations of `sync`, `tidy` and `restack`, and of `change commit`,
   `absorb`, `save`, `rebase`, `restack` and `resolve --done`. `stw redo` puts them back. A ref that moved in the
   meantime is refused. `stw oplog operations` lists the journal.
+- When undo or redo restores a parent Change with a new commit matching the tree of a child's base, it
+  reconnects the child's linear commits to that parent and updates conflict records to follow the rewritten commits.
+- `stw change recover ID --list` lists pinned autostash edits. `stw change recover ID REF` restores the selected
+  edits in a new detached worktree. After saving them, use `stw change recover ID --drop REF` to remove only that
+  pin. Both commands take the full ref from the list.
 - **Local review.** `stw review start`, `post`, `comment`, `resolve`, `status` and `inbox` review a Change in the
   repository. A CLEAR vote is bound to the exact head and carries over a proven pure rebase.
 - **Changelog per Change.** `stw review start` can propose an entry (`--changelog`, `--changelog-skip`).
