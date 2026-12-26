@@ -825,8 +825,9 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
     let head_is_work = change.facts("edge").any(|e| {
         oid(&e["new"]) == Some(change.head) && e["origin"].as_str().unwrap_or("work") == "work"
     });
-    // Eliminate every ancestor of the known heads in one walk. A separate ancestry
-    // check for every reflog entry repeats the same prefix of a long linear history.
+    // A shared walk amortizes ancestry checks on a long replay. Stop at a
+    // fixed budget per candidate: a single abandoned commit must not force a
+    // walk through the entire history. Check the leftovers individually.
     if new_is_work {
         known.insert(new);
     }
@@ -840,10 +841,19 @@ fn kept_commits(ctx: &Ctx, change: &Change, log: &[Entry], new: ObjectId) -> Res
             .filter(|tip| ctx.repo.find_commit(*tip).is_ok())
             .collect();
         if !tips.is_empty() {
-            for entry in ctx.repo.rev_walk(tips).all()? {
+            let budget = left.len().saturating_mul(2);
+            for entry in ctx.repo.rev_walk(tips.iter().copied()).all()?.take(budget) {
                 left.remove(&entry?.id);
                 if left.is_empty() {
                     break;
+                }
+            }
+            for candidate in left.clone() {
+                for tip in &tips {
+                    if is_ancestor(&ctx.repo, candidate, *tip)? {
+                        left.remove(&candidate);
+                        break;
+                    }
                 }
             }
         }
