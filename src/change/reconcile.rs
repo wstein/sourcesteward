@@ -297,6 +297,11 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
     }
     // what closing would refuse (uncommitted files, a process in the worktree) is known before anything moves
     let removal = close::preflight(ctx, &change, &place, false)?;
+    let record = super::local_review::public_result(ctx, &change, None)?;
+    let publish = record.get("changelog").is_some() || record.get("review").is_some();
+    if publish {
+        close::check_public(ctx, cid, &record)?;
+    }
     let mut row = Row::new(
         cid,
         if dry_run {
@@ -320,8 +325,6 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
         "evidence": row.evidence,
         "commits": found.total,
     });
-    let record = super::local_review::public_result(ctx, &change, None)?;
-    let publish = record.get("changelog").is_some() || record.get("review").is_some();
     let closed = close::close(
         ctx,
         change,

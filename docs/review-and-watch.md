@@ -13,6 +13,9 @@ or in JSON under `subjects[].changelog`. A proposal stays in the local review hi
 the lander passes `--changelog TEXT` or `--changelog-skip`. Without a proposal or override,
 the Change lands with the entry absent. An explicit skip records `{"skip":true}`.
 `stw change show CHANGE` includes the final entry while the closed Change is available.
+The previews of `stw change land` and `stw change reconcile` also report when the public record
+would be refused, for example for `author.*` in the Git configuration or for an unreadable review
+history without an explicit entry.
 
 Reconcile also takes the last proposal when the work has already reached its target.
 If the review history is unreadable, land with an explicit entry or skip to omit the unavailable verdict.

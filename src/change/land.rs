@@ -973,6 +973,9 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     // Without an entry or a verdict there is nothing to publish. The private
     // membership record of an ordinary landing must stay local.
     let publish = public_record.get("changelog").is_some() || public_record.get("review").is_some();
+    if publish {
+        close::check_public(ctx, cid, &public_record)?;
+    }
     if options.dry_run {
         let mut report = Report::new("planned");
         // after a rebase only the own commits are on the target
@@ -1051,9 +1054,6 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         report.field("would_check", json!(checks));
         super::rebase::note_passed(&mut report, &passed);
         return Ok(report);
-    }
-    if publish {
-        close::check_public(ctx, cid, &public_record)?;
     }
 
     let mut change = write_update(ctx, &change, &update)?;

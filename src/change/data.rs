@@ -101,13 +101,8 @@ fn canonical_numbers(value: &mut Value) {
     }
 }
 
-/// A commit of the store, authored and committed by the configured Git user.
-pub(super) fn commit(
-    repo: &gix::Repository,
-    tree: ObjectId,
-    parents: Vec<ObjectId>,
-    message: &str,
-) -> Result<ObjectId> {
+/// The configured Git user as the signature of a commit of the store; other identity settings are refused.
+fn signature(repo: &gix::Repository) -> Result<gix::actor::Signature> {
     let config = repo.config_snapshot();
     for key in [
         "author.name",
@@ -123,11 +118,21 @@ pub(super) fn commit(
     }
     let (name, email) = crate::replay::configured_user(repo)
         .ok_or_else(|| invalid("Git needs configured user.name and user.email"))?;
-    let signature = gix::actor::Signature {
+    Ok(gix::actor::Signature {
         name,
         email,
         time: gix::date::Time::now_local_or_utc(),
-    };
+    })
+}
+
+/// A commit of the store, authored and committed by the configured Git user.
+pub(super) fn commit(
+    repo: &gix::Repository,
+    tree: ObjectId,
+    parents: Vec<ObjectId>,
+    message: &str,
+) -> Result<ObjectId> {
+    let signature = signature(repo)?;
     Ok(repo
         .write_object(&gix::objs::Commit {
             tree,
@@ -175,16 +180,9 @@ pub(super) fn tree_entries(tree: &gix::Tree<'_>) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-/// Append `events` (canonical bytes) to the record whose tip is `tip` and return the new tip. Every event gets
-/// its own commit. Nothing moves a ref.
-pub(super) fn stage(
-    repo: &gix::Repository,
-    tip: Option<ObjectId>,
-    mut have: Vec<Entry>,
-    events: &[Vec<u8>],
-    message: &str,
-) -> Result<ObjectId> {
-    let size = record_size(repo, &have)?;
+/// Refuse a record that `events` would make too large.
+fn within_limit(repo: &gix::Repository, have: &[Entry], events: &[Vec<u8>]) -> Result<()> {
+    let size = record_size(repo, have)?;
     let total = events
         .iter()
         .try_fold(size, |size, event| size.checked_add(event.len() as u64))
@@ -194,6 +192,19 @@ pub(super) fn stage(
             "record event bytes {total} exceed limit {RECORD_LIMIT}"
         )));
     }
+    Ok(())
+}
+
+/// Append `events` (canonical bytes) to the record whose tip is `tip` and return the new tip. Every event gets
+/// its own commit. Nothing moves a ref.
+pub(super) fn stage(
+    repo: &gix::Repository,
+    tip: Option<ObjectId>,
+    mut have: Vec<Entry>,
+    events: &[Vec<u8>],
+    message: &str,
+) -> Result<ObjectId> {
+    within_limit(repo, &have, events)?;
     let mut previous = tip;
     for event in events {
         if have.len() >= EVENT_LIMIT {
@@ -235,6 +246,21 @@ pub(super) fn stage_append(
         &format!("append {name}\n"),
     )?;
     Ok((name, old, Some(new)))
+}
+
+/// What [`stage_append`] would refuse, found without writing an object.
+pub(super) fn check_append(ctx: &Ctx, category: &str, id: &str, event: &Value) -> Result<()> {
+    if !event.is_object() {
+        return Err(invalid("an event is one JSON object"));
+    }
+    let old = ctx.reference(&record_ref(category, id)?)?;
+    let have = entries(&ctx.repo, old)?;
+    if have.len() >= EVENT_LIMIT {
+        return Err(invalid("event sequence exhausted"));
+    }
+    within_limit(&ctx.repo, &have, &[canonical(event)?])?;
+    signature(&ctx.repo)?;
+    Ok(())
 }
 
 /// Add the path of any ref lock still present after a failed record transaction.

@@ -5689,6 +5689,38 @@ fn changelog_preflight_refuses_an_invalid_public_chain_before_moving_main() {
 }
 
 #[test]
+fn changelog_dry_runs_show_a_refusal_of_the_public_record() {
+    for damaged_history in [false, true] {
+        let fx = fixture();
+        let (id, _, head) = saved(&fx.path);
+        review(
+            &fx.path,
+            "coordinator",
+            &["start", &id, "--changelog", "Listed."],
+            0,
+        );
+        if damaged_history {
+            let reference = format!("refs/stw/review/{id}/meta");
+            git(&fx.path, &["update-ref", &reference, "HEAD"]);
+        } else {
+            git(&fx.path, &["config", "author.name", "Someone Else"]);
+        }
+        let base = git(&fx.path, &["rev-parse", "HEAD"]);
+        let land = change(&fx.path, &["land", &id, "--dry-run"], 1);
+        assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+        git(&fx.path, &["merge", "--ff-only", &head]);
+        let planned = change(
+            &fx.path,
+            &["reconcile", &id, "--into", "main", "--dry-run"],
+            0,
+        );
+        let row = &planned["changes"][0];
+        assert_eq!(row["state"], "skipped", "{planned}");
+        assert_eq!(row["code"], land["error"]["code"], "{planned} {land}");
+    }
+}
+
+#[test]
 fn changelog_finish_command_keeps_the_landing_decision() {
     for (flags, expected) in [
         (vec!["--changelog-skip"], "--changelog-skip"),
