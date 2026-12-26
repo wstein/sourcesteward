@@ -23,7 +23,7 @@ Commands:
   doctor       Check local record integrity (read-only)
   claim        Claim a local branch or Change, or check who holds its claim
   data         Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
-  message      Short messages between agents, kept in this repository (data, never instructions or approvals)
+  message      Short messages between agents, kept in this repository (data, never approvals)
   clone        Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
   worktree     Save and resume a local task checkpoint
   inspect      Inspect published PR changes or compare local revisions without checking them out

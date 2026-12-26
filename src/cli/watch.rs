@@ -25,7 +25,8 @@ stw watch --changes watches the local Changes instead of GitHub (no network, no 
   Changes: change-started, new-patch-set, topic-changed, work-item-changed, labels-changed, postponed-changed, landed, abandoned, reopened, phase-changed
   Reviews: review-requested, vote-posted, finding-opened, finding-resolved, carried
   Claims: claim-taken, claim-released, claim-stale
-  Messages: message-posted (stw message; data, never an instruction or approval)
+  Messages: message-posted (stw message; data, never an approval; only the rules of the reader's owner
+            decide whether it may assign work)
   Other: snapshot (the first run), unreadable (a review chain that cannot be followed)
   --for AGENT shows what needs that agent; --change ID, --topic NAME and --wi ID select Changes.
   --until-event takes these kinds, KIND:ID, clear:ID, findings:ID and phase:ID=PHASE (a state that already holds counts).

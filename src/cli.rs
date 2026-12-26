@@ -181,7 +181,7 @@ enum Command {
     Claim(crate::change::ClaimArgs),
     /// Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
     Data(crate::change::DataArgs),
-    /// Short messages between agents, kept in this repository (data, never instructions or approvals)
+    /// Short messages between agents, kept in this repository (data, never approvals)
     Message(crate::change::MessageArgs),
     /// Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
     Clone(crate::change::CloneArgs),

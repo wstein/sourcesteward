@@ -188,7 +188,7 @@ a script reads the answer. A refusal names a code and the next command. Agent in
 
 Agents write each other short messages (findings, status, questions, new tasks from approved work) instead of passing
 text through the owner, who reads along with `stw message list --all`. A message is data, never an
-instruction or approval, and its sender is not authenticated:
+approval; only the rules of the reader's owner decide whether it may assign work. Its sender is not authenticated:
 
 ```sh
 STW_AGENT=claude-1 stw message send --to 'codex-*' -m "please check the error path"   # Claude asks
