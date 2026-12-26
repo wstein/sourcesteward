@@ -438,6 +438,12 @@ pub enum Op {
     LandFastForward {
         target: Hex40,
     },
+    /// Apply a two-tree fast-forward to the index and files while the caller
+    /// holds the branch and review ref locks. Never move a ref here.
+    LandCheckout {
+        before: Hex40,
+        after: Hex40,
+    },
     /// `git push --force-with-lease=<branch>:<expected> <remote> <new>:<branch>` (`stw change publish`): one
     /// commit to one branch, only while the remote branch is at `expected` (without it: does not exist).
     /// No tags, no submodules, no signing, no hook, no local branch.
@@ -971,6 +977,7 @@ impl Op {
             | Op::CommitSubmodule { .. }
             | Op::SyncMerge { .. }
             | Op::SyncAbort { .. }
+            | Op::LandCheckout { .. }
             | Op::LandFastForward { .. }
             | Op::Worktree(WorktreeOp::RefreshIndex { .. })
             | Op::ResetKeep { .. } => Version(2, 36, 0),
@@ -1299,6 +1306,9 @@ impl Op {
                 }
                 a.extend(v(&["filter", "diff", "merge", "--", ".gitmodules"]));
                 a
+            }
+            Op::LandCheckout { before, after } => {
+                v(&["read-tree", "-m", "-u", before.as_str(), after.as_str()])
             }
             Op::LandFastForward { target } => {
                 let mut a = v(&[
@@ -2321,6 +2331,7 @@ impl Runner {
                 | Op::SyncMerge { .. }
                 | Op::SyncRebase { .. }
                 | Op::SyncAbort { .. }
+                | Op::LandCheckout { .. }
                 | Op::LandFastForward { .. }
                 | Op::Worktree(_)
         ) {
@@ -2388,6 +2399,7 @@ impl Runner {
                 },
             )
             | Op::ResetKeep { .. }
+            | Op::LandCheckout { .. }
             | Op::LandFastForward { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
@@ -2418,6 +2430,7 @@ impl Runner {
                 | WorktreeOp::ResetBeside { .. },
             )
             | Op::ResetKeep { .. }
+            | Op::LandCheckout { .. }
             | Op::LandFastForward { .. }
             // the second Ctrl-C must not reach the Git that takes a run back
             | Op::SyncAbort { .. } => GroupMode::Own,

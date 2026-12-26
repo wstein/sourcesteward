@@ -369,6 +369,13 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             Version(2, 36, 0),
         ),
         (Op::ResetKeep { target: h('c') }, Version(2, 36, 0)),
+        (
+            Op::LandCheckout {
+                before: h('b'),
+                after: h('c'),
+            },
+            Version(2, 36, 0),
+        ),
         (Op::LandFastForward { target: h('c') }, Version(2, 36, 0)),
         (publish_op(None), Version(2, 30, 0)),
         (
@@ -466,6 +473,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::SyncRebase { .. }
         | Op::SyncAbort { .. }
         | Op::ResetKeep { .. }
+        | Op::LandCheckout { .. }
         | Op::LandFastForward { .. }
         | Op::PushFastForward { .. }
         | Op::DeleteRemoteBranch { .. }

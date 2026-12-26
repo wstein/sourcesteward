@@ -28,6 +28,7 @@ pub struct Options {
     pub expect_head: Option<String>,
     pub expect_target: Option<String>,
     pub reviewed: bool,
+    pub stack: bool,
     pub expires_days: u64,
     pub dry_run: bool,
 }
@@ -734,6 +735,88 @@ pub fn land(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
 }
 
+fn require_stack_checkout(
+    ctx: &Ctx,
+    target: &Target,
+    dir: &Path,
+    old: ObjectId,
+    head: ObjectId,
+) -> Result<()> {
+    if dir != ctx.main {
+        return Err(checked_out_lease(target));
+    }
+    let status = git_runner::shared()
+        .run(dir, Op::Worktree(WorktreeOp::StatusAll))
+        .map_err(|e| Refusal::failed(format!("git status in {}: {e}", dir.display())))?;
+    if !status.stdout.is_empty() {
+        return Err(Refusal::new(
+            "target-worktree-dirty",
+            format!("{} requires a clean target checkout", target.name),
+            "git status",
+        ));
+    }
+    require_clean_for(ctx, target, dir, old, head)
+}
+
+/// Keep HEAD attached to the leased branch. Git applies the two trees only
+/// after all four refs are locked and verified. A failed publication must
+/// never reset files the user may have edited in the meantime.
+fn advance_stack_checkout(
+    ctx: &Ctx,
+    target: &Target,
+    dir: &Path,
+    old: ObjectId,
+    head: ObjectId,
+    updates: &[super::store::RefUpdate],
+) -> Result<()> {
+    let _head_lock = gix::lock::File::acquire_to_update_resource(
+        ctx.common.join("HEAD"),
+        gix::lock::acquire::Fail::Immediately,
+        None,
+        Default::default(),
+    )
+    .map_err(|e| Refusal::failed(format!("cannot lock target HEAD: {e}")))?;
+    let mut started = false;
+    ctx.update_refs_with(updates, "change", || {
+        if target_checkout(ctx, target)?.as_deref() != Some(dir) {
+            return Err(Refusal::new(
+                "target-moved",
+                "the target checkout changed",
+                "stw change",
+            ));
+        }
+        require_stack_checkout(ctx, target, dir, old, head)?;
+        let hex = |id: ObjectId| {
+            Hex40::parse(&id.to_string())
+                .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))
+        };
+        let op = Op::LandCheckout {
+            before: hex(old)?,
+            after: hex(head)?,
+        };
+        started = true;
+        git_runner::shared()
+            .run(dir, op)
+            .map_err(|e| Refusal::failed(format!("git read-tree: {e}")))?;
+        Ok(())
+    })
+    .map_err(|mut error| {
+        if started {
+            error.writes = vec!["worktree", "file", "local-ref"];
+            error.message = format!(
+                "{}; inspect {} and its index against {old} and {head} before retrying",
+                error.message,
+                dir.display()
+            );
+            error.next = format!(
+                "git -C {} status",
+                blocked_path_word(dir.as_os_str().as_encoded_bytes())
+            );
+        }
+        error
+    })
+}
+
 /// Hold every Change lock through both passes. The preview uses the preceding
 /// saved head as the virtual target, never writing a temporary branch.
 pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> {
@@ -781,9 +864,6 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
     if let Some(expected) = &options.expect_target {
         target_lease(&target, super::full_id(expected)?, Some(base))?;
     }
-    if target_checkout(ctx, &target)?.is_some() {
-        return Err(checked_out_lease(&target));
-    }
     let ids: Vec<_> = members.iter().map(|(id, _)| id.as_str()).collect();
     let mut report = Report::new(if options.dry_run { "planned" } else { "done" });
     report.field("stack", json!(ids));
@@ -796,6 +876,7 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
             expect_head: Some(head.to_string()),
             expect_target: Some(base.to_string()),
             reviewed: true,
+            stack: true,
             expires_days: options.expires_days,
             dry_run: true,
         };
@@ -813,9 +894,12 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
             step.dry_run = false;
             let done = land(ctx, cid, step).map_err(|mut error| {
                 let landed = ids[..index].join(", ");
-                let pending = ids[index..].join(", ");
+                let moved = usize::from(error.code == "close-failed"
+                    || (error.code == "interrupted" && error.writes.contains(&"local-ref")));
+                let unfinished = ids[index..index + moved].join(", ");
+                let pending = ids[index + moved..].join(", ");
                 error.message = format!(
-                    "stack stopped at {cid}; landed: [{landed}]; pending: [{pending}]. {}",
+                    "stack stopped at {cid}; landed: [{landed}]; moved but not closed: [{unfinished}]; pending: [{pending}]. {}",
                     error.message
                 );
                 error.writes.extend_from_slice(&report.writes);
@@ -1050,10 +1134,12 @@ fn land_checked(
         }
         checkout = target_checkout(ctx, &target)?;
         if let Some(dir) = &checkout {
-            if options.reviewed && !options.dry_run {
+            if options.reviewed && !options.stack && !options.dry_run {
                 return Err(checked_out_lease(&target));
             }
-            if lease.is_some() {
+            if options.stack {
+                require_stack_checkout(ctx, &target, dir, old, head)?;
+            } else if lease.is_some() {
                 require_clean_for(ctx, &target, dir, old, head)?;
             }
         }
@@ -1121,7 +1207,7 @@ fn land_checked(
             let _ = writeln!(report.text, "proof: {proof}");
         }
         if let Some(dir) = checkout.as_ref().filter(|_| !contained) {
-            if options.reviewed {
+            if options.reviewed && !options.stack {
                 report
                     .text
                     .push_str("the target is checked out; reviewed apply would be refused\n");
@@ -1148,7 +1234,7 @@ fn land_checked(
         );
         report.field(
             "lease_apply_supported",
-            json!((checkout.is_none() || !options.reviewed) && plan.is_none()),
+            json!((checkout.is_none() || !options.reviewed || options.stack) && plan.is_none()),
         );
         report.field("checkout", json!(checkout.as_deref().map(p2s)));
         report.field("head", json!(head.to_string()));
@@ -1228,7 +1314,8 @@ fn land_checked(
             let current = ctx.reference(&target.refname)?;
             if let Some(expected) = lease {
                 target_lease(&target, expected, current)?;
-                if let Some(dir) = target_checkout(ctx, &target)? {
+                let checkout = target_checkout(ctx, &target)?;
+                if let Some(dir) = checkout.as_ref().filter(|_| !options.stack) {
                     if options.reviewed {
                         return Err(checked_out_lease(&target));
                     }
@@ -1259,9 +1346,14 @@ fn land_checked(
                     ));
                     crate::journal::pause_point("before-reviewed-land-refs");
                 }
-                ctx.update_refs(&updates)?;
+                if let Some(dir) = checkout.as_deref() {
+                    advance_stack_checkout(ctx, &target, dir, expected, head, &updates)?;
+                    moved_via = Some(format!("leased fast-forward in {}", dir.display()));
+                } else {
+                    ctx.update_refs(&updates)?;
+                    moved_via = Some("ref compare-and-swap".into());
+                }
                 moved = true;
-                moved_via = Some("ref compare-and-swap".into());
                 return Ok(());
             }
             if current != Some(old) {

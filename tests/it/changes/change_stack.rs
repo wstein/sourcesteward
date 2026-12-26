@@ -2948,9 +2948,6 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
         assert_eq!(rejected["error"]["code"], reason);
         assert_eq!(git(&fx.path, &["show-ref"]), refs);
     }
-    let checkout = change(&fx.path, &["land", &b, "--stack"], 1);
-    assert_eq!(checkout["error"]["code"], "target-checked-out");
-    assert_eq!(git(&fx.path, &["show-ref"]), refs);
     let landed = change(&fx.path, &args, 0);
     assert_eq!(landed["stack"], plan["stack"]);
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
@@ -2979,4 +2976,111 @@ fn land_stack_reports_a_late_ref_lock_and_can_resume_after_it_is_released() {
     let retry = change(&fx.path, &args, 0);
     assert_eq!(retry["stack"], serde_json::json!([b]));
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
+}
+
+#[test]
+fn land_stack_distinguishes_a_moved_target_from_a_closed_change() {
+    let fx = lines_fixture();
+    git(&fx.path, &["branch", "-f", "staging", "HEAD"]);
+    let (a, _, first) = below(&fx, "lower");
+    let (b, _, second) = above(&fx, &first, "upper");
+    for (id, head) in [(&a, &first), (&b, &second)] {
+        review(&fx.path, "terra-1", &["start", id], 0);
+        vote(&fx, "sol-1", head, "Code-Review=+2");
+    }
+    let lock = fx
+        .path
+        .join(format!(".git/refs/stw/recovery/{a}/head.lock"));
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(lock, "busy").unwrap();
+    let refused = change(&fx.path, &["land", &b, "--stack", "--into", TARGET], 1);
+    assert_eq!(refused["error"]["code"], "close-failed");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("moved but not closed: [{a}]")),
+        "{refused}"
+    );
+    assert!(message.contains(&format!("pending: [{b}]")), "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", TARGET]), first);
+}
+#[test]
+fn land_stack_checked_out_target_previews_then_fast_forwards_files_and_index() {
+    let fx = lines_fixture();
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let (a, _, first) = below(&fx, "lower");
+    let (b, _, second) = above(&fx, &first, "upper");
+    for (id, head) in [(&a, &first), (&b, &second)] {
+        review(&fx.path, "terra-1", &["start", id], 0);
+        vote(&fx, "sol-1", head, "Code-Review=+2");
+    }
+    std::fs::remove_file(fx.path.join("rationale.txt")).unwrap();
+    let args = ["land", &b, "--stack"];
+    let refs = git(&fx.path, &["show-ref"]);
+    let index = std::fs::read(fx.path.join(".git/index")).unwrap();
+    let preview = change(&fx.path, &["land", &b, "--stack", "--dry-run"], 0);
+    assert_eq!(preview["stack"], serde_json::json!([a, b]));
+    assert_eq!(git(&fx.path, &["show-ref"]), refs);
+    assert_eq!(std::fs::read(fx.path.join(".git/index")).unwrap(), index);
+    assert!(!fx.path.join("lower").exists());
+
+    std::fs::write(fx.path.join("upper"), "mine").unwrap();
+    let refused = change(&fx.path, &args, 1);
+    assert_eq!(refused["error"]["code"], "target-worktree-dirty");
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        std::fs::read_to_string(fx.path.join("upper")).unwrap(),
+        "mine"
+    );
+    std::fs::remove_file(fx.path.join("upper")).unwrap();
+
+    let lock = fx.path.join(format!(".git/refs/stw/changes/{a}/head.lock"));
+    std::fs::write(&lock, "busy").unwrap();
+    let refusal = change(&fx.path, &args, 1);
+    assert_eq!(refusal["error"]["code"], "moved-since");
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git(&fx.path, &["status", "--porcelain"]), "");
+    assert!(!fx.path.join("lower").exists());
+    std::fs::remove_file(lock).unwrap();
+
+    // A concurrent edit after the exact CLEAR check must still stop the first move.
+    let marker = fx.path.join(".git/lease");
+    let reached = marker.with_extension("reached");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .arg("change")
+        .args(args)
+        .arg("--json")
+        .env("STW_UNDO_PAUSE_AT", "before-reviewed-land-refs")
+        .env("STW_UNDO_PAUSE_FILE", &marker)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..500 {
+        if reached.exists() || child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::fs::write(fx.path.join("lower"), "concurrent").unwrap();
+    std::fs::write(&marker, "release").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(reached.exists(), "{result:?}");
+    let race: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(race["error"]["code"], "target-worktree-dirty", "{race}");
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        std::fs::read_to_string(fx.path.join("lower")).unwrap(),
+        "concurrent"
+    );
+    std::fs::remove_file(fx.path.join("lower")).unwrap();
+
+    change(&fx.path, &args, 0);
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), second);
+    assert_eq!(git(&fx.path, &["status", "--porcelain"]), "");
+    for path in ["lower", "upper"] {
+        assert_eq!(
+            std::fs::read_to_string(fx.path.join(path)).unwrap(),
+            format!("{path}\n")
+        );
+    }
 }

@@ -355,6 +355,16 @@ impl Ctx {
     }
 
     pub(super) fn update_refs_for(&self, updates: &[RefUpdate], operation: &str) -> Result<()> {
+        self.update_refs_with(updates, operation, || Ok(()))
+    }
+
+    /// The callback runs after Git has locked and compared every ref, before publication.
+    pub(super) fn update_refs_with(
+        &self,
+        updates: &[RefUpdate],
+        operation: &str,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let mut edits = Vec::with_capacity(updates.len());
         for (name, old, new) in updates {
             let name: FullName = name
@@ -400,6 +410,7 @@ impl Ctx {
             .prepare(edits, wait, wait)
             .map_err(|e| moved(e.to_string()))
             .and_then(|t| {
+                before_commit()?;
                 t.commit(committer)
                     .map(|_| ())
                     .map_err(|e| moved(e.to_string()))

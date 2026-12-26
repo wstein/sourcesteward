@@ -60,7 +60,7 @@ Local landing and formal GitHub review are separate owner operations.
 
 `review post` requires the current saved Change head. The optional `CHANGE` argument takes the same spellings as `review check` and `review start`; with it, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
 
-A reviewed landing of an unchecked-out target leases the target, review history, saved Change head and metadata in one ref transaction. A concurrent change to any of them refuses the landing. A checked-out target still requires a recoverable index/worktree transition before leased apply can be supported.
+A reviewed landing of an unchecked-out target leases the target, review history, saved Change head and metadata in one ref transaction. A concurrent change to any of them refuses the landing. Single-Change `--reviewed` apply requires an unchecked-out target. For a clean main checkout, see the stack command below.
 
 For a message-only amendment, use `stw review carry --msg-only --from OLD --to NEW` explicitly. Both saved versions must belong to the same Change and share the same exact recorded base. The proof compares up to 200 ordered linear commits, preserving every tree, mapped parent, author identity and date, committer identity, encoding, and other semantic headers. Git may regenerate the committer timestamp. The rewritten commit may carry a new, renewed or different kind of signature, if the header holds one whole block of a known kind; a signature that is gone is refused, except by the carry of `change rewrite reword` where Git is not set to sign. This check does not validate signatures. Both ranges must have exactly the canonical Change trailer, with no review protocol or `Refs-Finding` lines in the new messages. The canonical range patch ID must match. Existing carry review, blocker, and chain-depth checks still apply. The action records `proof: "msg-only"` in status JSON and `Stw-Carry-Proof` in the local review commit. Older review records remain readable; older readers cannot read the new proof trailer.
 
@@ -73,14 +73,21 @@ higher Changes and siblings open. JSON lists the IDs in `stack`, bottom first.
 
 Save each Change first. Each saved head must fast-forward the previous tip
 and have an independent CLEAR for exactly that range. The target must be
-a local branch checked out nowhere. The command checks all the ranges and
+a local branch either checked out in the clean main worktree or checked out
+nowhere. A stack fast-forward locks HEAD and leases the same four refs as
+`--reviewed`. Git updates the index and files with a two-tree merge under
+those locks before publishing the branch tip. The command checks all the ranges and
 the ordinary reviewed landing gates before moving the first ref. Optional
 `--expect-head` pins the named Change, and `--expect-target` pins the initial
 target. Each Change uses its own changelog proposal.
 
 Omit `--dry-run` to apply the plan. Each step leases its own target and
 reviewed refs. A concurrent edit or I/O error can stop the run after earlier
-Changes landed. Read the landed and pending lists and inspect the failing
+Changes landed. If publication fails after the checkout started, compare
+`git status`, `git diff` and `git diff --cached` with the old and new heads in
+the error. Preserve local edits and reconcile the index and files with the
+actual target before retrying. Read the landed, moved but still open and
+pending lists and inspect the failing
 Change with `stw change show ID`. If its target moved before closing failed,
 verify the head on the target and finish closing that Change with plain
 `stw change land ID --into refs/heads/staging --expect-head SHA`. After fixing

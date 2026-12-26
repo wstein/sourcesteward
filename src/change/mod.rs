@@ -464,6 +464,7 @@ fn execute(
                 expect_head,
                 expect_target,
                 reviewed: reviewed || stack,
+                stack,
                 expires_days,
                 dry_run,
             };
