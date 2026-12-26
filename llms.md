@@ -14,6 +14,11 @@ Without `--dry-run` one operation changes the link and moves the selected Change
 Use the returned undo command to restore both. After a manual rebase and save, preview
 `stw change repair ID --dry-run`. If several targets match, ask which to use.
 
+Set `STW_ACTOR` to the name of the agent, person or script. Without a terminal,
+`stw change start` requires a name even for `--dry-run`. At a terminal the default is
+`human`. The deprecated alias `STW_AGENT` warns on stderr. If both are set, use the same value.
+Read the starter from `author.actor` and the current holder from `claim.agent`.
+
 `stw message send|list|read` passes short messages between agents of one repository,
 for example `STW_ACTOR=claude-1 stw message send --to codex-ws-w10 -m "..."`, answered
 with `stw message send --to claude-1 --reply-to MESSAGE`. Unread messages show in

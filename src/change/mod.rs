@@ -108,6 +108,18 @@ use view::*;
 const NAME_LIMIT: usize = 120;
 const REASON_LIMIT: usize = 240;
 
+pub(crate) fn actor_conflict(command: &str, json: bool) -> u8 {
+    render_report(
+        command,
+        json,
+        Err(Refusal::usage(
+            "actor-conflict",
+            "STW_ACTOR and STW_AGENT disagree",
+            "unset STW_AGENT",
+        )),
+    )
+}
+
 pub(crate) fn run(
     args: ChangeArgs,
     repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,

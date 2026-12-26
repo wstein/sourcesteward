@@ -223,10 +223,7 @@ enum Command {
 
 /// Parse the arguments, run, and return the process exit code.
 pub fn main() -> ExitCode {
-    let cli = match cli_command()
-        .try_get_matches()
-        .and_then(|mut matches| Cli::from_arg_matches_mut(&mut matches))
-    {
+    let mut matches = match cli_command().try_get_matches() {
         Ok(c) => c,
         Err(e) => {
             let _ = e.print();
@@ -240,10 +237,21 @@ pub fn main() -> ExitCode {
     if let Some(alias) = std::env::var_os("STW_AGENT") {
         eprintln!("warning: STW_AGENT is deprecated; use STW_ACTOR");
         if std::env::var_os("STW_ACTOR").is_some_and(|actor| actor != alias) {
-            eprintln!("stw: STW_ACTOR and STW_AGENT disagree");
-            return ExitCode::from(exit::USAGE);
+            let mut parts = Vec::new();
+            let mut command = &matches;
+            let mut json = false;
+            loop {
+                json |= command.try_get_one::<bool>("json").ok().flatten() == Some(&true);
+                let Some((name, child)) = command.subcommand() else {
+                    break;
+                };
+                parts.push(name);
+                command = child;
+            }
+            return ExitCode::from(crate::change::actor_conflict(&parts.join(" "), json));
         }
     }
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
     match run(cli.command) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {

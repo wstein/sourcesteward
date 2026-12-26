@@ -744,14 +744,18 @@ fn plan_refuses_an_out_file_inside_the_repository() {
 fn apply_refuses_when_stw_actor_is_set_also_empty_and_on_every_path() {
     let w = world(true);
     w.plan();
-    for value in ["someone", ""] {
+    for (key, value) in [
+        ("STW_ACTOR", "someone"),
+        ("STW_ACTOR", ""),
+        ("STW_AGENT", ""),
+    ] {
         for extra in [
             &[][..],
             &["--dry-run"],
             &["--resume"],
             &["--dry-run", "--resume"],
         ] {
-            let o = w.apply_with(extra, None, &[("STW_ACTOR", value)]);
+            let o = w.apply_with(extra, None, &[(key, value)]);
             assert_eq!(o.status.code(), Some(2), "{value:?} {extra:?} {o:?}");
             assert!(s(&o).contains("owner-only"), "{o:?}");
         }

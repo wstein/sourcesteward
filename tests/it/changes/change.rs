@@ -55,12 +55,27 @@ pub(crate) fn stw(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// A named start creates a claim. Fixtures for subsequent reviews and claims need it released.
+fn release_start(dir: &Path, args: &[&str], doc: &Value) {
+    if args.first() == Some(&"start") && doc["outcome"] == "done" {
+        let id = text(&doc["change"]["id"]);
+        let released = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(dir)
+            .args(["claim", &id, "--as", "human", "--release"])
+            .output()
+            .unwrap();
+        assert!(released.status.success(), "{released:?}");
+    }
+}
+
 pub(crate) fn json(dir: &Path, args: &[&str], exit: i32) -> Value {
     let mut args = args.to_vec();
     args.push("--json");
     let out = stw(dir, &args);
     assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
-    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+    let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    release_start(dir, &args, &doc);
+    doc
 }
 
 /// A directory with a `git` that runs `body` (sh) before the real one; returns the PATH to use.
@@ -116,7 +131,9 @@ pub(crate) fn json_with_path(dir: &Path, args: &[&str], path: &str, exit: i32) -
     args.push("--json");
     let out = run_with_path(dir, &args, path);
     assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
-    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+    let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    release_start(dir, &args, &doc);
+    doc
 }
 
 pub(crate) fn lock_files(repo: &Path) -> Vec<String> {
@@ -144,16 +161,8 @@ pub(crate) fn text(v: &Value) -> String {
 /// (id, worktree) of a new change.
 pub(crate) fn start(dir: &Path) -> (String, PathBuf) {
     let doc = json(dir, &["start", "--name", "work"], 0);
-    let id = text(&doc["change"]["id"]);
-    // Most callers need a free Change for a subsequent claim or review.
-    let released = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .current_dir(dir)
-        .args(["claim", &id, "--as", "human", "--release"])
-        .output()
-        .unwrap();
-    assert!(released.status.success(), "{released:?}");
     (
-        id,
+        text(&doc["change"]["id"]),
         PathBuf::from(text(&doc["change"]["worktree"])),
     )
 }

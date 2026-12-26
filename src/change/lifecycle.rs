@@ -292,6 +292,13 @@ pub(super) fn start(
                 "stw change start --name \"<what the change does>\" --base REV",
             )
         })?;
+    let who = claim::Who::caller(claim::Role::Author).ok_or_else(|| {
+        Refusal::usage(
+            "actor-required",
+            "set STW_ACTOR to a valid caller name (agent, person or script) or use a terminal",
+            "STW_ACTOR=script stw change start --name \"<what the change does>\"",
+        )
+    })?;
     if dry_run {
         ctx.local_dir()?;
         let mut report = Report::new("planned");
@@ -305,13 +312,6 @@ pub(super) fn start(
         return Ok(report);
     }
 
-    if claim::Who::caller(claim::Role::Author).is_none() {
-        return Err(Refusal::usage(
-            "actor-required",
-            "set STW_ACTOR to a valid caller name (agent, person or script) or use a terminal",
-            "STW_ACTOR=script stw change start --name \"<what the change does>\"",
-        ));
-    }
     let mut known = ctx.ids(LIVE)?;
     known.extend(ctx.ids(CLOSED)?);
     let cid = std::iter::repeat_with(|| id::encode(id::random()))
@@ -352,7 +352,7 @@ pub(super) fn start(
             ..Refusal::failed(format!("git worktree add: {e}"))
         });
     }
-    let recorded = record_start(ctx, &cid, &name, base, rev, &path, (wi, topic));
+    let recorded = record_start(ctx, &cid, &name, base, rev, &path, (wi, topic), &who);
     let change = match recorded {
         Ok(change) => change,
         Err(e) => {
@@ -375,16 +375,14 @@ pub(super) fn start(
         format!("stw change save {cid}"),
         "after committing in the worktree",
     );
-    // the starter works on it: a caller that cannot be named takes no claim
-    if let Some(who) = claim::Who::caller(claim::Role::Author) {
-        let _ = claim::take(ctx, &cid, &who, base);
-    }
+    let _ = claim::take(ctx, &cid, &who, base);
     report.field("change", describe(ctx, &change)?);
     Ok(report)
 }
 
 /// Marker, record and refs of a worktree that exists.
-pub(super) fn record_start(
+#[allow(clippy::too_many_arguments)]
+fn record_start(
     ctx: &Ctx,
     cid: &str,
     name: &str,
@@ -392,6 +390,7 @@ pub(super) fn record_start(
     rev: &str,
     path: &std::path::Path,
     (wi, topic): (Option<&str>, Option<&str>),
+    who: &claim::Who,
 ) -> Result<Change> {
     let admin = ctx.admin_dir(path).ok_or_else(|| {
         Refusal::failed(format!(
@@ -418,7 +417,7 @@ pub(super) fn record_start(
         change.add_fact(follows::KIND, json!({"v": target.value()}));
     }
     meta::record(&mut change, wi, topic);
-    author::record(&mut change);
+    author::record(&mut change, who);
     change.local.insert("worktree".into(), json!(p2s(path)));
     change
         .local

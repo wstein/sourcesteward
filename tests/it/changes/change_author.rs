@@ -148,6 +148,30 @@ fn start_requires_a_named_actor_before_writing_and_checks_the_alias() {
         assert_eq!(git(&fx.path, &["for-each-ref"]), refs);
         assert!(!fx.path.join(".worktrees").exists());
     }
+    for (actor, alias, code) in [
+        (None, None, "actor-required"),
+        (Some("alice"), Some("bob"), "actor-conflict"),
+    ] {
+        let out = start()
+            .arg("--dry-run")
+            .envs(actor.map(|name| ("STW_ACTOR", name)))
+            .envs(alias.map(|name| ("STW_AGENT", name)))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["outcome"], "refused");
+        assert_eq!(doc["error"]["code"], code);
+        assert!(doc["next"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains(if alias.is_some() {
+                "STW_AGENT"
+            } else {
+                "STW_ACTOR"
+            }));
+        assert_eq!(doc["writes"], json!([]));
+    }
     for same in [false, true] {
         let mut cmd = start();
         if same {

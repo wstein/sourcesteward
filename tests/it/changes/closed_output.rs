@@ -15,7 +15,7 @@ fn stw(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_stw"));
     command
         .current_dir(dir)
-        .env_remove("STW_AGENT")
+        .env_remove("STW_ACTOR")
         .env_remove("STW_MODEL")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -105,7 +105,7 @@ fn a_reader_that_leaves_in_a_long_output_ends_it_quietly() {
 fn a_write_command_without_a_reader_does_all_its_work() {
     let fx = fixture();
     let mut command = stw(&fx.path, &["change", "start", "--name", "unread"]);
-    command.env("STW_AGENT", "author-1").stdout(gone());
+    command.env("STW_ACTOR", "author-1").stdout(gone());
     assert_quiet(&command.output().unwrap(), 0);
     let listed = change(&fx.path, &["list"], 0);
     let changes = listed["changes"].as_array().unwrap();

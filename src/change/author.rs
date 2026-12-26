@@ -6,14 +6,9 @@ use super::{claim, Change};
 
 const KIND: &str = "author";
 
-/// Record the caller of `start`. An empty value says that nobody could be named, so that no later claim is taken for
-/// the author.
-pub(super) fn record(change: &mut Change) {
-    let who = claim::Who::caller(claim::Role::Author);
-    change.add_fact(
-        KIND,
-        json!({"v": who.as_ref().map_or("", |who| &who.agent), "model": who.as_ref().and_then(|who| who.model.as_ref())}),
-    );
+/// Record the named caller. Only older records can contain an empty author.
+pub(super) fn record(change: &mut Change, who: &claim::Who) {
+    change.add_fact(KIND, json!({"v": who.agent, "model": who.model}));
 }
 
 /// `{actor, model}` or `null`. Only the stored fact says who started: a claim names who works now, so a record
