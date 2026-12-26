@@ -477,6 +477,7 @@ fn moved_folder(renames: &BTreeMap<BString, BString>, path: &BString) -> Option<
 struct Engine<'a> {
     tree: ObjectId,
     conflicts: BTreeSet<&'a BString>,
+    views: &'a BTreeMap<BString, Option<Side>>,
     handled: &'a BTreeSet<BString>,
 }
 
@@ -568,15 +569,13 @@ impl Step<'_> {
             if !directory && !deleted && !renamed {
                 continue;
             }
-            if directory {
-                affected.extend(own.files.iter().filter(|file| related(path, file)).cloned());
-            }
+            // Changes to children are checked individually by lost().
             for name in affected {
                 if before.contains(&name) {
                     continue;
                 }
                 restore(repo, &mut repair, self.parent, &name)?;
-                let kind = if directory {
+                let kind = if a_folder(repo, [self.parent, self.own], &name)? {
                     Kind::FileDirectory
                 } else if renamed {
                     Kind::Rename
@@ -589,6 +588,18 @@ impl Step<'_> {
             }
         }
         Ok(repair.write().map_err(git_err)?.detach())
+    }
+
+    /// A marker view is only a rendering. A later checkout of the same
+    /// blob still needs its row, even when the path itself did not change.
+    fn orphaned_view(
+        &self,
+        tree: ObjectId,
+        path: &BString,
+        open: &BTreeMap<BString, Open>,
+    ) -> Result<bool, ReplayError> {
+        Ok(!open.get(path).is_some_and(|row| row.view)
+            && entry(self.repo, tree, path)? == entry(self.repo, self.parent, path)?)
     }
 
     /// What the step would lose. Every version that the commit or the new parent has changed, created or renamed
@@ -692,6 +703,11 @@ impl Step<'_> {
                 if !merged {
                     lost.insert(path.clone());
                 }
+            }
+        }
+        for path in engine.views.keys() {
+            if self.orphaned_view(tree, path, open)? {
+                lost.insert(path.clone());
             }
         }
         for row in open.values() {
@@ -827,6 +843,11 @@ fn one(
         ],
     };
     // the files in conflict before this commit, under their names in the commits
+    let views: BTreeMap<_, _> = carried
+        .iter()
+        .filter(|(_, row)| row.view)
+        .map(|(path, row)| (path.clone(), row.terms.terms()[0].side))
+        .collect();
     let before: BTreeSet<BString> = carried
         .iter()
         .flat_map(|(path, open)| [Some(path.clone()), open.own.clone()])
@@ -955,6 +976,7 @@ fn one(
     // without a conflict, here or from before, the tree is the merge itself: what it gives is the measure
     if let Some((own, theirs, handled)) = checked {
         let engine = Engine {
+            views: &views,
             tree: merged,
             conflicts: step.conflicts.iter().map(|c| &c.path).collect(),
             handled: &handled,
@@ -962,6 +984,18 @@ fn one(
         let mut lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
         if !lost.is_empty() {
             tree = files.keep_collisions(tree, &lost, &own, &theirs, &before, carried)?;
+            lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
+        }
+        // The first term is the file of the new base. Restore it only
+        // where a directory restoration exposed an earlier marker view.
+        if views.keys().any(|path| lost.contains(path)) {
+            let mut clean = repo.edit_tree(tree).map_err(git_err)?;
+            for (path, side) in &views {
+                if lost.contains(path) && files.orphaned_view(tree, path, carried)? {
+                    put(&mut clean, path, *side)?;
+                }
+            }
+            tree = clean.write().map_err(git_err)?.detach();
             lost = files.lost(tree, &own, &theirs, &before, carried, &engine)?;
         }
         if !lost.is_empty() {
@@ -1182,7 +1216,7 @@ fn renamed_files(
             let mut blocked = false;
             for (name, tree, side) in [(&o, files.own, ours), (&m, files.parent, mine)] {
                 if let Some(name) = name {
-                    if raw_entry(repo, tree, name)?.is_some_and(|there| Some(there) != side) {
+                    if entry(repo, tree, name)?.is_some_and(|there| Some(there) != side) {
                         blocked = true;
                     }
                 }

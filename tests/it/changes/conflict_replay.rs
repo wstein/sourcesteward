@@ -763,6 +763,16 @@ fn a_rename_onto_a_folder_keeps_the_folder_and_records_the_file() {
             &[&[("f", None), ("n", Some(&own))]],
             &[("f", Some(&theirs)), ("n/i", Some("i\n"))],
         );
+        assert!(
+            r.open(0).contains(&row("f", Kind::Rename, false, 3)),
+            "{:?}",
+            r.open(0)
+        );
+        assert!(
+            r.open(0).contains(&row("n", Kind::FileDirectory, false, 3)),
+            "{:?}",
+            r.open(0)
+        );
         assert_eq!(r.files(0), ["f", "n/i"]);
         assert_eq!(r.file(0, "f").unwrap(), theirs);
         assert_eq!(r.file(0, "n/i").unwrap(), "i\n");
@@ -974,6 +984,23 @@ fn random_names_never_lose_a_line() {
                 .map(|path| text(entry(&tree, path).unwrap().1))
                 .collect()
         };
+        // A conflict view is an intermediate rendering, never an input file.
+        // Look in every replayed commit, including those below a clean tip.
+        for one in &kept {
+            let Some(id) = one.new else { continue };
+            let tree = tree_of(&mem, id);
+            for path in paths(&tree) {
+                let content = text(entry(&tree, &path).unwrap().1);
+                if content.contains("<<<<<<< STW conflict")
+                    && !one
+                        .open
+                        .iter()
+                        .any(|row| row.path == path.as_str() && row.view)
+                {
+                    failures.push(format!("{seed}: unannounced view in {id}:{path}"));
+                }
+            }
+        }
         let mut found = all(tip);
         for row in kept.iter().flat_map(|one| &one.open) {
             let sides = row.terms.terms().iter().filter_map(|term| term.side);
@@ -1128,4 +1155,28 @@ fn what_git_merges_cleanly_is_never_refused() {
         &failures[..failures.len().min(8)]
     );
     assert!(clean > 30 && beside > 30, "{clean} {beside}");
+}
+
+#[test]
+fn replacing_a_folder_after_a_text_conflict_restores_the_original_parent_blob() {
+    let own = FILE.replace("two", "mine");
+    let upstream = FILE.replace("two", "upstream");
+    let (fx, base) = Fx::new(&[("d/a", Some(FILE))]);
+    let r = fx.replay(
+        base,
+        &[
+            &[("d/a", Some(&own))],
+            &[("d/a", None), ("d", Some("new file\n"))],
+        ],
+        &[("d/a", Some(&upstream))],
+    );
+    assert!(r.kept[0].open.iter().any(|row| row.view));
+    assert_eq!(r.files(1), ["d/a"]);
+    assert_eq!(r.file(1, "d/a").unwrap(), upstream);
+    assert!(r.kept[1].open.iter().all(|row| !row.view));
+    let row = r.kept[1].open.iter().find(|row| row.path == "d/a").unwrap();
+    assert!(row.terms.terms().last().unwrap().side.is_none());
+    let saved = r.kept[1].open.iter().find(|row| row.path == "d").unwrap();
+    let blob = saved.terms.terms().last().unwrap().side.unwrap();
+    assert_eq!(r.mem.find_blob(blob.oid).unwrap().data, b"new file\n");
 }
