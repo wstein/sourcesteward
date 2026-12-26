@@ -69,8 +69,8 @@ See [Review and watch](review-and-watch.md).
 ## Breaking changes since 0.6.0
 
 - `stw absorb` is removed. Use `stw change absorb`, which also works on your own branch without a Change.
-- The `workspace` command group is now `stw worktree`, without an alias. The former plan and apply
-  commands now use the names `add-plan` and `add-apply`. JSON fields and error codes say `worktree` instead of
+- The `workspace` command group is now `stw worktree`, without an alias. The former `worktree-{plan,apply}`
+  commands are now `add-{plan,apply}`. JSON fields and error codes say `worktree` instead of
   `workspace`. The worktree JSON schema version rises from 1 to 2.
 
 ## Changes since 0.7.0-dev builds
@@ -80,7 +80,6 @@ See [Review and watch](review-and-watch.md).
 - Without a terminal, `stw change start`, `rebase` and `restack` require a caller even for previews
   (`actor-required`). This also applies to `save`, `prepare` and `rewrite reword` when replacing a head
   with a current CLEAR. Different values for `STW_ACTOR` and `STW_AGENT` cause `actor-conflict`.
-
 - `stw change` uses JSON schema version 3.
 - `stw change land` and `abandon` move the whole worktree, ignored files included, to `.worktrees/.trash/` instead
   of archiving ignored files. The options `--force` and `--discard-large` are gone. `stw change purge` previews
