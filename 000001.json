@@ -1,0 +1,18 @@
+{
+  "changelog": {
+    "text": "Show unresolved conflicts in the Change list and print commands to recover staged and unstaged edits in a new worktree after an autostash conflict."
+  },
+  "commits": [
+    "2c276ea2687798ad176085eaf188a2ec699f2a0f",
+    "ca632ae2c559ac90e7cbba3022db19e4c325f4cf",
+    "d6c24d817ce2842711fb5997881cd1c235b0cee1"
+  ],
+  "head": "2c276ea2687798ad176085eaf188a2ec699f2a0f",
+  "id": "W0T9ECGFSEEK1",
+  "review": {
+    "head": "2c276ea2687798ad176085eaf188a2ec699f2a0f",
+    "reviewer": "claude-rev-w134",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
