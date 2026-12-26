@@ -140,6 +140,8 @@ without a label; `git_name` only for the agent `human`; `previous` only after a 
 The list marks each open Change whose saved head holds an unresolved conflict with `(in conflict)`.
 This includes conflicts inherited from a lower Change. In JSON, `conflicts` lists the paths
 as in `show`, including the originating Change for inherited paths. The lifecycle status stays open.
+If a record cannot be read, the list reports a finding and marks affected rows with
+`(conflicts unknown)` and `conflicts: null` in JSON.
 
 The `UNSAVED` column of `stw change list` shows the number of unsaved commits
 and changed files separately, or `no` if both counts are zero and HEAD is

@@ -217,7 +217,13 @@ pub(super) fn overview(
                 })
             };
             if !change.closed {
-                doc["conflicts"] = json!(super::conflict_gate::open_paths(ctx, &change)?);
+                doc["conflicts"] = match super::conflict_gate::open_paths(ctx, &change) {
+                    Ok(paths) => json!(paths),
+                    Err(error) => {
+                        find(error.code, cid, error.message);
+                        Value::Null
+                    }
+                };
             }
             doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
             doc["unsaved_commits"] = json!(commits);
@@ -334,7 +340,9 @@ pub(super) fn overview(
             if !c["behind"].is_null() && c["behind"]["state"] != "current" {
                 let _ = write!(name, " ({})", follows::distance_text(c));
             }
-            if c["conflicts"]
+            if c.get("conflicts") == Some(&Value::Null) {
+                name.push_str(" (conflicts unknown)");
+            } else if c["conflicts"]
                 .as_array()
                 .is_some_and(|paths| !paths.is_empty())
             {
