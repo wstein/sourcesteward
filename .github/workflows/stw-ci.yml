@@ -31,5 +31,8 @@ jobs:
           git log -1 --format="Tested commit %H"
           git --version
           rustc --version
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
       - name: Run locked tests
         run: cargo test --locked
