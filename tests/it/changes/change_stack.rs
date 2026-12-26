@@ -2150,6 +2150,48 @@ esac"#,
 }
 
 #[test]
+fn undo_autostash_reconnects_the_stack_and_preserves_each_layer() {
+    let fx = lines_fixture();
+    let (a, a_ws, first) = below(&fx, "lower");
+    let (b, b_ws, _) = above(&fx, &first, "upper");
+    advance(&fx, "upstream", "one\n");
+    std::fs::write(a_ws.join("lower"), "staged\n").unwrap();
+    git(&a_ws, &["add", "lower"]);
+    std::fs::write(a_ws.join("lines.txt"), "unstaged\n").unwrap();
+    std::fs::write(a_ws.join("loose"), "untracked\n").unwrap();
+    std::fs::write(b_ws.join("upper"), "edited\n").unwrap();
+    let layers = || {
+        [&a_ws, &b_ws].map(|ws| {
+            [
+                git(ws, &["diff", "--cached"]),
+                git(ws, &["diff"]),
+                git(ws, &["status", "--porcelain"]),
+            ]
+        })
+    };
+    let before = layers();
+    let moved = change(&fx.path, &["restack", &b, "--autostash"], 0);
+    run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap(), "--autostash"],
+        0,
+    );
+    assert_eq!(layers(), before);
+    assert_eq!(
+        std::fs::read_to_string(a_ws.join("loose")).unwrap(),
+        "untracked\n"
+    );
+    let restored = git(&a_ws, &["rev-parse", "HEAD"]);
+    assert_ne!(restored, first);
+    assert_eq!(git(&b_ws, &["rev-parse", "HEAD^"]), restored);
+    assert_eq!(
+        change(&fx.path, &["restack", &a, "--dry-run", "--autostash"], 0)["stack"],
+        serde_json::json!([a, b])
+    );
+}
+
+#[test]
 fn undo_autostash_names_each_stack_pin_when_finishing_after_the_ref_transaction() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");
