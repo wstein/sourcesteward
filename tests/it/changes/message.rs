@@ -304,7 +304,7 @@ fn messages_stay_local_and_the_data_commands_go_on_reading_the_store() {
         data(&fx.path, &["append", "decisions", "D-1"], r#"{"t":"d"}"#).0,
         0
     );
-    assert_eq!(data(&fx.path, &["push"], "").0, 0);
+    assert_eq!(data(&fx.path, &["push", "--data"], "").0, 0);
     let refs = git(
         remote.path(),
         &["for-each-ref", "--format=%(refname)", "refs/stw/"],

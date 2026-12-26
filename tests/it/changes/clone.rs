@@ -55,7 +55,7 @@ fn a_clone_brings_the_data_records_in_and_excludes_the_worktrees_directory() {
     let (_keep, bare, one) = remote();
     data(&one.path, &["append", "backlog", "B-1"], r#"{"n":1}"#);
     data(&one.path, &["append", "dayboard", "today"], "{}");
-    data(&one.path, &["push"], "");
+    data(&one.path, &["push", "--data"], "");
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "out"]);
     assert_eq!(code, 0, "{doc}");
@@ -98,7 +98,7 @@ fn a_remote_without_data_records_is_no_error() {
 fn the_directory_defaults_to_the_name_of_the_remote_and_the_remote_name_follows_origin() {
     let (_keep, bare, one) = remote();
     data(&one.path, &["append", "decisions", "D-1"], "{}");
-    data(&one.path, &["push"], "");
+    data(&one.path, &["push", "--data"], "");
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &["--origin", "up", bare.to_str().unwrap()]);
     assert_eq!(code, 0, "{doc}");
@@ -113,7 +113,7 @@ fn the_directory_defaults_to_the_name_of_the_remote_and_the_remote_name_follows_
 fn a_depth_clone_warns_that_the_data_records_may_be_incomplete() {
     let (_keep, bare, one) = remote();
     data(&one.path, &["append", "backlog", "B-2"], "{}");
-    data(&one.path, &["push"], "");
+    data(&one.path, &["push", "--data"], "");
     let work = tempfile::tempdir().unwrap();
     let url = format!("file://{}", bare.display());
     let (code, doc) = clone_json(work.path(), &["--depth", "1", &url, "shallow"]);
@@ -245,7 +245,7 @@ fn a_clone_reports_a_skipped_legacy_record_and_keeps_other_records() {
     assert_eq!(data(&one.path, &["append", "backlog", "LARGE"], "{}").0, 0);
     super::data_store::legacy_large_event(&one.path, "LARGE");
     assert_eq!(data(&one.path, &["append", "backlog", "SMALL"], "{}").0, 0);
-    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "out"]);
     assert_eq!(code, 0, "{doc}");

@@ -7,16 +7,12 @@ use serde_json::{json, Value};
 
 use super::change::{fixture, git};
 
-/// `stw data ARGS --json` with `input` on standard input; the exit code and the document.
+/// `stw data ARGS --json` or `stw push ARGS --json` with `input` on standard input; the exit code and the document.
 pub(crate) fn data(dir: &Path, args: &[&str], input: &str) -> (i32, Value) {
     assert!(dir.is_absolute(), "unconfined");
     let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
-        .args(if args.first() == Some(&"push") {
-            vec![]
-        } else {
-            vec!["data"]
-        })
+        .args((args.first() != Some(&"push")).then_some("data"))
         .args(args)
         .arg("--json")
         .stdin(Stdio::piped())

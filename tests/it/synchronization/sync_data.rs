@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use crate::common::FixtureCommand as _;
 use crate::synchronization::sync_flags::World;
 
-/// `stw data ARGS` in `dir` with the environment of the world; the exit code.
+/// `stw data ARGS` or `stw push --data` in `dir` with the environment of the world; the exit code.
 fn data(w: &World, dir: &Path, args: &[&str], input: &str) -> i32 {
     use std::io::Write;
     let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -14,7 +14,7 @@ fn data(w: &World, dir: &Path, args: &[&str], input: &str) -> i32 {
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", w.p("home"))
         .current_dir(dir)
-        .arg("data")
+        .args((args.first() != Some(&"push")).then_some("data"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -66,7 +66,7 @@ fn a_sync_fetches_public_records_and_a_plan_and_an_offline_run_do_not() {
         r#"{"state":"landed"}"#,
     );
     data(&w, &other, &["append", "dayboard", "today"], "{}");
-    data(&w, &other, &["push"], "");
+    data(&w, &other, &["push", "--data"], "");
     let records = |dir: &Path| {
         w.git(
             dir,
@@ -121,7 +121,7 @@ fn a_diverged_record_is_named_and_does_not_fail_the_sync() {
         r#"{"who":"other"}"#,
     );
     data(&w, &ws, &["append", "decisions", "D-1"], r#"{"who":"ws"}"#);
-    data(&w, &other, &["push"], "");
+    data(&w, &other, &["push", "--data"], "");
     let before = w.git(&ws, &["rev-parse", "refs/stw/data/decisions/D-1"]);
     let (code, v, err) = w.stw(&ws, &[]);
     assert_eq!(code, 0, "{err}");
@@ -161,7 +161,7 @@ fn a_submodule_move_keeps_the_data_and_prune_notes() {
         &["append", "backlog", "K7M39QW2X4TB0"],
         r#"{"state":"landed"}"#,
     );
-    data(&w, &other, &["push"], "");
+    data(&w, &other, &["push", "--data"], "");
     w.git(&child, &["fetch", "-q", "origin"]);
     w.git(
         &holder,

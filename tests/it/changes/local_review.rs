@@ -5780,7 +5780,10 @@ fn changelog_proposed_then_published_once_without_review_notes() {
     let remote = tempfile::tempdir().unwrap();
     git(remote.path(), &["init", "--bare", "-q"]);
     fx.set_origin_url(remote.path().to_str().unwrap());
-    assert_eq!(super::data_store::data(&fx.path, &["push"], "").0, 0);
+    assert_eq!(
+        super::data_store::data(&fx.path, &["push", "--data"], "").0,
+        0
+    );
     let second = fixture();
     second.set_origin_url(remote.path().to_str().unwrap());
     assert_eq!(super::data_store::data(&second.path, &["fetch"], "").0, 0);

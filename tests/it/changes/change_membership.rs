@@ -593,7 +593,7 @@ fn a_landing_is_not_taken_back_by_undo_and_reopen_keeps_its_list() {
 }
 
 #[test]
-fn the_record_of_a_landed_change_is_not_sent_by_data_push() {
+fn the_record_of_a_landed_change_is_not_sent_by_push_with_data() {
     let fx = fixture();
     let dir = crate::common::tempdir();
     let bare = dir.path().join("remote.git");
@@ -603,8 +603,14 @@ fn the_record_of_a_landed_change_is_not_sent_by_data_push() {
     let (id, ws) = start(&fx.path);
     commit(&ws, "one", "1\n", "one");
     json(&fx.path, &["land", &id], 0);
-    let (code, doc) = super::data_store::data(&fx.path, &["push"], "");
+    let (code, doc) = super::data_store::data(&fx.path, &["append", "decisions", "marker"], "{}");
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(git(&bare, &["for-each-ref", "refs/stw"]), "", "{doc}");
+    let (code, doc) = super::data_store::data(&fx.path, &["push", "--data"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(
+        git(&bare, &["for-each-ref", "--format=%(refname)", "refs/stw"]),
+        "refs/stw/data/decisions/marker",
+        "{doc}"
+    );
     assert_eq!(landed(&fx, &id), main_commits(&fx, 1));
 }
