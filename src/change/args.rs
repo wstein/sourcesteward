@@ -407,7 +407,10 @@ pub(super) enum ChangeCommand {
         paths: Vec<String>,
     },
     /// Print the local worktree path alone
-    Path { id: String },
+    Path {
+        /// Change id or a unique prefix of at least 4 characters
+        id: String,
+    },
     /// List saved commits from base to head, newest first
     Log {
         /// Change id or prefix [default: current Change worktree]

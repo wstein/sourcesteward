@@ -3492,7 +3492,7 @@ Usage: stw change path [OPTIONS] <ID>
 
 Arguments:
   <ID>
-
+          Change id or a unique prefix of at least 4 characters
 
 Options:
       --json
