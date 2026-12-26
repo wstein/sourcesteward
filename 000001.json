@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "Change repair prints the full discarded commit ID so recovery still works after the backup ref expires."
+  },
+  "commits": [
+    "e54b8fa05e59361a98c50b8a8065603f980446f9"
+  ],
+  "head": "e54b8fa05e59361a98c50b8a8065603f980446f9",
+  "id": "YS5VMZ21WEZ5D",
+  "review": {
+    "head": "e54b8fa05e59361a98c50b8a8065603f980446f9",
+    "reviewer": "claude-rev-rule",
+    "verdict": "clear"
+  },
+  "v": 1
+}
