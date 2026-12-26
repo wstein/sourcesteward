@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Recover staged and unstaged autostash edits in a detached worktree with stw change recover. Use --list to inspect pins and --drop REF to remove one after checking the edits."
+  },
+  "commits": [
+    "81d66919baa3461d4abfaf469a6b9d5abab9fbba",
+    "61acccb28edeb7bd0f6fb3b5bd9344139c32c77e"
+  ],
+  "head": "81d66919baa3461d4abfaf469a6b9d5abab9fbba",
+  "id": "QWQCPDYEH30AQ",
+  "review": {
+    "head": "81d66919baa3461d4abfaf469a6b9d5abab9fbba",
+    "reviewer": "claude-rev-recover",
+    "verdict": "clear"
+  },
+  "v": 1
+}
