@@ -767,10 +767,14 @@ fn changes_patch_sets_claims_and_closing_are_events() {
     claim(&fx.path, "agent-1", &id, &[]);
     let (_, events, _) = once(&fx.path, &dir, &[]);
     assert_eq!(kinds(&events), ["claim-taken"], "{events:?}");
+    assert_eq!(events[0]["details"]["detail"]["agent"], "agent-1");
+    assert_eq!(events[0]["details"]["detail"]["actor"], "agent-1");
     assert_eq!(events[0]["details"]["actor"], "agent-1");
     claim(&fx.path, "agent-1", &id, &["--release"]);
     let (_, events, _) = once(&fx.path, &dir, &[]);
     assert_eq!(kinds(&events), ["claim-released"], "{events:?}");
+    assert_eq!(events[0]["details"]["detail"]["agent"], "agent-1");
+    assert_eq!(events[0]["details"]["detail"]["actor"], "agent-1");
     change(&fx.path, &["abandon", &id], 0);
     let (_, events, _) = once(&fx.path, &dir, &[]);
     assert_eq!(kinds(&events), ["abandoned"], "{events:?}");
@@ -801,6 +805,9 @@ fn a_stale_claim_is_told_once() {
     git(&fx.path, &["update-ref", &name, &blob]);
     let (_, events, _) = once(&fx.path, &all, &[]);
     assert!(of_kind(&events, "claim-stale").len() == 1, "{events:?}");
+    let stale = of_kind(&events, "claim-stale");
+    assert_eq!(stale[0]["details"]["detail"]["agent"], "author-1");
+    assert_eq!(stale[0]["details"]["detail"]["actor"], "author-1");
     assert_eq!(
         events.iter().filter(|e| e["kind"] == "claim-taken").count(),
         1

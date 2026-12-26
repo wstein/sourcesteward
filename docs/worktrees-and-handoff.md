@@ -105,6 +105,10 @@ Claims live in local Git refs. An existing worktree owner marker stays
 readable for worktree protection. A claim can create a marker in a verified
 worktree. Release clears the claim ref. Use `--json` for script output.
 
+In JSON, read the holder from `actor`. Version 0.7 also prints the deprecated
+`agent` with the same value in claim, list, check, handover and release records,
+including the previous holder. Stored claim records keep their original format.
+
 A claim records a role: `author`, `reviewer`, `lander` or `human` (`--role`;
 default `human` for the agent `human`, else `author`). A claim of the agent
 `human` also records `git config user.name` (read only), so a display can
@@ -138,7 +142,7 @@ branches are kept. Nothing prunes while reading.
 `stw change list --json`, `stw change show --json`, and the rows of
 `stw review status --all --json` and `stw status --json`
 (`repos[].open_changes.items[]`) carry `claim`: `null` when nobody holds the
-Change, else `{agent, model, role, since, git_name?, previous?}` (`model` is `null`
+Change, else `{actor, agent, model, role, since, git_name?, previous?}` (`model` is `null`
 without a label; `git_name` only for the agent `human`; `previous` only after a take-over or hand-over).
 
 The list marks each open Change whose saved head holds an unresolved conflict with `(in conflict)`.
@@ -284,7 +288,7 @@ An absent or invalid name, including the reserved `unknown`, stops creation with
 reopening changes it, and it is shown only: it gives no rights. `author` is `{actor, model}` or `null` and appears where
 `work_item` does; `show` prints an `author` line. A Change that was started before the author was recorded has no
 author (`null`): a claim says who works now, not who started, so nothing is derived from it. A stored name or model that
-`start` would refuse is left out. The `claim` object carries `previous` (`{agent, since}`), the holder
+`start` would refuse is left out. The `claim` object carries `previous` (`{actor, agent, since}`), the holder
 before this one, when there was one.
 
 ## Author and check a Change

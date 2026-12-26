@@ -787,7 +787,7 @@ fn change_events(
                 head,
                 claim_agent(&old.claim),
                 phase,
-                json!({"agent": claim_agent(&old.claim), "claim": ""}),
+                json!({"actor": claim_agent(&old.claim), "agent": claim_agent(&old.claim), "claim": ""}),
             ));
         }
         if let Some(taken) = &observed.claim {
@@ -798,7 +798,7 @@ fn change_events(
                 head,
                 &taken.agent,
                 phase,
-                json!({"agent": clean(&taken.agent), "epoch": taken.epoch, "claim": claim}),
+                json!({"actor": clean(&taken.agent), "agent": clean(&taken.agent), "epoch": taken.epoch, "claim": claim}),
             ));
         }
     }
@@ -815,7 +815,7 @@ fn change_events(
             head,
             &taken.agent,
             phase,
-            json!({"agent": clean(&taken.agent), "epoch": taken.epoch}),
+            json!({"actor": clean(&taken.agent), "agent": clean(&taken.agent), "epoch": taken.epoch}),
         ));
     }
     finish_events(

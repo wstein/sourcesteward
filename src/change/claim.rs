@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use gix::{ObjectId, Repository};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{
     current_id, id, open_place, render_report, require_open, Ctx, Place, Refusal, Report, Result,
@@ -239,6 +239,16 @@ pub(crate) fn claim_change_ref(change_id: &str) -> error::Result<String> {
 }
 
 impl Claim {
+    /// Keep the persisted record unchanged. Version 0.7 prints both names to clients.
+    fn response(&self) -> Result<Value> {
+        let mut value = serde_json::to_value(self)?;
+        value["actor"] = json!(self.owner.agent);
+        if let Some(previous) = &self.previous {
+            value["previous"]["actor"] = json!(previous.agent);
+        }
+        Ok(value)
+    }
+
     pub(crate) fn agent(&self) -> &str {
         &self.owner.agent
     }
@@ -579,7 +589,7 @@ fn list(ctx: &Ctx) -> Result<Report> {
             if stale { "  stale?" } else { "" }
         );
         let role = claim.role_name();
-        let mut value = serde_json::to_value(claim)?;
+        let mut value = claim.response()?;
         value["role"] = json!(role);
         value["stale"] = json!(stale);
         claims.push(value);
@@ -630,7 +640,13 @@ fn execute(
         let mut report = Report::new("shown");
         report.field("allowed", json!(true));
         report.field("override", json!(forced));
-        report.field("claim", json!(held.as_ref().map(|(_, claim)| claim)));
+        report.field(
+            "claim",
+            held.as_ref()
+                .map(|(_, claim)| claim.response())
+                .transpose()?
+                .unwrap_or(Value::Null),
+        );
         report.text = if let Some(owner) = other {
             format!(
                 "Override: {} is claimed by {} since {}.\n",
@@ -744,7 +760,7 @@ fn execute(
 
 fn claim_report(claim: &Claim, writes: Vec<&'static str>) -> Result<Report> {
     let mut report = Report::new("done");
-    report.field("claim", serde_json::to_value(claim)?);
+    report.field("claim", claim.response()?);
     report.writes = writes;
     report.text = format!("{} claimed by {}.\n", claim.subject, claim.owner.agent);
     Ok(report)

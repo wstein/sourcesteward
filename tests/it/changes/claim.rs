@@ -29,11 +29,13 @@ fn human_claim_blocks_steals_are_leased_and_release_respects_owner() {
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let created = run(&fx.path, &["--as", "human", "--task", "working"], 0);
     assert_eq!(created["claim"]["agent"], "human");
+    assert_eq!(created["claim"]["actor"], "human");
     assert_eq!(created["claim"]["head_at_claim"], head);
     let name = "refs/stw/claim/branches/main";
     let recorded = git(&fx.path, &["cat-file", "blob", name]);
     let record: Value = serde_json::from_str(&recorded).unwrap();
     assert_eq!(record["v"], 1);
+    assert!(record.get("actor").is_none());
     assert_eq!(record["subject"], "branch:main");
     assert_eq!(record["previous"], Value::Null);
 
@@ -45,9 +47,11 @@ fn human_claim_blocks_steals_are_leased_and_release_respects_owner() {
         0,
     );
     assert_eq!(forced["override"], true);
+    assert_eq!(forced["claim"]["actor"], "human");
     assert_eq!(git(&fx.path, &["cat-file", "blob", name]), recorded);
     let won = run(&fx.path, &["--as", "other", "--steal", "main"], 0);
     assert_eq!(won["claim"]["previous"]["agent"], "human");
+    assert_eq!(won["claim"]["previous"]["actor"], "human");
     assert_eq!(
         run(&fx.path, &["--as", "human", "--release", "main"], 1)["error"]["code"],
         "claimed-by-other"
@@ -147,6 +151,7 @@ fn reads_moonbit_records_and_rejects_oversized_valid_json() {
     put_claim(&fx.path, key, &record);
     let list = run(&fx.path, &["--list"], 0);
     assert_eq!(list["claims"][0]["agent"], "moon-agent");
+    assert_eq!(list["claims"][0]["actor"], "moon-agent");
     assert_eq!(list["claims"][0]["stale"], true);
 
     let mut oversized = record;

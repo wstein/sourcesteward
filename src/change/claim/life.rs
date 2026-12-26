@@ -79,9 +79,10 @@ pub(super) fn compose(
 }
 
 impl Claim {
-    /// The display form: `{agent, model, role, since, git_name?, previous?}`.
+    /// The display form: `{actor, agent, model, role, since, git_name?, previous?}`.
     pub(crate) fn view(&self) -> serde_json::Value {
         let mut value = json!({
+            "actor": self.owner.agent,
             "agent": self.owner.agent,
             "model": self.model,
             "role": self.role_name(),
@@ -91,7 +92,7 @@ impl Claim {
             value["git_name"] = json!(name);
         }
         if let Some(previous) = &self.previous {
-            value["previous"] = json!({"agent": previous.agent, "since": previous.created});
+            value["previous"] = json!({"actor": previous.agent, "agent": previous.agent, "since": previous.created});
         }
         value
     }

@@ -252,6 +252,7 @@ stw watch --changes --for claude-1 --until-event message-posted
   mark fails (for instance a stale lock file, which the error names; tried for
   about 3 seconds), the command says so on standard error and exits 1; the other
   messages are still printed and marked.
+- **Caller.** `review inbox --json` names the caller in `actor`. In 0.7 the deprecated `agent` field has the same value.
 - **Recipients.** `stw review inbox` assigns by the exact agent id and knows no
   groups. A message takes an exact id, `all`, or `PREFIX*` with one star at the
   end (`codex-*` reaches `codex-ws-w10` and `codex-stw-r4`); `*` is no character
@@ -826,7 +827,7 @@ stw watch --changes --once --topic stack-1 --human
 | `topic-changed`, `work-item-changed` | `stw change set` | `old`, `new` (`""` is none) |
 | `postponed-changed` | the postponed state started or ended (`stw change set`; a new reason alone is no event) | `postponed`, `reason`, `since` |
 | `labels-changed` | `stw change label` | `old`, `new`, `added`, `removed` (sorted lists); `actor` when every added and removed label names the same agent |
-| `claim-taken`, `claim-released`, `claim-stale` | the claim of the Change | `agent`, `epoch` |
+| `claim-taken`, `claim-released`, `claim-stale` | the claim of the Change | `actor`, `agent` (deprecated), `epoch` when present |
 | `landed`, `abandoned`, `reopened` | the Change closed or came back (`scope: "change"`), or the review was abandoned or reopened (`scope: "review"`) | `status` |
 | `unreadable` | a review chain cannot be followed, or more than 500 Changes exist | `reason`, `entry` |
 | `message-posted` | a new [message](#messages-between-agents-stw-message); `change` is empty without `--change` on the message, `actor` is the unauthenticated sender | `message`, `to`, `reply_to`, `text` |

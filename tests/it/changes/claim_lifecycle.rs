@@ -101,8 +101,10 @@ fn review_start_hands_the_claim_to_the_reviewer_and_post_by_that_reviewer_releas
         0,
     );
     assert_eq!(doc["claim"]["agent"], "rev-1", "{doc}");
+    assert_eq!(doc["claim"]["actor"], "rev-1", "{doc}");
     assert_eq!(doc["claim"]["role"], "reviewer");
     assert_eq!(doc["handed_over_from"]["agent"], "author-1");
+    assert_eq!(doc["handed_over_from"]["actor"], "author-1");
     let stored = record(&fx.path, &id).unwrap();
     assert_eq!(stored["role"], "reviewer");
     assert_eq!(stored["previous"]["agent"], "author-1");
@@ -115,6 +117,7 @@ fn review_start_hands_the_claim_to_the_reviewer_and_post_by_that_reviewer_releas
         "{status}"
     );
     assert_eq!(status["subjects"][0]["claim"]["agent"], "rev-1");
+    assert_eq!(status["subjects"][0]["claim"]["actor"], "rev-1");
 
     // another agent's post leaves the claim of the reviewer
     let other = stw_as(
@@ -149,6 +152,7 @@ fn review_start_hands_the_claim_to_the_reviewer_and_post_by_that_reviewer_releas
     );
     assert_eq!(own["entry"]["independent"], true, "{own}");
     assert_eq!(own["claim_released"]["agent"], "rev-1");
+    assert_eq!(own["claim_released"]["actor"], "rev-1");
     // the claim goes back to the owner of the work
     let back = record(&fx.path, &id).unwrap();
     assert_eq!(
@@ -180,6 +184,7 @@ fn land_and_abandon_release_the_claim_and_reopen_claims_as_author() {
     let landed = stw_as(&fx.path, Some("lander-1"), &["change", "land", &id], 0);
     // the lander held the claim while landing; the claim of the author was its previous owner
     assert_eq!(landed["claim_released"]["agent"], "lander-1", "{landed}");
+    assert_eq!(landed["claim_released"]["actor"], "lander-1", "{landed}");
     assert_eq!(landed["claim_released"]["role"], "lander");
     assert!(record(&fx.path, &id).is_none());
 
@@ -224,6 +229,7 @@ fn the_human_claim_carries_the_git_name_and_a_record_without_role_stays_readable
     assert_eq!(doc["claim"]["git_name"], "T");
     let shown = stw_as(&fx.path, None, &["change", "show", &id], 0);
     assert_eq!(shown["change"]["claim"]["agent"], "human");
+    assert_eq!(shown["change"]["claim"]["actor"], "human");
     assert_eq!(shown["change"]["claim"]["git_name"], "T");
 
     // records from before the field: `unknown`, except the agent `human`
@@ -231,6 +237,7 @@ fn the_human_claim_carries_the_git_name_and_a_record_without_role_stays_readable
     legacy(&fx.path, &old, "terra-1");
     let shown = stw_as(&fx.path, None, &["change", "show", &old], 0);
     assert_eq!(shown["change"]["claim"]["agent"], "terra-1", "{shown}");
+    assert_eq!(shown["change"]["claim"]["actor"], "terra-1", "{shown}");
     assert_eq!(shown["change"]["claim"]["role"], "unknown");
     legacy(&fx.path, &old, "human");
     let shown = stw_as(&fx.path, None, &["change", "show", &old], 0);

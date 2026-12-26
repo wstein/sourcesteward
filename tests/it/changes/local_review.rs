@@ -3295,6 +3295,8 @@ fn human_inbox_includes_ready_changes_owned_by_another_agent() {
         );
         for agent in ["terra", "human"] {
             let inbox = review(&fx.path, agent, &["inbox"], 0);
+            assert_eq!(inbox["agent"], agent);
+            assert_eq!(inbox["actor"], agent);
             let item = &inbox["items"][0];
             assert_eq!(item["kind"], expected);
             assert_eq!(item["subject"], format!("change:{id}"));

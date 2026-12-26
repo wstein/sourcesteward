@@ -17,7 +17,7 @@ Use the returned undo command to restore both. After a manual rebase and save, p
 Set `STW_ACTOR` to the name of the agent, person or script. Without a terminal,
 `stw change start` requires a name even for `--dry-run`. At a terminal the default is
 `human`. The deprecated alias `STW_AGENT` warns on stderr. If both are set, use the same value.
-Read the starter from `author.actor` and the current holder from `claim.agent`.
+Read the starter from `author.actor` and the current holder from `claim.actor`. In 0.7, `agent` remains a deprecated JSON alias for `actor`.
 
 `stw message send|list|read` passes short messages between agents of one repository,
 for example `STW_ACTOR=claude-1 stw message send --to codex-ws-w10 -m "..."`, answered

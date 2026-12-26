@@ -109,7 +109,7 @@ stw review check ID
 Set `STW_ACTOR` to the name of the agent, person or script before starting a Change.
 At a terminal it defaults to `human`. A script without a terminal must name itself.
 The deprecated alias `STW_AGENT` warns on stderr. Different values stop the command.
-Read the starter from `author.actor` and the current claim from `claim.agent`.
+Read the starter from `author.actor` and the current claim from `claim.actor`.
 
 A claim records who works on a Change and in which role (`author`, `reviewer`, `lander`, `human`). The Change commands keep
 it current: `change start` takes it, `review start --reviewer` hands it to the reviewer, the reviewer's `review post` gives it
