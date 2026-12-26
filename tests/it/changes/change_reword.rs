@@ -865,7 +865,18 @@ fn reword_reads_a_canonical_trailer_without_listing_the_changes() {
     let key = fx.path.join(".git/refs/stw/recovery/bad/meta");
     std::fs::create_dir_all(key.parent().unwrap()).unwrap();
     std::fs::write(&key, "not an oid\n").unwrap();
-    let no = run(&ws, &["change", "rewrite", "reword", &second, "-m", "feat: new wording"], 1);
+    let no = run(
+        &ws,
+        &[
+            "change",
+            "rewrite",
+            "reword",
+            &second,
+            "-m",
+            "feat: new wording",
+        ],
+        1,
+    );
     // The later landed check fails closed on the broken ref. The trailer has already selected the right Change.
     assert_eq!(no["error"]["code"], "commit-landed", "{no}");
     assert_eq!(no["error"]["next"], format!("stw change show {id}"));
