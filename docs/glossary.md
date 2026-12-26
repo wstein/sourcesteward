@@ -48,10 +48,10 @@ The terms of `stw`, with one place each where the details are. A term marked **p
   See [Which change a commit belongs to](worktrees-and-handoff.md#which-change-a-commit-belongs-to).
 - **topic**: a short slug such as `claim-port` that Changes with a common subject share. A Change has none or one.
   Changes of one topic need not form a stack, and a stack need not have a topic, see **stack** above.
-  A topic with an order of its Changes and a branch of its own is **planned** for 0.8 ([roadmap](../ROADMAP.md)).
+  A topic with an order of its Changes and a branch of its own is **planned** for 0.10 ([roadmap](../ROADMAP.md)).
   See [Work item and topic of a Change](worktrees-and-handoff.md#work-item-and-topic-of-a-change).
 - **topic branch**: the branch of a collection of Changes, which `stw topic plan` and `apply` land on `main`. The
-  coupling of a topic to the branch `topic/<slug>` is **planned** for 0.8 ([roadmap](../ROADMAP.md)).
+  coupling of a topic to the branch `topic/<slug>` is **planned** for 0.10 ([roadmap](../ROADMAP.md)).
   See [Land a topic branch](worktrees-and-handoff.md#land-a-topic-branch-stw-topic-plan-and-stw-topic-apply).
 - **trash**: where `stw change land` and `abandon` move the worktree of a closed Change, so that
   `stw change reopen` can bring it back. See [the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
