@@ -234,9 +234,7 @@ fn check_recovery(done: &Value, pin: &str) {
     assert_eq!(done["autostash"][0]["kept"], pin, "{done}");
     let command = done["next"][0]["command"].as_str().unwrap();
     assert!(
-        command.starts_with("git worktree add")
-            && command.contains(pin)
-            && command.ends_with(&format!("stash apply --index {pin}")),
+        command.starts_with("stw change recover ") && command.ends_with(pin),
         "{done}"
     );
 }
@@ -426,20 +424,9 @@ fn undo_autostash_text_prints_a_recovery_line_that_runs_as_is() {
     let printed = String::from_utf8(done.stdout).unwrap();
     let command = printed
         .lines()
-        .find(|line| line.trim_start().starts_with("git worktree add"))
+        .find(|line| line.trim_start().starts_with("stw change recover "))
         .unwrap_or_else(|| panic!("{printed}"));
-    let recovered = Command::new("sh")
-        .current_dir(&ws)
-        .args(["-c", command])
-        .output()
-        .unwrap();
-    assert!(recovered.status.success(), "{recovered:?}");
-    let path = fs::read_dir(&ws)
-        .unwrap()
-        .filter_map(|entry| entry.ok())
-        .find(|e| e.file_name().to_string_lossy().starts_with("stw-recover-"))
-        .unwrap()
-        .path();
+    let path = super::change::recover_from_line(&ws, command);
     assert_eq!(git(&path, &["show", ":g"]), "staged");
     assert_eq!(fs::read_to_string(path.join("g")).unwrap(), "local\n");
 }
@@ -459,17 +446,11 @@ fn undo_autostash_conflict_recovers_the_original_index_and_file_from_the_printed
         .unwrap()
         .iter()
         .filter_map(|row| row["command"].as_str())
-        .find(|cmd| cmd.starts_with("git worktree add"))
+        .find(|cmd| cmd.starts_with("stw change recover "))
         .unwrap();
     let cwd = ws.join("recover here");
     fs::create_dir(&cwd).unwrap();
-    let output = Command::new("sh")
-        .current_dir(&cwd)
-        .args(["-c", command])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let recovered = fs::read_dir(cwd).unwrap().next().unwrap().unwrap().path();
+    let recovered = super::change::recover_from_line(&cwd, command);
     assert_eq!(head(&recovered), old);
     assert_eq!(git(&recovered, &["show", ":g"]), "staged");
     assert_eq!(fs::read_to_string(recovered.join("g")).unwrap(), "local\n");

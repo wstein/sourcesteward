@@ -18,7 +18,9 @@ work, a base that is not on the target, a Change that holds an open conflict, an
 `--dry-run` shows the plan. `stw undo` takes a rebase back.
 For `rebase` and `restack`, use `--autostash` to carry staged and unstaged edits or set rebase.autoStash.
 `--no-autostash` requires a clean worktree. Move untracked files in the way aside. If the edits cannot be
-put back, run the printed command from the repository to recover both layers in a new worktree.
+put back, run the printed `stw change recover ID REF` to restore both layers in a new detached worktree.
+`recover ID --list` lists the pins, newest first. `recover ID` takes the newest if unique. Use the full ref
+to choose a pin. `recover ID --drop REF` removes only that pin. Use `undo` as ID for a branch undo.
 `resolve ID` opens the oldest conflict in its owner's worktree. After a restack, ID can name any member of the
 selected line.
 Git rerere can finish a resolution when every block matches. Edit the remaining markers after a partial match.

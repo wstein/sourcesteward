@@ -1233,14 +1233,21 @@ A failed restore keeps its pin. When the error names `stw undo`, run that comman
 `--autostash` to carry edits already restored across the undo, or put them aside first.
 Then recover each remaining pin on its original head as described below.
 
-The command pins the edits under `refs/stw/autostash/ID/` before clearing tracked paths. Your
-stash list stays intact. A successful restore removes its pin. If edits conflict with the new head,
-the output names the pin (`autostash[].kept` in JSON). Run the printed command from the repository.
-It creates a detached recovery worktree for each pin and applies the edits there with the index. After an interruption,
-`git for-each-ref refs/stw/autostash/` lists the recovery points. For a pin named REF, inspect
-`git diff REF^1 REF^2` for the index and `git diff REF^2 REF` for the unstaged edits.
-To recover both layers, make a clean worktree at the original commit with
-`git worktree add --detach RECOVERY REF^1`, then run `git -C RECOVERY stash apply --index REF`.
+The command pins tracked edits under `refs/stw/autostash/ID/` before clearing tracked paths.
+It leaves the Git stash list alone. A successful restore removes its pin. If edits conflict with
+the new head, the output names the pin (`autostash[].kept` in JSON) and prints a command to
+recover it. After an interruption or a conflict, run these commands from any worktree of the
+repository. Use `undo` for ID when undo moved a branch outside a Change.
+
+- `stw change recover ID --list` lists the full refs and stash object IDs, newest first, without writing.
+- `stw change recover ID` uses the newest pin by stash time. If several pins share the latest second,
+  choose one with `stw change recover ID REF`, using the full ref from the list. This also selects an older pin.
+- Recovery creates a detached worktree in `.worktrees/stw-recover-<pin suffix>` at the original commit
+  and restores the index and unstaged edits there. It leaves the original checkout and the pin in place.
+  An existing directory blocks recovery, even when empty. The JSON fields are `ref`, `oid`, `head` and `worktree`.
+- Check both layers with `git diff --cached` and `git diff` in the new worktree. Once you have saved the edits,
+  `stw change recover ID --drop REF` removes only that exact pin. It leaves both worktrees in place.
+
 `stw undo --autostash` restores the previous saved heads and carries restored edits with them.
 Without autostash, put those edits aside first. Undo leaves recovery refs in place.
 

@@ -230,6 +230,20 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Changes the repository: recover pinned autostash edits in a new detached worktree, keeping the pin
+    Recover {
+        /// Change id or unique prefix, or undo for a branch undo
+        id: String,
+        /// Full recovery ref from --list [default: newest pin, if unique]
+        #[arg(conflicts_with_all = ["list", "drop"])]
+        pin: Option<String>,
+        /// Show this Change's recovery refs, newest first, without writing
+        #[arg(long, conflicts_with = "drop")]
+        list: bool,
+        /// Remove only this full recovery ref, leaving all worktrees alone
+        #[arg(long, value_name = "REF")]
+        drop: Option<String>,
+    },
     /// Changes the repository: resolve the oldest conflict with Git rerere when every block matches, or open it in its owner’s worktree
     Resolve {
         /// Change id or a unique prefix of at least 4 characters

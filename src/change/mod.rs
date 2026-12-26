@@ -35,6 +35,7 @@ mod proof;
 mod publish;
 mod rebase;
 mod reconcile;
+mod recover;
 mod repair;
 mod report;
 mod resolve;
@@ -132,6 +133,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Prepare { .. }) => "change prepare",
         Some(ChangeCommand::Restack { .. }) => "change restack",
         Some(ChangeCommand::Rebase { .. }) => "change rebase",
+        Some(ChangeCommand::Recover { .. }) => "change recover",
         Some(ChangeCommand::Resolve { .. }) => "change resolve",
         Some(ChangeCommand::Land { .. }) => "change land",
         Some(ChangeCommand::Reconcile { .. }) => "change reconcile",
@@ -399,6 +401,12 @@ fn execute(
             })();
             with_autosave(result, saved)
         }
+        Some(ChangeCommand::Recover {
+            id,
+            pin,
+            list,
+            drop,
+        }) => recover::run(&ctx, &id, pin.as_deref(), list, drop.as_deref()),
         Some(ChangeCommand::Resolve { id, done, abort }) => {
             restack::resolve(&ctx, &id, done, abort)
         }

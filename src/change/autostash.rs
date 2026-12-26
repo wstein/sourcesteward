@@ -202,9 +202,8 @@ fn capture(ws: &Path) -> Result<ObjectId> {
         })
 }
 
-fn recovery(name: &str) -> String {
-    let dir = format!("stw-recover-{}", name.rsplit('/').next().unwrap());
-    format!("git worktree add --detach {dir} '{name}^1' && git -C {dir} stash apply --index {name}")
+fn recovery(owner: &str, name: &str) -> String {
+    format!("stw change recover {owner} {name}")
 }
 
 impl Backup<'_> {
@@ -328,7 +327,7 @@ pub(crate) fn undo_pins(
         {
             pins.push(UndoPin {
                 id: id.into(),
-                command: recovery(&name),
+                command: recovery(id, &name),
                 name,
             });
         }
@@ -480,16 +479,16 @@ fn park_and_publish<'a, T>(
                     failure.message,
                     backup.name
                 ));
-                // Undo requires clean worktrees. Retain the operation ID and
-                // report every pin, even when several checkouts failed.
+                // Keep the undo ID and report every pin if several checkouts failed.
                 if error.next.starts_with("stw undo ") {
                     error
                         .message
                         .push_str(&format!("; after undo (`{}`)", error.next));
                 }
-                error
-                    .message
-                    .push_str(&format!("; recover with `{}`", recovery(&backup.name)));
+                error.message.push_str(&format!(
+                    "; recover with `{}`",
+                    recovery(backup.item.id, &backup.name)
+                ));
             }
         }
         error
@@ -512,7 +511,7 @@ fn park_and_publish<'a, T>(
             report
                 .text
                 .push_str(&format!("{id}: local edits kept at {name}.\n"));
-            report.next(recovery(&backup.name), RECOVER);
+            report.next(recovery(backup.item.id, &backup.name), RECOVER);
             rows.push(json!({"id":id,"restored":false,"kept":name}));
         }
     }

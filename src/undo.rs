@@ -1743,7 +1743,7 @@ fn report_undo_pins(top: &Path, done: &mut Report) {
         Ok(pins) => pins,
         Err((_, message, _)) => {
             eprintln!(
-                "warning: {message}; inspect edits with git for-each-ref refs/stw/autostash/"
+                "warning: {message}; inspect the affected worktrees with stw change recover ID --list (use undo for a branch)"
             );
             return;
         }

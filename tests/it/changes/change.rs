@@ -1643,3 +1643,22 @@ fn label_meta_lease_refuses_an_external_write() {
         serde_json::json!(["outside"])
     );
 }
+
+/// Execute the entire printed recovery line with the CLI built for these tests.
+pub(crate) fn recover_from_line(dir: &Path, line: &str) -> PathBuf {
+    assert!(dir.is_absolute());
+    let out = Command::new("sh")
+        .current_dir(dir)
+        .env("STW_BIN", env!("CARGO_BIN_EXE_stw"))
+        .args(["-c", &format!("stw() {{ \"$STW_BIN\" \"$@\"; }}\n{line}")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{line}: {out:?}");
+    let printed = String::from_utf8(out.stdout).unwrap();
+    PathBuf::from(
+        printed
+            .lines()
+            .find_map(|s| s.strip_prefix("worktree   "))
+            .unwrap_or_else(|| panic!("{printed}")),
+    )
+}

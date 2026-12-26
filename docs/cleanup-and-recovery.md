@@ -79,8 +79,11 @@ under `refs/stw/autostash/`. It leaves the Git stash list alone. If the edits co
 restored files, the undo finishes and keeps the pin. Run the printed command from the repository
 to create a separate worktree at the pre-undo head and apply both layers there. In JSON, see
 `autostash[].restored`, `autostash[].kept` and `next[].command`. After an interruption,
-`git for-each-ref refs/stw/autostash/` lists the pins. For each pin REF, choose a fresh directory
-and run `git worktree add --detach RECOVERY 'REF^1' && git -C RECOVERY stash apply --index REF`.
+`stw change recover ID --list` lists the pins of that Change. Use `undo` as ID for a branch undo.
+`stw change recover ID` recovers the newest pin in a new detached worktree at the pre-undo head.
+Pass the full ref as `stw change recover ID REF` to choose another pin or break a tie.
+After verifying and saving the edits, `stw change recover ID --drop REF` removes that pin only.
+See [Recover tracked edits](worktrees-and-handoff.md#carry-local-edits-across-a-rebase-or-restack).
 
 - Every ref must still stand where the operation left it, else `moved-since` and nothing is written.
 - An operation of another worktree is `foreign-operation`; `--force` overrides only that. A branch checked out in

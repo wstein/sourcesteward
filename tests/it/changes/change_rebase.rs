@@ -241,6 +241,130 @@ fn rebase_autostash_reapplies_the_index_and_the_unstaged_diff_and_does_not_touch
 }
 
 #[test]
+fn recover_rejects_a_commit_that_is_not_a_stash_before_creating_a_worktree() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    let name = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-010203040506");
+    git(&ws, &["update-ref", &name, &head]);
+    let before = git(&ws, &["worktree", "list", "--porcelain"]);
+    let refused = change(&ws, &["recover", &id], 1);
+    assert_eq!(refused["error"]["code"], "invalid-autostash", "{refused}");
+    assert_eq!(git(&ws, &["worktree", "list", "--porcelain"]), before);
+    assert_eq!(git(&ws, &["rev-parse", &name]), head);
+}
+
+#[test]
+fn recover_lists_undo_pins_and_ignores_names_outside_the_private_format() {
+    let fx = repo();
+    let (_, ws, _) = saved(&fx, "work", "saved\n");
+    std::fs::write(ws.join("f"), "undo edits\n").unwrap();
+    let oid = git(&ws, &["stash", "create"]);
+    let name =
+        "refs/stw/autostash/undo/sync-20261226T104500Z-baad-stash-20261226T125000Z-aabbccddeeff";
+    let other = "refs/stw/autostash/undo/unrelated";
+    for pin in [name, other] {
+        git(&ws, &["update-ref", pin, &oid]);
+    }
+    let list = change(&fx.path, &["recover", "undo", "--list"], 0);
+    assert_eq!(list["pins"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["pins"][0]["ref"], name);
+    change(&ws, &["recover", "undo", "--drop", other], 1);
+    let restored = change(&ws, &["recover", "undo"], 0);
+    let recovered = PathBuf::from(restored["worktree"].as_str().unwrap());
+    assert_eq!(read(&recovered, "f"), "undo edits\n");
+    assert_eq!(git(&ws, &["rev-parse", other]), oid);
+    assert_eq!(git(&ws, &["rev-parse", name]), oid);
+}
+
+#[test]
+fn recover_lists_the_latest_pin_keeps_the_source_and_drops_only_the_named_ref() {
+    let fx = repo();
+    let (id, ws, head) = saved(&fx, "work", "work\n");
+    let (other, _) = start(&fx.path);
+    let pin = |stamp: &str, edit: &str| {
+        std::fs::write(ws.join("f"), format!("index {edit}\n")).unwrap();
+        git(&ws, &["add", "f"]);
+        std::fs::write(ws.join("f"), format!("file {edit}\n")).unwrap();
+        let oid = git(&ws, &["stash", "create"]);
+        let name = format!("refs/stw/autostash/{id}/stash-20261226T1200{stamp}Z-0123456789ab");
+        git(&ws, &["update-ref", &name, &oid]);
+        name
+    };
+    let older = pin("01", "old");
+    let newer = pin("02", "new");
+    let before = git(&ws, &["status", "--porcelain"]);
+    let list = change(&ws, &["recover", &id, "--list"], 0);
+    assert_eq!(list["pins"][0]["ref"], newer, "{list}");
+    assert_eq!(list["pins"][1]["ref"], older);
+    assert_eq!(list["pins"].as_array().unwrap().len(), 2);
+    assert!(list["writes"].as_array().unwrap().is_empty());
+    let restored = change(&fx.path, &["recover", &id[..5]], 0);
+    assert_eq!(restored["ref"], newer);
+    let path = PathBuf::from(restored["worktree"].as_str().unwrap());
+    assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&path, &["show", ":f"]), "index new");
+    assert_eq!(read(&path, "f"), "file new\n");
+    assert_eq!(git(&path, &["branch", "--show-current"]), "");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), before);
+    assert_eq!(git(&ws, &["show", ":f"]), "index new");
+    assert_eq!(read(&ws, "f"), "file new\n");
+    std::fs::write(path.join("f"), "changed after recovery\n").unwrap();
+    change(&ws, &["recover", &id], 1);
+    assert_eq!(read(&path, "f"), "changed after recovery\n");
+    let previous = change(&ws, &["recover", &id, &older], 0);
+    let copy = PathBuf::from(previous["worktree"].as_str().unwrap());
+    assert_eq!(git(&copy, &["show", ":f"]), "index old");
+    assert_eq!(read(&copy, "f"), "file old\n");
+    for invalid in [&other[..], "refs/heads/main", &older[..older.len() - 2]] {
+        let args = if invalid == other {
+            vec!["recover", invalid, "--drop", &older]
+        } else {
+            vec!["recover", &id, "--drop", invalid]
+        };
+        change(&ws, &args, 1);
+    }
+    assert_eq!(
+        git(&ws, &["rev-parse", &older]),
+        git(&ws, &["rev-parse", &format!("{older}^0")])
+    );
+    change(&ws, &["recover", &id, "--drop", &older], 0);
+    assert_eq!(
+        git(
+            &ws,
+            &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"]
+        ),
+        newer
+    );
+    assert_eq!(read(&copy, "f"), "file old\n");
+    assert_eq!(git(&ws, &["stash", "list"]), "");
+}
+
+#[test]
+fn recover_refuses_an_ambiguous_second_and_an_existing_empty_directory() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "work", "work\n");
+    std::fs::write(ws.join("f"), "unsaved\n").unwrap();
+    let oid = git(&ws, &["stash", "create"]);
+    let suffix = "stash-20261226T120000Z-0123456789ab";
+    let pin = format!("refs/stw/autostash/{id}/{suffix}");
+    let other = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-ffffffffffff");
+    for name in [&pin, &other] {
+        git(&ws, &["update-ref", name, &oid]);
+    }
+    let refused = change(&ws, &["recover", &id], 1);
+    assert_eq!(refused["error"]["code"], "ambiguous-autostash", "{refused}");
+    let dir = fx
+        .path
+        .join(".worktrees")
+        .join(format!("stw-recover-{suffix}"));
+    std::fs::create_dir(&dir).unwrap();
+    let blocked = change(&ws, &["recover", &id, &pin], 1);
+    assert_eq!(blocked["error"]["code"], "recovery-exists", "{blocked}");
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
+}
+
+#[test]
 fn rebase_autostash_prints_a_runnable_recovery_line() {
     let fx = repo();
     let (id, ws, old) = saved(&fx, "work", "work\n");
@@ -253,22 +377,11 @@ fn rebase_autostash_prints_a_runnable_recovery_line() {
     let text = String::from_utf8(out.stdout).unwrap();
     let line = text
         .lines()
-        .find(|line| line.trim_start().starts_with("git worktree add"))
+        .find(|line| line.trim_start().starts_with("stw change recover "))
         .unwrap_or_else(|| panic!("{text}"));
     let cwd = fx.path.join("recover here");
     std::fs::create_dir(&cwd).unwrap();
-    let result = std::process::Command::new("sh")
-        .current_dir(&cwd)
-        .args(["-c", line])
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{result:?}");
-    let recovered = std::fs::read_dir(&cwd)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let recovered = super::change::recover_from_line(&cwd, line);
     assert_eq!(git(&recovered, &["rev-parse", "HEAD"]), old);
     assert_eq!(git(&recovered, &["show", ":f"]), "stage");
     assert_eq!(read(&recovered, "f"), "edit\n");

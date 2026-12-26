@@ -2398,9 +2398,9 @@ fn undo_autostash_names_each_stack_pin_when_finishing_after_the_ref_transaction(
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|entry| entry["command"].as_str().is_some_and(
-                    |command| command.ends_with(&format!("stash apply --index {pin}"))
-                )),
+                .any(|entry| entry["command"]
+                    .as_str()
+                    .is_some_and(|command| command.ends_with(pin))),
             "{done}"
         );
     }
@@ -2730,23 +2730,12 @@ fn exercise_park(case: &str) {
             };
             let command = message
                 .split('`')
-                .find(|part| part.starts_with("git worktree add") && part.contains(pin))
+                .find(|part| part.starts_with("stw change recover ") && part.contains(pin))
                 .unwrap();
-            assert!(command.contains(&format!("'{pin}^1'")), "{command}");
+            assert!(command.ends_with(pin), "{command}");
             let cwd = fx.path.join(format!("rescue '{path}'"));
             std::fs::create_dir(&cwd).unwrap();
-            let out = std::process::Command::new("sh")
-                .current_dir(&cwd)
-                .args(["-c", command])
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            let recovered = std::fs::read_dir(&cwd)
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap()
-                .path();
+            let recovered = super::change::recover_from_line(&cwd, command);
             assert_eq!(git(&recovered, &["show", &format!(":{path}")]), "stage");
             assert_eq!(
                 std::fs::read_to_string(recovered.join(path)).unwrap(),
@@ -2795,7 +2784,7 @@ fn exercise_park(case: &str) {
         assert!(next.starts_with("stw undo restack-"), "{doc}");
         let msg = doc["error"]["message"].as_str().unwrap();
         assert!(
-            msg.contains(&format!("stash apply --index {pin}")) && msg.contains("after undo"),
+            msg.contains("stw change recover ") && msg.contains(&pin) && msg.contains("after undo"),
             "{doc}"
         );
         assert!(String::from_utf8_lossy(&out.stdout).contains(&pin));
