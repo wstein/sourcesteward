@@ -335,3 +335,30 @@ fn an_expired_reflog_does_not_make_a_local_rewrite_a_foreign_move() {
     assert_eq!(saved["kind"], "rewrite", "{saved}");
     assert_eq!(saved["new_head"], tip);
 }
+
+#[test]
+fn autosave_reports_the_stamp_when_the_meta_ref_is_locked() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let old = gcommit(&ws, "note", "work\n", "feat: work");
+    let lock = fx
+        .path
+        .join(format!(".git/refs/stw/changes/{id}/meta.lock"));
+    fs::write(&lock, "busy").unwrap();
+    let refused = json(&fx.path, &["land", &id, "--into", "main"], 1);
+    let new = git(&ws, &["rev-parse", "HEAD"]);
+    assert_ne!(new, old, "{refused}");
+    assert!(
+        refused["writes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "worktree-head"),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["message"].as_str().unwrap().contains(&new),
+        "{refused}"
+    );
+    assert_eq!(fs::read_to_string(lock).unwrap(), "busy");
+}

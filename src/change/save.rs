@@ -216,160 +216,173 @@ pub(super) fn save_reporting(
         head = done.new_head;
         stamped = Some(done);
     }
-    edges::refuse_repeat(&change, head)?;
-    let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
-    // with --dry-run the commits that lack the trailer are not stamped yet
-    if dry_run {
-        update.confirm_base(ctx, &lacking)?;
-    }
-    if let Some(base) = explicit {
-        update.set_base(base)?;
-    }
-    let now_base = update.change.base()?;
-    // a base fact of this save that repeats the recorded base
-    let repeated = now_base == change.base()?
-        && update.change.facts("base").count() > change.facts("base").count();
-    let mut report = Report::new(match (update.changed || !lacking.is_empty(), dry_run) {
-        (false, _) => "unchanged",
-        (true, true) => "planned",
-        (true, false) => "done",
-    });
-    report.field("previous_head", json!(change.head.to_string()));
-    report.field("new_head", json!(head.to_string()));
-    report.field("kind", json!(update.kind));
-    match &stamped {
-        Some(done) => {
-            report.field("stamped", stamp::field(&done.rewritten));
-            report.field("backup_ref", json!(done.backup_ref));
+    let finish = || -> Result<(Report, Option<String>)> {
+        edges::refuse_repeat(&change, head)?;
+        let mut update = edges::update(ctx, &change, head, &edges::reflog(&admin))?;
+        // with --dry-run the commits that lack the trailer are not stamped yet
+        if dry_run {
+            update.confirm_base(ctx, &lacking)?;
         }
-        None => report.field(
-            "stamped",
-            json!(lacking.iter().map(ToString::to_string).collect::<Vec<_>>()),
-        ),
-    }
-    if base.is_some() {
-        report.field("base", json!(now_base.to_string()));
-    } else if repeated {
-        report.field("recorded_base", json!(now_base.to_string()));
-    }
-    let mut warnings: Vec<(Value, String)> = Vec::new();
-    if explicit.is_none() {
-        warnings.extend(stale_base_warning(ctx, &change, &update, &cid, head));
-    }
-    warnings.extend(base_off_head_warning(ctx, &update, head));
-    warnings.extend(second_head_warning(ctx, &change, &update, &cid));
-    // a warning about the base already names what was left out
-    if warnings.is_empty() {
-        warnings.extend(held_apart_warning(ctx, &change, &update, &cid, head));
-    }
-    let gone = edges::dropped(ctx, &change, head, &admin)?;
-    if !gone.is_empty() {
-        let rows = gone
-            .iter()
-            .map(|id| dropped_row(ctx, *id))
-            .collect::<Result<Vec<_>>>()?;
-        let text = format!(
-            "{} commit(s) of the saved head are left out: {}",
-            gone.len(),
-            named(ctx, &gone)?.join("; ")
+        if let Some(base) = explicit {
+            update.set_base(base)?;
+        }
+        let now_base = update.change.base()?;
+        // a base fact of this save that repeats the recorded base
+        let repeated = now_base == change.base()?
+            && update.change.facts("base").count() > change.facts("base").count();
+        let mut report = Report::new(match (update.changed || !lacking.is_empty(), dry_run) {
+            (false, _) => "unchanged",
+            (true, true) => "planned",
+            (true, false) => "done",
+        });
+        report.field("previous_head", json!(change.head.to_string()));
+        report.field("new_head", json!(head.to_string()));
+        report.field("kind", json!(update.kind));
+        match &stamped {
+            Some(done) => {
+                report.field("stamped", stamp::field(&done.rewritten));
+                report.field("backup_ref", json!(done.backup_ref));
+            }
+            None => report.field(
+                "stamped",
+                json!(lacking.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            ),
+        }
+        if base.is_some() {
+            report.field("base", json!(now_base.to_string()));
+        } else if repeated {
+            report.field("recorded_base", json!(now_base.to_string()));
+        }
+        let mut warnings: Vec<(Value, String)> = Vec::new();
+        if explicit.is_none() {
+            warnings.extend(stale_base_warning(ctx, &change, &update, &cid, head));
+        }
+        warnings.extend(base_off_head_warning(ctx, &update, head));
+        warnings.extend(second_head_warning(ctx, &change, &update, &cid));
+        // a warning about the base already names what was left out
+        if warnings.is_empty() {
+            warnings.extend(held_apart_warning(ctx, &change, &update, &cid, head));
+        }
+        let gone = edges::dropped(ctx, &change, head, &admin)?;
+        if !gone.is_empty() {
+            let rows = gone
+                .iter()
+                .map(|id| dropped_row(ctx, *id))
+                .collect::<Result<Vec<_>>>()?;
+            let text = format!(
+                "{} commit(s) of the saved head are left out: {}",
+                gone.len(),
+                named(ctx, &gone)?.join("; ")
+            );
+            warnings.push((
+                json!({"code": "commits-dropped", "commits": rows, "message": text}),
+                text,
+            ));
+        }
+        report.field(
+            "warnings",
+            json!(warnings
+                .iter()
+                .map(|(doc, _)| doc.clone())
+                .collect::<Vec<_>>()),
         );
-        warnings.push((
-            json!({"code": "commits-dropped", "commits": rows, "message": text}),
-            text,
-        ));
-    }
-    report.field(
-        "warnings",
-        json!(warnings
-            .iter()
-            .map(|(doc, _)| doc.clone())
-            .collect::<Vec<_>>()),
-    );
-    let mut after = change.clone();
-    let mut carry = None;
-    let mut operation = None;
-    if update.changed && !dry_run {
-        (after, operation) = stand::journaled(ctx, &change, update.change.head, &path, || {
-            write_update(ctx, &change, &update)
-        })?;
-        report.writes = if stamped.is_some() {
-            vec!["local-ref", "worktree-head", "file"]
-        } else {
-            vec!["local-ref", "file"]
-        };
-        if stamped.is_some() {
-            // the messages changed by the added `Stw-Id` line only: `compare_msg_only` in stamp mode decides
-            carry = local_review::carry_after_stamp(ctx, &cid);
-        } else if matches!(update.kind, Some("rebase" | "rewrite")) {
-            carry = local_review::carry_after_rewrite(ctx, &cid);
-        }
-    }
-    let moved = match update.kind {
-        Some(kind) => format!(
-            "{} -> {} ({kind})\n",
-            short(&change.head.to_string()),
-            short(&head.to_string())
-        ),
-        None => "head unchanged\n".to_string(),
-    };
-    let rebased = if now_base == change.base()? {
-        if repeated {
-            format!("base {} recorded again\n", short(&now_base.to_string()))
-        } else {
-            String::new()
-        }
-    } else {
-        format!(
-            "base {} -> {}\n",
-            short(&change.base()?.to_string()),
-            short(&now_base.to_string())
-        )
-    };
-    let kept = update.preds.len();
-    report.text = match report.outcome {
-        "unchanged" => format!("{cid} is up to date at {}\n", short(&head.to_string())),
-        outcome => format!(
-            "{} {cid}: {moved}{rebased}{}{}",
-            if outcome == "planned" {
-                "would save"
+        let mut after = change.clone();
+        let mut carry = None;
+        let mut operation = None;
+        if update.changed && !dry_run {
+            (after, operation) = stand::journaled(ctx, &change, update.change.head, &path, || {
+                write_update(ctx, &change, &update)
+            })?;
+            report.writes = if stamped.is_some() {
+                vec!["local-ref", "worktree-head", "file"]
             } else {
-                "saved"
-            },
-            if kept > 0 {
-                format!("kept {kept} earlier head(s) as predecessors\n")
+                vec!["local-ref", "file"]
+            };
+            if stamped.is_some() {
+                // the messages changed by the added `Stw-Id` line only: `compare_msg_only` in stamp mode decides
+                carry = local_review::carry_after_stamp(ctx, &cid);
+            } else if matches!(update.kind, Some("rebase" | "rewrite")) {
+                carry = local_review::carry_after_rewrite(ctx, &cid);
+            }
+        }
+        let moved = match update.kind {
+            Some(kind) => format!(
+                "{} -> {} ({kind})\n",
+                short(&change.head.to_string()),
+                short(&head.to_string())
+            ),
+            None => "head unchanged\n".to_string(),
+        };
+        let rebased = if now_base == change.base()? {
+            if repeated {
+                format!("base {} recorded again\n", short(&now_base.to_string()))
             } else {
                 String::new()
-            },
-            match (outcome, &operation) {
-                ("planned", _) => "nothing was written\n".to_string(),
-                (_, Some(op)) => {
-                    format!("undo: stw undo {op} (earlier heads are kept as predecessors)\n")
-                }
-                _ => "undo: none (earlier heads are kept as predecessors)\n".to_string(),
-            },
-        ),
+            }
+        } else {
+            format!(
+                "base {} -> {}\n",
+                short(&change.base()?.to_string()),
+                short(&now_base.to_string())
+            )
+        };
+        let kept = update.preds.len();
+        report.text = match report.outcome {
+            "unchanged" => format!("{cid} is up to date at {}\n", short(&head.to_string())),
+            outcome => format!(
+                "{} {cid}: {moved}{rebased}{}{}",
+                if outcome == "planned" {
+                    "would save"
+                } else {
+                    "saved"
+                },
+                if kept > 0 {
+                    format!("kept {kept} earlier head(s) as predecessors\n")
+                } else {
+                    String::new()
+                },
+                match (outcome, &operation) {
+                    ("planned", _) => "nothing was written\n".to_string(),
+                    (_, Some(op)) => {
+                        format!("undo: stw undo {op} (earlier heads are kept as predecessors)\n")
+                    }
+                    _ => "undo: none (earlier heads are kept as predecessors)\n".to_string(),
+                },
+            ),
+        };
+        match (&stamped, lacking.len()) {
+            (Some(done), _) => report.text.push_str(&format!(
+                "added Stw-Id: {cid} to {} commit(s); backup {} holds the head before\n",
+                done.rewritten.len(),
+                done.backup_ref
+            )),
+            (None, n) if n > 0 => report
+                .text
+                .push_str(&format!("would add Stw-Id: {cid} to {n} commit(s)\n")),
+            _ => {}
+        }
+        if let Some(row) = carry {
+            report.text.push_str(&carry_line(&row));
+            report.field("carry", row);
+        }
+        for (_, text) in &warnings {
+            report.text.push_str(&format!("warning: {text}\n"));
+        }
+        report.next(look, "the change and its history");
+        report.field("change", describe(ctx, &after)?);
+        Ok((report, operation))
     };
-    match (&stamped, lacking.len()) {
-        (Some(done), _) => report.text.push_str(&format!(
-            "added Stw-Id: {cid} to {} commit(s); backup {} holds the head before\n",
-            done.rewritten.len(),
-            done.backup_ref
-        )),
-        (None, n) if n > 0 => report
-            .text
-            .push_str(&format!("would add Stw-Id: {cid} to {n} commit(s)\n")),
-        _ => {}
-    }
-    if let Some(row) = carry {
-        report.text.push_str(&carry_line(&row));
-        report.field("carry", row);
-    }
-    for (_, text) in &warnings {
-        report.text.push_str(&format!("warning: {text}\n"));
-    }
-    report.next(look, "the change and its history");
-    report.field("change", describe(ctx, &after)?);
-    Ok((report, operation))
+    finish().map_err(|mut refusal: Refusal| {
+        if let Some(done) = &stamped {
+            // The worktree was already rewritten even if the following record transaction failed.
+            refusal.writes = vec!["local-ref", "worktree-head"];
+            refusal.message = format!(
+                "{}; the worktree HEAD moved to {} while adding Stw-Id; backup {} holds the previous head",
+                refusal.message, done.new_head, done.backup_ref
+            );
+        }
+        refusal
+    })
 }
 
 /// A save writes the new base itself when the head shows it (`edges::update`). Where it does not, the recorded base
@@ -689,7 +702,7 @@ fn savable(ctx: &Ctx, typed: &str) -> Result<Option<(String, ObjectId)>> {
     Ok(work.then_some((cid, change.head)))
 }
 
-/// Without `every`, only the refusal that guards commits of others (`trailer::HELD_CODE`) is passed on.
+/// Always propagate writes, an absent actor or held commits. Review also needs every other refusal.
 fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, String)>> {
     let Some((cid, saved)) = savable(ctx, typed)? else {
         return Ok(None);
@@ -698,7 +711,14 @@ fn autosave_with(ctx: &Ctx, typed: &str, every: bool) -> Result<Option<(Value, S
     // command: it goes on and gives its own answer, so the code a command refused with before S1 stays the same
     let report = match save(ctx, Some(&cid), None, None, false) {
         Ok(report) => report,
-        Err(refusal) if every || refusal.code == trailer::HELD_CODE => return Err(refusal),
+        Err(refusal)
+            if every
+                || refusal.code == trailer::HELD_CODE
+                || !refusal.writes.is_empty()
+                || refusal.code == "actor-required" =>
+        {
+            return Err(refusal)
+        }
         Err(_) => return Ok(None),
     };
     if report.outcome != "done" {
