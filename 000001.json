@@ -1,0 +1,26 @@
+{
+  "changelog": {
+    "text": "Set STW_ACTOR for restack and rebase, including dry runs, and before rewriting a Change with CLEAR. A refused auto-save reports a stamped head. Save recognizes local rewrites after reflog expiration."
+  },
+  "commits": [
+    "5035b2cc54790dcd09a55e98efedbdac413b456b",
+    "b274dc279f811eb6141d9f95456ee532f443920b",
+    "fb9379c8b1c9850301578293c4cdf37fc92ac197",
+    "7785bb7b49103c2a311657214a04b52a39a94c6c",
+    "6308234a1e90bbabdc69f523df92e83c64078146",
+    "785ad510cf0401aa50a92b1056b76cda3265b18b",
+    "63c1510625317c7e0ef5b8b1e9e504f16c1bcce4",
+    "10109ed7b56abb9b64cafb0c102d1d3998284156",
+    "3edd4d65cdf1f22701ef6c59f9872e59c1035962",
+    "9b33182a797482377e60b6e4fc4a5820df828a16",
+    "8638ef9d7b9fa90f5932704babeb5ca0b00fc40a"
+  ],
+  "head": "5035b2cc54790dcd09a55e98efedbdac413b456b",
+  "id": "NERV0V0FBRZM8",
+  "review": {
+    "head": "5035b2cc54790dcd09a55e98efedbdac413b456b",
+    "reviewer": "claude-rev-actor177",
+    "verdict": "clear"
+  },
+  "v": 1
+}
