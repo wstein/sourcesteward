@@ -66,6 +66,80 @@ fn a_clean_rebase_moves_the_change_and_the_plan_writes_nothing() {
     assert_eq!(again["disposition"], "unchanged", "{again}");
 }
 
+/// Moving d/e out on main leaves d/f untouched. The Change replaces d by a file.
+fn replaced_folder() -> (Fx, String, PathBuf) {
+    let fx = repo();
+    std::fs::create_dir(fx.path.join("d")).unwrap();
+    std::fs::write(fx.path.join("d/e"), FILE).unwrap();
+    commit(&fx.path, "d/f", "a\nb\nc\nd\ne\n", "Folder");
+    let (id, ws) = start(&fx.path);
+    git(&ws, &["rm", "-qr", "d"]);
+    commit(&ws, "d", "now a file\n", "Replace folder");
+    change(&ws, &["save", &id], 0);
+    git(&fx.path, &["mv", "d/e", "moved"]);
+    git(&fx.path, &["commit", "-qm", "Move e"]);
+    (fx, id, ws)
+}
+
+#[test]
+fn a_change_to_the_deleted_file_still_reports_modify_delete() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    git(&ws, &["rm", "-q", "f"]);
+    commit(&ws, "other", "work\n", "Delete f");
+    change(&ws, &["save", &id], 0);
+    upstream(&fx, "f", "changed\n");
+    let done = change(&fx.path, &["rebase", &id], 0);
+    assert_eq!(done["conflicts"][0]["kind"], "modify-delete", "{done}");
+}
+
+#[test]
+fn the_folder_blocks_a_deletion_in_the_plan_and_record() {
+    let (fx, id, ws) = replaced_folder();
+    let shown = text(&stw(&fx.path, &["rebase", &id, "--dry-run"]));
+    assert!(
+        shown.contains("d/f: keeping the folder would undo the deletion"),
+        "{shown}"
+    );
+    let done = change(&fx.path, &["rebase", &id], 0);
+    let row = done["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "d/f")
+        .unwrap();
+    assert_eq!(row["kind"], "blocked-deletion", "{done}");
+    assert_eq!(read(&ws, "d/f"), "a\nb\nc\nd\ne\n");
+    let event = format!("refs/stw/data/conflicts/{id}:000001.json");
+    let record: Value = serde_json::from_str(&git(&fx.path, &["show", &event])).unwrap();
+    let path = record["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "d/f")
+        .unwrap();
+    assert_eq!(path["kind"], "modify-delete", "{record}");
+}
+
+#[test]
+fn the_folder_no_longer_blocks_a_deletion_after_the_file_returns() {
+    let (fx, id, ws) = replaced_folder();
+    git(&ws, &["rm", "-q", "d"]);
+    std::fs::create_dir(ws.join("d")).unwrap();
+    commit(&ws, "d/f", "back\n", "Bring the file back");
+    change(&ws, &["save", &id], 0);
+    let done = change(&fx.path, &["rebase", &id], 0);
+    let row = done["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "d/f")
+        .unwrap();
+    assert_eq!(row["kind"], "modify-delete", "{done}");
+    let own = row["own_version"].as_str().unwrap();
+    assert_eq!(git(&fx.path, &["cat-file", "-p", own]), "back");
+}
+
 #[test]
 fn a_conflict_is_kept_and_blocks_the_landing() {
     let fx = repo();

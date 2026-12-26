@@ -260,12 +260,14 @@ fn note(open: &Open, onto: &str, elsewhere: Option<&str>) -> (String, Value) {
         path = format!("{path} (was {})", names.join(", "));
     }
     // the last added side is the newest version that the Change had
-    let own = open.terms.terms().last().and_then(|term| term.side);
-    let base_deleted = open
-        .terms
-        .terms()
-        .first()
-        .is_some_and(|term| term.side.is_none());
+    let terms = open.terms.terms();
+    let own = terms.last().and_then(|term| term.side);
+    let base_deleted = terms.first().is_some_and(|term| term.side.is_none());
+    // Replay kept a folder and with it an unchanged file the Change deleted.
+    // A later commit adds another pair of terms, so this reason no longer applies.
+    let blocked = open.kind == Kind::ModifyDelete
+        && matches!(terms, [onto_side, base, mine]
+            if onto_side.side.is_some() && onto_side.side == base.side && mine.side.is_none());
     // the commit of a submodule is in the repository of the submodule
     let see = own.map(|side| match side.mode {
         0o160000 => format!("git -C {} show {}", shell_word(&raw), side.oid),
@@ -273,6 +275,7 @@ fn note(open: &Open, onto: &str, elsewhere: Option<&str>) -> (String, Value) {
     });
     let kind = match open.kind {
         Kind::Binary => "binary",
+        Kind::ModifyDelete if blocked => "keeping the folder would undo the deletion",
         Kind::ModifyDelete => "changed on one side, deleted on the other",
         Kind::AddAdd => "added on both sides",
         Kind::Rename => "renamed",
@@ -327,7 +330,7 @@ fn note(open: &Open, onto: &str, elsewhere: Option<&str>) -> (String, Value) {
         "path": raw,
         "was": was,
         "suggested": suggested.map(|s| s.to_string()),
-        "kind": open.kind,
+        "kind": if blocked { json!("blocked-deletion") } else { json!(open.kind) },
         "in_worktree": open.view || open.in_tree,
         "own_version": own.map(|s| s.oid.to_string()),
     });

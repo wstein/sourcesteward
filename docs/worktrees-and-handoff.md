@@ -1257,6 +1257,12 @@ unsaved work, a base that is not on the target and has not landed there (see "A 
 commits, and a Change that already holds an open conflict. `--dry-run` shows the plan and writes nothing. After a
 conflict the first command under `next` is `stw change resolve ID`.
 
+When a Change replaces a folder by a file, keeping the folder can also bring back a file the Change deleted.
+If the new base left that file unchanged, `change rebase` reports `blocked-deletion` for it in JSON. The conflict
+record keeps `modify-delete`. The report derives the reason from the three versions: the new base has the original
+file and the Change deleted it. If a later commit brings the file back, the report shows its latest version and
+the usual conflict kind.
+
 A correction by hand in a further commit, an amend, a squash, an absorb or a `git rebase` does not lift the block: the
 conflict belongs to the Change, and every new head of it keeps it. `stw change resolve` lifts it (below), and so does
 `stw undo`, by returning to a stand from before the rebase (undo later saves first; `redo` brings them back).

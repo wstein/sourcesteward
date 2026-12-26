@@ -217,7 +217,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it
+    /// Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it. A blocked-deletion conflict keeps a file that would return with its folder
     Rebase {
         #[command(flatten)]
         local: super::autostash::Options,
