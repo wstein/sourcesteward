@@ -503,6 +503,13 @@ fn moved_refs(
     Ok(out)
 }
 
+/// Exercise the public chain and Git identity before moving a landing target.
+/// Closing stages the final head and commits against the then current tip.
+pub(super) fn check_public(ctx: &Ctx, id: &str, event: &Value) -> Result<()> {
+    super::data::stage_append(ctx, "changes", id, event)?;
+    Ok(())
+}
+
 /// Close an open change that passed [`preflight`] and whose unsaved commits are recorded. The caller
 /// holds the lock of the change.
 pub fn close(

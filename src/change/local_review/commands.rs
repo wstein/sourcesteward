@@ -1802,6 +1802,7 @@ pub(in crate::change) fn public_result(
     change: &Change,
     decision: Option<Value>,
 ) -> crate::change::Result<Value> {
+    let fallback = decision.clone();
     let checked = (|| -> Result<Value> {
         let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
         let proposal = proposal(&history);
@@ -1814,7 +1815,7 @@ pub(in crate::change) fn public_result(
             let review = Review::from_subject(ctx, &subject, &history)?;
             if let Some(&ps) = subject.versions.last().filter(|ps| ps.head == change.head) {
                 let result = review.overview(ps).assessment;
-                if !result.author.is_empty() {
+                if matches!(result.verdict, "clear" | "clear-carried" | "findings") {
                     record["review"] = json!({"verdict":result.verdict,
                         "reviewer":result.author,"head":ps.head.to_string()});
                 }
@@ -1822,11 +1823,14 @@ pub(in crate::change) fn public_result(
         }
         Ok(record)
     })();
+    if let (Err(_), Some(entry)) = (&checked, fallback) {
+        return Ok(json!({"v":1,"id":change.id,"changelog":entry}));
+    }
     checked.map_err(|issue| {
         crate::change::Refusal::new(
             issue.code,
             issue.message,
-            format!("stw review status {}", change.id),
+            format!("stw change land {} --changelog-skip", change.id),
         )
     })
 }

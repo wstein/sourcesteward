@@ -320,13 +320,15 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
         "evidence": row.evidence,
         "commits": found.total,
     });
+    let record = super::local_review::public_result(ctx, &change, None)?;
+    let publish = record.get("changelog").is_some() || record.get("review").is_some();
     let closed = close::close(
         ctx,
         change,
         &place,
         removal,
         Ending {
-            public_record: None,
+            public_record: publish.then_some(record),
             status: "landed",
             proof: Some(proof),
             reason: None,

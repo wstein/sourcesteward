@@ -5531,6 +5531,12 @@ fn changelog_proposed_then_published_once_without_review_notes() {
     let fx = fixture();
     let (id, _, head) = saved(&fx.path);
     let text = "List Changes by topic.";
+    review(
+        &fx.path,
+        "coordinator",
+        &["start", &id, "--changelog", "earlier"],
+        0,
+    );
     let start = review(
         &fx.path,
         "coordinator",
@@ -5554,7 +5560,7 @@ fn changelog_proposed_then_published_once_without_review_notes() {
             "--head",
             &head,
             "--vote",
-            "Code-Review=+1",
+            "Code-Review=+2",
             "--body-file",
             body.to_str().unwrap(),
         ],
@@ -5580,7 +5586,7 @@ fn changelog_proposed_then_published_once_without_review_notes() {
     assert_eq!(event["commits"], json!([head]));
     assert_eq!(
         event["review"],
-        json!({"reviewer":"sol","verdict":"no-review","head":head})
+        json!({"reviewer":"sol","verdict":"clear","head":head})
     );
     assert!(!doc.to_string().contains("private rationale"));
     let remote = tempfile::tempdir().unwrap();
@@ -5669,4 +5675,120 @@ fn changelog_bad_entries_leave_the_review_and_target_untouched() {
         ]
     )
     .is_empty());
+}
+
+#[test]
+fn changelog_preflight_refuses_an_invalid_public_chain_before_moving_main() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let public = format!("refs/stw/data/changes/{id}");
+    git(&fx.path, &["update-ref", &public, &base]);
+    change(&fx.path, &["land", &id, "--changelog-skip"], 1);
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+}
+
+#[test]
+fn changelog_finish_command_keeps_the_landing_decision() {
+    for (flags, expected) in [
+        (vec!["--changelog-skip"], "--changelog-skip"),
+        (
+            vec!["--changelog", "Author's note"],
+            r#"--changelog 'Author'\''s note'"#,
+        ),
+    ] {
+        let fx = fixture();
+        let (id, ws, _) = saved(&fx.path);
+        review(
+            &fx.path,
+            "coordinator",
+            &["start", &id, "--changelog", "private draft"],
+            0,
+        );
+        let bin = tempfile::tempdir().unwrap();
+        let path = super::change::fake_git_wrapping(bin.path(),"--ff-only","",
+            &format!("echo late > '{ws}/late'; '{git}' -C '{ws}' add late; '{git}' -C '{ws}' commit -qm late -m 'Stw-Id: {id}' >&2",
+                ws=ws.display(),git=super::change::real_git().display()));
+        let args = [&["land", id.as_str()][..], &flags].concat();
+        let doc = super::change::json_with_path(&fx.path, &args, &path, 1);
+        assert_eq!(doc["error"]["code"], "close-failed", "{doc}");
+        assert_eq!(
+            doc["error"]["next"],
+            format!("stw change land {id} --into main {expected}")
+        );
+    }
+}
+
+#[test]
+fn changelog_explicit_skip_works_with_broken_history() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    let reference = format!("refs/stw/review/{id}/meta");
+    git(&fx.path, &["update-ref", &reference, "HEAD"]);
+    change(&fx.path, &["land", &id, "--changelog-skip"], 0);
+    let (_, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
+    assert_eq!(doc["events"][0]["changelog"], json!({"skip":true}));
+}
+
+#[test]
+fn changelog_real_result_alone_is_public() {
+    for (vote, published) in [("Code-Review=+1", false), ("Code-Review=+2", true)] {
+        let fx = fixture();
+        let (id, _, head) = saved(&fx.path);
+        review(&fx.path, "coordinator", &["start", &id], 0);
+        let body = fx.path.join(".git/rationale");
+        fs::write(&body, "Independent inspection of this patch set.").unwrap();
+        review(
+            &fx.path,
+            "sol",
+            &[
+                "post",
+                &id,
+                "--head",
+                &head,
+                "--vote",
+                vote,
+                "--body-file",
+                body.to_str().unwrap(),
+            ],
+            0,
+        );
+        change(&fx.path, &["land", &id], 0);
+        let (code, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
+        assert_eq!(code == 0, published, "{doc}");
+        if published {
+            assert_eq!(doc["events"][0]["review"]["verdict"], "clear");
+        }
+    }
+}
+
+#[test]
+fn changelog_reconcile_takes_the_latest_proposal() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    for text in ["first", "last"] {
+        review(
+            &fx.path,
+            "coordinator",
+            &["start", &id, "--changelog", text],
+            0,
+        );
+    }
+    git(&fx.path, &["merge", "--ff-only", &head]);
+    change(&fx.path, &["reconcile", &id, "--into", "main"], 0);
+    let (_, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
+    assert_eq!(
+        doc["events"][0]["changelog"],
+        json!({"text":"last"}),
+        "{doc}"
+    );
+}
+
+#[test]
+fn changelog_no_proposal_and_no_verdict_keeps_the_change_local() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    change(&fx.path, &["land", &id], 0);
+    let (exit, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
+    assert_eq!(doc["error"]["code"], "not-found", "{exit} {doc}");
 }

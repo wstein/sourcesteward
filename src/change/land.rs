@@ -1052,6 +1052,9 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         super::rebase::note_passed(&mut report, &passed);
         return Ok(report);
     }
+    if publish {
+        close::check_public(ctx, cid, &public_record)?;
+    }
 
     let mut change = write_update(ctx, &change, &update)?;
     let mut rebased: Vec<Value> = Vec::new();
@@ -1187,7 +1190,12 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     }
 
     // the landing is proved again against what the target holds now, then the change closes
-    let finish = format!("stw change land {cid} --into {}", target.name);
+    let mut finish = format!("stw change land {cid} --into {}", target.name);
+    if let Some(text) = changelog["text"].as_str() {
+        let _ = write!(finish, " --changelog '{}'", text.replace('\'', "'\\''"));
+    } else if changelog["skip"] == true {
+        finish.push_str(" --changelog-skip");
+    }
     let closed = (|| -> Result<(Value, close::Closed)> {
         if crate::signals::stopped() {
             return Err(Refusal::interrupted());

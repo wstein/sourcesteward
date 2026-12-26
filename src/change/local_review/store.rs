@@ -686,3 +686,27 @@ mod tests {
         assert!(!super::finding("c1001"));
     }
 }
+
+#[cfg(test)]
+mod changelog_cases {
+    use super::*;
+    #[test]
+    fn changelog_only_on_requests_with_one_valid_field() {
+        let mut row = json!({"v":1,"seq":1,"ps":1,"author":"coordinator","created":"2026-12-26T01:02:03Z",
+            "kind":"request","state":"open","subject":"s","reviewers":[],"changelog":{"text":"a".repeat(2000)}});
+        assert!(valid(&row, "s"));
+        for bad in [
+            json!({"text":"é".repeat(1001)}),
+            json!({"text":"a\u{200b}b"}),
+            json!({"text":"ok","secret":"draft"}),
+        ] {
+            row["changelog"] = bad;
+            assert!(!valid(&row, "s"), "{row}");
+        }
+        row["kind"] = json!("state");
+        row["changelog"] = json!({"skip":true});
+        assert!(!valid(&row, "s"));
+        row.as_object_mut().unwrap().remove("changelog");
+        assert!(valid(&row, "s"));
+    }
+}

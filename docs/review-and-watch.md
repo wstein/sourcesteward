@@ -14,6 +14,10 @@ the lander passes `--changelog TEXT` or `--changelog-skip`. Without a proposal o
 the Change lands with the entry absent. An explicit skip records `{"skip":true}`.
 `stw change show CHANGE` includes the final entry while the closed Change is available.
 
+Reconcile also takes the last proposal when the work has already reached its target.
+If the review history is unreadable, land with an explicit entry or skip to omit the unavailable verdict.
+Only clear, carried clear and findings publish a review result.
+
 Landing writes the public record atomically with the closing refs. Inspect it with
 `stw data read changes CHANGE`. Each landing appends an event with the Change ID, landed head,
 the recorded commits when available, the final changelog decision and the review result
