@@ -220,6 +220,20 @@ fn work_that_the_target_has_already_only_closes() {
 }
 
 #[test]
+fn the_tree_proof_refuses_a_file_in_place_of_a_parent_directory() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, "d/x", "work");
+    git(&ws, &["add", "d/x"]);
+    wcommit(&ws, "nested file");
+    json(&ws, &["save"], 0);
+    commit(&fx.path, "d", "target", "file in place of directory");
+    git(&fx.path, &["update-ref", "refs/remotes/o/r", "main"]);
+    let doc = json(&fx.path, &["land", &id, "--into", "o/r", "--dry-run"], 1);
+    assert_eq!(doc["error"]["code"], "not-landed", "{doc}");
+}
+
+#[test]
 fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
