@@ -178,7 +178,8 @@ pub(crate) fn run(
         repos.sort_by_key(|r| std::cmp::Reverse(r.path.components().count()));
         let mut available = BTreeMap::new();
         for r in repos {
-            let ctx = Ctx::open(&r.path)?;
+            let mut ctx = Ctx::open(&r.path)?;
+            ctx.repo = repo::open_original_objects(&ctx.top)?;
             let (mut remote, url) = origin_refs(&ctx.top)?;
             let private = settings.is_private(&ctx, &url);
             let (branch, old) = default_branch(&ctx, &remote)?;
@@ -258,7 +259,6 @@ pub(crate) fn run(
             if args.data {
                 // Git transports original objects. No local replacement may mask
                 // a private event, change a tree or change a parent during inspection.
-                let raw = crate::repo::open_original_objects(&ctx.top)?;
                 for (cat, id) in data::list(&ctx, None)? {
                     if !data::is_public(&cat) {
                         continue;
@@ -272,13 +272,13 @@ pub(crate) fn run(
                         continue;
                     }
                     let label = format!("{cat}/{id}");
-                    if !private && has_private_event(&raw, oid)? {
+                    if !private && has_private_event(&ctx.repo, oid)? {
                         withheld.push(label);
                         continue;
                     }
                     if let Some(old) = old {
                         let base = gix::ObjectId::from_hex(old.as_bytes())?;
-                        if !repo::is_ancestor(&raw, base, oid).unwrap_or(false) {
+                        if !repo::is_ancestor(&ctx.repo, base, oid).unwrap_or(false) {
                             blocked.push(label);
                             continue;
                         }

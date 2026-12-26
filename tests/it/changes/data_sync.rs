@@ -344,11 +344,7 @@ fn push_plans_without_writes_and_sends_only_the_default_branch() {
     assert_eq!(git(&bare, &["tag"]), "");
 }
 
-#[test]
-fn push_all_checks_gitlinks_and_stops_before_the_parent_on_divergence() {
-    let (_keep, bare, one, _) = pair();
-    let (_child, child_remote, child, other) = pair();
-    let parent_before = git(&bare, &["rev-parse", "main"]);
+fn add_local_child(one: &Fx, child_remote: &Path) {
     git(
         &one.path,
         &[
@@ -365,6 +361,39 @@ fn push_all_checks_gitlinks_and_stops_before_the_parent_on_divergence() {
     git(&sub, &["commit", "--allow-empty", "-qm", "child change"]);
     git(&one.path, &["add", "child"]);
     git(&one.path, &["commit", "-qm", "raise child"]);
+}
+
+#[test]
+fn push_checks_outgoing_history() {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, _child_repo, _other) = pair();
+    let parent_before = git(&bare, &["rev-parse", "main"]);
+    add_local_child(&one, &child_remote);
+    let original = git(&one.path, &["rev-parse", "HEAD"]);
+    let sibling = git(
+        &one.path,
+        &[
+            "commit-tree",
+            "HEAD^1^{tree}",
+            "-p",
+            &parent_before,
+            "-m",
+            "peer",
+        ],
+    );
+    git(&one.path, &["replace", &original, &sibling]);
+    let (code, doc) = data(&one.path, &["push"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert!(doc.to_string().contains("gitlink"), "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+}
+
+#[test]
+fn push_all_checks_gitlinks_and_stops_before_the_parent_on_divergence() {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, child, other) = pair();
+    let parent_before = git(&bare, &["rev-parse", "main"]);
+    add_local_child(&one, &child_remote);
     let (code, doc) = data(&one.path, &["push"], "");
     assert_ne!(code, 0, "{doc}");
     assert!(doc.to_string().contains("gitlink"), "{doc}");
