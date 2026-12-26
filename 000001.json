@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Use stw repo bump <repo> to update a submodule pin. If the remote HEAD check fails, the error explains how to authenticate it."
+  },
+  "commits": [
+    "49a93c776a41fce72f52aff9c7e99f5a4a181d09",
+    "d50f6d2004b3815643e3e73194e81b5ef0423aa6"
+  ],
+  "head": "49a93c776a41fce72f52aff9c7e99f5a4a181d09",
+  "id": "Y0YEM1BDV66EQ",
+  "review": {
+    "head": "49a93c776a41fce72f52aff9c7e99f5a4a181d09",
+    "reviewer": "claude-rev-bump",
+    "verdict": "clear"
+  },
+  "v": 1
+}
