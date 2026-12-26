@@ -5525,3 +5525,148 @@ fn an_open_blocking_finding_of_another_reviewer_keeps_fix_findings() {
     comment("sol-3", "Third");
     status("fix-findings");
 }
+
+#[test]
+fn changelog_proposed_then_published_once_without_review_notes() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let text = "List Changes by topic.";
+    let start = review(
+        &fx.path,
+        "coordinator",
+        &["start", &id, "--changelog", text],
+        0,
+    );
+    assert_eq!(start["request"]["changelog"], json!({"text":text}));
+    review(&fx.path, "coordinator", &["start", &id], 0);
+    assert_eq!(
+        review(&fx.path, "sol", &["status", &id], 0)["subjects"][0]["changelog"],
+        json!({"text":text})
+    );
+    let body = fx.path.join(".git/rationale");
+    fs::write(&body, "private rationale").unwrap();
+    review(
+        &fx.path,
+        "sol",
+        &[
+            "post",
+            &id,
+            "--head",
+            &head,
+            "--vote",
+            "Code-Review=+1",
+            "--body-file",
+            body.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(
+        change(&fx.path, &["land", &id, "--dry-run"], 0)["changelog"],
+        json!({"text":text})
+    );
+    let read = ["read", "changes", &id];
+    assert_ne!(super::data_store::data(&fx.path, &read, "").0, 0);
+    change(&fx.path, &["land", &id], 0);
+    let (exit, doc) = super::data_store::data(&fx.path, &read, "");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["events"].as_array().unwrap().len(), 1);
+    let event = &doc["events"][0];
+    assert_eq!(event["changelog"], json!({"text":text}));
+    assert_eq!(event["head"], head);
+    assert_eq!(
+        change(&fx.path, &["show", &id], 0)["change"]["changelog"],
+        event["changelog"]
+    );
+    assert_eq!(event["commits"], json!([head]));
+    assert_eq!(
+        event["review"],
+        json!({"reviewer":"sol","verdict":"no-review","head":head})
+    );
+    assert!(!doc.to_string().contains("private rationale"));
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "--bare", "-q"]);
+    fx.set_origin_url(remote.path().to_str().unwrap());
+    assert_eq!(super::data_store::data(&fx.path, &["push"], "").0, 0);
+    let second = fixture();
+    second.set_origin_url(remote.path().to_str().unwrap());
+    assert_eq!(super::data_store::data(&second.path, &["fetch"], "").0, 0);
+    assert_eq!(
+        super::data_store::data(&second.path, &read, "").1["events"],
+        doc["events"]
+    );
+    assert_eq!(
+        git(
+            remote.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/stw/"]
+        ),
+        format!("refs/stw/data/changes/{id}")
+    );
+}
+
+#[test]
+fn changelog_land_overrides_proposal_in_either_direction() {
+    for (proposal, replacement, expected) in [
+        (
+            vec!["--changelog", "private draft"],
+            vec!["--changelog-skip"],
+            json!({"skip":true}),
+        ),
+        (
+            vec!["--changelog-skip"],
+            vec!["--changelog", "Published."],
+            json!({"text":"Published."}),
+        ),
+    ] {
+        let fx = fixture();
+        let (id, _, _) = saved(&fx.path);
+        review(
+            &fx.path,
+            "coordinator",
+            &[&["start", id.as_str()][..], &proposal].concat(),
+            0,
+        );
+        change(
+            &fx.path,
+            &[&["land", id.as_str()][..], &replacement].concat(),
+            0,
+        );
+        let (exit, doc) = super::data_store::data(&fx.path, &["read", "changes", &id], "");
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["events"][0]["changelog"], expected);
+        assert!(!doc.to_string().contains("private draft"));
+    }
+}
+
+#[test]
+fn changelog_bad_entries_leave_the_review_and_target_untouched() {
+    let fx = fixture();
+    let (id, _, _) = saved(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    for flags in [
+        vec!["--changelog", "  "],
+        vec!["--changelog", "first\nsecond"],
+        vec!["--changelog", "text", "--changelog-skip"],
+    ] {
+        for command in [["review", "start"], ["change", "land"]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+                .current_dir(&fx.path)
+                .args(command)
+                .arg(&id)
+                .args(&flags)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2), "{command:?} {flags:?} {out:?}");
+        }
+    }
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+    assert!(git(
+        &fx.path,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/stw/review/",
+            "refs/stw/data/changes/"
+        ]
+    )
+    .is_empty());
+}

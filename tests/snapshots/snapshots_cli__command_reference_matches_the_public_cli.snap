@@ -644,6 +644,12 @@ Arguments:
           Change ID or a unique prefix [default: the Change of the current worktree]
 
 Options:
+      --changelog <TEXT>
+          One public changelog line for this Change
+
+      --changelog-skip
+          Omit this Change from the changelog
+
   -C <PATH>
           Repository or worktree directory
 
@@ -2858,6 +2864,12 @@ Arguments:
           Change id or a unique prefix of at least 4 characters
 
 Options:
+      --changelog <TEXT>
+          One public changelog line for this Change
+
+      --changelog-skip
+          Omit this Change from the changelog
+
       --into <BRANCH>
           Target branch or full ref [default: main, else master]; a remote-tracking branch is only proved
 

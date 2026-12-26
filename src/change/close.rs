@@ -392,6 +392,7 @@ fn add_worktree(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()>
 
 /// How a change ends.
 pub struct Ending<'a> {
+    pub public_record: Option<Value>,
     /// `landed` or `abandoned`.
     pub status: &'a str,
     pub proof: Option<Value>,
@@ -559,6 +560,13 @@ pub fn close(
         if let Some(reason) = &ending.reason {
             closed["reason"] = json!(reason);
         }
+        let mut public = ending.public_record;
+        if let Some(event) = &mut public {
+            event["head"] = json!(record.head.to_string());
+            if let Some(entry) = event.get("changelog") {
+                closed["changelog"] = entry.clone();
+            }
+        }
         record.add_fact("closed", closed);
         if let (true, Some(proof)) = (ending.status == "landed", &ending.proof) {
             let why = if proof["kind"] == "reconcile" {
@@ -576,11 +584,18 @@ pub fn close(
                     .collect();
             }
             if let Ok(Some(fact)) = super::membership::landed_fact(ctx, &record, target, why) {
+                if let Some(event) = &mut public {
+                    event["commits"] = fact["v"].clone();
+                }
                 record.add_fact("commits", fact);
             }
         }
         let meta = ctx.write_record(&record.meta)?;
-        ctx.update_refs(&moved_refs(ctx, &change, LIVE, CLOSED, meta)?)
+        let mut updates = moved_refs(ctx, &change, LIVE, CLOSED, meta)?;
+        if let Some(event) = public {
+            updates.push(super::data::stage_append(ctx, "changes", &cid, &event)?);
+        }
+        ctx.update_refs(&updates)
     });
     if let Err(e) = recorded {
         return Err(match &trashed {

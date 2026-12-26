@@ -6,6 +6,7 @@ mod args;
 pub(crate) mod author;
 mod autostash;
 mod backfill;
+mod changelog;
 pub(crate) mod claim;
 mod clone_cmd;
 mod close;
@@ -410,6 +411,7 @@ fn execute(
             plan_sum,
         }) => backfill::run(&ctx, into.as_deref(), apply, plan_sum.as_deref()),
         Some(ChangeCommand::Land {
+            changelog,
             id,
             into,
             check,
@@ -430,6 +432,7 @@ fn execute(
                 let ctx = Ctx::open(&ctx.main)?;
                 let (cid, _lock) = open_change(&ctx, &id)?;
                 let options = land::Options {
+                    changelog,
                     into,
                     checks: check,
                     expect_head,

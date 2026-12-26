@@ -243,6 +243,8 @@ pub(super) enum ChangeCommand {
     },
     /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
     Land {
+        #[command(flatten)]
+        changelog: super::changelog::ChangelogOptions,
         /// Change id or a unique prefix of at least 4 characters
         id: String,
         /// Target branch or full ref [default: main, else master]; a remote-tracking branch is only proved

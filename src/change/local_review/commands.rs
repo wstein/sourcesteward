@@ -37,6 +37,8 @@ pub(crate) enum Command {
     /// Open a local review request for a saved Change patch set
     Start {
         #[command(flatten)]
+        changelog: crate::change::changelog::ChangelogOptions,
+        #[command(flatten)]
         options: Options,
         /// Change ID or a unique prefix [default: the Change of the current worktree]
         change: Option<String>,
@@ -274,6 +276,7 @@ impl Command {
         };
         match self {
             Self::Start {
+                changelog,
                 change,
                 base,
                 expect_head,
@@ -353,18 +356,14 @@ impl Command {
                     }
                     // the owner of the work goes into the request: it must not depend on a claim that goes
                     let work_owner = crate::change::claim::work_owner_of(ctx, id);
-                    let entry = append(
-                        ctx,
-                        &actor,
-                        &subject,
-                        ps,
-                        base,
-                        json!({"kind":"request", "owner":work_owner,
-                            "state":state, "reviewers":reviewers, "deliver":deliver, "note":"", "patch_id":patch_id,
-                            "title":policy::title(subject.change.name()),
-                        }),
-                        |_, _| Ok(()),
-                    )?;
+                    let mut request = json!({"kind":"request", "owner":work_owner,
+                        "state":state, "reviewers":reviewers, "deliver":deliver, "note":"", "patch_id":patch_id,
+                        "title":policy::title(subject.change.name()),
+                    });
+                    if let Some(entry) = changelog.entry() {
+                        request["changelog"] = entry;
+                    }
+                    let entry = append(ctx, &actor, &subject, ps, base, request, |_, _| Ok(()))?;
                     // a request for a named reviewer hands the Change to that reviewer, who is at work now
                     let claim = match reviewers.first().filter(|_| !wip) {
                     Some(reviewer) => crate::change::claim::handover(ctx, id, reviewer, head)
@@ -1390,7 +1389,11 @@ fn shown_subject(doc: &Value) -> String {
 }
 
 fn render_text(doc: &Value) -> String {
-    let body = render_body(doc);
+    let mut body = render_body(doc);
+    if let Some(entry) = doc["request"].get("changelog") {
+        body.push_str("\nchangelog: ");
+        body.push_str(&crate::change::changelog::display(entry));
+    }
     let warnings: Vec<String> = doc["warnings"]
         .as_array()
         .into_iter()
@@ -1437,6 +1440,12 @@ fn render_body(doc: &Value) -> String {
                 text(subject, "phase"),
                 crate::change::meta::tag(&subject["work_item"], &subject["topic"])
             ));
+            if let Some(entry) = subject.get("changelog") {
+                lines.push(format!(
+                    "  changelog: {}",
+                    crate::change::changelog::display(entry)
+                ));
+            }
             for version in subject["versions"].as_array().into_iter().flatten() {
                 lines.push(format!(
                     "  PS {} {} {}",
@@ -1776,6 +1785,50 @@ pub(crate) fn topic_review(repo: &std::path::Path, change: &str) -> TopicReview 
             code: issue.code.to_string(),
         }
     }
+}
+
+fn proposal(history: &[Value]) -> Option<&Value> {
+    history
+        .iter()
+        .rev()
+        .filter(|row| row["kind"] == "request")
+        .find_map(|row| row.get("changelog"))
+}
+
+/// Project only the public fields. The reviewer and verdict belong to the
+/// assessed patch set, even if land subsequently rebases the work.
+pub(in crate::change) fn public_result(
+    ctx: &Ctx,
+    change: &Change,
+    decision: Option<Value>,
+) -> crate::change::Result<Value> {
+    let checked = (|| -> Result<Value> {
+        let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
+        let proposal = proposal(&history);
+        let mut record = json!({"v":1,"id":change.id});
+        if let Some(entry) = decision.or_else(|| proposal.cloned()) {
+            record["changelog"] = entry;
+        }
+        if !history.is_empty() {
+            let subject = Subject::load(ctx, change.clone())?;
+            let review = Review::from_subject(ctx, &subject, &history)?;
+            if let Some(&ps) = subject.versions.last().filter(|ps| ps.head == change.head) {
+                let result = review.overview(ps).assessment;
+                if !result.author.is_empty() {
+                    record["review"] = json!({"verdict":result.verdict,
+                        "reviewer":result.author,"head":ps.head.to_string()});
+                }
+            }
+        }
+        Ok(record)
+    })();
+    checked.map_err(|issue| {
+        crate::change::Refusal::new(
+            issue.code,
+            issue.message,
+            format!("stw review status {}", change.id),
+        )
+    })
 }
 
 /// Is a review of the saved head requested and not yet answered with a CLEAR or findings?
@@ -2386,6 +2439,9 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
         "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
+    if let Some(entry) = proposal(review.history) {
+        result["changelog"] = entry.clone();
+    }
     if result["phase"] == "blocked" {
         let change = &review.subject.change;
         let unsaved = result["workflow"]["unsaved_head"].is_string();

@@ -86,6 +86,7 @@ pub(super) fn abandon(
         &place,
         removal,
         close::Ending {
+            public_record: None,
             status: "abandoned",
             proof: None,
             reason: reason.clone(),

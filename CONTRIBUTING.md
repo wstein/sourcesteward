@@ -24,7 +24,11 @@ cargo run --locked --quiet --bin stw -- dev command-reference --write /tmp/stw-c
 
 Do not edit `CHANGELOG.md`. Its existing `Unreleased` block is frozen input for the next release draft.
 Exception: a release Change may maintain the block `Draft of X`; the frozen `Unreleased` block stays unchanged.
-Describe each user-visible change in a commit trailer, `User-visible: <one sentence>`; use `Changelog: skip` for changes without user-visible effects.
+Propose one entry for the whole Change with `stw review start ID --changelog "List Changes by topic."`.
+Use `--changelog-skip` when the Change has no user-visible effects. At landing, check
+`stw change land ID --dry-run` and supply either option again to override the proposal.
+[Local review](docs/review-and-watch.md#review-a-local-change) describes the record and how to publish it.
+
 The tool `scratch/tools/changelog-draft <repo> --since <tag>` in the workspace repository drafts release text from landed commits. The owner reviews and publishes that text.
 
 ## Propose new behavior

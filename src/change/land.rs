@@ -22,6 +22,7 @@ use crate::repo::{is_ancestor, range_commits};
 const ATTEMPTS: usize = 3;
 
 pub struct Options {
+    pub changelog: super::changelog::ChangelogOptions,
     pub into: Option<String>,
     pub checks: Vec<String>,
     pub expect_head: Option<String>,
@@ -966,6 +967,12 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
         )?);
     }
 
+    let public_record =
+        super::local_review::public_result(ctx, &change, options.changelog.entry())?;
+    let changelog = public_record["changelog"].clone();
+    // Without an entry or a verdict there is nothing to publish. The private
+    // membership record of an ordinary landing must stay local.
+    let publish = public_record.get("changelog").is_some() || public_record.get("review").is_some();
     if options.dry_run {
         let mut report = Report::new("planned");
         // after a rebase only the own commits are on the target
@@ -1013,6 +1020,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
                 );
             }
         }
+        super::changelog::report(&mut report, changelog);
         report.text.push_str("nothing was written\n");
         report.field("id", json!(cid));
         report.field("target", json!(target.name));
@@ -1219,6 +1227,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
             &place,
             removal,
             close::Ending {
+                public_record: publish.then_some(public_record),
                 status: "landed",
                 proof: Some(recorded),
                 reason: None,
@@ -1294,6 +1303,7 @@ fn land_checked(ctx: &Ctx, cid: &str, options: Options) -> Result<Report> {
     if moved {
         report.text.push_str("no git hook ran\n");
     }
+    super::changelog::report(&mut report, changelog);
     report.text.push_str(&closed.text());
     if moved {
         let _ = writeln!(

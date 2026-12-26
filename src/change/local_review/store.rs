@@ -23,6 +23,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("Stw-State", "state"),
     ("Stw-Deliver", "deliver"),
     ("Stw-Title", "title"),
+    ("Stw-Changelog", "changelog"),
     ("Stw-Reviewers", "reviewers"),
     ("Stw-Owner", "owner"),
     ("Stw-Note", "note"),
@@ -195,6 +196,11 @@ fn valid(entry: &Value, subject: &str) -> bool {
         && (!matches!(text(entry, "kind"), "review" | "vote") || entry["historical"] != true)
     {
         return false;
+    }
+    if let Some(value) = entry.get("changelog") {
+        if text(entry, "kind") != "request" || !crate::change::changelog::valid(value) {
+            return false;
+        }
     }
     match text(entry, "kind") {
         "request" => {

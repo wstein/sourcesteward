@@ -4,6 +4,23 @@
 
 ## Review a local Change
 
+For a release note, include `--changelog "List Changes by topic."` or `--changelog-skip` on
+`stw review start CHANGE`. A line holds up to 2000 bytes. The last explicit proposal for the
+Change survives another request without either option. See it with `stw review status CHANGE`
+or in JSON under `subjects[].changelog`. A proposal stays in the local review history.
+
+`stw change land CHANGE --dry-run` previews the entry. Landing takes the proposal unless
+the lander passes `--changelog TEXT` or `--changelog-skip`. Without a proposal or override,
+the Change lands with the entry absent. An explicit skip records `{"skip":true}`.
+`stw change show CHANGE` includes the final entry while the closed Change is available.
+
+Landing writes the public record atomically with the closing refs. Inspect it with
+`stw data read changes CHANGE`. Each landing appends an event with the Change ID, landed head,
+the recorded commits when available, the final changelog decision and the review result
+(verdict, reviewer and assessed head) when present. Review rationale and findings stay local.
+`stw data push` sends the public records separately. A second clone can use `stw data fetch`
+and read the same entry without the private Change or review refs.
+
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
 to name the owner (`stw review start` hands the claim to the first named reviewer, and the claim goes
 back to the owner when that reviewer posts; see [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change)),

@@ -295,7 +295,8 @@ Commit and amend leave saving the Change record to `stw change save`.
 Use a Conventional Commits subject such as `fix(cli): show the target`.
 At commit time, both the hook and `stw change commit` leave `fixup! `,
 `squash! ` and `amend! ` subjects alone for Git's autosquash. If one remains
-in the landing range, `prepare` warns about it. For `feat` and `fix`, include a nonempty
+in the landing range, `prepare` warns about it. The [release entry belongs to the Change](review-and-watch.md#review-a-local-change).
+For compatibility with drafts based on commit messages, `feat` and `fix` still warn about a missing
 `User-visible: <one sentence>` trailer or `Changelog: skip` in the final
 trailer block. These warnings appear on stderr or in the JSON `notes` array
 and leave the command's exit status unchanged.

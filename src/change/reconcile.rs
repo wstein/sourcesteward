@@ -326,6 +326,7 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
         &place,
         removal,
         Ending {
+            public_record: None,
             status: "landed",
             proof: Some(proof),
             reason: None,

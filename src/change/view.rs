@@ -413,6 +413,15 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
         "postponed",
     ]));
 
+    if change.closed {
+        if let Some(entry) = change
+            .facts("closed")
+            .last()
+            .and_then(|fact| fact.get("changelog"))
+        {
+            doc["changelog"] = entry.clone();
+        }
+    }
     let discarded: Vec<Value> = change.facts("discarded").map(|f| f["v"].clone()).collect();
     doc["discarded"] = json!(discarded);
 
@@ -471,6 +480,14 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     let text = &mut report.text;
     let _ = writeln!(text, "change {short_id} (a change id, not a commit)");
     let _ = writeln!(text, "  {:<15} {}", "id", change.id);
+    if let Some(entry) = doc.get("changelog") {
+        let _ = writeln!(
+            text,
+            "  {:<15} {}",
+            "changelog",
+            super::changelog::display(entry)
+        );
+    }
     for key in [
         "name",
         "work_item",
