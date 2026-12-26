@@ -925,3 +925,16 @@ Local categories stay local. A refused record update leaves earlier branch updat
 place. Use `stw data fetch` to inspect conflicting records. Combine `--dry-run` (alias
 `--plan`) with `--data --all --json` to inspect the commits and record names per
 repository without updating refs. The preview contacts origin.
+
+
+A push requires a single origin whose effective fetch and push URLs agree.
+A local branch behind origin sends no commits. For a gitlink, any branch on
+the child origin can contain the named commit. Fetch missing history before
+retrying. A linked checkout uses the main worktree for submodule access.
+
+With `--data`, a debt-ledger record containing any event with `"private": true`
+stays local. The preview lists records that cannot fast-forward under
+`blocked_records`. A blocked record prevents the atomic record update in its
+repository. In JSON, `writes` includes `remote-refs` after a successful update.
+Each repository row shows `branch_sent` and `records_sent`, including updates
+completed before a later step failed.

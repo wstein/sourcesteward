@@ -39,6 +39,9 @@ pub(crate) fn run(
     args: PushArgs,
     select: impl FnOnce(Option<&Path>, Option<&str>) -> crate::error::Result<RepoRef>,
 ) -> u8 {
+    let mut report = Report::new("done");
+    let mut rows = Vec::new();
+    let mut sent = Vec::new();
     let result = (|| {
         let mut repos = if args.all {
             let cwd = std::env::current_dir()?;
@@ -48,27 +51,44 @@ pub(crate) fn run(
                 .or_else(|| repo::default_root(&cwd))
                 .ok_or_else(|| Refusal::failed("no workspace root"))?
                 .canonicalize()?;
-            if !repo::rejected_paths(&root).is_empty() {
-                return Err(Refusal::failed("workspace has unavailable submodules"));
+            let root = if repo::top_level(&root).as_deref() == Some(root.as_path()) {
+                Ctx::open(&root)?.main
+            } else {
+                root
+            };
+            if let Some((path, reason)) = repo::rejected_paths(&root).first() {
+                return Err(Refusal::failed(format!(
+                    "{}: unavailable submodule {path}: {reason}",
+                    root.display()
+                )));
             }
             repo::list_repos_checked(&root)?
         } else {
             vec![select(args.root.as_deref(), args.repo.as_deref())?]
         };
         repos.sort_by_key(|r| std::cmp::Reverse(r.path.components().count()));
-        let mut report = Report::new("done");
-        let mut rows = Vec::new();
-        let mut sent = Vec::new();
         let mut available = BTreeMap::new();
         for r in repos {
             let ctx = Ctx::open(&r.path)?;
-            let remote = origin_refs(&ctx)?;
+            let mut remote = origin_refs(&ctx.top)?;
             let (branch, old) = default_branch(&ctx, &remote)?;
             let tip = ctx
                 .reference(&branch)?
                 .ok_or_else(|| Refusal::failed(format!("{}: missing {branch}", r.name)))?;
             let mut commits = Vec::new();
-            if old != Some(tip) {
+            let behind = if let Some(base) = old {
+                if ctx.repo.find_commit(base).is_err() {
+                    return Err(Refusal::failed(format!(
+                        "{} ({}): fetch origin before checking {branch} at {base}",
+                        r.name,
+                        ctx.top.display()
+                    )));
+                }
+                repo::is_ancestor(&ctx.repo, tip, base)?
+            } else {
+                false
+            };
+            if !behind {
                 let mut walk = ctx.repo.rev_walk([tip]);
                 if let Some(base) = old {
                     if !repo::is_ancestor(&ctx.repo, base, tip)? {
@@ -89,8 +109,23 @@ pub(crate) fn run(
                         let range = reviewed.entry(cid.clone()).or_insert_with(|| {
                             let change = ctx.load(cid).ok()?;
                             let base = change.base().ok()?;
-                            super::local_review::reviewed_landing(&ctx, cid, base, change.head)
-                                .ok()?;
+                            if change.status() == "landed" {
+                                let history = data::events(&ctx, "changes", cid).ok()?;
+                                let event = history.last()?;
+                                let head = change.head.to_string();
+                                if event["head"] != head
+                                    || event["review"]["head"] != head
+                                    || !matches!(
+                                        event["review"]["verdict"].as_str(),
+                                        Some("clear" | "clear-carried")
+                                    )
+                                {
+                                    return None;
+                                }
+                            } else {
+                                super::local_review::reviewed_landing(&ctx, cid, base, change.head)
+                                    .ok()?;
+                            }
                             Some((base, change.head))
                         });
                         if let Some((base, head)) = *range {
@@ -107,17 +142,43 @@ pub(crate) fn run(
                 }
             }
             let mut records = Vec::new();
+            let mut blocked = Vec::new();
+            let mut outgoing = Vec::new();
             if args.data {
                 for (cat, id) in data::list(&ctx, None)? {
-                    if data::is_public(&cat) {
-                        let name = data::record_ref(&cat, &id)?;
-                        if ctx.reference(&name)?.map(|oid| oid.to_string()).as_ref()
-                            != remote.get(&name)
-                        {
-                            records.push(format!("{cat}/{id}"));
+                    if !data::is_public(&cat) {
+                        continue;
+                    }
+                    let name = data::record_ref(&cat, &id)?;
+                    let oid = ctx
+                        .reference(&name)?
+                        .ok_or_else(|| Refusal::failed(format!("{name} vanished")))?;
+                    let old = remote.get(&name);
+                    if old == Some(&oid.to_string()) {
+                        continue;
+                    }
+                    // The entire chain travels. A private event keeps its record local even after a later edit.
+                    if cat == "debt-ledger"
+                        && data::events(&ctx, &cat, &id)?
+                            .iter()
+                            .any(|e| e["private"] == true)
+                    {
+                        continue;
+                    }
+                    let label = format!("{cat}/{id}");
+                    if let Some(old) = old {
+                        let base = gix::ObjectId::from_hex(old.as_bytes())?;
+                        if !repo::is_ancestor(&ctx.repo, base, oid).unwrap_or(false) {
+                            blocked.push(label);
+                            continue;
                         }
                     }
+                    records.push(label);
+                    outgoing.push((name, oid));
                 }
+            }
+            if !blocked.is_empty() {
+                records.clear();
             }
             report
                 .text
@@ -136,6 +197,21 @@ pub(crate) fn run(
             for record in &records {
                 report.text.push_str(&format!("  {record}\n"));
             }
+            for name in &blocked {
+                report.text.push_str(&format!(
+                    "  blocked: {name}, fetch before sending records\n"
+                ));
+            }
+            rows.push(json!({
+                "repository": r.name,
+                "branch": branch,
+                "commits": commits,
+                "records": records,
+                "blocked_records": blocked,
+                "branch_sent": false,
+                "records_sent": []
+            }));
+            let row = rows.last_mut().expect("repository just added");
             if !args.dry_run {
                 if !args.json {
                     print!("{}", report.text);
@@ -154,29 +230,85 @@ pub(crate) fn run(
                             },
                         )
                         .map_err(|e| Refusal::failed(format!("{}: {e}", r.name)))?;
+                    if report.writes.is_empty() {
+                        report.writes.push("remote-refs");
+                    }
+                    row["branch_sent"] = json!(true);
                 }
-                if args.data {
-                    sent.extend(data::push(&ctx, "origin")?);
+                if !blocked.is_empty() {
+                    return Err(Refusal::new(
+                        "divergent-record",
+                        format!("{}: cannot fast-forward {}", r.name, blocked.join(", ")),
+                        "stw data fetch",
+                    ));
+                }
+                if !outgoing.is_empty() {
+                    let updates = data::push(&ctx, "origin", &outgoing)?;
+                    if !updates.is_empty() && report.writes.is_empty() {
+                        report.writes.push("remote-refs");
+                    }
+                    row["records_sent"] = json!(updates);
+                    sent.extend(updates);
                 }
             }
-            available.insert(ctx.top.clone(), tip);
-            rows.push(
-                json!({"repository":r.name,"branch":branch,"commits":commits,"records":records}),
-            );
+            if !commits.is_empty() {
+                remote.insert(branch.clone(), tip.to_string());
+            }
+            available.insert(ctx.main.clone(), remote);
         }
-        report.field("repositories", json!(rows));
-        report.field("dry_run", json!(args.dry_run));
-        report.field("pushed", json!(sent));
-        Ok(report)
+        Ok(())
     })();
-    render_report("push", args.json, result)
+    if let Err(mut refusal) = result {
+        refusal.writes = report.writes;
+        if args.json {
+            let outcome = if refusal.failed { "failed" } else { "refused" };
+            let next = [(refusal.next.clone(), "see the error".to_string())];
+            let mut doc = super::report::document("push", outcome, &refusal.writes, &next);
+            doc["error"] =
+                json!({"code":refusal.code,"message":refusal.message,"next":refusal.next});
+            doc["repositories"] = json!(rows);
+            doc["dry_run"] = json!(args.dry_run);
+            doc["pushed"] = json!(sent);
+            super::print_json(&doc);
+            return refusal.exit;
+        }
+        return render_report("push", false, Err(refusal));
+    }
+    report.field("repositories", json!(rows));
+    report.field("dry_run", json!(args.dry_run));
+    report.field("pushed", json!(sent));
+    render_report("push", args.json, Ok(report))
 }
 
 type Refs = BTreeMap<String, String>;
-fn origin_refs(ctx: &Ctx) -> Result<Refs> {
+fn origin_refs(path: &Path) -> Result<Refs> {
+    let urls = |push| {
+        git_runner::shared()
+            .run(path, Op::OriginUrls { push })
+            .map_err(|_| {
+                Refusal::failed(format!(
+                    "{}: cannot inspect origin push URL",
+                    path.display()
+                ))
+            })
+    };
+    let fetch = urls(false)?.stdout;
+    if fetch.is_empty()
+        || fetch
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .count()
+            != 1
+        || urls(true)?.stdout != fetch
+    {
+        return Err(Refusal::failed(format!(
+            "{}: origin must have one matching fetch and push URL",
+            path.display()
+        )));
+    }
     let out = git_runner::shared()
-        .run(&ctx.top, Op::OriginRefs)
-        .map_err(|e| Refusal::failed(format!("{}: {e}", ctx.top.display())))?;
+        .run(path, Op::OriginRefs)
+        .map_err(|e| Refusal::failed(format!("{}: {e}", path.display())))?;
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
         .rev()
@@ -210,37 +342,84 @@ fn default_branch(ctx: &Ctx, refs: &Refs) -> Result<(String, Option<gix::ObjectI
     Ok((branch, old))
 }
 
-fn check_links(
-    ctx: &Ctx,
-    tree: &gix::Tree<'_>,
-    available: &BTreeMap<PathBuf, gix::ObjectId>,
-) -> Result<()> {
+fn check_links(ctx: &Ctx, tree: &gix::Tree<'_>, available: &BTreeMap<PathBuf, Refs>) -> Result<()> {
     for entry in tree.traverse().breadthfirst.files()? {
-        if entry.mode.is_commit() {
-            let path = ctx.top.join(std::str::from_utf8(&entry.filepath)?);
-            if !path.starts_with(&ctx.top) || path.canonicalize()? != path {
-                return Err(Refusal::failed("unsafe submodule path"));
+        if !entry.mode.is_commit() {
+            continue;
+        }
+        let relative = Path::new(std::str::from_utf8(&entry.filepath)?);
+        if !relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(Refusal::failed("unsafe submodule path"));
+        }
+        let path = ctx.main.join(relative);
+        let missing = || {
+            Refusal::failed(format!(
+                "{}: cannot verify gitlink {} at {}. Restore this submodule and fetch origin",
+                ctx.main.display(),
+                entry.oid,
+                path.display()
+            ))
+        };
+        let (dir, child) = if path.join(".git").exists() {
+            if path.canonicalize()? != path {
+                return Err(missing());
             }
             let child = Ctx::open(&path)?;
             if child.top != path {
-                return Err(Refusal::failed("unavailable submodule"));
+                return Err(missing());
             }
-            let tip = if let Some(tip) = available.get(&path) {
-                Some(*tip)
-            } else {
-                default_branch(&child, &origin_refs(&child)?)?.1
-            };
-            if !repo::is_ancestor(
-                &child.repo,
+            (path.clone(), child.repo)
+        } else {
+            let modules = ctx.common.join("modules");
+            let admin = modules.join(relative);
+            if admin.canonicalize().ok().as_ref() != Some(&admin) {
+                return Err(missing());
+            }
+            let child = repo::open_isolated(&admin).map_err(|_| missing())?;
+            (admin, child)
+        };
+        let inspected;
+        let refs = if let Some(refs) = available.get(&path) {
+            refs
+        } else {
+            inspected = origin_refs(&dir).map_err(|error| {
+                Refusal::failed(format!("{}: {}", missing().message, error.message))
+            })?;
+            &inspected
+        };
+        let mut found = false;
+        let mut unknown = false;
+        for (name, value) in refs {
+            if !name.starts_with("refs/heads/") {
+                continue;
+            }
+            let tip = gix::ObjectId::from_hex(value.as_bytes())?;
+            if tip == entry.oid {
+                found = true;
+                break;
+            }
+            match repo::is_ancestor(&child, entry.oid, tip) {
+                Ok(true) => {
+                    found = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(_) => unknown = true,
+            }
+        }
+        if !found {
+            if unknown {
+                return Err(missing());
+            }
+            return Err(Refusal::failed(format!(
+                "{}: unsent gitlink {} in {}. Push the child first",
+                ctx.main.display(),
                 entry.oid,
-                tip.ok_or_else(|| Refusal::failed("missing remote submodule branch"))?,
-            )? {
-                return Err(Refusal::failed(format!(
-                    "unsent gitlink {} in {}",
-                    entry.oid,
-                    path.display()
-                )));
-            }
+                path.display()
+            )));
         }
     }
     Ok(())

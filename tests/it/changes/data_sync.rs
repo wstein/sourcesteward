@@ -41,7 +41,7 @@ fn a_long_data_push_reports_the_refused_ref_and_the_error_from_git_first() {
     let bin = crate::common::tempdir();
     let path = super::change::fake_git(
         bin.path(),
-        r#"case "$*" in *"push "*)
+        r#"case "$*" in *" push "*)
         for i in $(seq 1 200); do printf '=\trefs/stw/data/decisions/D-%s\t[up to date]\n' "$i"; done
         printf '!\trefs/stw/data/decisions/D-1:refs/stw/data/decisions/D-1\t[remote rejected]\n'
         echo "remote: quota exceeded" >&2
@@ -423,6 +423,13 @@ fn push_all_sends_children_before_their_parents_and_public_records_in_both() {
     }
     let (code, doc) = data(&one.path, &["push", "--all", "--data"], "");
     assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["writes"], json!(["remote-refs"]));
+    assert_eq!(doc["repositories"][0]["branch_sent"], true);
+    assert_eq!(
+        doc["repositories"][0]["records_sent"],
+        json!(["decisions/D-1"])
+    );
+    assert_eq!(doc["repositories"][1]["branch_sent"], true);
     for (dir, origin) in [(&one.path, &bare), (&sub, &child_remote)] {
         assert_eq!(
             git(origin, &["rev-parse", "main"]),
@@ -437,7 +444,7 @@ fn removed_record_push_points_to_the_new_command() {
     let (_keep, bare, one, _) = pair();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&one.path)
-        .args(["data", "push", "--json"])
+        .args(["data", "push", "--remote", "origin", "--json"])
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -446,4 +453,149 @@ fn removed_record_push_points_to_the_new_command() {
         "{out:?}"
     );
     assert_eq!(remote_refs(&bare), "");
+}
+
+#[test]
+fn push_after_landing_recognises_the_reviewed_head() {
+    let (_keep, _, one, _) = pair();
+    let (cid, _, head) = super::status_land_blockers::cleared(&one);
+    super::change::json(&one.path, &["land", &cid], 0);
+    let (code, plan) = data(&one.path, &["push", "--plan"], "");
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(plan["repositories"][0]["commits"][0]["id"], head);
+    assert_eq!(
+        plan["repositories"][0]["commits"][0]["clear"], true,
+        "{plan}"
+    );
+}
+
+#[test]
+fn push_refuses_a_second_destination_and_a_rewritten_push_url() {
+    let (_keep, bare, one, _) = pair();
+    let (_other, destination, _, _) = pair();
+    let before = git(&bare, &["rev-parse", "main"]);
+    let second = git(&destination, &["rev-parse", "main"]);
+    git(&one.path, &["commit", "--allow-empty", "-qm", "next"]);
+    git(
+        &one.path,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            destination.to_str().unwrap(),
+        ],
+    );
+    let (code, doc) = data(&one.path, &["push"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert!(doc.to_string().contains("push URL"), "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), before);
+    assert_eq!(git(&destination, &["rev-parse", "main"]), second);
+    git(
+        &one.path,
+        &[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            "origin",
+            bare.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(data(&one.path, &["push", "--plan"], "").0, 0);
+}
+
+#[test]
+fn push_skips_a_branch_behind_origin_and_accepts_a_release_gitlink() {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, child, other) = pair();
+    let sub = one.path.join("child");
+    std::fs::rename(&child.path, &sub).unwrap();
+    git(
+        &one.path,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.child.path",
+            "child",
+        ],
+    );
+    git(
+        &one.path,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.child.url",
+            child_remote.to_str().unwrap(),
+        ],
+    );
+    git(&other, &["commit", "--allow-empty", "-qm", "ahead"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    git(&sub, &["fetch", "-q", "origin"]);
+    git(&sub, &["checkout", "-q", "--detach", "origin/main"]);
+    git(&one.path, &["add", ".gitmodules", "child"]);
+    git(&one.path, &["commit", "-qm", "child on remote"]);
+    let (code, doc) = data(&one.path, &["push", "--all"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["repositories"][0]["commits"], json!([]));
+    assert_eq!(
+        git(&bare, &["rev-parse", "main"]),
+        git(&one.path, &["rev-parse", "HEAD"])
+    );
+    git(&sub, &["commit", "--allow-empty", "-qm", "release"]);
+    git(&sub, &["push", "-q", "origin", "HEAD:refs/heads/release"]);
+    git(&one.path, &["add", "child"]);
+    git(&one.path, &["commit", "-qm", "on release"]);
+    let linked = one.path.parent().unwrap().join("linked");
+    git(
+        &one.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let (code, doc) = data(&linked, &["push", "--plan"], "");
+    assert_eq!(code, 0, "{doc}");
+    git(&one.path, &["rm", "-qf", "child"]);
+    git(&one.path, &["commit", "-qm", "remove child"]);
+    let (code, doc) = data(&one.path, &["push", "--all"], "");
+    assert_eq!(code, 0, "{doc}");
+}
+
+#[test]
+fn private_events_are_not_sent_and_a_failed_record_send_reports_the_branch() {
+    let (_keep, bare, one, other) = pair();
+    data(
+        &one.path,
+        &["append", "debt-ledger", "hidden"],
+        r#"{"private":true}"#,
+    );
+    data(&one.path, &["append", "decisions", "X"], r#"{"n":1}"#);
+    data(&other, &["append", "decisions", "X"], r#"{"n":2}"#);
+    assert_eq!(data(&other, &["push", "--data"], "").0, 0);
+    git(
+        &one.path,
+        &["commit", "--allow-empty", "-qm", "branch first"],
+    );
+    let (code, plan) = data(&one.path, &["push", "--plan", "--data"], "");
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(plan["repositories"][0]["records"], json!([]));
+    assert_eq!(
+        plan["repositories"][0]["blocked_records"],
+        json!(["decisions/X"])
+    );
+    let (code, doc) = data(&one.path, &["push", "--data"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(doc["writes"], json!(["remote-refs"]), "{doc}");
+    assert_eq!(doc["repositories"][0]["branch_sent"], true, "{doc}");
+    assert_eq!(
+        git(&bare, &["rev-parse", "main"]),
+        git(&one.path, &["rev-parse", "main"])
+    );
+    assert_eq!(remote_refs(&bare), "refs/stw/data/decisions/X");
 }

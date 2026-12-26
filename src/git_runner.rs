@@ -483,6 +483,10 @@ pub enum Op {
     },
     /// Read the symbolic HEAD, branch tips and record tips without fetching.
     OriginRefs,
+    /// Effective destinations after Git configuration and URL rewrites.
+    OriginUrls {
+        push: bool,
+    },
     /// `git push --atomic <remote> <new>:<ref>...` for public records (`stw push --data`): fast-forward only, never
     /// forced and without a lease, so the remote refuses a record that is not a descendant of its own. No tags,
     /// no submodules, no signing.
@@ -989,6 +993,7 @@ impl Op {
             | Op::OriginHead
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
+            | Op::OriginUrls { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::Clone { .. }
@@ -1172,6 +1177,8 @@ impl Op {
                 }
                 a
             }
+            Op::OriginUrls { push: true } => v(&["remote", "get-url", "--all", "--push", "origin"]),
+            Op::OriginUrls { push: false } => v(&["remote", "get-url", "--all", "origin"]),
             Op::OriginRefs => v(&[
                 "ls-remote",
                 "--symref",
@@ -1441,6 +1448,7 @@ impl Op {
             | Op::FetchPullHead { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
+            | Op::OriginUrls { .. }
             | Op::OriginRefs
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
@@ -1537,6 +1545,7 @@ impl Op {
             | Op::DeleteRemoteBranch { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
+            | Op::OriginUrls { .. }
             | Op::OriginRefs
             | Op::DataPush { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
@@ -2136,6 +2145,15 @@ impl Runner {
         Self::check_repo(repo)?;
         op.validate()?;
         let mut v: Vec<OsString> = vec!["-C".into(), repo.as_os_str().to_owned()];
+        // An absorbed submodule can outlive its checkout. For read-only origin inspection
+        // inside its administrative directory, do not chdir into a removed core.worktree.
+        if matches!(op, Op::OriginRefs | Op::OriginUrls { .. })
+            && repo.join("HEAD").is_file()
+            && repo.join("objects").is_dir()
+            && !repo.join(".git").exists()
+        {
+            v.extend(["--git-dir=.", "--work-tree=."].map(OsString::from));
+        }
         v.extend(LEADING.iter().map(OsString::from));
         // Explicit authoring uses normal Git hooks. Automated worktree operations still disable them.
         if !matches!(op, Op::Worktree(WorktreeOp::CommitChange { .. })) {
@@ -2417,6 +2435,7 @@ impl Runner {
             | Op::LandFastForward { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
+            | Op::OriginUrls { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
@@ -2810,6 +2829,7 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
     if matches!(
         op,
         Op::PublishBranch { .. }
+            | Op::OriginUrls { .. }
             | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }

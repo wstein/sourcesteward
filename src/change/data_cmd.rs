@@ -43,7 +43,10 @@ enum DataCommand {
     /// Reads the records, all or of one category
     List { category: Option<String> },
     #[command(hide = true)]
-    Push,
+    Push {
+        #[arg(long = "remote")]
+        _remote: Option<String>,
+    },
     /// Changes the repository: bring the public records of a remote in, fast-forward only
     Fetch {
         /// The remote to fetch from
@@ -60,7 +63,7 @@ pub(crate) fn run(
         DataCommand::Append { .. } => "data append",
         DataCommand::Read { .. } => "data read",
         DataCommand::List { .. } => "data list",
-        DataCommand::Push => "data push",
+        DataCommand::Push { .. } => "data push",
         DataCommand::Fetch { .. } => "data fetch",
     };
     let json = args.place.json;
@@ -146,7 +149,7 @@ fn execute(
             report.field("events", json!(events));
             Ok(report)
         }
-        DataCommand::Push => Err(Refusal::usage(
+        DataCommand::Push { .. } => Err(Refusal::usage(
             "removed-command",
             "stw data push was removed. Use stw push --data",
             "stw push --data",

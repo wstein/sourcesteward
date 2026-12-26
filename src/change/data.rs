@@ -337,15 +337,15 @@ fn remote_name(remote: &str) -> Result<RemoteName> {
 /// Send the public records of this repository to `remote`, fast-forward only. A record that the remote holds
 /// at a place that is not an ancestor of the local one is refused and nothing is sent (`divergent-record`).
 /// Returns the records that were sent (a record that is already there is not named).
-pub(super) fn push(ctx: &Ctx, remote: &str) -> Result<Vec<String>> {
+pub(super) fn push(
+    ctx: &Ctx,
+    remote: &str,
+    records: &[(String, gix::ObjectId)],
+) -> Result<Vec<String>> {
     let remote = remote_name(remote)?;
     let mut refs = Vec::new();
-    for (category, id) in list(ctx, None)?.into_iter().filter(|(c, _)| is_public(c)) {
-        let name = record_ref(&category, &id)?;
-        let tip = ctx
-            .reference(&name)?
-            .ok_or_else(|| Refusal::failed(format!("{name} vanished")))?;
-        let sent = DataRef::parse(&name).zip(Hex40::parse(&tip.to_string()));
+    for (name, tip) in records {
+        let sent = DataRef::parse(name).zip(Hex40::parse(&tip.to_string()));
         refs.push(sent.ok_or_else(|| invalid(format!("cannot send {name}")))?);
     }
     if refs.is_empty() {

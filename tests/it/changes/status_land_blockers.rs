@@ -99,7 +99,7 @@ fn clear(fx: &Fx, id: &str, head: &str) {
 }
 
 /// A saved change with one owned commit and a CLEAR.
-fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
+pub(super) fn cleared(fx: &Fx) -> (String, std::path::PathBuf, String) {
     let (id, ws) = start(&fx.path);
     let head = owned(&ws, &id, "one");
     change(&ws, &["save", &id], 0);
