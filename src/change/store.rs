@@ -355,7 +355,7 @@ impl Ctx {
     }
 
     pub(super) fn update_refs_for(&self, updates: &[RefUpdate], operation: &str) -> Result<()> {
-        self.update_refs_with(updates, operation, || Ok(()))
+        self.update_refs_with(updates, operation, None, || Ok(()))
     }
 
     /// The callback runs after Git has locked and compared every ref, before publication.
@@ -363,12 +363,15 @@ impl Ctx {
         &self,
         updates: &[RefUpdate],
         operation: &str,
+        checked_out_branch: Option<&str>,
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let mut edits = Vec::with_capacity(updates.len());
         for (name, old, new) in updates {
-            let name: FullName = name
-                .as_str()
+            // gix splits a dereferenced HEAD edit into a log-only HEAD edit
+            // and the leased branch update. Both are locked before the callback.
+            let deref = checked_out_branch == Some(name.as_str());
+            let name: FullName = if deref { "HEAD" } else { name.as_str() }
                 .try_into()
                 .map_err(|_| Refusal::failed(format!("bad ref name {name}")))?;
             let expected = match old {
@@ -392,7 +395,7 @@ impl Ctx {
                     },
                 },
                 name,
-                deref: false,
+                deref,
             });
         }
         let wait = gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500));

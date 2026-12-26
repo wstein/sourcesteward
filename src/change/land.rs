@@ -742,20 +742,13 @@ fn require_stack_checkout(
     old: ObjectId,
     head: ObjectId,
 ) -> Result<()> {
-    if dir != ctx.main {
-        return Err(checked_out_lease(target));
-    }
-    let status = git_runner::shared()
-        .run(dir, Op::Worktree(WorktreeOp::StatusAll))
-        .map_err(|e| Refusal::failed(format!("git status in {}: {e}", dir.display())))?;
-    if !status.stdout.is_empty() {
-        return Err(Refusal::new(
-            "target-worktree-dirty",
-            format!("{} requires a clean target checkout", target.name),
-            "git status",
-        ));
-    }
-    require_clean_for(ctx, target, dir, old, head)
+    require_clean_for(ctx, target, dir, old, head).map_err(|mut refusal| {
+        if refusal.code == "target-worktree-dirty" {
+            let path = blocked_path_word(dir.as_os_str().as_encoded_bytes());
+            refusal.next = format!("git -C {path} status --short --ignored; {}", refusal.next);
+        }
+        refusal
+    })
 }
 
 /// Keep HEAD attached to the leased branch. Git applies the two trees only
@@ -769,52 +762,54 @@ fn advance_stack_checkout(
     head: ObjectId,
     updates: &[super::store::RefUpdate],
 ) -> Result<()> {
-    let _head_lock = gix::lock::File::acquire_to_update_resource(
-        ctx.common.join("HEAD"),
-        gix::lock::acquire::Fail::Immediately,
-        None,
-        Default::default(),
-    )
-    .map_err(|e| Refusal::failed(format!("cannot lock target HEAD: {e}")))?;
+    let checkout = Ctx::open(dir)?;
+    if checkout.common != ctx.common {
+        return Err(Refusal::new(
+            "target-moved",
+            "the target checkout changed repository",
+            "stw change",
+        ));
+    }
     let mut started = false;
-    ctx.update_refs_with(updates, "change", || {
-        if target_checkout(ctx, target)?.as_deref() != Some(dir) {
-            return Err(Refusal::new(
-                "target-moved",
-                "the target checkout changed",
-                "stw change",
-            ));
-        }
-        require_stack_checkout(ctx, target, dir, old, head)?;
-        let hex = |id: ObjectId| {
-            Hex40::parse(&id.to_string())
-                .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))
-        };
-        let op = Op::LandCheckout {
-            before: hex(old)?,
-            after: hex(head)?,
-        };
-        started = true;
-        git_runner::shared()
-            .run(dir, op)
-            .map_err(|e| Refusal::failed(format!("git read-tree: {e}")))?;
-        Ok(())
-    })
-    .map_err(|mut error| {
-        if started {
-            error.writes = vec!["worktree", "file", "local-ref"];
-            error.message = format!(
-                "{}; inspect {} and its index against {old} and {head} before retrying",
-                error.message,
-                dir.display()
-            );
-            error.next = format!(
-                "git -C {} status",
-                blocked_path_word(dir.as_os_str().as_encoded_bytes())
-            );
-        }
-        error
-    })
+    checkout
+        .update_refs_with(updates, "change", Some(&target.refname), || {
+            if target_checkout(ctx, target)?.as_deref() != Some(dir) {
+                return Err(Refusal::new(
+                    "target-moved",
+                    "the target checkout changed",
+                    "stw change",
+                ));
+            }
+            require_stack_checkout(ctx, target, dir, old, head)?;
+            let hex = |id: ObjectId| {
+                Hex40::parse(&id.to_string())
+                    .ok_or_else(|| Refusal::failed("only SHA-1 repositories are supported"))
+            };
+            let op = Op::LandCheckout {
+                before: hex(old)?,
+                after: hex(head)?,
+            };
+            started = true;
+            git_runner::shared()
+                .run(dir, op)
+                .map_err(|e| Refusal::failed(format!("git read-tree: {e}")))?;
+            Ok(())
+        })
+        .map_err(|mut error| {
+            if started {
+                error.writes = vec!["worktree", "file", "local-ref"];
+                error.message = format!(
+                    "{}; inspect {} and its index against {old} and {head} before retrying",
+                    error.message,
+                    dir.display()
+                );
+                error.next = format!(
+                    "git -C {} status",
+                    blocked_path_word(dir.as_os_str().as_encoded_bytes())
+                );
+            }
+            error
+        })
 }
 
 /// Hold every Change lock through both passes. The preview uses the preceding

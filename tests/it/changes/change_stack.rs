@@ -3076,6 +3076,8 @@ fn land_stack_checked_out_target_previews_then_fast_forwards_files_and_index() {
 
     change(&fx.path, &args, 0);
     assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), second);
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD@{0}"]), second);
+    assert_eq!(git(&fx.path, &["rev-parse", "HEAD@{1}"]), first);
     assert_eq!(git(&fx.path, &["status", "--porcelain"]), "");
     for path in ["lower", "upper"] {
         assert_eq!(
@@ -3083,4 +3085,68 @@ fn land_stack_checked_out_target_previews_then_fast_forwards_files_and_index() {
             format!("{path}\n")
         );
     }
+}
+
+#[test]
+fn land_stack_leases_the_linked_checkout_and_only_updates_its_own_head_log() {
+    let fx = lines_fixture();
+    let dir = fx.path.join("linked target");
+    git(
+        &fx.path,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "staging",
+            dir.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let main_log = git(&fx.path, &["reflog", "show", "HEAD"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    let (a, _, first) = below(&fx, "lower");
+    let (b, _, second) = above(&fx, &first, "upper");
+    for (id, head) in [(&a, &first), (&b, &second)] {
+        review(&fx.path, "terra-1", &["start", id], 0);
+        vote(&fx, "sol-1", head, "Code-Review=+2");
+    }
+    let args = ["land", &b, "--stack", "--into", TARGET];
+    std::fs::write(dir.join("notes"), "keep").unwrap();
+    let plan = change(
+        &fx.path,
+        &["land", &b, "--stack", "--into", TARGET, "--dry-run"],
+        0,
+    );
+    assert_eq!(plan["stack"], serde_json::json!([a, b]));
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    std::fs::write(dir.join("upper"), "local").unwrap();
+    let dirty = change(&fx.path, &args, 1);
+    let error = &dirty["error"];
+    assert_eq!(error["code"], "target-worktree-dirty");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("linked target") && message.contains("upper"),
+        "{dirty}"
+    );
+    assert!(
+        error["next"].as_str().unwrap().contains("git -C"),
+        "{dirty}"
+    );
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    assert_eq!(std::fs::read_to_string(dir.join("upper")).unwrap(), "local");
+    std::fs::remove_file(dir.join("upper")).unwrap();
+    let admin = git(&dir, &["rev-parse", "--absolute-git-dir"]);
+    let lock = Path::new(&admin).join("HEAD.lock");
+    std::fs::write(&lock, "held").unwrap();
+    change(&fx.path, &args, 1);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    assert!(!dir.join("lower").exists());
+    std::fs::remove_file(lock).unwrap();
+    change(&fx.path, &args, 0);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD@{0}"]), second);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD@{1}"]), first);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD@{2}"]), base);
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "?? notes");
+    assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "keep");
+    assert_eq!(git(&fx.path, &["reflog", "show", "HEAD"]), main_log);
 }
