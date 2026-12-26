@@ -14,6 +14,7 @@ archive=$1; sums=${2:-}
 name=$(basename "$archive")
 [[ $name =~ ^stw_v([0-9]+\.[0-9]+\.[0-9]+(-dev)?(\+[0-9a-f]{1,40}(\.dirty)?)?)_(linux|darwin)_(x86_64|arm64)\.tar\.gz$ ]] || die "unexpected archive name: $name"
 version=${BASH_REMATCH[1]}
+platform="${BASH_REMATCH[5]} ${BASH_REMATCH[6]}"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
@@ -37,7 +38,7 @@ stw="$work/bin/stw"
 
 shown=$("$stw" --version) || die "stw --version failed"
 # Current binaries name the bundled gitoxide version as well. A stable archive's name omits the build revision.
-[[ $shown =~ ^stw\ ([^[:space:]]+)(\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+\))?$ ]] || die "version is '$shown', the name says $version"
+[[ $shown =~ ^stw\ ([^[:space:]]+)\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+,\ $platform\)$ ]] || die "version is '$shown', the name says $version"
 built_version=${BASH_REMATCH[1]}
 if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ $built_version =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+[0-9a-f]{1,40}$ ]]; then
   built_version=${BASH_REMATCH[1]}

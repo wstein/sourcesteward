@@ -168,7 +168,8 @@ differences are recorded as debt; report the result for the head being tested.
 ### Version and build revision
 
 `Cargo.toml` carries the next version with `-dev` (`0.7.0-dev`). `build.rs` sets `STW_BUILD_REV` and `stw --version` prints
-`stw 0.7.0-dev+ab12cd34 (gitoxide 0.91.0)`: the 8 digit hash of `HEAD` as SemVer build metadata, with `.dirty` when
+`stw 0.7.0-dev+ab12cd34 (gitoxide 0.91.0, linux arm64)`. The parentheses include the target OS and architecture.
+Rust’s `aarch64` is printed as `arm64`. The 8 digit hash of `HEAD` is SemVer build metadata, with `.dirty` when
 `git status --porcelain` is not empty. The same version is the `engine` of every JSON document and the `version` of a journal
 record; the HTTP user agent stays `stw/<version>` without the hash. Order: the environment variable `STW_BUILD_REV` (1 to 40
 lowercase hex digits, optionally followed by `.dirty`; any other value is ignored; builds from a `git archive` copy have no `.git`

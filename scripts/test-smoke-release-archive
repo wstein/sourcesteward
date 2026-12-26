@@ -12,7 +12,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/stw-smoke-test.XXXXXX") || exit 2
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 version=$("$STW_BIN" --version | awk '{ print $2 }')
-name=stw_v${version}_linux_x86_64.tar.gz
+platform=$("$STW_BIN" --version | awk '{ sub(/\)$/, ""); print $(NF-1) "_" $NF }')
+name=stw_v${version}_${platform}.tar.gz
 PASS=0; FAILN=0
 chk() { local l=$1; shift; if "$@"; then PASS=$((PASS+1)); else FAILN=$((FAILN+1)); echo "FAIL: $l"; fi; }
 refuses() { local out; out=$("$@" 2>&1); [ $? -eq 1 ] && printf '%s' "$out" | grep -qF -- "$EXPECT"; }
@@ -40,8 +41,8 @@ echo "$(sha "$T/full/LICENSE" | awk '{print $1}')  other.tar.gz" > "$T/other-sum
 EXPECT="is not listed"; chk "an archive missing from the checksum file is refused" refuses "$SMOKE" "$T/out/$name" "$T/other-sums"
 
 # name and version
-cp "$T/out/$name" "$T/out/stw_v9.9.9_linux_x86_64.tar.gz"
-EXPECT="the name says 9.9.9"; chk "a version that differs from the name is refused" refuses "$SMOKE" "$T/out/stw_v9.9.9_linux_x86_64.tar.gz"
+cp "$T/out/$name" "$T/out/stw_v9.9.9_${platform}.tar.gz"
+EXPECT="the name says 9.9.9"; chk "a version that differs from the name is refused" refuses "$SMOKE" "$T/out/stw_v9.9.9_${platform}.tar.gz"
 cp "$T/out/$name" "$T/out/stw-latest.tar.gz"
 EXPECT="unexpected archive name"; chk "a free name is refused" refuses "$SMOKE" "$T/out/stw-latest.tar.gz"
 
@@ -54,7 +55,7 @@ pack "$T/extra" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 README && mv "$T
 EXPECT="unexpected archive content"; chk "an archive with an extra file is refused" refuses "$SMOKE" "$T/out/stw_v${version}_darwin_x86_64.tar.gz"
 
 # binary
-mkdir "$T/stub" && printf '#!/bin/sh\necho "stw %s"\n' "$version" > "$T/stub/stw"; chmod +x "$T/stub/stw"
+mkdir "$T/stub" && printf '#!/bin/sh\necho "stw %s (gitoxide 0.91.0, linux arm64)"\n' "$version" > "$T/stub/stw"; chmod +x "$T/stub/stw"
 cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/stub/"
 pack "$T/stub" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_linux_arm64.tar.gz"
 EXPECT="does not list"; chk "a binary without the change commands is refused" refuses "$SMOKE" "$T/out/stw_v${version}_linux_arm64.tar.gz"
@@ -72,8 +73,8 @@ esac
 STUB
 chmod +x "$T/stub13/stw"
 cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/stub13/"
-pack "$T/stub13" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_darwin_arm64.tar.gz"
-out=$("$SMOKE" "$T/out/stw_v${version}_darwin_arm64.tar.gz" 2>&1)
+pack "$T/stub13" "x.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3 && mv "$T/out/x.tar.gz" "$T/out/stw_v${version}_${platform}.tar.gz"
+out=$("$SMOKE" "$T/out/stw_v${version}_${platform}.tar.gz" 2>&1)
 chk "a change id of 13 characters passes" grep -qF "change GHJKMNPQRSTVW" <<<"$out"
 
 # Exercise both version formats even when the binary used by this test is a release build.
@@ -93,14 +94,21 @@ STUB
   pack "$T/version-stub" "stw_v${archive_version}_linux_x86_64.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3
 }
 pack_stub_version "stw 9.8.7" "9.8.7"
-chk "a release version without engine information passes" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
-pack_stub_version "stw 9.8.7+ab12cd34 (gitoxide 0.91.0)" "9.8.7"
+EXPECT="the name says 9.8.7"
+chk "missing engine information is refused" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+for wrong in "darwin x86_64" "linux arm64"; do
+  pack_stub_version "stw 9.8.7 (gitoxide 0.91.0, $wrong)" "9.8.7"
+  chk "wrong platform $wrong is refused" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+done
+pack_stub_version "stw 9.8.7 (gitoxide 0.91.0, linux x86_64)" "9.8.7"
+chk "a stable version without a revision passes" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+pack_stub_version "stw 9.8.7+ab12cd34 (gitoxide 0.91.0, linux x86_64)" "9.8.7"
 chk "a stable release archive accepts its build revision" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
-pack_stub_version "stw 9.8.7+abcdef.dirty (gitoxide 0.91.0)" "9.8.7"
+pack_stub_version "stw 9.8.7+abcdef.dirty (gitoxide 0.91.0, linux x86_64)" "9.8.7"
 EXPECT="the name says 9.8.7"; chk "dirty build is refused for a stable archive" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
-pack_stub_version "stw 9.8.7-dev+ab12cd34 (gitoxide 0.91.0)" "9.8.7"
+pack_stub_version "stw 9.8.7-dev+ab12cd34 (gitoxide 0.91.0, linux x86_64)" "9.8.7"
 EXPECT="the name says 9.8.7"; chk "development version is refused for a stable archive" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
-pack_stub_version "stw 9.8.7-dev+ab12cd34.dirty (gitoxide 0.91.0)" "9.8.7-dev+ab12cd34.dirty"
+pack_stub_version "stw 9.8.7-dev+ab12cd34.dirty (gitoxide 0.91.0, linux x86_64)" "9.8.7-dev+ab12cd34.dirty"
 chk "a dev version with build revision and engine information passes" "$SMOKE" "$T/out/stw_v9.8.7-dev+ab12cd34.dirty_linux_x86_64.tar.gz"
 cp "$T/out/stw_v9.8.7-dev+ab12cd34.dirty_linux_x86_64.tar.gz" "$T/out/stw_v9.8.7-dev+ab12cd34_linux_x86_64.tar.gz"
 EXPECT="the name says 9.8.7-dev+ab12cd34"; chk "a different build revision is refused" refuses "$SMOKE" "$T/out/stw_v9.8.7-dev+ab12cd34_linux_x86_64.tar.gz"
