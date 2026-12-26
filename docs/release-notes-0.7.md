@@ -45,6 +45,10 @@ landing, without a topic branch.
   first and then public records. With `--all`, projects go before the workspace.
 - `stw --version` includes the target operating system and architecture.
 - `stw repo bump` checks ancestry against origin and commits the updated submodule pointer locally.
+- **Watch local Changes and GitHub.** New in 0.7, `stw watch --changes` reports local patch sets, reviews,
+  claims and landing without network access. To watch GitHub events in 0.6 and 0.7, select pull requests
+  (`--prs`), reviews (`--reviews`), issues (`--issues`), workflow runs (`--workflows`), discussions
+  (`--discussions`), wiki updates (`--wiki`) or branch tips (`--branch NAME`).
 - **Local review.** `stw review start`, `post`, `comment`, `resolve`, `status` and `inbox` review a Change in the
   repository. A CLEAR vote is bound to the exact head and carries over a proven pure rebase.
 - **Changelog per Change.** `stw review start` can propose an entry (`--changelog`, `--changelog-skip`).
@@ -139,7 +143,7 @@ See [Review and watch](review-and-watch.md).
   lists forgotten or dirty worktrees. `--timeout` limits the whole run.
 - `stw ci` lists CI runs and jobs of the tested commits of the default branch. `stw status` no longer reports the
   default branch as green while a run of its head is unfinished or failed.
-- `stw watch --changes` reports local Change events, label changes and messages. A stream says why it stopped.
+- A watch stream says why it stopped.
 
 ### Tools
 
