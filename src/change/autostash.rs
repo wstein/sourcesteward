@@ -279,8 +279,8 @@ fn applicable(ctx: &Ctx, backup: &Backup<'_>) -> Result<bool> {
     Ok(true)
 }
 
-/// Pin every snapshot first. On an error leave all refs reachable, including
-/// those for earlier worktrees that were already cleaned.
+/// Pin all edits before cleaning any worktree. On failure, restore each
+/// independently and keep the pins whose recovery did not finish.
 pub(super) fn around<'a, T>(
     ctx: &Ctx,
     planned: &gix::Repository,
@@ -358,7 +358,19 @@ pub(super) fn around<'a, T>(
                     failure.message,
                     backup.name
                 ));
-                error.next = format!("git stash apply --index {}", backup.name);
+                // Undo requires clean worktrees. Retain the operation ID and
+                // report every pin, even when several checkouts failed.
+                if error.next.starts_with("stw undo ") {
+                    error.message.push_str(&format!(
+                        "; run `{}` first, then after undo in a clean checkout of {} run `git stash apply --index {}`",
+                        error.next, backup.item.old, backup.name
+                    ));
+                } else {
+                    error.message.push_str(&format!(
+                        "; recover in a clean checkout of {} with `git stash apply --index {}`",
+                        backup.item.old, backup.name
+                    ));
+                }
             }
         }
         error

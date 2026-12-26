@@ -2241,6 +2241,11 @@ fn restack_autostash_ctrl_c_returns_the_edits() {
     exercise_park("interrupt");
 }
 
+#[test]
+fn restack_autostash_an_edit_while_parked_keeps_the_original_pin() {
+    exercise_park("concurrent");
+}
+
 fn exercise_park(case: &str) {
     let fx = lines_fixture();
     let (a, wa, first) = below(&fx, "lower");
@@ -2276,6 +2281,9 @@ fn exercise_park(case: &str) {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(wait.with_extension("reached").exists());
+    if case == "concurrent" {
+        std::fs::write(wa.join("lower"), "later\n").unwrap();
+    }
     if before {
         std::fs::write(wa.join("lower"), "changed during parking\n").unwrap();
     } else if case == "interrupt" {
@@ -2306,6 +2314,24 @@ fn exercise_park(case: &str) {
         }
         assert_eq!(git(&wb, &["rev-parse", "HEAD"]), second);
     }
+    if case == "concurrent" {
+        assert_eq!(
+            std::fs::read_to_string(wa.join("lower")).unwrap(),
+            "later\n"
+        );
+        let pin = git(
+            &wa,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("refs/stw/autostash/{a}/"),
+            ],
+        );
+        assert_eq!(pin.lines().count(), 1, "{out:?}");
+        assert_eq!(git(&wa, &["show", &format!("{pin}^2:lower")]), "stage");
+        assert_eq!(git(&wa, &["show", &format!("{pin}:lower")]), "edit");
+        return;
+    }
     assert_eq!(git(&wa, &["show", ":lower"]), "stage");
     assert_eq!(
         std::fs::read_to_string(wa.join("lower")).unwrap(),
@@ -2321,6 +2347,14 @@ fn exercise_park(case: &str) {
             &["for-each-ref", "--format=%(refname)", "refs/stw/autostash/"],
         );
         assert_eq!(pin.lines().count(), 1);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let next = doc["error"]["next"].as_str().unwrap();
+        assert!(next.starts_with("stw undo restack-"), "{doc}");
+        let msg = doc["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains(&format!("git stash apply --index {pin}")) && msg.contains("after undo"),
+            "{doc}"
+        );
         assert!(String::from_utf8_lossy(&out.stdout).contains(&pin));
         assert_eq!(git(&wb, &["show", &format!("{pin}^2:upper")]), "stage");
         assert_eq!(git(&wb, &["show", &format!("{pin}:upper")]), "edit");

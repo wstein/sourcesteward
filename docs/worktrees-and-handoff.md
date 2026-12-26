@@ -1213,6 +1213,15 @@ unstaged changes separately in each worktree that moves. Both follow `rebase.aut
 `--no-autostash` requires a clean worktree even when that setting is on. A loose file stays where it is.
 If it blocks the new tree, move it aside and try again. A dry run writes no stash.
 
+Before clearing any worktree, stw refuses changes to submodules, replacements of a file by a
+directory or the reverse, and newly staged files missing from disk (`autostash-unsupported`).
+Commit those edits or put them aside first.
+
+If parking or moving fails, stw tries to put both layers back in every affected worktree.
+A failed restore keeps its pin. When the error names `stw undo`, put any edits already restored
+aside and run that undo first. Applying a pin first would leave edits that block undo.
+Then recover each remaining pin on its original head as described below.
+
 The command pins the edits under `refs/stw/autostash/ID/` before clearing tracked paths. Your
 stash list stays intact. A successful restore removes its pin. If edits conflict with the new head,
 the output names the pin (`autostash[].kept` in JSON). After an interruption,

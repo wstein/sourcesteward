@@ -1270,3 +1270,20 @@ fn rebase_autostash_does_not_restore_head_over_a_loose_replacement_for_a_staged_
     assert_eq!(read(&ws, "f"), "irreplaceable\n");
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
 }
+
+#[test]
+fn rebase_autostash_conflict_in_the_unstaged_layer_leaves_no_markers_or_partial_index() {
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "work", "saved\n");
+    upstream(&fx, "f", "upstream\n");
+    std::fs::write(ws.join("keep"), "index\n").unwrap();
+    git(&ws, &["add", "keep"]);
+    std::fs::write(ws.join("f"), "local\n").unwrap();
+    let report = change(&fx.path, &["rebase", &id, "--autostash"], 0);
+    assert_eq!(git(&ws, &["ls-files", "--unmerged"]), "");
+    assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+    assert_eq!(read(&ws, "f"), "upstream\n");
+    let pin = report["autostash"][0]["kept"].as_str().unwrap();
+    assert_eq!(git(&ws, &["show", &format!("{pin}^2:keep")]), "index");
+    assert_eq!(git(&ws, &["show", &format!("{pin}:f")]), "local");
+}
