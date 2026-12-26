@@ -335,6 +335,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (Op::FetchOrigin, Version(2, 30, 0)),
         (Op::FetchOriginPrune { prune: true }, Version(2, 30, 0)),
         (Op::FetchOriginNoPruneTags, Version(2, 30, 0)),
+        (Op::OriginHead, Version(2, 30, 0)),
         (Op::FetchPullHead { pr: 1 }, Version(2, 30, 0)),
         (data_fetch(), Version(2, 31, 0)),
         (data_push(), Version(2, 30, 0)),
@@ -434,6 +435,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::FetchOrigin
         | Op::FetchOriginPrune { .. }
         | Op::FetchOriginNoPruneTags
+        | Op::OriginHead
         | Op::FetchPullHead { .. }
         | Op::DataFetch { .. }
         | Op::Clone { .. }
