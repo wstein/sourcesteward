@@ -907,3 +907,21 @@ upstream, a rename that only changes the case of a path, and a tracked file that
 directory (reported as "changes between file and directory"). A new submodule is checked out as an empty
 directory, like git does; its content is not cloned. If the checkout itself fails halfway (disk full, permissions
 on a single file), the ref is restored but files already written stay; `git status` shows them.
+
+
+## Send the default branch
+
+Run `stw push --plan` to see the outgoing commit IDs on the default branch of origin.
+Each commit without a matching review is marked `without CLEAR`. The command does
+not ask for confirmation. Run `stw push` to send that branch, even when a topic
+branch is checked out. Only fast-forwards are allowed. Tags stay local.
+
+Use `--all` for the workspace. Submodules go first. If a child fails or an outgoing
+commit refers to an unavailable submodule commit, the parent stays where it was.
+Earlier successful updates remain on origin. Sync a diverged branch before retrying.
+
+Use `--data` to include public records after the branch. This replaces `stw data push`.
+Local categories stay local. A refused record update leaves earlier branch updates in
+place. Use `stw data fetch` to inspect conflicting records. Combine `--dry-run` (alias
+`--plan`) with `--data --all --json` to inspect the commits and record names per
+repository without updating refs. The preview contacts origin.

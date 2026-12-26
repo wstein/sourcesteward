@@ -481,7 +481,9 @@ pub enum Op {
         remote: RemoteName,
         run: u64,
     },
-    /// `git push --atomic <remote> <new>:<ref>...` for public records (`stw data push`): fast-forward only, never
+    /// Read the symbolic HEAD, branch tips and record tips without fetching.
+    OriginRefs,
+    /// `git push --atomic <remote> <new>:<ref>...` for public records (`stw push --data`): fast-forward only, never
     /// forced and without a lease, so the remote refuses a record that is not a descendant of its own. No tags,
     /// no submodules, no signing.
     DataPush {
@@ -987,6 +989,7 @@ impl Op {
             | Op::OriginHead
             | Op::FetchPullHead { .. }
             | Op::UpdateBranchCas { .. }
+            | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::Clone { .. }
             | Op::PublishBranch { .. }
@@ -1169,6 +1172,15 @@ impl Op {
                 }
                 a
             }
+            Op::OriginRefs => v(&[
+                "ls-remote",
+                "--symref",
+                "--",
+                "origin",
+                "HEAD",
+                "refs/heads/*",
+                "refs/stw/data/*",
+            ]),
             Op::DataPush { remote, refs } => {
                 let mut a = v(&[
                     "push",
@@ -1429,6 +1441,7 @@ impl Op {
             | Op::FetchPullHead { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
+            | Op::OriginRefs
             | Op::DataPush { .. } => &[],
             Op::Worktree(WorktreeOp::DiffWorktreeU0) => HUNK_DIFF_LEADING,
             Op::Worktree(WorktreeOp::CommitChange { .. }) => &[],
@@ -1524,6 +1537,7 @@ impl Op {
             | Op::DeleteRemoteBranch { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
+            | Op::OriginRefs
             | Op::DataPush { .. } => "file:ssh:git:http:https",
             // ssh and local only: a `url.<base>.insteadOf` of the user's config cannot turn the remote into http(s)
             Op::FetchPullHead { .. } => "file:ssh",
@@ -2403,6 +2417,7 @@ impl Runner {
             | Op::LandFastForward { .. }
             | Op::DataFetch { .. }
             | Op::Clone { .. }
+            | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
             | Op::DeleteRemoteBranch { .. }
@@ -2795,6 +2810,7 @@ fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), 
     if matches!(
         op,
         Op::PublishBranch { .. }
+            | Op::OriginRefs
             | Op::DataPush { .. }
             | Op::PushFastForward { .. }
             | Op::DeleteRemoteBranch { .. }
@@ -3206,7 +3222,7 @@ mod incomplete_output {
             run: 1,
         }
         .stdout_may_stay_open());
-        // `stw data push` reads the records it sent from stdout
+        // `stw push --data` reads the records it sent from stdout
         assert!(!Op::DataPush {
             remote,
             refs: Vec::new()

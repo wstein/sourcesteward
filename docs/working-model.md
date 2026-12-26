@@ -47,7 +47,7 @@ review of that patch set
   |-- CLEAR
   v
 stw change land                        the target branch moves, fast-forward only
-  |  git push                          land does not push
+  |  stw push                          land does not push
   v
 remote branch
 ```

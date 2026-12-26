@@ -368,7 +368,7 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
                 });
             }
         }
-        // the public data records follow the branches: a run fetches them, never pushes them (`stw data push`)
+        // the public data records follow the branches: a run fetches them, never pushes them (`stw push --data`)
         if o.apply && rec.fetch == "ok" {
             rec.data = crate::change::fetch_data_note(&r.path);
         }

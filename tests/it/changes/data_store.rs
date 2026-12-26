@@ -12,7 +12,11 @@ pub(crate) fn data(dir: &Path, args: &[&str], input: &str) -> (i32, Value) {
     assert!(dir.is_absolute(), "unconfined");
     let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(dir)
-        .arg("data")
+        .args(if args.first() == Some(&"push") {
+            vec![]
+        } else {
+            vec!["data"]
+        })
         .args(args)
         .arg("--json")
         .stdin(Stdio::piped())

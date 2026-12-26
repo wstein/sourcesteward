@@ -21,7 +21,7 @@ use crate::git_runner::{self, DataRef, GitError, Hex40, Op, RemoteName};
 mod tests;
 
 pub(super) const PREFIX: &str = "refs/stw/data/";
-/// Categories that `stw data push` sends and `stw sync` fetches.
+/// Categories that `stw push --data` sends and `stw sync` fetches.
 pub(crate) const PUBLIC: [&str; 5] = ["changes", "backlog", "decisions", "debt-ledger", "logbook"];
 /// Categories that stay in this repository: the dayboard (day state), conflict records and their object pins, and
 /// the messages between agents (`stw message`).

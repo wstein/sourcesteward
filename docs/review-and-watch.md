@@ -25,7 +25,7 @@ Landing writes the public record atomically with the closing refs. Inspect it wi
 `stw data read changes CHANGE`. Each landing appends an event with the Change ID, landed head,
 the recorded commits when available, the final changelog decision and the review result
 (verdict, reviewer and assessed head) when present. Review rationale and findings stay local.
-`stw data push` sends the public records separately. A second clone can use `stw data fetch`
+`stw push --data` also sends the public records. A second clone can use `stw data fetch`
 and read the same entry without the private Change or review refs.
 
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
@@ -299,7 +299,7 @@ stw watch --changes --for claude-1 --until-event message-posted
 - **Storage.** One record per message in `refs/stw/data/messages/ID` (see the data
   store): event 1 is the message, each later event the read mark of one agent.
   Writers use a compare and swap on the ref and try again, so none is lost. The
-  category is **local**: `stw data push` never sends it and `stw sync` never
+  category is **local**: `stw push --data` never sends it and `stw sync` never
   fetches it (a `git push --mirror` would copy every ref). Nothing expires or is
   deleted. An older `stw` ignores the category.
 

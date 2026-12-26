@@ -1,4 +1,4 @@
-//! `stw data push` and `stw data fetch` against a local bare remote (the integration test of the P0 spike
+//! `stw push --data` and `stw data fetch` against a local bare remote (the integration test of the P0 spike
 //! questions: records go out and come in without a branch; GitHub itself is not asked).
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ fn pair() -> (tempfile::TempDir, PathBuf, Fx, PathBuf) {
     let bare = remote.path().join("origin.git");
     std::fs::create_dir(&bare).unwrap();
     git(&bare, &["init", "-q", "--bare"]);
+    git(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     let one = fixture();
     one.set_origin_url(bare.to_str().unwrap());
     git(&one.path, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
@@ -50,7 +51,7 @@ fn a_long_data_push_reports_the_refused_ref_and_the_error_from_git_first() {
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env("PATH", path)
-        .args(["data", "push", "--json"])
+        .args(["push", "--data", "--json"])
         .output()
         .unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
@@ -74,7 +75,7 @@ fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
     data(&one.path, &["append", "dayboard", "today"], "{}");
     data(&one.path, &["append", "conflicts", "K7M39QW2X4TB0"], "{}");
     assert_eq!(remote_refs(&bare), "", "an append never sends");
-    let (code, doc) = data(&one.path, &["push"], "");
+    let (code, doc) = data(&one.path, &["push", "--data"], "");
     assert_eq!(code, 0, "{doc}");
     assert_eq!(
         remote_refs(&bare),
@@ -91,7 +92,7 @@ fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
         "no branch was made"
     );
     // nothing new: the second push has nothing to send
-    let (code, doc) = data(&one.path, &["push"], "");
+    let (code, doc) = data(&one.path, &["push", "--data"], "");
     assert_eq!((code, &doc["outcome"]), (0, &json!("done")), "{doc}");
 }
 
@@ -99,7 +100,7 @@ fn records_are_sent_only_by_an_explicit_push_and_only_the_public_ones() {
 fn a_fetch_brings_records_in_without_branches_or_staging_refs() {
     let (_keep, _bare, one, two) = pair();
     data(&one.path, &["append", "backlog", "B-1"], r#"{"n":1}"#);
-    data(&one.path, &["push"], "");
+    data(&one.path, &["push", "--data"], "");
     let before = git(&two, &["for-each-ref", "refs/heads", "refs/remotes"]);
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
@@ -123,7 +124,7 @@ fn a_fetch_brings_records_in_without_branches_or_staging_refs() {
 fn a_record_that_runs_ahead_is_kept_and_a_record_that_runs_behind_follows() {
     let (_keep, _bare, one, two) = pair();
     data(&one.path, &["append", "logbook", "2026-12"], r#"{"n":1}"#);
-    data(&one.path, &["push"], "");
+    data(&one.path, &["push", "--data"], "");
     data(&two, &["fetch"], "");
     // two is ahead by an unpushed event: a fetch keeps it
     data(&two, &["append", "logbook", "2026-12"], r#"{"n":2}"#);
@@ -132,7 +133,7 @@ fn a_record_that_runs_ahead_is_kept_and_a_record_that_runs_behind_follows() {
     let (_, doc) = data(&two, &["read", "logbook", "2026-12"], "");
     assert_eq!(doc["events"], json!([{"n": 1}, {"n": 2}]));
     // two sends it; one is behind and follows
-    let (code, _) = data(&two, &["push"], "");
+    let (code, _) = data(&two, &["push", "--data"], "");
     assert_eq!(code, 0);
     let (_, doc) = data(&one.path, &["fetch"], "");
     assert_eq!(doc["updated"], json!(["logbook/2026-12"]), "{doc}");
@@ -144,7 +145,7 @@ fn a_record_that_runs_ahead_is_kept_and_a_record_that_runs_behind_follows() {
 fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
     let (_keep, bare, one, two) = pair();
     data(&one.path, &["append", "decisions", "D-9"], r#"{"n":0}"#);
-    data(&one.path, &["push"], "");
+    data(&one.path, &["push", "--data"], "");
     data(&two, &["fetch"], "");
     data(
         &one.path,
@@ -152,11 +153,11 @@ fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
         r#"{"who":"one"}"#,
     );
     data(&two, &["append", "decisions", "D-9"], r#"{"who":"two"}"#);
-    let (code, _) = data(&one.path, &["push"], "");
+    let (code, _) = data(&one.path, &["push", "--data"], "");
     assert_eq!(code, 0);
     let remote_before = git(&bare, &["rev-parse", "refs/stw/data/decisions/D-9"]);
     let local_before = git(&two, &["rev-parse", "refs/stw/data/decisions/D-9"]);
-    let (code, doc) = data(&two, &["push"], "");
+    let (code, doc) = data(&two, &["push", "--data"], "");
     assert_ne!(code, 0, "{doc}");
     assert_eq!(doc["error"]["code"], "divergent-record", "{doc}");
     assert_eq!(
@@ -177,13 +178,13 @@ fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
 fn a_fetch_does_not_consume_or_remove_another_runs_staging_refs() {
     let (_keep, _bare, one, two) = pair();
     assert_eq!(data(&one.path, &["append", "backlog", "old"], "{}").0, 0);
-    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     assert_eq!(data(&two, &["fetch"], "").0, 0);
     let old = git(&two, &["rev-parse", "refs/stw/data/backlog/old"]);
     let staged = "refs/stw/data-incoming/backlog/old";
     git(&two, &["update-ref", staged, &old]);
     assert_eq!(data(&one.path, &["append", "backlog", "new"], "{}").0, 0);
-    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["updated"], json!(["backlog/new"]), "{doc}");
@@ -203,8 +204,10 @@ fn a_fetch_does_not_consume_or_remove_another_runs_staging_refs() {
 #[test]
 fn an_unknown_remote_is_refused() {
     let fx = fixture();
+    let dir = crate::common::tempdir();
+    fx.set_origin_url(dir.path().join("missing.git").to_str().unwrap());
     data(&fx.path, &["append", "backlog", "X"], "{}");
-    for verb in ["push", "fetch"] {
+    for verb in ["fetch", "push"] {
         let (code, doc) = data(&fx.path, &[verb], "");
         assert_ne!(code, 0, "{verb}: {doc}");
         assert!(doc["error"]["code"].is_string(), "{doc}");
@@ -217,7 +220,7 @@ fn fetch_keeps_a_local_record_ahead_of_its_oversized_remote_ancestor() {
     let name = "refs/stw/data/backlog/old";
     assert_eq!(data(&one.path, &["append", "backlog", "old"], "{}").0, 0);
     super::data_store::legacy_large_event(&one.path, "old");
-    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     // A legacy local history continued after the remote's last event.
     let remote_tip = git(&one.path, &["rev-parse", name]);
     git(&two, &["fetch", "-q", "origin", name]);
@@ -266,7 +269,7 @@ fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
         &event(LIMIT / 2),
     );
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     // Take the initial record, then refuse only its oversized advance.
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
@@ -279,7 +282,7 @@ fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
     let prior = git(&two, &["rev-parse", "refs/stw/data/backlog/above"]);
     super::data_store::legacy_large_event(&one.path, "above");
     assert_eq!(data(&one.path, &["append", "backlog", "other"], "{}").0, 0);
-    assert_eq!(data(&one.path, &["push"], "").0, 0);
+    assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     let (code, doc) = data(&one.path, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["oversized"], json!([]), "{doc}");
@@ -315,4 +318,132 @@ fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
         "{text}"
     );
     assert_eq!(git(&two, &["for-each-ref", "refs/stw/data-incoming"]), "");
+}
+
+#[test]
+fn push_plans_without_writes_and_sends_only_the_default_branch() {
+    let (_keep, bare, one, _) = pair();
+    let old = git(&bare, &["rev-parse", "main"]);
+    git(&one.path, &["commit", "--allow-empty", "-qm", "next"]);
+    git(&one.path, &["tag", "local"]);
+    git(&one.path, &["config", "push.followTags", "true"]);
+    data(&one.path, &["append", "backlog", "X"], "{}");
+    let (code, plan) = data(&one.path, &["push", "--dry-run", "--data"], "");
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(plan["repositories"][0]["records"], json!(["backlog/X"]));
+    assert_eq!(plan["repositories"][0]["commits"][0]["clear"], false);
+    assert_eq!(git(&bare, &["rev-parse", "main"]), old);
+    assert_eq!(remote_refs(&bare), "");
+    let (code, result) = data(&one.path, &["push"], "");
+    assert_eq!(code, 0, "{result}");
+    assert_eq!(
+        git(&bare, &["rev-parse", "main"]),
+        git(&one.path, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(remote_refs(&bare), "");
+    assert_eq!(git(&bare, &["tag"]), "");
+}
+
+#[test]
+fn push_all_checks_gitlinks_and_stops_before_the_parent_on_divergence() {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, child, other) = pair();
+    let parent_before = git(&bare, &["rev-parse", "main"]);
+    git(
+        &one.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            child_remote.to_str().unwrap(),
+            "child",
+        ],
+    );
+    let sub = one.path.join("child");
+    git(&sub, &["commit", "--allow-empty", "-qm", "child change"]);
+    git(&one.path, &["add", "child"]);
+    git(&one.path, &["commit", "-qm", "raise child"]);
+    let (code, doc) = data(&one.path, &["push"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert!(doc.to_string().contains("gitlink"), "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+    let (code, doc) = data(&one.path, &["push", "--all", "--plan"], "");
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["repositories"][0]["repository"], "child");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+    assert_eq!(
+        git(&child_remote, &["rev-parse", "main"]),
+        git(&child.path, &["rev-parse", "main"])
+    );
+    git(&other, &["commit", "--allow-empty", "-qm", "diverged"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let (code, doc) = data(&one.path, &["push", "--all"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+    assert_eq!(
+        git(&child_remote, &["rev-parse", "main"]),
+        git(&other, &["rev-parse", "main"])
+    );
+}
+
+#[test]
+fn push_all_sends_children_before_their_parents_and_public_records_in_both() {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, child, _) = pair();
+    let sub = one.path.join("child");
+    std::fs::rename(&child.path, &sub).unwrap();
+    git(
+        &one.path,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.child.path",
+            "child",
+        ],
+    );
+    git(
+        &one.path,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.child.url",
+            child_remote.to_str().unwrap(),
+        ],
+    );
+    git(&sub, &["commit", "--allow-empty", "-qm", "child change"]);
+    git(&one.path, &["add", ".gitmodules", "child"]);
+    git(&one.path, &["commit", "-qm", "raise child"]);
+    for dir in [&one.path, &sub] {
+        let (code, doc) = data(dir, &["append", "decisions", "D-1"], "{}");
+        assert_eq!(code, 0, "{doc}");
+    }
+    let (code, doc) = data(&one.path, &["push", "--all", "--data"], "");
+    assert_eq!(code, 0, "{doc}");
+    for (dir, origin) in [(&one.path, &bare), (&sub, &child_remote)] {
+        assert_eq!(
+            git(origin, &["rev-parse", "main"]),
+            git(dir, &["rev-parse", "main"])
+        );
+        assert_eq!(remote_refs(origin), "refs/stw/data/decisions/D-1");
+    }
+}
+
+#[test]
+fn removed_record_push_points_to_the_new_command() {
+    let (_keep, bare, one, _) = pair();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&one.path)
+        .args(["data", "push", "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("stw push --data"),
+        "{out:?}"
+    );
+    assert_eq!(remote_refs(&bare), "");
 }

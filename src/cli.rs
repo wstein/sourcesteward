@@ -185,6 +185,8 @@ enum Command {
     Claim(crate::change::ClaimArgs),
     /// Records of the data store under refs/stw/data: events of changes, decisions, backlog and more
     Data(crate::change::DataArgs),
+    /// Send the default branch to origin, fast-forward only, without tags
+    Push(crate::change::PushArgs),
     /// Short messages between agents, kept in this repository (data, never approvals)
     Message(crate::change::MessageArgs),
     /// Changes the filesystem: clone a repository with its data records (`git clone`, then `stw data fetch`)
@@ -277,6 +279,7 @@ fn git_command_label(command: &Command) -> &'static str {
         Command::Change(_) => "change",
         Command::Claim(_) => "claim",
         Command::Data(_) => "data",
+        Command::Push(_) => "push",
         Command::Message(_) => "message",
         Command::Clone(_) => "clone",
         Command::Sync(SyncArgs {
@@ -421,6 +424,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Doctor { command } => Ok(crate::change::run_doctor(command)),
         Command::Claim(args) => run_claim(args),
         Command::Data(args) => run_data(args),
+        Command::Push(args) => Ok(crate::change::run_push(args, selected_repo)),
         Command::Message(args) => run_message(args),
         Command::Clone(args) => run_clone(args),
         Command::Inspect { source } => {
