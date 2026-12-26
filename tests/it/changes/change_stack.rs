@@ -809,6 +809,51 @@ fn restack_refuses_work_at_the_top_before_moving_the_bottom() {
 }
 
 #[test]
+fn conflict_listing_survives_damaged_records() {
+    for damage in ["meta", "conflict"] {
+        let fx = lines_fixture();
+        let (a, _, first) = below(&fx, "lower");
+        let (b, _, _) = above(&fx, &first, "upper");
+        commit(&fx.path, "lower", "incoming\n", "Upstream");
+        change(&fx.path, &["restack", &a], 0);
+        let reference = if damage == "meta" {
+            format!("refs/stw/changes/{a}/meta")
+        } else {
+            format!("refs/stw/data/conflicts/{a}")
+        };
+        let head = git(&fx.path, &["rev-parse", "HEAD"]);
+        git(&fx.path, &["update-ref", &reference, &head]);
+        let doc = change(&fx.path, &[], 0);
+        let row = doc["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == b)
+            .unwrap();
+        assert_eq!(row.get("conflicts"), Some(&Value::Null), "{doc}");
+        let code = if damage == "meta" {
+            "unreadable-record"
+        } else {
+            "invalid-conflict-record"
+        };
+        assert!(
+            doc["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| finding["code"] == code),
+            "{doc}"
+        );
+        let out = super::change::stw(&fx.path, &[]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("(conflicts unknown)"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn restack_keeps_separate_conflicts_and_a_clean_top_on_the_new_stack() {
     let fx = lines_fixture();
     let (a, a_ws, first) = below(&fx, "lower");
@@ -2366,6 +2411,7 @@ fn exercise_park(case: &str) {
                 .split('`')
                 .find(|part| part.starts_with("git worktree add") && part.contains(pin))
                 .unwrap();
+            assert!(command.contains(&format!("'{pin}^1'")), "{command}");
             let cwd = fx.path.join(format!("rescue '{path}'"));
             std::fs::create_dir(&cwd).unwrap();
             let out = std::process::Command::new("sh")

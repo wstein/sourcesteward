@@ -167,6 +167,40 @@ fn rebase_autostash_reapplies_the_index_and_the_unstaged_diff_and_does_not_touch
 }
 
 #[test]
+fn rebase_autostash_prints_a_runnable_recovery_line() {
+    let fx = repo();
+    let (id, ws, old) = saved(&fx, "work", "work\n");
+    upstream(&fx, "f", "incoming\n");
+    std::fs::write(ws.join("f"), "stage\n").unwrap();
+    git(&ws, &["add", "f"]);
+    std::fs::write(ws.join("f"), "edit\n").unwrap();
+    let out = stw(&fx.path, &["rebase", &id, "--autostash"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("git worktree add"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let cwd = fx.path.join("recover here");
+    std::fs::create_dir(&cwd).unwrap();
+    let result = std::process::Command::new("sh")
+        .current_dir(&cwd)
+        .args(["-c", line])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let recovered = std::fs::read_dir(&cwd)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(git(&recovered, &["rev-parse", "HEAD"]), old);
+    assert_eq!(git(&recovered, &["show", ":f"]), "stage");
+    assert_eq!(read(&recovered, "f"), "edit\n");
+}
+
+#[test]
 fn rebase_autostash_retains_the_original_layers_on_each_conflict_and_names_the_way_back() {
     let fx = repo();
     let (id, ws, old) = saved(&fx, "work", "work\n");

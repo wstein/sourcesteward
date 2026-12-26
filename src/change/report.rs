@@ -158,7 +158,12 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
                 if !report.next.is_empty() {
                     text.push_str("\nnext\n");
                     for (command, why) in &report.next {
-                        let _ = writeln!(text, "  {command:<34} {why}");
+                        // Keep compound shell commands directly copyable.
+                        if command.contains(" && ") {
+                            let _ = writeln!(text, "  {command}\n    {why}");
+                        } else {
+                            let _ = writeln!(text, "  {command:<34} {why}");
+                        }
                     }
                 }
                 print!("{text}");

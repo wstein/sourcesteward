@@ -199,7 +199,7 @@ impl Backup<'_> {
         let name = &self.name;
         let dir = format!("stw-recover-{}", name.rsplit('/').next().unwrap());
         format!(
-            "git worktree add --detach {dir} {name}^1 && git -C {dir} stash apply --index {name}"
+            "git worktree add --detach {dir} '{name}^1' && git -C {dir} stash apply --index {name}"
         )
     }
 
