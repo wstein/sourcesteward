@@ -67,6 +67,30 @@ fn undo(ws: &Path, verb: &str) {
 }
 
 #[test]
+fn rerere_leaves_a_binary_conflict_for_explicit_confirmation() {
+    let fx = repo();
+    let mine = FILE.replace("two", "mine");
+    let (a, first, _) = saved(&fx, "f", &mine);
+    let (b, second) = super::change::start(&fx.path);
+    std::fs::write(second.join("bin"), "\0mine").unwrap();
+    commit(&second, "f", &mine, "Add binary");
+    change(&second, &["save", &b], 0);
+    std::fs::write(fx.path.join("bin"), "\0theirs").unwrap();
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    change(&fx.path, &["rebase", &a], 0);
+    change(&first, &["resolve", &a], 0);
+    solve(&first, "f", "both\n");
+    change(&first, &["resolve", &a, "--done"], 0);
+    change(&fx.path, &["rebase", &b], 0);
+    let open = change(&second, &["resolve", &b], 0);
+    assert_eq!(open["rerere_files"], serde_json::json!(["f"]), "{open}");
+    assert_eq!(read(&second, "f"), read(&first, "f"));
+    assert!(refused(&second, &["resolve", &b, "--done"], "resolve-confirm").contains("bin"));
+    let done = change(&second, &["resolve", &b, "--done", "bin"], 0);
+    assert_eq!(done["next_conflict"], Value::Null, "{done}");
+}
+
+#[test]
 fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     let (fx, id, ws) = conflicted();
     let first = change(&fx.path, &["resolve", &id], 0);
