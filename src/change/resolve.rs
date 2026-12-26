@@ -1038,7 +1038,14 @@ fn oldest(ctx: &Ctx, change: &Change) -> Result<Option<(ObjectId, Pending, Vec<P
 }
 
 /// The other side of what is open: what to do about each file.
-fn describe(report: &mut Report, ctx: &Ctx, cid: &str, at: ObjectId, files: &[File]) -> Result<()> {
+fn describe(
+    report: &mut Report,
+    ctx: &Ctx,
+    cid: &str,
+    at: ObjectId,
+    files: &[File],
+    worktree: &Worktree,
+) -> Result<()> {
     let message = ctx.repo.find_commit(at)?.message_raw_sloppy().to_owned();
     let subject = message.lines().next().unwrap_or_default().to_str_lossy();
     let _ = writeln!(
@@ -1050,12 +1057,26 @@ fn describe(report: &mut Report, ctx: &Ctx, cid: &str, at: ObjectId, files: &[Fi
     let mut named = Vec::new();
     let mut rows = Vec::new();
     for file in files {
-        if file.view.is_some() {
+        // A partial replay may have solved every block in just this file.
+        // Solved text files still need no explicit path after --done.
+        let markers = file.view.as_ref().is_some_and(|document| {
+            let path = worktree.path.join(&file.path);
+            if worktree.closed_to_git(&file.path)
+                || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+            {
+                return false;
+            }
+            std::fs::read(path)
+                .is_ok_and(|bytes| matches!(document.read_back(&bytes), Err(Refused::Open(_))))
+        });
+        if markers {
             let _ = writeln!(
                 report.text,
                 "  {}: replace every marker block by the wanted text",
                 file.shown()
             );
+        } else if file.view.is_some() {
+            let _ = writeln!(report.text, "  {}: check the solution", file.shown());
         } else {
             named.push(shell_word(&file.path));
             let _ = writeln!(
@@ -1074,7 +1095,7 @@ fn describe(report: &mut Report, ctx: &Ctx, cid: &str, at: ObjectId, files: &[Fi
                 }
             }
         }
-        rows.push(json!({"path": file.path, "markers": file.view.is_some()}));
+        rows.push(json!({"path": file.path, "markers": markers}));
     }
     let done = match named.is_empty() {
         true => format!("stw change resolve {cid} --done"),
@@ -1134,7 +1155,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
             let _ = writeln!(report.text, "resolved by rerere: {count}");
         }
         let files = files(ctx, &cid, &record, at)?;
-        describe(&mut report, ctx, &cid, at, &files)?;
+        describe(&mut report, ctx, &cid, at, &files, &worktree)?;
         return Ok(report);
     }
     let Some((at, target, _)) = oldest(ctx, &change)? else {
@@ -1201,7 +1222,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
             set_note(ctx, &mut change, Some(note))?;
             report.field("resolved_by_rerere", json!(count));
             let _ = writeln!(report.text, "resolved by rerere: {count}");
-            describe(&mut report, ctx, &cid, at, &files)?;
+            describe(&mut report, ctx, &cid, at, &files, &worktree)?;
             return Ok(report);
         }
         match done(ctx, change, &note, &[], Some(reused.changed)) {
@@ -1229,7 +1250,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
             }
         }
     }
-    describe(&mut report, ctx, &cid, at, &files)?;
+    describe(&mut report, ctx, &cid, at, &files, &worktree)?;
     Ok(report)
 }
 

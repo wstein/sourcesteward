@@ -174,6 +174,10 @@ fn rerere_lets_a_person_finish_the_unmatched_gap_without_losing_context_or_the_f
     }
     refused(&fx.path, &["resolve", &b, "--done"], "resolve-open-blocks");
     solve(&b_ws, "f", "chosen by hand\n");
+    let edited = change(&fx.path, &["resolve", &b], 0);
+    assert_eq!(edited["files"][0]["markers"], false, "{edited}");
+    let out = stw(&fx.path, &["resolve", &b]);
+    assert!(!text(&out).contains("replace every marker"), "{out:?}");
     change(&fx.path, &["resolve", &b, "--done"], 0);
     assert_eq!(
         read(&b_ws, "f"),
