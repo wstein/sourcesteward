@@ -575,14 +575,14 @@ fn check_links(ctx: &Ctx, tree: &gix::Tree<'_>, available: &BTreeMap<PathBuf, Re
             if child.top != path {
                 return Err(missing());
             }
-            (path.clone(), child.repo)
+            (path.clone(), repo::open_original_objects(&path)?)
         } else {
             let modules = ctx.common.join("modules");
             let admin = modules.join(module_name(ctx, tree, relative)?);
             if admin.canonicalize().ok().as_ref() != Some(&admin) {
                 return Err(missing());
             }
-            let child = repo::open_isolated(&admin).map_err(|_| missing())?;
+            let child = repo::open_original_objects(&admin).map_err(|_| missing())?;
             (admin, child)
         };
         let inspected;

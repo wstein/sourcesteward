@@ -363,6 +363,36 @@ fn add_local_child(one: &Fx, child_remote: &Path) {
     git(&one.path, &["commit", "-qm", "raise child"]);
 }
 
+fn check_child_history(checked_out: bool) {
+    let (_keep, bare, one, _) = pair();
+    let (_child, child_remote, _child_repo, _other) = pair();
+    let parent_before = git(&bare, &["rev-parse", "main"]);
+    add_local_child(&one, &child_remote);
+    let sub = one.path.join("child");
+    let peer = git(
+        &sub,
+        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "peer"],
+    );
+    git(&sub, &["replace", "HEAD^", &peer]);
+    if !checked_out {
+        git(&one.path, &["submodule", "deinit", "-q", "--", "child"]);
+    }
+    let (code, doc) = data(&one.path, &["push", "--plan"], "");
+    assert_ne!(code, 0, "{doc}");
+    assert!(doc.to_string().contains("gitlink"), "{doc}");
+    assert_eq!(git(&bare, &["rev-parse", "main"]), parent_before);
+}
+
+#[test]
+fn push_checks_child_history_in_workspace() {
+    check_child_history(true);
+}
+
+#[test]
+fn push_checks_child_history_without_checkout() {
+    check_child_history(false);
+}
+
 #[test]
 fn push_checks_outgoing_history() {
     let (_keep, bare, one, _) = pair();
