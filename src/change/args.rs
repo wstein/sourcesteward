@@ -209,6 +209,8 @@ pub(super) enum ChangeCommand {
         expect_target: String,
     },
     /// Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
+    ///
+    /// Without a terminal, set STW_ACTOR before running this command, including --dry-run.
     Restack {
         #[command(flatten)]
         local: super::autostash::Options,
@@ -222,6 +224,8 @@ pub(super) enum ChangeCommand {
         dry_run: bool,
     },
     /// Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it. A blocked-deletion conflict keeps a file that would return with its folder
+    ///
+    /// Without a terminal, set STW_ACTOR before running this command, including --dry-run.
     Rebase {
         #[command(flatten)]
         local: super::autostash::Options,

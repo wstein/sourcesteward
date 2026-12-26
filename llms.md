@@ -15,7 +15,9 @@ Use the returned undo command to restore both. After a manual rebase and save, p
 `stw change repair ID --dry-run`. If several targets match, ask which to use.
 
 Set `STW_ACTOR` to the name of the agent, person or script. Without a terminal,
-`stw change start` requires a name even for `--dry-run`. At a terminal the default is
+`stw change start`, `change restack` and `change rebase` require a name even for `--dry-run`.
+Name yourself before saving a different reviewed head, preparing a replay or rewording a commit with CLEAR.
+At a terminal the default is
 `human`. The deprecated alias `STW_AGENT` warns on stderr. If both are set, use the same value.
 Read the starter from `author.actor` and the current holder from `claim.actor`. In 0.7, `agent` remains a deprecated JSON alias for `actor`.
 

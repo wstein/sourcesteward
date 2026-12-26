@@ -2806,6 +2806,8 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```text
 Changes the repository: replay the whole linear stack, bottom first, keeping conflicts and one undo
 
+Without a terminal, set STW_ACTOR before running this command, including --dry-run.
+
 Usage: stw change restack [OPTIONS] <ID>
 
 Arguments:
@@ -2847,6 +2849,8 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 
 ```text
 Changes the repository: replay the saved commits of a change onto what it follows; a conflict is kept and does not stop it. A blocked-deletion conflict keeps a file that would return with its folder
+
+Without a terminal, set STW_ACTOR before running this command, including --dry-run.
 
 Usage: stw change rebase [OPTIONS] <ID>
 
