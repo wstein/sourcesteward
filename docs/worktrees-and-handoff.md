@@ -164,8 +164,9 @@ Use `stw change path ID` to print the verified local worktree path, for example
 
 Each command accepts `--json` and reads the Change without saving worktree edits.
 Diff needs Git 2.41 or later. It ignores worktree attributes and produces binary patches.
-Text output escapes control characters except tabs and newlines even in a pipe, because a pager
-may display the result. Text replaces invalid UTF-8 with U+FFFD.
+Text output escapes invisible format characters such as U+202E and control characters other than
+tabs and newlines. This also applies to pipes because a pager may display the result.
+Text replaces invalid UTF-8 with U+FFFD.
 JSON preserves every patch byte. Read `diff` as indicated by `encoding`, either `utf-8`
 or `base64` for patches containing invalid UTF-8. For an exact patch use `stw change diff ID --raw >change.patch`.
 Raw output includes untrusted bytes and requires a pipe or file. It conflicts with `--json`.
