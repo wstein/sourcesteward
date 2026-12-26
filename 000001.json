@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Raise an existing workspace gitlink with ancestry evidence using stw gitlink raise."
+  },
+  "commits": [
+    "6047d377a0f5be675e2da9971dc52b8ebcef036c",
+    "580b72f283f4d958e257ef547608e8de37d7e756"
+  ],
+  "head": "6047d377a0f5be675e2da9971dc52b8ebcef036c",
+  "id": "P3M6PR29WZENJ",
+  "review": {
+    "head": "6047d377a0f5be675e2da9971dc52b8ebcef036c",
+    "reviewer": "claude-rev-gitlink",
+    "verdict": "clear"
+  },
+  "v": 1
+}
