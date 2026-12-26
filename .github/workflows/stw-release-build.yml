@@ -36,7 +36,8 @@ jobs:
         run: |
           cargo build --release --locked
           version=$(target/release/stw --version)
-          [[ "$version" =~ ^stw\ ([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9a-f]{1,40})?\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+,\ ${PLATFORM/_/ }\)$ ]]
+          target_os=${PLATFORM%%_*}
+          [[ "$version" =~ ^stw\ ([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9a-f]{1,40})?\ \(gitoxide\ [0-9]+\.[0-9]+\.[0-9]+,\ ${target_os/darwin/macos}\ ${PLATFORM#*_}\)$ ]]
           name="stw_v${BASH_REMATCH[1]}_${PLATFORM}.tar.gz"
           mkdir -p dist
           tar -czf "dist/$name" -C target/release stw -C "$PWD" LICENSE LICENSE-git-absorb-BSD-3

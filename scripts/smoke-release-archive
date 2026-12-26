@@ -14,7 +14,7 @@ archive=$1; sums=${2:-}
 name=$(basename "$archive")
 [[ $name =~ ^stw_v([0-9]+\.[0-9]+\.[0-9]+(-dev)?(\+[0-9a-f]{1,40}(\.dirty)?)?)_(linux|darwin)_(x86_64|arm64)\.tar\.gz$ ]] || die "unexpected archive name: $name"
 version=${BASH_REMATCH[1]}
-platform="${BASH_REMATCH[5]} ${BASH_REMATCH[6]}"
+platform="${BASH_REMATCH[5]/darwin/macos} ${BASH_REMATCH[6]}"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 

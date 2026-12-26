@@ -13,6 +13,7 @@ T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 version=$("$STW_BIN" --version | awk '{ print $2 }')
 platform=$("$STW_BIN" --version | awk '{ sub(/\)$/, ""); print $(NF-1) "_" $NF }')
+platform=${platform/macos/darwin}
 name=stw_v${version}_${platform}.tar.gz
 PASS=0; FAILN=0
 chk() { local l=$1; shift; if "$@"; then PASS=$((PASS+1)); else FAILN=$((FAILN+1)); echo "FAIL: $l"; fi; }
@@ -79,7 +80,7 @@ chk "a change id of 13 characters passes" grep -qF "change GHJKMNPQRSTVW" <<<"$o
 
 # Exercise both version formats even when the binary used by this test is a release build.
 pack_stub_version() {
-  local shown=$1 archive_version=$2
+  local shown=$1 archive_version=$2 target=${3:-linux_x86_64}
   mkdir -p "$T/version-stub"
   cat > "$T/version-stub/stw" <<STUB
 #!/usr/bin/env bash
@@ -91,17 +92,24 @@ fi
 STUB
   chmod +x "$T/version-stub/stw"
   cp "$T/full/LICENSE" "$T/full/LICENSE-git-absorb-BSD-3" "$T/version-stub/"
-  pack "$T/version-stub" "stw_v${archive_version}_linux_x86_64.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3
+  pack "$T/version-stub" "stw_v${archive_version}_${target}.tar.gz" stw LICENSE LICENSE-git-absorb-BSD-3
 }
 pack_stub_version "stw 9.8.7" "9.8.7"
 EXPECT="the name says 9.8.7"
 chk "missing engine information is refused" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
-for wrong in "darwin x86_64" "linux arm64"; do
+for wrong in "macos x86_64" "linux arm64"; do
   pack_stub_version "stw 9.8.7 (gitoxide 0.91.0, $wrong)" "9.8.7"
   chk "wrong platform $wrong is refused" refuses "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
 done
 pack_stub_version "stw 9.8.7 (gitoxide 0.91.0, linux x86_64)" "9.8.7"
 chk "a stable version without a revision passes" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
+for arch in arm64 x86_64; do
+  archive="$T/out/stw_v9.8.7_darwin_${arch}.tar.gz"
+  pack_stub_version "stw 9.8.7 (gitoxide 0.91.0, macos $arch)" "9.8.7" "darwin_$arch"
+  chk "darwin archive accepts macos $arch" "$SMOKE" "$archive"
+  pack_stub_version "stw 9.8.7 (gitoxide 0.91.0, darwin $arch)" "9.8.7" "darwin_$arch"
+  chk "darwin in the version line is refused for $arch" refuses "$SMOKE" "$archive"
+done
 pack_stub_version "stw 9.8.7+ab12cd34 (gitoxide 0.91.0, linux x86_64)" "9.8.7"
 chk "a stable release archive accepts its build revision" "$SMOKE" "$T/out/stw_v9.8.7_linux_x86_64.tar.gz"
 pack_stub_version "stw 9.8.7+abcdef.dirty (gitoxide 0.91.0, linux x86_64)" "9.8.7"
