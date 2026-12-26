@@ -670,3 +670,13 @@ pub(super) fn append(
         "review changed during all eight append attempts",
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finding_numbers_span_the_history_limit() {
+        assert!(super::finding("c301"));
+        assert!(super::finding("c1000"));
+        assert!(!super::finding("c1001"));
+    }
+}

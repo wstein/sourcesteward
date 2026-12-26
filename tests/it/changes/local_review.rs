@@ -362,6 +362,111 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
 }
 
 #[test]
+fn legacy_finding_numbers_survive_the_transition() {
+    use std::{io::Write, process::Stdio};
+    let fx = fixture();
+    let (id, worktree, prior) = saved(&fx.path);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let comment = |head: &str| {
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "comment",
+                "--head",
+                head,
+                "--file",
+                "notes.txt",
+                "--line",
+                "2",
+                "--severity",
+                "nit",
+                "--text",
+                "Review text",
+            ],
+            0,
+        )["id"]
+            .clone()
+    };
+    assert_eq!(comment(&prior), "c1");
+    assert_eq!(comment(&prior), "c2");
+    let head = commit(&worktree, "notes.txt", "first\nupdated\n", "Next patch set");
+    change(&worktree, &["save", &id], 0);
+    assert_eq!(comment(&head), "c3");
+    let meta = format!("refs/stw/review/{id}/meta");
+    let replace_id = |new_id: &str| {
+        let payload = git(&fx.path, &["show", &format!("{meta}:comments.json")]);
+        let mut value: Value = serde_json::from_str(&payload).unwrap();
+        value["id"] = json!(new_id);
+        let file = fx.path.join("finding.json");
+        fs::write(&file, value.to_string()).unwrap();
+        let blob = git(
+            &fx.path,
+            &["hash-object", "-w", "--", file.to_str().unwrap()],
+        );
+        let mut tree_writer = Command::new("git")
+            .current_dir(&fx.path)
+            .arg("mktree")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            tree_writer.stdin.take().unwrap(),
+            "100644 blob {blob}\tcomments.json"
+        )
+        .unwrap();
+        let output = tree_writer.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let tree = String::from_utf8(output.stdout).unwrap();
+        let parents = git(&fx.path, &["show", "-s", "--format=%P", &meta]);
+        let parents: Vec<_> = parents.split_whitespace().collect();
+        let message = git(&fx.path, &["show", "-s", "--format=%B", &meta]);
+        let corrupted = git(
+            &fx.path,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                parents[0],
+                "-p",
+                parents[1],
+                "-p",
+                parents[2],
+                "-m",
+                &message,
+            ],
+        );
+        git(&fx.path, &["update-ref", &meta, &corrupted]);
+    };
+    replace_id("c1");
+    review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(comment(&head), "c4");
+    for (version, finding) in [(&prior, "c1"), (&prior, "c2"), (&head, "c1")] {
+        review(
+            &fx.path,
+            "sol-1",
+            &[
+                "resolve",
+                "--head",
+                version,
+                finding,
+                "--withdrawn",
+                "--note",
+                "Reviewed",
+            ],
+            0,
+        );
+    }
+    assert_eq!(comment(&head), "c5");
+    replace_id("c3");
+    assert_eq!(
+        review(&fx.path, "terra-1", &["status", &id], 3)["state"],
+        "unknown"
+    );
+}
+
+#[test]
 fn finding_numbers_continue_across_patch_sets() {
     let fx = fixture();
     let (id, worktree, prior) = saved(&fx.path);

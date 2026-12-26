@@ -168,6 +168,12 @@ invalidate recorded evidence; reopen the finding if needed. The review chain sto
 head locally, and `review status` exposes the effective resolution. An older
 reader rejects chains that contain the new `by_change` field as incomplete.
 
+Finding IDs continue across the patch sets of a Change. If the first patch set
+has c1 and c2, the next finding on the second patch set is c3. Existing review
+histories keep their IDs, including numbers that restarted on a new patch set.
+Once a continued number appears, older versions of `stw` reject the history as
+incomplete. Use the newer reader for that Change.
+
 Review refs stay local. The product Change metadata format is unchanged.
 The current reader accepts older format-1 actions without the optional `Stw-Independent` and
 `Stw-Deliver` trailers. Once a newer writer records these trailers, an older `stw 0.6.0` reader
