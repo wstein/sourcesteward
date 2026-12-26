@@ -390,6 +390,9 @@ pub(super) enum ChangeCommand {
         /// Compare with the last reviewed head, refusing an incompatible base
         #[arg(long)]
         since_review: bool,
+        /// Send an exact, unescaped binary-capable patch to a pipe or file (refused on a terminal)
+        #[arg(long, conflicts_with = "json")]
+        raw: bool,
         /// Literal paths from the repository root
         #[arg(last = true)]
         paths: Vec<String>,

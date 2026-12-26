@@ -1084,3 +1084,23 @@ fn a_moved_insertion_in_a_file_that_the_target_changed_is_not_carried() {
     let (fx, id, saved) = twins_rewritten(added, ("twins.txt", &upstream), &rewritten);
     assert_no_carry(&fx, &id, &saved);
 }
+
+#[test]
+fn change_inspect_carried_clear_is_the_baseline_after_rebase_and_more_work() {
+    let fx = lines_fixture();
+    let (id, ws, old) = cleared(&fx);
+    let tip = advance(&fx, "upstream", "unrelated\n");
+    let report = prepare(&fx, "terra-1", &id, &old, &tip);
+    assert_carried(&fx, &id, &report, &old, 1);
+    let args = ["diff", &id, "--since-review"];
+    assert_eq!(change(&fx.path, &args, 0)["diff"], "");
+    commit(&ws, "more.txt", "extra\n", "Further work");
+    change(&ws, &["save", &id], 0);
+    let delta = change(&fx.path, &args, 0);
+    assert_eq!(delta["from"], report["head"]);
+    let patch = delta["diff"].as_str().unwrap();
+    assert!(
+        patch.contains("+extra") && !patch.contains("upstream"),
+        "{patch}"
+    );
+}

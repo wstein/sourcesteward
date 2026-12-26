@@ -310,8 +310,9 @@ fn execute(
         Some(ChangeCommand::Diff {
             id,
             since_review,
+            raw,
             paths,
-        }) => inspect::diff(&ctx, id.as_deref(), since_review, paths),
+        }) => inspect::diff(&ctx, id.as_deref(), since_review, raw, paths),
         Some(ChangeCommand::Log { id }) => inspect::log(&ctx, id.as_deref()),
         Some(ChangeCommand::Path { id }) => inspect::path(&ctx, &id),
         Some(ChangeCommand::Show { id }) => show(&ctx, &id),

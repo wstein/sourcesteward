@@ -129,7 +129,7 @@ pub(super) fn label_owners(ctx: &super::Ctx, cid: &str) -> super::Result<Vec<Str
     Ok(owners)
 }
 
-/// Only actual votes establish an inspection baseline. Requests and automatic carry records are not reviews.
+/// A vote or its proven carry establishes a baseline. A request alone does not.
 pub(super) fn reviewed_head(
     ctx: &super::Ctx,
     change: &super::Change,
@@ -142,7 +142,7 @@ pub(super) fn reviewed_head(
         .iter()
         .rev()
         .find(|row| {
-            matches!(store::text(row, "kind"), "review" | "vote")
+            matches!(store::text(row, "kind"), "review" | "vote" | "carry")
                 && row["votes"]["Code-Review"].as_i64().is_some_and(|v| v != 0)
         })
         .ok_or_else(|| {

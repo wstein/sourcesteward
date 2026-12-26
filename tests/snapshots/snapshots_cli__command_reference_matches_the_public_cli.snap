@@ -3452,6 +3452,9 @@ Options:
       --since-review
           Compare with the last reviewed head, refusing an incompatible base
 
+      --raw
+          Send an exact, unescaped binary-capable patch to a pipe or file (refused on a terminal)
+
       --json
           Print one JSON object instead of text
 

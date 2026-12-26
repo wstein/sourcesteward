@@ -159,9 +159,16 @@ Use `stw change path ID` to print the verified local worktree path, for example
 - `stw change log [ID]` lists commits reachable from the saved head excluding those reachable from the base.
 - `stw change diff [ID] [-- PATH...]` prints the saved patch. Paths are literal and relative to the repository root.
   Add `--since-review` to compare with the last nonzero Code-Review vote, including a negative vote.
+  A carried CLEAR supplies the reviewed head on the new base, also after further commits.
   A request alone has no reviewed head. If the base changed, use the full patch to avoid including upstream edits.
 
 Each command accepts `--json` and reads the Change without saving worktree edits.
+Diff needs Git 2.41 or later. It ignores worktree attributes and produces binary patches.
+Text output escapes control characters except tabs and newlines even in a pipe, because a pager
+may display the result. Text replaces invalid UTF-8 with U+FFFD.
+JSON preserves every patch byte. Read `diff` as indicated by `encoding`, either `utf-8`
+or `base64` for patches containing invalid UTF-8. For an exact patch use `stw change diff ID --raw >change.patch`.
+Raw output includes untrusted bytes and requires a pipe or file. It conflicts with `--json`.
 
 ### How far a Change is behind
 

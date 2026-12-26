@@ -385,7 +385,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
                 head: h('f'),
                 paths: vec!["a".into()],
             },
-            Version(2, 30, 0),
+            Version(2, 41, 0),
         ),
         (
             Op::DiffRange {

@@ -95,6 +95,7 @@ pub(crate) struct Report {
     /// The fields of this command.
     pub(crate) fields: Map<String, Value>,
     pub(crate) text: String,
+    pub(super) patch: Option<Vec<u8>>,
 }
 
 impl Report {
@@ -105,6 +106,7 @@ impl Report {
             next: Vec::new(),
             fields: Map::new(),
             text: String::new(),
+            patch: None,
         }
     }
 
@@ -154,6 +156,14 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
                 }
                 print_json(&doc);
             } else {
+                if let Some(bytes) = report.patch {
+                    use std::io::Write;
+                    if let Err(error) = std::io::stdout().lock().write_all(&bytes) {
+                        eprintln!("cannot write patch: {error}");
+                        return exit::FAILED;
+                    }
+                    return exit::OK;
+                }
                 let mut text = report.text;
                 if !report.next.is_empty() {
                     text.push_str("\nnext\n");

@@ -944,7 +944,7 @@ fn stash_flag(autostash: bool) -> &'static str {
 
 impl Op {
     /// Minimum installed Git for this capability; `Runner::run` refuses an older one before it starts anything.
-    /// - `RangeDiff`: 2.41. `GIT_ATTR_SOURCE` (the empty tree, see `EMPTY_TREE`) exists since 2.41; Git 2.40 ignores
+    /// - `RangeDiff` and `ChangeDiff`: 2.41. `GIT_ATTR_SOURCE` (the empty tree, see `EMPTY_TREE`) exists since 2.41; Git 2.40 ignores
     ///   it silently, so a `-diff` attribute in the worktree could make range-diff report "equal" for a changed
     ///   commit (shown with 2.40.1 against 2.41.0 and 2.43.0).
     /// - Ops that read the index: 2.36. Every call leads with `-c core.fsmonitor=false`, a boolean only since 2.36
@@ -956,9 +956,9 @@ impl Op {
     ///   2.40.1, 2.41.0, 2.43.0 and 2.47.3.
     pub fn min_version(&self) -> Version {
         match self {
-            Op::RangeDiff { .. } => Version(2, 41, 0),
+            Op::RangeDiff { .. } | Op::ChangeDiff { .. } => Version(2, 41, 0),
             // `git diff` and `git patch-id --stable` (2.0) with options that exist since 2.30 or are ignored
-            Op::ChangeDiff { .. } | Op::DiffRange { .. } | Op::PatchIdStable => Version(2, 30, 0),
+            Op::DiffRange { .. } | Op::PatchIdStable => Version(2, 30, 0),
             Op::DiffNumstat { .. } => Version(2, 46, 0),
             // `--no-update-refs` and `rebase.updateRefs` exist since 2.38
             Op::SyncRebase { .. } => Version(2, 38, 0),
@@ -1241,6 +1241,7 @@ impl Op {
             Op::ChangeDiff { base, head, paths } => {
                 let mut args = v(&[
                     "diff",
+                    "--binary",
                     "--no-color",
                     "--no-ext-diff",
                     "--no-textconv",
@@ -2202,10 +2203,7 @@ impl Runner {
         ) {
             set("GIT_ATTR_NOSYSTEM", "1".into());
         }
-        if matches!(
-            op,
-            Op::ChangeDiff { .. } | Op::DiffRange { .. } | Op::DiffNumstat { .. }
-        ) {
+        if matches!(op, Op::DiffRange { .. } | Op::DiffNumstat { .. }) {
             set("GIT_NO_REPLACE_OBJECTS", "1".into());
         }
         if let Op::Worktree(worktree) = op {
@@ -2224,7 +2222,7 @@ impl Runner {
             // a partial clone must not fetch a missing object: the call fails instead
             set("GIT_NO_LAZY_FETCH", "1".into());
         }
-        if matches!(op, Op::RangeDiff { .. }) {
+        if matches!(op, Op::RangeDiff { .. } | Op::ChangeDiff { .. }) {
             // no `.gitattributes` of the worktree, no replace refs: nothing may hide or swap a commit
             set("GIT_ATTR_SOURCE", EMPTY_TREE.into());
             set("GIT_NO_REPLACE_OBJECTS", "1".into());

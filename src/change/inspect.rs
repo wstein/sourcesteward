@@ -50,9 +50,18 @@ pub(super) fn diff(
     ctx: &Ctx,
     id: Option<&str>,
     since_review: bool,
+    raw: bool,
     paths: Vec<String>,
 ) -> Result<Report> {
     let change = saved(ctx, id)?;
+    use std::io::IsTerminal;
+    if raw && std::io::stdout().is_terminal() {
+        return Err(Refusal::usage(
+            "raw-terminal",
+            "raw patch bytes can contain terminal commands; redirect stdout to a file",
+            format!("stw change diff {}", change.id),
+        ));
+    }
     let base = if since_review {
         local_review::reviewed_head(ctx, &change)?
     } else {
@@ -73,10 +82,34 @@ pub(super) fn diff(
         )
         .map_err(|error| Refusal::failed(error.to_string()))?;
     let mut report = Report::new("shown");
-    report.text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if raw {
+        report.patch = Some(output.stdout);
+        return Ok(report);
+    }
+    let patch = String::from_utf8_lossy(&output.stdout);
+    match &patch {
+        std::borrow::Cow::Borrowed(text) => {
+            report.field("encoding", json!("utf-8"));
+            report.field("diff", json!(text));
+        }
+        std::borrow::Cow::Owned(_) => {
+            use base64::Engine;
+            report.field("encoding", json!("base64"));
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&output.stdout);
+            report.field("diff", Value::String(encoded));
+        }
+    }
+    // A pipe can feed a pager. Only the explicit raw mode bypasses display escaping.
+    for ch in patch.chars() {
+        if (ch.is_control() && !matches!(ch, '\n' | '\t')) || crate::github::reads::is_invisible(ch)
+        {
+            report.text.extend(ch.escape_default());
+        } else {
+            report.text.push(ch);
+        }
+    }
     report.field("id", json!(change.id));
     report.field("from", json!(base.to_string()));
     report.field("head", json!(change.head.to_string()));
-    report.field("diff", json!(report.text));
     Ok(report)
 }
