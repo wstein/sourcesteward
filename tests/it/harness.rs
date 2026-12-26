@@ -80,6 +80,7 @@ fn a_temp_dir_without_git_does_not_find_the_repository_around_the_temp_base() {
     let run = |ceiling: Option<std::ffi::OsString>| {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_stw"));
         c.current_dir(&dir)
+            .env("STW_ACTOR", "harness")
             .env_remove("GIT_CEILING_DIRECTORIES")
             .stdin(std::process::Stdio::null())
             .args(["change", "start", "--name", "work", "--dry-run", "--json"]);
