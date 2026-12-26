@@ -1395,3 +1395,13 @@ fn a_nested_directory_of_tracked_files_goes_with_the_undo_and_the_redo_of_a_rest
         assert_eq!(fx.g(&["status", "--porcelain"]), "");
     }
 }
+
+#[test]
+fn redo_help_lists_change_operations() {
+    let fx = Fx::new();
+    let help = redo(&fx, &["--help"]);
+    ok(&help);
+    for command in ["change save", "change rebase", "change resolve"] {
+        assert!(help.out.contains(command), "{}", help.out);
+    }
+}

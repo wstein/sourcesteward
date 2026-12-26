@@ -1121,6 +1121,15 @@ fn set_note(ctx: &Ctx, change: &mut Change, note: Option<Value>) -> Result<()> {
     ctx.save_local(&change.id, &change.local)
 }
 
+fn report_reuse(report: &mut Report, paths: &[String]) {
+    report.field("resolved_by_rerere", json!(paths.len()));
+    report.field("rerere_files", json!(paths));
+    let _ = writeln!(report.text, "resolved by rerere: {}", paths.len());
+    for path in paths {
+        let _ = writeln!(report.text, "  wrote: {}", display_text(path));
+    }
+}
+
 fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
     let cid = change.id.clone();
     let worktree = Worktree::of(ctx, &change)?;
@@ -1150,7 +1159,14 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
             .into_iter()
             .find(|one| one.commit == record)
             .ok_or_else(|| Refusal::failed("the record of the open resolve is gone"))?;
-        if let Some(count) = note["reused"].as_u64() {
+        if let Some(paths) = note["rerere_files"].as_array() {
+            let paths = paths
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            report_reuse(&mut report, &paths);
+        } else if let Some(count) = note["reused"].as_u64() {
             report.field("resolved_by_rerere", json!(count));
             let _ = writeln!(report.text, "resolved by rerere: {count}");
         }
@@ -1201,7 +1217,7 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
         return Err(refusal);
     }
     if let Some(reused) = rerere::replay(ctx, &target.record, &files) {
-        let count = reused.changed.len();
+        let written: Vec<String> = reused.changed.keys().cloned().collect();
         if !reused.complete {
             // The session owns the marker view. Recheck that it still
             // has no edits before replacing just the matching gaps.
@@ -1218,17 +1234,16 @@ fn open(ctx: &Ctx, mut change: Change, note: Option<Value>) -> Result<Report> {
                 source: hex(tree)?,
                 paths,
             })?;
-            note["reused"] = json!(count);
+            note["reused"] = json!(written.len());
+            note["rerere_files"] = json!(written);
             set_note(ctx, &mut change, Some(note))?;
-            report.field("resolved_by_rerere", json!(count));
-            let _ = writeln!(report.text, "resolved by rerere: {count}");
+            report_reuse(&mut report, &written);
             describe(&mut report, ctx, &cid, at, &files, &worktree)?;
             return Ok(report);
         }
         match done(ctx, change, &note, &[], Some(reused.changed)) {
             Ok(mut solved) => {
-                solved.field("resolved_by_rerere", json!(count));
-                let _ = writeln!(solved.text, "resolved by rerere: {count}");
+                report_reuse(&mut solved, &written);
                 return Ok(solved);
             }
             Err(reason) => {
@@ -2214,7 +2229,7 @@ fn finish(
         if let Some(above) = continuation {
             operation = Some(above.finish(ctx, &change, new, &note["done"])?);
         } else {
-            let (_, _) = stand::journaled(ctx, &change, new, &worktree.path, || {
+            let (_, saved) = stand::journaled(ctx, &change, new, &worktree.path, || {
                 if head != new {
                     worktree.move_beside(new)?;
                 }
@@ -2224,6 +2239,7 @@ fn finish(
                 update.change.local.remove(NOTE);
                 write_update(ctx, &change, &update)
             })?;
+            operation = saved;
         }
     } else {
         if let Some((id, backup, has_commit)) = super::restack::resume_checkouts(ctx, &change)? {

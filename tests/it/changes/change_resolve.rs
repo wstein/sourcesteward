@@ -81,7 +81,15 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     change(&fx.path, &["rebase", upper, "--onto", "main"], 0);
     let reused = change(&top, &["resolve", upper], 0);
     assert_eq!(reused["resolved_by_rerere"], 1, "{reused}");
-    undo(&top, "undo");
+    let op = reused["operation"].as_str().unwrap();
+    assert_eq!(reused["undo"], format!("stw undo {op}"));
+    assert_eq!(reused["rerere_files"], serde_json::json!(["f"]));
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&top)
+        .args(["undo", op])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
     for _ in 0..2 {
         let open = change(&top, &["resolve", upper], 0);
         assert_eq!(open["resolved_by_rerere"], 0, "{open}");
@@ -122,8 +130,12 @@ fn rerere_restores_each_hunk_in_the_new_context_and_combines_separate_examples()
             .replace("four", "new context"),
     );
     change(&fx.path, &["rebase", &c], 0);
-    let done = change(&fx.path, &["resolve", &c], 0);
-    assert_eq!(done["resolved_by_rerere"], 1, "{done}");
+    let out = stw(&fx.path, &["resolve", &c]);
+    assert!(out.status.success(), "{out:?}");
+    let shown = text(&out);
+    assert!(shown.contains("resolved by rerere: 1"), "{shown}");
+    assert!(shown.contains("  wrote: f"), "{shown}");
+    assert!(shown.contains("undo: stw undo save-"), "{shown}");
     assert_eq!(
         read(&c_ws, "f"),
         FILE.replace("two", "lower")
@@ -159,6 +171,8 @@ fn rerere_lets_a_person_finish_the_unmatched_gap_without_losing_context_or_the_f
     for _ in 0..2 {
         let open = change(&fx.path, &["resolve", &b], 0);
         assert_eq!(open["resolved_by_rerere"], 1, "{open}");
+        assert_eq!(open["rerere_files"], serde_json::json!(["f"]));
+        assert_eq!(open["files"][0]["markers"], true, "{open}");
         let contents = read(&b_ws, "f");
         assert!(
             contents.starts_with("one\nknown\nthree\nchanged context\nfive\n"),

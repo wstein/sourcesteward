@@ -1287,7 +1287,9 @@ including the Changes above it. Otherwise the command opens the files for editin
 unknown blocks keeps the known answers in the worktree and the other blocks as numbered markers. Reopening
 the session leaves all edits in place. `--done` still requires every marker to be solved. The JSON field
 `resolved_by_rerere` counts paths with at least one answer from Git, including when showing that open
-session again. If replay could not finish while the original session was still open, `rerere_refusal`
+session again. The text lists the paths written by rerere (`rerere_files` in JSON). When a solution moves
+the saved stand, the report gives the operation ID and the command to undo it (`operation` and `undo`).
+If replay could not finish while the original session was still open, `rerere_refusal`
 explains why.
 
 - Edit: replace every marker block by the wanted text, then run `stw change resolve ID --done`. The files are read
