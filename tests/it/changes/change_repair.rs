@@ -929,3 +929,35 @@ fn review_check_is_not_clear_while_a_second_work_head_stays() {
         "{refused}"
     );
 }
+
+#[test]
+fn repair_recovers_the_discarded_commit_without_the_backup_ref() {
+    let (fx, id, ws, saved, other) = stray();
+    let output = stw(&ws, &["repair", &id, "--discard-head", &other[..10]]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    let backup = text
+        .lines()
+        .find_map(|line| line.strip_prefix("backup: "))
+        .unwrap();
+    git(&fx.path, &["update-ref", "-d", backup, &other]);
+    let command = text
+        .lines()
+        .find_map(|line| line.strip_prefix("way back: in the worktree: git "))
+        .unwrap();
+    let (pick, save) = command.split_once(" && stw change ").unwrap();
+    git(&ws, &pick.split_whitespace().collect::<Vec<_>>());
+    assert!(stw(&ws, &save.split_whitespace().collect::<Vec<_>>())
+        .status
+        .success());
+    assert_eq!(git(&ws, &["rev-parse", "HEAD^"]), saved);
+    assert_eq!(
+        git(&ws, &["rev-parse", "HEAD:a"]),
+        git(&ws, &["rev-parse", &format!("{other}:a")])
+    );
+    assert_eq!(
+        reference(&fx, &id, "head"),
+        git(&ws, &["rev-parse", "HEAD"])
+    );
+    assert!(pick.ends_with(&other), "{pick}");
+}

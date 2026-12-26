@@ -365,7 +365,7 @@ pub fn discard(ctx: &Ctx, typed: Option<&str>, typed_head: &str, dry_run: bool) 
         if let Some((oldest, _)) = lost.last() {
             let _ = writeln!(
                 text,
-                "way back: in the worktree: git cherry-pick {}^..{reference} && stw change save {cid}",
+                "way back: in the worktree: git cherry-pick {}^..{gone} && stw change save {cid}",
                 short(&oldest.to_string())
             );
         }

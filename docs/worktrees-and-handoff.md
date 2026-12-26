@@ -614,7 +614,8 @@ limit). Only the owner of the work (the claim) uses `--discard`. The other refus
 A Change with two work heads (`several-work-heads`) that are both real edits cannot land. `stw change repair ID
 --discard-head SHA` drops the stray one; `--dry-run` names every commit that would be discarded. Only the owner of the
 work (the claim) does it; `stw claim --steal ID` takes a Change over. The commits stay below `pred/` of the Change and
-in a backup ref `refs/stw/backup/<run>/1`; the output prints the `git cherry-pick` that brings them back. When the
+in a backup ref `refs/stw/backup/<run>/1`. The printed `git cherry-pick` uses the full discarded commit ID so it works even after
+the backup ref expires, while Git still has the commits. When the
 discarded head is the saved one, the saved head and the worktree move to the other head (the worktree must hold no
 uncommitted tracked work and no ignored file that the other head tracks (`ignored-in-the-way`), and there must be just
 two work heads). The other head then is the newest patch set: review it as such; a CLEAR of the discarded head does not
