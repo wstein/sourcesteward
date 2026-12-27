@@ -13,6 +13,9 @@ Its command-line tool, `stw`, keeps each piece of work separate, ready for
 review and easy to take back until it lands. It works on top of the Git
 repository you already have.
 
+Coding agents work through SourceSteward; you watch the facts, not their
+reports. [See what your coding agents are doing](docs/why-sourcesteward.md).
+
 > **Experimental software, provided without warranty.** Preview commands
 > such as `stw change absorb` and `stw restack plan` leave the repository untouched.
 > Commands such as `stw change absorb --apply` can rewrite Git history. Review the
