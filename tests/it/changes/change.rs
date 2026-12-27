@@ -1689,3 +1689,35 @@ pub(crate) fn recover_from_line(dir: &Path, line: &str) -> PathBuf {
             .unwrap_or_else(|| panic!("{printed}")),
     )
 }
+
+#[test]
+fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
+    let fx = fixture();
+    let (id, _) = start(&fx.path);
+    start(&fx.path);
+    let tip = git(&fx.path, &["rev-parse", "HEAD"]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/data/conflicts/{id}"), &tip],
+    );
+    let doc = json(&fx.path, &[], 0);
+    assert_eq!(
+        doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["code"] == "invalid-conflict-record")
+            .count(),
+        1,
+        "{doc}"
+    );
+    assert_eq!(
+        doc["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["conflicts"].is_null())
+            .count(),
+        2
+    );
+}
