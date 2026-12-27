@@ -652,8 +652,9 @@ in a backup ref `refs/stw/backup/<run>/1`. The printed `git cherry-pick` uses th
 the backup ref expires, while Git still has the commits. When the
 discarded head is the saved one, the saved head and the worktree move to the other head (the worktree must hold no
 uncommitted tracked work and no ignored file that the other head tracks (`ignored-in-the-way`), and there must be just
-two work heads). The other head then is the newest patch set: review it as such; a CLEAR of the discarded head does not
-count for it. The worktree must be at the saved head (`save` first). A recorded base that stays below the parent of the
+two work heads). The other head becomes current again and keeps its patch set number. The discarded number stays
+empty and the next save uses a new number. A CLEAR of the discarded head does not count for the current one.
+The worktree must be at the saved head (`save` first). A recorded base that stays below the parent of the
 first own commit is named in `warnings[]` (`base-older-than-first-parent`, with the `stw change save ID --base` command).
 `stw change show` marks a discarded head in its predecessors (JSON `discarded`). With two work heads, `land --reviewed`
 with `--expect-head` answers `review-outdated` and names this command as the next step, and `stw review check` answers
