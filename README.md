@@ -24,8 +24,8 @@ changes.
 Coding agents write more code than one person can follow. SourceSteward
 makes each piece of work a Change with its own worktree, a review bound to
 the exact commits, and a fast-forward landing. You see who works on what and
-what has been reviewed, and mistakes can be undone easily. It stays fully
-compatible with Git.
+what has been reviewed, and mistakes can be undone easily until they land. It
+stays fully compatible with Git.
 
 A late fix, a rebase and a handoff each get a preview you can read, save, or
 pass to another person or agent. The same tools work in a standalone Git
@@ -48,8 +48,8 @@ clone, fetch or push leaves out the records under `refs/stw/`.
 
 `stw` shows what happens on GitHub next to your local work: pull requests,
 issues and CI runs. It changes GitHub only by pushing with Git: branches and,
-on request, records. It opens no pull request, and it never comments, marks
-ready, presses merge or changes settings. The owner-only `stw topic apply`
+on request, records. It does not open pull requests yet, and it never comments,
+marks ready, presses merge or changes settings. The owner-only `stw topic apply`
 pushes a topic branch to `main` and then deletes that branch.
 
 GitHub is the only supported platform today. Support for Gitea and Forgejo is
