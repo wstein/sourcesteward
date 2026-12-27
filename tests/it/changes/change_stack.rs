@@ -636,6 +636,21 @@ fn restack_moves_both_sides_of_the_named_change_and_one_undo_restores_all_three(
     assert_eq!(done["stack"], preview["stack"], "{done}");
     let mut parent = target;
     for (name, ws) in [(&a, &a_ws), (&b, &b_ws), (&c, &c_ws)] {
+        let meta = git(
+            &fx.path,
+            &["show", &format!("refs/stw/changes/{name}/meta")],
+        );
+        let record: Value = serde_json::from_str(&meta).unwrap();
+        let edge = record["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|fact| fact["k"] == "edge")
+            .unwrap();
+        assert_eq!(edge["operation"], done["operation"]);
+        assert_eq!(edge["command"], "restack");
+        assert_eq!(edge["base"], parent);
         assert_eq!(git(ws, &["rev-parse", "HEAD^"]), parent);
         parent = git(ws, &["rev-parse", "HEAD"]);
         assert_eq!(

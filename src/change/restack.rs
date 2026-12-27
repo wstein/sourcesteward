@@ -577,6 +577,11 @@ fn stage(
     } else {
         update.mark_rebased(member.onto, &old);
     }
+    update.change.number_edges(
+        change,
+        operation.split('-').next().unwrap_or("restack"),
+        operation,
+    )?;
     let meta = ctx.write_record(&update.change.meta)?;
     let pred = edges::next_pred(change);
     edits.push((

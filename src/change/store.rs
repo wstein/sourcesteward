@@ -911,3 +911,85 @@ mod lock_tests {
         assert_eq!(calls, 1);
     }
 }
+
+impl Change {
+    pub(super) fn number_edges(
+        &mut self,
+        before: &Change,
+        command: &str,
+        operation: &str,
+    ) -> Result<()> {
+        let start = before.meta["facts"].as_array().map_or(0, Vec::len);
+        let mut base = before.base()?.to_string();
+        let mut order = Vec::new();
+        let mut numbers = std::collections::BTreeMap::new();
+        let mut current = None;
+        for fact in before.meta["facts"].as_array().into_iter().flatten() {
+            match fact["k"].as_str() {
+                Some("edge") => {
+                    let head = fact["new"].as_str().unwrap_or_default();
+                    if head == base {
+                        continue;
+                    }
+                    order.push(head);
+                    if let Some(legacy) = fact["legacy_numbers"].as_object() {
+                        for (sha, number) in legacy {
+                            numbers.insert(sha.as_str(), number.as_u64().unwrap_or_default());
+                        }
+                    }
+                    if let Some(number) = fact["number"].as_u64() {
+                        numbers.insert(head, number);
+                    }
+                    current = Some(head);
+                }
+                Some("discarded") => {
+                    if let Some(to) = fact["to"].as_str() {
+                        order.retain(|head| *head != to);
+                        order.push(to);
+                        current = Some(to);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let migrate = numbers.is_empty() && !order.is_empty();
+        if migrate {
+            for (index, head) in order.into_iter().enumerate() {
+                numbers.insert(head, index as u64 + 1);
+            }
+        }
+        let mut high = numbers.values().max().copied().unwrap_or_default();
+        let mut previous = current.and_then(|head| numbers.get(head).copied());
+        let Some(facts) = self.meta["facts"].as_array_mut() else {
+            return Ok(());
+        };
+        for index in start..facts.len() {
+            if facts[index]["k"] == "base" {
+                base = facts[index]["v"].as_str().unwrap_or_default().to_owned();
+            }
+            if facts[index]["k"] != "edge" || facts[index]["new"] == base {
+                continue;
+            }
+            let own = facts[index + 1..]
+                .iter()
+                .take_while(|f| f["k"] != "edge" && f["k"] != "discarded")
+                .filter(|f| f["k"] == "base")
+                .last()
+                .and_then(|f| f["v"].as_str())
+                .unwrap_or(&base)
+                .to_owned();
+            let edge = &mut facts[index];
+            if migrate && high == numbers.len() as u64 {
+                edge["legacy_numbers"] = json!(numbers);
+            }
+            high += 1;
+            edge["number"] = json!(high);
+            edge["base"] = json!(own);
+            edge["predecessor"] = json!(previous.map(|n| format!("{}/{n}", self.id)));
+            edge["command"] = json!(command);
+            edge["operation"] = json!(operation);
+            previous = Some(high);
+        }
+        Ok(())
+    }
+}

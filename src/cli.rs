@@ -255,6 +255,14 @@ pub fn main() -> ExitCode {
             return ExitCode::from(crate::change::actor_conflict(&parts.join(" "), json));
         }
     }
+    if let Some((name, args)) = matches.subcommand() {
+        let command = if name == "change" {
+            args.subcommand_name().unwrap_or(name)
+        } else {
+            name
+        };
+        let _ = CHANGE_RUN.set((command.to_owned(), crate::journal::new_id("change")));
+    }
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
     match run(cli.command) {
         Ok(code) => ExitCode::from(code),
@@ -647,3 +655,6 @@ fn run(command: Command) -> Result<u8> {
         }
     }
 }
+
+/// One invocation can save several Changes, including implicit saves before review.
+pub(crate) static CHANGE_RUN: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();

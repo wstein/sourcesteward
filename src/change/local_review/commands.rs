@@ -1040,12 +1040,7 @@ fn auto_carry(ctx: &Ctx, cid: &str, mode: Msg) -> Result<Option<Value>> {
     let subject = versions::resolve(ctx, Some(&format!("change:{cid}")))?;
     require_open(&subject)?;
     let new = subject.current(None)?;
-    let Some(old) = new
-        .number
-        .checked_sub(2)
-        .and_then(|index| subject.versions.get(index))
-        .copied()
-    else {
+    let Some(old) = subject.versions.iter().rev().nth(1).copied() else {
         return Ok(None);
     };
     let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
@@ -2474,8 +2469,8 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         for row in &view.rows {
             if let Some(vote) = row["votes"].get("Code-Review") { votes.insert("Code-Review".to_owned(),vote.clone()); }
         }
-        let carry_over = if view.assessment.verdict == "no-review" && ps.number > 1 {
-            let from = review.subject.versions[ps.number-2];
+        let carry_over = if view.assessment.verdict == "no-review" && review.subject.versions.len() > 1 {
+            let from = review.subject.versions[review.subject.versions.len()-2];
             let prior = review.overview(from);
             match (prior.assessment.verdict, review.effective_base(from), review.effective_base(ps)) {
                 ("clear"|"clear-carried", Some(a), Some(b)) if !prior.blocking() && prior.assessment.depth < crate::review::MAX_LINKS => {

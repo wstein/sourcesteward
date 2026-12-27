@@ -145,12 +145,57 @@ impl Subject {
         if versions.len() > 1000 {
             return Err(Issue::incomplete("too many Change patch sets"));
         }
+        let mut stored = std::collections::BTreeMap::new();
+        let mut discarded = BTreeSet::new();
+        for fact in change.meta["facts"].as_array().into_iter().flatten() {
+            if fact["k"] == "discarded" {
+                discarded.insert(text(fact, "v"));
+            }
+            if fact["k"] != "edge" {
+                continue;
+            }
+            if let Some(legacy) = fact["legacy_numbers"].as_object() {
+                for (head, number) in legacy {
+                    stored.insert(head.as_str(), number);
+                }
+            }
+            if let Some(number) = fact.get("number") {
+                stored.insert(text(fact, "new"), number);
+            }
+        }
+        if !stored.is_empty() {
+            let mut used = BTreeSet::new();
+            for version in &mut versions {
+                let key = version.head.to_string();
+                let number = stored
+                    .get(key.as_str())
+                    .and_then(|n| n.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n != 0 && used.insert(*n))
+                    .ok_or_else(|| Issue::incomplete("invalid or duplicate patch set number"))?;
+                version.number = number;
+            }
+            versions.retain(|version| !discarded.contains(version.head.to_string().as_str()));
+        }
         Ok(Self { change, versions })
     }
 
     pub fn current(&self, n: Option<usize>) -> Result<PatchSet> {
         let version = match n {
-            Some(n) => n.checked_sub(1).and_then(|i| self.versions.get(i)),
+            Some(n) => {
+                if let Some(version) = self.versions.iter().find(|ps| ps.number == n) {
+                    return Ok(*version);
+                }
+                if self.change.facts("edge").any(|edge| {
+                    edge["number"] == n
+                        || edge["legacy_numbers"]
+                            .as_object()
+                            .is_some_and(|map| map.values().any(|value| *value == n))
+                }) {
+                    return Err(Issue::new(1, "discarded", "this patch set was discarded"));
+                }
+                None
+            }
             None => self.versions.last(),
         };
         version.copied().ok_or_else(|| {

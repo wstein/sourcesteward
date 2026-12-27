@@ -735,6 +735,7 @@ impl StandReturn {
             next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
         }
         let pred = super::edges::next_pred(&change);
+        next.number_edges(&change, "undo", &crate::journal::new_id("undo"))?;
         let meta = ctx.write_record(&next.meta)?;
         Ok(vec![
             (stand_ref(cid), Some(change.head), Some(to)),

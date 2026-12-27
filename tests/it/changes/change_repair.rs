@@ -606,6 +606,7 @@ fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_la
     );
     let versions = status["subjects"][0]["versions"].as_array().unwrap();
     let newest = versions.last().unwrap();
+    assert_eq!(newest["ps"], 1, "{status}");
     assert_eq!(newest["head"], first.as_str(), "{status}");
     assert_ne!(newest["verdict"], "clear", "{status}");
     // `main` is checked out, so the reviewed landing goes into a branch beside it
@@ -706,9 +707,19 @@ fn discarding_a_head_takes_the_heads_below_it_along() {
 fn newest_patch_set(fx: &crate::common::Fx, id: &str) -> Value {
     let status = by(fx, "author-1", &["review", "status", id], 0);
     let versions = status["subjects"][0]["versions"].as_array().unwrap();
-    for (at, version) in versions.iter().enumerate() {
-        assert_eq!(version["ps"], at + 1, "{status}");
-    }
+    let numbers: Vec<_> = versions
+        .iter()
+        .map(|version| version["ps"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        numbers,
+        if versions.len() == 1 {
+            vec![1]
+        } else {
+            vec![1, 3]
+        },
+        "{status}"
+    );
     versions.last().unwrap().clone()
 }
 
@@ -960,4 +971,48 @@ fn repair_recovers_the_discarded_commit_without_the_backup_ref() {
         git(&ws, &["rev-parse", "HEAD"])
     );
     assert!(pick.ends_with(&other), "{pick}");
+}
+
+#[test]
+fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
+    let (fx, id, ws, first, second) = two_beside();
+    let mut doc = record(&fx, &id);
+    for edge in doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|fact| fact["k"] == "edge")
+    {
+        for key in ["number", "base", "predecessor", "command", "operation"] {
+            edge.as_object_mut().unwrap().remove(key);
+        }
+    }
+    write_record(&fx, &id, &doc);
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    for number in [3, 4] {
+        git(&ws, &["checkout", "-q", "--detach", "main"]);
+        own(&ws, "next", &format!("{number}\n"), "next work");
+        json(&fx.path, &["save", &id], 0);
+        let head = reference(&fx, &id, "head");
+        let doc = record(&fx, &id);
+        let edge = doc["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|f| f["k"] == "edge")
+            .unwrap();
+        assert_eq!(edge["number"], number);
+        assert_eq!(edge["command"], "save");
+        assert_eq!(edge["predecessor"], format!("{id}/2"));
+        assert_eq!(edge["base"], git(&fx.path, &["rev-parse", "main"]));
+        assert!(edge["operation"].as_str().is_some_and(|id| !id.is_empty()));
+        if number == 3 {
+            assert_eq!(edge["legacy_numbers"][&first], 2);
+            assert_eq!(edge["legacy_numbers"][&second], 1);
+        }
+        json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
+        let status = by(&fx, "author-1", &["review", "status", &id], 0);
+        assert_eq!(status["subjects"][0]["versions"][0]["ps"], 2, "{status}");
+    }
 }

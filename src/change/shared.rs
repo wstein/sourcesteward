@@ -21,7 +21,11 @@ pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -
     }
     let cid = &before.id;
     let head = update.change.head;
-    let meta = ctx.write_record(&update.change.meta)?;
+    let mut after = update.change.clone();
+    let (command, operation) =
+        crate::cli::CHANGE_RUN.get_or_init(|| ("save".to_owned(), crate::journal::new_id("save")));
+    after.number_edges(before, command, operation)?;
+    let meta = ctx.write_record(&after.meta)?;
     let mut refs = vec![
         (format!("{LIVE}{cid}/head"), Some(before.head), Some(head)),
         (format!("{LIVE}{cid}/meta"), before.meta_oid, Some(meta)),
@@ -30,7 +34,6 @@ pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -
         refs.push((format!("{LIVE}{cid}/pred/{number}"), None, Some(*commit)));
     }
     ctx.update_refs(&refs)?;
-    let mut after = update.change.clone();
     after.meta_oid = Some(meta);
     after
         .local
