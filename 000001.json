@@ -1,0 +1,18 @@
+{
+  "changelog": {
+    "text": "Keep undo available after rapid restacks and preserve later labels when undoing a link change."
+  },
+  "commits": [
+    "bd0c50fed58c6187faf6d3894e732f9c23ea67e0",
+    "ace14c2fb192c589da20a62f096b519376f49039",
+    "c8f2e4d5530de2f8927c833e8c549cc126860502"
+  ],
+  "head": "bd0c50fed58c6187faf6d3894e732f9c23ea67e0",
+  "id": "ZCXSXV90VWYGA",
+  "review": {
+    "head": "bd0c50fed58c6187faf6d3894e732f9c23ea67e0",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
