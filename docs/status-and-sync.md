@@ -444,7 +444,10 @@ than 100 open Changes). Nothing is cached on disk: `status` never writes.
 The `reasons` of a repository (and with it the `N of M need attention` line) also contain, once each and in this order,
 `unsaved` (an open Change has unsaved work), `changes-requested`, `awaiting-clear`, `ready-to-land` (also for
 `ready-to-publish`), `blocked` and `change-unknown` (a phase `unknown`). A postponed Change gives none of these in any
-phase: its `next_action` is `postponed`, `review inbox` and `watch` ask nothing of anyone, and its row is the last one.
+phase. Its `next_action` is `postponed`, its row comes last, and it asks for no workflow action in
+`stw review inbox` or `stw watch --changes --for AGENT`. Unread messages about votes and findings stay
+in the recipient's inbox until read. The watcher reports each new unread message for that agent once
+with `detail.attention` set to `message`.
 A Change that only waits for a review (`awaiting-review`, `awaiting-re-review`), is a draft, or waits for its base asks
 nothing.
 `changes-unknown` (see above) stands before this list: it is about changes that were not read.
