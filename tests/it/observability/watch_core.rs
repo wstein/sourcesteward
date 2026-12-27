@@ -1879,7 +1879,7 @@ fn the_holder_probe_never_creates_the_lock_file_and_leaves_a_free_lock_free() {
     let t = tmp();
     assert_eq!(holder(t.path()), None);
     assert!(!t.path().join(LOCK_NAME).exists());
-    drop(acquire_with(t.path(), 1, NO_WAIT).unwrap());
+    std::fs::write(t.path().join(LOCK_NAME), std::process::id().to_string()).unwrap();
     assert_eq!(holder(t.path()), None);
     acquire_with(t.path(), 1, NO_WAIT).unwrap();
 }
