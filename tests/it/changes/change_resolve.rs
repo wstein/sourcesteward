@@ -639,6 +639,15 @@ fn resolve_names_a_blocked_parent_separately() {
     let shown = text(&stw(&fx.path, &["resolve", &id]));
     assert!(shown.contains("blocked by a"), "{shown}");
     std::fs::rename(&folder, ws.join("original")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(ws.join("original"), &folder).unwrap();
+        let report = change(&fx.path, &["resolve", &id], 0);
+        let row = &report["files"][0];
+        assert_eq!(row["blocked_parent"], "a", "{report}");
+        assert!(row.get("missing").is_none(), "{report}");
+        std::fs::remove_file(&folder).unwrap();
+    }
     std::fs::write(&folder, "replacement").unwrap();
     let report = change(&fx.path, &["resolve", &id], 0);
     let row = &report["files"][0];
