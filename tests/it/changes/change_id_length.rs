@@ -201,8 +201,20 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
         ],
     );
     let listed = run(&fx.path, &["message", "list", "--as", "author-1"]);
-    assert_eq!(listed["messages"][0]["id"], sent["id"], "{listed}");
-    assert_eq!(listed["messages"][0]["change"], id.as_str(), "{listed}");
+    // The automatic vote notice and the manual message can share a second.
+    // Their ids break ties, so either can come first.
+    let messages = listed["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{listed}");
+    let manual = messages.iter().find(|m| m["id"] == sent["id"]).unwrap();
+    assert_eq!(manual["change"], id.as_str(), "{listed}");
+    assert_eq!(manual["text"], "ok");
+    let notice = messages.iter().find(|m| m["id"] != sent["id"]).unwrap();
+    assert_eq!(notice["change"], id.as_str(), "{listed}");
+    assert_eq!(notice["from"], "rev-1");
+    assert!(
+        notice["text"].as_str().unwrap().contains("Code-Review=+2"),
+        "{listed}"
+    );
     let plan = json(
         &fx.path,
         &["publish", &id, "--branch", "work", "--dry-run"],

@@ -318,13 +318,29 @@ fn for_shows_the_attention_of_one_agent() {
     // An independent +2: the owner may land, the reviewer is done.
     clear(&fx.path, "rev-1", &head);
     let owner = run("author-1").1;
-    assert!(!owner.is_empty(), "{owner:?}");
+    let (messages, changes): (Vec<_>, Vec<_>) =
+        owner.iter().partition(|e| e["kind"] == "message-posted");
+    assert_eq!(messages.len(), 1, "{owner:?}");
+    let notice = &messages[0]["details"];
+    assert_eq!(notice["actor"], "rev-1");
+    assert_eq!(notice["change"], id.as_str());
+    assert_eq!(notice["detail"]["attention"], "message");
+    assert_eq!(notice["detail"]["to"], "author-1");
     assert!(
-        owner
+        notice["detail"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Code-Review=+2"),
+        "{notice}"
+    );
+    assert_eq!(of_kind(&owner, "vote-posted").len(), 1, "{owner:?}");
+    assert!(
+        changes
             .iter()
             .all(|e| e["details"]["detail"]["attention"] == "ready-to-land"),
         "{owner:?}"
     );
+    assert_eq!(run("author-1").1, Vec::<Value>::new(), "both cursors moved");
     assert_eq!(run("rev-1").1, Vec::<Value>::new());
     assert_eq!(run("rev-2").1, Vec::<Value>::new());
 }

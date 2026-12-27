@@ -552,8 +552,7 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
             0,
         )
     };
-    let inbox =
-        |agent: &str| as_agent(&fx.path, agent, &["review", "inbox", "--all"], 0).to_string();
+    let inbox = |agent: &str| as_agent(&fx.path, agent, &["review", "inbox", "--all"], 0);
     let items = |doc: &Value| {
         doc["repos"][0]["open_changes"]["items"]
             .as_array()
@@ -566,8 +565,33 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
         assert_eq!(item.unwrap()["phase"], phase);
     }
     assert!(!change_reasons(&before).is_empty(), "{before}");
-    assert!(inbox("author-1").contains("fix-findings"));
-    assert!(inbox("rev-2").contains(&waiting));
+    let owner = inbox("author-1");
+    assert!(
+        owner["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "fix-findings"
+                && row["subject"] == format!("change:{findings}")),
+        "{owner}"
+    );
+    let reviewer = inbox("rev-2");
+    assert!(
+        reviewer["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["subject"] == format!("change:{waiting}")),
+        "{reviewer}"
+    );
+    let notices = owner["agent_messages"].as_array().unwrap();
+    assert_eq!(notices.len(), 4, "{owner}");
+    for id in [&findings, &half, &ready, &blocked] {
+        assert!(
+            notices.iter().any(|m| m["change"] == id.as_str()),
+            "{owner}"
+        );
+    }
 
     // one that rests is last, whatever it would ask
     set(&fx.path, &ready, &["--postponed", "later"], 0);
@@ -580,11 +604,13 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
     for item in items(&after) {
         assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
     }
+    // Postponing removes the requests for action. It leaves prior votes in
+    // the owner's unread messages until the owner reads them.
     let (author, other) = (inbox("author-1"), inbox("rev-2"));
-    for (id, phase) in states {
-        assert!(!author.contains(id.as_str()), "{phase}: {author}");
-        assert!(!other.contains(id.as_str()), "{phase}: {other}");
-    }
+    assert_eq!(author["items"], json!([]), "{author}");
+    assert_eq!(other["items"], json!([]), "{other}");
+    assert_eq!(author["agent_messages"], owner["agent_messages"]);
+    assert!(other.get("agent_messages").is_none(), "{other}");
     let text = String::from_utf8(plain(&fx.path, &["status", "--root", root, "--offline"]).stdout);
     let text = text.unwrap();
     let line = text
