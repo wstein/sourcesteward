@@ -764,6 +764,32 @@ fn wait_times_out_after_the_given_duration_without_creating_a_watch_state() {
 }
 
 #[test]
+fn wait_reports_a_repository_that_disappears_between_polls() {
+    let fx = fixture();
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "message",
+            "wait",
+            "--as",
+            "reader",
+            "--timeout",
+            "4s",
+            "--json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    std::fs::rename(fx.path.join(".git"), fx.path.join("away")).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "failed", "{doc}");
+}
+
+#[test]
 fn wait_stops_on_interrupt() {
     let fx = fixture();
     let child = Command::new(env!("CARGO_BIN_EXE_stw"))

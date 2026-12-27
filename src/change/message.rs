@@ -2,7 +2,7 @@
 //! One record per message: event 1 is the message, every later event is the read mark of one agent. The category is local:
 //! `stw push --data` never sends it and `stw sync` never fetches it. A message is data and never an approval; only the
 //! rules of the reader's owner decide whether it may assign work. Its sender is what the writer said it is.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -252,13 +252,37 @@ fn parse_events(id: &str, events: &[Value]) -> Option<Message> {
     })
 }
 
+/// A read mark moves the message ref too. An unchanged message that
+/// did not match earlier cannot become a match while the reader waits.
+fn load_changed(
+    ctx: &Ctx,
+    seen: &mut BTreeMap<String, ObjectId>,
+) -> Result<(Vec<Message>, Vec<String>)> {
+    // A missing refs directory alone looks like an empty listing.
+    std::fs::metadata(ctx.common.join("HEAD"))?;
+    load_skipping(ctx, |name, tip| {
+        if seen.get(name) == Some(&tip) {
+            return true;
+        }
+        seen.insert(name.to_owned(), tip);
+        false
+    })
+}
+
 /// Every message whose id is not in `skip`, oldest first, and a warning for every record that is no message.
 fn load(ctx: &Ctx, skip: &BTreeSet<String>) -> Result<(Vec<Message>, Vec<String>)> {
+    load_skipping(ctx, |id, _| skip.contains(id))
+}
+
+fn load_skipping(
+    ctx: &Ctx,
+    mut skip: impl FnMut(&str, ObjectId) -> bool,
+) -> Result<(Vec<Message>, Vec<String>)> {
     let mut messages = Vec::new();
     let mut warnings = Vec::new();
     for (name, tip) in ctx.refs_below(PREFIX)? {
         let found = &name[PREFIX.len()..];
-        if !id::is_canonical(found) || skip.contains(found) {
+        if !id::is_canonical(found) || skip(found, tip) {
             continue;
         }
         match parse(ctx, found, tip) {
@@ -494,10 +518,12 @@ fn wait(
     from: Option<&str>,
     reply_to: Option<&str>,
     timeout: Option<Duration>,
+    mut sleep: impl FnMut(Duration),
 ) -> Result<Report> {
     let stop = crate::signals::catch();
     let start = Instant::now();
     let mut parent = None;
+    let mut seen = BTreeMap::new();
     loop {
         if let Some(signal) = stop.arrived() {
             return Err(Refusal {
@@ -509,7 +535,7 @@ fn wait(
                 )
             });
         }
-        let (messages, warnings) = load(ctx, &BTreeSet::new())?;
+        let (messages, warnings) = load_changed(ctx, &mut seen)?;
         if parent.is_none() {
             if let Some(typed) = reply_to {
                 parent = Some(find(&messages, typed)?.id.clone());
@@ -528,7 +554,7 @@ fn wait(
         if !matches.is_empty() {
             return Ok(shown(&matches, Some(agent), "", warnings));
         }
-        let mut pause = Duration::from_millis(200);
+        let mut pause = Duration::from_millis(750);
         if let Some(limit) = timeout {
             let left = limit.saturating_sub(start.elapsed());
             if left.is_zero() {
@@ -544,7 +570,7 @@ fn wait(
             }
             pause = pause.min(left);
         }
-        std::thread::sleep(pause);
+        sleep(pause);
     }
 }
 
@@ -584,6 +610,7 @@ fn execute(
                 from.as_deref(),
                 reply_to.as_deref(),
                 timeout.map(Duration::from_secs),
+                std::thread::sleep,
             )
         }
         MessageCommand::List { all, agent, .. } => {
@@ -794,6 +821,52 @@ pub(crate) fn watch_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_pauses_before_checking_the_repository_again() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let ctx = Ctx::open(dir.path()).unwrap_or_else(|e| panic!("{}", e.message));
+        let mut pauses = Vec::new();
+        let result = wait(
+            &ctx,
+            "reader",
+            None,
+            None,
+            Some(Duration::from_secs(2)),
+            |pause| {
+                pauses.push(pause);
+                // The next check ends the wait, so the test needs no real delay.
+                std::fs::rename(dir.path().join(".git"), dir.path().join("away")).unwrap();
+            },
+        );
+        assert_eq!(pauses.len(), 1);
+        assert!(pauses[0] >= Duration::from_millis(500));
+        assert_eq!(result.err().unwrap().code, "failed");
+    }
+
+    #[test]
+    fn a_poll_skips_an_unchanged_tip_but_reads_a_moved_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let ctx = Ctx::open(dir.path()).unwrap_or_else(|e| panic!("{}", e.message));
+        let refs = ctx.common.join(PREFIX);
+        std::fs::create_dir_all(&refs).unwrap();
+        let reference = refs.join("K7M39QW2X4TB0");
+        let mut seen = BTreeMap::new();
+        // An unreadable record is a visible marker for each attempted parse.
+        for value in ["one", "two"] {
+            let tip = ctx.repo.write_blob(value.as_bytes()).unwrap();
+            std::fs::write(&reference, format!("{tip}\n")).unwrap();
+            let mut poll = || {
+                load_changed(&ctx, &mut seen)
+                    .unwrap_or_else(|e| panic!("{}", e.message))
+                    .1
+            };
+            assert_eq!(poll().len(), 1);
+            assert!(poll().is_empty());
+        }
+    }
 
     fn message(id: &str) -> Message {
         Message {
