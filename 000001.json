@@ -1,0 +1,16 @@
+{
+  "commits": [
+    "b4b0e3d49cd58fc25533d36a497cbb736674da05",
+    "74dca21ed8cfea10c5a3b0dc1d980084ea7097f7",
+    "d1928c373f28c6feee1e7b0c71c85804d5b54802",
+    "0fe05822f030e8c1a61178acf145d8242e84aa1d"
+  ],
+  "head": "b4b0e3d49cd58fc25533d36a497cbb736674da05",
+  "id": "S6DFWSV75PQ20",
+  "review": {
+    "head": "b4b0e3d49cd58fc25533d36a497cbb736674da05",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
