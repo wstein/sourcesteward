@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "343731ea0feb1c1e8d0b8cb24c1ac41c128ea2fa"
+  ],
+  "head": "343731ea0feb1c1e8d0b8cb24c1ac41c128ea2fa",
+  "id": "JVZFY2JXBVAVW",
+  "review": {
+    "head": "343731ea0feb1c1e8d0b8cb24c1ac41c128ea2fa",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
