@@ -290,6 +290,7 @@ impl ApplyRepo {
             || self.branches.iter().any(|b| b.action == "failed")
             || self.worktrees.iter().any(|b| b.action == "failed")
             || self.registrations.iter().any(|b| b.action == "failed")
+            || self.landed.iter().any(|b| b.action == "failed")
             || self.exclude.as_ref().is_some_and(|e| e.action == "failed")
     }
 }
@@ -560,7 +561,7 @@ pub fn apply_repo(
                         "trashed",
                         format!("{}; stw change reopen {}", to.display(), folder.id),
                     ),
-                    Err(why) => ("skipped", why),
+                    Err(why) => ("failed", why),
                 }
             };
             res.landed.push(ItemResult {

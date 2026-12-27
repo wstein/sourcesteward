@@ -262,7 +262,7 @@ When the root and a submodule share a displayed name, select by checkout path wi
 
 stw executes what it does and never prints a command for someone else to run: no `next:` lines in the text output
 and no `next_steps` field in JSON (one exception: the op log hook hint of `stw status` names `stw oplog hooks install`, owner decision 2026-11-13). Notes say what happened or why something was skipped.
-`--json` prints one compact JSON object. `schema_version` is `3` for `status` (landed worktrees have kind `landed`) and `2` for the other commands here (version 1 had `next_steps` in `status`, `tidy-plan`
+`--json` prints one compact JSON object. `schema_version` is `3` for `status`, `tidy-plan` and `tidy-apply` (landed worktrees) and `2` for the other commands here (version 1 had `next_steps` in `status`, `tidy-plan`
 and `sync`; there is no `next_steps` any more); fields are only added within a version, a
 removal or a changed meaning raises it. Common top-level fields: `schema_version`, `command` (`status`,
 `tidy-plan`, `tidy-apply`, `tidy-restore`, `tidy-history`, `sync`; `prove` has its own layout, see "Local rebase proof"), `root`, `engine`, `repos`, `summary`. `status` and `tidy-plan` also carry `github` (bool),

@@ -593,6 +593,9 @@ fn check_landed(ctx: &Ctx, change: &super::store::Change, path: &Path) -> Result
     let Some((ws, admin)) = place.here() else {
         return Err(Refusal::failed("worktree disappeared"));
     };
+    if path.canonicalize()? != path || ctx.registered_admin(path).as_deref() != Some(admin) {
+        return Err(Refusal::failed("worktree registration or path changed"));
+    }
     if !change.closed
         || change.status() != "landed"
         || ws != path
@@ -612,7 +615,7 @@ pub(crate) fn landed_folders(root: &Path) -> Vec<LandedFolder> {
     let mut rows = Vec::new();
     for cid in ctx.ids(super::store::CLOSED).unwrap_or_default() {
         let path = ctx.worktrees().join(&cid);
-        if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        if !id::is_canonical(&cid) || !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             continue;
         }
         let Ok(change) = ctx.load_for_status(&cid) else {
@@ -660,7 +663,16 @@ pub(crate) fn move_landed(
         check_landed(&ctx, &change, &path)?;
         let target = fresh_path(&ctx, &folder.id)?;
         fs::create_dir_all(dir(&ctx))?;
-        relocate(&ctx, &path, &target).map_err(Refusal::failed)?;
+        if let Err(why) = relocate(&ctx, &path, &target) {
+            // A failed Git command can already have moved the checkout.
+            if !path.exists() && target.exists() && relocate(&ctx, &target, &path).is_err() {
+                return Err(Refusal::failed(format!(
+                    "{why}; run git worktree repair in {}",
+                    target.display()
+                )));
+            }
+            return Err(Refusal::failed(why));
+        }
         Ok(target)
     };
     run().map_err(|e| format!("{}: {}", e.code, e.message))

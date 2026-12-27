@@ -602,6 +602,20 @@ fn tidy_moves_only_clean_landed_worktrees_and_reopen_restores_them() {
         assert!(ws.is_dir());
     };
     kept(run("apply", &ws), "caller-in-worktree");
+    // A replacement cannot borrow the original worktree's registration.
+    let real_ws = ws.with_extension("parked");
+    std::fs::rename(&ws, &real_ws).unwrap();
+    std::os::unix::fs::symlink(&real_ws, &ws).unwrap();
+    let replaced = run("apply", &fx.path);
+    assert!(replaced["repos"][0].get("landed_worktrees").is_none());
+    assert!(real_ws.join("done").is_file());
+    std::fs::remove_file(&ws).unwrap();
+    std::fs::rename(&real_ws, &ws).unwrap();
+    // A clean checkout at another commit also stays.
+    let original = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
+    kept(run("apply", &fx.path), "worktree head moved");
+    git(&ws, &["checkout", "-q", "--detach", &original]);
     std::fs::write(ws.join("draft"), "local").unwrap();
     kept(run("apply", &fx.path), "uncommitted-work");
     std::fs::remove_file(ws.join("draft")).unwrap();
