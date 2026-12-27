@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "Show how to retry a recovery when Git still lists a missing worktree."
+  },
+  "commits": [
+    "6de233b948049226e31d87de534086374c85ed35"
+  ],
+  "head": "6de233b948049226e31d87de534086374c85ed35",
+  "id": "M1Q3SH3YCMSQP",
+  "review": {
+    "head": "6de233b948049226e31d87de534086374c85ed35",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
