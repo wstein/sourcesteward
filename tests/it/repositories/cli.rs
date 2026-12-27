@@ -61,7 +61,11 @@ fn json_documents_carry_schema_version_and_command() {
         let o = stw(&args);
         assert_eq!(code(&o), 0, "{args:?}: {}", text(&o.stderr));
         let v = json(&o);
-        assert_eq!(v["schema_version"], 2, "{args:?}");
+        assert_eq!(
+            v["schema_version"],
+            if command == "status" { 3 } else { 2 },
+            "{args:?}"
+        );
         assert_eq!(v["command"], command);
         assert_eq!(v["repos"].as_array().unwrap().len(), 1);
     }

@@ -1001,3 +1001,26 @@ fn abandon_preview_shows_the_reason_without_recording_it() {
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
 }
+
+#[test]
+fn reopen_never_uses_an_older_abandonment_after_landing() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    put(&ws, ".env", "abandoned");
+    let abandoned = json(&fx.path, &["abandon", &id], 0);
+    json(&fx.path, &["reopen", &id, "--fresh"], 0);
+    let landed = commit(&ws, "new", "saved", "new");
+    json(&ws, &["save", &id], 0);
+    json(&ws, &["land", &id], 0);
+    let refused = json(&fx.path, &["reopen", &id, "--fresh"], 1);
+    assert_eq!(refused["error"]["code"], "worktree-exists");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), landed);
+    fs::remove_dir_all(&ws).unwrap();
+    let back = json(&fx.path, &["reopen", &id], 0);
+    assert_eq!(back["from"], "fresh", "{back}");
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), landed);
+    assert!(!ws.join(".env").exists());
+    assert!(Path::new(abandoned["trash"].as_str().unwrap())
+        .join(".env")
+        .exists());
+}

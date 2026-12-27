@@ -260,7 +260,10 @@ fn stamp_ago(days: i64, extra_secs: i64) -> String {
 fn landed_at(fx: &Fx, stamp: &str) -> (String, PathBuf) {
     let (id, ws) = start(&fx.path);
     commit(&ws, &format!("f-{id}"), "x\n", "work");
-    let from = text(&json(&fx.path, &["land", &id], 0)["trash"]);
+    json(&fx.path, &["land", &id], 0);
+    // Simulate the later cleanup. The landed record supplies the retention period.
+    fs::create_dir_all(real(&fx.path).join(".worktrees/.trash")).unwrap();
+    let from = ws.display().to_string();
     let to = real(&fx.path).join(format!(".worktrees/.trash/{id}-{stamp}"));
     if Path::new(&from) != to {
         git(

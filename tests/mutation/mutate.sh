@@ -99,7 +99,7 @@ m C4 "exit codes missing from --help" src/cli.rs \
   "  2  usage error or unusable workspace (nothing was done)" "  2  usage" \
   cli help_documents_the_exit_codes_on_every_command
 m C5 "schema_version changed in status" src/status.rs \
-  '"schema_version": 2, "command": "status"' '"schema_version": 3, "command": "status"' \
+  '"schema_version": 3, "command": "status"' '"schema_version": 4, "command": "status"' \
   cli json_documents_carry_schema_version_and_command
 m G1 'gix pin text differs from the constant' src/output.rs \
   'pub const GIX_VERSION: &str = "0.91.0";' 'pub const GIX_VERSION: &str = "0.90.0";' \

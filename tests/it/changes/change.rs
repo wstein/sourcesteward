@@ -1026,7 +1026,7 @@ fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_sub
     legacy_record(&common, &id);
     let doc = json(&sub, &["land", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert!(!ws.exists());
+    assert!(ws.is_dir());
 }
 
 #[test]

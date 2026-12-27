@@ -45,7 +45,7 @@ fn json_document_has_the_keys_of_the_model() {
     );
     assert_eq!(
         (&p["schema_version"], &p["command"], &p["mode"]),
-        (&json!(3), &json!("change absorb"), &json!("plan"))
+        (&json!(4), &json!("change absorb"), &json!("plan"))
     );
     assert_eq!((&p["max_stack"], &p["base"]), (&json!(10), &Value::Null));
     assert_eq!((&p["head"], &p["branch"]), (&json!(c3), &json!("topic")));

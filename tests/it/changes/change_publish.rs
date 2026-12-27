@@ -857,7 +857,7 @@ fn a_landed_change_is_published_from_its_closed_record_and_stays_landed() {
     let one = commit(&ws, "one", "1\n", "one");
     cleared(&fx, &id, &ws, &one, true);
     json(&fx.path, &["land", &id], 0);
-    assert!(!ws.exists());
+    assert!(ws.is_dir());
 
     let doc = json(
         &fx.path,

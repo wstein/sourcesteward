@@ -257,8 +257,8 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
     expected.sort();
     assert_eq!(ids(&fx), expected);
 
-    // purge takes the worktree of the 13 character change and nothing of its 12 character neighbours
-    json(&fx.path, &["land", &id], 0);
+    // Purge takes the worktree of the 13 character change and none of its 12 character neighbours.
+    json(&fx.path, &["abandon", &id], 0);
     let plan = json(&fx.path, &["purge", "--older-than", "0d"], 0);
     let deleted: Vec<&str> = plan["entries"]
         .as_array()

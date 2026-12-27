@@ -413,7 +413,7 @@ impl Fx {
         assert!(!o.out.trim().is_empty(), "no output (stderr: {})", o.err);
         let d: Value = serde_json::from_str(&o.out).unwrap();
         assert_eq!(d["error"]["code"], code, "{}", o.out);
-        assert_eq!(d["schema_version"], 3);
+        assert_eq!(d["schema_version"], 4);
         assert_eq!(d["command"], "change absorb");
         d
     }

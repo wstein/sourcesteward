@@ -65,7 +65,7 @@ the stack is your unpublished commits of the branch; it never runs on a default 
 rewrites it and the commits above it, saves the head and carries a CLEAR; `stw undo` in the worktree takes it back.
 `reopen` is the way back of
 `abandon` and `land`; a target that `land` moved stays where it is. A closed change is kept below
-refs/stw/recovery/ with its expiry date (nothing deletes it yet). Closing moves the whole worktree, ignored
+refs/stw/recovery/ with its expiry date (nothing deletes it yet). Landing keeps the folder in place. Abandon moves the whole worktree, ignored
 files included, to .worktrees/.trash/<id>-<UTC date> with `git worktree move`; nothing is copied or deleted,
 and `reopen` moves it back. `purge` shows which trash entries are older than 30 days (abandoned) or 3 days
 (landed; --older-than Nd replaces both) or beyond 2 GiB in all (--max-size, oldest first);
@@ -116,7 +116,7 @@ tip; (b) every commit of the change (base to head) has a commit with the same `S
 patch on the target. A change with only some commits there is not landed. The target is --into, else the
 branch that origin/HEAD names (the local branch of that name, then the remote-tracking one); without
 origin/HEAD nothing is guessed. The record is written as `land` writes it, with `via: reconcile`, the target
-ref, the evidence and the target tip; the worktree goes to the trash. Nothing is pushed or moved.
+ref, the evidence and the target tip; the worktree stays in place. Nothing is pushed or moved.
 Not reconciled, with a warning: an abandoned change (ignored), a change with commits that the record lacks
 (`unsaved-work`, run `save`), a worktree with uncommitted files, and a target that cannot be read.
 `stw sync` runs the same check for the

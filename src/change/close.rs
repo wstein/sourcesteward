@@ -794,7 +794,14 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
         Some(trash::dir(ctx).join(name)).filter(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
     } else {
         // a record that names none (an older version, a close that was finished by a second run)
-        trash::newest(ctx, cid)
+        trash::newest(ctx, cid).filter(|entry| {
+            change.status() != "landed"
+                || ctx.admin_dir(entry).is_some_and(|admin| {
+                    ctx.head_of(&admin).is_ok_and(|(head, branch)| {
+                        head == Some(change.head) && branch.is_none()
+                    })
+                })
+        })
     };
     // closings of older versions copied the ignored files; a newer trash entry wins over the copy
     let copy = Some(archive_path(ctx, cid)?)
