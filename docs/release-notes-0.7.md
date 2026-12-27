@@ -91,6 +91,7 @@ between clients, upgrade all of them to 0.7.0: older builds can miss operations 
   `stw change purge` previews deletions and `--apply --plan-sum SUM` carries them out. By default abandoned entries
   are kept for 30 days and landed entries for 3 days, then the oldest go until the trash is within 2 GiB.
 - Without a terminal, `stw change start`, `rebase` and `restack` require a caller (`STW_ACTOR`), previews included.
+  `save`, `prepare` and `rewrite reword` require one when they would replace a head that has a current CLEAR.
 - `stw change reconcile` closes open Changes whose work is on the target already. `stw sync` does this too.
 - `stw change set` renames a Change (`--name`), postpones it (`--postponed`), and records a work item
   and a topic. `change list` filters by label, work item and topic and shows unsaved counts.
