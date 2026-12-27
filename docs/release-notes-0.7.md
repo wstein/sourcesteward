@@ -3,6 +3,16 @@
 The unit of work in 0.7 is the Change: a saved series of commits with its own worktree, local review and
 landing, without a topic branch.
 
+## Install
+
+```sh
+curl -fsSL https://wstein.github.io/sourcesteward/install.sh | sh
+```
+
+The script installs the latest release on macOS and Linux and checks the archive's SHA-256. With Homebrew, run
+`brew install wstein/tap/stw`; the tap may follow the release with a delay. You can also download an archive from
+the [0.7.0 release](https://github.com/wstein/sourcesteward/releases/tag/v0.7.0) and verify it against `SHA256SUMS`.
+
 ## Highlights
 
 - **Changes.** `stw change start` creates a Change in a detached worktree under `.worktrees/`. `save`, `commit`,
@@ -61,16 +71,10 @@ landing, without a topic branch.
 
 ## Upgrade
 
-Before writing new journal IDs, upgrade every client sharing the journal to 0.7.0 or later.
-Development builds need commit `f020b2b` or later. Older readers can miss operations when choosing what to undo.
-New operation IDs have 12 hexadecimal suffix digits. Readers also accept four digits.
-
-Older development builds can overlook saved-stand and multi-ref undo records and offer an earlier operation.
-See [Cleanup and recovery](cleanup-and-recovery.md) before sharing a journal.
-
-Upgrade all readers of a shared review history before continuing finding numbers across patch sets or writing
-`Stw-Independent`, `Stw-Deliver` or `Stw-Carry-Proof` trailers. Older readers reject these histories.
-See [Review and watch](review-and-watch.md).
+From 0.6.0, check the breaking changes below. If you used a 0.7.0-dev build and share a journal or a review history
+between clients, upgrade all of them to 0.7.0: older builds can miss operations or reject newer histories. See
+[Cleanup and recovery](cleanup-and-recovery.md) and
+[Review and watch](review-and-watch.md).
 
 ## Breaking changes since 0.6.0
 
@@ -79,32 +83,14 @@ See [Review and watch](review-and-watch.md).
   commands are now `add-{plan,apply}`. JSON fields and error codes say `worktree` instead of
   `workspace`. The worktree JSON schema version rises from 1 to 2.
 
-## Changes since 0.7.0-dev builds
-
-- Replace `stw change set --follows` with `stw change restack ID --onto TARGET`.
-- Replace `stw data push` with `stw push --data`, which also sends the default branch.
-- Without a terminal, `stw change start`, `rebase` and `restack` require a caller even for previews
-  (`actor-required`). This also applies to `save`, `prepare` and `rewrite reword` when replacing a head
-  with a current CLEAR. Different values for `STW_ACTOR` and `STW_AGENT` cause `actor-conflict`.
-- `stw change` uses JSON schema version 3.
-- `stw change land` and `abandon` move the whole worktree, ignored files included, to `.worktrees/.trash/` instead
-  of archiving ignored files. The options `--force` and `--discard-large` are gone. `stw change purge` previews
-  deletions. Run `stw change purge --apply --plan-sum SUM` to apply the plan. Defaults keep abandoned entries
-  for 30 days and landed entries for 3 days, then remove the oldest entries as needed to meet the 2 GiB limit.
-- `stw change start` requires a non-empty `--name`.
-- New Change and message IDs have 13 characters. Existing IDs keep their length.
-- `stw change save` no longer drops a commit of another branch that lies between or above your commits.
-- `stw` no longer attributes a commit of a default branch without a matching `Stw-Id` line to a Change through
-  its kept or replaced heads.
-- `stw change land` accepts Changes whose earlier commits the head already contains, and no longer refuses with
-  `several-work-heads` after a squash onto a moved target.
-- Long lists of ignored files no longer stop a landing preview.
-- An interrupted undo or redo can be finished or aborted.
-
 ## New
 
 ### Changes
 
+- `stw change land` and `abandon` move the whole worktree, ignored files included, to `.worktrees/.trash/`.
+  `stw change purge` previews deletions and `--apply --plan-sum SUM` carries them out. By default abandoned entries
+  are kept for 30 days and landed entries for 3 days, then the oldest go until the trash is within 2 GiB.
+- Without a terminal, `stw change start`, `rebase` and `restack` require a caller (`STW_ACTOR`), previews included.
 - `stw change reconcile` closes open Changes whose work is on the target already. `stw sync` does this too.
 - `stw change set` renames a Change (`--name`), postpones it (`--postponed`), and records a work item
   and a topic. `change list` filters by label, work item and topic and shows unsaved counts.
@@ -131,8 +117,8 @@ See [Review and watch](review-and-watch.md).
 - The help and notices of `stw message` say that only the rules of the reader's owner decide whether a message may
   assign work. A message is never an approval.
 - The previews of `stw change land` and `reconcile` report when the public record would be refused.
-- `stw topic plan` and `stw topic apply` plan and carry out the fast-forward landing of a topic branch on the
-  default branch.
+- `stw topic plan` writes a plan for landing a topic branch on `main`. `stw topic apply` (owner only) pushes it
+  fast-forward and then deletes the topic branch, on the remote and locally.
 
 ### Branches and worktrees
 
