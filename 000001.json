@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "Notify the review request owner of votes and inline findings. Successful review post and comment JSON responses use v2."
+  },
+  "commits": [
+    "d12a3a1696232078d58f9f5354b8fab7b2bdbfc7"
+  ],
+  "head": "d12a3a1696232078d58f9f5354b8fab7b2bdbfc7",
+  "id": "NMHKTHYJ5NAHZ",
+  "review": {
+    "head": "d12a3a1696232078d58f9f5354b8fab7b2bdbfc7",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
