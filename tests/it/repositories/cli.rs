@@ -63,7 +63,7 @@ fn json_documents_carry_schema_version_and_command() {
         let v = json(&o);
         assert_eq!(
             v["schema_version"],
-            if command == "status" { 3 } else { 2 },
+            if command == "sync" { 2 } else { 3 },
             "{args:?}"
         );
         assert_eq!(v["command"], command);
