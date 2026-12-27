@@ -614,8 +614,8 @@ Usage: stw review <COMMAND>
 Commands:
   carry-over  May the review of a pull request head be carried over to a rewritten head? Prints the `Carried-over:` line for a yes; posts nothing
   start       Open a local review request for a saved Change patch set
-  post        Record review votes for an exact local patch-set head
-  comment     Record an inline finding on the saved Git tree
+  post        Record review votes for an exact local patch-set head and notify the request owner
+  comment     Record an inline finding on the saved Git tree and notify the request owner
   resolve     Resolve, skip, withdraw or reopen a finding
   status      Read saved patch sets and their reviews
   inbox       Read the attention items for this agent
@@ -709,7 +709,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --base <BASE>
           Revision the review compares against [default: the base recorded for the patch set]
@@ -744,7 +744,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review post`
 
 ```text
-Record review votes for an exact local patch-set head
+Record review votes for an exact local patch-set head and notify the request owner
 
 Usage: stw review post [OPTIONS] --head <HEAD> --vote <LABEL=VALUE> [CHANGE]
 
@@ -765,7 +765,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --head <HEAD>
           Full lower-case SHA of the patch-set head that the vote is for
@@ -788,7 +788,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw review comment`
 
 ```text
-Record an inline finding on the saved Git tree
+Record an inline finding on the saved Git tree and notify the request owner
 
 Usage: stw review comment [OPTIONS] --head <HEAD> --file <FILE> --line <LINE> --severity <SEVERITY> --text <TEXT>
 
@@ -805,7 +805,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --head <HEAD>
           Full SHA of the patch-set head the finding is for
@@ -857,7 +857,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --head <HEAD>
           Full SHA of the patch-set head the finding belongs to
@@ -915,7 +915,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --all
           Show the reviews of all Changes
@@ -946,7 +946,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --all
           Also discover active reviews assigned to other reviewers
@@ -981,7 +981,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1009,7 +1009,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --from <FROM>
           Full SHA of the reviewed patch-set head the CLEAR comes from
@@ -1053,7 +1053,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --note <NOTE>
           Why the review request is given up (at most 2000 characters)
@@ -1086,7 +1086,7 @@ Options:
           Optional display label (overrides STW_MODEL)
 
       --json
-          Print JSON version 1
+          Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --plan
           Show what would be deleted and write nothing (the default)

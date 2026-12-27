@@ -417,6 +417,32 @@ fn retried<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
     }
 }
 
+/// A review targets exactly one stored agent, never the broadcast address.
+pub(super) fn notify_review(
+    ctx: &Ctx,
+    from: &str,
+    to: &str,
+    change: &str,
+    text: String,
+) -> Result<()> {
+    if to == "all" || !valid_agent(to) {
+        return Err(Refusal::usage(
+            "bad-recipient",
+            "the review needs an individual recipient",
+            "stw review status",
+        ));
+    }
+    send(
+        ctx,
+        from.to_owned(),
+        to.to_owned(),
+        Some(change),
+        None,
+        Some(text),
+    )
+    .map(|_| ())
+}
+
 fn send(
     ctx: &Ctx,
     from: String,

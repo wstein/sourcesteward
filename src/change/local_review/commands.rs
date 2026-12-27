@@ -27,7 +27,7 @@ pub(crate) struct Options {
     /// Optional display label (overrides STW_MODEL)
     #[arg(long, value_name = "MODEL")]
     model: Option<String>,
-    /// Print JSON version 1
+    /// Print JSON (v2 for successful post and comment, v1 otherwise)
     #[arg(long)]
     json: bool,
 }
@@ -64,7 +64,7 @@ pub(crate) enum Command {
         #[arg(long, default_value="land", value_parser=["land","publish"])]
         deliver: String,
     },
-    /// Record review votes for an exact local patch-set head
+    /// Record review votes for an exact local patch-set head and notify the request owner
     Post {
         #[command(flatten)]
         options: Options,
@@ -83,7 +83,7 @@ pub(crate) enum Command {
         #[arg(long)]
         historical: bool,
     },
-    /// Record an inline finding on the saved Git tree
+    /// Record an inline finding on the saved Git tree and notify the request owner
     Comment {
         #[command(flatten)]
         options: Options,
@@ -510,7 +510,8 @@ impl Command {
                 } else {
                     crate::change::claim::finish_review(ctx, &subject.change.id, &actor.id, ps.head)
                 };
-                Ok(json!({"v":1, "entry":entry, "line":line, "claim_released":claim_released}))
+                let doc = json!({"entry":entry, "line":line, "claim_released":claim_released});
+                Ok(notify_request_owner(ctx, &overview, doc))
             }
             Self::Comment {
                 head,
@@ -528,7 +529,7 @@ impl Command {
                 anchor(ctx, ps.head, &file, line)?;
                 bounded_note(&message, true)?;
                 let inheritance = inherit_request(ctx, &review, ps, base)?;
-                append(
+                let entry = append(
                     ctx,
                     &actor,
                     &subject,
@@ -552,7 +553,8 @@ impl Command {
                         }
                         Ok(())
                     },
-                )
+                )?;
+                Ok(notify_request_owner(ctx, &review.overview(ps), entry))
             }
             Self::Resolve {
                 head,
@@ -1316,6 +1318,37 @@ fn append_with(
             None
         };
     store::append(ctx, id, fields, saved, verify)
+}
+
+/// The record is already durable. A local delivery failure is a warning,
+/// never a reason to append the same vote or finding again.
+fn notify_request_owner(ctx: &Ctx, view: &policy::PatchReview<'_>, mut output: Value) -> Value {
+    // Only the command response changes version. The stored action stays at v1.
+    output["v"] = json!(2);
+    let entry = output.get("entry").unwrap_or(&output);
+    let owner = view.owner.as_str();
+    let author = text(entry, "author");
+    if !view.has_request || owner.is_empty() || owner == author {
+        return output;
+    }
+    let id = text(entry, "subject").trim_start_matches("change:");
+    let what = if entry["kind"] == "comment" {
+        format!("{} finding {}", text(entry, "severity"), text(entry, "id"))
+    } else if let Some(value) = entry["votes"]["Code-Review"].as_i64() {
+        format!("Code-Review={value:+}")
+    } else {
+        "vote".to_owned()
+    };
+    let body = format!(
+        "Change {id} PS {}: {what}. See stw review status {id}",
+        entry["ps"]
+    );
+    if crate::change::message::notify_review(ctx, author, owner, id, body).is_err() {
+        output["warnings"] = json!([format!(
+            "review saved, but no message was sent to {owner}. Check stw review status {id}"
+        )]);
+    }
+    output
 }
 
 fn bounded_note(note: &str, required: bool) -> Result<()> {

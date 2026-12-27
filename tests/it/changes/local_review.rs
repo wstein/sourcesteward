@@ -1594,6 +1594,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
         if matches!(mode, "valid" | "valid-chain" | "signature") {
             let normal = review(&fx.path, "sol", &["carry", "--from", &old, "--to", &new], 1);
             assert_eq!(normal["code"], "range-diff-not-equal");
+            let before_carry = review_messages(&fx.path);
             let result = review(
                 &fx.path,
                 "sol",
@@ -1601,6 +1602,7 @@ fn review_msg_only_carry_proves_complete_range_and_preserves_trust() {
                 0,
             );
             assert_eq!(result["proof"], "msg-only");
+            assert_eq!(review_messages(&fx.path), before_carry);
             let status = review(&fx.path, "terra", &["status", &id], 0);
             let latest = status["subjects"][0]["versions"]
                 .as_array()
@@ -6070,4 +6072,131 @@ fn change_inspect_since_review_uses_vote_and_excludes_upstream() {
     change(&ws, &["rebase", &id], 0);
     let error = change(&ws, &["diff", "--since-review"], 1);
     assert_eq!(error["error"]["code"], "review-base-changed", "{error}");
+}
+
+fn review_messages(repo: &Path) -> Vec<Value> {
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .args(["message", "list", "--all", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_vote_wakes_the_recorded_owner_and_a_comment_keeps_its_text_in_the_review() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    let request = review(
+        &fx.path,
+        "writer",
+        &["start", &id, "--reviewer", "reader"],
+        0,
+    );
+    assert_eq!(request["request"]["author"], "writer");
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "message",
+            "wait",
+            "--as",
+            "writer",
+            "--from",
+            "reader",
+            "--timeout",
+            "12s",
+            "--json",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let vote = review(
+        &fx.path,
+        "reader",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let waited: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(waited["messages"].as_array().unwrap().len(), 1);
+    let sent = &waited["messages"][0];
+    assert_eq!(sent["change"], id);
+    assert_eq!(sent["from"], "reader");
+    assert_eq!(sent["to"], "writer");
+    let text = sent["text"].as_str().unwrap();
+    assert!(
+        text.contains("Code-Review=-1") && text.contains("PS 1"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("stw review status {id}")), "{text}");
+    assert_eq!(vote["v"], 2);
+    let comment = |who: &str| {
+        review(
+            &fx.path,
+            who,
+            &[
+                "comment",
+                "--head",
+                &head,
+                "--file",
+                "notes.txt",
+                "--line",
+                "2",
+                "--severity",
+                "nit",
+                "--text",
+                "kept in the review only",
+            ],
+            0,
+        )
+    };
+    let finding = comment("reader");
+    assert_eq!(finding["v"], 2);
+    assert_eq!(finding["id"], "c1");
+    comment("writer");
+    let messages = review_messages(&fx.path);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    let note = messages.iter().find(|m| m["id"] != sent["id"]).unwrap();
+    assert_eq!(note["to"], "writer");
+    assert_eq!(note["from"], "reader");
+    assert_eq!(note["change"], id);
+    let text = note["text"].as_str().unwrap();
+    assert!(
+        text.contains("nit") && text.contains("c1") && text.contains("PS 1"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("stw review status {id}")), "{text}");
+    assert!(!text.contains("kept in the review only"), "{text}");
+}
+
+#[test]
+fn a_failed_notification_keeps_the_vote_and_reports_a_warning() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(&fx.path, "writer", &["start", &id], 0);
+    fs::create_dir_all(fx.path.join(".git/refs/stw/data")).unwrap();
+    fs::write(fx.path.join(".git/refs/stw/data/messages"), "blocked").unwrap();
+    let vote = review(
+        &fx.path,
+        "reader",
+        &["post", "--head", &head, "--vote", "Code-Review=-1"],
+        0,
+    );
+    let warning = vote["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.contains("message") && warning.contains("writer"),
+        "{vote}"
+    );
+    let status = review(&fx.path, "writer", &["status", &id], 0);
+    assert_eq!(
+        status["subjects"][0]["votes_summary"]["code_review"], -1,
+        "{status}"
+    );
 }

@@ -60,6 +60,20 @@ Local landing and formal GitHub review are separate owner operations.
 
 `review post` requires the current saved Change head. The optional `CHANGE` argument takes the same spellings as `review check` and `review start`; with it, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
 
+After saving a vote or an inline finding, `stw review post` and `stw review comment` send
+a local message to the owner recorded in the request. When the request has no owner,
+the agent who started the review receives it. A message names the Change, the patch set,
+the vote or the severity and finding ID, and the command to inspect the review.
+The rationale and finding text stay in the review. An agent receives no message for its
+own action. A carried vote sends no message.
+
+Run `stw message wait --as AGENT --from REVIEWER --timeout 5m` to wait for a reviewer's
+message. Check the linked record with `stw review status CHANGE`. A message alone cannot approve a Change.
+If delivery fails, the review action is saved and the command exits 0 with a warning.
+Successful `post` and `comment` responses use JSON `v: 2` and include `warnings` when delivery fails.
+Stored actions keep their original format.
+
+
 A reviewed landing of an unchecked-out target leases the target, review history, saved Change head and metadata in one ref transaction. A concurrent change to any of them refuses the landing. Single-Change `--reviewed` apply requires an unchecked-out target. For a checked-out branch, see the stack command below.
 
 For a message-only amendment, use `stw review carry --msg-only --from OLD --to NEW` explicitly. Both saved versions must belong to the same Change and share the same exact recorded base. The proof compares up to 200 ordered linear commits, preserving every tree, mapped parent, author identity and date, committer identity, encoding, and other semantic headers. Git may regenerate the committer timestamp. The rewritten commit may carry a new, renewed or different kind of signature, if the header holds one whole block of a known kind; a signature that is gone is refused, except by the carry of `change rewrite reword` where Git is not set to sign. This check does not validate signatures. Both ranges must have exactly the canonical Change trailer, with no review protocol or `Refs-Finding` lines in the new messages. The canonical range patch ID must match. Existing carry review, blocker, and chain-depth checks still apply. The action records `proof: "msg-only"` in status JSON and `Stw-Carry-Proof` in the local review commit. Older review records remain readable; older readers cannot read the new proof trailer.
