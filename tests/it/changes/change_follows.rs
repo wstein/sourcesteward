@@ -568,8 +568,17 @@ fn onto_can_change_just_the_record_and_undo_it() {
     let (b, second) = saved(&fx, "upper", Some(&first));
     let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
     assert_eq!(follows(&fx, &b), branch("refs/heads/side", "recorded"));
+    change(
+        &fx.path,
+        &["label", &b, "add", "later", "--agent", "human"],
+        0,
+    );
     change_undo(&fx, moved["operation"].as_str().unwrap());
     assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+    assert_eq!(
+        change(&fx.path, &["show", &b], 0)["change"]["labels"],
+        json!(["later"])
+    );
     assert_eq!(
         git(
             &fx.path,

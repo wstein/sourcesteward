@@ -267,6 +267,7 @@ enum Kind {
 struct Step {
     /// The entry of the operation that is undone.
     entry: RefChange,
+    merged_record: Option<Vec<u8>>,
     current: Option<String>,
     kind: Kind,
     /// Resume: the ref stands at the old value already.
@@ -599,6 +600,44 @@ fn base_command_of(records: &[Record], cmd: Cmd, target: &Record) -> Result<Stri
     }
 }
 
+/// A record-only restack appended one follows fact. Keep later facts when
+/// undoing that edit, but refuse a different link or a rewritten history.
+fn restore_link(
+    repo: &gix::Repository,
+    before: &str,
+    after: &str,
+    current: &str,
+) -> Option<Vec<u8>> {
+    let read = |hex: &str| -> Option<serde_json::Value> {
+        let blob = repo.find_blob(journal::parse_oid(hex).ok()?).ok()?;
+        serde_json::from_slice(&blob.data).ok()
+    };
+    let mut old = read(before)?;
+    let mut new = read(after)?;
+    let mut live = read(current)?;
+    let old_facts = old["facts"].take();
+    let new_facts = new["facts"].take();
+    let live_facts = live["facts"].take();
+    if old != new || new != live {
+        return None;
+    }
+    let previous = old_facts.as_array()?;
+    let changed = new_facts.as_array()?;
+    let added = changed.strip_prefix(previous.as_slice())?;
+    if added.len() != 1 || added[0]["k"] != "follows" {
+        return None;
+    }
+    let later = live_facts.as_array()?.strip_prefix(changed.as_slice())?;
+    if later.iter().any(|fact| fact["k"] == "follows") {
+        return None;
+    }
+    live["facts"] = old_facts;
+    live["facts"].as_array_mut()?.extend_from_slice(later);
+    let mut bytes = serde_json::to_vec_pretty(&live).ok()?;
+    bytes.push(b'\n');
+    Some(bytes)
+}
+
 /// What an undo of `target` would do; refusals come from here, before anything is written.
 fn plan_for(
     repo: &gix::Repository,
@@ -747,7 +786,7 @@ fn plan_for(
     let scan = worktrees::scan(repo).map_err(failed)?;
     let mut steps = Vec::new();
     let mut notes = Vec::new();
-    for e in entries {
+    for mut e in entries {
         // `e` is oriented as the operation: before -> after. In an interrupted undo it is oriented as the undo.
         let (was, now_wanted) = match &resume {
             Some(_) => (e.before.clone(), e.after.clone()),
@@ -780,6 +819,7 @@ fn plan_for(
             steps.push(Step {
                 left: why,
                 entry: e,
+                merged_record: None,
                 current,
                 kind: Kind::RefOnly,
                 done: true,
@@ -813,6 +853,7 @@ fn plan_for(
             done = chosen.is_some_and(|c| back.from == c && back.head == c);
             steps.push(Step {
                 entry: e,
+                merged_record: None,
                 current,
                 kind: Kind::Stand(std::rc::Rc::new(back)),
                 done,
@@ -821,7 +862,25 @@ fn plan_for(
             });
             continue;
         }
-        if current != was {
+        let mut merged_record = None;
+        if current != was
+            && current != now_wanted
+            && resume.is_none()
+            && base_command == "restack"
+            && e.kind == Some(RefKind::Meta)
+        {
+            if let (Some(before), Some(after), Some(live)) = (&now_wanted, &was, &current) {
+                if let Some(bytes) = restore_link(repo, before, after, live) {
+                    let oid =
+                        gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes)
+                            .map_err(failed)?;
+                    e.before = Some(oid.to_string());
+                    e.after = current.clone();
+                    merged_record = Some(bytes);
+                }
+            }
+        }
+        if current != was && merged_record.is_none() {
             if current == now_wanted {
                 done = true;
             } else {
@@ -913,6 +972,7 @@ fn plan_for(
         }
         steps.push(Step {
             entry: e,
+            merged_record,
             current,
             kind,
             done,
@@ -1300,6 +1360,9 @@ fn execute_plan(
             // Stack runs journal their members from the bottom up.
             let mut restored = std::collections::BTreeMap::new();
             for s in &plan.steps {
+                if let Some(bytes) = &s.merged_record {
+                    repo.write_blob(bytes).map_err(failed)?;
+                }
                 let oid = |v: &Option<String>| v.as_deref().map(journal::parse_oid).transpose();
                 entries.push(journal::Planned {
                     kind: s.entry.kind,
