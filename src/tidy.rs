@@ -133,6 +133,7 @@ pub struct RepoPlan {
     pub note: String,
     pub branches: Vec<BranchPlan>,
     pub stale: Vec<StaleRegistration>,
+    pub landed: Vec<crate::change::LandedFolder>,
     pub error: Option<String>,
 }
 
@@ -365,6 +366,7 @@ pub fn plan_repo_with_opts(r: &RepoRef, proof: PrProof, opts: &PlanOpts) -> Repo
 
 fn plan_inner(r: &RepoRef, proof: PrProof, opts: &PlanOpts, plan: &mut RepoPlan) -> Result<()> {
     let repo = repo::open(&r.path)?;
+    plan.landed = crate::change::landed_folders(&r.path);
     let slug = repo::slug(&repo);
     plan.slug = slug.clone();
     let Some(base) = repo::base_ref(&repo) else {
@@ -1091,13 +1093,17 @@ pub fn to_json(root: &str, gh: &GithubState, plans: &[RepoPlan]) -> Value {
                     json!({"path": worktrees::show(&s.path), "locked": s.locked, "lock_reason": jopt(s.lock_reason.as_deref())})
                 })
                 .collect();
-            json!({"name": p.name, "path": p.path, "base": jopt(p.base.as_deref()), "base_commit": jopt(p.base_tip.as_deref()),
+            let mut row = json!({"name": p.name, "path": p.path, "base": jopt(p.base.as_deref()), "base_commit": jopt(p.base_tip.as_deref()),
                    "slug": jopt(p.slug.as_deref()), "note": jne(&p.note), "branches": branches,
-                   "stale_worktree_registrations": stale, "error": jopt(p.error.as_deref())})
+                   "stale_worktree_registrations": stale, "error": jopt(p.error.as_deref())});
+            if !p.landed.is_empty() {
+                row["landed_worktrees"] = json!(p.landed);
+            }
+            row
         })
         .collect();
     let (d, w, r, k) = summary(plans);
-    json!({"schema_version": 2, "command": "tidy-plan", "read_only": true, "root": root,
+    json!({"schema_version": 3, "command": "tidy-plan", "read_only": true, "root": root,
            "engine": engine(),
            "github": gh.client.is_some(), "github_auth": jopt(gh.client.as_ref().map(|c| c.source.label())), "github_note": jopt(gh.note.as_deref()), "repos": repos,
            "summary": {"delete": d, "delete_with_worktree": w, "review": r, "keep": k, "similar": similar_count(plans), "rebase": rebase_count(plans)}})
@@ -1275,10 +1281,23 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
             out += &format!("  error: {}\n", esc(e));
             continue;
         }
+        for folder in &p.landed {
+            let action = folder.blocker.as_deref().map_or_else(
+                || "move to trash".to_string(),
+                |why| format!("keep: {}", esc(why)),
+            );
+            out += &format!(
+                "  landed {}  {} bytes  {}  {}\n",
+                esc(&folder.id),
+                folder.bytes,
+                esc(&folder.path),
+                action
+            );
+        }
         if p.base.is_none() {
             continue;
         }
-        let mut any = false;
+        let mut any = !p.landed.is_empty();
         for b in &p.branches {
             // a kept branch whose worktree is removable is listed: that is part of what the plan does
             if b.decision == "keep" && !all && b.worktree.is_none() {

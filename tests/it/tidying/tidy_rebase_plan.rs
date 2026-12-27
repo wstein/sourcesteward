@@ -694,7 +694,7 @@ fn the_json_has_the_rebase_object_landed_via_and_the_summary() {
     let s = &v["summary"];
     assert_eq!(s["rebase"], 1);
     assert_eq!(s["review"], 1);
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
 }
 
 #[test]

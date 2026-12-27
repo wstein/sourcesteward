@@ -3,10 +3,10 @@ use super::*;
 
 #[derive(Subcommand)]
 pub(super) enum TidyCommand {
-    /// Which local branches and worktree registrations can be cleaned up (read-only, deletes nothing)
+    /// List local branches, stale registrations and landed worktrees to clean up (read-only)
     #[command(after_help = EXIT_CODES)]
     Plan(TidyArgs),
-    /// Carry out the plan: delete the local branches it marks `delete`, manifest first; undo with `restore`
+    /// Delete planned branches after writing the manifest and move clean landed worktrees to the trash
     #[command(after_help = EXIT_CODES)]
     Apply(ApplyArgs),
     /// Re-create branches deleted by `apply` from the manifest (never overwrites)

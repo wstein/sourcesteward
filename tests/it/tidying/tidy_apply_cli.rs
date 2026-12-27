@@ -184,7 +184,7 @@ fn tidy_apply_deletes_without_any_confirmation_flag() {
     assert_eq!(j["command"], "tidy-apply");
     assert!(j.get("dry_run").is_none(), "{j}");
     assert_eq!(j["read_only"], false);
-    assert_eq!(j["schema_version"], 2);
+    assert_eq!(j["schema_version"], 3);
     assert_eq!(j["summary"]["deleted"], 2);
     assert!(j["summary"].get("would_delete").is_none());
     assert!(!has(&fx, "merged-a") && !has(&fx, "merged-b"));
@@ -557,4 +557,79 @@ fn apply_and_restore_call_no_git_gh_or_ssh() {
         "a shim was called: {:?}",
         std::fs::read_to_string(&log)
     );
+}
+
+#[test]
+fn tidy_moves_only_clean_landed_worktrees_and_reopen_restores_them() {
+    use crate::changes::change::{commit, fixture, git, json as change, start};
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "done", "done", "done");
+    change(&ws, &["land", &id], 0);
+    let (open, active) = start(&fx.path);
+    let (abandoned, _) = start(&fx.path);
+    let closed = change(&fx.path, &["abandon", &abandoned], 0);
+    let home = scratch();
+    let run = |cmd, dir: &std::path::Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .fixture_env_clear()
+            .env("HOME", home.path())
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .current_dir(dir)
+            .args([
+                "tidy",
+                cmd,
+                "--offline",
+                "--root",
+                &path_str(&fx.path),
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        json(&out)
+    };
+    let plan = run("plan", &fx.path);
+    let folders = plan["repos"][0]["landed_worktrees"].as_array().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0]["id"], id);
+    assert!(folders[0]["bytes"].as_u64().unwrap() > 0);
+    assert!(folders[0]["blocker"].is_null(), "{plan}");
+    let kept = |doc: Value, why: &str| {
+        let item = &doc["repos"][0]["landed_worktrees"][0];
+        assert_eq!(item["action"], "skipped", "{doc}");
+        assert!(item["reason"].as_str().unwrap().contains(why), "{doc}");
+        assert!(ws.is_dir());
+    };
+    kept(run("apply", &ws), "caller-in-worktree");
+    std::fs::write(ws.join("draft"), "local").unwrap();
+    kept(run("apply", &fx.path), "uncommitted-work");
+    std::fs::remove_file(ws.join("draft")).unwrap();
+    git(&fx.path, &["worktree", "lock", &path_str(&ws)]);
+    kept(run("apply", &fx.path), "worktree-locked");
+    git(&fx.path, &["worktree", "unlock", &path_str(&ws)]);
+    #[cfg(target_os = "linux")]
+    {
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .current_dir(&ws)
+            .spawn()
+            .unwrap();
+        let result = run("apply", &fx.path);
+        let _ = child.kill();
+        child.wait().unwrap();
+        kept(result, "process-running");
+    }
+    let done = run("apply", &fx.path);
+    assert_eq!(
+        done["repos"][0]["landed_worktrees"][0]["action"], "trashed",
+        "{done}"
+    );
+    assert!(!ws.exists());
+    assert!(active.is_dir());
+    assert!(std::path::Path::new(closed["trash"].as_str().unwrap()).is_dir());
+    change(&active, &["show", &open], 0);
+    let back = change(&fx.path, &["reopen", &id], 0);
+    assert_eq!(back["from"], "trash");
+    assert!(ws.join("done").is_file());
 }

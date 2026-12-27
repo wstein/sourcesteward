@@ -166,6 +166,8 @@ pub enum Kind {
     Branch,
     /// The plan said `keep` / `in-worktree` with a removable proof (`worktree` field).
     WorktreeBranch,
+    /// A folder identified by its Change id, closing record and original path.
+    Landed,
 }
 
 #[derive(Clone, Debug)]
@@ -196,6 +198,22 @@ pub fn read_plan_file(path: &Path) -> Result<Vec<(String, Vec<Planned>)>> {
             continue;
         };
         let mut list = Vec::new();
+        for folder in r["landed_worktrees"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(record), Some(path)) = (
+                folder["id"].as_str(),
+                folder["record"].as_str(),
+                folder["path"].as_str(),
+            ) {
+                if folder["blocker"].is_null() {
+                    list.push(Planned {
+                        branch: id.to_string(),
+                        commit: record.to_string(),
+                        kind: Kind::Landed,
+                        worktree: Some(path.to_string()),
+                    });
+                }
+            }
+        }
         for b in r["branches"].as_array().into_iter().flatten() {
             let (Some(branch), Some(commit)) = (b["branch"].as_str(), b["commit"].as_str()) else {
                 continue;
@@ -261,6 +279,7 @@ pub struct ApplyRepo {
     pub branches: Vec<BranchResult>,
     pub worktrees: Vec<ItemResult>,
     pub registrations: Vec<ItemResult>,
+    pub landed: Vec<ItemResult>,
     /// The `.worktrees/` line in `<common dir>/info/exclude`: `added`, `present` or `failed`.
     pub exclude: Option<ItemResult>,
 }
@@ -518,6 +537,40 @@ pub fn apply_repo(
     if let Err(e) = apply_inner(r, fresh, wanted, opts, &mut res) {
         res.error = Some(e.to_string());
     }
+    if res.error.is_none() {
+        for folder in &fresh.landed {
+            let planned = wanted.is_none_or(|entries| {
+                entries.iter().any(|entry| {
+                    entry.kind == Kind::Landed
+                        && entry.branch == folder.id
+                        && entry.commit == folder.record
+                        && entry.worktree.as_deref() == Some(&folder.path)
+                })
+            });
+            let (action, reason) = if let Some(why) = &folder.blocker {
+                ("skipped", why.clone())
+            } else if !planned {
+                (
+                    "skipped",
+                    "not in the plan or changed since the plan".to_string(),
+                )
+            } else {
+                match crate::change::move_landed(&r.path, folder) {
+                    Ok(to) => (
+                        "trashed",
+                        format!("{}; stw change reopen {}", to.display(), folder.id),
+                    ),
+                    Err(why) => ("skipped", why),
+                }
+            };
+            res.landed.push(ItemResult {
+                path: folder.path.clone(),
+                branch: None,
+                action,
+                reason,
+            });
+        }
+    }
     res
 }
 
@@ -555,7 +608,7 @@ fn apply_inner(
         }
         Some(list) => {
             let mut seen = std::collections::HashSet::new();
-            for p in list {
+            for p in list.iter().filter(|p| p.kind != Kind::Landed) {
                 // a branch named twice is handled once (the first entry)
                 if !seen.insert(p.branch.as_str()) {
                     continue;
@@ -583,6 +636,7 @@ fn apply_inner(
                     continue;
                 }
                 let holds = match p.kind {
+                    Kind::Landed => unreachable!("landed folders are handled separately"),
                     Kind::Branch => bp.decision == "delete",
                     // the same worktree as planned: a branch moved to another checkout is not the planned one
                     Kind::WorktreeBranch => bp.worktree.as_ref().is_some_and(|w| {
@@ -892,17 +946,21 @@ pub fn apply_to_json(root: &str, run: &str, list: &[ApplyRepo]) -> Value {
                            "reason": b.reason, "worktree": jopt(b.worktree.as_deref())})
                 })
                 .collect();
-            json!({"name": r.name, "path": r.path, "error": jopt(r.error.as_deref()), "manifest": jopt(r.manifest.as_deref()),
+            let mut row = json!({"name": r.name, "path": r.path, "error": jopt(r.error.as_deref()), "manifest": jopt(r.manifest.as_deref()),
                    "operation": jopt(r.operation.as_deref()),
                    "undo": r.operation.as_ref().map(|o| format!("stw undo {o}")),
                    "branches": branches,
                    "worktrees": r.worktrees.iter().map(item).collect::<Vec<_>>(),
                    "exclude": r.exclude.as_ref().map(item).unwrap_or(Value::Null),
-                   "stale_worktree_registrations": r.registrations.iter().map(item).collect::<Vec<_>>()})
+                   "stale_worktree_registrations": r.registrations.iter().map(item).collect::<Vec<_>>()});
+            if !r.landed.is_empty() {
+                 row["landed_worktrees"] = r.landed.iter().map(item).collect::<Vec<_>>().into();
+            }
+            row
         })
         .collect();
     let (d, s, f) = apply_summary(list);
-    json!({"schema_version": 2, "command": "tidy-apply", "read_only": false, "run": run,
+    json!({"schema_version": 3, "command": "tidy-apply", "read_only": false, "run": run,
            "root": root, "engine": engine(), "repos": repos,
            "summary": {"deleted": d, "skipped": s, "failed": f}})
 }
@@ -942,6 +1000,14 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
                 esc(&e.reason)
             );
         }
+        for w in &r.landed {
+            out += &format!(
+                "  {:<12} landed {} {}\n",
+                w.action,
+                esc(&w.path),
+                esc(&w.reason)
+            );
+        }
         for w in r.worktrees.iter().chain(&r.registrations) {
             out += &format!(
                 "  {:<12} worktree {} {}\n",
@@ -953,6 +1019,7 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
         if r.error.is_none()
             && r.branches.is_empty()
             && r.worktrees.is_empty()
+            && r.landed.is_empty()
             && r.registrations.is_empty()
         {
             out += "  nothing to do\n";

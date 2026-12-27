@@ -630,7 +630,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 fn the_json_of_a_similar_branch_has_the_stable_keys_and_the_figures() {
     let w = scenarios();
     let v = plan_json(&w, &[]);
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     let b = branch_json(&v, "sim");
     assert_eq!(
         (&b["decision"], &b["proof"]),

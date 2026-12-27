@@ -53,6 +53,7 @@ mod stand;
 mod store;
 mod trailer;
 mod trash;
+pub(crate) use trash::{landed_folders, move_landed, LandedFolder};
 mod view;
 pub(crate) use view::display_text;
 

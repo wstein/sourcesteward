@@ -189,8 +189,8 @@ Branch cleanup: `plan` shows it, `apply` carries it out, `restore` undoes it
 Usage: stw tidy <COMMAND>
 
 Commands:
-  plan     Which local branches and worktree registrations can be cleaned up (read-only, deletes nothing)
-  apply    Carry out the plan: delete the local branches it marks `delete`, manifest first; undo with `restore`
+  plan     List local branches, stale registrations and landed worktrees to clean up (read-only)
+  apply    Delete planned branches after writing the manifest and move clean landed worktrees to the trash
   restore  Re-create branches deleted by `apply` from the manifest (never overwrites)
   history  List the stored manifests (the journals of `apply`), newest first, with the number of branches each recorded and how many `restore` could create now (read-only)
   help     Print this message or the help of the given subcommand(s)
@@ -214,7 +214,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw tidy plan`
 
 ```text
-Which local branches and worktree registrations can be cleaned up (read-only, deletes nothing)
+List local branches, stale registrations and landed worktrees to clean up (read-only)
 
 Usage: stw tidy plan [OPTIONS]
 
@@ -276,7 +276,7 @@ For AI agents: https://wstein.github.io/sourcesteward/agents/
 ## `stw tidy apply`
 
 ```text
-Carry out the plan: delete the local branches it marks `delete`, manifest first; undo with `restore`
+Delete planned branches after writing the manifest and move clean landed worktrees to the trash
 
 Usage: stw tidy apply [OPTIONS] [FILE]
 

@@ -2,6 +2,20 @@
 
 [SourceSteward 101](../README.md) · [Command reference](https://wstein.github.io/sourcesteward/reference/) · [Remote kinds and the git runner](development.md#remote-kinds-and-the-git-runner)
 
+## Worktrees after landing
+
+`stw tidy plan --offline` lists each landed worktree in place, its size in bytes and any reason to keep it.
+`stw tidy apply --offline` moves eligible worktrees, including ignored files, to `.worktrees/.trash/`.
+Leave the folder first. A lock, unsaved work, a different head or a process detected inside keeps the folder.
+The process check uses working directories under `/proc` where available. Open files alone do not count.
+The operation checks the folder again under the Change and repository locks. Use `stw change reopen ID` to
+bring it back before `stw change purge --apply` deletes the entry. `stw tidy restore` restores branches only.
+
+The plan and apply JSON use schema version 3. A repository with landed folders has `landed_worktrees`.
+Each plan entry names `id`, `path`, `bytes`, `head`, `record` and `blocker` (null when eligible).
+Apply reports `path`, `action` and `reason`. A saved plan without a matching id, path and closing record
+leaves the folder in place.
+
 ## A ref that cannot be read
 
 Do not commit while `stw status` says `ref unreadable`: the commit could have no parent. Read the ref again first

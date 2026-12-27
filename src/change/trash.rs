@@ -575,3 +575,93 @@ mod tests {
         assert_eq!(parse_days("14"), None);
     }
 }
+
+/// A landing leaves the detached checkout registered at its original path.
+/// Bind a plan to that path, the recorded head and the closing record.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LandedFolder {
+    pub id: String,
+    pub path: String,
+    pub head: String,
+    pub record: String,
+    pub bytes: u64,
+    pub blocker: Option<String>,
+}
+
+fn check_landed(ctx: &Ctx, change: &super::store::Change, path: &Path) -> Result<()> {
+    let place = super::close::place(ctx, change)?;
+    let Some((ws, admin)) = place.here() else {
+        return Err(Refusal::failed("worktree disappeared"));
+    };
+    if !change.closed
+        || change.status() != "landed"
+        || ws != path
+        || change.moved_outside()
+        || ctx.head_of(admin)?.0 != Some(change.head)
+    {
+        return Err(Refusal::failed("change or worktree head moved"));
+    }
+    super::close::preflight(ctx, change, &place, false, true)?;
+    Ok(())
+}
+
+pub(crate) fn landed_folders(root: &Path) -> Vec<LandedFolder> {
+    let Ok(ctx) = Ctx::open_for_status(root) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for cid in ctx.ids(super::store::CLOSED).unwrap_or_default() {
+        let path = ctx.worktrees().join(&cid);
+        if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(change) = ctx.load_for_status(&cid) else {
+            continue;
+        };
+        if !change.closed
+            || change.status() != "landed"
+            || ctx.worktree_of(&change).as_ref() != Some(&path)
+        {
+            continue;
+        }
+        let blocker = check_landed(&ctx, &change, &path)
+            .err()
+            .map(|e| format!("{}: {}", e.code, e.message));
+        rows.push(LandedFolder {
+            id: cid,
+            path: p2s(&path),
+            head: change.head.to_string(),
+            record: change.meta_oid.map(|id| id.to_string()).unwrap_or_default(),
+            bytes: size_of(&path, 0).0,
+            blocker,
+        });
+    }
+    rows
+}
+
+/// Re-read under the same locks as reopen. The closing already stored the
+/// recovery refs. Reopen finds the newest trash entry for a closing in place.
+pub(crate) fn move_landed(
+    root: &Path,
+    folder: &LandedFolder,
+) -> std::result::Result<PathBuf, String> {
+    let run = || -> Result<PathBuf> {
+        let ctx = Ctx::open(root)?;
+        let _lock = ctx.lock(&folder.id)?;
+        let _repository = ctx.repo_lock()?;
+        let change = ctx.load(&folder.id)?;
+        let path = ctx.worktrees().join(&folder.id);
+        if p2s(&path) != folder.path
+            || change.head.to_string() != folder.head
+            || change.meta_oid.map(|id| id.to_string()).as_deref() != Some(folder.record.as_str())
+        {
+            return Err(Refusal::failed("change moved since the plan"));
+        }
+        check_landed(&ctx, &change, &path)?;
+        let target = fresh_path(&ctx, &folder.id)?;
+        fs::create_dir_all(dir(&ctx))?;
+        relocate(&ctx, &path, &target).map_err(Refusal::failed)?;
+        Ok(target)
+    };
+    run().map_err(|e| format!("{}: {}", e.code, e.message))
+}

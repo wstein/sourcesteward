@@ -297,7 +297,7 @@ fn the_json_has_the_squash_object_with_the_pull_request_and_the_subject() {
     let (w, ids, m) = moved();
     let p = plan_with(&w, Some(vec![pr(7, ids[1], m)]), &opts());
     let v = json_of(&p);
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     let b = branch_json(&v, "feat");
     let s = &b["squash"];
     assert_eq!(key_list(s), sorted(&["pr", "subject"]));
