@@ -1,0 +1,16 @@
+{
+  "commits": [
+    "a14d1fe91dd2df0cc4e830e946d9801f8adfa1fe",
+    "b9e4560d5471a0326b91f439b9452cafbef6517e",
+    "0b69aaf78406dac487e85bdf8385c8affdfb3832",
+    "5733e22ce049997fbcf443e3d4f7fca228b0c8c1"
+  ],
+  "head": "a14d1fe91dd2df0cc4e830e946d9801f8adfa1fe",
+  "id": "HBGGQK7QYPNDQ",
+  "review": {
+    "head": "a14d1fe91dd2df0cc4e830e946d9801f8adfa1fe",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
