@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "Skip default branch history for unrelated commits during status checks."
+  },
+  "commits": [
+    "edc8756b475720ee7d9790869fe453b5a4742118"
+  ],
+  "head": "edc8756b475720ee7d9790869fe453b5a4742118",
+  "id": "X72JEBQPRKV52",
+  "review": {
+    "head": "edc8756b475720ee7d9790869fe453b5a4742118",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
