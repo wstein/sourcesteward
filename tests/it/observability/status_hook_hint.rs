@@ -340,7 +340,7 @@ fn a_repository_that_cannot_be_read_has_no_hint_and_a_null_field() {
     let repos = v["repos"].as_array().unwrap();
     let broken = repos.iter().find(|r| r["name"] == "broken").unwrap();
     assert_eq!(broken["oplog_hooks"], Value::Null);
-    assert_eq!(v["schema_version"], json!(2));
+    assert_eq!(v["schema_version"], json!(3));
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn the_path_form_carries_the_json_field_and_prints_no_hint_line() {
     let p = path_str(&fx.path);
     let o = stw_in(&fx, &["status", "--offline", "--json", &p]);
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["schema_version"], json!(2));
+    assert_eq!(v["schema_version"], json!(3));
     assert_eq!(v["repos"][0]["oplog_hooks"]["state"], json!("missing"));
     let o = stw_in(&fx, &["status", "--offline", &p]);
     assert!(

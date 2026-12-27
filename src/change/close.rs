@@ -542,7 +542,7 @@ pub fn close(
     let expires_at = now() + ending.expires_days.saturating_mul(86_400);
     stopped()?;
     let mut trashed: Option<(PathBuf, PathBuf)> = None;
-    if let Some((ws, admin)) = place.here() {
+    if let Some((_, admin)) = place.here() {
         // a commit made since the checks must not go with the worktree
         if ctx.head_of(admin)?.0 != Some(change.head) {
             return Err(Refusal::new(

@@ -241,7 +241,7 @@ fn the_json_is_the_status_document_plus_the_additive_fields() {
     let r = all(&s, &["--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     assert_eq!(v["command"], "status");
     assert_eq!(v["options"]["paths"], json!(["."]));
     assert!(v["options"].get("all").is_none(), "{v}");

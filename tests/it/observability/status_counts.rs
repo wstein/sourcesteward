@@ -343,7 +343,7 @@ fn json_carries_counts_per_repository_and_totals_and_keeps_schema_2() {
     );
     assert_eq!(o.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     assert_eq!(
         v["repos"][0]["counts"],
         json!({

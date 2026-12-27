@@ -1776,7 +1776,7 @@ pub fn to_json(
         })
         .collect();
     let mut doc = json!({
-        "schema_version": 2, "command": "status", "root": root,
+        "schema_version": 3, "command": "status", "root": root,
         "options": {"fetch": opts.fetch, "worktrees": opts.worktrees, "icons": null, "review": opts.review},
         "engine": engine(),
         "github": gh.client.is_some(), "github_auth": jopt(gh.client.as_ref().map(|c| c.source.label())), "github_note": jopt(gh.note.as_deref()),

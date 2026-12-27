@@ -275,7 +275,7 @@ fn path_run(api: &FakeRoutes, extra: &[&str]) -> (String, Value) {
 #[test]
 fn status_path_carries_the_ci_main_in_the_json_the_notice_and_the_attention() {
     let (t, v) = path_run(&fake(red_via_checks()), &[]);
-    assert_eq!(v["schema_version"], json!(2));
+    assert_eq!(v["schema_version"], json!(3));
     assert_eq!(v["repos"][0]["ci_main"]["class"], json!("red"));
     assert_eq!(v["repos"][0]["reasons"], json!(["main-red"]));
     let row = t.lines().find(|l| l.contains("stack")).unwrap();

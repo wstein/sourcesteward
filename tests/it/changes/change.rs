@@ -269,7 +269,7 @@ fn start_creates_a_detached_worktree_and_no_branch() {
     let head = git(&fx.path, &["rev-parse", "HEAD"]);
     let branches = git(&fx.path, &["for-each-ref", "refs/heads"]);
     let doc = json(&fx.path, &["start", "--name", "fix parser"], 0);
-    assert_eq!(doc["schema_version"], 3);
+    assert_eq!(doc["schema_version"], 4);
     assert_eq!(doc["command"], "change start");
     assert_eq!(doc["outcome"], "done");
     assert_eq!(

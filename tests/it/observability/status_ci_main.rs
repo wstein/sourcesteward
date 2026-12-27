@@ -197,7 +197,7 @@ fn the_json_names_the_branch_the_head_and_the_way() {
     let api = fake(s);
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0);
-    assert_eq!(v["schema_version"], json!(2));
+    assert_eq!(v["schema_version"], json!(3));
     assert_eq!(
         ci(&v),
         &json!({"read": true, "error": null, "branch": "main", "head": SHA, "class": "green", "source": "check-runs"})

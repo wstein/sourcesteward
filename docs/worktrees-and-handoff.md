@@ -886,7 +886,7 @@ here), `ambiguous` (the removed lines come from two or more commits; the target 
 the stack), `published` (from a commit a remote-tracking branch contains), `foreign` (from a commit by another author;
 priority published, foreign, outside-range).
 
-**Output** (`schema_version` 3, the envelope of the `change` commands; keys are added, never renamed). Keys in this order,
+**Output** (`schema_version` 4, the envelope of the `change` commands; keys are added, never renamed). Keys in this order,
 all always present: `schema_version`, `command` (`change absorb`), `outcome`, `writes`, `operation`, `undo`, `next`,
 `mode` (`plan`), `head`, `branch`, `index_digest` (SHA-256 of `git ls-files -s -z`), `base` (as given or
 null), `max_stack`, `stack` (`sha`, `subject`, newest first), `stack_end` (`root`, `merge`, `foreign`, `limit`, `base`,

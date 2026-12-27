@@ -98,7 +98,7 @@ fn a_run_without_notices_has_an_empty_array_and_none_in_the_text() {
     assert!(a.is_empty(), "{a:?}");
     let o = stw(true, Some(&api.url), &["status", "--root", &r, "--json"]);
     assert_eq!(json_of(&o)["notices"], serde_json::json!([]));
-    assert_eq!(json_of(&o)["schema_version"], 2);
+    assert_eq!(json_of(&o)["schema_version"], 3);
     assert!(out(&stw(true, Some(&api.url), &["status", "--root", &r]))
         .contains("Notices (0)\n  none\n"));
 }

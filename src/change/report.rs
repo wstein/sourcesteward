@@ -126,7 +126,7 @@ pub(super) fn document(
     next: &[(String, String)],
 ) -> Value {
     json!({
-        "schema_version": 3,
+        "schema_version": 4,
         "command": command,
         "outcome": outcome,
         "writes": writes,

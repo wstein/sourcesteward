@@ -955,7 +955,7 @@ fn stats_json_adds_the_stats_member_and_stays_one_document() {
     );
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
     let v = json_of(&o);
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     let s = &v["stats"];
     assert_eq!(s["requests"], 10, "{s}");
     assert_eq!(s["rate_limit_limit"], 5000);
