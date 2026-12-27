@@ -660,6 +660,57 @@ fn onto_refuses_to_drop_work_that_no_change_owns() {
 }
 
 #[test]
+fn moving_back_to_a_previous_parent_writes_a_new_head() {
+    let fx = fixture();
+    let (a, first) = saved(&fx, "lower", None);
+    let (b, original) = saved(&fx, "upper", Some(&first));
+    let (d, _) = saved(&fx, "other", None);
+    change(&fx.path, &["restack", &b, "--onto", &d], 0);
+    // Model earlier heads with the same tree, parent and message for each
+    // possible committer second during the next command.
+    let raw = git(&fx.path, &["cat-file", "commit", &original]);
+    let line = raw.lines().find(|l| l.starts_with("committer ")).unwrap();
+    let (identity, zone) = line.rsplit_once(' ').unwrap();
+    let (identity, _) = identity.rsplit_once(' ').unwrap();
+    let start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let file = fx.path.join(".git/earlier-head");
+    let mut previous = Vec::new();
+    for second in start..start + 30 {
+        let body = raw.replace(line, &format!("{identity} {second} {zone}"));
+        fs::write(&file, format!("{body}\n")).unwrap();
+        previous.push(git(
+            &fx.path,
+            &["hash-object", "-t", "commit", "-w", file.to_str().unwrap()],
+        ));
+    }
+    rewrite(&fx, &b, |facts| {
+        let at = facts
+            .iter()
+            .position(|f| f["k"] == "edge" && f["old"] == original)
+            .unwrap();
+        let mut from = original.clone();
+        let mut history = Vec::new();
+        for to in previous.iter().filter(|oid| **oid != original) {
+            history.push(json!({"k":"edge","kind":"amend","old":from,"new":to,"at":1}));
+            from = to.clone();
+        }
+        facts[at]["old"] = json!(from);
+        facts.splice(at..at, history);
+    });
+    let back = change(&fx.path, &["restack", &b, "--onto", &a], 0);
+    let head = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/changes/{b}/head")],
+    );
+    assert!(!previous.contains(&head), "{head}");
+    change_undo(&fx, back["operation"].as_str().unwrap());
+    assert_eq!(follows(&fx, &b), on(&d, "recorded"));
+}
+
+#[test]
 fn onto_two_undos_and_redo_follow_the_restored_heads() {
     let fx = fixture();
     let (a, first) = saved(&fx, "lower", None);

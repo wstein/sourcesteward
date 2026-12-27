@@ -358,55 +358,76 @@ fn replay_above(
             onto = old;
             continue;
         }
-        let (mut kept, mut head) =
-            replay_keeping(mem, onto, base, old, &committer).map_err(|e| {
-                problem(
-                    cid,
-                    "conflict-not-kept",
-                    &format!("{e}. Rebase this Change by hand first"),
-                )
-            })?;
-        let mut derived = head;
-        for &(from, tip) in &member.later {
-            let (mut tail, next) =
-                replay_keeping(mem, head, from, tip, &committer).map_err(|error| {
+        let known: BTreeSet<ObjectId> = member
+            .change
+            .facts("edge")
+            .flat_map(|edge| [&edge["old"], &edge["new"]])
+            .filter_map(|value| ObjectId::from_hex(value.as_str()?.as_bytes()).ok())
+            .chain([member.change.head])
+            .collect();
+        let mut writer = committer.clone();
+        // Returning to the same parent in one second can reproduce an earlier
+        // patch set. Retry the whole chain so later commits keep their parents.
+        let mut retries = known.len();
+        let (kept, derived, head) = loop {
+            let (mut kept, mut head) =
+                replay_keeping(mem, onto, base, old, &writer).map_err(|e| {
                     problem(
                         cid,
-                        "stack-later-commit",
-                        &format!("cannot replay the saved work: {error}"),
+                        "conflict-not-kept",
+                        &format!("{e}. Rebase this Change by hand first"),
                     )
                 })?;
-            // The replay carries the same open paths through later saves.
-            // A save which only carries them is still the owner's work:
-            // keep it above the boundary and do not give it a marker record.
-            let boundary = tail.iter().enumerate().rposition(|(i, one)| {
-                !one.open.is_empty() && (i == 0 || one.open != tail[i - 1].open)
-            });
-            if let Some(i) = boundary {
-                derived = tail[i]
-                    .new
-                    .ok_or_else(|| Refusal::failed("a conflict has no commit"))?;
-                for clean in &mut tail[i + 1..] {
-                    clean.open.clear();
+            let mut derived = head;
+            for &(from, tip) in &member.later {
+                let (mut tail, next) =
+                    replay_keeping(mem, head, from, tip, &writer).map_err(|error| {
+                        problem(
+                            cid,
+                            "stack-later-commit",
+                            &format!("cannot replay the saved work: {error}"),
+                        )
+                    })?;
+                // The replay carries the same open paths through later saves.
+                // A save which only carries them is still the owner's work:
+                // keep it above the boundary and do not give it a marker record.
+                let boundary = tail.iter().enumerate().rposition(|(i, one)| {
+                    !one.open.is_empty() && (i == 0 || one.open != tail[i - 1].open)
+                });
+                if let Some(i) = boundary {
+                    derived = tail[i]
+                        .new
+                        .ok_or_else(|| Refusal::failed("a conflict has no commit"))?;
+                    for clean in &mut tail[i + 1..] {
+                        clean.open.clear();
+                    }
                 }
+                kept.extend(tail);
+                head = next;
             }
-            kept.extend(tail);
-            head = next;
-        }
-        let signed = if preview {
-            BTreeMap::new()
-        } else {
-            let ids: Vec<_> = kept.iter().filter_map(|one| one.new).collect();
-            stamp::signer(&member.ws)?.seal(mem, &ids)?
+            let signed = if preview {
+                BTreeMap::new()
+            } else {
+                let ids: Vec<_> = kept.iter().filter_map(|one| one.new).collect();
+                stamp::signer(&member.ws)?.seal(mem, &ids)?
+            };
+            let final_id = |id| signed.get(&id).copied().unwrap_or(id);
+            for one in &mut kept {
+                one.new = one.new.map(final_id);
+                one.parent = final_id(one.parent);
+            }
+            if !known.contains(&final_id(head)) {
+                break (kept, final_id(derived), final_id(head));
+            }
+            if retries == 0 {
+                return Err(Refusal::failed("restack could not write a new head"));
+            }
+            retries -= 1;
+            writer.time.seconds += 1;
         };
-        let final_id = |id| signed.get(&id).copied().unwrap_or(id);
-        for one in &mut kept {
-            one.new = one.new.map(final_id);
-            one.parent = final_id(one.parent);
-        }
         member.kept = kept;
-        member.derived = Some(final_id(derived));
-        member.head = final_id(head);
+        member.derived = Some(derived);
+        member.head = head;
         onto = member.head;
     }
     Ok(())
