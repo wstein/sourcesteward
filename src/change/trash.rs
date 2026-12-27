@@ -585,10 +585,32 @@ pub struct LandedFolder {
     pub head: String,
     pub record: String,
     pub bytes: u64,
+    pub ignored_count: usize,
+    pub ignored_paths: Vec<String>,
     pub blocker: Option<String>,
 }
 
-fn check_landed(ctx: &Ctx, change: &super::store::Change, path: &Path) -> Result<()> {
+impl LandedFolder {
+    pub fn warning(&self) -> String {
+        if self.ignored_count == 0 {
+            return String::new();
+        }
+        let paths = self
+            .ignored_paths
+            .iter()
+            .map(|p| crate::status::escape_for_text(p))
+            .collect::<Vec<_>>();
+        format!("; {} ignored files including {}; purge can delete them after {} days or sooner under the size limit",
+            self.ignored_count, paths.join(", "), KEEP_LANDED_DAYS)
+    }
+}
+
+fn ignored(path: &Path) -> Result<(usize, Vec<String>)> {
+    let names = super::close::names(path, WorktreeOp::Untracked { ignored: true })?;
+    Ok((names.len(), names.iter().take(10).map(|p| p2s(p)).collect()))
+}
+
+fn inspect_landed(ctx: &Ctx, change: &super::store::Change, path: &Path) -> Result<()> {
     let place = super::close::place(ctx, change)?;
     let Some((ws, admin)) = place.here() else {
         return Err(Refusal::failed("worktree disappeared"));
@@ -604,6 +626,11 @@ fn check_landed(ctx: &Ctx, change: &super::store::Change, path: &Path) -> Result
     {
         return Err(Refusal::failed("change or worktree head moved"));
     }
+    Ok(())
+}
+
+fn check_landed(ctx: &Ctx, change: &super::store::Change) -> Result<()> {
+    let place = super::close::place(ctx, change)?;
     super::close::preflight(ctx, change, &place, false, true)?;
     Ok(())
 }
@@ -627,7 +654,13 @@ pub(crate) fn landed_folders(root: &Path) -> Vec<LandedFolder> {
         {
             continue;
         }
-        let blocker = check_landed(&ctx, &change, &path)
+        let mut ignored_count = 0;
+        let mut ignored_paths = Vec::new();
+        let blocker = inspect_landed(&ctx, &change, &path)
+            .and_then(|_| {
+                (ignored_count, ignored_paths) = ignored(&path)?;
+                check_landed(&ctx, &change)
+            })
             .err()
             .map(|e| format!("{}: {}", e.code, e.message));
         rows.push(LandedFolder {
@@ -636,6 +669,8 @@ pub(crate) fn landed_folders(root: &Path) -> Vec<LandedFolder> {
             head: change.head.to_string(),
             record: change.meta_oid.map(|id| id.to_string()).unwrap_or_default(),
             bytes: size_of(&path, 0).0,
+            ignored_count,
+            ignored_paths,
             blocker,
         });
     }
@@ -660,7 +695,11 @@ pub(crate) fn move_landed(
         {
             return Err(Refusal::failed("change moved since the plan"));
         }
-        check_landed(&ctx, &change, &path)?;
+        inspect_landed(&ctx, &change, &path)?;
+        check_landed(&ctx, &change)?;
+        if ignored(&path)? != (folder.ignored_count, folder.ignored_paths.clone()) {
+            return Err(Refusal::failed("ignored files changed since the plan"));
+        }
         let target = fresh_path(&ctx, &folder.id)?;
         fs::create_dir_all(dir(&ctx))?;
         if let Err(why) = relocate(&ctx, &path, &target) {

@@ -13,7 +13,10 @@ bring it back before `stw change purge --apply` deletes the entry. `stw tidy res
 
 The plan and apply JSON use schema version 3. A repository with landed folders has `landed_worktrees`.
 Each plan entry names `id`, `path`, `bytes`, `head`, `record` and `blocker` (null when eligible).
-Apply reports `path`, `action` and `reason`. A saved plan without a matching id, path and closing record
+Apply reports `path`, `action` and `reason`. Both commands include `ignored_count` and the first ten paths in
+`ignored_paths`. Purge can delete ignored files after three days, or sooner under the size limit.
+When landed folders are present, plan counts eligible moves in `summary.landed_to_trash` and apply counts completed
+moves in `summary.trashed`. Skips and failures include these folders. A saved plan without a matching id, path, head and closing record
 leaves the folder in place.
 
 ## A ref that cannot be read

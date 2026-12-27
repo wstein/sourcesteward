@@ -1103,10 +1103,22 @@ pub fn to_json(root: &str, gh: &GithubState, plans: &[RepoPlan]) -> Value {
         })
         .collect();
     let (d, w, r, k) = summary(plans);
-    json!({"schema_version": 3, "command": "tidy-plan", "read_only": true, "root": root,
+    let mut doc = json!({"schema_version": 3, "command": "tidy-plan", "read_only": true, "root": root,
            "engine": engine(),
            "github": gh.client.is_some(), "github_auth": jopt(gh.client.as_ref().map(|c| c.source.label())), "github_note": jopt(gh.note.as_deref()), "repos": repos,
-           "summary": {"delete": d, "delete_with_worktree": w, "review": r, "keep": k, "similar": similar_count(plans), "rebase": rebase_count(plans)}})
+           "summary": {"delete": d, "delete_with_worktree": w, "review": r, "keep": k, "similar": similar_count(plans), "rebase": rebase_count(plans)}});
+    if plans.iter().any(|r| !r.landed.is_empty()) {
+        doc["summary"]["landed_to_trash"] = json!(landed_count(plans));
+    }
+    doc
+}
+
+fn landed_count(plans: &[RepoPlan]) -> usize {
+    plans
+        .iter()
+        .flat_map(|p| &p.landed)
+        .filter(|f| f.blocker.is_none())
+        .count()
 }
 
 /// A value in percent with one decimal, as a JSON number.
@@ -1291,7 +1303,7 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
                 esc(&folder.id),
                 folder.bytes,
                 esc(&folder.path),
-                action
+                action + &folder.warning()
             );
         }
         if p.base.is_none() {
@@ -1362,6 +1374,12 @@ fn render_with(plans: &[RepoPlan], all: bool, explain: bool) -> String {
         if !any {
             out += "  nothing to clean\n";
         }
+    }
+    if plans.iter().any(|p| !p.landed.is_empty()) {
+        out += &format!(
+            "{} landed worktrees to move to trash\n",
+            landed_count(plans)
+        );
     }
     let (d, w, r, k) = summary(plans);
     let (similar, rebase) = (similar_count(plans), rebase_count(plans));

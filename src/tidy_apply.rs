@@ -199,15 +199,16 @@ pub fn read_plan_file(path: &Path) -> Result<Vec<(String, Vec<Planned>)>> {
         };
         let mut list = Vec::new();
         for folder in r["landed_worktrees"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(record), Some(path)) = (
+            if let (Some(id), Some(record), Some(path), Some(head)) = (
                 folder["id"].as_str(),
                 folder["record"].as_str(),
                 folder["path"].as_str(),
+                folder["head"].as_str(),
             ) {
                 if folder["blocker"].is_null() {
                     list.push(Planned {
                         branch: id.to_string(),
-                        commit: record.to_string(),
+                        commit: format!("{head}:{record}"),
                         kind: Kind::Landed,
                         worktree: Some(path.to_string()),
                     });
@@ -279,7 +280,7 @@ pub struct ApplyRepo {
     pub branches: Vec<BranchResult>,
     pub worktrees: Vec<ItemResult>,
     pub registrations: Vec<ItemResult>,
-    pub landed: Vec<ItemResult>,
+    pub landed: Vec<(ItemResult, crate::change::LandedFolder)>,
     /// The `.worktrees/` line in `<common dir>/info/exclude`: `added`, `present` or `failed`.
     pub exclude: Option<ItemResult>,
 }
@@ -290,7 +291,7 @@ impl ApplyRepo {
             || self.branches.iter().any(|b| b.action == "failed")
             || self.worktrees.iter().any(|b| b.action == "failed")
             || self.registrations.iter().any(|b| b.action == "failed")
-            || self.landed.iter().any(|b| b.action == "failed")
+            || self.landed.iter().any(|(b, _)| b.action == "failed")
             || self.exclude.as_ref().is_some_and(|e| e.action == "failed")
     }
 }
@@ -544,7 +545,7 @@ pub fn apply_repo(
                 entries.iter().any(|entry| {
                     entry.kind == Kind::Landed
                         && entry.branch == folder.id
-                        && entry.commit == folder.record
+                        && entry.commit == format!("{}:{}", folder.head, folder.record)
                         && entry.worktree.as_deref() == Some(&folder.path)
                 })
             });
@@ -564,12 +565,15 @@ pub fn apply_repo(
                     Err(why) => ("failed", why),
                 }
             };
-            res.landed.push(ItemResult {
-                path: folder.path.clone(),
-                branch: None,
-                action,
-                reason,
-            });
+            res.landed.push((
+                ItemResult {
+                    path: folder.path.clone(),
+                    branch: None,
+                    action,
+                    reason,
+                },
+                folder.clone(),
+            ));
         }
     }
     res
@@ -931,7 +935,18 @@ pub fn apply_summary(list: &[ApplyRepo]) -> (usize, usize, usize) {
             .filter(|b| b.action == a)
             .count()
     };
-    (c("deleted"), c("skipped"), c("failed"))
+    (
+        c("deleted"),
+        c("skipped") + folder_count(list, "skipped"),
+        c("failed") + folder_count(list, "failed"),
+    )
+}
+
+fn folder_count(list: &[ApplyRepo], action: &str) -> usize {
+    list.iter()
+        .flat_map(|r| &r.landed)
+        .filter(|(result, _)| result.action == action)
+        .count()
 }
 
 pub fn apply_to_json(root: &str, run: &str, list: &[ApplyRepo]) -> Value {
@@ -955,15 +970,24 @@ pub fn apply_to_json(root: &str, run: &str, list: &[ApplyRepo]) -> Value {
                    "exclude": r.exclude.as_ref().map(item).unwrap_or(Value::Null),
                    "stale_worktree_registrations": r.registrations.iter().map(item).collect::<Vec<_>>()});
             if !r.landed.is_empty() {
-                 row["landed_worktrees"] = r.landed.iter().map(item).collect::<Vec<_>>().into();
+                 row["landed_worktrees"] = r.landed.iter().map(|(entry, folder)| {
+                     let mut doc = item(entry);
+                     doc["ignored_count"] = json!(folder.ignored_count);
+                     doc["ignored_paths"] = json!(folder.ignored_paths);
+                     doc
+                 }).collect::<Vec<_>>().into();
             }
             row
         })
         .collect();
     let (d, s, f) = apply_summary(list);
-    json!({"schema_version": 3, "command": "tidy-apply", "read_only": false, "run": run,
+    let mut doc = json!({"schema_version": 3, "command": "tidy-apply", "read_only": false, "run": run,
            "root": root, "engine": engine(), "repos": repos,
-           "summary": {"deleted": d, "skipped": s, "failed": f}})
+           "summary": {"deleted": d, "skipped": s, "failed": f}});
+    if list.iter().any(|r| !r.landed.is_empty()) {
+        doc["summary"]["trashed"] = json!(folder_count(list, "trashed"));
+    }
+    doc
 }
 
 pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
@@ -1001,12 +1025,12 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
                 esc(&e.reason)
             );
         }
-        for w in &r.landed {
+        for (w, folder) in &r.landed {
             out += &format!(
                 "  {:<12} landed {} {}\n",
                 w.action,
                 esc(&w.path),
-                esc(&w.reason)
+                esc(&w.reason) + &folder.warning()
             );
         }
         for w in r.worktrees.iter().chain(&r.registrations) {
@@ -1027,6 +1051,9 @@ pub fn apply_render_human(run: &str, list: &[ApplyRepo]) -> String {
         }
     }
     let (d, s, f) = apply_summary(list);
+    if list.iter().any(|r| !r.landed.is_empty()) {
+        out += &format!("{} trashed, ", folder_count(list, "trashed"));
+    }
     out += &format!("{d} deleted, {s} skipped, {f} failed (run {run})\n");
     out
 }

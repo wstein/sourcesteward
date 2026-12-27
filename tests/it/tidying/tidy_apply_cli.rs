@@ -647,3 +647,113 @@ fn tidy_moves_only_clean_landed_worktrees_and_reopen_restores_them() {
     assert_eq!(back["from"], "trash");
     assert!(ws.join("done").is_file());
 }
+
+#[test]
+fn saved_landed_plan_reports_ignored_files_and_respects_the_record_and_blockers() {
+    use crate::changes::change::{commit, git, json as change, start};
+    let fx = crate::changes::change_close::repo();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "tracked", "content", "done");
+    change(&ws, &["land", &id], 0);
+    std::fs::write(ws.join(".env"), "private").unwrap();
+    std::fs::write(ws.join("build.log"), "log").unwrap();
+    let home = scratch();
+    let file = home.path().join("saved");
+    let run = |cmd, as_json: bool, plan: Option<&Value>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_stw"));
+        c.fixture_env_clear()
+            .env("HOME", home.path())
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .current_dir(&fx.path)
+            .args(["tidy", cmd, "--offline", "--root", &path_str(&fx.path)]);
+        if as_json {
+            c.arg("--json");
+        }
+        if let Some(doc) = plan {
+            std::fs::write(&file, doc.to_string()).unwrap();
+            c.arg(&file);
+        }
+        let result = c.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        if as_json {
+            json(&result)
+        } else {
+            Value::String(String::from_utf8(result.stdout).unwrap())
+        }
+    };
+    let plan = run("plan", true, None);
+    let warning = |doc: &Value| {
+        let row = &doc["repos"][0]["landed_worktrees"][0];
+        assert_eq!(row["ignored_count"], 2, "{doc}");
+        assert_eq!(
+            row["ignored_paths"],
+            serde_json::json!([".env", "build.log"])
+        );
+    };
+    warning(&plan);
+    assert_eq!(plan["summary"]["landed_to_trash"], 1);
+    let text = run("plan", false, None);
+    for marker in ["2 ignored", ".env", "build.log", "3 days"] {
+        assert!(text.as_str().unwrap().contains(marker), "{text}");
+    }
+    for key in ["record", "path", "id", "head"] {
+        let mut changed = plan.clone();
+        changed["repos"][0]["landed_worktrees"][0][key] = Value::String("different".to_string());
+        let response = run("apply", true, Some(&changed));
+        assert_eq!(response["summary"]["skipped"], 1, "{response}");
+        assert!(ws.is_dir());
+    }
+    std::fs::write(ws.join("edit"), "wip").unwrap();
+    let blocked = run("plan", true, None);
+    assert_eq!(blocked["summary"]["landed_to_trash"], 0);
+    std::fs::remove_file(ws.join("edit")).unwrap();
+    let skipped = run("apply", true, Some(&blocked));
+    assert_eq!(skipped["summary"]["skipped"], 1, "{skipped}");
+    assert!(ws.is_dir());
+    git(&ws, &["checkout", "-q", "--detach", "HEAD^"]);
+    let moved = run("apply", true, Some(&plan));
+    assert_eq!(moved["summary"]["skipped"], 1, "{moved}");
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    // Make the checkout dirty after the initial status call but before the locked check.
+    let bin = scratch();
+    let path = crate::changes::change::fake_git_wrapping(
+        bin.path(),
+        "status --porcelain",
+        "",
+        &format!("echo local > '{}/new-draft'", ws.display()),
+    );
+    let failed = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("HOME", home.path())
+        .env("PATH", path)
+        .current_dir(&fx.path)
+        .args([
+            "tidy",
+            "apply",
+            "--offline",
+            "--root",
+            &path_str(&fx.path),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let report = json(&failed);
+    assert_eq!(report["summary"]["failed"], 1, "{report}");
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(report.to_string().contains("uncommitted-work"), "{report}");
+    assert_eq!(
+        std::fs::read_to_string(ws.join("new-draft")).unwrap(),
+        "local\n"
+    );
+    std::fs::remove_file(ws.join("new-draft")).unwrap();
+    let applied = run("apply", true, Some(&plan));
+    warning(&applied);
+    assert_eq!(applied["summary"]["trashed"], 1, "{applied}");
+    change(&fx.path, &["reopen", &id], 0);
+    assert_eq!(std::fs::read_to_string(ws.join(".env")).unwrap(), "private");
+    change(&ws, &["land", &id], 0);
+    let text = run("apply", false, None);
+    for marker in ["2 ignored", ".env", "build.log", "3 days", "1 trashed"] {
+        assert!(text.as_str().unwrap().contains(marker), "{text}");
+    }
+}

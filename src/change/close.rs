@@ -36,7 +36,7 @@ fn run(dir: &Path, op: WorktreeOp) -> std::result::Result<String, git_runner::Gi
 }
 
 /// The NUL separated output of a git call, as bytes (a file name need not be UTF-8).
-fn names(dir: &Path, op: WorktreeOp) -> Result<Vec<PathBuf>> {
+pub(super) fn names(dir: &Path, op: WorktreeOp) -> Result<Vec<PathBuf>> {
     let out = git_runner::shared()
         .run(dir, Op::Worktree(op))
         .map_err(|e| Refusal::failed(format!("git in {}: {e}", dir.display())))?;
