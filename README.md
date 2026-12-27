@@ -41,6 +41,12 @@ first commit to landing on your main branch.
 - **Mistakes can be undone easily until they land.** `stw undo` takes back a
   rebase or a fix folded into the wrong commit.
 
+Git shows the history you chose to tell. Patch sets remember how you got there.
+A patch set is one saved version of a Change. When you amend or rebase and save
+again, the earlier versions stay on record, and `stw review status` lists them
+with the verdict each one received. This record is local: a normal clone or push
+does not carry it.
+
 The [working model](docs/working-model.md) shows the whole path of a Change.
 
 ## Use it with stock Git
