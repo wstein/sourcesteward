@@ -797,9 +797,8 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
         trash::newest(ctx, cid).filter(|entry| {
             change.status() != "landed"
                 || ctx.admin_dir(entry).is_some_and(|admin| {
-                    ctx.head_of(&admin).is_ok_and(|(head, branch)| {
-                        head == Some(change.head) && branch.is_none()
-                    })
+                    ctx.head_of(&admin)
+                        .is_ok_and(|(head, branch)| head == Some(change.head) && branch.is_none())
                 })
         })
     };
