@@ -8,11 +8,10 @@
 [![GitHub release](https://img.shields.io/github/v/release/wstein/sourcesteward?sort=semver)](https://github.com/wstein/sourcesteward/releases)
 [![License EUPL-1.2](https://img.shields.io/badge/license-EUPL--1.2-0b2545)](LICENSE)
 
-`stw` is a Rust CLI for working on Git changes before, during, and after
-review. It helps you put a late fix into the right commit, find conflicts
-before rebasing a branch stack, see how refs and commits changed, and
-hand off work without losing the difference between staged and unstaged
-changes.
+SourceSteward helps you stay in charge of a codebase that coding agents write.
+Its command-line tool, `stw`, keeps each piece of work separate, ready for
+review and easy to take back until it lands. It works on top of the Git
+repository you already have.
 
 > **Experimental software, provided without warranty.** Preview commands
 > such as `stw change absorb` and `stw restack plan` leave the repository untouched.
@@ -21,39 +20,66 @@ changes.
 
 ## Why SourceSteward?
 
-Coding agents write more code than one person can follow. SourceSteward
-makes each piece of work a Change with its own worktree, a review bound to
-the exact commits, and a fast-forward landing. You see who works on what and
-what has been reviewed, and mistakes can be undone easily until they land. It
-stays fully compatible with Git.
+Coding agents write more code than one person can follow. Git records the
+result, but it does not tell you which agent is working on what, which commits
+someone has reviewed, or whether the code changed after the review.
 
-A late fix, a rebase and a handoff each get a preview you can read, save, or
-pass to another person or agent. The same tools work in a standalone Git
-checkout or across a workspace with submodules where the command supports
-workspace scope.
+SourceSteward adds that. The unit of work is a **Change**: one task, from the
+first commit to landing on your main branch.
+
+- **Agents stay out of each other's way.** Each Change has its own worktree, so
+  several agents can work in one repository at the same time.
+- **You see what is going on.** `stw status` lists the open Changes and where
+  their reviews stand; `stw claim --list` shows who is working on which one.
+- **A review counts for the code that was reviewed.** Another agent or a person
+  reviews the exact commits. If the code changes afterwards, it needs a new
+  review. We see review as essential for the quality of agent-written code.
+  With `stw change land --reviewed`, a Change lands only after such a review
+  has approved it.
+- **History stays simple.** Landing moves the branch forward to the commits of
+  the Change and creates no merge commit.
+- **Mistakes can be undone easily until they land.** `stw undo` takes back a
+  rebase or a fix folded into the wrong commit.
+
+The [working model](docs/working-model.md) shows the whole path of a Change.
 
 ## Use it with stock Git
 
-A SourceSteward repository is an ordinary Git repository. Its commits,
-branches and worktrees are plain Git, so `git`, your editor and your forge
-keep working. There is nothing to convert, and you can stop using `stw` at any
-time; give open work a branch first, since a Change has none. You may commit
-with `git commit` in a Change; `stw change save` picks it up and adds the
-Change's `Stw-Id` line if it is missing.
+A SourceSteward repository is a Git repository. There is nothing to convert,
+and the commits you make with `stw` are normal Git commits. You can use `git`
+and `stw` side by side:
 
-What plain Git does not do: it does not apply `stw`'s checks, and a normal
-clone, fetch or push leaves out the records under `refs/stw/`.
+- Your editor, your Git client and your CI keep working.
+- You can commit in a Change with plain `git commit`; `stw change save` picks it up.
+- Teammates who do not use `stw` clone, pull and push as usual.
+
+You can go back to Git alone at any time. Landed work is already on your
+branch. An open Change has no branch of its own, so commit its work and run
+`git branch my-work` in its worktree first.
+
+Plain Git does not know about Changes and reviews: it will not stop you from
+merging unreviewed work, and a normal clone or push carries your code but not
+the review history. [What `stw` does not do](docs/what-stw-does-not-do.md)
+lists the exact limits.
 
 ## GitHub integration
 
-`stw` shows what happens on GitHub next to your local work: pull requests,
-issues and CI runs. It changes GitHub only by pushing with Git: branches and,
-on request, records. It does not open pull requests yet, and it never comments,
-marks ready, presses merge or changes settings. The owner-only `stw topic apply`
-pushes a topic branch to `main` and then deletes that branch.
+`stw` brings GitHub into the same view as your local work:
 
-GitHub is the only supported platform today. Support for Gitea and Forgejo is
-intended for later. Plain Git remotes work for the local workflow.
+- `stw status` counts open pull requests and issues for each repository.
+- `stw ci` shows the CI runs of the default branch.
+- `stw ready-check` tells you what a pull request still needs before it is ready.
+- `stw watch` reports new activity as it happens, for you or for an agent.
+
+A Change can also name the GitHub issue it works on.
+
+`stw` writes to GitHub only by pushing with Git, when you run a command that
+pushes. It does not open pull requests yet, and it never comments, marks a pull
+request ready or changes settings; use `gh` or the website for that.
+
+GitHub is the only platform with this integration today. Changes, reviews and
+landing are local and work without it. Support for further platforms such
+as Gitea and Forgejo is intended for later.
 
 ## SourceSteward 101
 
