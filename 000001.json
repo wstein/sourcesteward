@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Wait for unread messages or replies with stw message wait. A timeout exits 4 and leaves messages unread."
+  },
+  "commits": [
+    "b8eaf28d94f8b978f1e5995e5437e2b2452ec1a9",
+    "100413d34faf4f08681353e01bacc72b45837983"
+  ],
+  "head": "b8eaf28d94f8b978f1e5995e5437e2b2452ec1a9",
+  "id": "XV0N0MVKV5X95",
+  "review": {
+    "head": "b8eaf28d94f8b978f1e5995e5437e2b2452ec1a9",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
