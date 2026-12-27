@@ -92,7 +92,9 @@ head. It is refused when the change is landed or published (a reword is taken ba
 same files, as a reword leaves it, keeps changed and staged files). Another worktree is refused with
 `foreign-operation` also with `--force`.
 
-A ref that moved since (new commit, another operation) is refused with `moved-since` and nothing is written. An
+A ref that moved since normally stops undo with `moved-since` before any write. When restack changed only the
+parent link, undo keeps later facts such as labels if the record only grew and the link, base and saved head
+did not change. Redo still requires the record the undo left behind. An
 operation of another worktree is refused with `foreign-operation`; `--force` overrides only that. A branch that is
 checked out in another worktree is refused with `checked-out-elsewhere`; `--force` does not override it. Only the ref
 moves back, unless the operation moved index and files (`sync`): then `git reset --keep` runs in that worktree and a
@@ -411,8 +413,11 @@ fn answers(repo: &gix::Repository, target: &Record, resume: &Record) -> bool {
                     && u.kind == t.kind
                     && (!matches!(u.kind, Some(RefKind::Head | RefKind::Stand))
                         || u.worktree == t.worktree)
-                    && (same(&u.before, &t.after) || same(&u.before, &t.before))
-                    && same(&u.after, &t.before)
+                    && ((same(&u.before, &t.after) || same(&u.before, &t.before))
+                        && same(&u.after, &t.before)
+                        || (target.command == "restack"
+                            && u.kind == Some(RefKind::Meta)
+                            && restores_link(repo, t, u)))
             })
         })
 }
@@ -600,6 +605,20 @@ fn base_command_of(records: &[Record], cmd: Cmd, target: &Record) -> Result<Stri
     }
 }
 
+/// A resumed undo must restore the exact link edit with the same later facts.
+fn restores_link(repo: &gix::Repository, target: &RefChange, undo: &RefChange) -> bool {
+    let (Some(before), Some(after), Some(current), Some(wanted)) =
+        (&target.before, &target.after, &undo.before, &undo.after)
+    else {
+        return false;
+    };
+    let Some(bytes) = restore_link(repo, before, after, current) else {
+        return false;
+    };
+    gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes)
+        .is_ok_and(|oid| oid.to_string() == *wanted)
+}
+
 /// A record-only restack appended one follows fact. Keep later facts when
 /// undoing that edit, but refuse a different link or a rewritten history.
 fn restore_link(
@@ -628,7 +647,10 @@ fn restore_link(
         return None;
     }
     let later = live_facts.as_array()?.strip_prefix(changed.as_slice())?;
-    if later.iter().any(|fact| fact["k"] == "follows") {
+    if later
+        .iter()
+        .any(|fact| matches!(fact["k"].as_str(), Some("follows" | "base" | "edge")))
+    {
         return None;
     }
     live["facts"] = old_facts;
@@ -866,7 +888,7 @@ fn plan_for(
         if current != was
             && current != now_wanted
             && resume.is_none()
-            && base_command == "restack"
+            && target.command == "restack"
             && e.kind == Some(RefKind::Meta)
         {
             if let (Some(before), Some(after), Some(live)) = (&now_wanted, &was, &current) {

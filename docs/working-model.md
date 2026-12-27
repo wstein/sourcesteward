@@ -182,7 +182,10 @@ error too). The failed check makes `land` refuse.
 
 `stw undo` takes back the newest operation of `sync`, `tidy`, `absorb`, `restack`, `change commit`, `change absorb`,
 `change rewrite reword` or `change save` in
-the current worktree, or the one named by its ID; `stw redo` puts it back. A ref that moved since is refused. `--dry-run` shows the plan. `stw oplog
+the current worktree, or the one named by its ID; `stw redo` puts it back. A moved ref normally stops undo with
+`moved-since`. When `restack --onto` changed only the parent link, undo keeps later additions such as labels
+if the record only grew and the link, base and saved head stayed in place. Redo still requires the record the undo
+left behind. `--dry-run` shows the plan. `stw oplog
 operations` lists the journal. A saved stand of a Change comes back as a new commit that needs its own review. The closing
 of a Change is not in the journal: `stw change reopen ID` is its way back. See
 [Branch cleanup and recovery](cleanup-and-recovery.md).

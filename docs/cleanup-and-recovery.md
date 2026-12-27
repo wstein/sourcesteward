@@ -85,7 +85,9 @@ Pass the full ref as `stw change recover ID REF` to choose another pin or break 
 After verifying and saving the edits, `stw change recover ID --drop REF` removes that pin only.
 See [Recover tracked edits](worktrees-and-handoff.md#carry-local-edits-across-a-rebase-or-restack).
 
-- Every ref must still stand where the operation left it, else `moved-since` and nothing is written.
+- A moved ref normally stops undo with `moved-since`. When `restack --onto` changed only the parent link,
+  undo keeps later additions such as labels if the record only grew and the link, base and saved head stayed
+  in place. Redo still requires the record the undo left behind.
 - An operation of another worktree is `foreign-operation`; `--force` overrides only that. A branch checked out in
   another worktree is `checked-out-elsewhere`; `--force` does not override it.
 - Only the ref moves back, unless the operation moved index and files too (`sync`): then `git reset --keep` runs and a

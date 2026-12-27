@@ -589,6 +589,107 @@ fn onto_can_change_just_the_record_and_undo_it() {
 }
 
 #[test]
+fn a_link_undo_resumes_with_the_later_label() {
+    for point in ["after-prepare", "after-refs"] {
+        let fx = fixture();
+        let (a, first) = saved(&fx, "lower", None);
+        git(&fx.path, &["branch", "side", &first]);
+        let (b, _) = saved(&fx, "upper", Some(&first));
+        let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
+        change(
+            &fx.path,
+            &["label", &b, "add", "later", "--agent", "human"],
+            0,
+        );
+        let stopped = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_UNDO_KILL_AT", point)
+            .env("STW_ACTOR", "terra-1")
+            .args(["undo", moved["operation"].as_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(stopped.status.code(), None, "{stopped:?}");
+        super::local_review_autocarry::run(&fx.path, "terra-1", &["undo"], 0);
+        assert_eq!(follows(&fx, &b), on(&a, "recorded"));
+        assert_eq!(
+            change(&fx.path, &["show", &b], 0)["change"]["labels"],
+            json!(["later"])
+        );
+        super::local_review_autocarry::run(&fx.path, "terra-1", &["redo"], 0);
+        assert_eq!(follows(&fx, &b), branch("refs/heads/side", "recorded"));
+    }
+}
+
+#[test]
+fn a_later_parent_or_base_blocks_an_old_link_undo() {
+    for replay in [false, true] {
+        let fx = fixture();
+        let (_, first) = saved(&fx, "lower", None);
+        git(&fx.path, &["branch", "side", &first]);
+        git(&fx.path, &["branch", "another", &first]);
+        let (b, _) = saved(&fx, "upper", Some(&first));
+        let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
+        if replay {
+            git(&fx.path, &["checkout", "-q", "side"]);
+            commit(&fx.path, "later", "later\n", "Advance side");
+            git(&fx.path, &["checkout", "-q", "main"]);
+            change(&fx.path, &["restack", &b], 0);
+        } else {
+            change(&fx.path, &["restack", &b, "--onto", "another"], 0);
+        }
+        let before = record(&fx, &b);
+        let refused = super::local_review_autocarry::run(
+            &fx.path,
+            "terra-1",
+            &["undo", moved["operation"].as_str().unwrap()],
+            1,
+        );
+        assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
+        assert_eq!(record(&fx, &b), before);
+    }
+}
+
+#[test]
+fn a_link_undo_refuses_a_rewritten_record_or_a_multi_fact_edit() {
+    for rewrite_history in [true, false] {
+        let fx = fixture();
+        let (_, first) = saved(&fx, "lower", None);
+        git(&fx.path, &["branch", "side", &first]);
+        let (b, _) = saved(&fx, "upper", Some(&first));
+        let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
+        let id = moved["operation"].as_str().unwrap();
+        if rewrite_history {
+            rewrite(&fx, &b, |facts| facts[0]["at"] = json!(1));
+        } else {
+            // Simulate an older run that journaled another fact together with the link.
+            change(
+                &fx.path,
+                &["label", &b, "add", "first", "--agent", "human"],
+                0,
+            );
+            let name = format!("refs/stw/changes/{b}/meta");
+            let tip = git(&fx.path, &["rev-parse", &name]);
+            let path = fx
+                .path
+                .join(".git/stw/journal")
+                .join(format!("{id}.refs.json"));
+            let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            doc["refs"][0]["after"] = json!(tip);
+            fs::write(path, doc.to_string()).unwrap();
+            change(
+                &fx.path,
+                &["label", &b, "add", "next", "--agent", "human"],
+                0,
+            );
+        }
+        let before = record(&fx, &b);
+        let refused = super::local_review_autocarry::run(&fx.path, "terra-1", &["undo", id], 1);
+        assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
+        assert_eq!(record(&fx, &b), before);
+    }
+}
+
+#[test]
 fn repair_finds_the_parent_after_a_manual_rebase_and_refuses_two_matching_targets() {
     let fx = fixture();
     let (a, first) = saved(&fx, "lower", None);
