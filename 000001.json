@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "fd3da3e4f41cc0776c04b8204603b66b776279ab",
+    "362a93b9716f7da5b7d0b3be841b261a678272ea"
+  ],
+  "head": "fd3da3e4f41cc0776c04b8204603b66b776279ab",
+  "id": "JKBHK0GR5M80P",
+  "review": {
+    "head": "fd3da3e4f41cc0776c04b8204603b66b776279ab",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
