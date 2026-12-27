@@ -45,7 +45,7 @@ Last reviewed: 2026-12-27.
 
 | Idea | Reason |
 | --- | --- |
-| A repository model of its own (jj style) | Decision of 2026-11-11: Git stays the model. The planned conflict workflow uses formulas in STW data and materialized marker text in Git commits. |
+| A repository model of its own (jj style) | Decision of 2026-11-11: Git stays the model. The conflict workflow uses formulas in STW data and materialized marker text in Git commits. |
 | In-memory rerere in the replay | [Decision 7 and its update](docs/migration-plan.md#conflict-workflow-decision-2026-12-20): Git rerere is used only during explicit `stw change resolve`, with command-local configuration. |
 | Automatic sparse worktrees | Sparse checkout is [not covered by tests](docs/development.md) and is refused by `stw oplog undo --keep`. |
 | Rule filtering by path glob | It belongs to the agent rules, not to a Git tool. |
@@ -69,7 +69,7 @@ Open proposals, not scheduled into a milestone (decision of 2026-11-28: `stw` ta
 
 Intended without a version: support for Gitea and Forgejo. Today `stw` supports GitHub. An operation log for plain Git commits beyond the existing `stw oplog` commands may also come later.
 
-Decided work without a milestone: branch interop, a bound remote branch with lease, `stw change import` of a branch or pull request, a pull request layer and stack publish. Not built.
+Decided work without a milestone: branch interop: a bound remote branch with lease, `stw change import` of a branch or pull request, a pull request layer and stack publish. Not built.
 
 Open for the owner: whether using GitButler crates or the `but` binary is a Competing Use under its license (FSL-1.1-MIT; a legal question) and whether GitButler becomes a supported target. Sources: [Cargo.toml](https://raw.githubusercontent.com/gitbutlerapp/gitbutler/master/Cargo.toml), [LICENSE.md](https://raw.githubusercontent.com/gitbutlerapp/gitbutler/master/LICENSE.md).
 
