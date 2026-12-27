@@ -42,7 +42,7 @@ pub(super) fn abandon(
         }
     }
     let update = close::unsaved(ctx, &change, &place)?;
-    let removal = close::preflight(ctx, &update.change, &place, discard)?;
+    let removal = close::preflight(ctx, &update.change, &place, discard, true)?;
     let uncommitted = removal.uncommitted.clone();
     let way_back = format!("stw change reopen {cid}");
     let kept: Vec<String> = update

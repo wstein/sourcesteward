@@ -1,4 +1,4 @@
-//! Closing a change (`abandon`, and the end of `land`) and the way back (`reopen`). Closing moves the whole
+//! Closing a change (`abandon`, and the end of `land`) and the way back (`reopen`). Abandoning moves the whole
 //! worktree to the trash (`.worktrees/.trash/<id>-<date>`, see `trash.rs`) with `git worktree move`; nothing
 //! is copied or deleted, and a run that fails or is interrupted moves it back. Every refusal that can be
 //! known comes before the first change. Closings of older versions left copies of the ignored files in
@@ -135,6 +135,8 @@ pub fn unsaved(ctx: &Ctx, change: &Change, place: &Place) -> Result<edges::Updat
     Ok(update)
 }
 
+const KEPT: &str = "worktree kept";
+
 /// What `preflight` found out.
 #[derive(Default)]
 pub struct Removal {
@@ -144,7 +146,13 @@ pub struct Removal {
 }
 
 /// Every refusal of closing that can be known before anything changes.
-pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, discard: bool) -> Result<Removal> {
+pub fn preflight(
+    ctx: &Ctx,
+    change: &Change,
+    place: &Place,
+    discard: bool,
+    moving: bool,
+) -> Result<Removal> {
     let Some((ws, admin)) = place.here() else {
         return Ok(Removal {
             process_check: "no worktree",
@@ -154,9 +162,10 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, discard: bool) -> Re
     let cid = &change.id;
     let look = format!("stw change show {cid}");
     let refuse = |code, message: String| Err(Refusal::new(code, message, look.clone()));
-    if std::env::current_dir()
-        .and_then(|d| d.canonicalize())
-        .is_ok_and(|d| d.starts_with(ws))
+    if moving
+        && std::env::current_dir()
+            .and_then(|d| d.canonicalize())
+            .is_ok_and(|d| d.starts_with(ws))
     {
         return Err(Refusal::new(
             "caller-in-worktree",
@@ -231,6 +240,12 @@ pub fn preflight(ctx: &Ctx, change: &Change, place: &Place, discard: bool) -> Re
                 shown.join(", ")
             ),
         );
+    }
+    if !moving {
+        return Ok(Removal {
+            process_check: KEPT,
+            uncommitted: Vec::new(),
+        });
     }
     let (running, process_check) = processes_in(ws);
     if !running.is_empty() {
@@ -438,6 +453,11 @@ impl Closed {
                 trash.display()
             ));
         }
+        if self.process_check == KEPT {
+            out.push_str(
+                "worktree stays in place; use stw tidy apply to move it to the trash later\n",
+            );
+        }
         if !self.unlisted.is_empty() {
             out.push_str(&format!(
                 "possibly work of this change, not listed as landed (no Stw-Id line): {}\n",
@@ -531,6 +551,8 @@ pub fn close(
                 format!("stw change show {cid}"),
             ));
         }
+    }
+    if let Some((ws, _)) = place.here().filter(|_| ending.status != "landed") {
         let to = trash::fresh_path(ctx, &cid)?;
         fs::create_dir_all(trash::dir(ctx))?;
         if let Err(why) = trash::relocate(ctx, ws, &to) {
@@ -617,7 +639,7 @@ pub fn close(
     ctx.save_local(&cid, &change.local)?;
     Ok(Closed {
         process_check: removal.process_check,
-        worktree_removed: place.here().is_some(),
+        worktree_removed: trashed.is_some(),
         trash: trashed.map(|(_, to)| to),
         expires_at,
         recovery_ref: format!("{CLOSED}{cid}/head"),
@@ -720,8 +742,20 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
     }
     // an earlier `reopen` that did not finish may have left the folder
     let found = path.symlink_metadata().ok();
-    let mut resume = false;
-    if let Some(found) = &found {
+    let retained = change.status() == "landed"
+        && matches!(
+            ctx.worktree_state(change),
+            super::store::Worktree::Ok { .. }
+        );
+    if retained && fresh {
+        return Err(Refusal::new(
+            "worktree-exists",
+            format!("{} already holds the landed change", path.display()),
+            format!("stw change reopen {cid}"),
+        ));
+    }
+    let mut resume = retained;
+    if let Some(found) = found.as_ref().filter(|_| !retained) {
         let ours = change.local.contains_key("reopening")
             && found.is_dir()
             && !path.join(".git").is_dir()
@@ -798,6 +832,7 @@ pub fn reopen(ctx: &Ctx, change: &Change, dry_run: bool, fresh: bool) -> Result<
         from: match (&in_trash, &copy, resume) {
             (Some(_), ..) => "trash",
             (None, Some(_), _) => "ignored-copy",
+            _ if retained => "in-place",
             (None, None, true) => "unfinished-reopen",
             _ => "fresh",
         },

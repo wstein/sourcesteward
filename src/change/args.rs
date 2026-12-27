@@ -263,7 +263,7 @@ pub(super) enum ChangeCommand {
         #[arg(long)]
         abort: bool,
     },
-    /// Changes the repository: move the target to the work of a change (fast-forward only) and close it
+    /// Changes the repository: fast-forward the target and close the change in place. Its worktree stays until stw tidy apply
     Land {
         /// Land this Change and all open Changes below it bottom first, requiring CLEAR on every exact range
         #[arg(long, conflicts_with_all = ["reviewed", "check", "changelog", "changelog_skip"])]

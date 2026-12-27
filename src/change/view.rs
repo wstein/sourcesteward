@@ -61,7 +61,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "first_commit": change.value("first"),
         "predecessors": predecessors,
         "worktree": ctx.worktree_of(change).map(|p| p2s(&p)),
-        "worktree_state": worktree.label(),
+        "worktree_state": if change.closed && change.status() == "landed" && matches!(worktree, Worktree::Ok { .. }) { "landed" } else { worktree.label() },
         "slot": change.slot(),
         "unsaved_head": unsaved.map(|u| u.to_string()),
         "published": change.published(),

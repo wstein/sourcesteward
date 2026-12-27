@@ -52,7 +52,11 @@ pub(super) fn require_open(change: &Change) -> Result<()> {
         return Err(Refusal::new(
             "change-closed",
             format!("change {} is {}", change.id, change.status()),
-            format!("stw change reopen {}", change.id),
+            if change.status() == "landed" {
+                "stw change start".to_string()
+            } else {
+                format!("stw change reopen {}", change.id)
+            },
         ));
     }
     Ok(())

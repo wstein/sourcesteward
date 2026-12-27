@@ -198,7 +198,7 @@ undo named by its ID (`stw redo ID`; the ID is printed by `stw undo` and listed 
 
 ## Closed Change worktrees: the trash
 
-`stw change land` and `stw change abandon` close a Change by moving its worktree, with everything in it, to
+`stw change land` keeps the worktree in place until `stw tidy apply`. `stw change abandon` moves the worktree, with everything in it, to
 `<repo>/.worktrees/.trash/<id>-<date>` (`git worktree move`, so the Git registration follows the folder). `<date>` is
 the UTC time of the closing as `YYYYMMDDThhmmssZ`: it sorts as text, and a Change that is closed, reopened and closed
 again has one entry per closing. A name that is taken gets `-1`, `-2`, ... Nothing is copied and nothing is deleted;

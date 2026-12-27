@@ -62,7 +62,7 @@ fn land_fast_forwards_the_checked_out_main_and_closes() {
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
     // the unrelated local edit stays, and nothing else differs
     assert_eq!(status(&fx.path), "M a");
-    assert!(!ws.exists() && !live(&fx, &id));
+    assert!(ws.is_dir() && !live(&fx, &id));
     assert_eq!(
         git(&fx.path, &["branch", "--format=%(refname)"]),
         "refs/heads/main"
@@ -345,7 +345,7 @@ fn land_fast_forwards_a_target_that_is_behind_upstream_and_closes() {
     assert_eq!(doc["moved_to"], head.as_str());
     assert_eq!(main_head(&fx), head);
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
-    assert!(!ws.exists() && !live(&fx, &id));
+    assert!(ws.is_dir() && !live(&fx, &id));
     assert_eq!(git(&fx.path, &["rev-parse", "origin/main"]), head);
 
     // checked out nowhere: the ref moves with a compare-and-swap
@@ -355,7 +355,7 @@ fn land_fast_forwards_a_target_that_is_behind_upstream_and_closes() {
     let doc = json(&fx.path, &["land", &id, "--into", "release"], 0);
     assert_eq!(doc["via"], "ref update", "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", "release"]), head);
-    assert!(!ws.exists() && !live(&fx, &id));
+    assert!(ws.is_dir() && !live(&fx, &id));
     assert_ne!(main_head(&fx), head);
 }
 
@@ -752,15 +752,10 @@ fn an_interrupt_leaves_a_state_that_says_how_to_go_on() {
     json(&fx.path, &["land", &id], 0);
     assert!(!live(&fx, &id));
 
-    // while closing: the worktree is put back
+    // after the target moves: the worktree stays in place
     let (id, ws, head) = change_with(&fx, "two");
     put(&ws, ".env", "y");
-    let path = fake_git_wrapping(
-        bin.path(),
-        "worktree move",
-        "",
-        "kill -INT $PPID; sleep 0.2",
-    );
+    let path = fake_git_wrapping(bin.path(), "--ff-only", "", "kill -INT $PPID; sleep 0.2");
     let doc = json_with_path(&fx.path, &["land", &id], &path, 130);
     assert_eq!(main_head(&fx), head, "{doc}");
     assert!(live(&fx, &id));
@@ -918,16 +913,31 @@ fn local_changes_in_the_way_stay_and_are_not_stashed() {
 }
 
 #[test]
-fn land_works_from_inside_the_worktree_it_removes_only_when_the_caller_is_outside() {
-    let fx = repo();
-    let (id, ws, _) = change_with(&fx, "one");
-    let doc = json(&ws, &["land", &id], 1);
-    assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
-    assert!(ws.is_dir() && live(&fx, &id));
+fn land_works_from_inside_the_worktree_and_its_subfolder() {
+    for subdir in ["", "nested"] {
+        let fx = repo();
+        let (id, ws, head) = change_with(&fx, "one");
+        let cwd = ws.join(subdir);
+        fs::create_dir_all(&cwd).unwrap();
+        put(&ws, "build.log", "ignored");
+
+        let doc = json(&cwd, &["land", &id], 0);
+        assert_eq!(doc["worktree_removed"], false);
+        assert_eq!(fs::read_to_string(ws.join("build.log")).unwrap(), "ignored");
+        assert!(cwd.is_dir() && !live(&fx, &id));
+        assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+        let again = json(&cwd, &["land", &id], 1);
+        assert_eq!(again["error"]["code"], "change-closed");
+        let commit = json(&ws, &["commit", "-m", "late"], 1);
+        assert!(commit.to_string().contains("stw change start"), "{commit}");
+        let back = json(&ws, &["reopen", &id], 0);
+        assert_eq!(back["from"], "in-place");
+        assert!(live(&fx, &id));
+    }
 }
 
 #[test]
-fn ten_changes_leave_no_branch_and_only_their_trash_entries() {
+fn ten_changes_leave_no_branch_and_their_worktrees_in_place() {
     let fx = repo();
     for n in 0..10 {
         let (id, _, _) = change_with(&fx, &format!("f{n}"));
@@ -937,20 +947,15 @@ fn ten_changes_leave_no_branch_and_only_their_trash_entries() {
         git(&fx.path, &["branch", "--format=%(refname)"]),
         "refs/heads/main"
     );
-    // the closed worktrees are in the trash, and git knows them there
+    // the landed worktrees remain registered
     assert_eq!(git(&fx.path, &["worktree", "list"]).lines().count(), 11);
     let names: Vec<_> = fs::read_dir(fx.path.join(".worktrees"))
         .unwrap()
         .flatten()
         .map(|e| e.file_name())
         .collect();
-    assert_eq!(names, vec![std::ffi::OsString::from(".trash")]);
-    assert_eq!(
-        fs::read_dir(fx.path.join(".worktrees/.trash"))
-            .unwrap()
-            .count(),
-        10
-    );
+    assert_eq!(names.len(), 10);
+    assert!(!fx.path.join(".worktrees/.trash").exists());
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
     assert_eq!(status(&fx.path), "");
 }
@@ -1036,7 +1041,7 @@ fn a_head_ref_that_moves_during_the_move_is_not_deleted() {
     let reference = format!("refs/stw/changes/{id}/head");
     let path = fake_git_wrapping(
         bin.path(),
-        "worktree move",
+        "--ff-only",
         "",
         &format!(
             "'{}' -C '{}' update-ref {reference} {base} >&2",
@@ -1485,7 +1490,7 @@ fn leased_apply_fast_forwards_a_checked_out_target_beside_an_untouched_local_cha
     assert_eq!(fs::read_to_string(fx.path.join("one")).unwrap(), "one\n");
     assert_eq!(status(&fx.path), "M a");
     assert_eq!(git(&fx.path, &["stash", "list"]), "");
-    assert!(!ws.exists() && !live(&fx, &id));
+    assert!(ws.is_dir() && !live(&fx, &id));
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
 }
 
@@ -1615,7 +1620,7 @@ fn a_second_leased_run_after_the_fast_forward_only_closes() {
     assert_eq!(doc["moved"], false, "{doc}");
     assert_eq!(doc["proof"]["kind"], "ancestor");
     assert_eq!(main_head(&fx), head);
-    assert!(!ws.exists() && !live(&fx, &id));
+    assert!(ws.is_dir() && !live(&fx, &id));
     // a target that went past the lease without the work is still refused
     let (id2, ws2, head2) = change_with(&fx, "two");
     commit(&fx.path, "unrelated", "x\n", "moved");

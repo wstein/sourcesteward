@@ -659,8 +659,10 @@ first own commit is named in `warnings[]` (`base-older-than-first-parent`, with 
 with `--expect-head` answers `review-outdated` and names this command as the next step, and `stw review check` answers
 `several-work-heads`.
 
-`stw change land` and `stw change abandon` close a Change and leave the caller's directory alone: they refuse
-(`caller-in-worktree`) while the caller stands in the Change worktree. Closing moves the whole worktree, ignored
+Run `stw change land ID` from the Change worktree or any subdirectory. The folder stays at the landed head,
+including ignored files. Use `stw change reopen ID` to reopen it in place or `stw change start` for new work.
+After leaving the folder, `stw tidy apply` can move it to the trash.
+`stw change abandon` refuses from inside (`caller-in-worktree`). It moves the whole worktree, ignored
 files included, to `<repo>/.worktrees/.trash/<id>-<UTC date>` (for example `.../.trash/W7RX2G077QV4-20261219T101500Z`)
 with `git worktree move`; nothing is copied. The worktree stays registered with Git at its new path. `stw change
 reopen ID` moves the newest entry of that id back to `.worktrees/<id>`, so build output and local files are there
@@ -689,7 +691,7 @@ own and both named in the output (`evidence`):
   Change's commits, so such a Change stays open: close it with `stw change abandon` or `stw change land`.
 
 The record is closed by the code of `land`, as `landed`, with the proof `kind: reconcile`, `via: reconcile`, the
-target ref, the evidence and the target tip; the worktree goes to the trash and `stw change reopen` is the way back.
+target ref, the evidence and the target tip; the worktree stays in place and `stw change reopen` is the way back.
 `--dry-run` lists what would be closed and writes nothing. Warnings leave the Change open: `unsaved-work` (commits
 in the worktree that the record lacks; run `stw change save`), `uncommitted-work`, an unreadable target
 (`missing-branch`). An abandoned

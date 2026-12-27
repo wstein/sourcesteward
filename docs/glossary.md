@@ -53,7 +53,7 @@ The terms of `stw`, with one place each where the details are. A term marked **p
 - **topic branch**: the branch of a collection of Changes, which `stw topic plan` and `apply` land on `main`. The
   coupling of a topic to the branch `topic/<slug>` is **planned** for 0.12 ([roadmap](../ROADMAP.md)).
   See [Land a topic branch](worktrees-and-handoff.md#land-a-topic-branch-stw-topic-plan-and-stw-topic-apply).
-- **trash**: where `stw change land` and `abandon` move the worktree of a closed Change, so that
+- **trash**: where `stw tidy apply` and `stw change abandon` move the worktree of a closed Change, so that
   `stw change reopen` can bring it back. See [the trash](cleanup-and-recovery.md#closed-change-worktrees-the-trash).
 - **undo**: `stw undo` takes back an operation of the journal or a saved stand; `stw redo` puts it back.
   See [`stw undo`](cleanup-and-recovery.md#stw-undo).

@@ -458,7 +458,13 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
             "change"
         } else if closed.contains(dir_name) {
             change_id = Some(dir_name.to_string());
-            "closed-change"
+            if ctx.load_for_status(dir_name).is_ok_and(|change| {
+                change.status() == "landed" && matches!(ctx.worktree_state(&change), Worktree::Ok { path, .. } if path == row.dir)
+            }) {
+                "landed"
+            } else {
+                "closed-change"
+            }
         } else if branch.as_deref().is_some_and(|b| {
             ctx.reference(&format!("refs/heads/{b}"))
                 .ok()
@@ -495,7 +501,7 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
         };
         let unsaved = item.map(|r| r["workflow"]["unsaved_head"].is_string());
         let shown = match kind {
-            "trash" | "closed-change" | "missing" => true,
+            "trash" | "closed-change" | "landed" | "missing" => true,
             "integration" | "unknown" => {
                 dirty_count.is_none_or(|n| n > 0) || age.is_some_and(|d| d >= STALE_DAYS)
             }

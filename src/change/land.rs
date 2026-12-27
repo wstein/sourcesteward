@@ -1145,7 +1145,7 @@ fn land_checked(
         Default::default()
     };
     // what closing would refuse is refused before anything moves
-    let removal = close::preflight(ctx, &update.change, &place, false)?;
+    let removal = close::preflight(ctx, &update.change, &place, false, false)?;
     if !contained && !is_ancestor(&ctx.repo, old, head)? {
         plan = Some(plan_rebase(
             ctx,
@@ -1297,7 +1297,7 @@ fn land_checked(
                 };
                 ran = run_checks(ctx, cid, ws, admin, head, checks)?;
             }
-            removal = Some(close::preflight(ctx, &change, &place, false)?);
+            removal = Some(close::preflight(ctx, &change, &place, false, false)?);
             let _repository = ctx.repo_lock()?;
             if crate::signals::stopped() {
                 return Err(Refusal::interrupted());
@@ -1421,7 +1421,7 @@ fn land_checked(
         })?;
         let removal = match removal.take() {
             Some(removal) if !update.changed => removal,
-            _ => close::preflight(ctx, &change, &place, false)?,
+            _ => close::preflight(ctx, &change, &place, false, false)?,
         };
         // the record keeps the target: `change absorb` never rewrites a branch that Changes land in
         let mut recorded = proof.clone();

@@ -514,7 +514,8 @@ dirty_count, unsaved, age_days, shown}`:
 | `integration` | no Change, on a branch containing landed work (the saved Change head, its recorded landing target, or a commit with the canonical `Stw-Id` of that landed Change; a display classification only) that is not yet on local `main` (`master` if `main` is absent); without either local branch or complete evidence about its history this kind is not used | when `dirty_count` is not 0 or `age_days >= 7` |
 | `unknown` | no Change, any other branch or detached | same as `integration` |
 | `trash` | below `.worktrees/.trash/` (a closed Change) | always |
-| `closed-change` | the folder is named for a closed Change | always |
+| `landed` | the worktree of a landed Change still in place | always |
+| `closed-change` | another folder named for a closed Change | always |
 | `missing` | registered, but the folder is gone | always |
 
 `dirty_count` is read for `change` (from the item), `integration` and

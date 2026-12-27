@@ -104,7 +104,7 @@ fn a_change_that_main_has_by_fast_forward_is_closed_as_landed() {
     assert_eq!(one["target_ref"], "refs/heads/main");
     assert_eq!(one["target_tip"], head.as_str());
     assert_eq!(status_of(&fx, &id), "landed");
-    assert!(!ws.exists(), "the worktree goes to the trash as with land");
+    assert!(ws.is_dir());
     let proof = &closed_fact(&fx, &id)["proof"];
     assert_eq!(proof["kind"], "reconcile", "{proof}");
     assert_eq!(proof["via"], "reconcile");
@@ -239,7 +239,7 @@ fn an_explicit_target_replaces_the_default() {
     let one = row(&doc, &id);
     assert_eq!(one["state"], "reconciled", "{doc}");
     assert_eq!(one["target_ref"], "refs/heads/release");
-    assert!(!ws.exists());
+    assert!(ws.is_dir());
 }
 
 #[test]

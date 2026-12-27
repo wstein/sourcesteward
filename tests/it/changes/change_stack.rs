@@ -2913,8 +2913,8 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
     let fx = lines_fixture();
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     git(&fx.path, &["branch", "-f", "staging", &base]);
-    let (a, _, first) = below(&fx, "lower");
-    let (b, _, second) = above(&fx, &first, "middle");
+    let (a, lower, first) = below(&fx, "lower");
+    let (b, upper, second) = above(&fx, &first, "middle");
     let (c, _, _) = above(&fx, &second, "higher");
     let args = ["land", &b, "--stack", "--into", TARGET];
     review(&fx.path, "terra-1", &["start", &a], 0);
@@ -2952,7 +2952,9 @@ fn land_stack_preflights_every_review_then_stops_at_the_named_change() {
         assert_eq!(rejected["error"]["code"], reason);
         assert_eq!(git(&fx.path, &["show-ref"]), refs);
     }
-    let landed = change(&fx.path, &args, 0);
+    let landed = change(&upper, &args, 0);
+    assert_eq!(git(&lower, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(&upper, &["rev-parse", "HEAD"]), second);
     assert_eq!(landed["stack"], plan["stack"]);
     assert_eq!(git(&fx.path, &["rev-parse", TARGET]), second);
     change(&fx.path, &["show", &c], 0);

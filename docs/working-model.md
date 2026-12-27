@@ -24,7 +24,7 @@ The detail of each step is in [Author and check a Change](worktrees-and-handoff.
 [Review a local Change](review-and-watch.md#review-a-local-change).
 
 A Change that is no longer wanted is closed without landing: `stw change abandon ID` (optionally `--reason TEXT`).
-`stw change land` and `stw change abandon` move the worktree to a trash, and `stw change reopen ID` brings it back; see
+`stw change land` keeps the worktree in place. `stw change abandon` moves it to the trash. `stw change reopen ID` reuses the folder or brings it back; see
 [Close and reopen a Change](worktrees-and-handoff.md#close-and-reopen-a-change). Rework after a review is a new commit
 and a new `stw change save`; the saved head is the next patch set.
 

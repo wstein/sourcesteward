@@ -1023,3 +1023,15 @@ fn the_id_column_of_the_open_changes_fits_ids_of_12_and_13_characters() {
         "{text}"
     );
 }
+
+#[test]
+fn status_names_a_landed_worktree() {
+    let fx = fixture();
+    let (id, ws) = saved_change(&fx.path);
+    change(&ws, &["land", &id], 0);
+    let repo = repo_json(&fx.path);
+    let row = entry(&repo, &ws);
+    assert_eq!(row["kind"], "landed");
+    assert_eq!(row["change_id"], id);
+    assert_eq!(row["shown"], true);
+}
