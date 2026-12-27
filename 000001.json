@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "6a1320551e6f039fff0989a295f1e06ef31952d0",
+    "4232b7f0bd58a9ba37eb9a7154c17f011f2065e2"
+  ],
+  "head": "6a1320551e6f039fff0989a295f1e06ef31952d0",
+  "id": "W14YNHXC963Q1",
+  "review": {
+    "head": "6a1320551e6f039fff0989a295f1e06ef31952d0",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
