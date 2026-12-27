@@ -1004,15 +1004,81 @@ fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
             .unwrap();
         assert_eq!(edge["number"], number);
         assert_eq!(edge["command"], "save");
-        assert_eq!(edge["predecessor"], format!("{id}/2"));
+        assert_eq!(edge["predecessor"], format!("{id}/1"));
         assert_eq!(edge["base"], git(&fx.path, &["rev-parse", "main"]));
         assert!(edge["operation"].as_str().is_some_and(|id| !id.is_empty()));
         if number == 3 {
-            assert_eq!(edge["legacy_numbers"][&first], 2);
-            assert_eq!(edge["legacy_numbers"][&second], 1);
+            let frozen = doc["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["k"] == "discarded")
+                .unwrap();
+            assert_eq!(frozen["legacy_numbers"][&first], 1);
+            assert_eq!(frozen["legacy_numbers"][&second], 2);
         }
         json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
         let status = by(&fx, "author-1", &["review", "status", &id], 0);
-        assert_eq!(status["subjects"][0]["versions"][0]["ps"], 2, "{status}");
+        assert_eq!(status["subjects"][0]["versions"][0]["ps"], 1, "{status}");
     }
+}
+
+#[test]
+fn an_older_writer_continues_from_the_highest_number() {
+    let (fx, id, ws, _, _) = two_beside();
+    let mut doc = record(&fx, &id);
+    let last = doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .rev()
+        .find(|f| f["k"] == "edge")
+        .unwrap();
+    for key in ["number", "base", "predecessor", "command", "operation"] {
+        last.as_object_mut().unwrap().remove(key);
+    }
+    write_record(&fx, &id, &doc);
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    assert_eq!(status["subjects"][0]["versions"][1]["ps"], 2);
+    own(&ws, "third", "3\n", "third work");
+    let saved = stw(&fx.path, &["save", &id]);
+    assert!(saved.status.success());
+    let doc = record(&fx, &id);
+    let edge = doc["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|f| f["k"] == "edge")
+        .unwrap();
+    assert_eq!(edge["number"], 3);
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    assert_eq!(status["subjects"][0]["versions"][1]["ps"], 2);
+    let output = String::from_utf8(saved.stdout).unwrap();
+    assert!(
+        output.contains(&format!("stw undo {}", edge["operation"].as_str().unwrap())),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_review_of_the_kept_head_survives_a_discard_of_an_entire_line() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    own(&ws, "one", "1\n", "first");
+    json(&fx.path, &["save", &id], 0);
+    let first = reference(&fx, &id, "head");
+    clear(&fx, &id, &first);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    for name in ["second", "third"] {
+        own(&ws, name, name, name);
+        json(&fx.path, &["save", &id], 0);
+    }
+    let head = reference(&fx, &id, "head");
+    json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    let versions = status["subjects"][0]["versions"].as_array().unwrap();
+    let current = versions.last().unwrap();
+    assert_eq!(current["ps"], 1, "{status}");
+    assert_eq!(current["verdict"], "clear", "{status}");
 }

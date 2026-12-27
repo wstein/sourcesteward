@@ -211,7 +211,12 @@ pub(super) fn journaled(
         )
         .map_err(|e| Refusal::failed(format!("journal: {e}; nothing was saved")))?;
     journal::kill_point("save-after-journal");
-    let written = write();
+    let written = SAVE_OPERATION.with(|active| {
+        let prior = active.replace(Some(operation.clone()));
+        let written = write();
+        active.replace(prior);
+        written
+    });
     journal::kill_point("save-after-write");
     let (state, now) = match &written {
         Ok(_) => (journal::STATE_COMPLETED, Some(after)),
@@ -735,7 +740,9 @@ impl StandReturn {
             next.add_fact("base", json!({"v": base.to_string(), "why": "undo"}));
         }
         let pred = super::edges::next_pred(&change);
-        next.number_edges(&change, "undo", &crate::journal::new_id("undo"))?;
+        let (command, operation) = crate::journal::return_operation()
+            .ok_or_else(|| Refusal::failed("missing undo or redo operation".to_owned()))?;
+        next.number_edges(&change, &command, &operation)?;
         let meta = ctx.write_record(&next.meta)?;
         Ok(vec![
             (stand_ref(cid), Some(change.head), Some(to)),
@@ -825,4 +832,12 @@ impl StandReturn {
             format!("stw change show {}", self.cid),
         ))
     }
+}
+
+thread_local! {
+    static SAVE_OPERATION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn save_operation() -> Option<String> {
+    SAVE_OPERATION.with(|active| active.borrow().clone())
 }

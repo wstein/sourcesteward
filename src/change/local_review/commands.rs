@@ -865,7 +865,7 @@ fn carry_proven(
 ) -> Result<Value> {
     let msg_only = mode != Msg::No;
     let (from, to) = (old.head.to_string(), new.head.to_string());
-    if old.number >= new.number {
+    if old.position >= new.position {
         return Err(Issue::new(
             1,
             "carry-order",
@@ -978,7 +978,7 @@ fn carry_conditions(
     new: PatchSet,
 ) -> impl Fn(&Review<'_>) -> Result<()> + '_ {
     move |review| {
-        if old.number + 1 != new.number {
+        if old.position + 1 != new.position {
             return Err(Issue::new(
                 1,
                 "carry-not-adjacent",
@@ -1107,18 +1107,17 @@ fn inherit_request(ctx: &Ctx, review: &Review<'_>, ps: PatchSet, base: ObjectId)
     if !review.rows(ps.head).is_empty() {
         return Ok(Value::Null);
     }
-    let source =
-        review
-            .history
-            .iter()
-            .rev()
-            .find(|row| {
-                row["kind"] == "request"
-                    && review.subject.versions.iter().any(|version| {
-                        version.number < ps.number && text(row, "head") == version.head
-                    })
-            })
-            .ok_or_else(|| Issue::new(1, "unknown-head", "no previous request to inherit"))?;
+    let source = review
+        .history
+        .iter()
+        .rev()
+        .find(|row| {
+            row["kind"] == "request"
+                && review.subject.versions.iter().any(|version| {
+                    version.position < ps.position && text(row, "head") == version.head
+                })
+        })
+        .ok_or_else(|| Issue::new(1, "unknown-head", "no previous request to inherit"))?;
     Ok(json!({
         "state":"open", "reviewers":source["reviewers"], "deliver":source["deliver"], "inherited_from":source["head"], "title":review.title(), "note":"Inherited active request", "patch_id":policy::patch_id(ctx,base,ps.head)?,
     }))
@@ -1140,7 +1139,7 @@ fn exact(raw: &str) -> Result<ObjectId> {
 }
 
 fn require_resolving_order(resolving: PatchSet, finding: PatchSet) -> Result<()> {
-    if resolving.number < finding.number {
+    if resolving.position < finding.position {
         return Err(Issue::new(
             1,
             "not-a-version",
@@ -2010,7 +2009,7 @@ fn carried_chain_clean(
             .iter()
             .copied()
             .find(|version| version.head.to_string() == from)
-            .filter(|old| old.number < current.number)
+            .filter(|old| old.position < current.position)
         else {
             return Err(broken("the carried CLEAR has no valid chain"));
         };
@@ -2019,7 +2018,7 @@ fn carried_chain_clean(
             .versions
             .iter()
             .copied()
-            .filter(|v| old.number < v.number && v.number < current.number)
+            .filter(|v| old.position < v.position && v.position < current.position)
         {
             let view = review.overview(between);
             if view.blocking() || view.assessment.verdict == "findings" {

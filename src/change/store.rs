@@ -912,6 +912,82 @@ mod lock_tests {
     }
 }
 
+/// Replay 0.7 order until a writer fixes the numbers. Older writers can append
+/// unnumbered edges afterwards, so allocate those above the high-water mark too.
+#[derive(Default)]
+pub(super) struct PatchNumbers<'a> {
+    pub numbers: std::collections::BTreeMap<&'a str, u64>,
+    pub frozen: bool,
+    pub high: u64,
+    pub current: Option<&'a str>,
+}
+
+impl<'a> PatchNumbers<'a> {
+    pub fn read(change: &'a Change) -> Self {
+        let mut result = Self::default();
+        let reserved: std::collections::BTreeSet<_> = change
+            .facts("edge")
+            .filter_map(|edge| edge["number"].as_u64())
+            .collect();
+        let mut order = Vec::new();
+        let mut base = None;
+        for fact in change.meta["facts"].as_array().into_iter().flatten() {
+            if let Some(legacy) = fact["legacy_numbers"].as_object() {
+                for (head, number) in legacy {
+                    result
+                        .numbers
+                        .insert(head, number.as_u64().unwrap_or_default());
+                }
+                result.frozen = true;
+            }
+            match fact["k"].as_str() {
+                Some("base") => base = fact["v"].as_str(),
+                Some("edge") => {
+                    let head = fact["new"].as_str().unwrap_or_default();
+                    if matches!(fact["kind"].as_str(), Some("move" | "rewrite" | "rebase")) {
+                        base = None;
+                    }
+                    if Some(head) == base {
+                        continue;
+                    }
+                    order.push(head);
+                    let number = fact
+                        .get("number")
+                        .map(|value| {
+                            result.frozen = true;
+                            value.as_u64().unwrap_or_default()
+                        })
+                        .unwrap_or_else(|| {
+                            let mut next = result.high.saturating_add(1);
+                            while next < u64::MAX && reserved.contains(&next) {
+                                next += 1;
+                            }
+                            next
+                        });
+                    result.high = result.high.max(number);
+                    result.numbers.insert(head, number);
+                    result.current = Some(head);
+                }
+                Some("discarded") => {
+                    if let Some(to) = fact["to"].as_str() {
+                        result.current = Some(to);
+                        if !result.frozen {
+                            order.retain(|head| *head != to);
+                            order.push(to);
+                            for (index, head) in order.iter().enumerate() {
+                                result.numbers.insert(*head, index as u64 + 1);
+                            }
+                            result.high = order.len() as u64;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        result
+    }
+}
+
 impl Change {
     pub(super) fn number_edges(
         &mut self,
@@ -919,55 +995,46 @@ impl Change {
         command: &str,
         operation: &str,
     ) -> Result<()> {
-        let start = before.meta["facts"].as_array().map_or(0, Vec::len);
+        let mut remaining = before.facts("edge").count();
+        let mut discards = before.facts("discarded").count();
         let mut base = before.base()?.to_string();
-        let mut order = Vec::new();
-        let mut numbers = std::collections::BTreeMap::new();
-        let mut current = None;
-        for fact in before.meta["facts"].as_array().into_iter().flatten() {
-            match fact["k"].as_str() {
-                Some("edge") => {
-                    let head = fact["new"].as_str().unwrap_or_default();
-                    if head == base {
-                        continue;
-                    }
-                    order.push(head);
-                    if let Some(legacy) = fact["legacy_numbers"].as_object() {
-                        for (sha, number) in legacy {
-                            numbers.insert(sha.as_str(), number.as_u64().unwrap_or_default());
-                        }
-                    }
-                    if let Some(number) = fact["number"].as_u64() {
-                        numbers.insert(head, number);
-                    }
-                    current = Some(head);
-                }
-                Some("discarded") => {
-                    if let Some(to) = fact["to"].as_str() {
-                        order.retain(|head| *head != to);
-                        order.push(to);
-                        current = Some(to);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let migrate = numbers.is_empty() && !order.is_empty();
-        if migrate {
-            for (index, head) in order.into_iter().enumerate() {
-                numbers.insert(head, index as u64 + 1);
-            }
-        }
-        let mut high = numbers.values().max().copied().unwrap_or_default();
-        let mut previous = current.and_then(|head| numbers.get(head).copied());
+        let stored = PatchNumbers::read(before);
+        let mut migrate = !stored.frozen && !stored.numbers.is_empty();
+        let mut high = stored.high;
+        let mut previous = stored
+            .current
+            .and_then(|head| stored.numbers.get(head).copied());
         let Some(facts) = self.meta["facts"].as_array_mut() else {
             return Ok(());
         };
-        for index in start..facts.len() {
-            if facts[index]["k"] == "base" {
-                base = facts[index]["v"].as_str().unwrap_or_default().to_owned();
+        for index in 0..facts.len() {
+            match facts[index]["k"].as_str() {
+                Some("base") => {
+                    base = facts[index]["v"].as_str().unwrap_or_default().to_owned();
+                    continue;
+                }
+                Some("discarded") => {
+                    if discards > 0 {
+                        discards -= 1;
+                    } else if migrate {
+                        facts[index]["legacy_numbers"] = json!(stored.numbers);
+                        migrate = false;
+                    }
+                    continue;
+                }
+                Some("edge") if remaining > 0 => {
+                    remaining -= 1;
+                    continue;
+                }
+                Some("edge") => {}
+                _ => continue,
             }
-            if facts[index]["k"] != "edge" || facts[index]["new"] == base {
+            if facts[index]["new"] == base
+                && !matches!(
+                    facts[index]["kind"].as_str(),
+                    Some("move" | "rewrite" | "rebase")
+                )
+            {
                 continue;
             }
             let own = facts[index + 1..]
@@ -979,10 +1046,13 @@ impl Change {
                 .unwrap_or(&base)
                 .to_owned();
             let edge = &mut facts[index];
-            if migrate && high == numbers.len() as u64 {
-                edge["legacy_numbers"] = json!(numbers);
+            if migrate {
+                migrate = false;
+                edge["legacy_numbers"] = json!(stored.numbers);
             }
-            high += 1;
+            high = high
+                .checked_add(1)
+                .ok_or_else(|| Refusal::failed("patch set number exhausted".to_owned()))?;
             edge["number"] = json!(high);
             edge["base"] = json!(own);
             edge["predecessor"] = json!(previous.map(|n| format!("{}/{n}", self.id)));

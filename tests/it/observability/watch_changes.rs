@@ -1319,3 +1319,25 @@ fn a_second_ctrl_c_ends_a_stream_that_cannot_write() {
     };
     assert_eq!(status.signal(), Some(2), "{status:?}");
 }
+
+#[test]
+fn the_watch_event_names_the_saved_number_after_a_gap() {
+    let fx = fixture();
+    let dir = state_dir("gap", &fx);
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "one", "one\n", "One");
+    change(&ws, &["save", &id], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let second = commit(&ws, "two", "two\n", "Two");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    once(&fx.path, &dir, &[]);
+    commit(&ws, "three", "three\n", "Three");
+    change(&ws, &["save", &id], 0);
+    let (_, events, _) = once(&fx.path, &dir, &[]);
+    assert_eq!(
+        of_kind(&events, "new-patch-set")[0]["details"]["detail"]["patch_set"],
+        3,
+        "{events:?}"
+    );
+}

@@ -273,7 +273,7 @@ fn heavy(
         (Err(issue), _) => Err(issue.message.clone()),
         (Ok(history), Some(tip)) => new_entries(ctx, tip, history, known_tip),
     };
-    let patch_sets = subject.versions.len();
+    let patch_sets = subject.versions.last().map_or(0, |version| version.number);
     let Ok(history) = history else {
         return Heavy {
             entries,

@@ -290,7 +290,7 @@ impl<'a> Review<'a> {
             .subject
             .versions
             .iter()
-            .filter(|version| version.number <= ps.number)
+            .filter(|version| version.position <= ps.position)
             .map(|version| version.head.to_string())
             .collect();
         let latest_request = self.history.iter().rev().find(|row| {
@@ -319,7 +319,7 @@ impl<'a> Review<'a> {
             .subject
             .versions
             .iter()
-            .take_while(|version| version.number <= ps.number)
+            .take_while(|version| version.position <= ps.position)
         {
             let rows = self.rows(version.head);
             for row in &rows {
@@ -337,7 +337,7 @@ impl<'a> Review<'a> {
             {
                 legacy_owner = text(request, "author");
             }
-            if version.number < ps.number {
+            if version.position < ps.position {
                 previous_reviewers.extend(
                     assessment
                         .votes

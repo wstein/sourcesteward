@@ -666,12 +666,29 @@ fn restack_moves_both_sides_of_the_named_change_and_one_undo_restores_all_three(
         std::fs::read_to_string(c_ws.join("new-target")).unwrap(),
         "target\n"
     );
-    run(
+    let undone = run(
         &fx.path,
         "terra-1",
         &["undo", done["operation"].as_str().unwrap()],
         0,
     );
+    for name in [&a, &b, &c] {
+        let meta = git(
+            &fx.path,
+            &["show", &format!("refs/stw/changes/{name}/meta")],
+        );
+        let record: Value = serde_json::from_str(&meta).unwrap();
+        let edge = record["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|fact| fact["k"] == "edge")
+            .unwrap();
+        assert_eq!(edge["command"], "undo");
+        assert!(edge["operation"].is_string());
+        assert_eq!(edge["operation"], undone["operation"], "{undone}");
+    }
     for (ws, old) in [(&a_ws, first), (&b_ws, second), (&c_ws, third)] {
         assert_eq!(
             git(ws, &["rev-parse", "HEAD^{tree}"]),

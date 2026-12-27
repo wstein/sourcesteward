@@ -699,6 +699,7 @@ impl Journal {
         worktree: &Path,
         undo_of: &str,
     ) -> Journal {
+        remember_return(command, &id);
         let (secs, us) = now_parts();
         Journal {
             dir: dir_of(repo),
@@ -723,6 +724,7 @@ impl Journal {
 
     /// Reopen a record that exists (an `undo` that finishes, the target that gets `undone_by`).
     pub fn from_record(repo: &gix::Repository, rec: Record) -> Journal {
+        remember_return(&rec.command, &rec.id);
         Journal {
             dir: dir_of(repo),
             rec,
@@ -1067,4 +1069,20 @@ fn sweep_orphan_holds(repo: &gix::Repository, records: &[Record], now_secs: u64)
     for name in orphans {
         drop_hold(repo, &name);
     }
+}
+
+// A resumed undo uses the original journal ID, including across all stack members.
+thread_local! {
+    static RETURN_OPERATION: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn remember_return(command: &str, operation: &str) {
+    if matches!(command, "undo" | "redo") {
+        RETURN_OPERATION
+            .with(|active| active.replace(Some((command.to_owned(), operation.to_owned()))));
+    }
+}
+
+pub(crate) fn return_operation() -> Option<(String, String)> {
+    RETURN_OPERATION.with(|active| active.borrow().clone())
 }

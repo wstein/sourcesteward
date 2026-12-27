@@ -17,6 +17,7 @@ pub(super) struct PatchSet {
     pub head: ObjectId,
     pub base: Option<ObjectId>,
     pub number: usize,
+    pub position: usize,
 }
 
 pub(super) struct Subject {
@@ -79,6 +80,7 @@ impl Subject {
                                 head: to,
                                 base,
                                 number: 0,
+                                position: 0,
                             }
                         }
                     };
@@ -115,6 +117,7 @@ impl Subject {
                             head,
                             base,
                             number: versions.len() + 1,
+                            position: 0,
                         });
                     }
                 }
@@ -138,6 +141,7 @@ impl Subject {
                         head,
                         base,
                         number: versions.len() + 1,
+                        position: 0,
                     });
                 }
             }
@@ -145,37 +149,28 @@ impl Subject {
         if versions.len() > 1000 {
             return Err(Issue::incomplete("too many Change patch sets"));
         }
-        let mut stored = std::collections::BTreeMap::new();
-        let mut discarded = BTreeSet::new();
-        for fact in change.meta["facts"].as_array().into_iter().flatten() {
-            if fact["k"] == "discarded" {
-                discarded.insert(text(fact, "v"));
-            }
-            if fact["k"] != "edge" {
-                continue;
-            }
-            if let Some(legacy) = fact["legacy_numbers"].as_object() {
-                for (head, number) in legacy {
-                    stored.insert(head.as_str(), number);
-                }
-            }
-            if let Some(number) = fact.get("number") {
-                stored.insert(text(fact, "new"), number);
-            }
-        }
-        if !stored.is_empty() {
+        let stored = crate::change::store::PatchNumbers::read(&change);
+        if stored.frozen {
+            let discarded: BTreeSet<_> = change
+                .facts("discarded")
+                .map(|fact| text(fact, "v"))
+                .collect();
             let mut used = BTreeSet::new();
             for version in &mut versions {
                 let key = version.head.to_string();
                 let number = stored
+                    .numbers
                     .get(key.as_str())
-                    .and_then(|n| n.as_u64())
+                    .copied()
                     .and_then(|n| usize::try_from(n).ok())
                     .filter(|n| *n != 0 && used.insert(*n))
                     .ok_or_else(|| Issue::incomplete("invalid or duplicate patch set number"))?;
                 version.number = number;
             }
             versions.retain(|version| !discarded.contains(version.head.to_string().as_str()));
+        }
+        for (index, version) in versions.iter_mut().enumerate() {
+            version.position = index;
         }
         Ok(Self { change, versions })
     }
@@ -186,12 +181,8 @@ impl Subject {
                 if let Some(version) = self.versions.iter().find(|ps| ps.number == n) {
                     return Ok(*version);
                 }
-                if self.change.facts("edge").any(|edge| {
-                    edge["number"] == n
-                        || edge["legacy_numbers"]
-                            .as_object()
-                            .is_some_and(|map| map.values().any(|value| *value == n))
-                }) {
+                let stored = crate::change::store::PatchNumbers::read(&self.change);
+                if stored.frozen && n > 0 && n as u64 <= stored.high {
                     return Err(Issue::new(1, "discarded", "this patch set was discarded"));
                 }
                 None

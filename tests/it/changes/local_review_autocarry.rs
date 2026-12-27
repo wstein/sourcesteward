@@ -1248,3 +1248,17 @@ fn change_inspect_carried_clear_is_the_baseline_after_rebase_and_more_work() {
         "{patch}"
     );
 }
+
+#[test]
+fn a_clear_carries_from_the_previous_live_patch_set_across_a_number_gap() {
+    let fx = lines_fixture();
+    let (id, ws, first) = cleared(&fx);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    let second = commit(&ws, "other", "other\n", "Other work");
+    change(&ws, &["save", &id], 0);
+    change(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    let target = advance(&fx, "upstream", "one\n");
+    let report = prepare(&fx, "terra-1", &id, &first, &target);
+    assert_carried(&fx, &id, &report, &first, 1);
+    assert_eq!(version(&fx, &id, 1)["ps"], 3);
+}
