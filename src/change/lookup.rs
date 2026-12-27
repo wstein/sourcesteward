@@ -352,10 +352,6 @@ pub(super) fn lists_before(
         true
     };
     let (tips, bases) = tips_and_bases(ctx, change, memo)?;
-    // a commit that cannot be read is left to the walk, which says that it is incomplete
-    if ctx.repo.has_object(wanted) && !may_list(ctx, change, wanted, deadline, memo)? {
-        return Ok(false);
-    }
     for tip in tips {
         let mut current = tip;
         // Status may prove an unrelated tip absent even when its recorded
@@ -377,7 +373,7 @@ pub(super) fn lists_before(
                 if deadline.is_some() && (step >= WALK_LIMIT || !valid_base) {
                     return Err(incomplete());
                 }
-                return Ok(true);
+                return may_list(ctx, change, wanted, deadline, memo);
             }
             let Some(parent) = first_parent(ctx, current, memo) else {
                 if deadline.is_some() {
@@ -523,6 +519,24 @@ mod tests {
         let Ok(ctx) = Ctx::open(dir.path()) else {
             panic!("the new repository opens");
         };
+        let other = repo
+            .commit_as(author, author, "refs/heads/side", "other", tree, [tip])
+            .unwrap()
+            .detach();
+        let change = Change {
+            id: ID.into(),
+            meta: serde_json::json!({"facts": [{"k": "base", "v": tip.to_string()}]}),
+            meta_oid: None,
+            head: tip,
+            closed: false,
+            local: Default::default(),
+        };
+        let mut memo = WalkMemo::default();
+        assert!(matches!(
+            lists_before(&ctx, &change, other, None, &mut memo),
+            Ok(false)
+        ));
+        assert!(memo.on_default.is_none());
         let past = std::time::Instant::now();
         assert!(on_default_branches(&ctx, Some(past)).is_err());
         assert!(on_default_branches(&ctx, None).is_ok_and(|held| held.contains(&tip)));
