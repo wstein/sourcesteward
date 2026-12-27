@@ -300,6 +300,16 @@ fn recover_a_missing_registered_checkout_leaves_no_empty_path_and_gives_a_way_ba
     let failed = change(&ws, &["recover", &id], 1);
     assert_eq!(failed["error"]["code"], "recovery-failed", "{failed}");
     assert!(!worktree.exists(), "{failed}");
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(message.contains("git worktree list"), "{failed}");
+    assert!(
+        message.contains(&format!("stw change recover {id} {pin}")),
+        "{failed}"
+    );
+    assert!(
+        !message.contains(&format!("inspect {}", worktree.display())),
+        "{failed}"
+    );
     assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
     git(&ws, &["worktree", "remove", worktree.to_str().unwrap()]);
     let restored = change(&ws, &["recover", &id], 0);

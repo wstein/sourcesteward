@@ -176,11 +176,11 @@ pub(super) fn run(
         }
         return Err(e.into());
     }
-    let fail = |message: String| Refusal {
+    let fail = |message: String, advice: String| Refusal {
         writes: vec!["worktree", "file"],
         ..Refusal::new(
             "recovery-failed",
-            format!("{message}; inspect {dir}; {} is still pinned", pin.name),
+            format!("{message}; {advice}; {} is still pinned", pin.name),
             &inspect,
         )
     };
@@ -196,12 +196,20 @@ pub(super) fn run(
         // Only the empty directory reserved by this attempt. Preserve a
         // partial checkout and the ref on any failure.
         let _ = fs::remove_dir(&path);
-        return Err(fail(error.to_string()));
+        let advice = if matches!(path.try_exists(), Ok(false)) {
+            format!(
+                "check git worktree list for a stale registration, then retry stw change recover {id} {}",
+                pin.name
+            )
+        } else {
+            format!("inspect {dir}")
+        };
+        return Err(fail(error.to_string(), advice));
     }
     let _ = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
     git_runner::shared()
         .run(&path, Op::Worktree(WorktreeOp::ApplyStash { oid }))
-        .map_err(|e| fail(e.to_string()))?;
+        .map_err(|e| fail(e.to_string(), format!("inspect {dir}")))?;
     report.field("worktree", json!(dir));
     report.field("head", json!(parent.to_string()));
     report.writes = vec!["worktree", "file"];
