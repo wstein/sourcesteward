@@ -90,7 +90,26 @@ GitHub is the only platform with this integration today. Changes, reviews and
 landing are local and work without it. Support for further platforms such
 as Gitea and Forgejo is intended for later.
 
-## SourceSteward 101
+## Install
+
+With Homebrew, run the following command. The tap may lag behind the latest release.
+
+```sh
+brew install wstein/tap/stw
+```
+
+On macOS and Linux, the install script downloads the latest release and
+checks the archive's SHA-256 checksum. Make sure the default installation
+directory `~/.local/bin` is on your `PATH`.
+
+```sh
+curl -fsSL https://wstein.github.io/sourcesteward/install.sh | sh
+```
+
+For a manual installation, download the archive for your platform and
+`SHA256SUMS` from the same [release](https://github.com/wstein/sourcesteward/releases).
+Verify the archive's SHA-256 checksum against its entry in `SHA256SUMS`
+before extracting it. Put the `stw` binary in a directory on your `PATH`.
 
 Install from this checkout with Cargo and the pinned Rust toolchain.
 
@@ -98,6 +117,8 @@ Install from this checkout with Cargo and the pinned Rust toolchain.
 cargo install --locked --path .
 stw --version
 ```
+
+## SourceSteward 101
 
 ### Put staged fixes into the commits they belong to
 
