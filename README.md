@@ -19,14 +19,18 @@ changes.
 > Commands such as `stw change absorb --apply` can rewrite Git history. Review the
 > plan and try write operations on a disposable clone first.
 
-## Motivation
+## Why SourceSteward?
 
-A late fix often belongs in an earlier commit. A rebase can block a whole
-branch stack at one file. A handoff can lose which changes were staged or
-which revision was reviewed. SourceSteward gives each of those decisions a
-preview you can read, save, or pass to another person or agent. The same
-tools work in a standalone Git checkout or across a workspace with
-submodules where the command supports workspace scope.
+Coding agents write more code than one person can follow. SourceSteward
+makes each piece of work a Change with its own worktree, a review bound to
+the exact commits, and a fast-forward landing. You see who works on what and
+what has been reviewed, and mistakes can be undone easily. It stays fully
+compatible with Git.
+
+A late fix, a rebase and a handoff each get a preview you can read, save, or
+pass to another person or agent. The same tools work in a standalone Git
+checkout or across a workspace with submodules where the command supports
+workspace scope.
 
 ## SourceSteward 101
 
