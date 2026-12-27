@@ -275,7 +275,7 @@ STW_ACTOR=codex-ws-w10 stw review inbox
 STW_ACTOR=codex-ws-w10 stw message read --all
 printf 'checked, see finding F1\n' | STW_ACTOR=codex-ws-w10 stw message send --to claude-1 --reply-to MESSAGE
 # Claude waits for the answer
-stw watch --changes --for claude-1 --until-event message-posted
+STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --timeout 5m
 ```
 
 - `send --to AGENT|all|PREFIX* [--change ID] [--reply-to MESSAGE] [-m TEXT]`; without
@@ -287,6 +287,12 @@ stw watch --changes --for claude-1 --until-event message-posted
   the repository (messages are not private). `read MESSAGE...` or `read --all` prints
   and marks as read, for this agent only. Send and read need `--as` or
   `STW_ACTOR` (`no-sender`); there is no default name.
+- `wait [--as AGENT] [--from AGENT] [--reply-to MESSAGE] [--timeout DURATION]` prints matching
+  unread messages like `list` and leaves them unread. It checks the local store immediately and waits
+  for new messages without a watch state. Use the message ID or a unique prefix to select direct replies.
+  The reader is `--as` or `STW_ACTOR`. Without a timeout it waits until a match or an interrupt.
+  Use `--timeout 0` for one check or a duration such as `30s` or `1m30s` for a time limit.
+  When the time is up, the command exits 4 with `timeout` and a next step.
 - **A read mark follows the output.** `read` writes and flushes a message and
   marks it then (`--json`: the whole document first), so an interrupted run shows
   a message again rather than hiding it. When the output cannot be written or a

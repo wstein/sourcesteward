@@ -588,6 +588,7 @@ fn messages_never_approve_and_only_the_readers_rules_let_one_assign_work() {
         &["message", "--help"][..],
         &["message", "send", "--help"],
         &["message", "list", "--help"],
+        &["message", "wait", "--help"],
         &["message", "read", "--help"],
     ] {
         let help = flat(&human(&fx.path, args));
@@ -620,4 +621,174 @@ fn messages_never_approve_and_only_the_readers_rules_let_one_assign_work() {
         let shown = human(&fx.path, args);
         assert!(shown.contains(notice), "{args:?}: {shown}");
     }
+}
+
+#[test]
+fn wait_lists_matching_unread_replies_without_marking_them() {
+    let fx = fixture();
+    let dir = &fx.path;
+    let question = send(dir, "writer", "reader", "did it pass?");
+    let other = send(dir, "writer", "reader", "what changed?");
+    let reply = |from: &str, parent: &str| {
+        message(
+            dir,
+            &[
+                "send",
+                "--as",
+                from,
+                "--to",
+                "writer",
+                "--reply-to",
+                parent,
+                "-m",
+                "answer",
+            ],
+            0,
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    reply("reader", &other);
+    reply("another", &question);
+    let read = reply("reader", &question);
+    message(dir, &["read", &read, "--as", "writer"], 0);
+    send(dir, "writer", "all", "own broadcast");
+    let wait = [
+        "wait",
+        "--as",
+        "writer",
+        "--from",
+        "reader",
+        "--reply-to",
+        &question[..8],
+        "--timeout",
+        "0",
+    ];
+    let before = git(dir, &["show-ref"]);
+    let timeout = message(dir, &wait, 4);
+    assert_eq!(timeout["error"]["code"], "timeout", "{timeout}");
+    assert!(timeout["error"]["next"]
+        .as_str()
+        .unwrap()
+        .contains("message"));
+    assert_eq!(timeout["writes"], serde_json::json!([]));
+    assert_eq!(git(dir, &["show-ref"]), before);
+    let answer = reply("reader", &question);
+    let result = message(dir, &wait, 0);
+    assert_eq!(result["command"], "message wait");
+    assert_eq!(result["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(result["messages"][0]["id"], answer);
+    assert_eq!(result["messages"][0]["unread"], true);
+    assert_eq!(result["writes"], serde_json::json!([]));
+    assert_eq!(events_of(dir, &answer), 1);
+    assert_eq!(message(dir, &wait, 0), result);
+}
+
+#[test]
+fn wait_skips_a_read_message_and_an_own_broadcast() {
+    let fx = fixture();
+    let dir = &fx.path;
+    send(dir, "reader", "all", "my broadcast");
+    send(dir, "writer", "reader", "already read");
+    message(dir, &["read", "--all", "--as", "reader"], 0);
+    message(dir, &["wait", "--as", "reader", "--timeout", "0"], 4);
+    assert_eq!(
+        message(dir, &["wait", "--timeout", "0"], 2)["error"]["code"],
+        "no-sender"
+    );
+    assert_eq!(
+        message(
+            dir,
+            &["wait", "--as", "reader", "--from", "bad*", "--timeout", "0"],
+            2
+        )["error"]["code"],
+        "invalid-agent"
+    );
+}
+
+#[test]
+fn wait_sees_a_message_written_by_another_process() {
+    let fx = fixture();
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env("STW_ACTOR", "reader")
+        .args(["message", "wait", "--timeout", "10s"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let id = send(&fx.path, "writer", "reader", "now here");
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        human(&fx.path, &["message", "list", "--as", "reader"])
+    );
+    assert_eq!(events_of(&fx.path, &id), 1);
+}
+
+#[test]
+fn wait_reports_a_broken_repository_instead_of_timing_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let refused = message(dir.path(), &["wait", "--as", "reader", "--timeout", "0"], 2);
+    assert_eq!(refused["error"]["code"], "not-a-repository", "{refused}");
+}
+
+#[test]
+fn wait_times_out_after_the_given_duration_without_creating_a_watch_state() {
+    let fx = fixture();
+    let start = std::time::Instant::now();
+    let timed = message(&fx.path, &["wait", "--as", "reader", "--timeout", "1s"], 4);
+    assert!(
+        start.elapsed() >= std::time::Duration::from_secs(1),
+        "{timed}"
+    );
+    assert_eq!(timed["error"]["code"], "timeout");
+    assert!(!fx.path.join(".git/stw/watch").exists());
+    let refused = message(
+        &fx.path,
+        &[
+            "wait",
+            "--as",
+            "reader",
+            "--reply-to",
+            "NONE",
+            "--timeout",
+            "0",
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "no-message", "{refused}");
+}
+
+#[test]
+fn wait_stops_on_interrupt() {
+    let fx = fixture();
+    let child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "message",
+            "wait",
+            "--as",
+            "reader",
+            "--timeout",
+            "10s",
+            "--json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(Command::new("kill")
+        .args(["-s", "INT", &child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "interrupted", "{doc}");
 }

@@ -91,6 +91,22 @@ enum MessageCommand {
         #[arg(long = "as", value_name = "AGENT")]
         agent: Option<String>,
     },
+    /// Wait for matching unread messages and print them without marking them as read
+    #[command(after_help = HELP)]
+    Wait {
+        /// Only replies to this message (id or unique prefix)
+        #[arg(long, value_name = "MESSAGE")]
+        reply_to: Option<String>,
+        /// Only messages from this agent
+        #[arg(long, value_name = "AGENT")]
+        from: Option<String>,
+        /// Stop with exit 4 after this long (e.g. 30s or 2m); 0 checks once [default: wait indefinitely]
+        #[arg(long, value_name = "DURATION", value_parser = crate::watch::command::parse_duration_secs)]
+        timeout: Option<u64>,
+        /// The reader [default: STW_ACTOR]
+        #[arg(long = "as", value_name = "AGENT")]
+        agent: Option<String>,
+    },
     /// Changes the repository: print messages and mark them as read by this agent
     #[command(after_help = HELP, group(ArgGroup::new("which").required(true).args(["ids", "all"])))]
     Read {
@@ -470,6 +486,68 @@ fn shown(messages: &[&Message], agent: Option<&str>, empty: &str, warnings: Vec<
     report
 }
 
+/// Poll the local message refs directly. Resolve a reply prefix once so a
+/// later message with the same prefix cannot change the selected thread.
+fn wait(
+    ctx: &Ctx,
+    agent: &str,
+    from: Option<&str>,
+    reply_to: Option<&str>,
+    timeout: Option<Duration>,
+) -> Result<Report> {
+    let stop = crate::signals::catch();
+    let start = Instant::now();
+    let mut parent = None;
+    loop {
+        if let Some(signal) = stop.arrived() {
+            return Err(Refusal {
+                exit: (128 + signal) as u8,
+                ..Refusal::new(
+                    "interrupted",
+                    "message wait interrupted",
+                    "stw message list",
+                )
+            });
+        }
+        let (messages, warnings) = load(ctx, &BTreeSet::new())?;
+        if parent.is_none() {
+            if let Some(typed) = reply_to {
+                parent = Some(find(&messages, typed)?.id.clone());
+            }
+        }
+        let matches: Vec<_> = messages
+            .iter()
+            .filter(|m| {
+                m.unread(agent)
+                    && from.is_none_or(|sender| m.from == sender)
+                    && parent
+                        .as_ref()
+                        .is_none_or(|id| m.reply_to.as_ref() == Some(id))
+            })
+            .collect();
+        if !matches.is_empty() {
+            return Ok(shown(&matches, Some(agent), "", warnings));
+        }
+        let mut pause = Duration::from_millis(200);
+        if let Some(limit) = timeout {
+            let left = limit.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Err(Refusal {
+                    exit: crate::watch::command::EXIT_TIMEOUT,
+                    failed: true,
+                    ..Refusal::new(
+                        "timeout",
+                        "no matching unread message arrived in time",
+                        format!("stw message list --as {agent}"),
+                    )
+                });
+            }
+            pause = pause.min(left);
+        }
+        std::thread::sleep(pause);
+    }
+}
+
 fn execute(
     args: MessageArgs,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
@@ -490,6 +568,24 @@ fn execute(
             reply_to.as_deref(),
             message,
         ),
+        MessageCommand::Wait {
+            agent,
+            from,
+            reply_to,
+            timeout,
+        } => {
+            let reader = required(agent.as_deref())?;
+            if let Some(sender) = &from {
+                agent_of(Some(sender))?;
+            }
+            wait(
+                &ctx,
+                &reader,
+                from.as_deref(),
+                reply_to.as_deref(),
+                timeout.map(Duration::from_secs),
+            )
+        }
         MessageCommand::List { all, agent, .. } => {
             let agent = match all {
                 true => agent_of(agent.as_deref())?,
@@ -609,6 +705,7 @@ pub(crate) fn run(
     let command = match &args.command {
         MessageCommand::Send { .. } => "message send",
         MessageCommand::List { .. } => "message list",
+        MessageCommand::Wait { .. } => "message wait",
         MessageCommand::Read { .. } => "message read",
     };
     let json = args.place.json;
