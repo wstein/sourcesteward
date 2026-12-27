@@ -32,6 +32,29 @@ pass to another person or agent. The same tools work in a standalone Git
 checkout or across a workspace with submodules where the command supports
 workspace scope.
 
+## Use it with stock Git
+
+A SourceSteward repository is an ordinary Git repository. Its commits,
+branches and worktrees are plain Git, so `git`, your editor and your forge
+keep working. There is nothing to convert, and you can stop using `stw` at any
+time; give open work a branch first, since a Change has none. You may commit
+with `git commit` in a Change; `stw change save` picks it up and adds the
+Change's `Stw-Id` line if it is missing.
+
+What plain Git does not do: it does not apply `stw`'s checks, and a normal
+clone, fetch or push leaves out the records under `refs/stw/`.
+
+## GitHub integration
+
+`stw` shows what happens on GitHub next to your local work: pull requests,
+issues and CI runs. It changes GitHub only by pushing with Git: branches and,
+on request, records. It opens no pull request, and it never comments, marks
+ready, presses merge or changes settings. The owner-only `stw topic apply`
+pushes a topic branch to `main` and then deletes that branch.
+
+GitHub is the only supported platform today. Support for Gitea and Forgejo is
+intended for later. Plain Git remotes work for the local workflow.
+
 ## SourceSteward 101
 
 Install from this checkout with Cargo and the pinned Rust toolchain.
