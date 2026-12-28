@@ -641,11 +641,6 @@ pub(super) fn append(
             }
             parent = Some(write(&ctx.repo, previous, &request)?);
         }
-        let record = ctx.load(change).map_err(|error| Issue::incomplete(error.message))?;
-        let epoch = record.facts("target").filter(|row| row["why"] == "rebase").count();
-        if epoch > 0 {
-            entry["target_epoch"] = json!(epoch);
-        }
         entry["seq"] = json!(entries.len() + 1 + usize::from(prefix));
         if entry["kind"] == "comment" {
             let count = entries

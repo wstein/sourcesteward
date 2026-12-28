@@ -89,6 +89,20 @@ pub(super) fn title(value: &str) -> String {
         .to_owned()
 }
 
+/// When the target of `change` last became another one; `None` if it never did. A fact that only confirms the
+/// target, or one that stw filled in, changes nothing.
+fn target_changed_at(change: &crate::change::store::Change) -> Option<i64> {
+    let mut previous = None;
+    let mut changed = None;
+    for fact in change.facts("target") {
+        if fact["why"] == "rebase" && previous != Some(&fact["v"]) {
+            changed = fact["at"].as_i64();
+        }
+        previous = Some(&fact["v"]);
+    }
+    changed
+}
+
 fn score(
     rows: &[&Value],
     owners: &BTreeSet<String>,
@@ -317,6 +331,8 @@ impl<'a> Review<'a> {
         let mut findings = Vec::new();
         let mut previous_reviewers = BTreeSet::new();
         let mut legacy_owner = "";
+        // an approval counts only for the target it was given for
+        let retargeted = target_changed_at(&self.subject.change);
         for version in self
             .subject
             .versions
@@ -334,12 +350,15 @@ impl<'a> Review<'a> {
                     state_ps = version.number;
                 }
             }
-            let epoch = self.subject.change.facts("target").filter(|fact| fact["why"] == "rebase").count() as u64;
-            let applicable: Vec<_> = rows.iter().copied().filter(|row| {
-                row["target_epoch"].as_u64().unwrap_or_default() == epoch
-                    || row["votes"]["Code-Review"].as_i64().is_some_and(|vote| vote < 0)
-                    || row["kind"] == "request"
-            }).collect();
+            let applicable: Vec<_> = rows
+                .iter()
+                .copied()
+                .filter(|row| {
+                    let approves = row["kind"] == "carry"
+                        || row["votes"]["Code-Review"].as_i64().is_some_and(|v| v > 0);
+                    !approves || crate::github::parse_utc(text(row, "created")) >= retargeted
+                })
+                .collect();
             let assessment = score(&applicable, &owners, legacy_owner, &prior);
             if let Some(request) = rows
                 .iter()

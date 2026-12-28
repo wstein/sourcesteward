@@ -11,6 +11,19 @@ pub(super) use commands::{
 pub(crate) use commands::{topic_review, TopicReview};
 mod repository_status;
 mod store;
+
+/// The time of the newest review action, 0 without one.
+pub(super) fn last_created(ctx: &crate::change::store::Ctx, id: &str) -> super::Result<u64> {
+    let tip = ctx.reference(&store::ref_name(id))?;
+    let history =
+        store::read(&ctx.repo, id, tip).map_err(|why| super::Refusal::failed(why.message))?;
+    Ok(history
+        .iter()
+        .filter_map(|row| crate::github::parse_utc(row["created"].as_str()?))
+        .max()
+        .and_then(|at| u64::try_from(at).ok())
+        .unwrap_or_default())
+}
 pub(super) enum RecordCheck {
     Valid,
     Invalid,

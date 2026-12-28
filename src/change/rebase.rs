@@ -755,19 +755,34 @@ fn change_target(ctx: &Ctx, root: &Change, name: &str, report: &mut Report) -> R
         }
         let mut change = ctx.load(cid)?;
         if cid == &root.id && change.meta_oid != root.meta_oid {
-            return Err(Refusal::failed(format!("{cid} moved during target selection")));
+            return Err(Refusal::failed(format!(
+                "{cid} moved during target selection"
+            )));
+        }
+        // a record without a target says what it was assumed to be, so that a mere confirmation is told apart
+        if change.facts("target").next().is_none() {
+            if let Ok(assumed) = super::defaults::assumed(ctx, &change.meta) {
+                change.add_fact("target", json!({"v": assumed, "why": "assumed"}));
+            }
+        }
+        if super::defaults::recorded(ctx, &change).ok().as_deref() != Some(name) {
+            // times have whole seconds: leave the second of the newest review action behind
+            let newest = super::local_review::last_created(ctx, cid)?;
+            while super::store::now() == newest {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
         }
         change.add_fact("target", json!({"v": name, "why": "rebase"}));
         if cid == &root.id {
             change.add_fact(follows::KIND, json!({"v": name}));
         }
         let meta = ctx.write_record(&change.meta)?;
-        updates.push((format!("{LIVE}{cid}/meta"),change.meta_oid,Some(meta)));
+        updates.push((format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)));
     }
     ctx.update_refs(&updates)?;
     report.writes = vec!["local-ref"];
-    report.field("target",json!(name));
-    report.field("retargeted",json!(ids));
+    report.field("target", json!(name));
+    report.field("retargeted", json!(ids));
     let _ = writeln!(report.text, "target: {name} ({})", ids.len());
     Ok(())
 }

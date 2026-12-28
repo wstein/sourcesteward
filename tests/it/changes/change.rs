@@ -1780,3 +1780,56 @@ fn an_assumed_target_stays_assumed_until_it_is_chosen() {
     json(&fx.path, &["rebase", &id, "--onto", "main"], 0);
     assert_eq!(assumed(), false);
 }
+
+#[test]
+fn a_new_target_needs_a_new_clear_without_a_new_commit() {
+    let fx = fixture();
+    git(&fx.path, &["branch", "release/1"]);
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "work", "1\n", "work");
+    json(&fx.path, &["save", &id], 0);
+    let reason = fx.path.join("reason");
+    fs::write(&reason, "Reviewed the change.").unwrap();
+    let review = |agent: &str, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .env("STW_AGENT", agent)
+            .arg("review")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    let clear = || {
+        review(
+            "sol-1",
+            &[
+                "post",
+                "--head",
+                &head,
+                "--vote",
+                "Code-Review=+2",
+                "--body-file",
+                reason.to_str().unwrap(),
+            ],
+        );
+    };
+    review("terra-1", &["start", &id]);
+    clear();
+    let verdict = || {
+        json(&fx.path, &["show", &id], 0);
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(["review", "status", &id, "--json"])
+            .output()
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        doc["subjects"][0]["versions"][0]["verdict"].clone()
+    };
+    assert_eq!(verdict(), "clear");
+    json(&fx.path, &["rebase", &id, "--onto", "release/1"], 0);
+    assert_eq!(reference(&fx, &id, "head"), head);
+    assert_ne!(verdict(), "clear");
+    clear();
+    assert_eq!(verdict(), "clear");
+}
