@@ -548,7 +548,7 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
                 text,
                 "  {:<15} {}{assumed}",
                 "target",
-                printable(doc["target"].as_str().unwrap_or_default())
+                printable(doc["target"].as_str().unwrap_or("unknown"))
             );
             if let Some(line) = follows::line(&doc["follows"]) {
                 let _ = write!(text, "  {:<15} {line}", "follows");

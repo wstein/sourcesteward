@@ -336,11 +336,13 @@ impl Ctx {
                     && !facts.iter().any(|fact| fact["k"] == "target")
             }) {
             upgraded = meta.clone();
-            let target = super::defaults::assumed(self, meta)?;
-            upgraded["facts"]
-                .as_array_mut()
-                .expect("checked facts")
-                .push(json!({"k":"target","v":target,"why":"assumed","at":now()}));
+            // a repository that shows no target leaves the record without one
+            if let Some(target) = super::defaults::assumed(self, meta)? {
+                upgraded["facts"]
+                    .as_array_mut()
+                    .expect("checked facts")
+                    .push(json!({"k":"target","v":target,"why":"assumed","at":now()}));
+            }
             &upgraded
         } else {
             meta

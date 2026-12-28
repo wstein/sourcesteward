@@ -215,31 +215,77 @@ pub(super) fn branch(ctx: &Ctx, typed: &str) -> Result<String> {
     Ok(full)
 }
 
-pub(super) fn recorded(ctx: &Ctx, change: &Change) -> Result<String> {
+/// The target of a Change; `None` for a record of an earlier version in a repository that shows none.
+pub(super) fn recorded(ctx: &Ctx, change: &Change) -> Result<Option<String>> {
     if let Some(name) = change.value("target") {
-        return Ok(name.to_owned());
+        return Ok(Some(name.to_owned()));
     }
     assumed(ctx, &change.meta)
 }
 
-pub(super) fn assumed(ctx: &Ctx, meta: &serde_json::Value) -> Result<String> {
-    if let Some(rev) = meta["facts"]
+/// What a record without a target is taken to mean: the durable branch it was started on, else the default branch.
+pub(super) fn assumed(ctx: &Ctx, meta: &serde_json::Value) -> Result<Option<String>> {
+    let rev = meta["facts"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|f| f["k"] == "base")
-        .and_then(|fact| fact["rev"].as_str())
-    {
-        let full = if rev.starts_with("refs/") {
-            rev.to_owned()
-        } else {
-            format!("refs/heads/{rev}")
-        };
+        .and_then(|fact| fact["rev"].as_str());
+    if let Some(rev) = rev {
+        let full = local_name(rev);
         if durable(ctx, &full)? {
-            return Ok(full);
+            return Ok(Some(full));
         }
     }
-    fallback(ctx)
+    match fallback(ctx) {
+        Ok(name) => Ok(Some(name)),
+        Err(refusal) if refusal.code == "target-missing" => Ok(None),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+fn local_name(typed: &str) -> String {
+    if typed.starts_with("refs/") {
+        typed.to_owned()
+    } else {
+        format!("refs/heads/{typed}")
+    }
+}
+
+/// The durable local branch that `typed` is a remote-tracking copy of, if it is one.
+pub(super) fn copied(ctx: &Ctx, typed: &str) -> Result<Option<String>> {
+    let full = if typed.starts_with("refs/") {
+        typed.to_owned()
+    } else {
+        format!("refs/remotes/{typed}")
+    };
+    let Some((_, branch)) = full
+        .strip_prefix("refs/remotes/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return Ok(None);
+    };
+    let local = format!("refs/heads/{branch}");
+    let known = ctx.reference(&full)?.is_some() && ctx.reference(&local)?.is_some();
+    Ok((known && durable(ctx, &local)?).then_some(local))
+}
+
+/// The branch that `change` lies on: what it follows, unless that is another durable branch than its target.
+/// Then the target counts: it is never replaced by the default branch.
+pub(super) fn below(ctx: &Ctx, change: &Change, followed: Option<&str>) -> Result<Option<String>> {
+    let target = recorded(ctx, change)?;
+    let Some(followed) = followed else {
+        return Ok(target);
+    };
+    let other = target
+        .as_deref()
+        .is_some_and(|name| name != followed && !tracks(followed, name))
+        && (durable(ctx, followed)? || copied(ctx, followed)?.is_some());
+    Ok(if other {
+        target
+    } else {
+        Some(followed.to_owned())
+    })
 }
 
 /// Is `refname` a remote-tracking copy of the local branch `target`?
@@ -254,7 +300,8 @@ fn tracks(refname: &str, target: &str) -> bool {
 /// The branch that `rebase --onto TYPED` makes the target; `None` for a remote-tracking copy of the own target.
 pub(super) fn chosen(ctx: &Ctx, change: &Change, typed: &str) -> Result<Option<String>> {
     if let Ok(found) = super::land::target(ctx, Some(typed)) {
-        if !found.local && recorded(ctx, change).is_ok_and(|name| tracks(&found.refname, &name)) {
+        if !found.local && recorded(ctx, change)?.is_some_and(|name| tracks(&found.refname, &name))
+        {
             return Ok(None);
         }
     }
@@ -268,7 +315,13 @@ pub(super) fn landing(
     change: &Change,
     into: Option<&str>,
 ) -> Result<super::land::Target> {
-    let name = recorded(ctx, change)?;
+    let Some(name) = recorded(ctx, change)? else {
+        return Err(Refusal::new(
+            "target-missing",
+            format!("{} records no target and no default branch is known; name a durable one in stw.durableBranches and choose it", change.id),
+            format!("stw change rebase {} --onto BRANCH", change.id),
+        ));
+    };
     if let Some(typed) = into {
         let given = super::land::target(ctx, Some(typed))?;
         if tracks(&given.refname, &name) {
@@ -311,15 +364,17 @@ pub(super) fn starting(ctx: &Ctx, rev: Option<&str>) -> Result<(String, Option<S
             if let Some(super::follows::Target::Change(id)) =
                 super::follows::at_start(ctx, "", head)
             {
-                return Ok((recorded(ctx, &ctx.load(&id)?)?, None));
+                if let Some(name) = recorded(ctx, &ctx.load(&id)?)? {
+                    return Ok((name, None));
+                }
             }
         }
         return Ok((fallback(ctx)?, None));
     }
     if let Ok(cid) = super::save::current_id(ctx) {
         let parent = ctx.load(&cid)?;
-        if !parent.closed {
-            return Ok((recorded(ctx, &parent)?, None));
+        if let Some(name) = recorded(ctx, &parent)?.filter(|_| !parent.closed) {
+            return Ok((name, None));
         }
     }
     if let Some(name) = ctx.repo.head_name()? {
