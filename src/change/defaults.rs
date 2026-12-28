@@ -359,6 +359,9 @@ pub(super) fn starting(ctx: &Ctx, rev: Option<&str>) -> Result<(String, Option<S
         if durable(ctx, &full)? {
             return Ok((branch(ctx, &full)?, None));
         }
+        if let Some(local) = copied(ctx, rev)? {
+            return Ok((local, None));
+        }
         let link = ctx.repo.rev_parse_single(rev).ok().map(|id| id.detach());
         if let Some(head) = link {
             if let Some(super::follows::Target::Change(id)) =
