@@ -1,0 +1,24 @@
+{
+  "changelog": {
+    "text": "Keep staged and unstaged edits in a private pin during sync --rebase or --merge with --autostash, leaving the stash list untouched and the checkout free of markers from local edits."
+  },
+  "commits": [
+    "9197893453d83ab93a76aca16e404b54fd6558a1",
+    "c0a3b6e972d5757807a1d1fedf9e4a780e83d24a",
+    "0d26917be5bf853a76b21c6fb5a2b85d8ea976ad",
+    "21e72629532d118fc8d9d4882e937f2b7edfa7be",
+    "a5a8416dcad959ebe595637f7764d15c202d5381",
+    "d39debbc36606c3f36b74a08f57c74e32fbe4edc",
+    "dac998c5ae624fac1fe8122a9f11bd3e3be9ca20",
+    "86213efce89cb5fdb2697f090f2be9fd66c9fdd4",
+    "1e9bde6b2aff1b0ee8f88a5876baeab3a70ad07b"
+  ],
+  "head": "9197893453d83ab93a76aca16e404b54fd6558a1",
+  "id": "KZ78FYPWBZJGB",
+  "review": {
+    "head": "9197893453d83ab93a76aca16e404b54fd6558a1",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
