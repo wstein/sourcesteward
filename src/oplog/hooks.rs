@@ -104,11 +104,7 @@ impl Outcome {
         let payload = (!matches!(outcome, Outcome::Refused)).then(|| match dry_run {
             None => Report::Status(Box::new(data)),
             Some(dry_run) => Report::Write(HookWrites {
-                items: vec![HookWrite {
-                    dry_run,
-                    changes: vec![],
-                    report: data,
-                }],
+                items: vec![HookWrite::from_data(data, dry_run)],
             }),
         });
         let report = Envelope {

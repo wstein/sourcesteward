@@ -42,3 +42,27 @@ fn writes_name_the_affected_resources() {
     let names: &[String] = &report.writes;
     assert_eq!(names, ["local-ref", "file"]);
 }
+
+#[test]
+fn hook_write_keeps_the_status_fields_on_the_item() {
+    use stw_model::hooks::{HookWrite, HooksData};
+
+    let status = json!({
+        "repo": ".", "hooks_path": {"value": "hooks", "origin": "local"},
+        "hooks_dir": "hooks", "hooks_dir_is_symlink": false,
+        "hooks": [{"name": "post-rewrite", "file": "hooks/post-rewrite", "header": "stw",
+                   "state": "missing", "executable": null, "action": "install"}],
+        "worktrees": 2, "submodules": [{"name": "lib", "hooks": ["post-rewrite"]}],
+        "logs": [{"file": "refs.log", "bytes": 7}], "executed": false,
+        "refused": null, "result": "not executed: --yes is missing", "notes": ["preview"]
+    });
+    let mut expected = status.clone();
+    expected["dry_run"] = json!(true);
+    expected["changes"] = json!([]);
+    let data: HooksData = serde_json::from_value(status).unwrap();
+    let item = HookWrite::from_data(data, true);
+    assert_eq!(to_value(item).unwrap(), expected);
+    let read: HookWrite = serde_json::from_value(expected).unwrap();
+    assert_eq!(read.repo.0, ".");
+    assert_eq!(read.hooks[0].name, "post-rewrite");
+}
