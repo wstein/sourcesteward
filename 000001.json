@@ -1,0 +1,18 @@
+{
+  "changelog": {
+    "text": "Closing a Change removes needs-owner and keeps its history and all other labels, including when reconcile finds a landing."
+  },
+  "commits": [
+    "9f2ec5283da9064ace9e24c754c2c5a2359cff62",
+    "51d3c87a9194f537d4efa7c0aef85d48d302e575",
+    "96c0b4c2309fcb31e0f05819f21620445cb36dfc"
+  ],
+  "head": "9f2ec5283da9064ace9e24c754c2c5a2359cff62",
+  "id": "Z8KS934MB930Z",
+  "review": {
+    "head": "9f2ec5283da9064ace9e24c754c2c5a2359cff62",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
