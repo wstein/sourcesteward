@@ -719,10 +719,24 @@ fn a_head_that_main_has_is_no_own_work() {
 
 fn first_of(fx: &crate::common::Fx, id: &str) -> String {
     let shown = json(&fx.path, &["show", id], 0);
-    shown["data"]["change"]["first_commit"]
-        .as_str()
+    let change = &shown["data"]["change"];
+    let current = change["current"].as_str().unwrap();
+    let patch = change["patch_sets"]
+        .as_array()
         .unwrap()
-        .to_string()
+        .iter()
+        .find(|ps| ps["id"] == current)
+        .unwrap();
+    let base = change["base"].as_str().unwrap();
+    let head = change["head"].as_str().unwrap();
+    assert_eq!(patch["head"], head, "{shown}");
+    let history = git(
+        &fx.path,
+        &["rev-list", "--reverse", &format!("{base}..{head}")],
+    );
+    let first = patch["commits"][0]["hash"].as_str().unwrap();
+    assert_eq!(Some(first), history.lines().next(), "{shown}");
+    first.to_string()
 }
 
 #[test]

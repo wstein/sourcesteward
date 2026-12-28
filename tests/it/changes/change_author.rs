@@ -280,7 +280,7 @@ fn a_stored_model_that_start_would_refuse_is_left_out() {
         forge_author(&fx.path, &id, "model", &model);
         assert_eq!(
             shown(&fx.path, &id)["author"]["value"],
-            json!({"actor": "author-1", "model": ""}),
+            json!({"actor": "author-1", "model": null}),
             "{model:?}"
         );
     }
@@ -470,12 +470,8 @@ fn closing_after_a_manual_fast_forward_does_not_claim_the_later_tip() {
         Some("closer"),
         &["change", "land", &id, "--check", "false"],
     );
-    assert_eq!(
-        (result["data"]["items"][0]["changes"][0]["before"]
-            != result["data"]["items"][0]["changes"][0]["after"]),
-        false,
-        "{result}"
-    );
+    let step = &result["data"]["items"][0]["changes"][0];
+    assert_eq!(step["before"], step["after"], "{result}");
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), later);
     let doc = closed_meta(&fx.path, &id);
     let closed = facts_of(&doc, "closed").next().unwrap();

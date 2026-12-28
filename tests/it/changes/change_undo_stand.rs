@@ -158,7 +158,7 @@ fn after_an_undo_land_sees_one_work_head() {
             0,
         );
         assert_eq!(
-            plan["work_heads"],
+            plan["data"]["items"][0]["changes"][0]["landing"]["work_heads"],
             json!([head(&ws)]),
             "{committed}: {plan}"
         );
