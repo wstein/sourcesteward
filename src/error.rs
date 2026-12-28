@@ -163,3 +163,167 @@ pub mod exit {
     /// SIGINT or SIGTERM stopped a command that handles it (`stw change`).
     pub const INTERRUPTED: u8 = 130;
 }
+
+#[cfg(test)]
+mod code_registry_tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    fn source_files(path: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                source_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn literal_after(text: &str, marker: &str, numeric_first: bool, found: &mut BTreeSet<String>) {
+        for (tail, _) in text.match_indices(marker) {
+            let mut rest = &text[tail + marker.len()..];
+            rest = rest.trim_start();
+            if numeric_first && rest.starts_with(|c: char| c.is_ascii_digit()) {
+                let Some((_, after)) = rest.split_once(',') else {
+                    continue;
+                };
+                rest = after.trim_start();
+            }
+            if let Some(after_quote) = rest.strip_prefix('"') {
+                if let Some((name, _)) = after_quote.split_once('"') {
+                    if !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                    {
+                        found.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn used_refusal_codes_have_one_documented_entry() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        source_files(&root.join("change"), &mut files);
+        files.extend(
+            [
+                "undo.rs",
+                "restack_plan.rs",
+                "error.rs",
+                "commit_write.rs",
+                "absorb.rs",
+                "absorb_apply.rs",
+            ]
+            .map(|f| root.join(f)),
+        );
+        let mut used = BTreeSet::new();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for marker in ["Refusal::new(", "Refusal::usage(", "Issue::new(", "refuse("] {
+                literal_after(&text, marker, marker == "Issue::new(", &mut used);
+            }
+            if path.ends_with("undo.rs") {
+                for (offset, _) in text.match_indices("refuse(") {
+                    let rest = text[offset + "refuse(".len()..].trim_start();
+                    if rest.starts_with("if ") {
+                        if let Some((condition, _)) = rest.split_once(',') {
+                            for code in condition.split('"').skip(1).step_by(2) {
+                                if code.chars().all(|c| {
+                                    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'
+                                }) {
+                                    used.insert(code.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if path.ends_with("restack.rs") {
+                for (offset, _) in text.match_indices("problem(") {
+                    let rest = &text[offset + "problem(".len()..];
+                    if let Some((_, arguments)) = rest.split_once(',') {
+                        literal_after(&format!("code:{}", arguments), "code:", false, &mut used);
+                    }
+                }
+            }
+            if path.ends_with("message.rs") {
+                literal_after(&text, "usage(", false, &mut used);
+            }
+            if path.ends_with("trailer.rs") {
+                literal_after(&text, "const HELD_CODE: &str =", false, &mut used);
+            }
+            if path.ends_with("proof.rs") {
+                literal_after(&text, "const SEVERAL_WORK_HEADS: &str =", false, &mut used);
+            }
+            if path.ends_with("absorb.rs") || path.ends_with("absorb_apply.rs") {
+                literal_after(&text, "fail(", false, &mut used);
+                literal_after(&text, "code:", false, &mut used);
+            }
+            literal_after(&text, ".code =", false, &mut used);
+            for (offset, _) in text.match_indices("Refusal {") {
+                let rest = text[offset + "Refusal {".len()..].trim_start();
+                if rest.starts_with("code:") {
+                    let field = rest.split_once(',').map_or(rest, |(field, _)| field);
+                    literal_after(field, "code:", false, &mut used);
+                }
+            }
+            if path.ends_with("restack_plan.rs") || path.ends_with("commit_write.rs") {
+                literal_after(&text, "code:", false, &mut used);
+            }
+            if path.ends_with("conflict_gate.rs") {
+                literal_after(&text, "Some((", false, &mut used);
+            }
+        }
+        // These review refusals receive codes from typed producers instead of literals at the call site.
+        let carryover = std::fs::read_to_string(root.join("carryover.rs")).unwrap();
+        let reasons = carryover
+            .split("impl Reason {")
+            .nth(1)
+            .unwrap()
+            .split("\n}")
+            .next()
+            .unwrap();
+        for line in reasons
+            .lines()
+            .filter(|line| line.trim_start().starts_with("Reason::"))
+        {
+            literal_after(line, "=>", false, &mut used);
+        }
+        let policy = std::fs::read_to_string(root.join("change/local_review/policy.rs")).unwrap();
+        let votes = policy
+            .split("result.verdict = match vote.value {")
+            .nth(1)
+            .unwrap()
+            .split("};")
+            .next()
+            .unwrap();
+        literal_after(votes, "=>", false, &mut used);
+        literal_after(&policy, "result.verdict =", false, &mut used);
+        // Unknown is returned as `incomplete` before it can become a refusal code.
+        used.remove("unknown");
+        let commands =
+            std::fs::read_to_string(root.join("change/local_review/commands.rs")).unwrap();
+        literal_after(
+            &commands,
+            "let code = if failures.is_empty() {",
+            false,
+            &mut used,
+        );
+        let mut documented = BTreeSet::new();
+        for (code, description) in crate::codes::ALL {
+            assert!(
+                !description.trim().is_empty(),
+                "missing description for {code}"
+            );
+            assert!(
+                documented.insert((*code).to_owned()),
+                "duplicate code {code}"
+            );
+        }
+        assert_eq!(used, documented);
+    }
+}
