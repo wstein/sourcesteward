@@ -53,12 +53,6 @@
           },
           "type": "array"
         },
-        "next": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "omitted": {
           "items": {
             "type": "string"
@@ -79,7 +73,6 @@
         "base",
         "checkpoint",
         "included",
-        "next",
         "omitted",
         "published",
         "repo",

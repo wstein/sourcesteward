@@ -147,6 +147,20 @@ fn checkpoint_inspect_resume_schema5_preserves_the_plan_and_facts() {
     let item = &plan["data"]["items"][0];
     assert_eq!(item["repo"], ".");
     assert_eq!(item["dry_run"], true);
+    assert!(item.get("next").is_none());
+    assert!(plan["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .starts_with("stw worktree checkpoint --task demo"));
+    assert!(plan["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("--include 'selected file'"));
+    assert!(plan["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("--apply-plan"));
+    assert!(!plan["next"][0]["why"].as_str().unwrap().is_empty());
     assert_eq!(item["changes"], serde_json::json!([]));
     assert_eq!(item["published"], false);
     assert_eq!(item["omitted"], serde_json::json!(["ignored", "omitted"]));
@@ -178,6 +192,14 @@ fn checkpoint_inspect_resume_schema5_preserves_the_plan_and_facts() {
     assert_eq!(inspected["outcome"], "shown");
     assert_eq!(inspected["data"]["repo"], ".");
     assert_eq!(inspected["data"]["checkpoint"], id);
+    for doc in [&inspected, &applied] {
+        assert_eq!(
+            doc["next"][0]["command"],
+            format!("stw worktree resume {id} DESTINATION")
+        );
+        assert!(!doc["next"][0]["why"].as_str().unwrap().is_empty());
+    }
+    assert!(inspected["data"].get("next").is_none());
     let dest = fx.path.with_file_name("v5-resumed");
     let resumed = raw(&fx.path, &["resume", id, dest.to_str().unwrap()], 0);
     assert_eq!(resumed["schema_version"], 5);

@@ -61,12 +61,6 @@
             "null"
           ]
         },
-        "next": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "omitted": {
           "items": {
             "type": "string"
@@ -114,7 +108,6 @@
         "included",
         "incomplete",
         "marker",
-        "next",
         "omitted",
         "plan",
         "published",

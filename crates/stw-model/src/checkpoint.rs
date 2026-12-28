@@ -11,12 +11,12 @@ record!(CheckpointItem {
     base:Option<CommitId>, checkpoint:Option<CommitId>, published:Option<bool>,
     included:Option<Vec<String>>, omitted:Option<Vec<String>>, plan:Option<Plan>,
     destination:Option<String>, marker:Option<String>, restored:Option<bool>,
-    incomplete:Option<bool>, next:Option<String>
+    incomplete:Option<bool>
 });
 
 record!(CheckpointOutput {items:Vec<CheckpointItem>});
 
 record!(Inspection {
     repo:Repo, via:String, base:CommitId, checkpoint:CommitId, published:bool,
-    included:Vec<String>, omitted:Vec<String>, next:Option<String>
+    included:Vec<String>, omitted:Vec<String>
 });

@@ -15,6 +15,34 @@ fn path(report: &Value, key: &str, root: Option<&Path>) -> Option<String> {
     })
 }
 
+fn next_step(report: &Value) -> Option<Next> {
+    use crate::oplog::undo_plan::shell_word;
+    match report["next"].as_str()? {
+        "checkpoint" => {
+            let plan = &report["plan"];
+            let task = shell_word(plan["task"].as_str()?);
+            let mut command = format!("stw worktree checkpoint --task {task}");
+            for name in plan["included"].as_array()? {
+                command.push_str(" --include ");
+                command.push_str(&shell_word(name.as_str()?));
+            }
+            command.push_str(" --apply-plan FILE");
+            Some(Next {
+                command,
+                why: "save data.items[0].plan as FILE outside the worktree and recheck it before publishing".into(),
+            })
+        }
+        "resume" => Some(Next {
+            command: format!(
+                "stw worktree resume {} DESTINATION",
+                report["checkpoint"].as_str()?
+            ),
+            why: "restore this checkpoint into a new linked worktree at DESTINATION".into(),
+        }),
+        _ => None,
+    }
+}
+
 pub(super) fn schema5(
     name: &str,
     report: &Value,
@@ -70,7 +98,6 @@ pub(super) fn schema5(
         let published = report["published"].as_bool();
         let included = files("included");
         let omitted = files("omitted");
-        let next = field("next");
         if name == "inspect" {
             return serde_json::to_value(Inspection {
                 repo,
@@ -80,7 +107,6 @@ pub(super) fn schema5(
                 published: published.expect("inspection checks publication"),
                 included: included.expect("inspection reads included paths"),
                 omitted: omitted.expect("inspection reads omitted paths"),
-                next,
             })
             .expect("inspection serializes");
         }
@@ -102,12 +128,16 @@ pub(super) fn schema5(
                 marker: path(report, "marker", root),
                 restored: report["restored"].as_bool(),
                 incomplete: report["incomplete"].as_bool(),
-                next,
             }],
         })
         .expect("checkpoint result serializes")
     };
     let data = (!matches!(outcome, Outcome::Refused)).then(row);
+    let next = if failed {
+        vec![]
+    } else {
+        next_step(report).into_iter().collect()
+    };
     let envelope = Envelope {
         schema_version: 5,
         command: format!("worktree {name}"),
@@ -121,7 +151,7 @@ pub(super) fn schema5(
             .map(str::to_owned)
             .collect(),
         operation: None,
-        next: vec![],
+        next,
         notices: vec![],
         error,
     };
