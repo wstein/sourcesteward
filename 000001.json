@@ -1,0 +1,16 @@
+{
+  "changelog": {
+    "text": "Review status lists discarded patch sets and keeps open findings on the current head."
+  },
+  "commits": [
+    "19184e3184afb9f11c3725dc435c4662e192541c"
+  ],
+  "head": "19184e3184afb9f11c3725dc435c4662e192541c",
+  "id": "K92A05PQ0FMPK",
+  "review": {
+    "head": "19184e3184afb9f11c3725dc435c4662e192541c",
+    "reviewer": "claude-rev-294",
+    "verdict": "clear"
+  },
+  "v": 1
+}
