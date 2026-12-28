@@ -1,0 +1,36 @@
+{
+  "changelog": {
+    "text": "Changes keep one target branch: start records it, land and reconcile use only it, and rebase --onto changes it."
+  },
+  "commits": [
+    "5f1a3d02c7b3e217b55f87ebe8ceaea23d046229",
+    "5b6fe88ad17a45ae6685b71bf046246d134a68c6",
+    "7922ef8eafd75082a63568622d6b01b391b050bf",
+    "8eec0d79dc795ad50c679f0ee5f549766c3821bd",
+    "009bfe25d81c62fbde48573fadfe745dde0456a1",
+    "65ce13d04607b089dd3306a4b1ba9139f8481040",
+    "72ea7d22be31f0c02951ef56bb0cc03e76c9c368",
+    "2e6247e10be629ba8d77a2a127b5f3400dbe392f",
+    "f4de3e55a04dda772ff46c1c0e8e9ef8c8827717",
+    "092144ff04d0ba2fdf603b74396b9b3ccbee3c30",
+    "a17c05520d471f9b27211e0c938835ed97c44e8e",
+    "abbfcdc03a1ffe09fd3677a1a6981f650a9e9345",
+    "1e476cbcbf8e122756a9f57f1c05529862914e2d",
+    "266db9af0df50c24511670039c26ed19863cd551",
+    "b6d135a688ca466e4607576777a6b4727ad3248c",
+    "d4d6ec8dba45f56425fe8f1575a491a5a5e8305e",
+    "246bc6d8d8646650361e07471d76ef9027706cff",
+    "8a70af50831464400b609991b94248b1861cdc77",
+    "48685aefaf006656c36eede0299a65fc820a1351",
+    "b1531c04313447ec42d5a128368572ace8cb41f6",
+    "d8c96c0d5f41a7c7153821522b32dcd7d64db689"
+  ],
+  "head": "5f1a3d02c7b3e217b55f87ebe8ceaea23d046229",
+  "id": "W1YVR6H5RJCF4",
+  "review": {
+    "head": "5f1a3d02c7b3e217b55f87ebe8ceaea23d046229",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
