@@ -70,7 +70,11 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
                 ));
             }
             match targets.get(&cursor) {
-                Some(Target::Branch(name)) => break name.clone(),
+                Some(Target::Branch(name)) => {
+                    let change = ctx.load(&cursor)?;
+                    break super::defaults::below(ctx, &change, Some(name))?
+                        .unwrap_or_else(|| name.clone());
+                }
                 Some(Target::Change(parent)) => {
                     let below = ctx.load(parent)?;
                     if !below.closed {
@@ -93,8 +97,8 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
                     ));
                 }
                 None => {
-                    if let Some(name) = ctx.load(&cursor)?.value("target") {
-                        break name.to_string();
+                    if let Some(name) = super::defaults::recorded(ctx, &ctx.load(&cursor)?)? {
+                        break name;
                     }
                     let mut choices = Vec::new();
                     for name in super::defaults::default_names(ctx)? {

@@ -34,7 +34,10 @@ fn onto_target(ctx: &Ctx, change: &Change, onto: Option<&str>) -> Result<Target>
     }
     use super::follows::{self, Target as Follow};
     match follows::of(ctx, change).map(|(target, _)| target) {
-        Some(Follow::Branch(name)) => return land::target(ctx, Some(&name)),
+        Some(Follow::Branch(name)) => {
+            let name = super::defaults::below(ctx, change, Some(&name))?.unwrap_or(name);
+            return land::target(ctx, Some(&name));
+        }
         Some(Follow::Change(cid)) => {
             let below = ctx.load(&cid)?;
             if cid == change.id {
@@ -66,8 +69,8 @@ fn onto_target(ctx: &Ctx, change: &Change, onto: Option<&str>) -> Result<Target>
         }
         None => {}
     }
-    if let Some(name) = change.value("target") {
-        return land::target(ctx, Some(name));
+    if let Some(name) = super::defaults::recorded(ctx, change)? {
+        return land::target(ctx, Some(&name));
     }
     let mut found: Vec<String> = Vec::new();
     for name in default_names(ctx)? {
