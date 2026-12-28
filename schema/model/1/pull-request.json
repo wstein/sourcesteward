@@ -1,0 +1,333 @@
+{
+  "$defs": {
+    "EvidenceLine": {
+      "anyOf": [
+        {
+          "properties": {
+            "head": {
+              "type": "string"
+            },
+            "patch_id": {
+              "type": "string"
+            },
+            "pr": {
+              "$ref": "#/$defs/PullRef"
+            },
+            "verdict": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "head",
+            "patch_id",
+            "pr",
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "patch_id": {
+              "type": "string"
+            },
+            "pr": {
+              "$ref": "#/$defs/PullRef"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "patch_id",
+            "pr",
+            "to"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PullRef": {
+      "anyOf": [
+        {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "PullRequestId": {
+      "type": "string"
+    },
+    "Retarget": {
+      "properties": {
+        "parent": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent",
+        "target"
+      ],
+      "type": "object"
+    },
+    "ReviewEvidence": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "comment_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "edited": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "$ref": "#/$defs/EvidenceLine"
+        },
+        "review_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "author",
+        "created_at",
+        "edited",
+        "kind",
+        "line",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "ReviewFinding": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "comment_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "review_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "author",
+        "detail",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ReviewState": {
+      "properties": {
+        "chain": {
+          "items": {
+            "$ref": "#/$defs/ReviewEvidence"
+          },
+          "type": "array"
+        },
+        "decisive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/ReviewFinding"
+          },
+          "type": "array"
+        },
+        "head": {
+          "type": "string"
+        },
+        "pr": {
+          "type": "string"
+        },
+        "read_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chain",
+        "decisive",
+        "findings",
+        "head",
+        "pr",
+        "read_error",
+        "reasons",
+        "status",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/pull-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "author": {
+      "type": "string"
+    },
+    "base": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "default_branch": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "draft": {
+      "type": "boolean"
+    },
+    "head": {
+      "type": "string"
+    },
+    "hints": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "id": {
+      "$ref": "#/$defs/PullRequestId"
+    },
+    "merge_state": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "number": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "retarget": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Retarget"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "retarget_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "review": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "review_state": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReviewState"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "author",
+    "base",
+    "default_branch",
+    "draft",
+    "head",
+    "hints",
+    "id",
+    "merge_state",
+    "number",
+    "retarget",
+    "retarget_reason",
+    "review",
+    "review_state",
+    "title"
+  ],
+  "title": "PullRequest",
+  "type": "object"
+}

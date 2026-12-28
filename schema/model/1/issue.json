@@ -1,0 +1,50 @@
+{
+  "$defs": {
+    "IssueId": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/issue.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "assignees": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "id": {
+      "$ref": "#/$defs/IssueId"
+    },
+    "labels": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "number": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "updated": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "assignees",
+    "id",
+    "labels",
+    "number",
+    "title",
+    "updated",
+    "url"
+  ],
+  "title": "Issue",
+  "type": "object"
+}

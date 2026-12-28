@@ -189,4 +189,5 @@ record!(Ci {
 pub mod change;
 pub mod update;
 pub use change::{ChangeItem, ShowChange};
+pub mod repository;
 pub mod schema;

@@ -8,7 +8,19 @@ fn visit(value: &mut Value, closed: bool) {
             if let Some(fields) = map.get("properties").and_then(Value::as_object) {
                 let mut required: Vec<_> = fields
                     .keys()
-                    .filter(|k| *k != "path_bytes")
+                    .filter(|k| {
+                        let optional_scan = fields.contains_key("paths")
+                            && matches!(k.as_str(), "depth" | "limit" | "timeout");
+                        let optional_stack = fields.contains_key("worktrees")
+                            && matches!(k.as_str(), "kind" | "depth" | "stack");
+                        let optional_evidence = fields.contains_key("comment_id")
+                            && fields.contains_key("review_id")
+                            && matches!(k.as_str(), "comment_id" | "review_id");
+                        *k != "path_bytes"
+                            && !optional_scan
+                            && !optional_stack
+                            && !optional_evidence
+                    })
                     .cloned()
                     .collect();
                 required.sort();
@@ -65,6 +77,11 @@ pub fn change_show(closed: bool) -> Value {
     output::<change::ShowChange>("change show", closed)
 }
 
+/// The CLI returns one workspace, including when a single checkout was selected.
+pub fn status(closed: bool) -> Value {
+    output::<repository::Workspace>("status", closed)
+}
+
 pub fn files() -> Vec<(&'static str, Value)> {
     vec![
         ("model/1/error.json", generate::<Error>(false)),
@@ -73,6 +90,20 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("model/1/path.json", generate::<FilePath>(false)),
         ("model/1/page.json", generate::<Page<Repo>>(false)),
         ("cli/5/ci.json", ci(false)),
+        ("cli/5/status.json", status(false)),
+        (
+            "model/1/repository.json",
+            generate::<repository::Repository>(false),
+        ),
+        (
+            "model/1/worktree.json",
+            generate::<repository::Worktree>(false),
+        ),
+        ("model/1/issue.json", generate::<repository::Issue>(false)),
+        (
+            "model/1/pull-request.json",
+            generate::<repository::PullRequest>(false),
+        ),
         ("model/1/change.json", generate::<change::Change>(false)),
         (
             "model/1/change-item.json",
