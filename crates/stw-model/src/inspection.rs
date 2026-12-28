@@ -3,20 +3,25 @@ use super::{ChangeId, CommitId, FilePath, RefName, Repo, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-macro_rules! commit {
-    ($name:ident $(, $files:ident)?) => {
-        record!($name {
-            repo: Repo, hash: CommitId, parents: Vec<CommitId>,
-            title: String, body: String, author: String, committer: String,
-            authored_at: Time, committed_at: Time, co_authors: Vec<String>,
-            trailer_change: Option<ChangeId>,
-            $($files: Vec<FileChange>,)?
-        });
+macro_rules! commits {
+    ($($field:ident:$ty:ty),* $(,)?) => {
+        record!(CommitBrief { $($field:$ty),* });
+        record!(Commit { $($field:$ty,)* files:Vec<FileChange> });
+        impl CommitBrief {
+            pub fn with_files(self, files:Vec<FileChange>)->Commit {
+                Commit { $($field:self.$field,)* files }
+            }
+        }
     };
 }
 
-commit!(CommitBrief);
-commit!(Commit, files);
+commits! {
+    repo: Repo, hash: CommitId, parents: Vec<CommitId>,
+    title: String, body: String, author: String, committer: String,
+    authored_at: Time, committed_at: Time, co_authors: Vec<String>,
+    trailer_change: Option<ChangeId>,
+}
+
 record!(CommitItem {commit: Commit,change: Option<ChangeId>,refs: Vec<RefName>});
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -165,3 +165,79 @@ fn hunks_use_git_ranges_and_never_cut_off_counts_or_files() {
     assert_eq!(root["hunks"][0]["new_start"], 1);
     assert_eq!(root["cut"], false);
 }
+
+#[test]
+fn merge_uses_the_first_parent_and_keeps_all_parent_ids_and_the_original_trailers() {
+    let fx = Fx::new();
+    let left = fx.commit(None, &[("left", Some("left"))], "first");
+    let right = fx.commit(None, &[("right", Some("right"))], "second");
+    let message="Merge work\n\nStw-Id: ABCDEFGHJKMN\nbody text\n\nCo-authored-by: Jo <jo@example.org>\nStw-Id: K7M39QW2X4TB\n";
+    let oid = fx.commit_with_parents(
+        vec![left, right],
+        Some(left),
+        &[("right", Some("right"))],
+        message,
+    );
+    let repo = fx.repo();
+    let commit = value(inspection::commit(&repo, stw_model::Repo("lib".into()), oid).unwrap());
+    assert_eq!(commit["repo"], "lib");
+    assert_eq!(
+        commit["parents"],
+        json!([left.to_string(), right.to_string()])
+    );
+    assert_eq!(commit["title"], "Merge work");
+    assert_eq!(commit["body"], message.split_once("\n\n").unwrap().1);
+    assert_eq!(commit["trailer_change"], "K7M39QW2X4TB");
+    assert_eq!(commit["co_authors"], json!(["Jo <jo@example.org>"]));
+    assert_eq!(commit["author"], "T <t@example.com>");
+    assert_eq!(commit["committer"], "T <t@example.com>");
+    assert!(commit["authored_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(commit["files"].as_array().unwrap().len(), 1);
+    assert_eq!(file(&commit, "right")["status"], "added");
+    let diff = value(inspection::patch(&repo, oid, 1).unwrap());
+    assert_eq!(diff["from"], left.to_string());
+    assert_eq!(diff["files"], commit["files"]);
+    let validator = jsonschema::validator_for(
+        &stw_model::schema::files()
+            .into_iter()
+            .find(|(name, _)| *name == "model/1/commit.json")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    assert!(validator.is_valid(&commit));
+}
+
+#[test]
+fn shallow_boundary_is_unknown_even_if_the_parent_object_is_present_then_can_be_read() {
+    let fx = Fx::new();
+    let base = fx.commit(None, &[("old", Some("base"))], "root");
+    let tip = fx.commit(Some(base), &[("new", Some("tip"))], "tip");
+    let shallow = fx.path.join(".git/shallow");
+    std::fs::write(&shallow, format!("{tip}\n")).unwrap();
+    let repo = fx.repo();
+    assert!(repo.has_object(base));
+    let unknown = json!({"state":"unknown","reason":"shallow"});
+    assert_eq!(
+        serde_json::to_value(inspection::patch(&repo, tip, 10).unwrap()).unwrap(),
+        unknown
+    );
+    assert_eq!(
+        serde_json::to_value(inspection::commit(&repo, stw_model::Repo(".".into()), tip).unwrap())
+            .unwrap(),
+        unknown
+    );
+    assert_eq!(
+        serde_json::to_value(inspection::diff(&repo, None, tip, 10).unwrap()).unwrap(),
+        unknown
+    );
+    let summary =
+        serde_json::to_value(inspection::brief(&repo, stw_model::Repo(".".into()), tip).unwrap())
+            .unwrap();
+    assert_eq!(summary["parents"], json!([base.to_string()]));
+    assert!(summary.get("files").is_none());
+    std::fs::remove_file(shallow).unwrap();
+    let now = value(inspection::patch(&repo, tip, 10).unwrap());
+    assert_eq!(now["from"], base.to_string());
+    assert_eq!(now["files"].as_array().unwrap().len(), 1);
+}

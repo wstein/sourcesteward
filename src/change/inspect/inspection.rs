@@ -6,9 +6,9 @@ use gix::diff::blob::{Algorithm, Diff as Changes, InternedInput};
 use gix::objs::tree::EntryKind;
 use gix::{ObjectId, Repository};
 use stw_model::inspection::*;
-use stw_model::{CommitId, FilePath, Known};
+use stw_model::{ChangeId, CommitId, FilePath, Known, Reason, Repo, Time};
 
-/// Compare two commits, or an empty tree and a root. The limit counts whole
+/// Compare two commits. With no starting commit, use the first parent. The limit counts whole
 /// hunks across all files. Even at zero, file metadata and counts are complete.
 pub fn diff(
     repo: &Repository,
@@ -16,6 +16,15 @@ pub fn diff(
     to: ObjectId,
     limit: usize,
 ) -> Result<Known<Diff>> {
+    if from.is_none() {
+        return patch(repo, to, limit);
+    }
+    Ok(Known::Ok {
+        value: compare(repo, from, to, limit)?,
+    })
+}
+
+fn compare(repo: &Repository, from: Option<ObjectId>, to: ObjectId, limit: usize) -> Result<Diff> {
     let old = match from {
         Some(id) => repo.find_commit(id)?.tree()?,
         None => repo.empty_tree(),
@@ -32,7 +41,7 @@ pub fn diff(
         let file = describe(repo, pair, &mut result, limit)?;
         result.files.push(file);
     }
-    Ok(Known::Ok { value: result })
+    Ok(result)
 }
 
 fn kind(entry: EntryKind) -> Kind {
@@ -150,5 +159,65 @@ fn append_hunks(result: &mut Diff, limit: usize, input: &InternedInput<&[u8]>, e
             hunk.new_start = 0;
         }
         result.hunks.push(hunk);
+    }
+}
+
+/// Project the raw header without walking or caching its parents.
+pub fn brief(repo: &Repository, key: Repo, id: ObjectId) -> Result<CommitBrief> {
+    let commit = repo.find_commit(id)?;
+    let decoded = commit.decode()?;
+    let author = decoded.author()?.trim();
+    let committer = decoded.committer()?.trim();
+    let message = gix::objs::commit::MessageRef::from_bytes(decoded.message);
+    let ids = super::super::lookup::trailer_ids(decoded.message);
+    Ok(CommitBrief {
+        repo: key,
+        hash: CommitId(id.to_string()),
+        parents: commit
+            .parent_ids()
+            .map(|p| CommitId(p.to_string()))
+            .collect(),
+        title: message.title.to_string(),
+        body: message.body.unwrap_or_default().to_string(),
+        author: format!("{} <{}>", author.name, author.email),
+        committer: format!("{} <{}>", committer.name, committer.email),
+        authored_at: Time::from_seconds(author.time()?.seconds)?,
+        committed_at: Time::from_seconds(committer.time()?.seconds)?,
+        co_authors: decoded
+            .co_authored_by_trailers()
+            .map(|trailer| trailer.value.to_string())
+            .collect(),
+        trailer_change: match ids.as_slice() {
+            [one] => Some(ChangeId(one.clone())),
+            _ => None,
+        },
+    })
+}
+
+/// A root is the only commit compared to the empty tree. At the shallow
+/// boundary the missing comparison must not look like a root's additions.
+pub fn patch(repo: &Repository, id: ObjectId, limit: usize) -> Result<Known<Diff>> {
+    if crate::repo::at_boundary(repo, &crate::repo::shallow_boundary(repo)?, id)? {
+        return Ok(Known::Unknown {
+            reason: Reason::Shallow,
+        });
+    }
+    let first = repo
+        .find_commit(id)?
+        .parent_ids()
+        .next()
+        .map(|p| p.detach());
+    Ok(Known::Ok {
+        value: compare(repo, first, id, limit)?,
+    })
+}
+
+pub fn commit(repo: &Repository, key: Repo, id: ObjectId) -> Result<Known<Commit>> {
+    match patch(repo, id, 0)? {
+        Known::Ok { value } => Ok(Known::Ok {
+            value: brief(repo, key, id)?.with_files(value.files),
+        }),
+        Known::Unknown { reason } => Ok(Known::Unknown { reason }),
+        Known::Loading => Ok(Known::Loading),
     }
 }
