@@ -1750,9 +1750,36 @@ pub fn prepare(
     Ok(report)
 }
 
+pub(super) fn saved_before_refusal(
+    ctx: &Ctx,
+    typed: &str,
+    save: &Value,
+) -> crate::error::Result<Value> {
+    use stw_model::{change as wire, ChangeId};
+    let change = ctx
+        .resolve(typed)
+        .map_err(|why| crate::error::Error::repository(why.message))?;
+    let auto_save = serde_json::from_value(save.clone())
+        .map_err(|why| crate::error::Error::repository(why.to_string()))?;
+    let saved = wire::SavedBeforeRefusal {
+        change: ChangeId(change),
+        auto_save,
+    };
+    serde_json::to_value(wire::Land {
+        items: vec![wire::LandResult {
+            repo: crate::output::model_repo(&ctx.repo)?,
+            dry_run: false,
+            changes: vec![wire::LandingEntry::Saved(saved)],
+        }],
+    })
+    .map_err(|why| crate::error::Error::repository(why.to_string()))
+}
+
 /// Records are read after the operation as an automatic save can have made a new patch set.
-pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
+pub(super) fn write_result(ctx: &Ctx, report: &Report) -> crate::error::Result<Value> {
+    use crate::error::{Error, Result};
     use stw_model::{change as wire, ChangeId, CommitId, PatchSetId, RefName, Time, WrittenChange};
+    let record_error = |why: Refusal| Error::repository(why.message);
     let dry_run = report.outcome == "planned";
     let mut changes = Vec::new();
     let single = Value::Object(report.fields.clone());
@@ -1762,27 +1789,30 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
     for step in steps {
         let cid = step["id"]
             .as_str()
-            .ok_or_else(|| Refusal::failed("missing landing id"))?;
-        let change = ctx.load(cid)?;
+            .ok_or_else(|| Error::repository("missing landing id"))?;
+        let change = ctx.load(cid).map_err(record_error)?;
         let numbers = super::store::PatchNumbers::read(&change);
         let patch_set = numbers
             .current
             .and_then(|head| numbers.numbers.get(head))
             .map(|n| PatchSetId(format!("{cid}/{n}")));
-        let before = step["moved_from"].as_str().map(|s| CommitId(s.into()));
-        let after = if step["would_move"] == false {
-            before.clone()
+        let moves = step["moved"] == true || step["would_move"] == true;
+        let (before, after) = if moves {
+            (
+                step["moved_from"].as_str().map(|s| CommitId(s.into())),
+                step["moved_to"]
+                    .as_str()
+                    .or_else(|| step["head"].as_str())
+                    .map(|s| CommitId(s.into())),
+            )
         } else {
-            step["moved_to"]
-                .as_str()
-                .or_else(|| step["head"].as_str())
-                .map(|s| CommitId(s.into()))
+            (None, None)
         };
         let written = WrittenChange {
             change: ChangeId(cid.into()),
             before,
             after,
-            base: Some(CommitId(change.base()?.to_string())),
+            base: Some(CommitId(change.base().map_err(record_error)?.to_string())),
             patch_set,
         };
         let commits = step["commits"]
@@ -1791,17 +1821,19 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
             .flatten()
             .map(|row| -> Result<_> {
                 let hash = row["sha"].as_str().unwrap_or_default();
-                let object = ctx.repo.find_commit(super::full_id(hash)?)?;
+                let object = ctx
+                    .repo
+                    .find_commit(super::full_id(hash).map_err(record_error)?)?;
                 let author = object.author()?;
                 let stamp = author
                     .time()
-                    .map_err(|why| Refusal::failed(why.to_string()))?;
+                    .map_err(|why| Error::repository(why.to_string()))?;
                 Ok(wire::Commit {
                     hash: CommitId(hash.into()),
                     title: row["subject"].as_str().unwrap_or_default().into(),
                     author: author.name.to_string(),
                     at: Time::from_seconds(stamp.seconds)
-                        .map_err(|why| Refusal::failed(why.to_string()))?,
+                        .map_err(|why| Error::repository(why.to_string()))?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -1843,7 +1875,9 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
         } else {
             "fast-forward"
         };
-        changes.push(wire::LandedChange {
+        changes.push(wire::LandingEntry::Landed(Box::new(wire::LandedChange {
+            auto_save: serde_json::from_value(step["auto_save"].clone())
+                .map_err(|why| Error::repository(why.to_string()))?,
             change: written.change,
             before: written.before,
             after: written.after,
@@ -1855,11 +1889,11 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
                 .as_object()
                 .map(|_| landing_proof(&step["proof"])),
             changelog: serde_json::from_value(step["changelog"].clone())
-                .map_err(|why| Refusal::failed(why.to_string()))?,
+                .map_err(|why| Error::repository(why.to_string()))?,
             upstream: step["upstream"].as_str().map(|name| RefName(name.into())),
             unowned_commits: step["unowned_commits"].as_u64().unwrap_or_default() as usize,
             unlisted: serde_json::from_value(step["unlisted"].clone())
-                .map_err(|why| Refusal::failed(why.to_string()))?,
+                .map_err(|why| Error::repository(why.to_string()))?,
             left_out: step["left_out"]
                 .as_array()
                 .into_iter()
@@ -1875,17 +1909,20 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
                         .as_str()
                         .and_then(crate::github::parse_utc)
                         .or_else(|| claim["since"].as_i64())
-                        .ok_or_else(|| Refusal::failed("claim lacks creation time"))?;
+                        .ok_or_else(|| Error::repository("claim lacks creation time"))?;
                     Ok(wire::Claim {
                         actor: claim["actor"]
                             .as_str()
                             .or(claim["agent"].as_str())
                             .unwrap_or_default()
                             .into(),
-                        model: claim["model"].as_str().unwrap_or_default().into(),
+                        model: claim["model"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(String::from),
                         role: claim["role"].as_str().unwrap_or_default().into(),
                         since: Time::from_seconds(since)
-                            .map_err(|why| Refusal::failed(why.to_string()))?,
+                            .map_err(|why| Error::repository(why.to_string()))?,
                     })
                 })
                 .transpose()?,
@@ -1901,7 +1938,7 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
                 .collect(),
             rebase_needed: step["rebase_needed"] == true,
             other_heads_kept: step["other_heads_kept"] == true,
-        });
+        })));
     }
     let repo = crate::output::model_repo(&ctx.repo)?;
     serde_json::to_value(wire::Land {
@@ -1911,7 +1948,7 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
             changes,
         }],
     })
-    .map_err(|why| Refusal::failed(why.to_string()))
+    .map_err(|why| Error::repository(why.to_string()))
 }
 
 fn landing_proof(proof: &Value) -> stw_model::change::LandingProof {

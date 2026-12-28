@@ -104,8 +104,10 @@ fn land_saves_an_unsaved_rebase_first_and_lands_it_with_the_carried_clear() {
         ],
         0,
     );
-    assert_eq!(doc["auto_save"]["previous_head"], old.as_str(), "{doc}");
-    assert_eq!(doc["auto_save"]["new_head"], new.as_str());
+    let step = &doc["data"]["items"][0]["changes"][0];
+    assert_eq!(step["change"], id, "{doc}");
+    assert_eq!(step["auto_save"]["previous_head"], old.as_str(), "{doc}");
+    assert_eq!(step["auto_save"]["new_head"], new.as_str(), "{doc}");
     assert_eq!(git(&fx.path, &["rev-parse", "staging"]), new);
 }
 
@@ -251,7 +253,16 @@ fn a_land_that_refuses_after_the_save_reports_it() {
     let (id, _ws, saved, new) = amended(&fx);
     let doc = change(&fx.path, &["land", &id, "--expect-head", &saved], 1);
     assert_eq!(doc["error"]["code"], "review-outdated", "{doc}");
-    assert_refused_after_save(&fx, &id, &doc, &saved, &new);
+    let step = &doc["data"]["items"][0]["changes"][0];
+    assert_eq!(step["change"], id, "{doc}");
+    assert_eq!(
+        doc["writes"],
+        serde_json::json!(["local-ref", "file"]),
+        "{doc}"
+    );
+    assert_eq!(step["auto_save"]["previous_head"], saved, "{doc}");
+    assert_eq!(step["auto_save"]["new_head"], new, "{doc}");
+    assert_eq!(saved_head(&fx, &id), new);
 }
 
 #[test]

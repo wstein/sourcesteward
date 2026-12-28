@@ -111,7 +111,7 @@ pub struct Page<T> {
 
 record!(Actor {
     actor: String,
-    model: String
+    model: Option<String>
 });
 record!(Next {
     command: String,

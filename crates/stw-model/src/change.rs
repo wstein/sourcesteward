@@ -110,7 +110,7 @@ record!(Blocker {
     message: String,
     next: String
 });
-record!(ChangeWorkflow {owner:String,next_action:NextAction,reviewers:Vec<String>});
+record!(ChangeWorkflow {owner:Option<String>,next_action:NextAction,reviewers:Vec<String>});
 record!(Open {
     blocking: usize,
     nit: usize,
@@ -119,7 +119,7 @@ record!(Open {
 record!(Review {verdict:Verdict,code_review:Option<i8>,carried:bool,open:Open});
 record!(Claim {
     actor: String,
-    model: String,
+    model: Option<String>,
     role: String,
     since: Time
 });
@@ -386,8 +386,40 @@ record!(LandingStep {
     worktree_removed:Option<bool>
 });
 
+record!(SavedVote {
+    carried: bool,
+    from: Option<CommitId>,
+    head: Option<CommitId>,
+    patch_id: Option<String>,
+    reviewer: Option<String>,
+    carrier: Option<String>,
+    reason: Option<String>,
+    detail: Option<String>
+});
+
+record!(AutoSave {
+    previous_head:CommitId,
+    new_head:CommitId,
+    kind:String,
+    carry:Option<SavedVote>,
+    line:String
+});
+
+record!(SavedBeforeRefusal {
+    change: ChangeId,
+    auto_save: AutoSave
+});
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum LandingEntry {
+    Landed(Box<LandedChange>),
+    Saved(SavedBeforeRefusal),
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct LandedChange {
+    pub auto_save: Option<AutoSave>,
     pub change: ChangeId,
     pub before: Option<CommitId>,
     pub after: Option<CommitId>,
@@ -408,5 +440,5 @@ pub struct LandedChange {
     pub other_heads_kept: bool,
 }
 
-record!(LandResult {repo:Repo,dry_run:bool,changes:Vec<LandedChange>});
+record!(LandResult {repo:Repo,dry_run:bool,changes:Vec<LandingEntry>});
 record!(Land {items:Vec<LandResult>});

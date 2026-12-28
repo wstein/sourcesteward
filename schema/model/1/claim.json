@@ -11,7 +11,10 @@
       "type": "string"
     },
     "model": {
-      "type": "string"
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "role": {
       "type": "string"

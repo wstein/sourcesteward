@@ -13,6 +13,7 @@ pub(crate) struct Refusal {
     pub(super) writes: Vec<&'static str>,
     /// The auto-save (S1) that ran before the refusal.
     pub(super) auto_save: Option<(Value, String)>,
+    pub(super) partial: Option<Box<Value>>,
 }
 
 pub(super) type Result<T> = std::result::Result<T, Refusal>;
@@ -31,6 +32,7 @@ impl Refusal {
             failed: false,
             writes: Vec::new(),
             auto_save: None,
+            partial: None,
         }
     }
 
@@ -334,6 +336,7 @@ fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u
             exit::OK
         }
         Err(error) => {
+            report.data = error.partial.map(|value| *value);
             report.writes = error.writes.into_iter().map(String::from).collect();
             report.outcome = if error.failed {
                 Outcome::Failed

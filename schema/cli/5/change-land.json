@@ -1,5 +1,39 @@
 {
   "$defs": {
+    "AutoSave": {
+      "properties": {
+        "carry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedVote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "new_head": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "previous_head": {
+          "$ref": "#/$defs/CommitId"
+        }
+      },
+      "required": [
+        "carry",
+        "kind",
+        "line",
+        "new_head",
+        "previous_head"
+      ],
+      "type": "object"
+    },
     "ChangeId": {
       "type": "string"
     },
@@ -35,7 +69,10 @@
           "type": "string"
         },
         "model": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "role": {
           "type": "string"
@@ -129,7 +166,7 @@
       "properties": {
         "changes": {
           "items": {
-            "$ref": "#/$defs/LandedChange"
+            "$ref": "#/$defs/LandingEntry"
           },
           "type": "array"
         },
@@ -153,6 +190,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "auto_save": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoSave"
             },
             {
               "type": "null"
@@ -279,6 +326,7 @@
       },
       "required": [
         "after",
+        "auto_save",
         "base",
         "before",
         "carry",
@@ -327,6 +375,16 @@
         "ok"
       ],
       "type": "object"
+    },
+    "LandingEntry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LandedChange"
+        },
+        {
+          "$ref": "#/$defs/SavedBeforeRefusal"
+        }
+      ]
     },
     "LandingProof": {
       "properties": {
@@ -509,6 +567,89 @@
     },
     "Repo": {
       "type": "string"
+    },
+    "SavedBeforeRefusal": {
+      "properties": {
+        "auto_save": {
+          "$ref": "#/$defs/AutoSave"
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        }
+      },
+      "required": [
+        "auto_save",
+        "change"
+      ],
+      "type": "object"
+    },
+    "SavedVote": {
+      "properties": {
+        "carried": {
+          "type": "boolean"
+        },
+        "carrier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "carried",
+        "carrier",
+        "detail",
+        "from",
+        "head",
+        "patch_id",
+        "reason",
+        "reviewer"
+      ],
+      "type": "object"
     },
     "Time": {
       "type": "string"

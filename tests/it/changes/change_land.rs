@@ -24,6 +24,12 @@ fn land_step(report: &Value) -> &Value {
     change
 }
 
+fn assert_stationary(step: &Value) {
+    for name in ["before", "after"] {
+        assert_eq!(step.get(name), Some(&Value::Null), "{step}");
+    }
+}
+
 // Schema 5 reports the target and tips. Check how Git moved the ref in its own log.
 fn assert_ref_update(fx: &Fx, branch: &str, head: &str) {
     let entry = git(
@@ -111,7 +117,7 @@ fn land_fast_forwards_the_checked_out_main_and_closes() {
     // the way back opens the change; the target stays, so landing again only closes
     json(&fx.path, &["reopen", &id], 0);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_stationary(land_step(&doc));
     assert_eq!(main_head(&fx), head);
 }
 
@@ -229,7 +235,7 @@ fn land_rebases_onto_a_moved_target_and_keeps_the_old_head() {
     .contains(&two));
     json(&fx.path, &["reopen", &id], 0);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_stationary(land_step(&doc));
 }
 
 #[test]
@@ -265,8 +271,7 @@ fn work_that_the_target_has_already_only_closes() {
         commit(&fx.path, "later", "l\n", "later");
         let before = main_head(&fx);
         let doc = json(&fx.path, &["land", &id, "--check", "false"], 0);
-        assert_eq!(land_step(&doc)["before"], before);
-        assert_eq!(land_step(&doc)["after"], before);
+        assert_stationary(land_step(&doc));
         assert_eq!(land_step(&doc)["disposition"], kind, "{doc}");
         assert_eq!(land_step(&doc)["landing"]["checks"], j!([]));
         assert_eq!(main_head(&fx), before);
@@ -374,7 +379,7 @@ fn a_remote_tracking_branch_proves_and_never_moves() {
     git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
     let before = main_head(&fx);
     let doc = json(&fx.path, &["land", &id, "--into", "origin/main"], 0);
-    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_stationary(land_step(&doc));
     assert_eq!(main_head(&fx), before);
     assert_eq!(git(&fx.path, &["rev-parse", "origin/main"]), head);
 }
@@ -878,7 +883,7 @@ fn work_is_followed_through_moves_amends_and_rebases_of_the_worktree() {
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
     git(&ws, &["checkout", "-q", "--detach", "HEAD~1"]);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_stationary(land_step(&doc));
 
     // a rebase by hand that drops a commit the target already has
     let (id, ws) = start(&fx.path);
@@ -943,7 +948,7 @@ fn odd_file_names_are_compared_as_bytes() {
     git(&fx.path, &["add", "-A"]);
     git(&fx.path, &["commit", "-qm", "same"]);
     let doc = json(&fx.path, &["land", &id], 0);
-    assert_eq!(land_step(&doc)["before"], land_step(&doc)["after"], "{doc}");
+    assert_stationary(land_step(&doc));
 }
 
 #[test]
@@ -1688,8 +1693,7 @@ fn a_second_leased_run_after_the_fast_forward_only_closes() {
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
     let doc = json(&fx.path, &leased(&id, &head, &base), 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(land_step(&doc)["before"], head);
-    assert_eq!(land_step(&doc)["after"], head);
+    assert_stationary(land_step(&doc));
     assert_eq!(land_step(&doc)["carry"]["kind"], "ancestor");
     assert_eq!(main_head(&fx), head);
     assert!(ws.is_dir() && !live(&fx, &id));
@@ -1800,8 +1804,7 @@ fn closing_only_preview_does_not_list_checks() {
     git(&fx.path, &["merge", "-q", "--ff-only", &head]);
     let before = snapshot(&fx, &ws);
     let plan = json(&fx.path, &["land", &id, "--check", "false", "--dry-run"], 0);
-    assert_eq!(land_step(&plan)["before"], head);
-    assert_eq!(land_step(&plan)["after"], head);
+    assert_stationary(land_step(&plan));
     assert_eq!(land_step(&plan)["landing"]["checks"], j!([]));
     assert_eq!(snapshot(&fx, &ws), before);
 }
@@ -1842,13 +1845,11 @@ fn leased_preview_and_close_report_the_same_proof() {
         assert_eq!(land_step(&plan)["disposition"], kind, "{plan}");
         assert_eq!(land_step(&plan)["carry"]["kind"], kind);
         assert_eq!(land_step(&plan)["carry"]["against"], against);
-        assert_eq!(land_step(&plan)["before"], against);
-        assert_eq!(land_step(&plan)["after"], against);
+        assert_stationary(land_step(&plan));
         assert_eq!(land_step(&plan)["landing"]["lease_apply_supported"], true);
         assert_eq!(snapshot(&fx, &ws), before);
         let actual = json(&fx.path, &args, 0);
-        assert_eq!(land_step(&actual)["before"], against);
-        assert_eq!(land_step(&actual)["after"], against);
+        assert_stationary(land_step(&actual));
         assert_eq!(land_step(&actual)["carry"], land_step(&plan)["carry"]);
         assert_eq!(land_step(&actual)["disposition"], kind);
         assert_eq!(main_head(&fx), against);
@@ -1880,8 +1881,7 @@ fn lease_uses_the_qualified_ref_even_when_a_local_branch_shadows_the_remote_name
     );
     assert_eq!(land_step(&plan)["landing"]["target"], remote);
     assert_eq!(land_step(&plan)["disposition"], "ancestor");
-    assert_eq!(land_step(&plan)["before"], head);
-    assert_eq!(land_step(&plan)["after"], head);
+    assert_stationary(land_step(&plan));
     assert_eq!(
         git(&fx.path, &["rev-parse", "refs/heads/origin/main"]),
         base

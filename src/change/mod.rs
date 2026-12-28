@@ -352,7 +352,7 @@ fn execute(
         }) => inspect::diff(&ctx, id.as_deref(), since_review, raw, paths),
         Some(ChangeCommand::Log { id }) => inspect::log(&ctx, id.as_deref()),
         Some(ChangeCommand::Path { id }) => inspect::path(&ctx, &id),
-        Some(ChangeCommand::Show { id }) => show(&ctx, &id),
+        Some(ChangeCommand::Show { id }) => show(&ctx, &id, json),
         Some(ChangeCommand::Abandon {
             id,
             expires_days,
@@ -509,7 +509,18 @@ fn execute(
                 let (cid, _lock) = open_change(&ctx, &id)?;
                 land::land(&ctx, &cid, options)
             })();
-            with_autosave(result, saved)
+            with_autosave(result, saved).map_err(|mut refusal| {
+                // Refusing a landing cannot roll back the completed save. Report
+                // only that write, with no fabricated landing step.
+                if json {
+                    if let Some((entry, _)) = &refusal.auto_save {
+                        if let Ok(data) = land::saved_before_refusal(&ctx, &id, entry) {
+                            refusal.partial = Some(Box::new(data));
+                        }
+                    }
+                }
+                refusal
+            })
         }
     })()?;
     if json && command == "change land" {
