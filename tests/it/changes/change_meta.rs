@@ -86,7 +86,11 @@ fn the_metadata_is_a_record_fact_and_never_a_commit_trailer() {
         .filter_map(|fact| fact["kind"].as_str())
         .collect();
     assert!(
-        kinds.contains(&"wi") && kinds.contains(&"topic"),
+        kinds.contains(&"work_item")
+            && kinds.contains(&"topic")
+            && !kinds
+                .iter()
+                .any(|kind| matches!(*kind, "author" | "commits" | "first")),
         "{kinds:?}"
     );
 }
@@ -220,7 +224,7 @@ fn metadata_history_retains_the_latest_sixteen_facts_of_each_kind() {
     }
     let doc = shown(&fx.path, &id);
     let history = doc["history"].as_array().unwrap();
-    for (kind, prefix) in [("wi", "WI-"), ("topic", "topic-")] {
+    for (kind, prefix) in [("work_item", "WI-"), ("topic", "topic-")] {
         let values: Vec<&str> = history
             .iter()
             .filter(|fact| fact["kind"] == kind)
@@ -477,7 +481,7 @@ fn stored_values_are_escaped_in_every_text_output() {
 
 fn names(doc: &Value) -> Vec<&str> {
     let history = doc["history"].as_array().unwrap();
-    let facts = history.iter().filter(|fact| fact["kind"] == "name");
+    let facts = history.iter().filter(|fact| fact["kind"] == "title");
     facts.map(|fact| fact["value"].as_str().unwrap()).collect()
 }
 
@@ -508,8 +512,6 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
         fields.remove("title");
         fields.remove("history");
         fields.remove("updated");
-        fields.remove("updated");
-        fields.remove("history");
         subject
     };
     let reviewed = subject("work");
@@ -535,12 +537,12 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
         assert_eq!(after[key], before[key], "{key}");
     }
     assert_eq!(names(&after), ["work", "Rename me"]);
-    // the shape that start writes, so an older stw reads the record
+    // The title history has the same provenance keys as the other fields.
     let fact = after["history"]
         .as_array()
         .unwrap()
         .iter()
-        .rfind(|f| f["kind"] == "name")
+        .rfind(|f| f["kind"] == "title")
         .unwrap();
     let mut keys: Vec<&String> = fact.as_object().unwrap().keys().collect();
     keys.sort();

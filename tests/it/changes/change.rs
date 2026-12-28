@@ -1328,10 +1328,17 @@ fn label_add_rm_list_roundtrip() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["kind"] == "label")
-        .map(|f| f["value"].as_str().unwrap())
+        .filter(|fact| fact["kind"] == "labels")
+        .map(|fact| fact["value"].clone())
         .collect();
-    assert_eq!(label_history, ["add", "add", "rm"]);
+    assert_eq!(
+        label_history,
+        [
+            serde_json::json!({"action":"add", "label":"spike"}),
+            serde_json::json!({"action":"add", "label":"performance"}),
+            serde_json::json!({"action":"rm", "label":"spike"}),
+        ]
+    );
 }
 
 #[test]

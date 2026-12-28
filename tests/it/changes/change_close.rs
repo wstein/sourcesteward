@@ -749,7 +749,7 @@ fn abandon_records_the_reason_and_show_and_list_print_it() {
     let history = shown["data"]["change"]["history"].as_array().unwrap();
     assert!(history
         .iter()
-        .any(|f| f["kind"] == "closed" && f["value"] == "superseded by #12"));
+        .any(|f| f["kind"] == "status" && f["value"] == "superseded by #12"));
     let out = stw(&fx.path, &["show", &id]);
     let out = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
@@ -889,7 +889,7 @@ fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
     let history = shown["data"]["change"]["history"].as_array().unwrap();
     assert!(history
         .iter()
-        .any(|f| f["kind"] == "closed" && f["value"] == "dead end"));
+        .any(|f| f["kind"] == "status" && f["value"] == "dead end"));
     // closing again without a reason shows none, not the old one
     json(&fx.path, &["abandon", &id], 0);
     let shown = json(&fx.path, &["show", &id], 0);
