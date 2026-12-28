@@ -1242,6 +1242,7 @@ fn discard_review_lists_the_discussion_and_reserves_the_number() {
     assert!(marked[0].trim_start().starts_with("PS 2 "), "{listing}");
     assert!(marked[0].contains(&second[..12]), "{listing}");
 
+    assert_eq!(change["workflow"]["reviewers"], serde_json::json!([]));
     let refused = by(&fx, "author-1", &["review", "start", &id, "--ps", "2"], 1);
     assert_eq!(refused["code"], "discarded");
     own(&ws, "third", "3\n", "third");
@@ -1280,6 +1281,12 @@ fn the_previous_patch_set_skips_a_discarded_request_and_vote() {
     );
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
     let change = reviewed_change(&status);
+    assert_eq!(change["patch_sets"][1]["request"]["by"], "author-1");
+    assert_eq!(change["patch_sets"][1]["votes"][0]["value"], 2);
+    assert_eq!(
+        change["patch_sets"][0]["votes"].as_array().unwrap().len(),
+        1
+    );
     assert_eq!(change["patch_sets"][1]["discarded"], true);
     assert_eq!(change["patch_sets"][1]["head"], second);
     let current = current_patch_set(change);
