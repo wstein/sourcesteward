@@ -44,6 +44,7 @@ mod repair;
 mod report;
 mod resolve;
 mod restack;
+mod retarget;
 mod rewrite;
 mod run;
 mod save;

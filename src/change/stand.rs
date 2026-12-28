@@ -4,6 +4,7 @@
 //! writes the earlier stand as a NEW commit (same tree, author and message, a new committer time) and saves it
 //! as the next patch set: the review store holds a head at one position only, and a vote stays with the exact head it
 //! was given for.
+use super::retarget;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -653,7 +654,7 @@ impl StandReturn {
 
     fn move_to(&self, to: ObjectId) -> Result<()> {
         self.refresh(to)?;
-        let updates = self.updates(to)?;
+        let updates = super::run::stand_updates(&self.ctx, &[(self, to)])?;
         if !updates.is_empty() {
             journal::kill_point("stand-before-refs");
             self.ctx
@@ -674,8 +675,32 @@ impl StandReturn {
         Ok(())
     }
 
-    /// The refs that move the saved head to `to`, for one transaction; none when it is there.
-    pub(super) fn updates(&self, to: ObjectId) -> Result<Vec<super::store::RefUpdate>> {
+    /// The targets that a move of this stand takes back: its own and those of the records that moved along.
+    pub(super) fn targets(
+        &self,
+        to: ObjectId,
+        targets: &mut BTreeMap<String, String>,
+    ) -> Result<()> {
+        let change = self.ctx.load(&self.cid)?;
+        if change.head == to {
+            return Ok(());
+        }
+        if let Some(back) = retarget::returned(&change, self.wanted) {
+            for cid in back.moved {
+                targets.insert(cid, back.previous.clone());
+            }
+            targets.insert(self.cid.clone(), back.previous);
+        }
+        Ok(())
+    }
+
+    /// The refs that move the saved head to `to`, for one transaction; none when it is there. It takes its target
+    /// out of `targets`.
+    pub(super) fn updates(
+        &self,
+        to: ObjectId,
+        targets: &mut BTreeMap<String, String>,
+    ) -> Result<Vec<super::store::RefUpdate>> {
         let ctx = &self.ctx;
         let cid = &self.cid;
         let change = ctx.load(cid)?;
@@ -733,6 +758,14 @@ impl StandReturn {
         {
             edge["prior_link"] = json!(change.value(super::follows::KIND).unwrap_or(""));
             next.add_fact(super::follows::KIND, json!({"v":previous}));
+        }
+        // kept for the way back again
+        if let Some(back) = retarget::returned(&change, self.wanted) {
+            edge["prior_target"] = json!(super::defaults::recorded(ctx, &change)?);
+            edge["moved"] = json!(back.moved);
+        }
+        if let Some(name) = targets.remove(cid) {
+            retarget::restore(ctx, &mut next, &name)?;
         }
         next.add_fact("edge", edge);
         // The base belongs to the new head, so record it after its edge.

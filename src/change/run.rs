@@ -1,5 +1,6 @@
 //! A run that moves several refs at once: one journal record and one ref transaction (`journal.rs`). The worktrees
 //! follow after it, one by one.
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use gix::ObjectId;
@@ -48,9 +49,7 @@ pub(crate) fn apply_refs(
         for (stand, to) in stands {
             stand.refresh(*to)?;
         }
-        for (stand, to) in stands {
-            refs.extend(stand.updates(*to)?);
-        }
+        refs.extend(stand_updates(&ctx, stands)?);
         if refs.is_empty() {
             return Ok(());
         }
@@ -62,6 +61,20 @@ pub(crate) fn apply_refs(
         })
     };
     write().map_err(failure)
+}
+
+/// The refs of several stands: their heads, records and the targets that go back with them.
+pub(super) fn stand_updates(ctx: &Ctx, stands: &[StandMove]) -> Result<Vec<RefUpdate>> {
+    let mut targets = BTreeMap::new();
+    for (stand, to) in stands {
+        stand.targets(*to, &mut targets)?;
+    }
+    let mut refs = Vec::new();
+    for (stand, to) in stands {
+        refs.extend(stand.updates(*to, &mut targets)?);
+    }
+    refs.extend(super::retarget::restore_others(ctx, &targets)?);
+    Ok(refs)
 }
 
 /// The record of one change that a run rewrites.

@@ -1,6 +1,7 @@
 //! `stw change rebase`: replay the saved commits of a Change onto a branch or the Change below it. A conflict does not stop it: the commit
 //! holds a view or the file of the new base, and a record holds the sides. The plan is computed in memory; nothing is
 //! written with `--dry-run`, and the worktree never moves while it holds unsaved work.
+use super::retarget;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -546,6 +547,7 @@ fn apply(
     ws: &Path,
     admin: &Path,
     plan: &mut Plan,
+    moved: Option<&(&str, Vec<String>)>,
 ) -> Result<Option<String>> {
     let cid = &change.id;
     sign(ws, plan)?;
@@ -590,6 +592,10 @@ fn apply(
         journal::kill_point("rebase-after-reset");
         let mut update = edges::update(ctx, change, plan.head, &edges::reflog(admin))?;
         update.mark_rebased(plan.onto, &replaced);
+        // in the same write as the edge, so that `stw undo` takes the target back with the commits
+        if let Some((name, above)) = moved {
+            retarget::journal(ctx, change, &mut update.change, name, above)?;
+        }
         write_update(ctx, change, &update)
     })?;
     Ok(operation)
@@ -616,8 +622,8 @@ pub(super) fn run(
                 .last()
                 .is_some_and(|fact| fact["why"] == "assumed")
     });
-    let moves_target = retarget
-        .is_some_and(|name| super::defaults::recorded(ctx, &change).ok().as_deref() != Some(name));
+    let moves_target = retarget::needed(ctx, &change, retarget)?.is_some()
+        && super::defaults::recorded(ctx, &change)?.as_deref() != retarget;
     let target = onto_target(ctx, &change, onto)?;
     let tip = ctx.reference(&target.refname)?.ok_or_else(|| {
         Refusal::new(
@@ -657,9 +663,22 @@ pub(super) fn run(
         report.field("id", json!(cid));
         report.field("disposition", json!(disposition));
         if let Some(name) = retarget {
+            // nothing moves, so a Change above an open one stays on it, and on its target
+            let parent = retarget::open_parent(ctx, &change)?;
+            if let Some(parent) = &parent {
+                if super::defaults::recorded(ctx, parent)?.as_deref() != Some(name) {
+                    return Err(Refusal::new(
+                        "target-differs",
+                        format!("{cid} lies on {}, which has another target", parent.id),
+                        format!("stw change rebase {} --onto {name}", parent.id),
+                    ));
+                }
+            }
             if !dry_run {
                 let _repository = ctx.repo_lock()?;
-                change_target(ctx, &change, name, &mut report)?;
+                let mut ids = retarget::above(ctx, cid);
+                ids.insert(0, cid.to_owned());
+                retarget::write(ctx, &change, &ids, name, parent.is_none(), &mut report)?;
             } else {
                 report.outcome = "planned";
                 report.field("target", json!(name));
@@ -711,14 +730,22 @@ pub(super) fn run(
     if crate::signals::stopped() {
         return Err(Refusal::interrupted());
     }
+    // found before anything moves: afterwards the Changes above can no longer all be told
+    let moved = retarget.map(|name| (name, retarget::above(ctx, cid)));
+    if moves_target {
+        retarget::wait(ctx, cid)?;
+    }
     let planned = plan.mem.clone();
     let operation = super::autostash::around(ctx, &planned, enabled, [item], &mut report, || {
-        apply(ctx, &change, ws, admin, &mut plan)
+        apply(ctx, &change, ws, admin, &mut plan, moved.as_ref())
     })?;
     report.writes = vec!["local-ref", "worktree", "file"];
     describe(&mut report, cid, &target, &plan, true);
-    if let Some(name) = retarget {
-        change_target(ctx, &ctx.load(cid)?, name, &mut report)?;
+    if let Some((name, above)) = &moved {
+        report.field("target", json!(name));
+        let _ = writeln!(report.text, "target: {name} ({})", above.len() + 1);
+        retarget::write(ctx, &ctx.load(cid)?, above, name, false, &mut report)?;
+        report.writes = vec!["local-ref", "worktree", "file"];
     }
     // a fresh handle: it reads the records that were just written
     let fresh = Ctx::open(&ctx.top)?;
@@ -744,65 +771,4 @@ pub(super) fn run(
     }
     report.next(look, "the new commits and what is open");
     Ok(report)
-}
-
-/// Keep the entire open stack on one line. The metadata refs move together,
-/// including when the two branch names point to the same commit.
-fn change_target(ctx: &Ctx, root: &Change, name: &str, report: &mut Report) -> Result<()> {
-    use super::{follows, store::LIVE};
-    use std::collections::BTreeSet;
-    let mut ids = BTreeSet::from([root.id.clone()]);
-    let mut children = std::collections::BTreeMap::new();
-    for cid in ctx.ids(LIVE)? {
-        let candidate = ctx.load(&cid)?;
-        if let Some((follows::Target::Change(parent), _)) = follows::of(ctx, &candidate) {
-            children.entry(parent).or_insert_with(Vec::new).push(cid);
-        }
-    }
-    let mut pending = vec![root.id.clone()];
-    while let Some(parent) = pending.pop() {
-        for child in children.remove(&parent).unwrap_or_default() {
-            if ids.insert(child.clone()) {
-                pending.push(child);
-            }
-        }
-    }
-    let mut updates = Vec::new();
-    let mut locks = Vec::new();
-    for cid in &ids {
-        if cid != &root.id {
-            locks.push(ctx.lock(cid)?);
-        }
-        let mut change = ctx.load(cid)?;
-        if cid == &root.id && change.meta_oid != root.meta_oid {
-            return Err(Refusal::failed(format!(
-                "{cid} moved during target selection"
-            )));
-        }
-        // a record without a target says what it was assumed to be, so that a mere confirmation is told apart
-        if change.facts("target").next().is_none() {
-            if let Ok(assumed) = super::defaults::assumed(ctx, &change.meta) {
-                change.add_fact("target", json!({"v": assumed, "why": "assumed"}));
-            }
-        }
-        if super::defaults::recorded(ctx, &change).ok().as_deref() != Some(name) {
-            // times have whole seconds: leave the second of the newest review action behind
-            let newest = super::local_review::last_created(ctx, cid)?;
-            while super::store::now() == newest {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        }
-        change.add_fact("target", json!({"v": name, "why": "rebase"}));
-        if cid == &root.id {
-            change.add_fact(follows::KIND, json!({"v": name}));
-        }
-        let meta = ctx.write_record(&change.meta)?;
-        updates.push((format!("{LIVE}{cid}/meta"), change.meta_oid, Some(meta)));
-    }
-    ctx.update_refs(&updates)?;
-    report.writes = vec!["local-ref"];
-    report.field("target", json!(name));
-    report.field("retargeted", json!(ids));
-    let _ = writeln!(report.text, "target: {name} ({})", ids.len());
-    Ok(())
 }
