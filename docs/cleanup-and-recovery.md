@@ -99,6 +99,9 @@ to create a separate worktree at the pre-undo head and apply both layers there. 
 `stw change recover ID --list` lists the pins of that Change. For a branch undo, copy the ID from
 the ref in `stw edits list` between `autostash/` and the next slash. The main checkout uses `undo`
 and a linked worktree uses `undo-<hex>`. Include the entire suffix.
+Earlier versions also used `undo` for linked worktrees. A ref without a suffix selects the main checkout.
+Check the path in `stw edits restore REF --dry-run` first. If it differs from the original checkout,
+use `stw change recover undo REF` to inspect the edits in a separate worktree.
 `stw change recover ID` recovers the newest pin in a new detached worktree at the pre-undo head.
 Pass the full ref as `stw change recover ID REF` to choose another pin or break a tie.
 After verifying and saving the edits, `stw change recover ID --drop REF` removes that pin only.
