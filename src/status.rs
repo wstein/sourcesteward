@@ -5,9 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod workspace;
 use gix::bstr::BString;
 use gix::state::InProgress;
 use serde_json::{json, Value};
+pub use workspace::report;
 
 use crate::error::Result;
 use crate::github::{Client, GithubState, IssueCounts, OpenPr, PAGE};
@@ -671,6 +673,8 @@ pub struct WorktreeInfo {
     pub detached: bool,
     /// Any tracked change or untracked file in it (a worktree that cannot be read counts as dirty).
     pub dirty: bool,
+    /// Exact path count when the --worktrees scan succeeded.
+    pub dirty_count: Option<usize>,
     /// The time ran out before its changes were read: `dirty` says nothing (JSON null).
     pub unread: bool,
     /// The directory does not exist.
@@ -679,14 +683,6 @@ pub struct WorktreeInfo {
     pub locked: Option<String>,
     /// git would prune the registration: its checkout is gone and it is not locked.
     pub prunable: bool,
-}
-
-impl WorktreeInfo {
-    fn json(&self) -> Value {
-        json!({"path": self.path, "branch": jopt(self.branch.as_deref()), "detached": self.detached,
-               "dirty": (!self.unread).then_some(self.dirty), "missing": self.missing, "locked": jopt(self.locked.as_deref()),
-               "prunable": self.prunable})
-    }
 }
 
 /// A worktree that `stw change` moved into `.worktrees/.trash/` when it closed its Change: not a worktree in use.
@@ -720,6 +716,10 @@ pub fn worktree_list(
         });
         let unread = matches!(found, Some(Ok(None)));
         // a worktree that cannot be read counts as dirty
+        let dirty_count = match &found {
+            Some(Ok(Some(c))) => Some(c.dirty_paths + c.untracked),
+            _ => None,
+        };
         let dirty = match found {
             None => false,
             Some(Ok(Some(c))) => c.staged + c.unstaged + c.untracked + c.conflicts > 0,
@@ -731,6 +731,7 @@ pub fn worktree_list(
             detached: l.branch.is_none(),
             branch: l.branch.clone(),
             dirty,
+            dirty_count,
             unread,
             missing,
             locked: l.locked.then(|| l.lock_reason.clone().unwrap_or_default()),
@@ -743,6 +744,7 @@ pub fn worktree_list(
             detached: st.branch.is_none(),
             branch: st.branch.clone(),
             dirty: false,
+            dirty_count: None,
             unread: false,
             missing: !st.path.is_dir(),
             locked: st
@@ -1031,27 +1033,6 @@ pub enum Source {
 }
 
 impl Source {
-    fn state(self) -> &'static str {
-        match self {
-            Source::Read { .. } => "ok",
-            Source::NotRead => "not-read",
-            Source::NoRemote => "no-remote",
-            Source::Failed => "failed",
-        }
-    }
-
-    fn json(self, sub_name: &str) -> Value {
-        let (open, sub, truncated) = match self {
-            Source::Read {
-                open,
-                sub,
-                truncated,
-            } => (json!(open), json!(sub), truncated),
-            _ => (Value::Null, Value::Null, false),
-        };
-        json!({"state": self.state(), "open": open, sub_name: sub, "truncated": truncated})
-    }
-
     fn text(self, label: &str, sub_label: &str) -> String {
         match self {
             Source::Read {
@@ -1361,16 +1342,6 @@ pub fn totals(list: &[RepoStatus]) -> Counts {
     }
 }
 
-fn counts_json(c: &Counts) -> Value {
-    json!({
-        "pull_requests": c.prs.json("bot"),
-        "issues": c.issues.json("bug"),
-        "branches": {"local": c.branches_local, "remote": c.branches_remote},
-        "worktrees": c.worktrees,
-        "stash": c.stash,
-    })
-}
-
 fn num(n: Option<usize>) -> String {
     n.map_or("?".into(), |n| n.to_string())
 }
@@ -1446,15 +1417,6 @@ fn has_unread_dirty_files(open_changes: &Value) -> bool {
             )
         })
     })
-}
-
-fn changes_json(s: &RepoStatus) -> Value {
-    if s.changes_unknown {
-        return json!({"staged": null, "unstaged": null, "untracked": null, "conflicts": null,
-                      "state": "unknown", "reason": "time-budget"});
-    }
-    json!({"staged": s.changes.staged, "unstaged": s.changes.unstaged,
-           "untracked": s.changes.untracked, "conflicts": s.changes.conflicts})
 }
 
 /// Attention reasons, in the prototype's order.
@@ -1562,13 +1524,6 @@ pub struct Notice {
     pub message: String,
     /// How many items the notice names (pull requests, skipped reads; 1 otherwise).
     pub count: usize,
-}
-
-impl Notice {
-    fn json(&self) -> Value {
-        json!({"code": self.code, "source": self.source, "repos": self.repos, "message": self.message,
-               "count": self.count})
-    }
 }
 
 /// The notices of a status run, in this order: the GitHub note, then per repository (in list order) fetch, pull
@@ -1706,108 +1661,6 @@ mod unreadable_notice_tests {
         child.error = Some("unreadable".into());
         let notices = collect_notices(&GithubState::discover(true), &[], &[row, child]);
         assert!(notices.iter().all(|n| n.code != "submodule-unreadable"));
-    }
-}
-
-pub fn to_json(
-    root: &str,
-    gh: &GithubState,
-    list: &[RepoStatus],
-    notices: &[Notice],
-    opts: &StatusOpts,
-    stats: Option<Value>,
-) -> Value {
-    let mut attention = 0;
-    let repos: Vec<Value> = list
-        .iter()
-        .map(|s| {
-            let rs = reasons(s);
-            let attn = !rs.is_empty();
-            if attn {
-                attention += 1;
-            }
-            let prs: Vec<Value> = s
-                .prs
-                .iter()
-                .map(|p| {
-                    json!({"number": p.number, "title": p.title, "head": p.head, "draft": p.draft,
-                           "author": p.author, "review": jopt(p.review.as_ref().map(|r| r.label())),
-                           "review_state": p.review.as_ref().map_or(Value::Null, status_review::state_json),
-                           "hints": status_review::hints_json(p, s.review_read),
-                           "retarget": status_review::retarget_json(p),
-                           "retarget_reason": p.retarget_reason,
-                           "base": status_review::esc_opt_cut(&p.base, 200),
-                           "default_branch": status_review::esc_opt_cut(&p.default_branch, 200),
-                           "merge_state": jopt(p.merge_state.as_deref())})
-                })
-                .collect();
-            let mut row = json!({
-                "name": s.name, "path": s.path,
-                "state": if s.error.is_some() { "error" } else { "ok" },
-                "branch": jopt(s.facts.branch.as_deref()),
-                "detached": s.facts.branch.is_none(),
-                "head": jopt(s.facts.head.map(|h| short(&h.to_string()).to_string())),
-                "upstream": jopt(s.facts.upstream.short.as_deref()),
-                "upstream_gone": s.facts.upstream.gone,
-                "ahead": s.facts.ahead, "behind": s.facts.behind,
-                "changes": changes_json(s),
-                "open_changes": s.open_changes,
-                "worktrees": s.worktrees_report,
-                "hotspots": s.hotspots,
-                "stash": s.stash,
-                "edits": s.edits,
-                "operation": jopt(s.op),
-                "gitlink": {"recorded": jopt(s.pin.as_deref()), "state": jopt(s.pinstate)},
-                "slug": jopt(s.slug.as_deref()),
-                "attention": attn,
-                "reasons": rs,
-                "counts": counts_json(&counts_of(s)),
-                "fetch": s.fetch.json(),
-                "oplog_hooks": s.oplog_hooks.as_ref().map_or(Value::Null, hooks_json),
-                "fetch_error": jopt(s.fetch.error.as_deref()),
-                "worktree_list": s.worktree_list.as_ref().map_or(Value::Null, |l| Value::Array(l.iter().map(WorktreeInfo::json).collect())),
-                "ci_main": ci_main_json(s),
-                "pull_requests": {"read": s.pr_read, "error": jopt(s.pr_error.as_deref()), "open": prs,
-                                  "review": if s.review_read { status_review::tally(&s.prs).json() } else { Value::Null }},
-                "open_issues": s.issue_list.as_ref().map(crate::issue_list::json_of).unwrap_or(Value::Null),
-                "error": jopt(s.error.as_deref()),
-            });
-            // additive: only when a ref cannot be read
-            if !s.broken_refs.is_empty() {
-                row["broken_refs"] = s.broken_refs.iter().map(ref_health::Broken::json).collect();
-            }
-            if !s.cleared_refs.is_empty() {
-                row["cleared_refs"] = json!(s.cleared_refs);
-            }
-            row
-        })
-        .collect();
-    let mut doc = json!({
-        "schema_version": 3, "command": "status", "root": root,
-        "options": {"fetch": opts.fetch, "worktrees": opts.worktrees, "icons": null, "review": opts.review},
-        "engine": engine(),
-        "github": gh.client.is_some(), "github_auth": jopt(gh.client.as_ref().map(|c| c.source.label())), "github_note": jopt(gh.note.as_deref()),
-        "notices": notices.iter().map(Notice::json).collect::<Vec<_>>(),
-        "repos": repos,
-        "summary": {"total": list.len(), "attention": attention},
-        "totals": counts_json(&totals(list)),
-    });
-    if let (Some(stats), Value::Object(m)) = (stats, &mut doc) {
-        m.insert("stats".into(), stats);
-    }
-    doc
-}
-
-/// The `ci_main` member of a repository: `read` says whether the CI of the head of the default branch was read;
-/// without a read `error` is the cause (null when nothing was asked: `--offline`, no token, no GitHub origin). With a
-/// read, `error` is set only for the class `unknown`.
-/// `source` is `check-runs` or `actions-runs`.
-fn ci_main_json(s: &RepoStatus) -> Value {
-    match &s.ci_main {
-        Some(m) => json!({"read": true, "error": m.reason.as_deref().map(esc), "branch": m.branch,
-                          "head": m.head, "class": m.class, "source": m.source}),
-        None => json!({"read": false, "error": s.ci_error.as_deref().map(esc),
-                       "branch": null, "head": null, "class": null, "source": null}),
     }
 }
 

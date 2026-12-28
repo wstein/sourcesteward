@@ -43,6 +43,102 @@ fn json(o: &Output) -> Value {
         .unwrap_or_else(|e| panic!("not JSON ({e}): {}", text(&o.stdout)))
 }
 
+pub(crate) fn validate_status(doc: &Value) {
+    let schema = stw_model::schema::status(true);
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    if let Err(e) = validator.validate(doc) {
+        panic!("{e} at {}: {doc}", e.instance_path())
+    }
+    let mut invalid = doc.clone();
+    invalid["schema_version"] = serde_json::json!(3);
+    assert!(!validator.is_valid(&invalid));
+    if doc["data"].is_object() {
+        let mut extra = doc.clone();
+        extra["data"]["repos"][0]["branch"] = serde_json::json!("old");
+        assert!(!validator.is_valid(&extra));
+    }
+}
+
+#[test]
+fn status_from_a_linked_checkout_uses_the_main_checkout_as_the_repository_key() {
+    let fx = root();
+    fx.branch("topic", fx.tip("main"));
+    let linked = real_worktree(&fx, "status-linked", "topic");
+    let output = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&linked)
+        .env_remove("STW_ROOT")
+        .args(["status", "--offline", "--json"])
+        .output()
+        .unwrap();
+    let doc = json(&output);
+    assert_eq!(doc["outcome"], "shown", "{doc}");
+    assert_eq!(
+        doc["data"]["root"],
+        path_str(&fx.path.canonicalize().unwrap()),
+        "{doc}"
+    );
+    assert_eq!(doc["data"]["repos"][0]["repo"], ".", "{doc}");
+    assert!(doc["data"]["repos"][0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tree| tree["branch"] == "refs/heads/topic"));
+}
+
+#[test]
+fn status_rejects_an_invalid_root_in_the_shared_envelope() {
+    let fx = Fx::new();
+    let result = stw(&[
+        "status",
+        "--root",
+        &path_str(&fx.path.join("missing")),
+        "--offline",
+        "--json",
+    ]);
+    assert_eq!(code(&result), 2);
+    let doc = json(&result);
+    validate_status(&doc);
+    assert_eq!(doc["schema_version"], 5);
+    assert_eq!(doc["command"], "status");
+    assert_eq!(doc["outcome"], "refused");
+    assert_eq!(doc["error"]["code"], "usage");
+    assert!(doc["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("missing"));
+    assert_eq!(doc["data"], Value::Null);
+    assert_eq!(doc["writes"], serde_json::json!([]));
+}
+
+#[test]
+fn status_shows_a_repository_without_a_commit_in_the_shared_envelope() {
+    let fx = Fx::new();
+    let result = stw(&[
+        "status",
+        "--root",
+        &path_str(&fx.path),
+        "--offline",
+        "--json",
+    ]);
+    let doc = json(&result);
+    validate_status(&doc);
+    assert_eq!(doc["schema_version"], 5, "{doc}");
+    assert_eq!(doc["writes"], serde_json::json!([]));
+    let mut keys = doc.clone();
+    keys["data"]["root"] = Value::Null;
+    assert!(
+        !keys.to_string().contains(&path_str(&fx.path)),
+        "a workspace path is absolute: {keys}"
+    );
+    assert_eq!(doc["command"], "status");
+    let row = &doc["data"]["repos"][0];
+    assert_eq!(row["repo"], ".", "{doc}");
+    assert_eq!(row["head"].get("commit"), Some(&Value::Null), "{doc}");
+    assert_eq!(row.get("default_branch"), Some(&Value::Null), "{doc}");
+    assert_eq!(row["counts"]["issues"]["state"], "unknown", "{doc}");
+    assert_eq!(row["counts"]["issues"]["reason"], "not-read", "{doc}");
+}
+
 #[test]
 fn json_documents_carry_schema_version_and_command() {
     let fx = root();
@@ -63,11 +159,18 @@ fn json_documents_carry_schema_version_and_command() {
         let v = json(&o);
         assert_eq!(
             v["schema_version"],
-            if command == "sync" { 2 } else { 3 },
+            if command == "sync" {
+                2
+            } else if command == "status" {
+                5
+            } else {
+                3
+            },
             "{args:?}"
         );
         assert_eq!(v["command"], command);
-        assert_eq!(v["repos"].as_array().unwrap().len(), 1);
+        let data = if command == "status" { &v["data"] } else { &v };
+        assert_eq!(data["repos"].as_array().unwrap().len(), 1);
     }
 }
 
@@ -190,10 +293,11 @@ fn a_repository_that_cannot_be_read_exits_1_in_every_command() {
         let o = stw(&args);
         assert_eq!(code(&o), 1, "{args:?}: {}", text(&o.stderr));
         let v = json(&o);
-        let broken = &v["repos"][1];
+        let snapshot = if args[0] == "status" { &v["data"] } else { &v };
+        let broken = &snapshot["repos"][1];
         assert_eq!(broken["name"], "broken");
         assert!(broken["error"].is_string(), "{args:?}: {broken}");
-        assert!(v["repos"][0]["error"].is_null());
+        assert!(snapshot["repos"][0]["error"].is_null());
     }
 }
 
@@ -216,7 +320,7 @@ fn repo_filter_selects_by_name() {
         "repo",
     ]);
     assert_eq!(code(&o), 0);
-    assert_eq!(json(&o)["repos"].as_array().unwrap().len(), 1);
+    assert_eq!(json(&o)["data"]["repos"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -224,8 +328,8 @@ fn json_names_why_pull_requests_were_not_read() {
     let fx = root();
     let o = stw(&["status", "--root", &path_str(&fx.path), "--json"]);
     let v = json(&o);
-    assert_eq!(v["github"], false);
-    let note = v["github_note"].as_str().unwrap();
+    assert_eq!(v["data"]["github"]["read"], false);
+    let note = v["data"]["github"]["note"].as_str().unwrap();
     assert!(
         note.contains("GH_TOKEN") && note.contains("--offline"),
         "{note}"

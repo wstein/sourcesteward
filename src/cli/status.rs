@@ -40,7 +40,7 @@ pub(super) struct StatusArgs {
     /// Only these repositories, in one line each with the stack of the current branch and the GitHub counts; with
     /// --json the same document plus `kind`, `depth` and `stack` per repository. A PATH that is a repository (a checkout
     /// or a linked worktree) shows it with its nested submodules; any other directory is scanned below for repositories.
-    /// The key of a repository is its path relative to the current directory. Not with --long, --icons, --worktrees,
+    /// The JSON key of a repository is its path relative to the workspace root. Text uses the current directory. Not with --long, --icons, --worktrees,
     /// --review, --stats, --verbose, --repo. Without a PATH: the repositories of the workspace
     #[arg(value_name = "PATH", conflicts_with_all = ["long", "icons", "worktrees", "review", "stats", "verbose"])]
     pub(super) paths: Vec<PathBuf>,
@@ -164,8 +164,53 @@ pub(super) fn path_workspace(
 }
 
 pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
+    let json = a.common.json;
+    match execute(a) {
+        Err(err) if json => {
+            let usage = err.kind() == Kind::Usage;
+            let response = stw_model::Envelope::<stw_model::repository::Workspace> {
+                schema_version: 5,
+                command: "status".into(),
+                outcome: if usage {
+                    stw_model::Outcome::Refused
+                } else {
+                    stw_model::Outcome::Failed
+                },
+                data: None,
+                writes: vec![],
+                operation: None,
+                next: vec![],
+                notices: vec![],
+                error: Some(stw_model::Error {
+                    code: if usage { "usage" } else { "status-failed" }.into(),
+                    message: err.to_string(),
+                    repo: None,
+                    next: vec![],
+                }),
+            };
+            output::print_report(&response);
+            Ok(if usage { exit::USAGE } else { exit::FAILED })
+        }
+        result => result,
+    }
+}
+
+fn execute(a: StatusArgs) -> Result<u8> {
     let started = std::time::Instant::now();
-    let c = a.common.clone();
+    let mut c = a.common.clone();
+    if c.json {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let top = c.root.clone().or_else(|| {
+            repo::discover::discover(&cwd).and_then(|r| r.workdir().map(Path::to_path_buf))
+        });
+        if let Some(main) = top.as_deref().and_then(|path| {
+            let checkout = repo::open(path).ok()?;
+            let main = repo::worktrees::main_work_tree(&checkout)?;
+            (!same_path(&path.to_string_lossy(), &main)).then_some(main)
+        }) {
+            c.root = Some(repo::topmost_superproject(&main));
+        }
+    }
     if a.paths.is_empty() && (a.depth.is_some() || a.limit.is_some()) {
         let flag = if a.depth.is_some() {
             "--depth"
@@ -265,26 +310,19 @@ pub(super) fn run_status(a: StatusArgs) -> Result<u8> {
         ));
     }
     if c.json {
-        let mut v = status::to_json(
+        let report = status::report(
             &ws.root,
             &ws.github,
             &list,
             &notices,
             &opts,
             diag.then(|| status_stats::to_json(&stats, &timings)),
-        );
-        if res.is_some() {
-            status_all::add_json(&mut v, &list, scan.as_ref());
-        }
-        if let Some(Value::Object(o)) = v.get_mut("options") {
-            let paths: Vec<String> = a.paths.iter().map(|p| output::p2s(p)).collect();
-            o.insert("paths".into(), json!(paths));
-        }
-        if let Value::Object(m) = &mut v {
-            m.insert("agent_rules".into(), sync::rules::to_json(&rules));
-            m.insert("rejected_paths".into(), rejected_json(&ws.rejected));
-        }
-        print_json(&v);
+            sync::rules::to_json(&rules),
+            rejected_json(&ws.rejected),
+            &a.paths,
+            scan.as_ref(),
+        )?;
+        output::print_report(&report);
         if a.verbose {
             // standard output stays one JSON document
             eprintln!();

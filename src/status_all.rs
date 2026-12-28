@@ -4,7 +4,6 @@
 //! and the additive JSON fields. Read-only.
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
 use crate::error::{Error, Result};
@@ -366,33 +365,6 @@ pub fn extra_notices(
         });
     }
     v
-}
-
-/// The additive fields of `status PATH` on the document of `status::to_json`: `options.depth/limit/timeout` when a
-/// directory was scanned and per repository `kind`, `depth`, `stack`. Nothing else changes.
-pub fn add_json(doc: &mut Value, list: &[RepoStatus], scan: Option<&ScanOpts>) {
-    if let (Some(scan), Some(Value::Object(o))) = (scan, doc.get_mut("options")) {
-        o.insert("depth".into(), json!(scan.depth));
-        o.insert("limit".into(), json!(scan.limit));
-        o.insert("timeout".into(), json!(scan.timeout_secs));
-    }
-    let Some(Value::Array(repos)) = doc.get_mut("repos") else {
-        return;
-    };
-    for (r, s) in repos.iter_mut().zip(list) {
-        let Value::Object(m) = r else { continue };
-        m.insert(
-            "kind".into(),
-            json!(if s.depth == 0 { "root" } else { "submodule" }),
-        );
-        m.insert("depth".into(), json!(s.depth));
-        m.insert(
-            "stack".into(),
-            s.stack
-                .as_ref()
-                .map_or(Value::Null, |k| json!({"chain": k.chain, "links": k.links})),
-        );
-    }
 }
 
 fn number(s: Source) -> String {
