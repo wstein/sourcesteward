@@ -685,6 +685,17 @@ pub struct Change {
     pub local: Map<String, Value>,
 }
 
+/// A history entry names only a caller who supplied an identity. A claim, a terminal
+/// default and the author of the Git commit say nothing about who made this write.
+fn note_caller(fact: &mut Value) {
+    let Some(name) = super::claim::actor_env().and_then(|v| v.into_string().ok()) else {
+        return;
+    };
+    if name != "unknown" && super::claim::valid_agent(&name) {
+        fact["by"] = json!(name);
+    }
+}
+
 impl Change {
     pub fn facts<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Value> {
         self.meta["facts"]
@@ -755,6 +766,20 @@ impl Change {
     }
 
     pub fn add_fact(&mut self, kind: &str, mut fields: Value) {
+        if matches!(
+            kind,
+            "name"
+                | "status"
+                | "wi"
+                | "topic"
+                | "target"
+                | "follows"
+                | "published"
+                | "closed"
+                | "restored"
+        ) {
+            note_caller(&mut fields);
+        }
         fields["k"] = json!(kind);
         fields["at"] = json!(now());
         if let Some(facts) = self.meta["facts"].as_array_mut() {
@@ -1075,6 +1100,7 @@ impl Change {
             edge["base"] = json!(own);
             edge["predecessor"] = json!(previous.map(|n| format!("{}/{n}", self.id)));
             edge["command"] = json!(command);
+            note_caller(edge);
             if let Some(id) = operation {
                 edge["operation"] = json!(id);
             }

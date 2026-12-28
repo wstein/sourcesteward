@@ -311,3 +311,57 @@ fn the_first_patch_set_has_no_invented_operation() {
     assert_eq!(edge["command"], "save", "{edge}");
     assert!(edge.get("operation").is_none(), "{edge}");
 }
+
+#[test]
+fn a_history_fact_names_the_caller_of_that_write_only() {
+    let fx = fixture();
+    let doc = run(
+        &fx.path,
+        Some("starter"),
+        &[
+            "change", "start", "--name", "work", "--wi", "WI-142", "--topic", "one",
+        ],
+    );
+    let id = doc["change"]["id"].as_str().unwrap();
+    let before = meta(&fx.path, id);
+    for kind in ["name", "status", "wi", "topic", "target", "follows"] {
+        let fact = facts_of(&before, kind)
+            .next()
+            .unwrap_or_else(|| panic!("{kind}: {before}"));
+        assert_eq!(fact["by"], "starter", "{kind}: {fact}");
+    }
+    run(
+        &fx.path,
+        Some("editor"),
+        &["change", "set", id, "--topic", "two"],
+    );
+    run(&fx.path, None, &["change", "set", id, "--topic", "three"]);
+    let after = meta(&fx.path, id);
+    let history: Vec<_> = facts_of(&after, "topic").collect();
+    assert_eq!(history[0]["by"], "starter");
+    assert_eq!(history[1]["by"], "editor");
+    assert!(history[2].get("by").is_none(), "{after}");
+}
+
+#[test]
+fn saving_a_patch_set_records_its_own_caller() {
+    let fx = fixture();
+    let (id, ws) = started(&fx.path, Some("starter"));
+    run(&fx.path, Some("starter"), &["claim", &id, "--release"]);
+    for (n, agent) in [(1, Some("saver")), (2, None)] {
+        super::change::gcommit(
+            &ws,
+            "a",
+            &format!("{n}\n"),
+            &format!("work {n}\n\nStw-Id: {id}"),
+        );
+        run(&fx.path, agent, &["change", "save", &id]);
+    }
+    let record = meta(&fx.path, &id);
+    let edges: Vec<_> = facts_of(&record, "edge").collect();
+    assert_eq!(edges[0]["by"], "saver", "{record}");
+    assert!(edges[1].get("by").is_none(), "{record}");
+    let op = edges[1]["operation"].as_str().unwrap();
+    let log = run(&fx.path, None, &["oplog", "operations"]);
+    assert!(log.to_string().contains(op), "{log}");
+}
