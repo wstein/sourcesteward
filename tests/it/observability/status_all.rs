@@ -681,15 +681,19 @@ fn github_counts_failed_reads_and_totals() {
         "no notice, no block: {}",
         r.out
     );
-    // a failure class in the row: 403 is `forbidden`, a deadline is `timeout`
-    let api = FakeRoutes::start(|_, _| (403, vec![], "{}".into()));
-    let r = run(&s.w, &s.ws, Some(&api.url), &["status", "."]);
-    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
-    assert!(
-        flat(&rows(&r.out)[0]).ends_with("PRs ? | Issues ? (forbidden)"),
-        "{}",
-        r.out
-    );
+    for (body, expected) in [
+        ("{}", "forbidden"),
+        (r#"{"message":"rate limit exceeded"}"#, "rate-limited"),
+    ] {
+        let api = FakeRoutes::start(move |_, _| (403, vec![], body.into()));
+        let r = run(&s.w, &s.ws, Some(&api.url), &["status", "."]);
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+        assert!(
+            flat(&rows(&r.out)[0]).ends_with(&format!("PRs ? | Issues ? ({expected})")),
+            "{}",
+            r.out
+        );
+    }
 }
 
 #[test]

@@ -744,10 +744,9 @@ The exit code is 1 in either case. `sync`, `sync restore` and `tidy apply` keep 
 
 Deviations from the spike and from Go, one by one:
 
-1. GitHub: the product client (`src/github.rs`, token rules, no `gh`) instead of `gh api`; the reasons are read from its messages
-   (`classify`, the start of the message only); `not-logged-in` and `gh-missing` do not exist, `no-token` does; a 403 is
-   `forbidden` even when GitHub meant a rate limit (the client does not tell them apart; the spike said `rate-limited`); the stop after a rate limit is the one of
-   `status` (none for the plain reads; `--review` has its own).
+1. GitHub: the product client (`src/github.rs`, token rules, no `gh`) instead of `gh api`. The row shows `(rate-limited)` for a 403 with
+   an exhausted rate limit, a `Retry-After` header or a rate limit message, and `(forbidden)` for other 403 responses.
+   `not-logged-in` and `gh-missing` do not exist, `no-token` does. Plain reads continue after a rate limit, and `--review` has its own stop rule.
 2. Walk: `repo::list_repos_depth`. An uninitialized submodule is not listed (spike: an error row `not initialised`) and a symlinked or
    otherwise refused gitlink path is a `rejected-path` notice and no row (spike: an error row). Neither makes the exit code 1.
 3. Name: display only; the key is the path relative to the current directory (spike: the name, the root `.`). A name that occurs twice
