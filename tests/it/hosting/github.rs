@@ -184,6 +184,7 @@ fn json_field_names_are_the_documented_ones() {
             "behind",
             "changes",
             "stash",
+            "edits",
             "operation",
             "gitlink",
             "slug",
