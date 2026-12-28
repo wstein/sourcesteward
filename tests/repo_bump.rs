@@ -23,7 +23,7 @@ fn bumps_only_the_gitlink_after_fetch() {
             .output()
             .unwrap();
         assert_eq!(out.status.success(), ok, "{args:?} {out:?}");
-        if exe == "git" {
+        if exe == "git" || args.contains(&"--json") {
             String::from_utf8(out.stdout).unwrap().trim().to_owned()
         } else {
             String::from_utf8(out.stderr).unwrap()
@@ -76,6 +76,17 @@ fn bumps_only_the_gitlink_after_fetch() {
             ok,
         )
     };
+    let bump_json = |extra: &[&str], ok| {
+        let out = bump(&[extra, &["--json"]].concat(), ok);
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(doc["schema_version"], 5);
+        assert_eq!(doc["command"], "repo bump");
+        jsonschema::validator_for(&stw_model::schema::setup_output("repo bump", true))
+            .unwrap()
+            .validate(&doc)
+            .unwrap();
+        doc
+    };
     git(&["-C", "source", "push", "origin", "main:side"]);
     git(&["-C", "projects/demo", "fetch", "origin"]);
     git(&[
@@ -93,6 +104,11 @@ fn bumps_only_the_gitlink_after_fetch() {
         "+refs/heads/side:refs/remotes/origin/side",
     ]);
     bump(&["--dry-run"], false);
+    let denied = bump_json(&["--dry-run"], false);
+    assert_eq!(denied["outcome"], "refused");
+    assert!(denied["data"].is_null());
+    assert!(denied["writes"].as_array().unwrap().is_empty());
+    assert_eq!(denied["error"]["repo"], "projects/demo");
     assert_eq!(git(&["rev-parse", "HEAD"]), first);
     git(&[
         "-C",
@@ -168,6 +184,21 @@ exec "{real_git}/git" "$@"
     let warning = bump(&["--dry-run"], true);
     assert_eq!(before, snapshot());
     assert!(warning.contains("CI status unknown"), "{warning}");
+    let preview = bump_json(&["--dry-run"], true);
+    assert_eq!(preview["outcome"], "planned");
+    assert_eq!(preview["writes"], serde_json::json!([]));
+    assert_eq!(preview["notices"][0]["code"], "ci-not-green");
+    let item = &preview["data"]["items"][0];
+    assert_eq!(item["dry_run"], true);
+    assert_eq!(item["repo"], "projects/demo");
+    assert_eq!(item["changes"], serde_json::json!([]));
+    assert_eq!(item["before"], old);
+    assert_eq!(item["after"], new);
+    assert_eq!(item["tip"], new);
+    assert_eq!(item["branch"], "refs/remotes/origin/main");
+    assert_eq!(item["ci"], "unknown");
+    assert!(item["commit"].is_null());
+    assert_eq!(before, snapshot());
     git(&[
         "-C",
         "projects/demo",
@@ -183,6 +214,24 @@ exec "{real_git}/git" "$@"
     std::fs::write(dir.path().join("other"), "staged").unwrap();
     git(&["add", "other"]);
     bump(&[], false);
+    // A successful fetch can move a tracking ref before the staged index blocks the commit.
+    git(&[
+        "-C",
+        "projects/demo",
+        "update-ref",
+        "refs/remotes/origin/main",
+        &old,
+    ]);
+    let partial = bump_json(&["--dry-run"], false);
+    assert_eq!(partial["outcome"], "failed");
+    assert_eq!(partial["writes"], serde_json::json!(["local-ref"]));
+    assert_eq!(partial["data"]["items"][0]["before"], old);
+    assert_eq!(partial["data"]["items"][0]["after"], new);
+    assert_eq!(
+        git(&["-C", "projects/demo", "rev-parse", "origin/main"]),
+        new
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), first);
     git(&["reset"]);
     let key = dir.path().join("signer");
     run(
@@ -193,7 +242,16 @@ exec "{real_git}/git" "$@"
     git(&["config", "user.signingkey", key.to_str().unwrap()]);
     git(&["config", "gpg.format", "ssh"]);
     git(&["config", "commit.gpgsign", "true"]);
-    bump(&[], true);
+    let written = bump_json(&[], true);
+    assert_eq!(written["outcome"], "done");
+    let item = &written["data"]["items"][0];
+    assert_eq!(item["dry_run"], false);
+    assert_eq!(item["commit"], git(&["rev-parse", "HEAD"]));
+    assert_eq!(item["before"], old);
+    assert_eq!(item["after"], new);
+    let writes = written["writes"].as_array().unwrap();
+    assert!(writes.contains(&serde_json::json!("index")));
+    assert!(writes.contains(&serde_json::json!("local-ref")));
     assert!(git(&["cat-file", "commit", "HEAD"]).contains("gpgsig -----BEGIN SSH SIGNATURE-----"));
     let same = bump(&[], false);
     assert!(same.contains("already at"), "{same}");

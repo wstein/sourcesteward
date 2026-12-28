@@ -2,6 +2,8 @@
 use crate::error::{Error, Result};
 use crate::{add, repo, sync::fetch};
 use std::path::PathBuf;
+use stw_model::setup::{Bumped, Bumps};
+use stw_model::{CommitId, Envelope, Next, Notice, Outcome, RefName, Repo};
 
 #[derive(clap::Subcommand)]
 pub(super) enum Action {
@@ -18,31 +20,108 @@ pub(super) enum Action {
         /// Fetch and verify without writing the workspace index or HEAD
         #[arg(long)]
         dry_run: bool,
+        /// Print one JSON object instead of text
+        #[arg(long)]
+        json: bool,
     },
 }
 
-pub(super) fn run(
-    Action::Bump {
+pub(super) fn run(action: Action) -> Result<u8> {
+    let Action::Bump {
         repo: path,
         root,
         to,
         dry_run,
-    }: Action,
-) -> Result<u8> {
+        json,
+    } = action;
+    let mut doc = Envelope {
+        schema_version: 5,
+        command: "repo bump".into(),
+        outcome: if dry_run {
+            Outcome::Planned
+        } else {
+            Outcome::Done
+        },
+        data: None,
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices: vec![],
+        error: None,
+    };
+    let result = execute(&path, root, to.as_deref(), dry_run, json, &mut doc);
+    if !json {
+        return result.map(|_| crate::error::exit::OK);
+    }
+    let status = match result {
+        Ok(()) => crate::error::exit::OK,
+        Err(e) => {
+            let usage = e.kind() == crate::error::Kind::Usage;
+            let repo = doc
+                .data
+                .as_ref()
+                .map(|d: &Bumps| d.items[0].repo.clone())
+                .or_else(|| (!usage).then(|| Repo(path)));
+            if doc.writes.is_empty() {
+                doc.outcome = Outcome::Refused;
+                doc.data = None;
+            } else {
+                doc.outcome = Outcome::Failed;
+            }
+            let (code, command) = match e.refusal() {
+                Some(r) => (r.code, r.next.clone()),
+                None if usage => ("usage", "stw repo bump --help".into()),
+                None => ("repo-bump-failed", "stw status".into()),
+            };
+            doc.error = Some(stw_model::Error {
+                code: code.into(),
+                message: e.to_string(),
+                repo,
+                next: vec![Next {
+                    command,
+                    why: "check the workspace and the submodule before retrying".into(),
+                }],
+            });
+            if usage {
+                crate::error::exit::USAGE
+            } else {
+                crate::error::exit::FAILED
+            }
+        }
+    };
+    crate::output::print_report(&doc);
+    Ok(status)
+}
+
+fn execute(
+    path: &str,
+    root: Option<PathBuf>,
+    to: Option<&str>,
+    dry_run: bool,
+    json: bool,
+    doc: &mut Envelope<Bumps>,
+) -> Result<()> {
     let root = root
         .or_else(|| repo::add_root(&std::env::current_dir().ok()?))
         .ok_or_else(|| Error::usage("pass --root PATH or run inside the workspace"))?;
     let root = add::absolute_root(&root)?;
-    let child = super::selected_repo(Some(&root), Some(&path))?;
-    if child.path == root.join(&path) && repo::submodule_paths(&root).contains(&path) {
-        bump(&root, &path, to.as_deref(), dry_run)?;
+    let child = super::selected_repo(Some(&root), Some(path))?;
+    if child.path == root.join(path) && repo::submodule_paths(&root).iter().any(|p| p == path) {
+        bump(&root, path, to, dry_run, json, doc)?;
     } else {
         return Err(Error::usage("expected a direct checked-out submodule"));
     }
-    Ok(0)
+    Ok(())
 }
 
-fn bump(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> Result<()> {
+fn bump(
+    root: &std::path::Path,
+    path: &str,
+    to: Option<&str>,
+    dry_run: bool,
+    json: bool,
+    doc: &mut Envelope<Bumps>,
+) -> Result<()> {
     let ws = repo::open(root)?;
     let parent = ws.head_commit()?;
     let tree = parent.tree_id()?.detach();
@@ -66,7 +145,13 @@ fn bump(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> 
         ));
     }
     let client = crate::github::Client::from_env();
+    let tracking = json.then(|| tracking_tips(&checkout)).transpose()?;
     let fetched = fetch::fetch_origin_with(&checkout, client.as_ref(), fetch::Prune::Off);
+    if let Some(before) = tracking {
+        if tracking_tips(&repo::open(&dir)?)? != before {
+            doc.writes.push("local-ref".into());
+        }
+    }
     if !matches!(fetched.fetch, fetch::Fetch::Done) {
         return Err(Error::repository(
             fetched.message().unwrap_or(fetched.label()).to_owned(),
@@ -103,9 +188,30 @@ fn bump(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> 
         .and_then(|(slug, client)| crate::status_ci::read_ci_main(client, &slug).ok())
         .filter(|status| status.head == target.to_string())
         .map_or("unknown", |status| status.class);
-    if ci != "green" {
+    let item = Bumped {
+        repo: Repo(path.to_owned()),
+        dry_run,
+        changes: vec![],
+        before: CommitId(old.to_string()),
+        after: CommitId(target.to_string()),
+        branch: RefName(branch.clone()),
+        tip: CommitId(tip.to_string()),
+        ci: ci.into(),
+        commit: None,
+    };
+    if ci != "green" && json {
+        doc.notices.push(Notice {
+            code: "ci-not-green".into(),
+            message: format!("CI status {ci}; verify before publishing"),
+            source: "repo bump".into(),
+            repos: vec![item.repo.clone()],
+            changes: vec![],
+            count: None,
+        });
+    } else if ci != "green" {
         eprintln!("CI status {ci}; verify before publishing");
     }
+    let item = &mut doc.data.insert(Bumps { items: vec![item] }).items[0];
     let mut lock = gix::lock::File::acquire_to_update_resource(
         &ws.index_path(),
         gix::lock::acquire::Fail::Immediately,
@@ -140,7 +246,9 @@ fn bump(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> 
          git -C {path} branch -r --contains {target}: {remote} ({tip})\n\
          git -C {path} merge-base --is-ancestor {old} {target}: exit 0\n"
     );
-    println!("{message}");
+    if !json {
+        println!("{message}");
+    }
 
     if dry_run {
         return Ok(());
@@ -166,10 +274,31 @@ fn bump(root: &std::path::Path, path: &str, to: Option<&str>, dry_run: bool) -> 
         &subject,
         message,
     )?;
+    item.commit = Some(CommitId(id.clone()));
+    if doc.writes.is_empty() {
+        doc.writes.push("local-ref".into());
+    }
     lock.commit()
         .map_err(|e| Error::repository(format!("commit {id} made but index update failed: {e}")))?;
-    println!("committed {id}");
+    doc.writes.push("index".into());
+    if !json {
+        println!("committed {id}");
+    }
     Ok(())
+}
+
+/// Even a preview can advance tracking refs before a later check refuses the pin.
+fn tracking_tips(
+    repo: &gix::Repository,
+) -> Result<std::collections::BTreeMap<Vec<u8>, gix::ObjectId>> {
+    let mut tips = std::collections::BTreeMap::new();
+    for found in repo.references()?.prefixed("refs/remotes/origin/")? {
+        let reference = found.map_err(|e| Error::repository(e.to_string()))?;
+        if let Some(id) = reference.try_id() {
+            tips.insert(reference.name().as_bstr().to_vec(), id.detach());
+        }
+    }
+    Ok(tips)
 }
 
 /// A fetch may leave stale remote-tracking refs, including origin/HEAD.

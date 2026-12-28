@@ -773,6 +773,13 @@ The local commit records both checks. The installed Git checks the advertised
 branch and tip with `git ls-remote`. Private HTTPS repositories need a Git
 credential helper for that check. Use `--root PATH` to select the workspace.
 
+[`stw repo bump --json`](../schema/cli/5/repo-bump.json) places the submodule in `data.items[0].repo`.
+`before` and `after` are the recorded and proposed gitlink commits. `branch` and `tip` identify
+the origin tracking ref and its verified tip. `ci` describes the target. `commit` is the new
+workspace commit, or null in a preview. A preview has `outcome: planned` and `dry_run: true`.
+Even then, `writes` includes `local-ref` if the fetch changed origin tracking refs.
+If the commit succeeds and the index update fails, `outcome` is `failed` and `commit` still names it.
+
 ## stw add
 
 `stw add OWNER/REPO [PATH]` (`REPO` alone takes the owner of the workspace's GitHub origin; `PATH` defaults to
