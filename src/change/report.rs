@@ -2,19 +2,8 @@
 use super::*;
 use std::fmt::Write as _;
 
-/// Why a command did not do it, with the next command.
-pub(crate) struct Refusal {
-    pub(super) code: &'static str,
-    pub(super) message: String,
-    pub(super) next: String,
-    pub(super) exit: u8,
-    pub(super) failed: bool,
-    /// What was written before the refusal.
-    pub(super) writes: Vec<&'static str>,
-    /// The auto-save (S1) that ran before the refusal.
-    pub(super) auto_save: Option<(Value, String)>,
-    pub(super) partial: Option<Box<Value>>,
-}
+/// A refusal with the Change command's partial output and auto-save details.
+pub(crate) type Refusal = crate::error::Refusal<Value, (Value, String)>;
 
 pub(super) type Result<T> = std::result::Result<T, Refusal>;
 
@@ -33,6 +22,7 @@ impl Refusal {
             writes: Vec::new(),
             auto_save: None,
             partial: None,
+            suggestion: None,
         }
     }
 
@@ -419,4 +409,17 @@ pub(super) fn change_document(
         }
     };
     (report, code)
+}
+
+#[cfg(test)]
+mod shared_refusal_tests {
+    #[test]
+    fn change_uses_the_shared_refusal_type() {
+        fn shared(_: &crate::error::Refusal<serde_json::Value, (serde_json::Value, String)>) {}
+        shared(&super::Refusal::new(
+            "no-change",
+            "no change",
+            "stw change list",
+        ));
+    }
 }

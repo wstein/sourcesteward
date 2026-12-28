@@ -62,15 +62,7 @@ use serde_json::{json, Value};
 
 type Result<T> = std::result::Result<T, Issue>;
 
-#[derive(Debug)]
-struct Issue {
-    exit: u8,
-    code: &'static str,
-    message: String,
-    next: String,
-    /// The auto-save (S1) that ran before the refusal: it wrote a local ref and the record.
-    auto_save: Option<Value>,
-}
+type Issue = crate::error::Refusal<(), Value>;
 
 impl Issue {
     fn new(exit: u8, code: &'static str, message: impl Into<String>) -> Self {
@@ -84,6 +76,7 @@ impl Issue {
             }
             .into(),
             auto_save: None,
+            ..Default::default()
         }
     }
     fn incomplete(message: impl Into<String>) -> Self {
@@ -188,6 +181,12 @@ pub(super) fn reviewed_head(
 #[cfg(test)]
 mod next_step_tests {
     use super::Issue;
+
+    #[test]
+    fn review_uses_the_shared_refusal_type() {
+        fn shared(_: &crate::error::Refusal<(), serde_json::Value>) {}
+        shared(&Issue::new(1, "unknown-base", "base required"));
+    }
 
     #[test]
     fn unknown_base_names_the_review_start_recovery() {

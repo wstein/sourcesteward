@@ -49,15 +49,37 @@ pub struct Error {
     class: Class,
     message: String,
     /// The code and next step of a refusal that has them (`signing-failed`, `refused`).
-    refusal: Option<Box<Refusal>>,
+    refusal: Option<Box<Refusal<(), ()>>>,
 }
 
 /// A stable code, what happened and what to do next.
-#[derive(Debug)]
-pub struct Refusal {
+#[derive(Clone, Debug)]
+pub struct Refusal<P = (), A = ()> {
     pub code: &'static str,
     pub message: String,
     pub next: String,
+    pub(crate) exit: u8,
+    pub(crate) failed: bool,
+    pub(crate) writes: Vec<&'static str>,
+    pub(crate) auto_save: Option<A>,
+    pub(crate) partial: Option<Box<P>>,
+    pub suggestion: Option<String>,
+}
+
+impl<P, A> Default for Refusal<P, A> {
+    fn default() -> Self {
+        Self {
+            code: "failed",
+            message: "operation failed".into(),
+            next: "stw --help".into(),
+            exit: exit::FAILED,
+            failed: false,
+            writes: Vec::new(),
+            auto_save: None,
+            partial: None,
+            suggestion: None,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -116,6 +138,7 @@ impl From<crate::commit_write::SignError> for Error {
             code: e.code,
             message: e.message,
             next: e.next,
+            ..Refusal::default()
         }));
         error
     }

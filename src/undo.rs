@@ -226,13 +226,7 @@ impl From<RedoArgs> for UndoArgs {
     }
 }
 
-struct Refusal {
-    partial: Option<Box<Report>>,
-    code: &'static str,
-    message: String,
-    next: String,
-    exit: u8,
-}
+type Refusal = crate::error::Refusal<Report, ()>;
 
 fn refuse(code: &'static str, message: impl Into<String>, next: impl Into<String>) -> Refusal {
     Refusal {
@@ -241,6 +235,7 @@ fn refuse(code: &'static str, message: impl Into<String>, next: impl Into<String
         message: message.into(),
         next: next.into(),
         exit: exit::FAILED,
+        ..Default::default()
     }
 }
 
@@ -2552,4 +2547,15 @@ pub(crate) fn operations(
         }
     }
     Ok(exit::OK)
+}
+
+#[cfg(test)]
+mod shared_refusal_tests {
+    #[test]
+    fn undo_uses_the_shared_refusal_type() {
+        fn shared(_: &crate::error::Refusal<super::Report, ()>) {}
+        let error = super::refuse("nothing-to-redo", "nothing to redo", "stw oplog operations");
+        shared(&error);
+        assert_eq!(error.next, "stw oplog operations");
+    }
 }

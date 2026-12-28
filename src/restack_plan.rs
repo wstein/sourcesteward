@@ -204,13 +204,7 @@ pub struct Level {
 }
 
 /// An input that stops the plan before any level is replayed.
-#[derive(Clone, Debug)]
-pub struct Refusal {
-    pub code: &'static str,
-    pub message: String,
-    /// The explicit spelling to use instead, when there is one.
-    pub suggestion: Option<String>,
-}
+pub type Refusal = crate::error::Refusal<(), ()>;
 
 #[derive(Clone, Debug)]
 pub struct Plan {
@@ -265,10 +259,14 @@ type Detected = (Vec<(String, ObjectId)>, Vec<String>);
 
 /// The chain below the checked-out branch, bottom first, or why it is not clear.
 fn detect(repo: &gix::Repository, onto: ObjectId, onto_rev: &str) -> Result<Detected, Refusal> {
-    let refuse = |code, message: String, suggestion| Refusal {
+    let refuse = |code, message: String, suggestion: Option<String>| Refusal {
         code,
         message,
+        next: suggestion
+            .clone()
+            .unwrap_or_else(|| "stw restack plan --help".to_owned()),
         suggestion,
+        ..Default::default()
     };
     let head = repo
         .head()
@@ -925,7 +923,9 @@ fn plan_inner(
                                     esc(rev),
                                     esc(name)
                                 ),
+                                next: "stw restack plan --help".into(),
                                 suggestion: None,
+                                ..Default::default()
                             },
                             notes,
                         ));
@@ -946,7 +946,9 @@ fn plan_inner(
                                     esc(name),
                                     esc(&onto_rev)
                                 ),
+                                next: "stw restack plan --help".into(),
                                 suggestion: None,
+                                ..Default::default()
                             },
                             notes,
                         ))
@@ -969,7 +971,9 @@ fn plan_inner(
                             esc(&prev.0),
                             esc(name)
                         ),
+                        next: "stw restack plan --help".into(),
                         suggestion: None,
+                        ..Default::default()
                     },
                     notes,
                 ));
@@ -1421,5 +1425,21 @@ mod attribute_tests {
                 "{text:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod shared_refusal_tests {
+    #[test]
+    fn restack_uses_the_shared_refusal_type() {
+        fn shared(_: &crate::error::Refusal<(), ()>) {}
+        let error = super::Refusal {
+            code: "detached-head",
+            message: "no branch".into(),
+            next: "stw restack plan --help".into(),
+            ..Default::default()
+        };
+        shared(&error);
+        assert_eq!(error.code, "detached-head");
     }
 }
