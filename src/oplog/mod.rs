@@ -63,3 +63,17 @@ pub fn config_value(common: &Path, key: &str) -> Option<String> {
             .ok()?;
     f.string(key).map(|v| v.to_string())
 }
+
+/// Keep the same workspace-relative key in linked checkouts and the main one.
+fn primary(common: &Path) -> Option<PathBuf> {
+    let repo = crate::repo::open(common).ok()?;
+    crate::repo::worktrees::main_work_tree(&repo)
+}
+
+pub fn repo_key(common: &Path) -> String {
+    let Some(top) = primary(common) else {
+        return ".".into();
+    };
+    let root = crate::repo::topmost_superproject(&top);
+    stw_model::FilePath::new(&root, &top).path
+}

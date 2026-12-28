@@ -63,6 +63,62 @@ pub struct Outcome {
     pub exit: u8,
 }
 
+impl Outcome {
+    // The existing command payload is kept as typed HookData in the v5 envelope.
+    fn schema5(mut self) -> Self {
+        let command = self.json["command"].as_str().unwrap_or("").to_string();
+        let repo = self.json["repo"].clone();
+        let executed = self.json["executed"] == true;
+        let result = self.json["result"].as_str().unwrap_or("").to_string();
+        let refused = self.json["refused"] == true;
+        let failed = result.starts_with("failed");
+        let outcome = if command == "oplog hooks status" {
+            "shown"
+        } else if refused {
+            "refused"
+        } else if failed {
+            "failed"
+        } else if result == "not executed: --yes is missing" {
+            "planned"
+        } else {
+            "done"
+        };
+        let details = self
+            .json
+            .as_object_mut()
+            .expect("hook payload is an object");
+        details.remove("schema_version");
+        details.remove("command");
+        for key in [
+            "hooks_dir",
+            "hooks_dir_is_symlink",
+            "worktrees",
+            "submodules",
+            "logs",
+            "refused",
+            "result",
+            "notes",
+        ] {
+            details.entry(key.to_string()).or_insert(Value::Null);
+        }
+        let writes = if executed { json!(["file"]) } else { json!([]) };
+        let error = if refused || failed {
+            json!({
+                "code": if refused { "hooks-refused" } else { "hooks-failed" },
+                "message": self.text, "repo": repo, "next": [], "details": self.json
+            })
+        } else {
+            Value::Null
+        };
+        self.json = json!({
+            "schema_version": 5, "command": command, "outcome": outcome,
+            "data": if refused || failed { Value::Null } else { self.json.clone() },
+            "writes": writes, "operation": null, "next": [], "notices": [], "error": error
+        });
+        self
+    }
+}
+
 fn esc(s: &str) -> String {
     escape_untrusted(s, 300).0
 }
@@ -264,7 +320,7 @@ fn oplog_dir(common: &Path) -> PathBuf {
 fn base_json(command: &str, common: &Path) -> Value {
     json!({
         "schema_version": SCHEMA_VERSION, "command": command, "engine": crate::output::engine(),
-        "repo": common.to_string_lossy(),
+        "repo": crate::oplog::repo_key(common),
     })
 }
 
@@ -375,6 +431,10 @@ pub fn hint_of(repo: &gix::Repository) -> HookHint {
 
 /// Read-only: `core.hooksPath`, the hooks directory, our two hooks, worktrees, submodules, logs.
 pub fn status(ctx: &Ctx) -> Result<Outcome> {
+    status_inner(ctx).map(Outcome::schema5)
+}
+
+fn status_inner(ctx: &Ctx) -> Result<Outcome> {
     let i = inspect(ctx)?;
     let mut t = String::new();
     let _ = writeln!(t, "status  repo={}", show(&i.common));
@@ -639,7 +699,7 @@ fn chain_proposal(def: &HookDef) -> String {
 
 /// Install both hooks. Without `yes`: the plan, nothing written, exit 1.
 pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
-    install_with(ctx, yes, &mut |_| {})
+    install_with(ctx, yes, &mut |_| {}).map(Outcome::schema5)
 }
 
 fn install_with(ctx: &Ctx, yes: bool, before_write: &mut dyn FnMut(usize)) -> Result<Outcome> {
@@ -983,6 +1043,10 @@ fn append_event(dir: &Path, file: &str, word: &str) -> std::result::Result<(), S
 /// Remove our own hook files. A file that is not ours stays (reported, no refusal: there is nothing of ours to remove).
 /// Without `yes`: the plan, nothing removed, exit 1 when something would be removed.
 pub fn uninstall(ctx: &Ctx, yes: bool) -> Result<Outcome> {
+    uninstall_inner(ctx, yes).map(Outcome::schema5)
+}
+
+fn uninstall_inner(ctx: &Ctx, yes: bool) -> Result<Outcome> {
     let i = inspect(ctx)?;
     let mut t = format!("uninstall  repo={}\n", show(&i.common));
     let mut j = base_json("oplog hooks uninstall", &i.common);
@@ -1096,6 +1160,117 @@ pub fn print(name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_hooks_schema(outcome: &Outcome) {
+        let command = outcome.json["command"].as_str().unwrap();
+        let schema = stw_model::schema::hooks_output(command, true);
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        let errors: Vec<_> = validator
+            .iter_errors(&outcome.json)
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}\n{}", outcome.json);
+    }
+
+    #[test]
+    fn hooks_v5_status_and_lifecycle_envelopes() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = gix::init(d.path()).unwrap();
+        let common = repo.common_dir().to_path_buf();
+        let ctx = Ctx {
+            repo: Some(repo),
+            common,
+        };
+        let status = status(&ctx).unwrap();
+        assert_hooks_schema(&status);
+        assert_eq!(status.json["schema_version"], 5);
+        assert_eq!(status.json["command"], "oplog hooks status");
+        assert_eq!(status.json["outcome"], "shown");
+        assert_eq!(status.json["data"]["repo"], ".");
+        assert_eq!(status.json["data"]["hooks"].as_array().unwrap().len(), 2);
+        assert_eq!(status.json["writes"], json!([]));
+        assert!(status.json["error"].is_null());
+        let plan = install(&ctx, false).unwrap();
+        assert_hooks_schema(&plan);
+        assert_eq!(plan.exit, exit::FAILED);
+        assert_eq!(plan.json["outcome"], "planned");
+        assert_eq!(plan.json["data"]["executed"], false);
+        assert_eq!(plan.json["writes"], json!([]));
+        let done = install(&ctx, true).unwrap();
+        assert_hooks_schema(&done);
+        assert_eq!(done.json["outcome"], "done");
+        assert_eq!(done.json["data"]["executed"], true);
+        assert!(done.json["writes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("file")));
+        let unplan = uninstall(&ctx, false).unwrap();
+        assert_hooks_schema(&unplan);
+        assert_eq!(unplan.json["outcome"], "planned");
+        let removed = uninstall(&ctx, true).unwrap();
+        assert_hooks_schema(&removed);
+        assert_eq!(removed.json["outcome"], "done");
+        assert_eq!(removed.json["data"]["executed"], true);
+    }
+
+    #[test]
+    fn hooks_v5_refusal_retains_reason_and_has_no_data() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = gix::init(d.path()).unwrap();
+        let common = repo.common_dir().to_path_buf();
+        let hooks = common.join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        fs::write(hooks.join(HOOKS[0].name), "foreign hook").unwrap();
+        let ctx = Ctx {
+            repo: Some(repo),
+            common,
+        };
+        let outcome = install(&ctx, true).unwrap();
+        assert_hooks_schema(&outcome);
+        assert_eq!(outcome.exit, exit::FAILED);
+        assert_eq!(outcome.json["outcome"], "refused");
+        assert!(outcome.json["data"].is_null());
+        assert_eq!(outcome.json["error"]["code"], "hooks-refused");
+        assert!(outcome.json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not from this tool"));
+        assert_eq!(outcome.json["error"]["repo"], ".");
+        assert_eq!(
+            outcome.json["error"]["details"]["hooks"][0]["state"],
+            "foreign"
+        );
+        assert_eq!(
+            outcome.json["error"]["details"]["hooks"][0]["action"],
+            "refused"
+        );
+        assert_eq!(outcome.json["error"]["details"]["executed"], false);
+        assert_eq!(outcome.json["writes"], json!([]));
+    }
+
+    #[test]
+    fn hooks_v5_failed_partial_write_keeps_details() {
+        let o = Outcome {
+            text: "cannot roll back".into(),
+            json: json!({
+                "schema_version": 1, "command": "oplog hooks install", "engine": "test",
+                "repo": ".", "hooks_path": {"value": "/configured", "origin": "local"},
+                "hooks": [], "executed": true, "refused": false, "result": "failed: write"
+            }),
+            exit: exit::FAILED,
+        }
+        .schema5();
+        assert_hooks_schema(&o);
+        assert_eq!(o.json["outcome"], "failed");
+        assert!(o.json["data"].is_null());
+        assert_eq!(o.json["writes"], json!(["file"]));
+        assert_eq!(o.json["error"]["code"], "hooks-failed");
+        assert_eq!(
+            o.json["error"]["details"]["hooks_path"]["value"],
+            "/configured"
+        );
+        assert_eq!(o.json["error"]["details"]["executed"], true);
+    }
 
     #[test]
     fn parameters_in_the_old_and_the_new_form() {

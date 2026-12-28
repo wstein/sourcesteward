@@ -114,12 +114,23 @@ impl R {
         self.stw_env(&self.repo, args, &[])
     }
 
-    fn stw_json(&self, args: &[&str]) -> Value {
+    fn stw_json(&self, args: &[&str], outcome: &str) -> Value {
         let mut a = args.to_vec();
         a.push("--json");
         let r = self.stw(&a);
-        serde_json::from_str(&r.out)
-            .unwrap_or_else(|e| panic!("not JSON ({e}): {}\nstderr: {}", r.out, r.err))
+        let mut report: Value = serde_json::from_str(&r.out)
+            .unwrap_or_else(|e| panic!("not JSON ({e}): {}\nstderr: {}", r.out, r.err));
+        assert_eq!(report["schema_version"], 5);
+        assert_eq!(report["command"], format!("oplog hooks {}", args[0]));
+        assert_eq!(report["outcome"], outcome);
+        if outcome == "refused" {
+            assert_eq!(report["error"]["code"], "hooks-refused");
+            assert_eq!(report["data"], Value::Null);
+            assert_eq!(report["error"]["details"]["repo"], ".");
+            return report["error"]["details"].take();
+        }
+        assert_eq!(report["data"]["repo"], ".");
+        report["data"].take()
     }
 
     /// The top-level `stw oplog <args>` (timeline, evolog).
@@ -228,8 +239,7 @@ fn install_without_yes_prints_the_plan_and_writes_nothing() {
         o.out
     );
     assert_eq!(snapshot(&r.dot_git()), before);
-    let j = r.stw_json(&["install"]);
-    assert_eq!(j["command"], "oplog hooks install");
+    let j = r.stw_json(&["install"], "planned");
     assert_eq!(j["executed"], false);
     assert_eq!(snapshot(&r.dot_git()), before);
 }
@@ -335,7 +345,7 @@ fn install_twice_changes_nothing_the_second_time() {
         before,
         "no second event, no rewrite"
     );
-    let j = r.stw_json(&["install", "--yes"]);
+    let j = r.stw_json(&["install", "--yes"], "done");
     assert_eq!(j["executed"], false);
     assert_eq!(j["hooks"][0]["action"], "already-installed");
 }
@@ -381,7 +391,7 @@ fn an_installed_hook_records_rewrites_and_ref_changes_in_the_logs_the_readers_re
     assert!(e.out.contains(&old[..7]), "{}", e.out);
     let t = r.oplog(&["timeline", "--json"]);
     let v: Value = serde_json::from_str(&t.out).unwrap();
-    let kinds: Vec<&str> = v["gaps"]
+    let kinds: Vec<&str> = v["data"]["gaps"]
         .as_array()
         .unwrap()
         .iter()
@@ -416,7 +426,7 @@ fn a_foreign_hook_is_never_overwritten_and_then_nothing_at_all_is_installed() {
         "the other hook is not installed either"
     );
     assert!(!r.hook(REF).exists());
-    let j = r.stw_json(&["install", "--yes"]);
+    let j = r.stw_json(&["install", "--yes"], "refused");
     assert_eq!(j["executed"], false);
     assert_eq!(j["hooks"][0]["state"], "foreign");
     assert_eq!(j["hooks"][0]["action"], "refused");
@@ -756,8 +766,7 @@ fn a_submodule_has_its_own_hooks_directory() {
 #[test]
 fn status_reports_absent_ours_foreign_and_not_executable() {
     let r = R::new();
-    let j = r.stw_json(&["status"]);
-    assert_eq!(j["command"], "oplog hooks status");
+    let j = r.stw_json(&["status"], "shown");
     assert_eq!(j["hooks_path"], Value::Null);
     assert_eq!(j["hooks"][0]["name"], POST);
     assert_eq!(j["hooks"][0]["state"], "absent");
@@ -770,22 +779,22 @@ fn status_reports_absent_ours_foreign_and_not_executable() {
     assert_eq!(snapshot(&r.dot_git()), before, "status writes nothing");
 
     r.install();
-    let j = r.stw_json(&["status"]);
+    let j = r.stw_json(&["status"], "shown");
     assert_eq!(j["hooks"][0]["state"], "ours");
     assert_eq!(j["hooks"][0]["executable"], true);
     std::fs::set_permissions(r.hook(REF), std::fs::Permissions::from_mode(0o644)).unwrap();
     let t = r.stw(&["status"]);
     assert!(t.out.contains(&format!("{REF} ours")), "{}", t.out);
     assert!(t.out.contains("NOT executable"), "{}", t.out);
-    let j = r.stw_json(&["status"]);
+    let j = r.stw_json(&["status"], "shown");
     assert_eq!(j["hooks"][1]["executable"], false);
 
     std::fs::write(r.hook(POST), "#!/bin/sh\n# mine\n").unwrap();
-    let j = r.stw_json(&["status"]);
+    let j = r.stw_json(&["status"], "shown");
     assert_eq!(j["hooks"][0]["state"], "foreign");
 
     r.git(&["config", "core.hooksPath", "/nonexistent-hp/status"]);
-    let j = r.stw_json(&["status"]);
+    let j = r.stw_json(&["status"], "shown");
     assert_eq!(j["hooks_path"]["value"], "/nonexistent-hp/status");
     assert!(j["hooks_path"]["origin"]
         .as_str()
@@ -798,7 +807,7 @@ fn status_reports_absent_ours_foreign_and_not_executable() {
 #[test]
 fn install_json_says_what_was_done_and_the_origin_of_hookspath_is_named() {
     let r = R::new();
-    let j = r.stw_json(&["install", "--yes"]);
+    let j = r.stw_json(&["install", "--yes"], "done");
     assert_eq!(j["executed"], true);
     assert_eq!(j["refused"], false);
     assert_eq!(j["result"], "installed");
@@ -846,7 +855,7 @@ fn install_json_says_what_was_done_and_the_origin_of_hookspath_is_named() {
         "{}",
         o.out
     );
-    let j = r.stw_json(&["install", "--yes"]);
+    let j = r.stw_json(&["install", "--yes"], "refused");
     assert_eq!(j["hooks_path"]["value"], "/nonexistent-hp/o");
     assert_eq!(j["refused"], true);
 }
@@ -979,7 +988,7 @@ fn a_hooks_directory_that_cannot_be_written_is_reported_and_nothing_changes() {
     assert_eq!(u.code, 1, "{}{}", u.out, u.err);
     assert!(u.out.contains("cannot remove"), "{}", u.out);
     assert!(r.hook(POST).exists() && r.hook(REF).exists());
-    let j = r.stw_json(&["uninstall"]);
+    let j = r.stw_json(&["uninstall"], "planned");
     assert_eq!(j["hooks"][0]["action"], "remove");
     assert_eq!(j["executed"], false);
 }

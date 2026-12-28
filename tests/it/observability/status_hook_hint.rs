@@ -171,7 +171,11 @@ fn hook_status_matches_git_access_for_owner_group_and_other_execute_bits() {
             json!({"state": "blocked", "reason": "hook-not-executable", "missing": []})
         };
         assert_eq!(
-            (detail["hooks"][0]["executable"].clone(), listed, state),
+            (
+                detail["data"]["hooks"][0]["executable"].clone(),
+                listed,
+                state
+            ),
             (json!(executable), executable, expected),
             "mode {mode:o}: detail, hook list, status state"
         );
