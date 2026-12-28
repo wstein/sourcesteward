@@ -28,6 +28,20 @@ the recorded commits when available, the final changelog decision and the review
 `stw push --data` also sends the public records. A second clone can use `stw data fetch`
 and read the same entry without the private Change or review refs.
 
+### Record JSON (schema 5)
+
+`stw data list --json` returns the category and ID of each record in `data.items`.
+`stw data read CATEGORY ID --json` returns the original objects in `data.events`.
+For a complete decision or debt-ledger record it also gives the current `data.decision`
+or `data.nit`, with corrections, successors, file moves and closures applied.
+A single event selected with `--event N` and records without a recognised opening
+event have null projections. The text command still prints the canonical events.
+
+`stw data append --json` gives the event number in `data.items[0].event`.
+`stw data fetch --json` lists the updated and oversized records in the same repository
+entry under `updated` and `oversized`. On refusal, `data` is null and `error.next`
+lists the suggested commands.
+
 The local `stw review` commands work on saved SourceSteward Change patch sets. Use `stw claim`
 to name the owner (`stw review start` hands the claim to the first named reviewer, and the claim goes
 back to the owner when that reviewer posts; see [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change)),

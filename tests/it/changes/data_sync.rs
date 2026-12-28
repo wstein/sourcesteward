@@ -104,9 +104,16 @@ fn a_fetch_brings_records_in_without_branches_or_staging_refs() {
     let before = git(&two, &["for-each-ref", "refs/heads", "refs/remotes"]);
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["updated"], json!(["backlog/B-1"]), "{doc}");
+    assert_eq!(doc["schema_version"], 5);
+    assert_eq!(doc["command"], "data fetch");
+    assert_eq!(doc["writes"], json!(["local-refs"]));
+    let item = &doc["data"]["items"][0];
+    assert_eq!(item["repo"], ".");
+    assert_eq!(item["remote"], "origin");
+    assert_eq!(item["changes"], json!([]));
+    assert_eq!(item["updated"], json!(["backlog/B-1"]), "{doc}");
     let (_, doc) = data(&two, &["read", "backlog", "B-1"], "");
-    assert_eq!(doc["events"], json!([{"n": 1}]));
+    assert_eq!(doc["data"]["events"], json!([{"n": 1}]));
     assert_eq!(git(&two, &["for-each-ref", "refs/stw/data-incoming"]), "");
     assert_eq!(
         git(&two, &["for-each-ref", "refs/heads", "refs/remotes"]),
@@ -114,7 +121,7 @@ fn a_fetch_brings_records_in_without_branches_or_staging_refs() {
     );
     let (_, doc) = data(&two, &["fetch"], "");
     assert_eq!(
-        doc["updated"],
+        doc["data"]["items"][0]["updated"],
         json!([]),
         "a second fetch changes nothing: {doc}"
     );
@@ -129,16 +136,24 @@ fn a_record_that_runs_ahead_is_kept_and_a_record_that_runs_behind_follows() {
     // two is ahead by an unpushed event: a fetch keeps it
     data(&two, &["append", "logbook", "2026-12"], r#"{"n":2}"#);
     let (code, doc) = data(&two, &["fetch"], "");
-    assert_eq!((code, &doc["updated"]), (0, &json!([])), "{doc}");
+    assert_eq!(
+        (code, &doc["data"]["items"][0]["updated"]),
+        (0, &json!([])),
+        "{doc}"
+    );
     let (_, doc) = data(&two, &["read", "logbook", "2026-12"], "");
-    assert_eq!(doc["events"], json!([{"n": 1}, {"n": 2}]));
+    assert_eq!(doc["data"]["events"], json!([{"n": 1}, {"n": 2}]));
     // two sends it; one is behind and follows
     let (code, _) = data(&two, &["push", "--data"], "");
     assert_eq!(code, 0);
     let (_, doc) = data(&one.path, &["fetch"], "");
-    assert_eq!(doc["updated"], json!(["logbook/2026-12"]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["logbook/2026-12"]),
+        "{doc}"
+    );
     let (_, doc) = data(&one.path, &["read", "logbook", "2026-12"], "");
-    assert_eq!(doc["events"], json!([{"n": 1}, {"n": 2}]));
+    assert_eq!(doc["data"]["events"], json!([{"n": 1}, {"n": 2}]));
 }
 
 #[test]
@@ -187,7 +202,11 @@ fn a_fetch_does_not_consume_or_remove_another_runs_staging_refs() {
     assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["updated"], json!(["backlog/new"]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["backlog/new"]),
+        "{doc}"
+    );
     assert_eq!(
         git(
             &two,
@@ -242,8 +261,8 @@ fn fetch_keeps_a_local_record_ahead_of_its_oversized_remote_ancestor() {
     git(&two, &["update-ref", name, &local_tip]);
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["updated"], json!([]), "{doc}");
-    assert_eq!(doc["oversized"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["updated"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["oversized"], json!([]), "{doc}");
     assert_eq!(git(&two, &["rev-parse", name]), local_tip);
 }
 
@@ -274,22 +293,30 @@ fn fetch_limits_the_total_event_bytes_of_each_record_and_reports_skips() {
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
     assert_eq!(
-        doc["updated"],
+        doc["data"]["items"][0]["updated"],
         json!(["backlog/above", "backlog/below", "backlog/exact"]),
         "{doc}"
     );
-    assert_eq!(doc["oversized"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["oversized"], json!([]), "{doc}");
     let prior = git(&two, &["rev-parse", "refs/stw/data/backlog/above"]);
     super::data_store::legacy_large_event(&one.path, "above");
     assert_eq!(data(&one.path, &["append", "backlog", "other"], "{}").0, 0);
     assert_eq!(data(&one.path, &["push", "--data"], "").0, 0);
     let (code, doc) = data(&one.path, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["oversized"], json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["oversized"], json!([]), "{doc}");
     let (code, doc) = data(&two, &["fetch"], "");
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["updated"], json!(["backlog/other"]), "{doc}");
-    assert_eq!(doc["oversized"], json!(["backlog/above"]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["backlog/other"]),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["oversized"],
+        json!(["backlog/above"]),
+        "{doc}"
+    );
     assert_eq!(
         git(&two, &["rev-parse", "refs/stw/data/backlog/above"]),
         prior

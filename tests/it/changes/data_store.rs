@@ -39,30 +39,46 @@ fn events_are_appended_read_and_listed() {
         &["append", "decisions", "D-1"],
         r#"{"title":"first","n":1}"#,
     );
-    assert_eq!((code, doc["event"].clone()), (0, json!(1)), "{doc}");
+    assert_eq!(doc["schema_version"], 5);
+    assert_eq!(doc["command"], "data append");
+    assert_eq!(doc["outcome"], "done");
+    assert_eq!(doc["writes"], json!(["local-refs"]));
+    let item = &doc["data"]["items"][0];
+    assert_eq!(item["repo"], ".");
+    assert_eq!(item["dry_run"], false);
+    assert_eq!(item["changes"], json!([]));
+    assert_eq!(
+        (code, doc["data"]["items"][0]["event"].clone()),
+        (0, json!(1)),
+        "{doc}"
+    );
     let (_, doc) = data(
         &fx.path,
         &["append", "decisions", "D-1"],
         r#"{"state":"superseded"}"#,
     );
-    assert_eq!(doc["event"], 2, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["event"], 2, "{doc}");
     let (code, doc) = data(&fx.path, &["read", "decisions", "D-1"], "");
     assert_eq!(code, 0, "{doc}");
     assert_eq!(
-        doc["events"],
+        doc["data"]["events"],
         json!([{"n": 1, "title": "first"}, {"state": "superseded"}])
     );
     let (_, doc) = data(&fx.path, &["read", "decisions", "D-1", "--event", "2"], "");
-    assert_eq!(doc["events"], json!([{"state": "superseded"}]));
+    assert_eq!(doc["data"]["events"], json!([{"state": "superseded"}]));
+    assert_eq!(doc["data"].get("decision"), Some(&Value::Null));
     data(&fx.path, &["append", "backlog", "B-7"], "{}");
     let (_, doc) = data(&fx.path, &["list"], "");
+    assert_eq!(doc["outcome"], "listed");
+    assert_eq!(doc["data"]["total"], 2);
+    assert_eq!(doc["data"]["next_cursor"], Value::Null);
     assert_eq!(
-        doc["records"],
+        doc["data"]["items"],
         json!([{"category": "backlog", "id": "B-7"}, {"category": "decisions", "id": "D-1"}])
     );
     let (_, doc) = data(&fx.path, &["list", "decisions"], "");
     assert_eq!(
-        doc["records"],
+        doc["data"]["items"],
         json!([{"category": "decisions", "id": "D-1"}])
     );
     // the ref is the record, there is no branch and the work tree is untouched
@@ -87,6 +103,9 @@ fn bad_input_is_refused_and_writes_nothing() {
     ] {
         let (exit, doc) = data(&fx.path, &args, input);
         assert_ne!(exit, 0, "{args:?}");
+        assert_eq!(doc["schema_version"], 5);
+        assert_eq!(doc["outcome"], "refused");
+        assert_eq!(doc["data"], Value::Null);
         assert_eq!(doc["error"]["code"], code, "{args:?}: {doc}");
     }
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/data"]), "");
@@ -186,4 +205,77 @@ fn append_checks_the_total_before_writing_objects_or_refs() {
     );
     assert_eq!(git(&fx.path, &["rev-parse", name]), before);
     assert_eq!(git(&fx.path, &["count-objects", "-v"]), objects);
+}
+
+#[test]
+fn data_read_projects_decisions_and_nits_without_replacing_the_events() {
+    let fx = fixture();
+    let append = |category: &str, id: &str, event: Value| {
+        let (exit, report) = data(&fx.path, &["append", category, id], &event.to_string());
+        assert_eq!(exit, 0, "{report}");
+    };
+    let opened = json!({
+        "type":"opened", "date":"2026-12-28", "by":"agent:writer", "status":"proposed",
+        "scope":"cli", "text":"old", "source":"meeting", "replaces":"D-1"
+    });
+    append("decisions", "D-2", opened.clone());
+    append(
+        "decisions",
+        "D-2",
+        json!({"type":"corrected","field":"text","value":"new"}),
+    );
+    append(
+        "decisions",
+        "D-2",
+        json!({"type":"status","status":"decided"}),
+    );
+    let (_, decided) = data(&fx.path, &["read", "decisions", "D-2"], "");
+    assert_eq!(decided["data"]["decision"]["status"], "decided");
+    assert_eq!(decided["data"]["decision"]["by"], "owner");
+    append(
+        "decisions",
+        "D-2",
+        json!({"type":"superseded","by_id":"D-3"}),
+    );
+    let (_, report) = data(&fx.path, &["read", "decisions", "D-2"], "");
+    assert_eq!(report["outcome"], "shown");
+    assert_eq!(report["data"]["events"][0], opened);
+    assert_eq!(
+        report["data"]["decision"],
+        json!({"id":"D-2","date":"2026-12-28",
+        "by":"owner","status":"superseded","scope":"cli","text":"new","source":"meeting",
+        "replaces":["D-1"],"replaced_by":["D-3"]})
+    );
+    assert_eq!(report["data"]["nit"], Value::Null);
+    let (_, single) = data(&fx.path, &["read", "decisions", "D-2", "--event", "1"], "");
+    assert_eq!(single["data"]["events"], json!([opened]));
+    assert_eq!(single["data"]["decision"], Value::Null);
+    append("decisions", "old", json!({"title":"historical format"}));
+    let (exit, raw) = data(&fx.path, &["read", "decisions", "old"], "");
+    assert_eq!(exit, 0, "{raw}");
+    assert_eq!(
+        raw["data"]["events"],
+        json!([{"title":"historical format"}])
+    );
+    assert_eq!(raw["data"].get("decision"), Some(&Value::Null));
+    append(
+        "debt-ledger",
+        "N1",
+        json!({"type":"opened","repo":"src","file":"a","text":"fix",
+        "kind":"test","source":"review","private":true}),
+    );
+    append("debt-ledger", "N1", json!({"type":"kind","kind":"doc"}));
+    append(
+        "debt-ledger",
+        "N1",
+        json!({"type":"moved","file":"b","repo":"lib"}),
+    );
+    append("debt-ledger", "N1", json!({"type":"done"}));
+    let (_, report) = data(&fx.path, &["read", "debt-ledger", "N1"], "");
+    assert_eq!(
+        report["data"]["nit"],
+        json!({"id":"N1","repo":"lib","file":"b","kind":"doc",
+        "state":"done","text":"fix","source":"review","private":true})
+    );
+    assert_eq!(report["data"]["decision"], Value::Null);
 }

@@ -150,7 +150,12 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
         && (super::update::handles(command)
             || matches!(
                 command,
-                "change show"
+                "data read"
+                    | "data list"
+                    | "data append"
+                    | "data fetch"
+                    | "data push"
+                    | "change show"
                     | "change list"
                     | "change path"
                     | "change land"
@@ -248,6 +253,13 @@ fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u
     };
     let code = match result {
         Ok(mut success) => {
+            if command.starts_with("data ") {
+                report.outcome = match success.outcome {
+                    "listed" => Outcome::Listed,
+                    "done" => Outcome::Done,
+                    _ => Outcome::Shown,
+                };
+            }
             if matches!(command, "change list" | "review status" | "review inbox") {
                 report.outcome = Outcome::Listed
             }

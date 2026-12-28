@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
+use stw_model::{data::*, DecisionId, NitId, Repo};
 
 use super::args::Place;
 use super::report::{render_report, Report};
@@ -105,12 +106,26 @@ fn execute(
                     "stw data --help",
                 )
             })?;
+            let repo = crate::output::model_repo(&ctx.repo)?;
             let number = data::append(&ctx, &category, &id, &event)?;
             let mut report = Report::new("done");
             report.writes = vec!["local-refs"];
-            report.field("category", json!(category));
-            report.field("id", json!(id));
-            report.field("event", json!(number));
+            report.field(
+                "data",
+                json!(DataWrite {
+                    items: vec![DataResult {
+                        repo,
+                        dry_run: false,
+                        changes: vec![],
+                        category: Some(category.clone()),
+                        id: Some(id.clone()),
+                        event: Some(number),
+                        remote: None,
+                        updated: vec![],
+                        oversized: vec![],
+                    }]
+                }),
+            );
             report.text = format!("appended event {number} to {category}/{id}\n");
             Ok(report)
         }
@@ -144,9 +159,26 @@ fn execute(
                     String::from_utf8_lossy(&data::canonical(e).unwrap_or_default()).into_owned()
                 })
                 .collect();
-            report.field("category", json!(category));
-            report.field("id", json!(id));
-            report.field("events", json!(events));
+            let decision = if event.is_none() && category == "decisions" {
+                decision(&id, &events)
+            } else {
+                None
+            };
+            let nit = if event.is_none() && category == "debt-ledger" {
+                nit(&id, &events)
+            } else {
+                None
+            };
+            report.field(
+                "data",
+                json!(DataRead {
+                    category,
+                    id,
+                    events,
+                    decision,
+                    nit
+                }),
+            );
             Ok(report)
         }
         DataCommand::Push { .. } => Err(Refusal::usage(
@@ -155,12 +187,12 @@ fn execute(
             "stw push --data",
         )),
         DataCommand::Fetch { remote } => {
+            let repo = crate::output::model_repo(&ctx.repo)?;
             let fetched = data::fetch(&ctx, &remote)?;
             let mut report = Report::new("done");
             if !fetched.updated.is_empty() {
                 report.writes = vec!["local-refs"];
             }
-            report.field("remote", json!(remote));
             report.text = if fetched.updated.is_empty() {
                 format!("Nothing new from {remote}.\n")
             } else {
@@ -169,25 +201,132 @@ fn execute(
             if let Some(note) = fetched.oversized_note() {
                 report.text.push_str(&format!("{note}\n"));
             }
-            report.field("updated", json!(fetched.updated));
-            report.field("oversized", json!(fetched.oversized));
+            report.field(
+                "data",
+                json!(DataWrite {
+                    items: vec![DataResult {
+                        repo,
+                        dry_run: false,
+                        changes: vec![],
+                        category: None,
+                        id: None,
+                        event: None,
+                        remote: Some(remote),
+                        updated: fetched.updated,
+                        oversized: fetched.oversized,
+                    }]
+                }),
+            );
             Ok(report)
         }
         DataCommand::List { category } => {
             let records = data::list(&ctx, category.as_deref())?;
-            let mut report = Report::new("shown");
+            let mut report = Report::new("listed");
             report.text = records.iter().map(|(c, i)| format!("{c}/{i}\n")).collect();
             if records.is_empty() {
                 report.text = "No records.\n".into();
             }
             report.field(
-                "records",
-                json!(records
-                    .iter()
-                    .map(|(c, i)| json!({"category": c, "id": i}))
-                    .collect::<Vec<_>>()),
+                "data",
+                json!(DataList {
+                    total: Some(records.len() as u64),
+                    next_cursor: None,
+                    items: records
+                        .into_iter()
+                        .map(|(category, id)| DataRecord { category, id })
+                        .collect(),
+                }),
             );
             Ok(report)
         }
     }
+}
+
+// A record may come from an older tool or contain arbitrary JSON objects. Keep
+// its events readable even when they do not describe one of the known entities.
+fn decision(id: &str, events: &[Value]) -> Option<Decision> {
+    let (first, rest) = events.split_first()?;
+    if first["type"] != "opened" {
+        return None;
+    }
+    let mut row = Decision {
+        id: DecisionId(id.into()),
+        date: first["date"].as_str()?.into(),
+        by: first["by"].as_str()?.into(),
+        status: first["status"].as_str()?.into(),
+        scope: first["scope"].as_str()?.into(),
+        text: first["text"].as_str()?.into(),
+        source: first["source"].as_str()?.into(),
+        replaces: first["replaces"]
+            .as_str()?
+            .split_whitespace()
+            .filter(|s| *s != "-")
+            .map(|s| DecisionId(s.into()))
+            .collect(),
+        replaced_by: vec![],
+    };
+    for event in rest {
+        match event["type"].as_str() {
+            Some("status") => {
+                row.status = event["status"].as_str()?.into();
+                row.by = "owner".into();
+            }
+            Some("superseded") => row
+                .replaced_by
+                .push(DecisionId(event["by_id"].as_str()?.into())),
+            Some("corrected") => {
+                let field = match event["field"].as_str()? {
+                    "text" => &mut row.text,
+                    "scope" => &mut row.scope,
+                    "source" => &mut row.source,
+                    _ => return None,
+                };
+                *field = event["value"].as_str()?.into();
+            }
+            _ => {}
+        }
+    }
+    if !row.replaced_by.is_empty() {
+        row.status = "superseded".into();
+    }
+    Some(row)
+}
+
+fn nit(id: &str, events: &[Value]) -> Option<Nit> {
+    let first = events.first()?;
+    if first["type"] != "opened" {
+        return None;
+    }
+    let mut row = Nit {
+        id: NitId(id.into()),
+        repo: Repo(first["repo"].as_str()?.into()),
+        file: first["file"].as_str().map(String::from),
+        kind: None,
+        state: "open".into(),
+        text: first["text"].as_str()?.into(),
+        source: first["source"].as_str()?.into(),
+        private: first["private"].as_bool().unwrap_or(false),
+    };
+    for event in events {
+        match event["type"].as_str() {
+            Some("opened" | "kind") => {
+                if let Some(kind @ ("test" | "doc" | "behaviour")) = event["kind"].as_str() {
+                    row.kind = Some(kind.into());
+                }
+            }
+            Some("linked" | "moved") => {
+                if let Some(file) = event["file"].as_str().filter(|s| !s.is_empty()) {
+                    row.file = Some(file.into());
+                }
+                if event["type"] == "moved" {
+                    if let Some(repo) = event["repo"].as_str().filter(|s| !s.is_empty()) {
+                        row.repo = Repo(repo.into());
+                    }
+                }
+            }
+            Some(state @ ("done" | "dropped")) => row.state = state.into(),
+            _ => {}
+        }
+    }
+    Some(row)
 }
