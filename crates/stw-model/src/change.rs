@@ -315,7 +315,7 @@ record!(Lookup {
     query:String,
     commit:CommitId,
     title:String,
-    via:String,
+    via:Vec<String>,
     trailer_changes:Vec<ChangeId>,
     is_head:bool
 });
@@ -359,9 +359,30 @@ record!(Inbox {
     messages: Vec<Message>
 });
 
+record!(RebasePair {
+    before: CommitId,
+    after: CommitId
+});
+
+record!(LandingProof {
+    kind:String,
+    against:Option<CommitId>,
+    commits:Option<usize>,
+    paths:Vec<String>,
+    proofs:Vec<LandingProof>
+});
+
+record!(LandingCheck {
+    command:String,
+    commit:Option<CommitId>,
+    ok:Option<bool>
+});
 record!(LandingStep {
     target: RefName,
-    checks: Vec<Check>
+    checks: Vec<LandingCheck>,
+    work_heads: Vec<CommitId>,
+    lease_apply_supported:Option<bool>,
+    worktree_removed:Option<bool>
 });
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -373,9 +394,14 @@ pub struct LandedChange {
     pub patch_set: Option<PatchSetId>,
     pub landing: LandingStep,
     pub commits: Vec<Commit>,
-    pub carry: Option<Carry>,
+    pub carry: Option<LandingProof>,
+    pub changelog: Option<Changelog>,
+    pub upstream: Option<RefName>,
+    pub unowned_commits: usize,
+    pub left_out: Vec<ChangeId>,
+    pub claim_released: Option<Claim>,
     pub disposition: String,
-    pub rebased: bool,
+    pub rebased: Vec<RebasePair>,
     pub rebase_needed: bool,
     pub other_heads_kept: bool,
 }

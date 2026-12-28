@@ -1512,7 +1512,10 @@
           "type": "array"
         },
         "via": {
-          "type": "string"
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

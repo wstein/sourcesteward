@@ -1770,10 +1770,14 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
             .and_then(|head| numbers.numbers.get(head))
             .map(|n| PatchSetId(format!("{cid}/{n}")));
         let before = step["moved_from"].as_str().map(|s| CommitId(s.into()));
-        let after = step["moved_to"]
-            .as_str()
-            .or_else(|| step["head"].as_str())
-            .map(|s| CommitId(s.into()));
+        let after = if step["would_move"] == false {
+            before.clone()
+        } else {
+            step["moved_to"]
+                .as_str()
+                .or_else(|| step["head"].as_str())
+                .map(|s| CommitId(s.into()))
+        };
         let written = WrittenChange {
             change: ChangeId(cid.into()),
             before,
@@ -1803,21 +1807,38 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
             .collect::<Result<Vec<_>>>()?;
         let checks = step["checks"]
             .as_array()
+            .or_else(|| step["would_check"].as_array())
             .into_iter()
             .flatten()
-            .map(|check| wire::Check {
-                command: check["command"].as_str().unwrap_or_default().into(),
-                commit: CommitId(check["head"].as_str().unwrap_or_default().into()),
-                ok: check["exit"] == 0,
+            .map(|check| wire::LandingCheck {
+                command: check
+                    .as_str()
+                    .or_else(|| check["command"].as_str())
+                    .unwrap_or_default()
+                    .into(),
+                commit: check["head"].as_str().map(|value| CommitId(value.into())),
+                ok: check["exit"].as_i64().map(|code| code == 0),
             })
             .collect();
         let landing = wire::LandingStep {
             target: RefName(step["target_ref"].as_str().unwrap_or_default().into()),
             checks,
+            work_heads: step["work_heads"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|id| CommitId(id.into()))
+                .collect(),
+            lease_apply_supported: step["lease_apply_supported"].as_bool(),
+            worktree_removed: step["worktree_removed"].as_bool(),
         };
-        let disposition = if step["proof"].is_object() {
-            "contained"
-        } else if step["rebased"] == true {
+        let disposition = if let Some(kind) = step["proof"]["kind"].as_str() {
+            kind
+        } else if step["rebased"]
+            .as_array()
+            .is_some_and(|pairs| !pairs.is_empty())
+        {
             "rebased"
         } else {
             "fast-forward"
@@ -1830,9 +1851,52 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
             patch_set: written.patch_set,
             landing,
             commits,
-            carry: None,
+            carry: step["proof"]
+                .as_object()
+                .map(|_| landing_proof(&step["proof"])),
+            changelog: serde_json::from_value(step["changelog"].clone())
+                .map_err(|why| Refusal::failed(why.to_string()))?,
+            upstream: step["upstream"].as_str().map(|name| RefName(name.into())),
+            unowned_commits: step["unowned_commits"].as_u64().unwrap_or_default() as usize,
+            left_out: step["left_out"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|name| ChangeId(name.into()))
+                .collect(),
+            claim_released: step["claim_released"]
+                .as_object()
+                .map(|_| -> Result<_> {
+                    let claim = &step["claim_released"];
+                    let since = claim["since"]
+                        .as_str()
+                        .and_then(crate::github::parse_utc)
+                        .or_else(|| claim["since"].as_i64())
+                        .ok_or_else(|| Refusal::failed("claim lacks creation time"))?;
+                    Ok(wire::Claim {
+                        actor: claim["actor"]
+                            .as_str()
+                            .or(claim["agent"].as_str())
+                            .unwrap_or_default()
+                            .into(),
+                        model: claim["model"].as_str().unwrap_or_default().into(),
+                        role: claim["role"].as_str().unwrap_or_default().into(),
+                        since: Time::from_seconds(since)
+                            .map_err(|why| Refusal::failed(why.to_string()))?,
+                    })
+                })
+                .transpose()?,
             disposition: disposition.into(),
-            rebased: step["rebased"] == true,
+            rebased: step["rebased"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|edge| wire::RebasePair {
+                    before: CommitId(edge["old"].as_str().unwrap_or_default().into()),
+                    after: CommitId(edge["new"].as_str().unwrap_or_default().into()),
+                })
+                .collect(),
             rebase_needed: step["rebase_needed"] == true,
             other_heads_kept: step["other_heads_kept"] == true,
         });
@@ -1846,4 +1910,27 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
         }],
     })
     .map_err(|why| Refusal::failed(why.to_string()))
+}
+
+fn landing_proof(proof: &Value) -> stw_model::change::LandingProof {
+    stw_model::change::LandingProof {
+        kind: proof["kind"].as_str().unwrap_or_default().into(),
+        against: proof["against"]
+            .as_str()
+            .map(|value| stw_model::CommitId(value.into())),
+        commits: proof["commits"].as_u64().map(|n| n as usize),
+        paths: proof["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+        proofs: proof["proofs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(landing_proof)
+            .collect(),
+    }
 }

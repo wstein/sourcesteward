@@ -1,60 +1,54 @@
 {
   "$defs": {
-    "Carry": {
-      "properties": {
-        "from": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PatchSetId"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "patch_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "possible": {
-          "type": "boolean"
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "from",
-        "patch_id",
-        "possible",
-        "reason"
-      ],
-      "type": "object"
-    },
     "ChangeId": {
       "type": "string"
     },
-    "Check": {
+    "Changelog": {
+      "anyOf": [
+        {
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "skip": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "skip"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Claim": {
       "properties": {
-        "command": {
+        "actor": {
           "type": "string"
         },
-        "commit": {
-          "$ref": "#/$defs/CommitId"
+        "model": {
+          "type": "string"
         },
-        "ok": {
-          "type": "boolean"
+        "role": {
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/Time"
         }
       },
       "required": [
-        "command",
-        "commit",
-        "ok"
+        "actor",
+        "model",
+        "role",
+        "since"
       ],
       "type": "object"
     },
@@ -188,7 +182,7 @@
         "carry": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Carry"
+              "$ref": "#/$defs/LandingProof"
             },
             {
               "type": "null"
@@ -197,6 +191,26 @@
         },
         "change": {
           "$ref": "#/$defs/ChangeId"
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Changelog"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "claim_released": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Claim"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "commits": {
           "items": {
@@ -209,6 +223,12 @@
         },
         "landing": {
           "$ref": "#/$defs/LandingStep"
+        },
+        "left_out": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
         },
         "other_heads_kept": {
           "type": "boolean"
@@ -227,7 +247,25 @@
           "type": "boolean"
         },
         "rebased": {
-          "type": "boolean"
+          "items": {
+            "$ref": "#/$defs/RebasePair"
+          },
+          "type": "array"
+        },
+        "unowned_commits": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upstream": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefName"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -236,13 +274,92 @@
         "before",
         "carry",
         "change",
+        "changelog",
+        "claim_released",
         "commits",
         "disposition",
         "landing",
+        "left_out",
         "other_heads_kept",
         "patch_set",
         "rebase_needed",
-        "rebased"
+        "rebased",
+        "unowned_commits",
+        "upstream"
+      ],
+      "type": "object"
+    },
+    "LandingCheck": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ok": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "LandingProof": {
+      "properties": {
+        "against": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commits": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "proofs": {
+          "items": {
+            "$ref": "#/$defs/LandingProof"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "against",
+        "commits",
+        "kind",
+        "paths",
+        "proofs"
       ],
       "type": "object"
     },
@@ -250,17 +367,38 @@
       "properties": {
         "checks": {
           "items": {
-            "$ref": "#/$defs/Check"
+            "$ref": "#/$defs/LandingCheck"
           },
           "type": "array"
         },
+        "lease_apply_supported": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "target": {
           "$ref": "#/$defs/RefName"
+        },
+        "work_heads": {
+          "items": {
+            "$ref": "#/$defs/CommitId"
+          },
+          "type": "array"
+        },
+        "worktree_removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
         "checks",
-        "target"
+        "lease_apply_supported",
+        "target",
+        "work_heads",
+        "worktree_removed"
       ],
       "type": "object"
     },
@@ -340,6 +478,21 @@
     },
     "PatchSetId": {
       "type": "string"
+    },
+    "RebasePair": {
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "before": {
+          "$ref": "#/$defs/CommitId"
+        }
+      },
+      "required": [
+        "after",
+        "before"
+      ],
+      "type": "object"
     },
     "RefName": {
       "type": "string"
