@@ -154,27 +154,25 @@ impl Subject {
             return Err(Issue::incomplete("too many Change patch sets"));
         }
         let stored = crate::change::store::PatchNumbers::read(&change);
-        if stored.frozen {
-            let discarded: BTreeSet<_> = change
-                .facts("discarded")
-                .map(|fact| text(fact, "v"))
-                .collect();
-            let mut used = BTreeSet::new();
-            for version in &mut versions {
-                let key = version.head.to_string();
-                let number = stored
+        // A discard is part of the history even before a writer freezes its numbers.
+        let discarded: BTreeSet<_> = change
+            .facts("discarded")
+            .map(|fact| text(fact, "v"))
+            .collect();
+        let mut used = BTreeSet::new();
+        for (index, version) in versions.iter_mut().enumerate() {
+            version.position = index;
+            let key = version.head.to_string();
+            version.discarded = discarded.contains(key.as_str());
+            if stored.frozen {
+                version.number = stored
                     .numbers
                     .get(key.as_str())
                     .copied()
                     .and_then(|n| usize::try_from(n).ok())
                     .filter(|n| *n != 0 && used.insert(*n))
                     .ok_or_else(|| Issue::incomplete("invalid or duplicate patch set number"))?;
-                version.number = number;
-                version.discarded = discarded.contains(key.as_str());
             }
-        }
-        for (index, version) in versions.iter_mut().enumerate() {
-            version.position = index;
         }
         Ok(Self { change, versions })
     }
@@ -190,16 +188,16 @@ impl Subject {
     pub fn current(&self, n: Option<usize>) -> Result<PatchSet> {
         let version = match n {
             Some(n) => {
-                if let Some(version) = self
-                    .versions
-                    .iter()
-                    .find(|ps| ps.number == n && !ps.discarded)
-                {
+                let discarded = || Issue::new(1, "discarded", "this patch set was discarded");
+                if let Some(version) = self.versions.iter().find(|ps| ps.number == n) {
+                    if version.discarded {
+                        return Err(discarded());
+                    }
                     return Ok(*version);
                 }
                 let stored = crate::change::store::PatchNumbers::read(&self.change);
                 if stored.frozen && n > 0 && n as u64 <= stored.high {
-                    return Err(Issue::new(1, "discarded", "this patch set was discarded"));
+                    return Err(discarded());
                 }
                 None
             }

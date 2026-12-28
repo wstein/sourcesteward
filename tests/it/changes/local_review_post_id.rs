@@ -149,6 +149,53 @@ fn the_review_read_limit_accepts_2000_open_changes_and_refuses_one_more() {
 }
 
 #[test]
+fn an_old_record_without_stored_numbers_still_marks_and_refuses_a_discarded_head() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "first", "one\n", "First");
+    change(&ws, &["save", &id], 0);
+    git(&ws, &["checkout", "-q", "--detach", "main"]);
+    commit(&ws, "second", "two\n", "Second");
+    change(&ws, &["save", &id], 0);
+    let other = git(&ws, &["rev-parse", "HEAD"]);
+    change(&fx.path, &["repair", &id, "--discard-head", &other], 0);
+
+    // An older writer recorded the discard before numbering patch sets.
+    let mut record = super::change::record(&fx, &id);
+    for fact in record["facts"].as_array_mut().unwrap() {
+        let fields = fact.as_object_mut().unwrap();
+        fields.remove("number");
+        fields.remove("legacy_numbers");
+    }
+    let repo = gix::open(&fx.path).unwrap();
+    let meta = repo.write_blob(record.to_string().as_bytes()).unwrap();
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/meta"),
+            &meta.to_string(),
+        ],
+    );
+    let status = review(&fx.path, &as_agent("terra", &["status", &id]), 0);
+    let versions = &status["subjects"][0]["versions"];
+    assert_eq!(versions[0]["head"], other, "{status}");
+    assert_eq!(versions[0]["ps"], 1, "{status}");
+    assert_eq!(versions[0]["state"], "discarded", "{status}");
+    let refused = review(
+        &fx.path,
+        &as_agent("terra", &["start", &id, "--ps", "1"]),
+        1,
+    );
+    assert_eq!(refused["code"], "discarded", "{refused}");
+    review(
+        &fx.path,
+        &as_agent("terra", &["start", &id, "--ps", "2"]),
+        0,
+    );
+}
+
+#[test]
 fn id_spellings_match_review_check_and_historical_needs_the_flag() {
     let fx = fixture();
     let (id, worktree) = start(&fx.path);
