@@ -233,6 +233,17 @@ fn a_refused_land_leaves_the_claim_as_it_was() {
 }
 
 #[test]
+fn abandon_preserves_an_unknown_model_in_the_released_claim() {
+    let fx = fixture();
+    let (id, _) = started(&fx.path, None);
+    stw_as(&fx.path, None, &["claim", &id, "--as", "human"], 0);
+    let doc = stw_as(&fx.path, None, &["change", "abandon", &id], 0);
+    let claim = &doc["data"]["items"][0]["changes"][0]["claim_released"];
+    assert_eq!(claim["actor"], "human", "{doc}");
+    assert_eq!(claim.get("model"), Some(&Value::Null), "{doc}");
+}
+
+#[test]
 fn the_human_claim_carries_the_git_name_and_a_record_without_role_stays_readable() {
     let fx = fixture();
     let (id, _) = started(&fx.path, None);

@@ -130,9 +130,6 @@ fn row(ctx: &Ctx, command: &str, mut doc: Value) -> Result<Value> {
             if let Some(seconds) = claim["since"].as_i64() {
                 claim["since"] = json!(stw_model::Time::from_seconds(seconds)?);
             }
-            if claim["model"].is_null() {
-                claim["model"] = json!("");
-            }
         }
     }
     Ok(doc)
