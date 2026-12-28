@@ -231,37 +231,79 @@ pub(super) fn oplog_ctx(root: Option<&Path>, name: Option<&str>) -> Result<oplog
     oplog::Ctx::open(&dir)
 }
 
-pub(super) fn run_oplog_timeline(a: OplogTimelineArgs) -> Result<u8> {
-    let ctx = oplog_ctx(a.root.as_deref(), a.repo.as_deref())?;
-    let t = oplog::timeline::build(
-        &ctx,
-        &oplog::timeline::Options {
-            remotes: a.remotes || a.all,
-            all: a.all,
-            pattern: a.ref_glob,
-        },
-    );
-    if a.json {
-        print_json(&t.to_json());
-    } else {
-        print!("{}", t.render_human());
+/// Keep setup errors on the same JSON channel as a successful read.
+pub(super) fn history_result(command: &str, json: bool, result: Result<u8>) -> Result<u8> {
+    let Err(err) = result else {
+        return result;
+    };
+    if !json {
+        return Err(err);
     }
-    Ok(exit::OK)
+    let usage = err.kind() == Kind::Usage;
+    let code = if usage { exit::USAGE } else { exit::FAILED };
+    let report = stw_model::Envelope::<Value> {
+        schema_version: 5,
+        command: command.into(),
+        outcome: stw_model::Outcome::Refused,
+        data: None,
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices: vec![],
+        error: Some(stw_model::Error {
+            code: if usage { "usage" } else { "repository" }.into(),
+            message: err.to_string(),
+            repo: None,
+            next: vec![],
+        }),
+    };
+    crate::output::print_report(&report);
+    Ok(code)
+}
+
+pub(super) fn run_oplog_timeline(a: OplogTimelineArgs) -> Result<u8> {
+    history_result(
+        "oplog timeline",
+        a.json,
+        (|| {
+            let ctx = oplog_ctx(a.root.as_deref(), a.repo.as_deref())?;
+            let opts = oplog::timeline::Options {
+                remotes: a.remotes || a.all,
+                all: a.all,
+                pattern: a.ref_glob,
+            };
+            let t = oplog::timeline::build(&ctx, &opts);
+            if a.json {
+                print_json(&serde_json::to_value(oplog::history::timeline(
+                    &ctx, &t, &opts,
+                )?)?);
+            } else {
+                print!("{}", t.render_human());
+            }
+            Ok(exit::OK)
+        })(),
+    )
 }
 
 pub(super) fn run_oplog_evolog(a: OplogEvologArgs) -> Result<u8> {
-    let limit = a.limit.unwrap_or(oplog::evolog::DEFAULT_LIMIT);
-    if limit == 0 {
-        return Err(Error::usage("--limit must be at least 1"));
-    }
-    let ctx = oplog_ctx(a.root.as_deref(), a.repo.as_deref())?;
-    let e = oplog::evolog::evolog(&ctx, &a.rev, limit)?;
-    if a.json {
-        print_json(&e.to_json());
-    } else {
-        print!("{}", e.render_human());
-    }
-    Ok(exit::OK)
+    history_result(
+        "oplog evolog",
+        a.json,
+        (|| {
+            let limit = a.limit.unwrap_or(oplog::evolog::DEFAULT_LIMIT);
+            if limit == 0 {
+                return Err(Error::usage("--limit must be at least 1"));
+            }
+            let ctx = oplog_ctx(a.root.as_deref(), a.repo.as_deref())?;
+            let e = oplog::evolog::evolog(&ctx, &a.rev, limit)?;
+            if a.json {
+                print_json(&serde_json::to_value(oplog::history::evolog(&ctx, &e)?)?);
+            } else {
+                print!("{}", e.render_human());
+            }
+            Ok(exit::OK)
+        })(),
+    )
 }
 
 pub(super) fn run_oplog_undo_plan(a: OplogUndoPlanArgs) -> Result<u8> {
@@ -306,24 +348,36 @@ pub(super) fn print_hooks_outcome(o: oplog::hooks::Outcome, json: bool) -> u8 {
 
 pub(super) fn run_oplog_hooks(command: OplogHooksCommand) -> Result<u8> {
     match command {
-        OplogHooksCommand::Status(a) => {
-            let ctx = oplog_ctx(a.root.as_deref(), a.repo.as_deref())?;
-            Ok(print_hooks_outcome(oplog::hooks::status(&ctx)?, a.json))
-        }
-        OplogHooksCommand::Install(a) => {
-            let ctx = oplog_ctx(a.common.root.as_deref(), a.common.repo.as_deref())?;
-            Ok(print_hooks_outcome(
-                oplog::hooks::install(&ctx, a.yes)?,
-                a.common.json,
-            ))
-        }
-        OplogHooksCommand::Uninstall(a) => {
-            let ctx = oplog_ctx(a.common.root.as_deref(), a.common.repo.as_deref())?;
-            Ok(print_hooks_outcome(
-                oplog::hooks::uninstall(&ctx, a.yes)?,
-                a.common.json,
-            ))
-        }
+        OplogHooksCommand::Status(a) => history_result(
+            "oplog hooks status",
+            a.json,
+            (|| {
+                let ctx = oplog_ctx(a.root.as_deref(), a.repo.as_deref())?;
+                Ok(print_hooks_outcome(oplog::hooks::status(&ctx)?, a.json))
+            })(),
+        ),
+        OplogHooksCommand::Install(a) => history_result(
+            "oplog hooks install",
+            a.common.json,
+            (|| {
+                let ctx = oplog_ctx(a.common.root.as_deref(), a.common.repo.as_deref())?;
+                Ok(print_hooks_outcome(
+                    oplog::hooks::install(&ctx, a.yes)?,
+                    a.common.json,
+                ))
+            })(),
+        ),
+        OplogHooksCommand::Uninstall(a) => history_result(
+            "oplog hooks uninstall",
+            a.common.json,
+            (|| {
+                let ctx = oplog_ctx(a.common.root.as_deref(), a.common.repo.as_deref())?;
+                Ok(print_hooks_outcome(
+                    oplog::hooks::uninstall(&ctx, a.yes)?,
+                    a.common.json,
+                ))
+            })(),
+        ),
         OplogHooksCommand::Print { name } => {
             print!("{}", oplog::hooks::print(&name)?);
             Ok(exit::OK)

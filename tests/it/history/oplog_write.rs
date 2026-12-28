@@ -178,7 +178,7 @@ fn a_second_rotation_replaces_the_old_generation_and_the_timeline_says_truncated
     assert!(!d.join("refs.log.2").exists());
     let (_, out, _) = oplog_cli(&j, &["timeline", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-    let kinds: Vec<(&str, &str)> = v["gaps"]
+    let kinds: Vec<(&str, &str)> = v["data"]["gaps"]
         .as_array()
         .unwrap()
         .iter()

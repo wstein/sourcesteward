@@ -43,8 +43,16 @@ fn json(fx: &Fx, args: &[&str]) -> Value {
     let mut a: Vec<&str> = args.to_vec();
     a.push("--json");
     let r = run(fx, &a);
-    serde_json::from_str(&r.text)
-        .unwrap_or_else(|e| panic!("not JSON ({e}): {}\nstderr: {}", r.text, r.err))
+    let mut report: Value = serde_json::from_str(&r.text)
+        .unwrap_or_else(|e| panic!("not JSON ({e}): {}\nstderr: {}", r.text, r.err));
+    if matches!(args[0], "timeline" | "evolog") {
+        assert_eq!(report["schema_version"], 5);
+        assert_eq!(report["command"], format!("oplog {}", args[0]));
+        assert_eq!(report["outcome"], "listed");
+        assert_eq!(report["data"]["repo"], ".");
+        return report["data"].take();
+    }
+    report
 }
 
 /// A file of `.git/stw/oplog/`.
@@ -127,20 +135,37 @@ fn a_hook_line_covers_its_reflog_row_and_a_hook_only_line_is_its_own_entry() {
         )),
     );
     let v = json(&fx, &["timeline"]);
-    assert_eq!(v["schema_version"], 1);
-    assert_eq!(v["command"], "oplog timeline");
     let e = entry(&v, "refs/heads/x", &h('2'));
     assert_eq!(
         (e["origin"].as_str(), e["flag"].as_str()),
         (Some("reflog"), Some("covered"))
     );
-    assert_eq!(e["epoch"], 1_700_000_100);
+    assert!(e.get("epoch").is_none());
     assert_eq!(e["time"], "2023-11-14T22:15:00Z");
     let g = entry(&v, "refs/heads/gone", Z);
     assert_eq!(
         (g["origin"].as_str(), g["flag"].as_str()),
         (Some("hook"), Some("hook-only"))
     );
+    let steps = v["items"].as_array().unwrap();
+    let covered = steps
+        .iter()
+        .find(|step| {
+            step["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["ref"] == "refs/heads/x" && m["old"] == h('1') && m["new"] == h('2'))
+        })
+        .unwrap();
+    let id = covered["id"].as_str().unwrap().strip_prefix("s-").unwrap();
+    assert_eq!(id.len(), 12);
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(covered["scope"], "clone");
+    assert_eq!(covered["at"], e["time"]);
+    let sources = covered["sources"].as_array().unwrap();
+    assert!(sources.contains(&Value::from("reflog")));
+    assert!(sources.contains(&Value::from("hook")));
     assert_eq!(g["old"], h('3'));
     assert_eq!(entries(&v).len(), 3, "{v}");
 }
@@ -330,7 +355,7 @@ fn ref_names_are_decoded_and_escaped() {
         ),
     );
     let v = json(&fx, &["timeline"]);
-    assert_eq!(entries(&v)[0]["ref"], "refs/heads/aä\\nb");
+    assert_eq!(entries(&v)[0]["ref"], "refs/heads/aä\nb");
     let r = run(&fx, &["timeline"]);
     assert!(r.text.contains("refs/heads/aä\\nb"), "{}", r.text);
     assert!(
@@ -553,7 +578,7 @@ fn groups_are_always_suspected() {
     assert_eq!(e[0]["group"], e[1]["group"]);
     assert!(e[0]["group"].is_string());
     assert!(e[2]["group"].is_null());
-    assert!(e.iter().all(|x| x["group_basis"] == "suspected"));
+    assert!(e.iter().all(|x| x.get("group_basis").is_none()));
     assert!(run(&fx, &["timeline"]).text.contains("suspected"));
 }
 
@@ -572,7 +597,7 @@ fn reflog_text_is_escaped() {
         r.text
     );
     let v = json(&fx, &["timeline"]);
-    assert_eq!(entries(&v)[0]["message"], "commit: \\u{1b}[31mred\\u{202e}");
+    assert_eq!(entries(&v)[0]["message"], "commit: \u{1b}[31mred\u{202e}");
 }
 
 #[test]
@@ -801,7 +826,7 @@ fn a_fifo_log_is_refused_without_blocking() {
     assert!(output.status.success());
     let v: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        gap(&v, "unreadable").unwrap()["text"],
+        gap(&v["data"], "unreadable").unwrap()["text"],
         "not read: not a regular file"
     );
 }
@@ -894,12 +919,15 @@ fn the_evolog_follows_the_recorded_rewrites_back() {
         ]),
     );
     let v = json(&fx, &["evolog", "x"]);
-    assert_eq!(v["schema_version"], 1);
-    assert_eq!(v["command"], "oplog evolog");
     assert_eq!(v["source"], "hook");
     assert_eq!(v["tip"], c.to_string());
     assert_eq!(v["ref"], "refs/heads/x");
     assert_eq!(v["pairs"], 2);
+    assert!(v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|step| step["scope"] == "clone" && step["sources"] == serde_json::json!(["hook"])));
     let n = v["nodes"].as_array().unwrap();
     assert_eq!(n.len(), 3);
     assert_eq!(n[0]["depth"], 0);
@@ -1023,6 +1051,8 @@ fn a_predecessor_that_is_gone_says_so() {
     );
     let v = json(&fx, &["evolog", &c.to_string()]);
     assert_eq!(v["nodes"][1]["subject"], "object gone");
+    assert_eq!(v["items"][0]["gap"], "missing-object");
+    assert_eq!(v["items"][0]["text"], "");
 }
 
 #[test]

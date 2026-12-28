@@ -7,13 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use serde_json::{json, Value};
-
 use super::parse::{self, is_zero, RefLine};
 use super::store::{self, Coverage, Oplog};
 use crate::github::reads::escape_untrusted;
 
-/// `schema_version` of the op log JSON documents.
 pub const SCHEMA_VERSION: u32 = 1;
 const NAME_CAP: usize = 300;
 
@@ -33,6 +30,8 @@ pub struct Entry {
     pub message: String,
     pub flag: &'static str,
     pub group: Option<usize>,
+    pub(super) full_ref: String,
+    pub(super) raw_message: String,
     order: usize,
 }
 
@@ -214,7 +213,7 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
             {
                 continue;
             }
-            let Some(rows) = store::read_reflog_file(&f.path) else {
+            let Some((rows, invalid)) = store::reflog_with_gaps(&f.path) else {
                 gap(
                     &mut gaps,
                     "unreadable",
@@ -223,6 +222,14 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
                 );
                 continue;
             };
+            if invalid {
+                gap(
+                    &mut gaps,
+                    "invalid-utf8",
+                    &f.label,
+                    "Skipped a reflog row with invalid UTF-8".into(),
+                );
+            }
             if rows.is_empty() {
                 gap(
                     &mut gaps,
@@ -274,6 +281,8 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
                 entries.push(Entry {
                     epoch: r.epoch,
                     time: parse::iso_of(r.epoch),
+                    full_ref: f.label.clone(),
+                    raw_message: r.message.clone(),
                     refname: display(&f.label),
                     old: r.old,
                     new: r.new,
@@ -337,6 +346,8 @@ pub fn build(ctx: &super::Ctx, opts: &Options) -> Timeline {
         entries.push(Entry {
             epoch,
             time: r.line.time.clone(),
+            full_ref: r.refname.clone(),
+            raw_message: format!("{} line, worktree {}", r.line.context, r.line.worktree),
             refname: display(&r.refname),
             old: value_text(&r.old),
             new: value_text(&r.line.new),
@@ -478,40 +489,6 @@ fn assign_groups(entries: &mut [Entry]) {
 }
 
 impl Timeline {
-    pub fn to_json(&self) -> Value {
-        let entries: Vec<Value> = self
-            .entries
-            .iter()
-            .map(|e| {
-                json!({
-                    "time": e.time, "epoch": e.epoch, "ref": e.refname, "old": e.old, "new": e.new,
-                    "origin": e.origin, "message": e.message, "flag": e.flag,
-                    "group": e.group.map(|g| format!("g{g}")), "group_basis": "suspected",
-                })
-            })
-            .collect();
-        let other: Vec<Value> = self
-            .other_lines
-            .iter()
-            .map(|l| {
-                json!({
-                    "time": l.time, "ref": display(&display_name(&l.refname)), "old": l.old, "new": l.new,
-                    "context": display(&l.context), "worktree": display(&l.worktree),
-                })
-            })
-            .collect();
-        let gaps: Vec<Value> = self
-            .gaps
-            .iter()
-            .map(|g| json!({ "kind": g.kind, "ref": g.refname, "text": g.text }))
-            .collect();
-        json!({
-            "schema_version": SCHEMA_VERSION, "command": "oplog timeline", "engine": crate::output::engine(),
-            "repo": display(&self.common.to_string_lossy()),
-            "entries": entries, "other_lines": other, "gaps": gaps,
-        })
-    }
-
     pub fn render_human(&self) -> String {
         let mut b = String::new();
         let _ = writeln!(

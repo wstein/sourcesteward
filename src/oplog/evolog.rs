@@ -5,13 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use gix::bstr::ByteSlice;
 use gix::ObjectId;
-use serde_json::{json, Value};
 
 use super::parse::iso_of;
 use super::store::{self, Coverage, Oplog};
-use super::timeline::SCHEMA_VERSION;
 use super::Ctx;
 use crate::error::{Error, Result};
 use crate::github::reads::escape_untrusted;
@@ -22,6 +19,7 @@ pub struct Node {
     pub depth: usize,
     pub commit: String,
     pub subject: String,
+    pub(super) subject_gap: Option<&'static str>,
     /// The kind of the rewrite that made the node above (`-` for the tip).
     pub kind: String,
     pub time: String,
@@ -203,13 +201,17 @@ pub fn evolog(ctx: &Ctx, arg: &str, limit: usize) -> Result<Evolog> {
     let nodes = w
         .out
         .into_iter()
-        .map(|(depth, commit, kind, time, flags)| Node {
-            depth,
-            subject: subject(repo, &commit),
-            commit,
-            kind,
-            time,
-            flags,
+        .map(|(depth, commit, kind, time, flags)| {
+            let (subject, subject_gap) = subject(repo, &commit);
+            Node {
+                depth,
+                commit,
+                subject,
+                subject_gap,
+                kind,
+                time,
+                flags,
+            }
         })
         .collect();
 
@@ -277,17 +279,19 @@ pub fn evolog(ctx: &Ctx, arg: &str, limit: usize) -> Result<Evolog> {
     })
 }
 
-fn subject(repo: &gix::Repository, sha: &str) -> String {
-    let gone = || "object gone".to_string();
+fn subject(repo: &gix::Repository, sha: &str) -> (String, Option<&'static str>) {
     let Ok(id) = ObjectId::from_hex(sha.as_bytes()) else {
-        return gone();
+        return ("object gone".into(), Some("missing-object"));
     };
-    match repo.find_commit(id) {
-        Ok(c) => match c.message() {
-            Ok(m) => escape_untrusted(&m.title.to_str_lossy(), 200).0,
-            Err(_) => String::new(),
-        },
-        Err(_) => gone(),
+    let Ok(commit) = repo.find_commit(id) else {
+        return ("object gone".into(), Some("missing-object"));
+    };
+    let Ok(msg) = commit.message() else {
+        return (String::new(), Some("missing-subject"));
+    };
+    match std::str::from_utf8(msg.title) {
+        Ok(title) => (title.into(), None),
+        Err(_) => (String::new(), Some("invalid-utf8")),
     }
 }
 
@@ -310,36 +314,6 @@ fn flag_text(f: &str) -> String {
 }
 
 impl Evolog {
-    pub fn to_json(&self) -> Value {
-        let nodes: Vec<Value> = self
-            .nodes
-            .iter()
-            .map(|n| {
-                json!({
-                    "depth": n.depth, "commit": n.commit, "subject": n.subject,
-                    "rewritten_by": escape_untrusted(&n.kind, 40).0, "time": n.time, "flags": n.flags,
-                })
-            })
-            .collect();
-        let count = |s: &str| self.uncovered.iter().filter(|u| u.state == s).count();
-        let unreadable: Vec<Value> = self
-            .unreadable
-            .iter()
-            .map(|(n, why)| json!({ "file": n, "text": format!("not read: {}", escape_untrusted(why, 200).0) }))
-            .collect();
-        json!({
-            "schema_version": SCHEMA_VERSION, "command": "oplog evolog", "engine": crate::output::engine(),
-            "source": "hook", "tip": self.tip, "ref": self.label, "pairs": self.pairs, "nodes": nodes,
-            "gaps": {
-                "capture_errors_log": self.capture_errors_log, "capture_gaps_file": self.capture_gaps_file,
-                "uncovered_rewrites": count("uncovered"), "hook_absent": count("hook-absent"),
-                "unknown_window": count("unknown-window"), "pre_install": self.pre_install,
-                "compared_with_reflog": self.label, "bad_lines": self.bad,
-                "log_exists": self.log_exists, "unreadable": unreadable,
-            },
-        })
-    }
-
     pub fn render_human(&self) -> String {
         let mut b = String::new();
         let _ = writeln!(
@@ -362,12 +336,12 @@ impl Evolog {
             let ind = "  ".repeat(n.depth);
             let short = &n.commit[..7.min(n.commit.len())];
             if n.depth == 0 {
-                let _ = write!(b, "{ind}{short}  {}", n.subject);
+                let _ = write!(b, "{ind}{short}  {}", escape_untrusted(&n.subject, 200).0);
             } else {
                 let _ = write!(
                     b,
                     "{ind}<- {short}  {}  ({} at {})",
-                    n.subject,
+                    escape_untrusted(&n.subject, 200).0,
                     escape_untrusted(&n.kind, 40).0,
                     n.time
                 );

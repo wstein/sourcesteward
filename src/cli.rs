@@ -622,13 +622,17 @@ fn run(command: Command) -> Result<u8> {
             OplogCommand::Evolog(a) => run_oplog_evolog(a),
             OplogCommand::UndoPlan(a) => run_oplog_undo_plan(a),
             OplogCommand::Undo(a) => run_oplog_undo(a),
-            OplogCommand::Operations(a) => {
-                let dir = match a.directory {
-                    Some(d) => d,
-                    None => std::env::current_dir()?,
-                };
-                crate::undo::operations(a.json, &dir, a.limit)
-            }
+            OplogCommand::Operations(a) => history_result(
+                "oplog operations",
+                a.json,
+                (|| {
+                    let dir = match a.directory {
+                        Some(d) => d,
+                        None => std::env::current_dir()?,
+                    };
+                    crate::undo::operations(a.json, &dir, a.limit)
+                })(),
+            ),
             OplogCommand::Hooks { command } => run_oplog_hooks(command),
         },
         Command::Lint {

@@ -13,7 +13,9 @@ fn evolog(fx: &Fx) -> Value {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    serde_json::from_slice(&out.stdout).unwrap()
+    let mut report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["outcome"], "listed");
+    report["data"].take()
 }
 
 #[test]

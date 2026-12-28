@@ -8,5 +8,7 @@ pub(crate) mod oplog_undo;
 pub(crate) mod oplog_undo_keep;
 pub(crate) mod oplog_update_refs;
 pub(crate) mod oplog_write;
+pub(crate) mod partial_return;
 pub(crate) mod redo;
+pub(crate) mod steps;
 pub(crate) mod undo;

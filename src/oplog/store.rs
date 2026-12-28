@@ -223,7 +223,11 @@ fn is_hash(s: &str) -> bool {
 /// A reflog file: `<old> <new> <ident>\t<message>`; a line that does not have this shape is skipped.
 pub fn parse_reflog(data: &[u8]) -> Vec<ReflogEntry> {
     let mut out = Vec::new();
-    for l in String::from_utf8_lossy(data).lines() {
+    for raw in data.split(|b| *b == b'\n') {
+        let Ok(l) = std::str::from_utf8(raw) else {
+            continue;
+        };
+        let l = l.strip_suffix('\r').unwrap_or(l);
         let (head, message) = l.split_once('\t').unwrap_or((l, ""));
         let mut it = head.splitn(3, ' ');
         let (Some(old), Some(new), Some(ident)) = (it.next(), it.next(), it.next()) else {
@@ -251,11 +255,17 @@ pub fn parse_reflog(data: &[u8]) -> Vec<ReflogEntry> {
 
 /// A reflog file of the repository, read without following links; `None` when absent or not a regular file.
 pub fn read_reflog_file(p: &Path) -> Option<Vec<ReflogEntry>> {
+    reflog_with_gaps(p).map(|(rows, _)| rows)
+}
+
+pub(super) fn reflog_with_gaps(p: &Path) -> Option<(Vec<ReflogEntry>, bool)> {
     let m = std::fs::symlink_metadata(p).ok()?;
     if !m.is_file() || m.len() > MAX_FILE {
         return None;
     }
-    std::fs::read(p).ok().map(|d| parse_reflog(&d))
+    std::fs::read(p)
+        .ok()
+        .map(|d| (parse_reflog(&d), std::str::from_utf8(&d).is_err()))
 }
 
 /// A reflog file to read: the ref name it belongs to, the label shown, the path.

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{Error, Result};
 
 pub mod evolog;
+pub mod history;
 pub mod hooks;
 pub mod parse;
 pub mod store;
@@ -64,12 +65,12 @@ pub fn config_value(common: &Path, key: &str) -> Option<String> {
     f.string(key).map(|v| v.to_string())
 }
 
-/// Keep the same workspace-relative key in linked checkouts and the main one.
 fn primary(common: &Path) -> Option<PathBuf> {
     let repo = crate::repo::open(common).ok()?;
     crate::repo::worktrees::main_work_tree(&repo)
 }
 
+/// Use the same key from the main checkout and its linked worktrees.
 pub fn repo_key(common: &Path) -> String {
     let Some(top) = primary(common) else {
         return ".".into();
