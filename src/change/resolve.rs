@@ -2262,7 +2262,7 @@ fn finish(
             log = edges::reflog(admin);
         }
         let mut update = edges::update(ctx, &change, new, &log)?;
-        update.mark_resolved(&note["done"]);
+        update.mark_resolved(&change, &note["done"])?;
         update.change.local.remove(NOTE);
         write_update(ctx, &change, &update)?;
     } else if change.head != new {
@@ -2282,7 +2282,7 @@ fn finish(
                 }
                 journal::kill_point("resolve-after-reset");
                 let mut update = edges::update(ctx, &change, new, &edges::reflog(&worktree.admin))?;
-                update.mark_resolved(&note["done"]);
+                update.mark_resolved(&change, &note["done"])?;
                 update.change.local.remove(NOTE);
                 write_update(ctx, &change, &update)
             })?;

@@ -598,7 +598,7 @@ fn stage(
     }
     update.change.add_fact("edge", edge);
     if let Some(done) = done {
-        update.mark_resolved(done);
+        update.mark_resolved(change, done)?;
     } else {
         update.mark_rebased(member.onto, &old);
     }

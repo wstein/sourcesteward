@@ -987,9 +987,9 @@ impl Update {
 
     /// The edge is the result of `change resolve`: it replaces the old head. It reads like a rebase of stw, and names the
     /// conflict commits that it leaves behind and the last commit that was computed, above which are one's own.
-    pub fn mark_resolved(&mut self, done: &serde_json::Value) {
+    pub fn mark_resolved(&mut self, before: &Change, done: &serde_json::Value) -> Result<()> {
         let Some(facts) = self.change.meta["facts"].as_array_mut() else {
-            return;
+            return Ok(());
         };
         if let Some(edge) = facts.iter_mut().rev().find(|f| f["k"] == "edge") {
             edge["kind"] = json!("rebase");
@@ -1003,8 +1003,17 @@ impl Update {
                 edge[key] = done[from].clone();
             }
         }
+        // Resolving replays the conflict series on its existing base. A rebase
+        // edge clears the patch-set base until a following fact confirms it.
+        if !base_unbound(before) && base_unbound(&self.change) {
+            self.change.add_fact(
+                "base",
+                json!({"v": before.base()?.to_string(), "why": "rebase"}),
+            );
+        }
         self.kind = Some("rebase");
         self.changed = true;
+        Ok(())
     }
 
     /// A rewrite edge leaves readers without a base until a base fact follows it: where the recorded one still

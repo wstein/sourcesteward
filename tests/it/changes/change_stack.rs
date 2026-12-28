@@ -1603,6 +1603,15 @@ fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
         1,
         "{after_b}"
     );
+    for shown in [&after_a, &after_b] {
+        let item = &shown["data"]["change"];
+        let tip = item["patch_sets"].as_array().unwrap().last().unwrap();
+        assert_eq!(tip["head"], item["head"]);
+        assert_eq!(
+            tip["base"],
+            serde_json::json!({"state":"ok","value":item["base"]})
+        );
+    }
     let half = trees();
     let opened = change(&fx.path, &["resolve", &c], 0);
     assert_eq!(

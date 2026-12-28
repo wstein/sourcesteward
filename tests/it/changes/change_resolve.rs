@@ -133,7 +133,10 @@ fn review_base_survives_resolving_a_conflict_with_an_open_request() {
     let versions = item["patch_sets"].as_array().unwrap();
     for tip in [conflicted_head, fixed] {
         let version = versions.iter().find(|row| row["head"] == tip).unwrap();
-        assert_eq!(version["base"], serde_json::json!({"state":"ok","value":base}));
+        assert_eq!(
+            version["base"],
+            serde_json::json!({"state":"ok","value":base})
+        );
     }
 }
 
@@ -1310,6 +1313,14 @@ fn a_stopped_done_is_finished_without_the_folder() {
     change(&fx.path, &["resolve", &id], 0);
     assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
     let new = saved_head(&fx, &id);
+    let shown = change(&fx.path, &["show", &id], 0);
+    let sets = shown["data"]["change"]["patch_sets"].as_array().unwrap();
+    let last = sets.last().unwrap();
+    assert_eq!(last["head"], new);
+    assert_eq!(
+        last["base"],
+        serde_json::json!({"state":"ok", "value":head(&fx.path)})
+    );
     let solved = git(&fx.path, &["show", &format!("{new}:f")]);
     assert_eq!(solved, FILE.replace("two", "solved").trim_end());
 }
