@@ -53,6 +53,9 @@ lto = "thin"
 strip = true
 
 [dev-dependencies]
+# Parse Rust hint literals, including format! token streams, for CLI contract tests.
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+proc-macro2 = "=1.0.107"
 jsonschema = { version = "=0.37.4", default-features = false }
 # Exact pins; dev-only; normal graph unchanged.
 proptest = "=1.12.0"

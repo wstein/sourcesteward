@@ -668,3 +668,232 @@ fn run(command: Command) -> Result<u8> {
 /// The explicit review identity also applies to the save that precedes the request.
 pub(crate) static CHANGE_COMMAND: std::sync::OnceLock<(String, Option<String>)> =
     std::sync::OnceLock::new();
+
+#[cfg(test)]
+mod next_command_tests {
+    use clap::Parser;
+
+    fn next_command_parses(command: &str) -> bool {
+        let mut words = Vec::new();
+        let mut word = String::new();
+        let mut quote = None;
+        let mut escaped = false;
+        let mut started = false;
+        for c in command.chars() {
+            if escaped {
+                word.push(c);
+                started = true;
+                escaped = false;
+            } else if c == '\\' && quote != Some('\'') {
+                started = true;
+                escaped = true;
+            } else if quote == Some(c) {
+                quote = None;
+            } else if quote.is_none() && (c == '\'' || c == '"') {
+                quote = Some(c);
+                started = true;
+            } else if quote.is_none() && c.is_whitespace() {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            } else {
+                word.push(c);
+                started = true;
+            }
+        }
+        if quote.is_some() || escaped {
+            return false;
+        }
+        if started {
+            words.push(word);
+        }
+        if words.first().map(String::as_str) != Some("stw") {
+            return false;
+        }
+        match super::Cli::try_parse_from(words) {
+            Ok(_) => true,
+            Err(error) => matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ),
+        }
+    }
+
+    #[test]
+    fn stw_hint_literals_parse_with_the_cli() {
+        use syn::visit::Visit;
+        struct Literals(Vec<String>);
+        impl<'ast> Visit<'ast> for Literals {
+            fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+                if item.attrs.iter().any(|a| {
+                    a.path().is_ident("cfg")
+                        && a.parse_args::<syn::Ident>().is_ok_and(|v| v == "test")
+                }) {
+                    return;
+                }
+                syn::visit::visit_item_mod(self, item);
+            }
+            fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+                if item.attrs.iter().any(|a| {
+                    a.path().is_ident("test")
+                        || (a.path().is_ident("cfg")
+                            && a.parse_args::<syn::Ident>().is_ok_and(|v| v == "test"))
+                }) {
+                    return;
+                }
+                syn::visit::visit_item_fn(self, item);
+            }
+            fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
+                self.0.push(lit.value());
+            }
+            fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+                fn tokens(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
+                    for token in stream {
+                        match token {
+                            proc_macro2::TokenTree::Group(group) => tokens(group.stream(), out),
+                            proc_macro2::TokenTree::Literal(lit) => {
+                                if let Ok(value) = syn::parse_str::<syn::LitStr>(&lit.to_string()) {
+                                    out.push(value.value());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                tokens(mac.tokens.clone(), &mut self.0);
+            }
+        }
+        fn scan(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(path).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    scan(&p, files);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        scan(&root, &mut files);
+        files.retain(|path| !path.ends_with("codes.rs"));
+        let mut bad = Vec::new();
+        let mut checked = 0;
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let syntax =
+                syn::parse_file(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let mut literals = Literals(Vec::new());
+            literals.visit_file(&syntax);
+            for s in literals.0 {
+                if !s.starts_with("stw ") {
+                    continue;
+                }
+                // Reflog messages, diagnostics and labels are not command hints.
+                let non_command = (path.ends_with("conflict_records.rs")
+                    && matches!(s.as_str(), "stw conflict event\n" | "stw conflict pins\n"))
+                    || (path.ends_with("restack_apply.rs") && s == "stw restack record\n")
+                    || (path.ends_with("data_cmd.rs")
+                        && s == "stw data push was removed. Use stw push --data")
+                    || (path.ends_with("restack_plan.rs") && s == "stw plan")
+                    || (path.ends_with("carryover.rs") && s.starts_with("stw review carry-over,"))
+                    || (path.ends_with("restack_apply.rs")
+                        && matches!(
+                            s.as_str(),
+                            "stw restack backup"
+                                | "stw restack retained undo target"
+                                | "stw restack prepare"
+                                | "stw restack apply"
+                                | "stw restack undo"
+                        ))
+                    || (path.ends_with("selective_commit.rs")
+                        && matches!(
+                            s.as_str(),
+                            "stw worktree commit-apply" | "stw worktree commit-apply rollback"
+                        ))
+                    || (path.ends_with("journal.rs") && s == "stw journal hold")
+                    || (path.ends_with("oplog/undo.rs") && s == "stw oplog undo")
+                    || (path.ends_with("sync/journal.rs") && s == "stw sync {run}")
+                    || (path.ends_with("output.rs") && s == "stw {}")
+                    || (path.ends_with("git_runner.rs") && s.starts_with("stw needs Git "))
+                    || (path.ends_with("hunk_select.rs")
+                        && s.starts_with("stw worktree ")
+                        && s.contains(':'))
+                    || (path.ends_with("oplog/timeline.rs")
+                        && s.starts_with("stw oplog timeline  git-dir="))
+                    || (path.ends_with("cli/watch.rs") && s.starts_with("stw watch:"))
+                    || (path.ends_with("watch/command.rs") && s.starts_with("stw watch:"))
+                    || (path.ends_with("cli/absorb.rs") && s.starts_with("stw absorb:"))
+                    || (path.ends_with("worktree.rs")
+                        && s.starts_with("stw worktree ")
+                        && s.contains(':'))
+                    || (path.ends_with("prove.rs")
+                        && s.starts_with("stw prove ")
+                        && s.contains(" -> "));
+                if non_command {
+                    continue;
+                }
+                if s.contains('\n') {
+                    bad.push(format!("{}: multiline command hint", path.display()));
+                    continue;
+                }
+                checked += 1;
+                if path.ends_with("undo.rs") && s == "stw {}" {
+                    for command in ["stw undo", "stw redo"] {
+                        if !next_command_parses(command) {
+                            bad.push(format!("{}: {command}", path.display()));
+                        }
+                    }
+                    continue;
+                }
+                // resolve::require_free appends a Change ID to this prefix.
+                let s = if path.ends_with("resolve.rs") && s == "stw change resolve" {
+                    format!("{s} CHANGE")
+                } else {
+                    s
+                };
+                let mut normalized = String::new();
+                let mut chars = s.chars();
+                while let Some(c) = chars.next() {
+                    if c == '{' {
+                        let adjacent = normalized
+                            .chars()
+                            .last()
+                            .is_some_and(|c| !c.is_whitespace() && c != '\'' && c != '"');
+                        for ch in chars.by_ref() {
+                            if ch == '}' {
+                                break;
+                            }
+                        }
+                        if !adjacent {
+                            normalized.push_str("TEST");
+                        }
+                    } else {
+                        normalized.push(c);
+                    }
+                }
+                // PR numbers are parsed as integers; N and a format slot stand for a valid example.
+                normalized = normalized
+                    .replace("--pr N", "--pr 1")
+                    .replace("--pr TEST", "--pr 1");
+                if !next_command_parses(&normalized) {
+                    bad.push(format!("{}: {}", path.display(), normalized));
+                }
+            }
+        }
+        assert!(checked > 0, "no command hints were inspected");
+        assert!(bad.is_empty(), "invalid command hints:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn recognizes_commands_and_rejects_a_removed_subcommand() {
+        assert!(next_command_parses("stw review status CHANGE"));
+        assert!(next_command_parses("stw change start --name ''"));
+        assert!(next_command_parses(
+            "stw change start --name \"what changes\""
+        ));
+        assert!(!next_command_parses("stw change start --name \"unfinished"));
+        assert!(!next_command_parses("stw review removed-subcommand CHANGE"));
+    }
+}
