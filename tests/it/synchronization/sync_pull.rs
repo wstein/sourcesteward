@@ -1092,3 +1092,48 @@ fn an_old_git_refuses_rebase_or_merge_before_creating_a_journal() {
         assert_eq!(head(&d), d.local);
     }
 }
+
+#[test]
+fn sync_pin_restore_hints_work_from_the_workspace_root() {
+    let d = conflicting();
+    let root = d.ws.parent().unwrap();
+    d.w.git(root, &["init", "-q"]);
+    d.w.git(root, &["add", "ws"]);
+    d.w.git(root, &["commit", "-qm", "workspace"]);
+    std::fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+            .fixture_env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &d.w.home)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let report = run(&["sync", "--repo", "ws", "--merge", "--autostash", "--json"]);
+    let json: Value = serde_json::from_str(&report).unwrap();
+    let reason = repo(&json, "ws")["reason"].as_str().unwrap();
+    let restore = reason.split_once("Run stw ").expect(reason).1;
+    d.w.git(&d.ws, &["merge", "--abort"]);
+    let status = run(&["status", "--offline"]);
+    let preview = status
+        .lines()
+        .find_map(|line| line.split_once("(stw edits restore "))
+        .expect(&status)
+        .1
+        .trim_end_matches(')');
+    assert!(
+        restore.contains("--repo ws") && preview.contains("--repo ws"),
+        "{restore} {preview}"
+    );
+    let preview = format!("edits restore {preview}");
+    assert!(run(&preview.split_whitespace().collect::<Vec<_>>()).contains(d.ws.to_str().unwrap()));
+    assert!(
+        !d.ws.join("base.txt").exists()
+            || std::fs::read(d.ws.join("base.txt")).unwrap() != b"pending\n"
+    );
+    run(&restore.split_whitespace().collect::<Vec<_>>());
+    assert_eq!(std::fs::read(d.ws.join("base.txt")).unwrap(), b"pending\n");
+}

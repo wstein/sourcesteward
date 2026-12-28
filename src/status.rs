@@ -2209,9 +2209,8 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
         }
         for pin in &s.edits {
             if let Some(name) = pin["ref"].as_str() {
-                out += &format!(
-                    "    edits kept aside: {name}  (stw edits restore {name} --dry-run)\n"
-                );
+                let hint = crate::change::edits::restore_hint(&s.checkout_path, name, true);
+                out += &format!("    edits kept aside: {name}  ({hint})\n");
             }
         }
         render_open_changes(&mut out, &s.open_changes);

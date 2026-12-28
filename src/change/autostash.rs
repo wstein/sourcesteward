@@ -543,8 +543,9 @@ pub(crate) struct SyncPin<'a> {
 impl SyncPin<'_> {
     pub(crate) fn hint(&self) -> String {
         format!(
-            "local edits kept at {}. Run stw edits restore {}",
-            self.backup.name, self.backup.name
+            "local edits kept at {}. Run {}",
+            self.backup.name,
+            super::edits::restore_hint(&self.ctx.top, &self.backup.name, false)
         )
     }
 

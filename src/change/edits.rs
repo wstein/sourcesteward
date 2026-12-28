@@ -32,6 +32,29 @@ enum Action {
     },
 }
 
+/// A hint can be pasted from the workspace root even for a submodule pin.
+pub(crate) fn restore_hint(path: &Path, name: &str, preview: bool) -> String {
+    let mut command = format!("stw edits restore {name}");
+    if preview {
+        command.push_str(" --dry-run");
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if crate::repo::top_level(&cwd).as_deref() == Some(path) {
+        return command;
+    }
+    if let Some(root) = crate::repo::default_root(&cwd) {
+        if let Some(repo) = path.strip_prefix(&root).ok().and_then(Path::to_str) {
+            if root.file_name() != Some(std::ffi::OsStr::new(repo))
+                && crate::repo::path_rejection(&root, repo).is_none()
+            {
+                return format!("{command} --repo {repo}");
+            }
+        }
+    }
+    let dir = crate::oplog::undo_plan::shell_word(&path.to_string_lossy());
+    format!("{command} -C {dir}")
+}
+
 pub(crate) fn run(
     args: EditsArgs,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
