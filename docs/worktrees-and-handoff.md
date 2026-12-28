@@ -396,6 +396,27 @@ Git does not pass a command-line override such as `--cleanup=whitespace` to the 
 subject such as `#99 fix`, use `git -c commit.cleanup=whitespace commit` so both see the same setting.
 Use `git commit --no-verify` to bypass commit-msg and the other checks Git skips with that option.
 
+### Reading a write result
+
+With `--json`, these commands report `schema_version: 5`:
+
+- `change set`, `save`, `repair`, `hook status`, `hook install`, `hook remove`, `label`, `recover`, `resolve`,
+  `reconcile`, `abandon` and `reopen`
+- `review comment`, `resolve` and `abandon`
+
+Read the repository and preview flag from `data.items[0].repo` and `data.items[0].dry_run`.
+Each entry in `data.items[0].changes` gives the Change id in `change`, its heads in `before` and `after`,
+and its `base` and `patch_set`. A hook or a recovery pin of a plain branch has no Change.
+Its fields, such as the hook state or the recovery worktree, are on the repository item itself.
+
+For example, after `stw change save ID --json`, read `data.items[0].changes[0].after` for the resulting head.
+The fields `kind`, `stamped`, `backup_ref` and `warnings` belong to the same entry.
+`explicit_base` gives the commit selected with `--base`. A refusal has `data: null`.
+Read the suggested command from `error.next[0].command` when present.
+On success, the undo command is in `next[].command` and the operation ID is in `operation`.
+
+### Saving the worktree head
+
 `stw change save` adds a missing `Stw-Id: ID` trailer to the commits of the open Change, for example those made
 with `git commit` in its worktree. Only the own commits are rewritten: the commits above the base of the record that no
 local or remote-tracking branch contains. The base, commits outside the Change and landed commits stay as they are.
@@ -1392,7 +1413,7 @@ the session leaves all edits in place. `--done` still requires every marker to b
 `resolved_by_rerere` counts paths with at least one answer from Git, including when showing that open
 session again. The text lists the paths written by rerere (`rerere_files` in JSON). When a solution moves
 the saved stand, the report gives the operation ID, the command to undo it and the worktree in which
-to run it (`operation`, `undo` and `undo_worktree`). For a single Change, run the command in its worktree,
+to run it (`operation`, `next[0].command` and `data.items[0].changes[0].undo_worktree`). For a single Change, run the command in its worktree,
 even when you ran `resolve` from the main checkout. For a stack, use the checkout that started the operation.
 If replay could not finish while the original session was still open, `rerere_refusal`
 explains why.
