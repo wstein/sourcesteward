@@ -58,8 +58,32 @@ fn command(repo: &Path, args: &[&str]) -> Command {
 fn document(result: Output, exit: i32) -> Value {
     assert_eq!(result.status.code(), Some(exit), "{result:?}");
     let doc: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(doc["schema_version"], 2);
-    doc
+    if doc["schema_version"] == 5 {
+        validate_checkpoint_schema(&doc);
+        let mut payload = if doc["command"] == "worktree inspect" {
+            doc["data"].clone()
+        } else {
+            doc["data"]["items"][0].clone()
+        };
+        if !doc["error"].is_null() {
+            if payload.is_null() {
+                payload = serde_json::json!({});
+            }
+            payload["blocker"] = doc["error"]["message"].clone();
+        }
+        payload
+    } else {
+        assert_eq!(doc["schema_version"], 2);
+        doc
+    }
+}
+
+fn validate_checkpoint_schema(doc: &Value) {
+    let command = doc["command"].as_str().unwrap();
+    let schema = stw_model::schema::checkpoint_output(command, true);
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let errors: Vec<_> = validator.iter_errors(doc).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}\n{doc}");
 }
 
 fn run(repo: &Path, args: &[&str], exit: i32) -> Value {
@@ -90,6 +114,85 @@ fn apply(repo: &Path, plan: &Path, include: &str, exit: i32) -> Value {
         ],
         exit,
     )
+}
+
+#[test]
+fn checkpoint_inspect_resume_schema5_preserves_the_plan_and_facts() {
+    fn raw(repo: &Path, args: &[&str], exit: i32) -> Value {
+        let out = command(repo, args).output().unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{out:?}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        if doc["schema_version"] == 5 {
+            validate_checkpoint_schema(&doc);
+        }
+        doc
+    }
+    let fx = fixture();
+    let plan = raw(
+        &fx.path,
+        &[
+            "checkpoint",
+            "--task",
+            "demo",
+            "--include",
+            "selected file",
+            "--plan",
+        ],
+        0,
+    );
+    assert_eq!(plan["schema_version"], 5);
+    assert_eq!(plan["command"], "worktree checkpoint");
+    assert_eq!(plan["outcome"], "planned");
+    assert_eq!(plan["writes"], serde_json::json!([]));
+    let item = &plan["data"]["items"][0];
+    assert_eq!(item["repo"], ".");
+    assert_eq!(item["dry_run"], true);
+    assert_eq!(item["changes"], serde_json::json!([]));
+    assert_eq!(item["published"], false);
+    assert_eq!(item["omitted"], serde_json::json!(["ignored", "omitted"]));
+    let file = fx.path.with_file_name("v5-plan.json");
+    fs::write(&file, serde_json::to_vec(&item["plan"]).unwrap()).unwrap();
+    let applied = raw(
+        &fx.path,
+        &[
+            "checkpoint",
+            "--task",
+            "demo",
+            "--include",
+            "selected file",
+            "--apply-plan",
+            file.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(applied["outcome"], "done");
+    assert_eq!(
+        applied["writes"],
+        serde_json::json!(["objects", "local-ref"])
+    );
+    assert_eq!(applied["data"]["items"][0]["dry_run"], false);
+    assert_eq!(applied["data"]["items"][0]["published"], true);
+    let id = applied["data"]["items"][0]["checkpoint"].as_str().unwrap();
+    let inspected = raw(&fx.path, &["inspect", "--task", "demo"], 0);
+    assert_eq!(inspected["schema_version"], 5);
+    assert_eq!(inspected["outcome"], "shown");
+    assert_eq!(inspected["data"]["repo"], ".");
+    assert_eq!(inspected["data"]["checkpoint"], id);
+    let dest = fx.path.with_file_name("v5-resumed");
+    let resumed = raw(&fx.path, &["resume", id, dest.to_str().unwrap()], 0);
+    assert_eq!(resumed["schema_version"], 5);
+    assert_eq!(resumed["outcome"], "done");
+    assert_eq!(resumed["writes"], serde_json::json!(["file", "worktree"]));
+    assert_eq!(resumed["data"]["items"][0]["restored"], true);
+    let refused = raw(&fx.path, &["resume", id, dest.to_str().unwrap()], 1);
+    assert_eq!(refused["schema_version"], 5);
+    assert_eq!(refused["outcome"], "refused");
+    assert!(refused["data"].is_null());
+    assert_eq!(refused["writes"], serde_json::json!([]));
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("occupied"));
 }
 
 #[test]
@@ -129,8 +232,9 @@ fn a_saved_plan_refuses_changed_selection_base_or_ref_before_writing_objects() {
         }
         let objects_before = git(&fx.path, &["count-objects", "-v"]);
         let refused = apply(&fx.path, &path, include, 1);
-        assert_eq!(refused["published"], false, "{changed}");
-        assert_eq!(refused["checkpoint"], expected, "{changed}");
+        assert!(refused["published"].is_null(), "{changed}");
+        assert!(refused["checkpoint"].is_null(), "{changed}");
+        assert!(refused["blocker"].as_str().is_some(), "{changed}");
         assert_eq!(git(&fx.path, &["count-objects", "-v"]), objects_before);
         let inspect = run(&fx.path, &["inspect", "--task", "demo"], 0);
         assert_eq!(inspect["checkpoint"], expected, "{changed}");
@@ -287,22 +391,25 @@ exec "{real}" "$@"
         ),
     )
     .unwrap();
-    let refused = document(
-        command(
-            &fx.path,
-            &[
-                "checkpoint",
-                "--task",
-                "demo",
-                "--apply-plan",
-                plan_file.to_str().unwrap(),
-            ],
-        )
-        .env("PATH", path)
-        .output()
-        .unwrap(),
-        1,
-    );
+    let result = command(
+        &fx.path,
+        &[
+            "checkpoint",
+            "--task",
+            "demo",
+            "--apply-plan",
+            plan_file.to_str().unwrap(),
+        ],
+    )
+    .env("PATH", path)
+    .output()
+    .unwrap();
+    let wire: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(wire["outcome"], "failed");
+    assert_eq!(wire["writes"], serde_json::json!(["objects"]));
+    assert_eq!(wire["data"]["items"][0]["published"], false);
+    assert_eq!(wire["data"]["items"][0]["checkpoint"], winner);
+    let refused = document(result, 1);
     assert_eq!(refused["published"], false);
     assert_eq!(refused["checkpoint"], winner);
     assert_eq!(git(&fx.path, &["rev-parse", task_ref]).trim(), winner);
@@ -314,14 +421,19 @@ fn refused_and_incomplete_operations_are_non_destructive() {
     let id = save(&fx.path);
     git(&fx.path, &["update-index", "--assume-unchanged", "mixed"]);
     let refused = run(&fx.path, &["checkpoint", "--task", "demo"], 1);
-    assert_eq!(refused["published"], false);
-    assert_eq!(refused["checkpoint"], id);
+    assert!(refused["published"].is_null());
+    assert!(refused["checkpoint"].is_null());
+    assert_eq!(
+        git(&fx.path, &["rev-parse", "refs/stw/tasks/demo"]).trim(),
+        id
+    );
     let dest = fx.path.with_file_name("incomplete");
     let marker = dest.with_extension("stw-handoff-incomplete");
     fs::write(&marker, "marker left by an interrupted process").unwrap();
     let retry = run(&fx.path, &["resume", &id, dest.to_str().unwrap()], 1);
-    assert_eq!(retry["incomplete"], true);
-    assert_eq!(retry["restored"], false);
+    assert!(retry["incomplete"].is_null());
+    assert!(retry["restored"].is_null());
+    assert!(retry["blocker"].as_str().unwrap().contains("incomplete"));
     assert!(!dest.exists());
     assert_eq!(
         fs::read_to_string(marker).unwrap(),

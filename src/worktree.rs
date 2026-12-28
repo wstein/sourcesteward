@@ -1,4 +1,6 @@
 //! Local task checkpoints for full Git worktrees. The task ref is the publication boundary.
+mod checkpoint_output;
+
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
@@ -187,6 +189,8 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
     let mut report =
         json!({"schema_version": 2, "command": format!("worktree {name}"), "via": "git"});
     let mut printed = None;
+    let mut output_repo = None;
+    let mut output_root = None;
     let result = (|| {
         let cwd = opts.repo.clone().unwrap_or(std::env::current_dir()?);
         let repo = crate::repo::discover::discover(&cwd)
@@ -195,6 +199,11 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
             .workdir()
             .ok_or_else(|| Error::usage("a worktree is required"))?
             .canonicalize()?;
+        if matches!(name, "checkpoint" | "inspect" | "resume") {
+            output_repo = Some(crate::oplog::repo_key(repo.common_dir()));
+            output_root = crate::repo::worktrees::main_work_tree(&repo)
+                .and_then(|path| path.canonicalize().ok());
+        }
         match &command {
             WorktreeCommand::Checkpoint(a) => checkpoint(&repo, &root, a, &mut report),
             WorktreeCommand::Inspect(a) => inspect(&repo, &root, a, &mut report),
@@ -251,6 +260,15 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
         Err(error) => {
             report["outcome"] = json!("refused");
             report["blocker"] = json!(error.to_string());
+            if matches!(name, "checkpoint" | "inspect" | "resume") {
+                report["_error_code"] = json!(error.refusal().map(|r| r.code).unwrap_or(
+                    if error.kind() == crate::error::Kind::Usage {
+                        "usage"
+                    } else {
+                        "worktree-failed"
+                    }
+                ));
+            }
             if let Some(r) = error.refusal() {
                 report["error"] = json!({"code": r.code, "message": r.message, "next": r.next});
             }
@@ -261,15 +279,36 @@ pub(crate) fn run(command: WorktreeCommand) -> Result<u8> {
         }
     };
     if opts.json {
-        println!("{report}");
+        if matches!(name, "checkpoint" | "inspect" | "resume") {
+            let dry_run = matches!(&command, WorktreeCommand::Checkpoint(a) if a.plan);
+            println!(
+                "{}",
+                checkpoint_output::schema5(
+                    name,
+                    &report,
+                    output_repo.as_deref(),
+                    output_root.as_deref(),
+                    dry_run,
+                    code
+                )
+            );
+        } else {
+            println!("{report}");
+        }
     } else if code != exit::OK {
         eprintln!(
             "stw worktree {name}: {}",
             report["blocker"].as_str().unwrap_or_default()
         );
     } else {
-        println!("worktree {name}: {report}");
-        print_tip_drift(&report);
+        let mut text_report = report.clone();
+        if let Some(fields) = text_report.as_object_mut() {
+            fields.remove("_begun");
+            fields.remove("_writes");
+            fields.remove("_error_code");
+        }
+        println!("worktree {name}: {text_report}");
+        print_tip_drift(&text_report);
     }
     Ok(code)
 }
@@ -550,7 +589,9 @@ fn checkpoint(
     let temp = tempfile::tempdir()?;
     let staged = temp.path().join("staged");
     fs::write(&staged, &original)?;
+    report["_begun"] = json!(true);
     let index_tree = output_id(git(root, Git::WriteTree(staged))?)?;
+    report["_writes"] = json!(["objects"]);
     // A copy would retain stat cache entries. Load a fresh index so Git rereads
     // working-tree content even after an equal-size edit with a matching mtime.
     let index = temp.path().join("capture");
@@ -604,6 +645,7 @@ fn checkpoint(
     }
     report["checkpoint"] = json!(candidate.as_str());
     report["published"] = json!(true);
+    report["_writes"] = json!(["objects", "local-ref"]);
     report["next"] = json!("resume");
     Ok(())
 }
@@ -918,10 +960,12 @@ fn resume(
         return Err(Error::repository("a previous resume is incomplete"));
     }
     require_vacant(&destination)?;
+    report["_begun"] = json!(true);
     let pending = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&marker)?;
+    report["_writes"] = json!(["file"]);
     report["incomplete"] = json!(true);
     serde_json::to_writer(
         pending,
@@ -940,6 +984,7 @@ fn resume(
             checkout: false,
         },
     )?;
+    report["_writes"] = json!(["file", "worktree"]);
     let temp = tempfile::tempdir()?;
     git(
         &destination,
