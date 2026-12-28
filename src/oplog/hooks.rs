@@ -63,7 +63,14 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn schema5(mut self) -> Self {
+    fn schema5(mut self, dry_run: Option<bool>) -> Self {
+        use stw_model::hooks::{HookWrite, HookWrites};
+        #[derive(serde::Serialize)]
+        #[serde(untagged)]
+        enum Report {
+            Status(Box<HooksData>),
+            Write(HookWrites),
+        }
         use stw_model::{hooks::HooksData, Envelope, Error, Outcome, Repo};
         let command = self.json["command"]
             .take()
@@ -94,7 +101,16 @@ impl Outcome {
         } else {
             Vec::new()
         };
-        let payload = (!matches!(outcome, Outcome::Refused)).then_some(data);
+        let payload = (!matches!(outcome, Outcome::Refused)).then(|| match dry_run {
+            None => Report::Status(Box::new(data)),
+            Some(dry_run) => Report::Write(HookWrites {
+                items: vec![HookWrite {
+                    dry_run,
+                    changes: vec![],
+                    report: data,
+                }],
+            }),
+        });
         let report = Envelope {
             schema_version: 5,
             command,
@@ -429,7 +445,7 @@ pub fn hint_of(repo: &gix::Repository) -> HookHint {
 
 /// Read-only: `core.hooksPath`, the hooks directory, our two hooks, worktrees, submodules, logs.
 pub fn status(ctx: &Ctx) -> Result<Outcome> {
-    status_inner(ctx).map(Outcome::schema5)
+    status_inner(ctx).map(|result| result.schema5(None))
 }
 
 fn status_inner(ctx: &Ctx) -> Result<Outcome> {
@@ -697,7 +713,7 @@ fn chain_proposal(def: &HookDef) -> String {
 
 /// Install both hooks. Without `yes`: the plan, nothing written, exit 1.
 pub fn install(ctx: &Ctx, yes: bool) -> Result<Outcome> {
-    install_with(ctx, yes, &mut |_| {}).map(Outcome::schema5)
+    install_with(ctx, yes, &mut |_| {}).map(|result| result.schema5(Some(!yes)))
 }
 
 fn install_with(ctx: &Ctx, yes: bool, before_write: &mut dyn FnMut(usize)) -> Result<Outcome> {
@@ -1041,7 +1057,7 @@ fn append_event(dir: &Path, file: &str, word: &str) -> std::result::Result<(), S
 /// Remove our own hook files. A file that is not ours stays (reported, no refusal: there is nothing of ours to remove).
 /// Without `yes`: the plan, nothing removed, exit 1 when something would be removed.
 pub fn uninstall(ctx: &Ctx, yes: bool) -> Result<Outcome> {
-    uninstall_inner(ctx, yes).map(Outcome::schema5)
+    uninstall_inner(ctx, yes).map(|result| result.schema5(Some(!yes)))
 }
 
 fn uninstall_inner(ctx: &Ctx, yes: bool) -> Result<Outcome> {
@@ -1198,12 +1214,12 @@ mod tests {
         assert_hooks_schema(&plan);
         assert_eq!(plan.exit, exit::FAILED);
         assert_eq!(plan.json["outcome"], "planned");
-        assert_eq!(plan.json["data"]["executed"], false);
+        assert_eq!(plan.json["data"]["items"][0]["executed"], false);
         assert_eq!(plan.json["writes"], json!([]));
         let done = install(&ctx, true).unwrap();
         assert_hooks_schema(&done);
         assert_eq!(done.json["outcome"], "done");
-        assert_eq!(done.json["data"]["executed"], true);
+        assert_eq!(done.json["data"]["items"][0]["executed"], true);
         assert!(done.json["writes"]
             .as_array()
             .unwrap()
@@ -1214,7 +1230,22 @@ mod tests {
         let removed = uninstall(&ctx, true).unwrap();
         assert_hooks_schema(&removed);
         assert_eq!(removed.json["outcome"], "done");
-        assert_eq!(removed.json["data"]["executed"], true);
+        for (report, dry_run) in [
+            (&plan, true),
+            (&done, false),
+            (&unplan, true),
+            (&removed, false),
+        ] {
+            let items = report.json["data"]["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["repo"], ".");
+            assert_eq!(items[0]["dry_run"], dry_run);
+            assert_eq!(items[0]["changes"], json!([]));
+        }
+        let no_op = uninstall(&ctx, false).unwrap();
+        assert_eq!(no_op.json["data"]["items"][0]["dry_run"], true);
+        assert_eq!(no_op.json["data"]["items"][0]["executed"], false);
+        assert_eq!(removed.json["data"]["items"][0]["executed"], true);
     }
 
     #[test]
@@ -1255,14 +1286,17 @@ mod tests {
             }),
             exit: exit::FAILED,
         }
-        .schema5();
+        .schema5(Some(false));
         assert_hooks_schema(&o);
         assert_eq!(o.json["outcome"], "failed");
         assert!(o.json["data"].is_object());
         assert_eq!(o.json["writes"], json!(["file"]));
         assert_eq!(o.json["error"]["code"], "hooks-failed");
-        assert_eq!(o.json["data"]["hooks_path"]["value"], "/configured");
-        assert_eq!(o.json["data"]["executed"], true);
+        assert_eq!(
+            o.json["data"]["items"][0]["hooks_path"]["value"],
+            "/configured"
+        );
+        assert_eq!(o.json["data"]["items"][0]["executed"], true);
     }
 
     #[test]

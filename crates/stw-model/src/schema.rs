@@ -73,7 +73,10 @@ pub fn return_report(command: &str, closed: bool) -> Value {
 }
 
 pub fn hooks_output(command: &str, closed: bool) -> Value {
-    output::<hooks::HooksData>(command, closed)
+    match command {
+        "oplog hooks status" => output::<hooks::HooksData>(command, closed),
+        _ => output::<hooks::HookWrites>(command, closed),
+    }
 }
 
 pub fn oplog_timeline(closed: bool) -> Value {

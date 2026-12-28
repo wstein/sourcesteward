@@ -131,8 +131,16 @@ impl R {
             assert_eq!(report["writes"], serde_json::json!([]));
             return report["error"].take();
         }
-        assert_eq!(report["data"]["repo"], ".");
-        report["data"].take()
+        if args[0] == "status" {
+            assert_eq!(report["data"]["repo"], ".");
+            return report["data"].take();
+        }
+        let items = report["data"]["items"].as_array_mut().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["repo"], ".");
+        assert_eq!(items[0]["dry_run"], !args.contains(&"--yes"));
+        assert_eq!(items[0]["changes"], serde_json::json!([]));
+        items[0].take()
     }
 
     /// The top-level `stw oplog <args>` (timeline, evolog).

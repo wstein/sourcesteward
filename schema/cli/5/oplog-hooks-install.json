@@ -3,6 +3,9 @@
     "ChangeId": {
       "type": "string"
     },
+    "CommitId": {
+      "type": "string"
+    },
     "Error": {
       "properties": {
         "code": {
@@ -70,8 +73,17 @@
       ],
       "type": "object"
     },
-    "HooksData": {
+    "HookWrite": {
       "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/WrittenChange"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
         "executed": {
           "type": "boolean"
         },
@@ -155,6 +167,8 @@
         }
       },
       "required": [
+        "changes",
+        "dry_run",
         "executed",
         "hooks",
         "hooks_dir",
@@ -167,6 +181,20 @@
         "result",
         "submodules",
         "worktrees"
+      ],
+      "type": "object"
+    },
+    "HookWrites": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/HookWrite"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
       ],
       "type": "object"
     },
@@ -279,6 +307,9 @@
       ],
       "type": "string"
     },
+    "PatchSetId": {
+      "type": "string"
+    },
     "Repo": {
       "type": "string"
     },
@@ -299,6 +330,61 @@
         "name"
       ],
       "type": "object"
+    },
+    "WrittenChange": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "patch_set": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "after",
+        "base",
+        "before",
+        "change",
+        "patch_set"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/oplog-hooks-install.json",
@@ -310,7 +396,7 @@
     "data": {
       "anyOf": [
         {
-          "$ref": "#/$defs/HooksData"
+          "$ref": "#/$defs/HookWrites"
         },
         {
           "type": "null"

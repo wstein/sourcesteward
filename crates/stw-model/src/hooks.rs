@@ -19,3 +19,13 @@ record!(HooksData {
     worktrees:Option<usize>, submodules:Option<Vec<Submodule>>, logs:Option<Vec<Log>>,
     executed:bool, refused:Option<bool>, result:Option<String>, notes:Option<Vec<String>>
 });
+
+record!(HookWrites { items: Vec<HookWrite> });
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HookWrite {
+    pub dry_run: bool,
+    pub changes: Vec<super::WrittenChange>,
+    #[serde(flatten)]
+    pub report: HooksData,
+}
