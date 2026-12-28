@@ -157,7 +157,14 @@
       "type": "array"
     },
     "at": {
-      "$ref": "#/$defs/Time"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Time"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "by": {
       "$ref": "#/$defs/Known"

@@ -72,6 +72,10 @@ pub fn hooks_output(command: &str, closed: bool) -> Value {
     output::<hooks::HooksData>(command, closed)
 }
 
+pub fn oplog_operations(closed: bool) -> Value {
+    output::<history::Operations>("oplog operations", closed)
+}
+
 pub fn ci(closed: bool) -> Value {
     output::<Ci>("ci", closed)
 }
@@ -107,6 +111,7 @@ pub fn files() -> Vec<(&'static str, Value)> {
             generate::<history::Operation>(false),
         ),
         ("model/1/step.json", generate::<history::Step>(false)),
+        ("cli/5/oplog-operations.json", oplog_operations(false)),
         ("model/1/error.json", generate::<Error>(false)),
         ("model/1/write-result.json", generate::<WriteResult>(false)),
         ("model/1/actor.json", generate::<Actor>(false)),
