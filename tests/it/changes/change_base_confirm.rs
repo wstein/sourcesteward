@@ -169,7 +169,9 @@ fn a_commit_that_is_not_the_changes_leaves_the_base_unconfirmed() {
 
 #[test]
 fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
+    use super::local_review_autocarry::review;
     let (fx, id, ws, base) = two_commits();
+    review(&fx.path, "terra-1", &["start", &id], 0);
     // another commit of the change beside the first, joined by a merge: the second is replaced
     let one = git(&ws, &["rev-parse", "HEAD^"]);
     git(&ws, &["reset", "-q", "--hard", &base]);
@@ -191,8 +193,12 @@ fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
         "{doc}"
     );
     assert_eq!(last(&fx, &id), "edge rewrite");
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    let vote = ["post", "--head", &tip, "--vote", "Code-Review=+1"];
+    assert_eq!(review(&fx.path, "sol-1", &vote, 1)["code"], "unknown-base");
     let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
+    review(&fx.path, "sol-1", &vote, 0);
     assert_eq!(last(&fx, &id), format!("base explicit {base}"));
     let again = json(&fx.path, &["save", &id, "--base", &base], 0);
     assert_eq!(again["outcome"], "ok", "{again}");

@@ -104,6 +104,40 @@ fn rerere_leaves_a_binary_conflict_for_explicit_confirmation() {
 }
 
 #[test]
+fn review_base_survives_resolving_a_conflict_with_an_open_request() {
+    use super::local_review_autocarry::review;
+    let fx = repo();
+    let (id, ws, _) = saved(&fx, "f", &FILE.replace("two", "mine"));
+    // The conflict is below the tip: re-solving it also replays a later commit.
+    commit(&ws, "extra", "saved later\n", "Follow-up");
+    change(&fx.path, &["save", &id], 0);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    upstream(&fx, "f", &FILE.replace("two", "upstream"));
+    let base = head(&fx.path);
+    change(&fx.path, &["rebase", &id], 0);
+    let conflicted_head = saved_head(&fx, &id);
+    change(&fx.path, &["resolve", &id], 0);
+    solve(&ws, "f", "both\n");
+    change(&fx.path, &["resolve", &id, "--done"], 0);
+    let fixed = saved_head(&fx, &id);
+
+    review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &fixed, "--vote", "Code-Review=+1"],
+        0,
+    );
+    let shown = change(&fx.path, &["show", &id], 0);
+    let item = &shown["data"]["change"];
+    assert_eq!(item["base"], base);
+    let versions = item["patch_sets"].as_array().unwrap();
+    for tip in [conflicted_head, fixed] {
+        let version = versions.iter().find(|row| row["head"] == tip).unwrap();
+        assert_eq!(version["base"], serde_json::json!({"state":"ok","value":base}));
+    }
+}
+
+#[test]
 fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     let (fx, id, ws) = conflicted();
     let first = change(&fx.path, &["resolve", &id], 0);
