@@ -65,8 +65,8 @@ impl Subject {
                         last.base = base;
                     }
                 }
-                // `repair --discard-head` of the saved head: the sequence goes on from the head that stayed, which becomes
-                // the newest patch set. Reviews are bound to their head, so a CLEAR of the discarded one stays on it.
+                // Move the kept head to the end of the review sequence. Stored numbers are
+                // applied below, after replaying the order that older records displayed.
                 "discarded" if edge.is_some() => {
                     let Some(to) = oid(text(fact, "to")) else {
                         continue;
