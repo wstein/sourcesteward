@@ -1,4 +1,5 @@
 //! Replay an entire line of open Changes in memory. Publish its stands together.
+use super::retarget;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -22,6 +23,8 @@ struct Stack {
     branch: String,
     link: Option<String>,
     tip: ObjectId,
+    /// The target that `--onto` gives the stack.
+    retarget: Option<String>,
 }
 
 fn problem(cid: &str, code: &'static str, cause: &str) -> Refusal {
@@ -188,7 +191,15 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
             &format!("restore the branch {}", target.refname),
         )
     })?;
+    // another durable branch below the stack is its new target
+    let retarget = match &selected {
+        Some(Target::Branch(name)) if super::defaults::durable(ctx, name)? => Some(name.clone()),
+        Some(Target::Branch(name)) => super::defaults::copied(ctx, name)?,
+        Some(Target::Change(id)) => super::defaults::recorded(ctx, &ctx.load(id)?)?,
+        None => None,
+    };
     Ok(Stack {
+        retarget,
         ids,
         left_behind,
         branch: target.refname,
@@ -199,6 +210,7 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
 
 struct Member {
     link: Option<String>,
+    retarget: Option<String>,
     change: Change,
     ws: PathBuf,
     admin: PathBuf,
@@ -316,6 +328,7 @@ fn inspect(ctx: &Ctx, stack: &Stack, enabled: bool) -> Result<Vec<Member>> {
             }
         }
         members.push(Member {
+            retarget: stack.retarget.clone(),
             link: stack
                 .link
                 .clone()
@@ -578,6 +591,11 @@ fn stage(
         edge["prior_link"] = json!(change.value(follows::KIND).unwrap_or(""));
         update.change.add_fact(follows::KIND, json!({"v":link}));
     }
+    let target = retarget::needed(ctx, change, member.retarget.as_deref())?;
+    if let Some(name) = target {
+        retarget::note(ctx, change, &mut edge, name, &[])?;
+        update.change.add_fact("target", retarget::fact(name));
+    }
     update.change.add_fact("edge", edge);
     if let Some(done) = done {
         update.mark_resolved(done);
@@ -697,10 +715,17 @@ fn publish_members(
         .collect();
     // A different name can identify the same commit. In that case the
     // journal needs only the record, with its exact old and new values.
-    if let Some(one) = members.first().filter(|m| m.head == m.change.head) {
-        if let Some(link) = &one.link {
+    for one in members.iter().filter(|m| m.head == m.change.head) {
+        let target = retarget::needed(ctx, &one.change, one.retarget.as_deref())?;
+        if one.link.is_some() || target.is_some() {
             let mut updated = one.change.clone();
-            updated.add_fact(follows::KIND, json!({"v":link}));
+            if let Some(link) = &one.link {
+                updated.add_fact(follows::KIND, json!({"v":link}));
+            }
+            if let Some(name) = target {
+                retarget::wait(ctx, &updated.id)?;
+                updated.add_fact("target", retarget::fact(name));
+            }
             let meta = ctx.write_record(&updated.meta)?;
             let name = format!("{LIVE}{}/meta", updated.id);
             edits.push((name.clone(), updated.meta_oid, Some(meta)));
@@ -1061,6 +1086,7 @@ pub(super) fn resume_checkouts(
         }
         waiting.push(Member {
             link: None,
+            retarget: None,
             change: original,
             ws: ws.to_path_buf(),
             admin: admin.to_path_buf(),
@@ -1231,6 +1257,7 @@ pub(super) fn continue_above(
         }
         members.push(Member {
             link: None,
+            retarget: None,
             source,
             later,
             derived: None,
@@ -1279,6 +1306,7 @@ impl Continuation {
             0,
             Member {
                 link: None,
+                retarget: None,
                 later: Vec::new(),
                 source: (owner.base()?, owner.head),
                 change: first,
