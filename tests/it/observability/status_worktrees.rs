@@ -59,6 +59,12 @@ fn saved_change(fx: &Path) -> (String, PathBuf) {
     (id, ws)
 }
 
+/// `integ` as the branch that the change is for, so that it can land there.
+fn target_integ(fx: &Path, id: &str) {
+    git(fx, &["config", "--add", "stw.durableBranches", "integ"]);
+    change(fx, &["rebase", id, "--onto", "integ"], 0);
+}
+
 fn age(git_dir: &Path, days: u64) {
     let when = SystemTime::now() - Duration::from_secs(days * 86_400 + 600);
     for name in ["logs/HEAD", "HEAD"] {
@@ -369,6 +375,7 @@ fn an_earlier_landing_on_main_does_not_discharge_the_reopened_change() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, ws) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     git(&fx.path, &["merge", "--ff-only", "integ"]);
     change(&fx.path, &["reopen", &id], 0);
@@ -388,6 +395,7 @@ fn one_of_two_landed_commits_on_main_still_leaves_integration_work() {
     let first = git(&ws, &["rev-parse", "HEAD"]);
     commit(&ws, "second", "two", &format!("Second\n\nStw-Id: {id}"));
     change(&ws, &["save", &id], 0);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     git(&fx.path, &["merge", "--ff-only", &first]);
     assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
@@ -400,6 +408,7 @@ fn a_commit_on_main_with_the_change_id_and_another_patch_does_not_discharge_the_
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     commit(
         &fx.path,
@@ -416,6 +425,7 @@ fn a_branch_is_integration_only_while_it_has_landed_work_not_on_main() {
     let dir = add_wt(&fx.path, "int", "integ");
     let plain = add_wt(&fx.path, "plain", "plain");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     let repo = repo_json(&fx.path);
     assert_eq!(entry(&repo, &dir)["kind"], "integration");
@@ -436,6 +446,7 @@ fn a_branch_with_an_equivalent_landing_is_integration_until_main_has_it() {
         let fx = fixture();
         let dir = add_wt(&fx.path, "int", "integ");
         let (id, ws) = saved_change(&fx.path);
+        target_integ(&fx.path, &id);
         let first = git(&ws, &["rev-parse", "HEAD"]);
         let head = commit(&ws, "second", "two\n", "Second file");
         change(&ws, &["save", &id], 0);
@@ -518,6 +529,7 @@ fn a_landing_cherry_picked_to_main_is_no_longer_integration() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     let old = git(&dir, &["rev-parse", "HEAD"]);
     gcommit(&fx.path, "ordinary", "other\n", "Other work");
@@ -531,6 +543,7 @@ fn a_commit_that_a_landed_record_lists_discharges_the_landing_without_a_line() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     gcommit(&fx.path, "ordinary", "other\n", "Other work");
     assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
@@ -555,6 +568,7 @@ fn a_rebased_landing_on_a_branch_is_still_integration() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     let old = git(&dir, &["rev-parse", "HEAD"]);
     gcommit(&fx.path, "ordinary", "other\n", "Other work");
@@ -578,6 +592,7 @@ fn all_landing_heads_are_recognized_from_the_common_landing_target() {
         git(&dir, &["merge", "-q", "--squash", &head]);
         git(&dir, &["commit", "-qm", "Squashed work"]);
     }
+    target_integ(&fx.path, &id);
     let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
     assert_eq!(doc["proof"]["kind"], "each", "{doc}");
     assert_eq!(doc["proof"]["proofs"].as_array().unwrap().len(), 2);
@@ -589,6 +604,7 @@ fn incomplete_main_history_does_not_establish_that_landed_work_is_absent() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     git(&fx.path, &["merge", "--ff-only", "integ"]);
     gcommit(&fx.path, "main-later", "new\n", "Main later");
@@ -641,6 +657,7 @@ fn a_landing_on_main_does_not_hide_another_changes_landing_on_a_branch() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     let (on_main, ws) = start(&fx.path);
     commit(&ws, "main.txt", "main\n", "Work on main");
@@ -653,6 +670,7 @@ fn without_main_or_master_even_a_branch_with_landed_work_has_unknown_kind() {
     let fx = fixture();
     let dir = add_wt(&fx.path, "int", "integ");
     let (id, _) = saved_change(&fx.path);
+    target_integ(&fx.path, &id);
     change(&fx.path, &["land", &id, "--into", "integ"], 0);
     git(&fx.path, &["branch", "-m", "trunk"]);
     assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "unknown");
