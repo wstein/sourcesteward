@@ -174,6 +174,13 @@ impl Move<'_> {
         }
     }
 
+    pub(super) fn needs_clean_checkout(&self, ctx: &Ctx) -> Result<bool> {
+        Ok(!self.tracked(ctx)?.is_empty()
+            || !self
+                .git(WorktreeOp::Untracked { ignored: false })?
+                .is_empty())
+    }
+
     fn tracked(&self, ctx: &Ctx) -> Result<Vec<String>> {
         tracked_paths(self.git(WorktreeOp::StatusAll)?, |row| {
             // Sync ignores edits inside a submodule and a moved checkout.
@@ -339,14 +346,13 @@ pub(super) fn conflicts(ctx: &Ctx, oid: ObjectId, head: ObjectId) -> Result<Vec<
     Ok(Vec::new())
 }
 
-pub(super) fn restore_pin(
-    ctx: &Ctx,
-    ws: &Path,
-    head: ObjectId,
-    oid: ObjectId,
-    id: &str,
-    name: &str,
-) -> Result<()> {
+pub(super) fn restore_pin(ctx: &Ctx, item: Move<'_>, name: &str) -> Result<()> {
+    let Move {
+        ws,
+        old: head,
+        new: oid,
+        ..
+    } = item;
     let saved = ctx.repo.find_commit(oid)?;
     let index = saved
         .parent_ids()
@@ -354,21 +360,14 @@ pub(super) fn restore_pin(
         .ok_or_else(|| Refusal::failed("missing stash index"))?
         .detach();
     // An ignored file may block the index even if absent in the worktree layer.
-    for new in [index, oid] {
-        Move {
-            id,
-            ws,
-            old: head,
-            new,
-        }
-        .preview(&ctx.repo)?;
-    }
+    Move { new: index, ..item }.preview(&ctx.repo)?;
+    item.preview(&ctx.repo)?;
     let checkout = crate::repo::open(ws)?;
     if checkout.common_dir().canonicalize()? != ctx.common
         || checkout.workdir().and_then(|dir| dir.canonicalize().ok()) != Some(ws.canonicalize()?)
         || checkout.head_id()?.detach() != head
         || ctx.reference(name)? != Some(oid)
-        || !tracked(ws)?.is_empty()
+        || !item.tracked(ctx)?.is_empty()
     {
         return Err(Refusal::new(
             "worktree-changed",
@@ -377,17 +376,18 @@ pub(super) fn restore_pin(
         ));
     }
     let oid = Hex40::parse(&oid.to_string()).ok_or_else(|| Refusal::failed("expected SHA-1"))?;
-    git(ws, WorktreeOp::ApplyStash { oid }).map_err(|mut refusal| {
-        refusal.writes = vec!["index", "worktree"];
-        refusal.next = format!(
-            "git -C {} status --short",
-            crate::oplog::undo_plan::shell_word(&ws.to_string_lossy())
-        );
-        refusal.message.push_str(&format!(
-            "; inspect the worktree before retrying; kept {name}"
-        ));
-        refusal
-    })?;
+    item.git(WorktreeOp::ApplyStash { oid })
+        .map_err(|mut refusal| {
+            refusal.writes = vec!["index", "worktree"];
+            refusal.next = format!(
+                "git -C {} status --short",
+                crate::oplog::undo_plan::shell_word(&ws.to_string_lossy())
+            );
+            refusal.message.push_str(&format!(
+                "; inspect the worktree before retrying; kept {name}"
+            ));
+            refusal
+        })?;
     Ok(())
 }
 
@@ -543,7 +543,7 @@ pub(crate) struct SyncPin<'a> {
 impl SyncPin<'_> {
     pub(crate) fn hint(&self) -> String {
         format!(
-            "local edits kept at {}. Run git stash apply --index {}",
+            "local edits kept at {}. Run stw edits restore {}",
             self.backup.name, self.backup.name
         )
     }

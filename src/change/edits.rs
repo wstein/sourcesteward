@@ -202,6 +202,14 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
             "stw edits list",
         ));
     }
+    // Linked owners carry a suffix in the ref. Move selects the checkout
+    // conversion and submodule rules by operation, just as when parking.
+    let item = autostash::Move {
+        id: id.split_once('-').map_or(id, |(operation, _)| operation),
+        ws: &ws,
+        old: head,
+        new: oid,
+    };
     let look = "stw edits list";
     if standalone(id) {
         if admin.join("locked").exists()
@@ -215,10 +223,7 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
                 look,
             ));
         }
-        let status = git_runner::shared()
-            .run(&ws, Op::Worktree(WorktreeOp::StatusAll))
-            .map_err(|error| Refusal::failed(format!("git status: {error}")))?;
-        if !status.stdout.is_empty() {
+        if item.needs_clean_checkout(ctx)? {
             return Err(Refusal::new(
                 "uncommitted-work",
                 "save the local changes first",
@@ -228,7 +233,7 @@ fn apply(ctx: &Ctx, name: &str, dry: bool) -> Result<Report> {
     } else {
         land::require_prepare_worktree(ctx, &ws, &admin, head, look)?;
     }
-    autostash::restore_pin(ctx, &ws, head, oid, id, name)?;
+    autostash::restore_pin(ctx, item, name)?;
     report.writes = vec!["index", "worktree"];
     report.text.push_str(&format!(
         "restored staged and unstaged edits; kept {name}\n"

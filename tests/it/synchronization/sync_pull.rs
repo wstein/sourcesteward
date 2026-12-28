@@ -370,6 +370,86 @@ fn a_merge_conflict_is_left_in_progress_and_exits_one() {
     assert_eq!(head(&d), d.local);
 }
 
+/// Exercise the command printed by sync from the repository that owns the pin.
+fn edits(d: &D, args: &[&str], code: i32) -> Value {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .fixture_env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &d.w.home)
+        .current_dir(&d.ws)
+        .arg("edits")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn sync_pin_restore_respects_the_linked_checkout_lock_and_checkout_line_endings() {
+    let d = conflicting();
+    let linked = d.w.p("side");
+    d.w.git(
+        &d.ws,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    d.w.git(
+        &linked,
+        &["branch", "--set-upstream-to=origin/main", "side"],
+    );
+    d.w.git(&linked, &["config", "core.autocrlf", "true"]);
+    d.w.git(&linked, &["checkout-index", "-f", "-a"]);
+    let file = linked.join("base.txt");
+    std::fs::write(&file, "staged\r\n").unwrap();
+    d.w.git(&linked, &["add", "base.txt"]);
+    std::fs::write(&file, "pending\r\n").unwrap();
+    let (rc, report, err) = d.w.stw(&linked, &["--merge", "--autostash"]);
+    assert_eq!(rc, 1, "{report}: {err}");
+    let rows = edits(&d, &["list"], 0);
+    let pin = rows["edits"][0]["ref"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{report} {rows}"));
+    assert!(
+        pin.starts_with("refs/stw/autostash/sync-73696465/"),
+        "{pin}"
+    );
+    let busy = edits(&d, &["restore", pin], 1);
+    assert_eq!(busy["error"]["code"], "worktree-busy", "{busy}");
+    d.w.git(&linked, &["merge", "--abort"]);
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(d.ws.join(".git/stw/changes/sync.flock"))
+        .unwrap();
+    lock.lock().unwrap();
+    for action in ["restore", "drop"] {
+        let blocked = edits(&d, &[action, pin], 1);
+        assert_eq!(blocked["error"]["code"], "change-busy", "{blocked}");
+    }
+    lock.unlock().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"base\r\n");
+    let restored = edits(&d, &["restore", pin], 0);
+    assert_eq!(
+        restored["worktree"],
+        linked.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(d.w.git(&linked, &["show", ":base.txt"]), "staged");
+    assert_eq!(std::fs::read(&file).unwrap(), b"pending\r\n");
+    assert_eq!(std::fs::read(d.ws.join("base.txt")).unwrap(), b"base\n");
+    assert_eq!(edits(&d, &["list"], 0)["edits"], rows["edits"]);
+    edits(&d, &["drop", pin], 0);
+    assert_eq!(edits(&d, &["list"], 0)["edits"], serde_json::json!([]));
+}
+
 #[test]
 fn a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict() {
     for flag in ["--rebase", "--merge"] {
@@ -392,7 +472,7 @@ fn a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict() {
             r["reason"]
                 .as_str()
                 .unwrap()
-                .contains(&format!("git stash apply --index {}", pin.trim())),
+                .contains(&format!("stw edits restore {}", pin.trim())),
             "{r}"
         );
         assert_eq!(
@@ -403,7 +483,7 @@ fn a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict() {
         d.w.git(&d.ws, &[flag.trim_start_matches('-'), "--abort"]);
         assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
         assert!(d.w.git(&d.ws, &["status", "--porcelain"]).is_empty());
-        d.w.git(&d.ws, &["stash", "apply", "--index", pin.trim()]);
+        edits(&d, &["restore", pin.trim()], 0);
         assert_eq!(
             std::fs::read_to_string(d.ws.join("base.txt")).unwrap(),
             "pending\n"
@@ -724,6 +804,31 @@ fn with_submodule() -> D {
     );
     d.w.git(&d.ws, &["commit", "-q", "-m", "add sub"]);
     d
+}
+
+#[test]
+fn sync_pin_restore_leaves_the_dirty_submodule_and_refuses_new_loose_files() {
+    let d = with_submodule();
+    std::fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+    let oid = d.w.git(&d.ws, &["stash", "create"]);
+    let pin = "refs/stw/autostash/sync/stash-20261228T120000Z-010203040506";
+    d.w.git(&d.ws, &["update-ref", pin, &oid]);
+    d.w.git(&d.ws, &["restore", "base.txt"]);
+    let sub = d.ws.join("sub/s.txt");
+    std::fs::write(&sub, "inside\n").unwrap();
+    let loose = d.ws.join("new.txt");
+    std::fs::write(&loose, "keep\n").unwrap();
+    let refused = edits(&d, &["restore", pin], 1);
+    assert_eq!(refused["error"]["code"], "uncommitted-work", "{refused}");
+    assert_eq!(std::fs::read_to_string(&loose).unwrap(), "keep\n");
+    std::fs::rename(loose, d.w.p("aside")).unwrap();
+    edits(&d, &["restore", pin], 0);
+    assert_eq!(std::fs::read_to_string(&sub).unwrap(), "inside\n");
+    assert_eq!(
+        std::fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+        "pending\n"
+    );
+    assert_eq!(d.w.git(&d.ws, &["rev-parse", pin]), oid);
 }
 
 #[test]
