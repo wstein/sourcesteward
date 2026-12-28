@@ -1755,3 +1755,28 @@ fn a_temporary_checkout_starts_at_the_default_tip() {
     let refused = json(&fx.path, &["rebase", &id, "--onto", "temporary"], 1);
     assert_eq!(refused["error"]["code"], "target-not-durable");
 }
+
+#[test]
+fn an_assumed_target_stays_assumed_until_it_is_chosen() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    // a record of an earlier version has no target fact
+    let meta = format!("refs/stw/changes/{id}/meta");
+    let mut doc: Value =
+        serde_json::from_str(&git(&fx.path, &["cat-file", "blob", &meta])).unwrap();
+    doc["facts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|fact| fact["k"] != "target");
+    let file = fx.path.join(".git/old-record");
+    fs::write(&file, doc.to_string()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&fx.path, &["update-ref", &meta, &blob]);
+    let assumed = || json(&fx.path, &["show", &id], 0)["change"]["target_assumed"].clone();
+    assert_eq!(assumed(), true);
+    commit(&ws, "work", "1\n", "work");
+    json(&fx.path, &["save", &id], 0);
+    assert_eq!(assumed(), true);
+    json(&fx.path, &["rebase", &id, "--onto", "main"], 0);
+    assert_eq!(assumed(), false);
+}

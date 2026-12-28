@@ -59,7 +59,7 @@ pub(super) fn describe(ctx: &Ctx, change: &Change) -> Result<Value> {
         "base": change.base()?.to_string(),
         "head": change.head.to_string(),
         "target": super::defaults::recorded(ctx, change)?,
-        "target_assumed": change.value("target").is_none(),
+        "target_assumed": change.facts("target").last().is_none_or(|fact| fact["why"] == "assumed"),
         "first_commit": change.value("first"),
         "predecessors": predecessors,
         "worktree": ctx.worktree_of(change).map(|p| p2s(&p)),
@@ -534,8 +534,17 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
             let _ = writeln!(text, "  {key:<15} {}", display_text(value));
         }
         if key == "topic" {
-            let assumed = if doc["target_assumed"] == true { " (assumed)" } else { "" };
-            let _ = writeln!(text, "  {:<15} {}{assumed}", "target", printable(doc["target"].as_str().unwrap_or_default()));
+            let assumed = if doc["target_assumed"] == true {
+                " (assumed)"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                text,
+                "  {:<15} {}{assumed}",
+                "target",
+                printable(doc["target"].as_str().unwrap_or_default())
+            );
             if let Some(line) = follows::line(&doc["follows"]) {
                 let _ = write!(text, "  {:<15} {line}", "follows");
                 if !doc["behind"].is_null() {
