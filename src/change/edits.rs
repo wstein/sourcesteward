@@ -32,7 +32,7 @@ enum Action {
     },
 }
 
-/// A hint can be pasted from the workspace root even for a submodule pin.
+/// Run the suggested command from the superproject root even for a submodule pin.
 pub(crate) fn restore_hint(path: &Path, name: &str, preview: bool) -> String {
     let mut command = format!("stw edits restore {name}");
     if preview {
