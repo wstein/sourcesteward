@@ -1,0 +1,336 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "DataRead": {
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Decision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "items": true,
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "nit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Nit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "category",
+        "decision",
+        "events",
+        "id",
+        "nit"
+      ],
+      "type": "object"
+    },
+    "Decision": {
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "replaced_by": {
+          "items": {
+            "$ref": "#/$defs/DecisionId"
+          },
+          "type": "array"
+        },
+        "replaces": {
+          "items": {
+            "$ref": "#/$defs/DecisionId"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "date",
+        "id",
+        "replaced_by",
+        "replaces",
+        "scope",
+        "source",
+        "status",
+        "text"
+      ],
+      "type": "object"
+    },
+    "DecisionId": {
+      "type": "string"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Nit": {
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/NitId"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "source": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "id",
+        "kind",
+        "private",
+        "repo",
+        "source",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "NitId": {
+      "type": "string"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/data-read.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "data read"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DataRead"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

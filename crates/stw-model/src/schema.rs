@@ -91,6 +91,17 @@ pub fn oplog_operations(closed: bool) -> Value {
     output::<history::Operations>("oplog operations", closed)
 }
 
+pub fn data_output(command: &str, closed: bool) -> Value {
+    match command {
+        "data list" => output::<data::DataList>(command, closed),
+        "data read" => output::<data::DataRead>(command, closed),
+        "data append" => output::<data::DataWrite>(command, closed),
+        "data fetch" => output::<data::DataWrite>(command, closed),
+        "data push" => output::<data::DataWrite>(command, closed),
+        _ => unreachable!(),
+    }
+}
+
 pub fn ci(closed: bool) -> Value {
     output::<Ci>("ci", closed)
 }
@@ -107,6 +118,13 @@ pub fn status(closed: bool) -> Value {
 
 pub fn files() -> Vec<(&'static str, Value)> {
     vec![
+        ("cli/5/data-list.json", data_output("data list", false)),
+        ("cli/5/data-read.json", data_output("data read", false)),
+        ("cli/5/data-append.json", data_output("data append", false)),
+        ("cli/5/data-fetch.json", data_output("data fetch", false)),
+        ("cli/5/data-push.json", data_output("data push", false)),
+        ("model/1/decision.json", generate::<data::Decision>(false)),
+        ("model/1/nit.json", generate::<data::Nit>(false)),
         ("model/1/commit.json", generate::<inspection::Commit>(false)),
         (
             "model/1/commit-brief.json",

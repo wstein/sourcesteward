@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "NitId": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/nit.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "$ref": "#/$defs/NitId"
+    },
+    "kind": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "private": {
+      "type": "boolean"
+    },
+    "repo": {
+      "$ref": "#/$defs/Repo"
+    },
+    "source": {
+      "type": "string"
+    },
+    "state": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "file",
+    "id",
+    "kind",
+    "private",
+    "repo",
+    "source",
+    "state",
+    "text"
+  ],
+  "title": "Nit",
+  "type": "object"
+}

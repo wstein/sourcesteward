@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "DecisionId": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/decision.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "by": {
+      "type": "string"
+    },
+    "date": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/DecisionId"
+    },
+    "replaced_by": {
+      "items": {
+        "$ref": "#/$defs/DecisionId"
+      },
+      "type": "array"
+    },
+    "replaces": {
+      "items": {
+        "$ref": "#/$defs/DecisionId"
+      },
+      "type": "array"
+    },
+    "scope": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "by",
+    "date",
+    "id",
+    "replaced_by",
+    "replaces",
+    "scope",
+    "source",
+    "status",
+    "text"
+  ],
+  "title": "Decision",
+  "type": "object"
+}
