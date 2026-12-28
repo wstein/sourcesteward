@@ -186,4 +186,6 @@ record!(Ci {
     read_at: Time, requests: usize, commits: Known<Vec<TestedCommit>>,
 });
 
+pub mod change;
+pub use change::{ChangeItem, ShowChange};
 pub mod schema;
