@@ -168,7 +168,7 @@ impl Message {
             to: self.to.clone(),
             at: Time::from_seconds(self.at)
                 .map_err(|_| Refusal::failed("invalid message timestamp"))?,
-            text: masked(&self.text),
+            text: self.text.clone(),
             change: self.change.clone().map(ChangeId),
             reply_to: self.reply_to.clone().map(MessageId),
             read_by: self.readers.iter().cloned().collect(),

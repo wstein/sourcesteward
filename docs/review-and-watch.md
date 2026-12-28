@@ -339,9 +339,10 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
   of an agent id, so the two cannot be confused. A broadcast does not reach its
   own sender. Quote the star in a shell.
 - **Output.** Every message names its sender (`message from X to Y`). Text lines are
-  indented behind `  | `, and control, invisible and direction characters are
-  escaped, also in JSON, so no line reads as output of `stw` or as a `Review:`
-  line. `stw data read messages ID` prints the stored JSON as it is.
+  indented behind `  | `. Terminal output escapes control, invisible and
+  direction characters so a line cannot pose as a `Review:` or command result.
+  The `text` field of a JSON message preserves the stored string. Escape it
+  for display when rendering a terminal view.
 - **Inbox.** Unread messages follow the review lines as
   `message ID from X: first line`; JSON adds `agent_messages` and leaves `items` as
   they are.
