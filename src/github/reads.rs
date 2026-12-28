@@ -448,6 +448,15 @@ enum Page {
     NotFound,
     Failed(String),
     Timeout(String),
+    Unreadable(String),
+}
+
+/// Some callers use partial lists. A commit class requires a complete list
+/// and the cause of the page that made the read fail.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListUse {
+    KeepItems,
+    RequireComplete,
 }
 
 impl Client {
@@ -492,7 +501,7 @@ impl Client {
         match status {
             200 => match resp.body_mut().with_config().limit(8 << 20).read_json::<Value>() {
                 Ok(v) => Page::Json(v),
-                Err(e) => Page::Failed(format!("GitHub API sent unreadable JSON for {path}: {e}")),
+                Err(e) => Page::Unreadable(format!("GitHub API sent unreadable JSON for {path}: {e}")),
             },
             404 => Page::NotFound,
             401 => Page::Denied(
@@ -522,17 +531,18 @@ impl Client {
         items_of: impl Fn(&Value) -> Option<&Vec<Value>>,
         parse: impl Fn(&Value, &Budget) -> Option<T>,
     ) -> Read<T> {
-        self.checked_list(path, budget, items_of, parse)
+        self.checked_list(path, budget, items_of, parse, ListUse::KeepItems)
             .unwrap_or_else(|e| Read::Failed(e.to_string()))
     }
 
-    /// Keep a deadline typed for CI. Other consumers use the list's failure text.
+    /// Keep the API failure typed on every page when the caller needs a complete list.
     fn checked_list<T>(
         &self,
         path: &str,
         budget: &Budget,
         items_of: impl Fn(&Value) -> Option<&Vec<Value>>,
         parse: impl Fn(&Value, &Budget) -> Option<T>,
+        use_for: ListUse,
     ) -> Result<Read<T>> {
         let per_page = budget.per_page.clamp(1, 100);
         let start = Instant::now();
@@ -547,6 +557,9 @@ impl Client {
                 break;
             }
             if start.elapsed() >= budget.time {
+                if use_for == ListUse::RequireComplete {
+                    return Err(Error::github_class(Class::Timeout, "time budget reached"));
+                }
                 incomplete = Some("time budget reached".into());
                 break;
             }
@@ -559,6 +572,20 @@ impl Client {
                 left.clamp(Duration::from_millis(1), Duration::from_secs(30)),
             ) {
                 Page::Json(v) => v,
+                Page::Unreadable(m) if use_for == ListUse::RequireComplete => {
+                    return Err(Error::github_class(Class::Unreadable, m));
+                }
+                Page::Timeout(m) if use_for == ListUse::RequireComplete => {
+                    return Err(Error::github_class(Class::Timeout, m));
+                }
+                Page::Denied(kind, _, message)
+                    if pages > 0 && use_for == ListUse::RequireComplete =>
+                {
+                    return Err(Error::github_class(
+                        kind.class(),
+                        format!("page {page}: {message}"),
+                    ));
+                }
                 other if pages == 0 => {
                     return Ok(match other {
                         Page::Denied(kind, status, message) => Read::Denied {
@@ -567,12 +594,15 @@ impl Client {
                             message,
                         },
                         Page::NotFound => Read::NotFound,
-                        Page::Failed(m) => Read::Failed(m),
+                        Page::Failed(m) | Page::Unreadable(m) => Read::Failed(m),
                         Page::Timeout(m) => return Err(Error::github_class(Class::Timeout, m)),
                         Page::Json(_) => unreachable!(),
                     })
                 }
-                Page::Timeout(m) | Page::Denied(_, _, m) | Page::Failed(m) => {
+                Page::Timeout(m)
+                | Page::Unreadable(m)
+                | Page::Denied(_, _, m)
+                | Page::Failed(m) => {
                     incomplete = Some(format!("page {page}: {m}"));
                     break;
                 }
@@ -664,6 +694,16 @@ impl Client {
 
     /// Check runs of one commit. A token without the Checks permission gives `Read::Denied`.
     pub fn check_runs(&self, slug: &str, sha: &str, budget: &Budget) -> Result<Read<CheckRun>> {
+        self.check_runs_for(slug, sha, budget, ListUse::KeepItems)
+    }
+
+    pub(crate) fn check_runs_for(
+        &self,
+        slug: &str,
+        sha: &str,
+        budget: &Budget,
+        use_for: ListUse,
+    ) -> Result<Read<CheckRun>> {
         Self::check_slug(slug)?;
         Self::check_sha(sha)?;
         self.checked_list(
@@ -677,6 +717,7 @@ impl Client {
                 v["check_runs"].as_array()
             },
             parse_check_run,
+            use_for,
         )
     }
 
@@ -687,6 +728,16 @@ impl Client {
         sha: &str,
         budget: &Budget,
     ) -> Result<Read<CommitStatus>> {
+        self.commit_statuses_for(slug, sha, budget, ListUse::KeepItems)
+    }
+
+    pub(crate) fn commit_statuses_for(
+        &self,
+        slug: &str,
+        sha: &str,
+        budget: &Budget,
+        use_for: ListUse,
+    ) -> Result<Read<CommitStatus>> {
         Self::check_slug(slug)?;
         Self::check_sha(sha)?;
         self.checked_list(
@@ -694,6 +745,7 @@ impl Client {
             budget,
             Value::as_array,
             parse_status,
+            use_for,
         )
     }
 
@@ -705,6 +757,16 @@ impl Client {
         slug: &str,
         sha: &str,
         budget: &Budget,
+    ) -> Result<Read<WorkflowRun>> {
+        self.workflow_runs_for(slug, sha, budget, ListUse::KeepItems)
+    }
+
+    pub(crate) fn workflow_runs_for(
+        &self,
+        slug: &str,
+        sha: &str,
+        budget: &Budget,
+        use_for: ListUse,
     ) -> Result<Read<WorkflowRun>> {
         Self::check_slug(slug)?;
         Self::check_sha(sha)?;
@@ -719,6 +781,7 @@ impl Client {
                 v["workflow_runs"].as_array()
             },
             parse_workflow_run,
+            use_for,
         )
     }
 
@@ -752,6 +815,7 @@ impl Client {
                 }
                 Page::Denied(kind, _, m) => return Err(Error::github_class(kind.class(), m)),
                 Page::Failed(m) => return Err(Error::github(m)),
+                Page::Unreadable(m) => return Err(Error::github_class(Class::Unreadable, m)),
                 Page::Timeout(m) => return Err(Error::github_class(Class::Timeout, m)),
                 Page::NotFound => return Err(Error::github("Actions runs: not found")),
             };
@@ -1072,7 +1136,7 @@ impl Client {
                     message,
                 },
                 Page::NotFound => ReadOne::NotFound,
-                Page::Failed(m) | Page::Timeout(m) => ReadOne::Failed(m),
+                Page::Failed(m) | Page::Timeout(m) | Page::Unreadable(m) => ReadOne::Failed(m),
             },
         )
     }

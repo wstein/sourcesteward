@@ -1111,3 +1111,101 @@ fn the_repository_response_distinguishes_rate_limits_from_missing_rights() {
         assert_eq!(v["commits"]["reason"], reason, "{v}");
     }
 }
+
+fn full_check_page() -> Value {
+    json!({"total_count":101, "check_runs":vec![cr(NEW,"completed",Some("success"));100]})
+}
+
+fn one_workflow() -> Value {
+    let run = run_of(
+        1,
+        1,
+        NEW,
+        "push",
+        "2026-11-17T10:00:00Z",
+        "completed",
+        Some("success"),
+    );
+    json!({"workflow_runs":[run], "total_count":1})
+}
+
+#[test]
+fn check_run_pages_keep_the_cause_of_a_failed_read() {
+    let fx = status_fixture();
+    for (bad_page, status, body, expected) in [
+        (2, 429, "{}", "rate-limited"),
+        (2, 403, "{}", "forbidden"),
+        (2, 401, "{}", "unauthorized"),
+        (1, 200, "{", "unreadable"),
+        (2, 200, "{", "unreadable"),
+        (2, 500, "{}", "failed"),
+    ] {
+        let api = FakeRoutes::start(move |path, query| {
+            let body = if path.ends_with("/check-runs") {
+                let target = format!("page={bad_page}");
+                if query.split('&').any(|p| p == target) {
+                    return (status, vec![], body.to_string());
+                }
+                full_check_page()
+            } else if path.ends_with("/actions/runs") {
+                one_workflow()
+            } else {
+                json!({"default_branch":"main"})
+            };
+            (200, vec![], body.to_string())
+        });
+        let o = stw(
+            &api.url,
+            Some(TOKEN),
+            &["ci", &path_str(&fx.path), "--json"],
+        );
+        let data = report(&o);
+        let c = &data["commits"]["value"][0];
+        assert_eq!(
+            c["class"]["reason"], expected,
+            "page {bad_page}, {status}: {data}"
+        );
+    }
+}
+
+#[test]
+fn a_deadline_after_the_first_check_run_page_keeps_its_class() {
+    use std::sync::{Arc, OnceLock};
+    use stw::{auth::TokenSource, ci, github::Client};
+
+    let client = Arc::new(OnceLock::<Client>::new());
+    let server = client.clone();
+    let api = FakeRoutes::start(move |path, _| {
+        let body = if path.ends_with("/check-runs") {
+            // Expire the deadline after request 1 has reached the endpoint.
+            server
+                .get()
+                .unwrap()
+                .arm_deadline(std::time::Duration::ZERO);
+            full_check_page()
+        } else if path.ends_with("/actions/runs") {
+            one_workflow()
+        } else {
+            json!({"default_branch":"main"})
+        };
+        (200, vec![], body.to_string())
+    });
+    let gh =
+        client.get_or_init(|| Client::with_base(TOKEN.into(), TokenSource::Env, api.url.clone()));
+    let doc = ci::document(
+        std::path::Path::new("."),
+        Some("test/fixture"),
+        Ok(gh),
+        &ci::Ask {
+            limit: 1,
+            all_jobs: false,
+        },
+        0,
+    );
+    let envelope = ci::report(&doc, stw_model::Repo(".".into()), None).unwrap();
+    let value = serde_json::to_value(envelope).unwrap();
+    assert_eq!(
+        value["data"]["commits"]["value"][0]["class"]["reason"], "time-budget",
+        "{value}"
+    );
+}

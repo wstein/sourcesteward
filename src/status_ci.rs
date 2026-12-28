@@ -14,7 +14,7 @@
 use crate::error::{Class, Error};
 use std::collections::BTreeMap;
 
-use crate::github::reads::{Budget, CheckRun, Denial, Read, WorkflowRun};
+use crate::github::reads::{Budget, CheckRun, Denial, ListUse, Read, WorkflowRun};
 use crate::github::Client;
 use crate::ready_check::check_class;
 
@@ -221,12 +221,12 @@ pub(crate) fn read_class(
 ) -> Result<(&'static str, &'static str, Option<Vec<WorkflowRun>>), Error> {
     let mut listed = None;
     let budget = Budget::default();
-    let direct = c.check_runs(slug, sha, &budget)?;
+    let direct = c.check_runs_for(slug, sha, &budget, ListUse::RequireComplete)?;
     let (runs, source) = match whole("check runs", direct) {
         Ok(runs) => (runs, VIA_CHECK_RUNS),
         Err(Gap::Other(m)) => return Err(m),
         Err(Gap::Forbidden) => {
-            let actions = c.workflow_runs(slug, sha, &budget)?;
+            let actions = c.workflow_runs_for(slug, sha, &budget, ListUse::RequireComplete)?;
             match whole("Actions runs", actions) {
                 Ok(runs) => {
                     let latest = latest_runs(&runs, sha);
@@ -240,7 +240,7 @@ pub(crate) fn read_class(
             }
         }
     };
-    let statuses = c.commit_statuses(slug, sha, &budget)?;
+    let statuses = c.commit_statuses_for(slug, sha, &budget, ListUse::RequireComplete)?;
     let statuses = match whole("commit statuses", statuses) {
         Ok(s) => s,
         Err(Gap::Forbidden) => {
