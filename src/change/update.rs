@@ -67,7 +67,9 @@ fn row(ctx: &Ctx, command: &str, mut doc: Value) -> Result<Value> {
         .ok_or_else(|| Refusal::failed("missing Change id in write report"))?
         .to_owned();
     // Recovery pins can outlive a record and a plain branch can own a pin.
-    let saved = if command == "change recover" {
+    let saved = if command == "change reconcile" && doc["state"] == "skipped" {
+        None
+    } else if command == "change recover" {
         ctx.load(&id).ok()
     } else {
         Some(ctx.load(&id)?)
