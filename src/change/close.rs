@@ -585,6 +585,7 @@ pub fn close(
     let recorded = stopped().and_then(|()| {
         let prior = change.status().to_string();
         let mut record = change.clone();
+        super::label::clear_owner_request(&mut record)?;
         record.add_fact("status", json!({"v": ending.status, "prior": prior}));
         let mut closed = json!({
             "status": ending.status, "expires_at": expires_at, "prior_status": prior,

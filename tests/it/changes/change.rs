@@ -1404,7 +1404,13 @@ fn check_owner_label_on_close(action: &str) {
         &["cat-file", "blob", &format!("refs/stw/recovery/{id}/meta")],
     );
     let stored: Value = serde_json::from_str(&meta).unwrap();
-    assert!(stored["facts"].as_array().unwrap().contains(added));
+    let facts = stored["facts"].as_array().unwrap();
+    assert!(facts.contains(added));
+    let removed = facts
+        .iter()
+        .find(|f| f["k"] == "label" && f["v"] == "needs-owner" && f["op"] == "rm")
+        .unwrap();
+    assert_eq!(removed["by"], "stw");
     if action == "abandon" {
         json(&fx.path, &["reopen", &id], 0);
         assert_eq!(

@@ -8,6 +8,7 @@ use super::{
     claim, local_review, open_change, require_open, Change, Ctx, Refusal, Report, Result, LIVE,
 };
 
+const NEEDS_OWNER: &str = "needs-owner";
 const MAX_LABELS: usize = 8;
 const MAX_FACTS: usize = 64;
 
@@ -153,6 +154,12 @@ fn change_labels(change: &mut Change, label: &str, add: bool, agent: &str) -> Re
     Ok(true)
 }
 
+/// Attribute an automatic removal to stw, independently of who closes the Change.
+pub(super) fn clear_owner_request(change: &mut Change) -> Result<()> {
+    change_labels(change, NEEDS_OWNER, false, "stw")?;
+    Ok(())
+}
+
 fn report(change: &Change, outcome: &'static str) -> Report {
     let state = change.labels();
     let labels = state.labels();
@@ -189,7 +196,7 @@ pub(super) fn run(
     let change = ctx.load(&cid)?;
     require_open(&change)?;
     let agent = claim::claim_agent(agent)?;
-    if label != "needs-owner"
+    if label != NEEDS_OWNER
         && agent != "human"
         && !local_review::label_owners(ctx, &cid)?.contains(&agent)
     {
