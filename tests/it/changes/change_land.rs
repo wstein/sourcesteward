@@ -228,8 +228,8 @@ fn the_tree_proof_refuses_a_file_in_place_of_a_parent_directory() {
     wcommit(&ws, "nested file");
     json(&ws, &["save"], 0);
     commit(&fx.path, "d", "target", "file in place of directory");
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "main"]);
-    let doc = json(&fx.path, &["land", &id, "--into", "o/r", "--dry-run"], 1);
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "main"]);
+    let doc = json(&fx.path, &["land", &id, "--into", "o/main", "--dry-run"], 1);
     assert_eq!(doc["error"]["code"], "not-landed", "{doc}");
 }
 
@@ -250,8 +250,12 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
     git(&fx.path, &["add", "-A"]);
     git(&fx.path, &["commit", "-qm", "also other"]);
     let check = |exit| {
-        git(&fx.path, &["update-ref", "refs/remotes/o/r", "main"]);
-        json(&fx.path, &["land", &id, "--into", "o/r", "--dry-run"], exit)
+        git(&fx.path, &["update-ref", "refs/remotes/o/main", "main"]);
+        json(
+            &fx.path,
+            &["land", &id, "--into", "o/main", "--dry-run"],
+            exit,
+        )
     };
     let before = std::time::Instant::now();
     let match_all = check(0);
@@ -281,12 +285,12 @@ fn the_tree_proof_checks_the_last_sibling_and_a_directory_in_place_of_a_file() {
 #[test]
 fn content_that_differs_is_not_taken_for_landed() {
     let fx = repo();
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
     let (id, ws) = start(&fx.path);
     commit(&ws, "one", "1\n", "one");
     let theirs = commit(&fx.path, "one", "other\n", "one");
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", &theirs]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", &theirs]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 
     // a mode change only
     let (id, ws) = start(&fx.path);
@@ -296,14 +300,14 @@ fn content_that_differs_is_not_taken_for_landed() {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(ws.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
     commit(&fx.path, "a", "a\nmore\n", "a");
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 
     // a removed file counts only when it is gone there
     let (id, ws) = start(&fx.path);
     git(&ws, &["rm", "-q", "a"]);
     wcommit(&ws, "rm");
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 
 #[test]
@@ -828,8 +832,8 @@ fn a_partial_landing_is_not_a_landing() {
     commit(&ws, "two", "2\n", "two");
     commit(&fx.path, "other", "o\n", "other");
     git(&fx.path, &["cherry-pick", &one]);
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 
 #[test]
@@ -846,8 +850,8 @@ fn a_merge_with_content_of_its_own_is_not_proved_by_patch_ids() {
     json(&ws, &["save"], 0);
     commit(&fx.path, "other", "o\n", "other");
     git(&fx.path, &["cherry-pick", &one, &side]);
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 
 #[test]
@@ -865,8 +869,8 @@ fn odd_file_names_are_compared_as_bytes() {
     fs::write(ws.join(" lead"), "y").unwrap();
     git(&ws, &["add", "-A"]);
     wcommit(&ws, "names");
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
     // the same content by another commit is proved
     fs::write(fx.path.join(latin1), "x").unwrap();
     fs::write(fx.path.join(" lead"), "y").unwrap();
@@ -981,8 +985,8 @@ fn a_head_of_unclear_origin_is_work_that_must_land() {
         &ws,
         &["update-ref", "-m", "frobnicate: something", "HEAD", &made],
     );
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 
     // unsaved work below a commit that HEAD only moved to
     let (id, ws, one) = change_with(&fx, "one");
@@ -999,7 +1003,7 @@ fn a_head_of_unclear_origin_is_work_that_must_land() {
         ],
     );
     git(&ws, &["reset", "-q", "--hard", &above]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 
     // no reflog at all
     let (id, ws, _) = change_with(&fx, "two");
@@ -1065,8 +1069,8 @@ fn a_mode_that_the_target_does_not_have_is_not_landed() {
     // the same content, the old mode
     commit(&fx.path, "a", "changed\n", "content only");
     commit(&fx.path, "other", "o\n", "other");
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 
 #[test]
@@ -1080,8 +1084,8 @@ fn a_mode_that_the_target_took_and_undid_is_not_landed() {
     git(&fx.path, &["cherry-pick", &work]);
     fs::set_permissions(fx.path.join("a"), fs::Permissions::from_mode(0o644)).unwrap();
     git(&fx.path, &["commit", "-qam", "mode back"]);
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 
 #[test]
@@ -1130,8 +1134,8 @@ fn a_title_that_says_fast_forward_is_work() {
         "1\n",
         "Fast-forward the cache, Already up to date",
     );
-    git(&fx.path, &["update-ref", "refs/remotes/o/r", "HEAD"]);
-    refused(&fx, &ws, &[&id, "--into", "o/r"], "not-landed");
+    git(&fx.path, &["update-ref", "refs/remotes/o/main", "HEAD"]);
+    refused(&fx, &ws, &[&id, "--into", "o/main"], "not-landed");
 }
 
 #[test]

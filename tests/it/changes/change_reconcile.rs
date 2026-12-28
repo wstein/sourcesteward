@@ -1,5 +1,6 @@
 //! `stw change reconcile`: an open change whose work reached the target without `stw change land` is closed
 //! as landed, on proof (an ancestor, or the same Stw-Id and the same patch for every commit) and nothing else.
+use super::change::retarget;
 use crate::common::FixtureCommand as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -226,7 +227,7 @@ fn a_dry_run_lists_and_writes_nothing() {
 }
 
 #[test]
-fn an_explicit_target_replaces_the_default() {
+fn an_explicit_target_cannot_replace_the_stored_one() {
     let (fx, _bare) = with_origin();
     git(&fx.path, &["branch", "release"]);
     let (id, ws) = start(&fx.path);
@@ -236,6 +237,9 @@ fn an_explicit_target_replaces_the_default() {
     let doc = json(&fx.path, &["reconcile", &id], 0);
     assert_eq!(row(&doc, &id)["state"], "open", "{doc}");
     let doc = json(&fx.path, &["reconcile", &id, "--into", "release"], 0);
+    assert_eq!(row(&doc, &id)["code"], "target-differs", "{doc}");
+    retarget(&fx.path, &id, "release");
+    let doc = json(&fx.path, &["reconcile", &id], 0);
     let one = row(&doc, &id);
     assert_eq!(one["state"], "reconciled", "{doc}");
     assert_eq!(one["target_ref"], "refs/heads/release");
@@ -243,21 +247,15 @@ fn an_explicit_target_replaces_the_default() {
 }
 
 #[test]
-fn without_a_default_branch_nothing_is_guessed() {
+fn the_stored_target_needs_no_head_of_a_remote() {
     let fx = repo();
     let (id, ws) = start(&fx.path);
     let head = work(&fx, &id, &ws, "one", "one\n");
     ff_main(&fx, &head);
-    let before = state(&fx);
     let doc = json(&fx.path, &["reconcile"], 0);
     let one = row(&doc, &id);
-    assert_eq!(one["state"], "skipped", "{doc}");
-    assert_eq!(one["code"], "no-default-branch", "{doc}");
-    assert_eq!(state(&fx), before);
-    assert_eq!(status_of(&fx, &id), "open");
-    // naming the target does it
-    let doc = json(&fx.path, &["reconcile", "--into", "main"], 0);
-    assert_eq!(row(&doc, &id)["state"], "reconciled", "{doc}");
+    assert_eq!(one["state"], "reconciled", "{doc}");
+    assert_eq!(one["target_ref"], "refs/heads/main", "{doc}");
 }
 
 #[test]

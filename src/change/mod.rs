@@ -459,8 +459,8 @@ fn execute(
         Some(ChangeCommand::Resolve { id, done, abort }) => {
             restack::resolve(&ctx, &id, done, abort)
         }
-        Some(ChangeCommand::Reconcile { ids, dry_run }) => {
-            reconcile::run(&ctx, &ids, reconcile::Options { dry_run })
+        Some(ChangeCommand::Reconcile { ids, into, dry_run }) => {
+            reconcile::run(&ctx, &ids, reconcile::Options { into, dry_run })
         }
         Some(ChangeCommand::BackfillRecords {
             into,

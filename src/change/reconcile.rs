@@ -20,6 +20,7 @@ use crate::patch_id::{commit_patch_key, PatchKey};
 use crate::repo::{is_ancestor, range_commits};
 
 pub struct Options {
+    pub into: Option<String>,
     pub dry_run: bool,
 }
 
@@ -166,7 +167,7 @@ fn evidence(ctx: &Ctx, change: &Change, base: ObjectId, tip: ObjectId) -> Result
 }
 
 /// One change. A refusal that is no `interrupted` becomes a warning of the row (the caller).
-fn examine(ctx: &Ctx, cid: &str, dry_run: bool) -> Result<Row> {
+fn examine(ctx: &Ctx, cid: &str, into: Option<&str>, dry_run: bool) -> Result<Row> {
     let _lock = if dry_run { None } else { Some(ctx.lock(cid)?) };
     let change = ctx.load(cid)?;
     if change.closed {
@@ -202,7 +203,10 @@ fn examine(ctx: &Ctx, cid: &str, dry_run: bool) -> Result<Row> {
             "the saved head is not the one work head of the change",
         ));
     }
-    let targets = &[super::defaults::landing(ctx, &change, None)?];
+    let mut targets = vec![super::defaults::landing(ctx, &change, into)?];
+    if into.is_none() {
+        targets.extend(super::defaults::published_target(ctx, &targets[0]));
+    }
     let base = change.base()?;
     let mut chosen = None;
     let mut best: Option<(String, Evidence)> = None;
@@ -314,7 +318,7 @@ fn reconcile(ctx: &Ctx, ids: &[String], options: &Options) -> Result<(Vec<Row>, 
     let mut rows = Vec::new();
     let mut reconciled = 0;
     for cid in &cids {
-        let row = match examine(&ctx, cid, options.dry_run) {
+        let row = match examine(&ctx, cid, options.into.as_deref(), options.dry_run) {
             Ok(row) => row,
             Err(refusal) if refusal.code == "interrupted" => return Err(refusal),
             Err(refusal) => Row::because(cid, "skipped", refusal.code, refusal.message),
@@ -375,6 +379,7 @@ pub(crate) fn sync_run(dir: &Path) -> usize {
         return 0;
     };
     let options = Options {
+        into: None,
         dry_run: false,
     };
     reconcile(&ctx, &[], &options).map_or(0, |(_, reconciled)| reconciled)

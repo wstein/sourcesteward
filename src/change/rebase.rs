@@ -599,8 +599,19 @@ pub(super) fn run(
     let look = format!("stw change show {cid}");
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
-    let destination = onto.map(|name| super::defaults::branch(ctx, name)).transpose()?;
-    let retarget = destination.as_deref().filter(|name| change.value("target") != Some(*name));
+    let destination = onto
+        .map(|name| super::defaults::chosen(ctx, &change, name))
+        .transpose()?
+        .flatten();
+    let retarget = destination.as_deref().filter(|name| {
+        change.value("target") != Some(*name)
+            || change
+                .facts("target")
+                .last()
+                .is_some_and(|fact| fact["why"] == "assumed")
+    });
+    let moves_target = retarget
+        .is_some_and(|name| super::defaults::recorded(ctx, &change).ok().as_deref() != Some(name));
     let target = onto_target(ctx, &change, onto)?;
     let tip = ctx.reference(&target.refname)?.ok_or_else(|| {
         Refusal::new(
@@ -705,7 +716,10 @@ pub(super) fn run(
     }
     // a fresh handle: it reads the records that were just written
     let fresh = Ctx::open(&ctx.top)?;
-    if let Some(row) = retarget.is_none().then(|| super::local_review::carry_after_rewrite(&fresh, cid)).flatten() {
+    if let Some(row) = (!moves_target)
+        .then(|| super::local_review::carry_after_rewrite(&fresh, cid))
+        .flatten()
+    {
         report.text.push_str(&super::carry_line(&row));
         report.field("carry", row);
     }

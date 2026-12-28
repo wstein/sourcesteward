@@ -3043,7 +3043,7 @@ Arguments:
 
 Options:
       --into <BRANCH>
-          Target branch or full ref [default: the branch that origin/HEAD names; a remote-tracking branch is only proved]
+          The target of the Change or a remote-tracking copy of it, which is only proved [default: both]
 
       --dry-run
           Show what would be closed and write nothing

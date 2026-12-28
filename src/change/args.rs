@@ -299,6 +299,9 @@ pub(super) enum ChangeCommand {
     Reconcile {
         /// Change ids or unique prefixes of at least 4 characters [default: every open change]
         ids: Vec<String>,
+        /// The target of the Change or a remote-tracking copy of it, which is only proved [default: both]
+        #[arg(long, value_name = "BRANCH")]
+        into: Option<String>,
         /// Show what would be closed and write nothing
         #[arg(long)]
         dry_run: bool,
