@@ -42,10 +42,17 @@ root, missing = Path(sys.argv[1]), sys.argv[2]
 
 def read(mode):
     doc = json.loads((root / f"{mode}.json").read_text())
-    assert doc["schema_version"] == 2, doc["schema_version"]
-    by_slug = {repo["slug"]: repo["open_issues"] for repo in doc["repos"]}
+    assert doc["schema_version"] == 5, doc["schema_version"]
+    assert doc["command"] == "status" and doc["outcome"] == "shown", doc
+    repos = doc["data"]["repos"]
+    by_slug = {}
+    for repo in repos:
+        issues = repo["issues"]
+        assert issues["state"] == "ok", (repo["repo"], issues)
+        by_slug[repo["github"]] = issues["value"]
+    assert len(by_slug) == len(repos), repos
     text = (root / f"{mode}.txt").read_text()
-    expected = sorted(issue["number"] for listed in by_slug.values() for issue in listed["issues"])
+    expected = sorted(issue["number"] for listed in by_slug.values() for issue in listed["items"])
     displayed = sorted(map(int, re.findall(r"(?m)^\s+#(\d+) .*labels:", text)))
     assert expected == displayed, (mode, expected, displayed)
     return by_slug, text
@@ -58,8 +65,9 @@ assert set(partial) == healthy | {missing}, partial.keys()
 assert all(listed["coverage"] == "complete" for listed in full.values())
 for slug in sorted(healthy):
     assert partial[slug]["coverage"] == "complete", partial[slug]
-    assert partial[slug]["issues"] == full[slug]["issues"], slug
+    assert partial[slug]["items"] == full[slug]["items"], slug
 assert partial[missing]["coverage"] == "incomplete", partial[missing]
-assert partial[missing]["error"] and "open issues: incomplete" in text, text
+assert partial[missing]["items"] == [], partial[missing]
+assert re.search(r"open issues: incomplete \([^)]+\)", text), text
 print("PASS: terminal and JSON agree for all Gitlinks; one unavailable repository leaves the others complete")
 PY
