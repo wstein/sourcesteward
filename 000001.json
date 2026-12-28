@@ -1,0 +1,20 @@
+{
+  "changelog": {
+    "text": "sync protects hidden edits to fast-forward paths marked assume-unchanged or skip-worktree and keeps excluded files absent."
+  },
+  "commits": [
+    "cbfb3c6f60f8a7054406a26dbd75c4ab5476f695",
+    "e08ef9da81f67fe0da55d6fd6973d37d1dbd56e4",
+    "8ab1baaf7d412ed9d05681dd74671612afe3887e",
+    "739bd46e1e695e9208ac86bcb64bbbc8b1844a74",
+    "f6dc409d883e79672a43e4a488d812f1847333a3"
+  ],
+  "head": "cbfb3c6f60f8a7054406a26dbd75c4ab5476f695",
+  "id": "YED82B9XYT63V",
+  "review": {
+    "head": "cbfb3c6f60f8a7054406a26dbd75c4ab5476f695",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
