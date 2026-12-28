@@ -496,26 +496,41 @@ fn send(
     Ok(report)
 }
 
-/// Add the read mark of `agent`; false when it is there already.
-fn mark(ctx: &Ctx, message: &str, agent: &str) -> Result<bool> {
+/// Lock the read mark against the tip checked in this attempt. A concurrent reader
+/// changes that tip and requires a fresh event and parent, also while waiting for JSON.
+fn prepare_mark<'a>(
+    ctx: &'a Ctx,
+    message: &str,
+    agent: &str,
+) -> Result<Option<impl FnOnce() -> Result<()> + 'a>> {
     let name = data::record_ref(CATEGORY, message)?;
     retried(|| {
-        // the tip is read again in every try; the update is a compare and swap on the tip it was staged on
         let update = data::stage_append(
             ctx,
             CATEGORY,
             message,
             &json!({"by": agent, "at": super::store::now()}),
         )?;
-        let old = update
+        let tip = update
             .1
             .ok_or_else(|| Refusal::failed(format!("{name} vanished")))?;
-        if events(ctx, old)?.iter().skip(1).any(|e| e["by"] == agent) {
-            return Ok(false);
+        if events(ctx, tip)?
+            .iter()
+            .skip(1)
+            .any(|event| event["by"] == agent)
+        {
+            return Ok(None);
         }
-        ctx.update_refs_for(std::slice::from_ref(&update), "message")?;
-        Ok(true)
+        ctx.prepare_updates(&[update], "message", None).map(Some)
     })
+}
+
+/// Add a single read mark immediately after its text was delivered.
+fn mark(ctx: &Ctx, message: &str, agent: &str) -> Result<()> {
+    if let Some(publish) = prepare_mark(ctx, message, agent)? {
+        publish()?;
+    }
+    Ok(())
 }
 
 fn write_data(ctx: &Ctx, rows: &[&Message]) -> Result<Value> {
@@ -723,6 +738,79 @@ fn locks(ctx: &Ctx, message: &str) -> String {
         .collect()
 }
 
+/// The newline and the final flush are part of delivery. Until both succeed,
+/// dropping the closure releases the locks without publishing any read mark.
+fn deliver_receipt(
+    output: &mut impl Write,
+    line: &[u8],
+    publish: impl FnOnce(),
+) -> std::io::Result<()> {
+    output.write_all(line)?;
+    output.write_all(b"\n")?;
+    output.flush()?;
+    publish();
+    Ok(())
+}
+
+/// Hold the leases on all available messages while the complete answer is flushed.
+/// A racing read mark is reloaded during preparation. Each lease is independent:
+/// an unavailable ref leaves that message unread without holding back the others.
+fn read_json(
+    ctx: &Ctx,
+    wanted: &[&Message],
+    agent: &str,
+    warnings: Vec<String>,
+    failed: &mut Vec<String>,
+    output: &mut impl Write,
+) -> Result<std::io::Result<()>> {
+    let mut report = Report::new("done");
+    report.field("data", write_data(ctx, wanted)?);
+    report.field("warnings", json!(warnings));
+    let mut pending = Vec::new();
+    let mut unique = BTreeSet::new();
+    for message in wanted {
+        if !unique.insert(&message.id) || message.readers.contains(agent) {
+            continue;
+        }
+        match prepare_mark(ctx, &message.id, agent) {
+            Ok(Some(publish)) => pending.push((&message.id, publish)),
+            Ok(None) => {}
+            Err(failure) => failed.push(mark_failure(ctx, &message.id, &failure)),
+        }
+    }
+    if !pending.is_empty() {
+        report.writes = vec!["local-refs"];
+    }
+    let (mut doc, _) = change_document("message read", Ok(report), super::shortid::take_notes());
+    if !failed.is_empty() {
+        doc.outcome = stw_model::Outcome::Failed;
+        doc.error = Some(stw_model::Error {
+            code: "read-incomplete".into(),
+            message: failed.join("\n"),
+            repo: Some(crate::output::model_repo(&ctx.repo)?),
+            next: vec![stw_model::Next {
+                command: "stw message list".into(),
+                why: "find messages whose read marks could not be saved".into(),
+            }],
+        });
+    }
+    let line = serde_json::to_vec(&doc).expect("message read serializes");
+    Ok(deliver_receipt(output, &line, || {
+        for (id, publish) in pending {
+            if let Err(failure) = publish() {
+                failed.push(mark_failure(ctx, id, &failure));
+            }
+        }
+    }))
+}
+
+fn mark_failure(ctx: &Ctx, id: &str, failure: &Refusal) -> String {
+    format!(
+        "message {id} was shown but not marked as read and will appear again: {}{}",
+        failure.message,
+        locks(ctx, id)
+    )
+}
 /// `stw message read`. A message is marked as read only after it was written out and flushed, so that an interrupted
 /// run shows it again and never hides it: better shown twice than lost. In text each message is written and then
 /// marked; the JSON document is written as a whole before the first mark. A mark that fails does not stop the others.
@@ -738,29 +826,15 @@ fn read(ctx: &Ctx, ids: &[String], all: bool, agent: &str, json_output: bool) ->
             .collect::<Result<_>>()?
     };
     let mut failed = Vec::new();
-    let mut add_mark = |message: &Message| {
-        if let Err(refusal) = mark(ctx, &message.id, agent) {
-            failed.push(format!(
-                "message {} was shown but not marked as read and will appear again: {}{}",
-                message.id,
-                refusal.message,
-                locks(ctx, &message.id)
-            ));
-        }
-    };
     let written = if json_output {
-        let writes: &[&str] = if wanted.iter().any(|n| !n.readers.contains(agent)) {
-            &["local-refs"]
-        } else {
-            &[]
-        };
-        let mut report = Report::new("done");
-        report.writes = writes.to_vec();
-        report.field("data", write_data(ctx, &wanted)?);
-        report.field("warnings", json!(warnings));
-        let (doc, _) = change_document("message read", Ok(report), super::shortid::take_notes());
-        let doc = serde_json::to_string(&doc).expect("message read is JSON");
-        emit(&format!("{doc}\n")).map(|()| wanted.iter().for_each(|n| add_mark(n)))
+        read_json(
+            ctx,
+            &wanted,
+            agent,
+            warnings,
+            &mut failed,
+            &mut std::io::stdout().lock(),
+        )?
     } else {
         (|| {
             for warning in &warnings {
@@ -771,7 +845,9 @@ fn read(ctx: &Ctx, ids: &[String], all: bool, agent: &str, json_output: bool) ->
             }
             for message in &wanted {
                 emit(&message.render(None))?;
-                add_mark(message);
+                if let Err(failure) = mark(ctx, &message.id, agent) {
+                    failed.push(mark_failure(ctx, &message.id, &failure));
+                }
             }
             emit(&format!("{NOTICE}\n"))
         })()
@@ -911,6 +987,35 @@ mod tests {
         assert_eq!(pauses.len(), 1);
         assert!(pauses[0] >= Duration::from_millis(500));
         assert_eq!(result.err().unwrap().code, "failed");
+    }
+
+    #[test]
+    fn closing_the_output_on_the_last_byte_never_publishes_a_mark() {
+        let doc = br#"{"message":"shown"}"#;
+        let mut published = false;
+        let mut buffer = vec![0; doc.len()];
+        let result = deliver_receipt(&mut buffer.as_mut_slice(), doc, || published = true);
+        assert!(result.is_err());
+        assert_eq!(buffer, doc);
+        assert!(!published);
+
+        struct LostFlush;
+        impl Write for LostFlush {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let result = deliver_receipt(&mut LostFlush, doc, || published = true);
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
+        assert!(!published);
+
+        let mut complete = Vec::new();
+        deliver_receipt(&mut complete, doc, || published = true).unwrap();
+        assert_eq!(complete, [doc.as_slice(), b"\n"].concat());
+        assert!(published);
     }
 
     #[test]

@@ -491,6 +491,34 @@ fn a_second_read_adds_no_mark() {
 }
 
 #[test]
+fn a_double_id_gets_one_lease_and_no_locked_message_is_reported_as_written() {
+    let fx = fixture();
+    let id = send(&fx.path, "writer", "reader", "once");
+    let lock = fx
+        .path
+        .join(".git/refs/stw/data/messages")
+        .join(format!("{id}.lock"));
+    std::fs::write(&lock, "busy").unwrap();
+    let doc = message(&fx.path, &["read", "--as", "reader", &id], 1);
+    assert_eq!(doc["outcome"], "failed");
+    assert_eq!(doc["error"]["code"], "read-incomplete");
+    assert_eq!(doc["writes"], serde_json::json!([]));
+    assert_eq!(doc["data"]["items"][0]["messages"][0]["text"], "once");
+    assert_eq!(events_of(&fx.path, &id), 1);
+    std::fs::remove_file(lock).unwrap();
+    let retried = message(&fx.path, &["read", "--as", "reader", &id, &id], 0);
+    assert_eq!(retried["outcome"], "done");
+    assert_eq!(
+        retried["data"]["items"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(events_of(&fx.path, &id), 2);
+}
+
+#[test]
 fn a_mark_that_cannot_be_written_stops_neither_the_output_nor_the_other_marks() {
     let fx = fixture();
     for body in ["alpha", "beta", "gamma"] {
@@ -524,6 +552,10 @@ fn a_mark_that_cannot_be_written_stops_neither_the_output_nor_the_other_marks() 
         }
         if json_output {
             let doc: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(doc["outcome"], "failed", "{doc}");
+            assert_eq!(doc["error"]["code"], "read-incomplete", "{doc}");
+            assert!(doc["error"]["message"].as_str().unwrap().contains(&ids[1]));
+            assert_eq!(doc["writes"], serde_json::json!(["local-refs"]));
             assert_eq!(
                 doc["data"]["items"][0]["messages"]
                     .as_array()

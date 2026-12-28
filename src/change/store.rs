@@ -384,6 +384,19 @@ impl Ctx {
         checked_out_branch: Option<&str>,
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        let publish = self.prepare_updates(updates, operation, checked_out_branch)?;
+        before_commit()?;
+        publish()
+    }
+
+    /// Keep the locks on the compared tips until the caller publishes them.
+    /// Dropping the returned function rolls back the prepared transaction.
+    pub(super) fn prepare_updates<'a>(
+        &'a self,
+        updates: &[RefUpdate],
+        operation: &'a str,
+        checked_out_branch: Option<&str>,
+    ) -> Result<impl FnOnce() -> Result<()> + 'a> {
         let mut edits = Vec::with_capacity(updates.len());
         for (name, old, new) in updates {
             // gix splits a dereferenced HEAD edit into a log-only HEAD edit
@@ -418,25 +431,25 @@ impl Ctx {
         }
         let wait = gix::lock::acquire::Fail::AfterDurationWithBackoff(Duration::from_millis(500));
         let committer = self.repo.committer().transpose()?;
-        let store = self.repo.refs.clone();
-        let moved = |why: String| {
+        let failure = move |detail: String| {
             Refusal::new(
                 "moved-since",
-                format!("the refs of the {operation} were not written: {why}"),
+                format!("the refs of the {operation} were not written: {detail}"),
                 format!("stw {operation}"),
             )
         };
-        let done = store
+        let locked = self
+            .repo
+            .refs
             .transaction()
             .prepare(edits, wait, wait)
-            .map_err(|e| moved(e.to_string()))
-            .and_then(|t| {
-                before_commit()?;
-                t.commit(committer)
-                    .map(|_| ())
-                    .map_err(|e| moved(e.to_string()))
-            });
-        done
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(move || {
+            locked
+                .commit(committer)
+                .map(|_| ())
+                .map_err(|e| failure(e.to_string()))
+        })
     }
 
     /// The git dir of a worktree at `ws`, only when it lies directly below `<common>/worktrees`: a folder

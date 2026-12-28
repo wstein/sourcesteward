@@ -327,7 +327,11 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
   Use `--timeout 0` for one check or a duration such as `30s` or `1m30s` for a time limit.
   When the time is up, the command exits 4 with `timeout` and a next step.
 - **A read mark follows the output.** `read` writes and flushes a message and
-  marks it then (`--json`: the whole document first), so an interrupted run shows
+  marks it then. With `--json` the command reserves a mark for each writable message.
+  It includes reservation errors in `error` with outcome `failed` and lists
+  `local-refs` only for reserved updates. It publishes these updates only after
+  flushing the complete JSON document. A later filesystem error at publication
+  is reported on stderr and by the exit code. An interrupted run shows
   a message again rather than hiding it. When the output cannot be written or a
   mark fails (for instance a stale lock file, which the error names; tried for
   about 3 seconds), the command says so on standard error and exits 1; the other
