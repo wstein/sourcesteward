@@ -1818,7 +1818,20 @@ fn restack_done_replays_work_saved_above_the_markers_in_any_member() {
             "{opened}"
         );
         super::change_resolve::solve(&a_ws, "lower", "solved\n");
+        let saved = all.map(|(id, _)| {
+            git(
+                &fx.path,
+                &["rev-parse", &format!("refs/stw/changes/{id}/head")],
+            )
+        });
         let done = change(&fx.path, &["resolve", &a, "--done"], 0);
+        let rows = done["data"]["items"][0]["changes"].as_array().unwrap();
+        assert_eq!(rows.len(), all.len(), "{done}");
+        for (idx, (id, ws)) in all.iter().enumerate() {
+            assert_eq!(rows[idx]["change"], **id);
+            assert_eq!(rows[idx]["before"], saved[idx]);
+            assert_eq!(rows[idx]["after"], git(ws, &["rev-parse", "HEAD"]));
+        }
         for (index, (id, ws)) in all.iter().enumerate() {
             assert_eq!(git(ws, &["show", "HEAD:lower"]), "solved", "{own} {done}");
             assert_eq!(ws.join("later").exists(), index >= own, "{id} {done}");

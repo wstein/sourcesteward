@@ -2243,6 +2243,8 @@ fn finish(
     note: &Value,
     continuation: Option<super::restack::Continuation>,
 ) -> Result<Report> {
+    let previous_head = change.head;
+    let mut above_heads = Vec::new();
     let mut operation = None;
     let left_behind = continuation
         .as_ref()
@@ -2271,6 +2273,7 @@ fn finish(
             journal::kill_point("resolve-after-restore");
         }
         if let Some(above) = continuation {
+            above_heads.extend(above.moved_heads().map(|(id,old,new)| json!({"id":id,"previous_head":old.to_string(),"new_head":new.to_string()})));
             operation = Some(above.finish(ctx, &change, new, &note["done"])?);
         } else {
             let (_, saved) = stand::journaled(ctx, &change, new, &worktree.path, || {
@@ -2333,6 +2336,9 @@ fn finish(
         let _ = writeln!(report.text, "{what} kept in {kept}: git show {kept}");
     }
     report.field("id", json!(cid));
+    report.field("previous_head", json!(previous_head.to_string()));
+    report.field("new_head", json!(new.to_string()));
+    report.field("above", json!(above_heads));
     report.field("head", json!(change.head.to_string()));
     report.field("kept", json!(kept.map(|id| id.to_string())));
     let mut pending = oldest(&fresh, &change)?;

@@ -152,7 +152,11 @@ pub(super) fn project(ctx: &Ctx, command: &str, preview: bool, report: &mut Repo
             changes.push(row(ctx, command, step.clone())?);
         }
     } else if !branch && !command.starts_with("change hook ") {
+        let above = doc["above"].take();
         changes.push(row(ctx, command, doc.take())?);
+        for moved in above.as_array().into_iter().flatten() {
+            changes.push(row(ctx, command, moved.clone())?);
+        }
     }
     let mut item = json!({"repo":repo,"dry_run":dry_run,"changes":changes});
     if command == "change reconcile" {

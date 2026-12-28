@@ -612,6 +612,10 @@ fn a_conflict_is_opened_solved_and_taken_back() {
         .as_str()
         .unwrap()
         .to_string();
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["before"], conflicted,
+        "{done}"
+    );
     assert_ne!(new, conflicted);
     assert_eq!(
         (head(&ws), saved_head(&fx, &id)),

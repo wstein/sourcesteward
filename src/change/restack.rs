@@ -1278,6 +1278,13 @@ pub(super) fn continue_above(
 }
 
 impl Continuation {
+    pub(super) fn moved_heads(&self) -> impl Iterator<Item = (&str, ObjectId, ObjectId)> {
+        self.members
+            .iter()
+            .filter(|m| m.change.head != m.head)
+            .map(|m| (m.change.id.as_str(), m.change.head, m.head))
+    }
+
     pub(super) fn plan(&mut self, ctx: &Ctx, mem: &gix::Repository, new: ObjectId) -> Result<()> {
         replay_above(ctx, mem, new, &mut self.members, false)?;
         preflight(ctx, mem, &self.members)?;
