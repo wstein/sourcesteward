@@ -349,7 +349,14 @@ fn a_command_that_writes_refuses_a_prefix_that_only_the_open_first_rule_resolves
             message.contains("the full id XZ88V3Y8QCZV or the longer prefix XZ88V3Y8Q"),
             "{args:?}: {message}"
         );
-        assert!(doc["notices"] == serde_json::json!([]), "{args:?}: {doc}");
+        assert!(
+            if doc["schema_version"] == 5 {
+                doc["notices"] == serde_json::json!([])
+            } else {
+                doc.get("notes").is_none()
+            },
+            "{args:?}: {doc}"
+        );
         assert_eq!(super::change::state(&fx), before, "{args:?} wrote");
     }
 }
@@ -371,7 +378,11 @@ fn a_full_id_and_a_prefix_without_a_closed_match_still_reach_the_command() {
             );
             assert_ne!(doc["error"]["code"], "bad-id", "{args:?} {typed}: {doc}");
             assert!(
-                doc["notices"] == serde_json::json!([]),
+                if doc["schema_version"] == 5 {
+                    doc["notices"] == serde_json::json!([])
+                } else {
+                    doc.get("notes").is_none()
+                },
                 "{args:?} {typed}: {doc}"
             );
         }

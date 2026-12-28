@@ -88,7 +88,7 @@ fn after_undo_and_a_new_commit_land_sees_one_work_head() {
         json(&fx.path, &["save", &id], 0);
         let plan = json(&fx.path, &["land", &id, "--into", "main", "--dry-run"], 0);
         assert_eq!(
-            plan["data"]["items"][0]["changes"][0]["work_heads"],
+            plan["data"]["items"][0]["changes"][0]["landing"]["work_heads"],
             serde_json::json!([head(&ws)]),
             "{folded}: {plan}"
         );
@@ -316,7 +316,7 @@ fn an_amend_undone_and_redone_leaves_one_work_head() {
         json(&fx.path, &["save", &id], 0);
         let plan = json(&fx.path, &["land", &id, "--into", "main", "--dry-run"], 0);
         assert_eq!(
-            plan["data"]["items"][0]["changes"][0]["work_heads"],
+            plan["data"]["items"][0]["changes"][0]["landing"]["work_heads"],
             serde_json::json!([head(&ws)]),
             "{redo}: {plan}"
         );

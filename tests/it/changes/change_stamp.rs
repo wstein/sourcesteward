@@ -131,7 +131,7 @@ fn land_refuses_a_foreign_trailer_and_names_the_fix() {
     let doc = json(&fx.path, &["land", &id], 1);
     refused(&doc, "foreign-change-trailer");
     assert!(
-        doc["error"]["next"]
+        doc["error"]["next"][0]["command"]
             .as_str()
             .is_some_and(|n| n.starts_with("stw change")),
         "{doc}"
@@ -206,7 +206,7 @@ fn land_refuses_a_commit_without_trailer_and_names_save() {
         let doc = json(&fx.path, &args, 1);
         refused(&doc, "missing-change-trailer");
         assert_eq!(
-            doc["error"]["next"],
+            doc["error"]["next"][0]["command"],
             format!("stw change save {id}"),
             "{doc}"
         );
@@ -354,7 +354,7 @@ fn land_and_prepare_refuse_a_commit_without_trailer_that_a_ref_points_at() {
         let doc = json(&fx.path, &["land", &id], 1);
         refused(&doc, "missing-change-trailer");
         assert_eq!(
-            doc["error"]["next"],
+            doc["error"]["next"][0]["command"],
             format!("stw change save {id}"),
             "{doc}"
         );
