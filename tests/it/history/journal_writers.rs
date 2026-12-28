@@ -214,3 +214,38 @@ fn a_run_without_a_change_writes_no_record() {
     assert!(records(&fx).is_empty(), "a plan writes no journal");
     assert!(!fx.r.join(".git/stw/journal").exists());
 }
+
+#[test]
+fn the_journal_records_the_original_actor_and_old_records_stay_unknown() {
+    let fx = Fx::on_topic();
+    fx.commit1("a.txt", "old\n", "feat: base");
+    fx.stage(&[("a.txt", Some("new\n"))]);
+    let plan = fx.stw(&["change", "absorb", "--json"]);
+    let doc: Value = serde_json::from_str(&plan.out).unwrap();
+    let result = fx.stw_at(
+        &fx.r,
+        &[
+            "change",
+            "absorb",
+            "--json",
+            "--apply",
+            "--plan-sum",
+            doc["plan_sum"].as_str().unwrap(),
+        ],
+        &[("STW_ACTOR", "agent-a")],
+    );
+    assert_eq!(result.rc, 0, "{}", result.err);
+    let mut raw = records(&fx).pop().unwrap();
+    assert_eq!(raw["by"], "agent-a");
+    let id = raw["id"].as_str().unwrap().to_owned();
+    let parse = |raw: &Value| {
+        stw::journal::Record::parse(&raw.to_string(), &id)
+            .unwrap()
+            .to_json()
+    };
+    assert_eq!(parse(&raw)["by"], "agent-a");
+    raw.as_object_mut().unwrap().remove("by");
+    assert_eq!(parse(&raw)["by"], Value::Null);
+    raw["by"] = serde_json::json!("untrusted\nname");
+    assert_eq!(parse(&raw)["by"], Value::Null);
+}

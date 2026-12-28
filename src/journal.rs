@@ -292,6 +292,8 @@ pub fn is_oid(s: &str) -> bool {
 pub struct Record {
     pub id: String,
     pub command: String,
+    /// Original caller, absent from records written before 0.8. A resumption never takes ownership.
+    pub by: Option<String>,
     pub args: Vec<String>,
     pub started: String,
     pub started_us: u64,
@@ -307,7 +309,7 @@ pub struct Record {
 
 impl Record {
     pub fn to_json(&self) -> Value {
-        json!({"type": "operation", "schema_version": if self.is_run() {2} else {1}, "id": self.id, "command": self.command,
+        json!({"type": "operation", "schema_version": if self.is_run() {2} else {1}, "id": self.id, "command": self.command, "by": self.by,
                "args": self.args, "started": self.started, "started_us": self.started_us,
                "version": self.version, "worktree": self.worktree, "change": self.change,
                "state": self.state, "refs": self.refs.iter().map(RefChange::to_json).collect::<Vec<_>>(),
@@ -355,6 +357,11 @@ impl Record {
         Ok(Record {
             id: id.to_string(),
             command: text_of("command"),
+            by: v
+                .get("by")
+                .and_then(Value::as_str)
+                .filter(|name| crate::change::claim::valid_agent(name) && *name != "unknown")
+                .map(str::to_owned),
             args: list("args"),
             started: text_of("started"),
             started_us: v.get("started_us").and_then(Value::as_u64).unwrap_or(0),
@@ -706,6 +713,9 @@ impl Journal {
             rec: Record {
                 id,
                 command: command.to_string(),
+                by: crate::change::claim::claim_agent(None)
+                    .ok()
+                    .filter(|name| name != "unknown"),
                 args: std::env::args().skip(1).take(32).collect(),
                 started: crate::lint_pr_cmd::rfc3339_utc(secs as i64),
                 started_us: us,
