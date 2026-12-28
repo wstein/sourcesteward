@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "sync rejects --merge and no longer emits options.merge, summary.merged or summary.would_merge. A diverged branch stays put unless --rebase is given."
+  },
+  "commits": [
+    "2b498e6bc56ca17473bfee7f5ee3b25f777ceb86",
+    "5828c73b2b7e48e9835b51dcdd5415883a6040a9"
+  ],
+  "head": "2b498e6bc56ca17473bfee7f5ee3b25f777ceb86",
+  "id": "PJAFCZAC1FHMK",
+  "review": {
+    "head": "2b498e6bc56ca17473bfee7f5ee3b25f777ceb86",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
