@@ -347,15 +347,15 @@ fn status_notes_refused_paths_without_a_repository_entry() {
     let (t, h) = setup_hostile();
     let (code, text, v) = stw(&t, &["status", "--offline"]);
     assert_eq!(code, 0, "{text}");
-    let names: Vec<&str> = v["repos"]
+    let names: Vec<&str> = v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
         .map(|r| r["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["ws", "a/b"], "{v}");
-    assert_eq!(v["summary"]["total"], 2, "{v}");
-    assert_rejected_field(&v, h.len());
+    assert_eq!(v["data"]["summary"]["total"], 2, "{v}");
+    assert_rejected_field(&v["data"], h.len());
     assert_eq!(
         text.matches("  submodule path not accepted: ").count(),
         h.len(),
@@ -456,7 +456,11 @@ fn repo_names_decide_whether_refused_paths_are_reported() {
     let (t, _) = setup_hostile();
     let (code, text, v) = stw(&t, &["status", "--offline", "--repo", "a/b"]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(v["rejected_paths"].as_array().map(Vec::len), Some(0), "{v}");
+    assert_eq!(
+        v["data"]["rejected_paths"].as_array().map(Vec::len),
+        Some(0),
+        "{v}"
+    );
     assert!(!text.contains("not accepted"), "{text}");
     let (code, text, _) = stw(&t, &["status", "--offline", "--repo", "link"]);
     assert_eq!(code, 2, "{text}");
@@ -498,6 +502,18 @@ fn assert_ambiguous_repo_selector(args: &[&str], hint: &str) {
         let output = command.output().unwrap();
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
+        if json && args[0] == "status" {
+            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(doc["outcome"], "refused");
+            assert_eq!(doc["error"]["code"], "usage");
+            let message = doc["error"]["message"].as_str().unwrap();
+            assert!(
+                message.contains("ambiguous repository") && message.contains(hint),
+                "{doc}"
+            );
+            assert!(error.is_empty(), "{error}");
+            continue;
+        }
         assert!(error.contains("ambiguous repository"), "{error}");
         assert!(error.contains(hint), "{error}");
         assert!(output.stdout.is_empty());
@@ -558,7 +574,7 @@ fn a_submodule_named_like_the_root_is_listed_and_a_refused_one_is_reported() {
     );
     let (code, text, v) = stw(&t, &["status", "--offline"]);
     assert_eq!(code, 0, "{text}");
-    let r = v["rejected_paths"].as_array().unwrap();
+    let r = v["data"]["rejected_paths"].as_array().unwrap();
     assert_eq!(r.len(), 1, "{v}");
     assert!(
         r[0]["reason"].as_str().unwrap().contains("symbolic link"),
@@ -576,7 +592,7 @@ fn a_workspace_of_plain_paths_has_no_refused_entry() {
     assert_eq!(v["repos"].as_array().unwrap().len(), 2, "{v}");
     let (code, text, v) = stw(&t, &["status", "--offline"]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(v["repos"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["data"]["repos"].as_array().unwrap().len(), 2, "{v}");
 }
 
 #[test]

@@ -125,7 +125,7 @@ fn nested_gitlinks_are_listed_depth_first_with_the_path_below_the_root() {
         &["status", "--offline", "--root", t.ws.to_str().unwrap()],
     );
     assert_eq!(code, 0, "{v} {err}");
-    assert_eq!(repo_names(&v), ["ws", "c", "c/n"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "c", "c/n"], "{v}");
     let (code, v, err) = stw(
         &t,
         &t.w.base,
@@ -146,10 +146,10 @@ fn a_checkout_inside_a_nested_submodule_has_the_top_level_superproject_as_root()
     let t = setup();
     let (code, v, err) = stw(&t, &t.n, &["status", "--offline"]);
     assert_eq!(code, 0, "{v} {err}");
-    assert_eq!(repo_names(&v), ["ws", "c", "c/n"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "c", "c/n"], "{v}");
     let (code, v, err) = stw(&t, &t.c, &["status", "--offline"]);
     assert_eq!(code, 0, "{v} {err}");
-    assert_eq!(repo_names(&v), ["ws", "c", "c/n"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "c", "c/n"], "{v}");
 }
 
 #[test]
@@ -217,7 +217,10 @@ fn a_workspace_of_more_than_256_repositories_is_refused() {
     );
     assert_eq!(code, 2, "{v} {err}");
     assert!(
-        err.contains("the workspace has more than 256 repositories"),
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("the workspace has more than 256 repositories"),
         "{err}"
     );
     // `restack plan` and `prove` pick their repository from the same list
@@ -289,7 +292,7 @@ fn a_refused_path_of_a_nested_repository_is_reported_with_its_full_path() {
         &["status", "--offline", "--root", t.ws.to_str().unwrap()],
     );
     assert_eq!(code, 0, "{v} {err}");
-    assert_eq!(v["rejected_paths"][0]["path"], "c/bad name", "{v}");
+    assert_eq!(v["data"]["rejected_paths"][0]["path"], "c/bad name", "{v}");
 }
 
 /// `c` records `n` at n2 while `n` still sits at n1 (detached; n2 is local).
@@ -588,7 +591,7 @@ fn a_foreign_outer_repository_behind_a_ceiling_is_no_superproject() {
     let (code, v, err) = stw_ceiling(&t, &w.join("s"), &outer, &["status", "--offline"]);
     assert_eq!(code, 0, "{v} {err}");
     assert_eq!(
-        v["root"]
+        v["data"]["root"]
             .as_str()
             .map(|r| std::fs::canonicalize(r).unwrap()),
         Some(std::fs::canonicalize(&w).unwrap()),
@@ -642,7 +645,7 @@ fn an_unrelated_repository_between_a_checkout_and_an_outer_one_ends_the_search()
     let (code, v, err) = stw(&t, &w2.join("s"), &["status", "--offline"]);
     assert_eq!(code, 0, "{v} {err}");
     assert_eq!(
-        v["root"]
+        v["data"]["root"]
             .as_str()
             .map(|r| std::fs::canonicalize(r).unwrap()),
         Some(std::fs::canonicalize(&w2).unwrap()),

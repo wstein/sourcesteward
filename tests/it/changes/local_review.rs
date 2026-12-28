@@ -3469,9 +3469,10 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
             ])
             .output()
             .unwrap();
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"].clone()
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["repos"][0]["changes"]
+            .clone()
     };
-    assert_eq!(status()["count"], 0);
+    assert_eq!(status()["total"], 0);
     let text = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .args([
@@ -3516,7 +3517,7 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         .iter()
         .find(|row| row["id"] == active)
         .unwrap();
-    assert!(self_row["votes_summary"]["code_review"].is_null());
+    assert!(self_row["review"]["code_review"].is_null());
     assert_eq!(self_row["phase"], "awaiting-clear");
     review(
         &fx.path,
@@ -3543,22 +3544,22 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         0,
     );
     let result = status();
-    assert_eq!(result["count"], 2);
+    assert_eq!(result["total"], 2);
     assert_eq!(result["phases"]["changes-requested"], 1);
     assert_eq!(result["phases"]["not-requested"], 1);
     let rows = result["items"].as_array().unwrap();
     assert_eq!(rows[0]["id"], active);
     assert_eq!(rows[0]["phase"], "changes-requested");
-    assert_eq!(rows[0]["votes_summary"]["code_review"], -1);
-    assert_eq!(rows[0]["nit_count"], 1);
-    assert_eq!(rows[0]["commit_count"], 2);
+    assert_eq!(rows[0]["review"]["code_review"], -1);
+    assert_eq!(rows[0]["review"]["open"]["nit"], 1);
+    assert_eq!(rows[0]["size"]["value"]["commits"], 2);
     assert_eq!(
-        rows[0]["net_diff"],
-        serde_json::json!({"additions":1,"deletions":0,"files":1})
+        rows[0]["size"]["value"],
+        serde_json::json!({"added":1,"removed":0,"files":1,"commits":2})
     );
     assert_eq!(rows[1]["id"], empty);
-    assert_eq!(rows[1]["commit_count"], 0);
-    assert!(rows[1]["votes_summary"]["code_review"].is_null());
+    assert_eq!(rows[1]["size"]["value"]["commits"], 0);
+    assert!(rows[1]["review"]["code_review"].is_null());
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Reviewed exact saved work").unwrap();
     review(
@@ -3577,7 +3578,7 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
     );
     let ready = status();
     assert_eq!(ready["items"][0]["phase"], "ready-to-land");
-    assert_eq!(ready["items"][0]["votes_summary"]["code_review"], 2);
+    assert_eq!(ready["items"][0]["review"]["code_review"], 2);
     // An unreadable record with its own known head cannot hold this Change's base.
     let other = git(&fx.path, &["rev-parse", "HEAD"]);
     let tree = git(&fx.path, &["rev-parse", "HEAD^{tree}"]);
@@ -3602,11 +3603,28 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         .find(|row| row["id"] == active)
         .unwrap();
     assert_eq!(ready_row["phase"], "ready-to-land", "{partial}");
-    assert!(partial["items"]
+    assert_eq!(
+        partial["total"],
+        partial["items"].as_array().unwrap().len() + 1
+    );
+    let unreadable = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args([
+            "status",
+            "--root",
+            fx.path.to_str().unwrap(),
+            "--offline",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let envelope: Value = serde_json::from_slice(&unreadable.stdout).unwrap();
+    assert!(envelope["notices"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|row| row["id"] == "G00000000001" && row["phase"] == "unknown"));
+        .any(|notice| notice["code"] == "unreadable-record"
+            && notice["changes"][0] == "G00000000001"));
     let active_unknown = || {
         let doc = status();
         assert!(
@@ -3652,9 +3670,9 @@ fn repository_status_projects_open_changes_and_net_saved_range() {
         .unwrap();
     assert_eq!(row["phase"], "unknown");
     assert_eq!(row["title"], ready["items"][0]["title"]);
-    assert_eq!(row["votes_summary"]["code_review"], 2);
-    assert_eq!(row["nit_count"], 1);
-    assert_eq!(row["workflow"]["review_ready"], false);
+    assert_eq!(row["review"]["code_review"], 2);
+    assert_eq!(row["review"]["open"]["nit"], 1);
+    assert_ne!(row["workflow"]["next_action"], "land", "{row}");
 }
 
 #[test]
@@ -3694,13 +3712,13 @@ fn repository_status_counts_binary_rename_cancellation_and_unsaved_work() {
         .output()
         .unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let row = &value["repos"][0]["open_changes"]["items"][0];
+    let row = &value["data"]["repos"][0]["changes"]["items"][0];
     assert_eq!(row["id"], id);
     assert_eq!(row["workflow"]["next_action"], "save");
-    assert_eq!(row["commit_count"], 2);
+    assert_eq!(row["size"]["value"]["commits"], 2);
     assert_eq!(
-        row["net_diff"],
-        serde_json::json!({"additions":0,"deletions":0,"files":2})
+        row["size"]["value"],
+        serde_json::json!({"added":0,"removed":0,"files":2,"commits":2})
     );
     let text = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
@@ -3751,11 +3769,11 @@ fn repository_status_never_claims_ambiguous_or_unverified_ranges() {
         .output()
         .unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let projection = &value["repos"][0]["open_changes"];
-    assert_eq!(projection["count"], 3);
-    assert_eq!(projection["state"], "partial");
+    let projection = &value["data"]["repos"][0]["changes"];
+    assert_eq!(projection["total"], 3);
+    assert_eq!(projection["items"].as_array().unwrap().len(), 3);
     for row in projection["items"].as_array().unwrap() {
-        assert!(row["net_diff"].is_null(), "{row}");
+        assert!(row["size"]["value"].is_null(), "{row}");
     }
 }
 
@@ -3821,22 +3839,22 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
             ])
             .output()
             .unwrap();
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"]
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["repos"][0]["changes"]
             ["items"][0]
             .clone()
     };
     let row = status();
-    assert_eq!(row["commit_count"], 1, "{row}");
+    assert_eq!(row["size"]["value"]["commits"], 1, "{row}");
     assert_eq!(
-        row["net_diff"],
-        json!({"additions":1,"deletions":0,"files":1})
+        row["size"]["value"],
+        json!({"added":1,"removed":0,"files":1,"commits":1})
     );
     // fixed ids: one competing record sorts before every generated id and one after it, in every run
     for other in ["G00000000102", "ZZZZZZZZZZZZZ"] {
         install(other, &head, false);
         let row = status();
-        assert!(row["commit_count"].is_null(), "{other}: {row}");
-        assert!(row["net_diff"].is_null(), "{other}: {row}");
+        assert!(row["size"]["value"]["commits"].is_null(), "{other}: {row}");
+        assert!(row["size"]["value"].is_null(), "{other}: {row}");
         for part in ["meta", "head"] {
             git(
                 &fx.path,
@@ -3847,7 +3865,7 @@ fn repository_status_ignores_unrelated_closed_ranges_but_checks_competing_record
                 ],
             );
         }
-        assert_eq!(status()["commit_count"], 1, "{other}");
+        assert_eq!(status()["size"]["value"]["commits"], 1, "{other}");
     }
 }
 
@@ -3881,14 +3899,15 @@ fn repository_status_counts_retained_landed_ancestry_ahead_of_tracking_tip() {
             ])
             .output()
             .unwrap();
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0]["open_changes"].clone()
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["repos"][0]["changes"]
+            .clone()
     };
     let result = status();
-    assert_eq!(result["count"], 0);
-    assert_eq!(result["landed_unpushed"], 1);
-    assert_eq!(result["landed_unpushed_complete"], true);
+    assert_eq!(result["total"], 0);
+    assert_eq!(result["landed_unpushed"]["value"], 1);
+    assert_eq!(result["landed_unpushed"]["state"], "ok");
     git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
-    assert_eq!(status()["landed_unpushed"], 0);
+    assert_eq!(status()["landed_unpushed"]["value"], 0);
 }
 
 #[test]
@@ -4010,7 +4029,7 @@ fn status_with_path(repo: &Path, path: &std::ffi::OsStr) -> Value {
         ])
         .output()
         .unwrap();
-    serde_json::from_slice::<Value>(&output.stdout).unwrap()["repos"][0].clone()
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["repos"][0].clone()
 }
 
 #[cfg(unix)]
@@ -4023,25 +4042,25 @@ fn repository_status_reads_the_changed_files_of_several_changes_at_once() {
     }
     let dirty = |path: &std::ffi::OsStr| {
         let repo = status_with_path(&fx.path, path);
-        repo["open_changes"]["items"]
+        repo["changes"]["items"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|row| row["dirty_files"].clone())
+            .map(|row| row["worktree"]["files"].clone())
             .collect::<Vec<_>>()
     };
     // One after the other these take 4.8 s, more than the budget.
     let (_shim, path) = slow_git_status("1.2");
     for files in dirty(&path) {
         assert_eq!(files["state"], "ok", "{files}");
-        assert_eq!(files["count"], 1, "{files}");
+        assert_eq!(files["value"]["count"], 1, "{files}");
     }
     // What does not answer in time stays unknown, never 0.
     let (_shim, path) = stuck_git_status();
     for files in dirty(&path) {
-        assert_eq!(files["state"], "partial", "{files}");
+        assert_eq!(files["state"], "unknown", "{files}");
         assert_eq!(files["reason"], "time-budget", "{files}");
-        assert!(files["count"].is_null(), "{files}");
+        assert!(files["value"]["count"].is_null(), "{files}");
     }
 }
 
@@ -4061,7 +4080,10 @@ fn repository_status_gives_each_row_the_files_of_its_own_worktree() {
     let rows = open_rows(&fx.path);
     for (id, files) in expected {
         let row = rows.iter().find(|row| row["id"] == id).unwrap();
-        assert_eq!(row["dirty_files"]["count"], files, "{rows:?}");
+        assert_eq!(
+            row["worktree"]["files"]["value"]["count"], files,
+            "{rows:?}"
+        );
     }
 }
 
@@ -4130,19 +4152,19 @@ fn repository_status_reads_the_changed_files_before_the_landed_work() {
     // `git status` never ends in time: it was asked first and left no time for the landed work
     let (_shim, path) = stuck_git_status();
     let repo = status_with_path(&fx.path, &path);
-    let projection = &repo["open_changes"];
+    let projection = &repo["changes"];
     assert_eq!(
-        projection["items"][0]["dirty_files"]["state"], "partial",
+        projection["items"][0]["worktree"]["files"]["state"], "unknown",
         "{repo}"
     );
     assert!(
-        repo["reasons"]
+        repo["attention"]
             .as_array()
             .unwrap()
-            .contains(&json!("changes-unknown")),
+            .contains(&json!("files-unknown")),
         "{repo}"
     );
-    assert_eq!(projection["landed_unpushed_complete"], false, "{repo}");
+    assert_eq!(projection["landed_unpushed"]["state"], "unknown", "{repo}");
 }
 
 #[cfg(unix)]
@@ -4164,7 +4186,7 @@ fn repository_status_gives_the_top_row_its_statistics_first() {
     let log = shim.path().join("log");
     let path = logging_git_status(shim.path(), &log);
     let repo = status_with_path(&fx.path, &path);
-    let rows = &repo["open_changes"]["items"];
+    let rows = &repo["changes"]["items"];
     assert_eq!(rows[0]["id"], *top, "{repo}");
     let calls = fs::read_to_string(log).unwrap();
     // Four are read at once, in any order; the last row of the list is asked after them.
@@ -4232,7 +4254,7 @@ fn open_rows(repo: &Path) -> Vec<Value> {
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-    doc["repos"][0]["open_changes"]["items"]
+    doc["data"]["repos"][0]["changes"]["items"]
         .as_array()
         .unwrap()
         .clone()
@@ -4257,7 +4279,7 @@ fn repository_status_asks_each_record_for_its_own_predecessors() {
     let rows = open_rows(&fx.path);
     assert_eq!(rows.len(), 2);
     for row in rows {
-        assert_eq!(row["stats_reason"], "foreign-commit", "{row}");
+        assert_eq!(row["size"]["reason"], "foreign-commit", "{row}");
     }
 }
 
@@ -4298,8 +4320,8 @@ fn repository_status_does_not_remember_an_unreadable_commit_as_a_root() {
     let rows = open_rows(&fx.path);
     for (id, _) in &worked {
         let row = rows.iter().find(|row| row["id"] == *id).unwrap();
-        assert!(row["commit_count"].is_null(), "{row}");
-        assert_eq!(row["stats_reason"], "unreadable", "{row}");
+        assert!(row["size"]["value"]["commits"].is_null(), "{row}");
+        assert_eq!(row["size"]["reason"], "unreadable", "{row}");
     }
 }
 
@@ -4331,24 +4353,26 @@ fn repository_status_counts_every_change_before_it_reads_the_changed_files() {
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let projection = &doc["repos"][0]["open_changes"];
+    let projection = &doc["data"]["repos"][0]["changes"];
     let rows = projection["items"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{projection}");
     for row in rows {
-        assert_eq!(row["commit_count"], 1, "{projection}");
-        assert_eq!(row["net_diff"]["files"], 1, "{projection}");
+        assert_eq!(row["size"]["value"]["commits"], 1, "{projection}");
+        assert_eq!(row["size"]["value"]["files"], 1, "{projection}");
     }
     let mut states = rows
         .iter()
-        .map(|row| row["dirty_files"]["state"].as_str().unwrap())
+        .map(|row| row["worktree"]["files"]["state"].as_str().unwrap())
         .collect::<Vec<_>>();
     states.sort_unstable();
-    assert_eq!(states, ["partial", "partial"], "{projection}");
-    assert_eq!(projection["state"], "partial");
+    assert_eq!(states, ["unknown", "unknown"], "{projection}");
+    assert!(rows
+        .iter()
+        .all(|row| row["worktree"]["files"]["value"].is_null()));
     // The overlap comes from the net diffs, which are complete.
-    let predicted = &doc["repos"][0]["hotspots"][0];
+    let predicted = &doc["data"]["repos"][0]["hotspots"][0];
     assert_eq!(predicted["path"], "shared.txt", "{doc}");
-    assert!(predicted["partial"].is_null(), "{doc}");
+    assert_eq!(predicted["partial"], false, "{doc}");
 }
 
 #[test]
@@ -4397,13 +4421,16 @@ fn repository_status_count_survives_bounded_rows() {
         .output()
         .unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let projection = &value["repos"][0]["open_changes"];
+    let projection = &value["data"]["repos"][0]["changes"];
     let listed = change(&fx.path, &["list"], 0)["data"]["total"]
         .as_u64()
         .unwrap();
     assert_eq!(listed, 101, "the fixture records must be valid ids");
-    assert_eq!(projection["count"], 101);
-    assert_eq!(projection["truncated"], true);
+    assert_eq!(projection["total"], 101);
+    assert!(
+        projection["total"].as_u64().unwrap()
+            > projection["items"].as_array().unwrap().len() as u64
+    );
     let rows = projection["items"].as_array().unwrap().len();
     assert!(rows > 0 && rows <= 100);
     let counted: u64 = projection["phases"]
@@ -4449,10 +4476,10 @@ fn repository_status_refuses_special_local_change_state_without_blocking() {
     }
     let output = child.wait_with_output().unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let projection = &doc["repos"][0]["open_changes"];
-    assert_eq!(projection["count"], 1);
-    assert_eq!(projection["items"][0]["phase"], "unknown");
-    assert!(projection["items"][0]["net_diff"].is_null());
+    let projection = &doc["data"]["repos"][0]["changes"];
+    assert_eq!(projection["total"], 1);
+    assert_eq!(projection["items"], serde_json::json!([]));
+    assert_eq!(doc["notices"][0]["code"], "unreadable-record");
 }
 
 fn cross_change_finding(repo: &Path) -> (String, std::path::PathBuf, String) {
@@ -5218,7 +5245,7 @@ fn a_partial_hotspot_projection_marks_predictions() {
     change(&legacy_worktree, &["save", &legacy], 0);
     let status: Value = serde_json::from_str(&hotspot_status(&fx.path, true)).unwrap();
     let repo = &status["repos"][0];
-    assert_eq!(repo["open_changes"]["state"], "partial", "{repo}");
+    assert_eq!(repo["changes"]["state"], "partial", "{repo}");
     assert_eq!(
         repo["hotspots"],
         json!([{"path":"shared.txt","count":2,"kind":"predicted","partial":true}])

@@ -20,18 +20,48 @@ fn status_args(fx: &Path, extra: &[&str]) -> std::process::Output {
 
 fn repo_json(fx: &Path) -> Value {
     let out = status_args(fx, &["--json"]);
-    serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))["repos"]
-        [0]
-    .clone()
+    let doc =
+        serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    let mut repo = doc["data"]["repos"][0].clone();
+    repo["test_root"] = doc["data"]["root"].clone();
+    repo
 }
 
 fn item<'a>(repo: &'a Value, id: &str) -> &'a Value {
-    repo["open_changes"]["items"]
+    repo["changes"]["items"]
         .as_array()
         .unwrap()
         .iter()
         .find(|row| row["id"] == id)
         .unwrap_or_else(|| panic!("no item {id}: {repo}"))
+}
+
+// The human display decision stays internal. Check it on the scan and
+// compare its age with the absolute last-used time on the wire.
+fn display_row(repo: &Value, row: &Value) -> Value {
+    let root = PathBuf::from(repo["test_root"].as_str().unwrap());
+    let scan = stw::status::collect_local(
+        &stw::repo::RepoRef {
+            name: "r".into(),
+            path: root.clone(),
+        },
+        &root,
+        &stw::status::StatusOpts {
+            worktrees: true,
+            ..Default::default()
+        },
+        None,
+    );
+    let absolute = root.join(row["path"].as_str().unwrap());
+    let raw = scan
+        .worktrees_report
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tree| Path::new(tree["path"].as_str().unwrap()) == absolute)
+        .unwrap();
+    assert_eq!(row["last_used"], raw["last_used"]);
+    raw.clone()
 }
 
 fn entry<'a>(repo: &'a Value, path: &Path) -> &'a Value {
@@ -41,7 +71,10 @@ fn entry<'a>(repo: &'a Value, path: &Path) -> &'a Value {
         .as_array()
         .unwrap_or_else(|| panic!("no worktrees: {repo}"))
         .iter()
-        .find(|e| canon(Path::new(e["path"].as_str().unwrap())) == want)
+        .find(|e| {
+            canon(&Path::new(repo["test_root"].as_str().unwrap()).join(e["path"].as_str().unwrap()))
+                == want
+        })
         .unwrap_or_else(|| {
             panic!(
                 "no worktree entry for {}: {}",
@@ -95,12 +128,12 @@ fn a_clean_change_reports_zero_dirty_files() {
     let fx = fixture();
     let (id, _) = saved_change(&fx.path);
     let repo = repo_json(&fx.path);
-    let dirty = &item(&repo, &id)["dirty_files"];
-    assert_eq!(dirty["state"], "ok");
+    let dirty = &item(&repo, &id)["worktree"]["files"]["value"];
+    assert_eq!(item(&repo, &id)["worktree"]["files"]["state"], "ok");
     assert_eq!(dirty["count"], 0);
     assert_eq!(dirty["items"], serde_json::json!([]));
     assert_eq!(dirty["truncated"], false);
-    assert!(!repo["reasons"]
+    assert!(!repo["attention"]
         .as_array()
         .unwrap()
         .iter()
@@ -125,7 +158,7 @@ fn dirty_files_of_a_change_name_each_path_and_status() {
     fs::remove_file(ws.join("gone.txt")).unwrap();
     git(&ws, &["mv", "longoldname.txt", "moved"]);
     let repo = repo_json(&fx.path);
-    let dirty = &item(&repo, &id)["dirty_files"];
+    let dirty = &item(&repo, &id)["worktree"]["files"]["value"];
     let got: Vec<(String, String)> = dirty["items"]
         .as_array()
         .unwrap()
@@ -151,9 +184,24 @@ fn dirty_files_of_a_change_name_each_path_and_status() {
         );
     }
     assert_eq!(dirty["truncated"], false);
-    let reasons = repo["reasons"].as_array().unwrap();
+    let reasons = repo["attention"].as_array().unwrap();
     assert!(reasons.iter().any(|r| r == "dirty"), "{reasons:?}");
-    assert_eq!(item(&repo, &id)["dirty_action"], "commit-or-discard");
+    let raw = stw::status::collect_local(
+        &stw::repo::RepoRef {
+            name: "r".into(),
+            path: fx.path.clone(),
+        },
+        &fx.path,
+        &Default::default(),
+        None,
+    );
+    let change = raw.open_changes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert_eq!(change["dirty_action"], "commit-or-discard");
 }
 
 #[test]
@@ -163,7 +211,7 @@ fn a_modified_tracked_file_is_status_modified() {
     fs::write(ws.join("a"), "changed\n").unwrap();
     let dirty = repo_json(&fx.path);
     assert_eq!(
-        item(&dirty, &id)["dirty_files"]["items"][0]["status"],
+        item(&dirty, &id)["worktree"]["files"]["value"]["items"][0]["status"],
         "modified"
     );
 }
@@ -176,26 +224,23 @@ fn many_dirty_files_are_counted_in_full_and_listed_up_to_the_limit() {
         fs::write(ws.join(format!("f{n:02}")), "x\n").unwrap();
     }
     let repo = repo_json(&fx.path);
-    let dirty = &item(&repo, &id)["dirty_files"];
+    let dirty = &item(&repo, &id)["worktree"]["files"]["value"];
     assert_eq!(dirty["count"], 60);
     assert_eq!(dirty["items"].as_array().unwrap().len(), 50);
     assert_eq!(dirty["truncated"], true);
 }
 
 #[test]
-fn hostile_dirty_paths_are_escaped_in_json_and_text() {
+fn hostile_dirty_paths_roundtrip_in_json_and_are_escaped_in_text() {
     let fx = fixture();
     let (id, ws) = saved_change(&fx.path);
     fs::write(ws.join("<img src=x onerror=1>\u{202e}gpj.txt"), "x\n").unwrap();
     let repo = repo_json(&fx.path);
-    let path = item(&repo, &id)["dirty_files"]["items"][0]["path"]
+    let path = item(&repo, &id)["worktree"]["files"]["value"]["items"][0]["path"]
         .as_str()
         .unwrap()
         .to_string();
-    assert!(
-        path.contains("\\u{202e}") && !path.contains('\u{202e}'),
-        "{path}"
-    );
+    assert_eq!(path, "<img src=x onerror=1>\u{202e}gpj.txt");
     let text = String::from_utf8_lossy(&status_args(&fx.path, &["--long"]).stdout).into_owned();
     assert!(!text.contains('\u{202e}'));
     assert!(text.contains("1 changed file"), "{text}");
@@ -219,10 +264,10 @@ fn a_change_worktree_is_listed_as_change_and_never_shown() {
     let repo = repo_json(&fx.path);
     let e = entry(&repo, &ws);
     assert_eq!(e["kind"], "change");
-    assert_eq!(e["change_id"], id.as_str());
-    assert_eq!(e["dirty_count"], 1);
+    assert_eq!(e["change"], id.as_str());
+    assert_eq!(e["files"]["value"], 1);
     assert_eq!(e["unsaved"], false);
-    assert_eq!(e["shown"], false);
+    assert_eq!(display_row(&repo, e)["shown"], false);
     commit(&ws, "more", "x\n", &format!("More\n\nStw-Id: {id}"));
     let repo = repo_json(&fx.path);
     assert_eq!(entry(&repo, &ws)["unsaved"], true);
@@ -236,7 +281,7 @@ fn the_main_checkout_is_listed_and_never_shown() {
     let repo = repo_json(&fx.path);
     let e = entry(&repo, &fx.path);
     assert_eq!(e["kind"], "main-checkout");
-    assert_eq!(e["shown"], false);
+    assert_eq!(display_row(&repo, e)["shown"], false);
 }
 
 #[test]
@@ -245,10 +290,10 @@ fn a_clean_young_worktree_without_a_change_is_not_shown() {
     let dir = add_wt(&fx.path, "young", "topic");
     let repo = repo_json(&fx.path);
     let e = entry(&repo, &dir);
-    assert_eq!(e["shown"], false, "{e}");
-    assert_eq!(e["dirty_count"], 0);
-    assert_eq!(e["age_days"], 0);
-    assert_eq!(e["branch"], "topic");
+    assert_eq!(display_row(&repo, e)["shown"], false);
+    assert_eq!(e["files"]["value"], 0);
+    assert_eq!(display_row(&repo, e)["age_days"], 0);
+    assert_eq!(e["branch"], "refs/heads/topic");
     assert_eq!(e["head"].as_str().unwrap().len(), 40);
     let text = String::from_utf8_lossy(&status_args(&fx.path, &["--long"]).stdout).into_owned();
     assert!(!text.contains("\n    Worktrees\n"), "{text}");
@@ -268,10 +313,10 @@ fn a_clean_worktree_without_a_change_is_shown_from_seven_days_of_age() {
         7,
     );
     let repo = repo_json(&fx.path);
-    assert_eq!(entry(&repo, &six)["shown"], false);
-    assert_eq!(entry(&repo, &six)["age_days"], 6);
-    assert_eq!(entry(&repo, &seven)["shown"], true);
-    assert_eq!(entry(&repo, &seven)["age_days"], 7);
+    assert_eq!(display_row(&repo, entry(&repo, &six))["shown"], false);
+    assert_eq!(display_row(&repo, entry(&repo, &six))["age_days"], 6);
+    assert_eq!(display_row(&repo, entry(&repo, &seven))["shown"], true);
+    assert_eq!(display_row(&repo, entry(&repo, &seven))["age_days"], 7);
     let text = String::from_utf8_lossy(&status_args(&fx.path, &["--long"]).stdout).into_owned();
     assert!(text.contains("\n    Worktrees\n"), "{text}");
     assert!(text.contains("7 days old"), "{text}");
@@ -284,10 +329,10 @@ fn a_dirty_worktree_without_a_change_is_shown() {
     fs::write(dir.join("loose"), "x\n").unwrap();
     let repo = repo_json(&fx.path);
     let e = entry(&repo, &dir);
-    assert_eq!(e["shown"], true);
-    assert_eq!(e["dirty_count"], 1);
+    assert_eq!(display_row(&repo, e)["shown"], true);
+    assert_eq!(e["files"]["value"], 1);
     assert!(
-        !repo["reasons"]
+        !repo["attention"]
             .as_array()
             .unwrap()
             .iter()
@@ -315,7 +360,7 @@ fn the_worktree_of_a_closed_change_is_kind_trash_and_shown() {
         .filter(|e| e["kind"] == "trash")
         .collect();
     assert_eq!(trash.len(), 1, "{}", repo["worktrees"]);
-    assert_eq!(trash[0]["shown"], true);
+    assert_eq!(display_row(&repo, trash[0])["shown"], true);
     assert!(trash[0]["path"]
         .as_str()
         .unwrap()
@@ -340,8 +385,8 @@ fn a_leftover_worktree_of_a_closed_change_is_shown() {
     let repo = repo_json(&fx.path);
     let e = entry(&repo, &ws);
     assert_eq!(e["kind"], "closed-change");
-    assert_eq!(e["change_id"], id.as_str());
-    assert_eq!(e["shown"], true);
+    assert_eq!(e["change"], id.as_str());
+    assert_eq!(display_row(&repo, e)["shown"], true);
 }
 
 #[test]
@@ -352,8 +397,8 @@ fn a_worktree_whose_directory_is_gone_is_kind_missing_and_shown() {
     let repo = repo_json(&fx.path);
     let e = entry(&repo, &dir);
     assert_eq!(e["kind"], "missing");
-    assert_eq!(e["shown"], true);
-    assert!(e["dirty_count"].is_null());
+    assert_eq!(display_row(&repo, e)["shown"], true);
+    assert!(e["files"]["state"] == "unknown");
 }
 
 #[test]
@@ -797,13 +842,13 @@ fn a_git_status_that_outlasts_the_budget_is_stopped_and_its_files_are_unknown() 
     let took = started.elapsed();
     assert!(took < Duration::from_secs(25), "{took:?}");
     assert!(out.status.success(), "{out:?}");
-    let repo = serde_json::from_slice::<Value>(&out.stdout).unwrap()["repos"][0].clone();
-    let dirty = &item(&repo, &id)["dirty_files"];
-    assert_eq!(dirty["state"], "partial", "{repo}");
+    let repo = serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["repos"][0].clone();
+    let dirty = &item(&repo, &id)["worktree"]["files"];
+    assert_eq!(dirty["state"], "unknown", "{repo}");
     assert_eq!(dirty["reason"], "time-budget", "{repo}");
     assert!(dirty["count"].is_null(), "{repo}");
-    let reasons = repo["reasons"].as_array().unwrap();
-    assert!(reasons.iter().any(|r| r == "changes-unknown"), "{repo}");
+    let reasons = repo["attention"].as_array().unwrap();
+    assert!(reasons.iter().any(|r| r == "files-unknown"), "{repo}");
 }
 
 #[test]
@@ -824,16 +869,31 @@ fn a_repository_whose_time_ran_out_is_never_shown_as_clean() {
     assert!(stw::status::reasons(&read).contains(&"changes-unknown".to_string()));
     let gh = stw::github::GithubState::discover(true);
     let list = [read];
-    let json = stw::status::to_json("/", &gh, &list, &[], &opts, None);
-    let linked = &json["repos"][0]["worktree_list"];
-    assert_eq!(linked.as_array().map(Vec::len), Some(1), "{json}");
-    assert!(linked[0]["dirty"].is_null(), "{json}");
-    let changes = &json["repos"][0]["changes"];
-    assert_eq!(changes["state"], "unknown", "{json}");
-    assert_eq!(changes["reason"], "time-budget", "{json}");
-    for key in ["staged", "unstaged", "untracked", "conflicts"] {
-        assert!(changes[key].is_null(), "{json}");
-    }
+    let report = stw::status::report(
+        "/",
+        &gh,
+        &list,
+        &[],
+        &opts,
+        None,
+        stw::sync::rules::to_json(&Default::default()),
+        serde_json::json!([]),
+        &[],
+        None,
+    )
+    .unwrap();
+    let json = serde_json::to_value(report).unwrap();
+    let trees = json["data"]["repos"][0]["worktrees"].as_array().unwrap();
+    let linked = trees
+        .iter()
+        .filter(|row| row["kind"] != "main-checkout")
+        .collect::<Vec<_>>();
+    assert_eq!(linked.len(), 1, "{json}");
+    assert_eq!(linked[0]["files"]["state"], "unknown", "{json}");
+    let files = &json["data"]["repos"][0]["files"];
+    assert_eq!(files["state"], "unknown", "{json}");
+    assert_eq!(files["reason"], "time-budget", "{json}");
+    assert!(files.get("value").is_none(), "{json}");
     for long in [false, true] {
         let view = stw::status::View {
             icons: stw::status::Icons::Ascii,
@@ -900,8 +960,8 @@ fn a_worktree_without_a_change_that_was_not_read_is_not_shown_like_a_clean_one()
     assert!(line.contains("changed files: unknown"), "{text}");
     assert!(text.contains("changes-unknown"), "{text}");
     let json: Value = serde_json::from_slice(&run(&["--json"]).stdout).unwrap();
-    let reasons = json["repos"][0]["reasons"].as_array().unwrap();
-    assert!(reasons.iter().any(|r| r == "changes-unknown"), "{json}");
+    let reasons = json["data"]["repos"][0]["attention"].as_array().unwrap();
+    assert!(reasons.iter().any(|r| r == "files-unknown"), "{json}");
 }
 
 /// A `PATH` whose `git` appends one line, `<directory> <arguments>`, to the log before it runs git, and on
@@ -1073,6 +1133,6 @@ fn status_names_a_landed_worktree() {
     let repo = repo_json(&fx.path);
     let row = entry(&repo, &ws);
     assert_eq!(row["kind"], "landed");
-    assert_eq!(row["change_id"], id);
-    assert_eq!(row["shown"], true);
+    assert_eq!(row["change"], id);
+    assert_eq!(display_row(&repo, row)["shown"], true);
 }

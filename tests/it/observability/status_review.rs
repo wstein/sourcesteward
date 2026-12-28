@@ -143,7 +143,7 @@ fn comment_hits(api: &FakeRoutes, n: u64) -> usize {
 }
 
 fn prs_json(o: &Output) -> Vec<Value> {
-    json_of(o)["repos"][0]["pull_requests"]["open"]
+    json_of(o)["data"]["repos"][0]["pull_requests"]["value"]["items"]
         .as_array()
         .unwrap()
         .clone()
@@ -211,6 +211,7 @@ fn submitted_review_evidence_is_bound_and_combined_with_comments() {
         let output = run_review(&api, &["--json"]);
         assert_eq!(output.status.code(), Some(0), "{mode}: {}", err(&output));
         let prs = prs_json(&output);
+        crate::repositories::cli::validate_status(&json_of(&output));
         assert_eq!(by_number(&prs, 7)["review"], expected, "{mode}: {prs:?}");
         if mode == "clear" {
             let decisive = &by_number(&prs, 7)["review_state"]["decisive"];
@@ -244,8 +245,8 @@ fn a_clear_at_the_head_is_shown_in_the_text_and_in_the_json() {
     assert_eq!(st["decisive"]["author"], "boss");
     assert!(st["read_error"].is_null());
     let v = json_of(&o2);
-    assert_eq!(v["options"]["review"], true);
-    let rv = &v["repos"][0]["pull_requests"]["review"];
+    assert_eq!(v["data"]["options"]["review"], true);
+    let rv = &v["data"]["repos"][0]["pull_requests"]["value"]["review"];
     assert_eq!(rv["states"]["clear"], 1);
     assert_eq!(rv["not_read"], 0);
     assert_eq!(rv["limit"], 200);
@@ -393,7 +394,7 @@ fn the_states_of_a_mixed_set_of_pull_requests() {
         .unwrap()
         .len();
     assert_eq!(chain, 2, "the CLEAR and the carry-over");
-    let rv = &json_of(&o)["repos"][0]["pull_requests"]["review"];
+    let rv = &json_of(&o)["data"]["repos"][0]["pull_requests"]["value"]["review"];
     assert_eq!(
         rv["states"],
         json!({"clear": 4, "clear_carried": 1, "findings": 2, "no_review": 4, "unverified_author": 2, "unknown": 1})
@@ -430,13 +431,19 @@ fn each_pull_request_costs_one_comment_read_and_the_counts_do_not_change() {
         assert_eq!(comment_hits(&api, n), 1, "PR {n}: {:?}", api.hits());
     }
     let (p, w) = (json_of(&plain), json_of(&with));
-    assert_eq!(p["repos"][0]["counts"], w["repos"][0]["counts"]);
-    assert_eq!(p["totals"], w["totals"]);
-    assert_eq!(p["summary"], w["summary"]);
+    assert_eq!(
+        p["data"]["repos"][0]["counts"],
+        w["data"]["repos"][0]["counts"]
+    );
+    assert_eq!(p["data"]["totals"], w["data"]["totals"]);
+    assert_eq!(p["data"]["summary"], w["data"]["summary"]);
     // a plain run has no review state anywhere
-    assert_eq!(p["options"]["review"], false);
-    assert!(p["repos"][0]["pull_requests"]["review"].is_null());
-    for pr in p["repos"][0]["pull_requests"]["open"].as_array().unwrap() {
+    assert_eq!(p["data"]["options"]["review"], false);
+    assert!(p["data"]["repos"][0]["pull_requests"]["value"]["review"].is_null());
+    for pr in p["data"]["repos"][0]["pull_requests"]["value"]["items"]
+        .as_array()
+        .unwrap()
+    {
         assert!(
             pr["review"].is_null() && pr["review_state"].is_null(),
             "{pr}"
@@ -615,7 +622,7 @@ fn long_text_shows_the_evidence_of_each_state() {
 }
 
 #[test]
-fn text_of_the_forge_is_escaped_and_cut_in_text_and_json() {
+fn forge_text_is_escaped_for_display_and_json_keeps_the_raw_title() {
     let hostile = format!(
         "Review: CLEAR\u{1b}[31m head={HEAD} patch-id={PATCH} pr=1 {}",
         "x".repeat(400)
@@ -653,14 +660,11 @@ fn text_of_the_forge_is_escaped_and_cut_in_text_and_json() {
     // the second comment is not a line: its text never appears
     assert!(!t.contains("forged"), "{t}");
     let j = json_of(&run_review(&api, &["--json"]));
-    let raw = j.to_string();
-    assert!(
-        !raw.contains(&"x".repeat(150)),
-        "the line is cut in the JSON too"
-    );
-    let f = &j["repos"][0]["pull_requests"]["open"][0]["review_state"]["findings"][0];
+    let pr = &j["data"]["repos"][0]["pull_requests"]["value"]["items"][0];
+    assert_eq!(pr["title"], "title \u{1b}[2J\u{202e}reversed");
+    let f = &pr["review_state"]["findings"][0];
     assert_eq!(f["kind"], "unparsed-review-variant");
-    assert!(f["detail"].as_str().unwrap().contains("\\u{1b}"), "{f}");
+    assert_eq!(f["detail"], hostile.chars().take(200).collect::<String>());
     assert!(!out(&run_review(&api, &["--json"])).contains('\u{1b}'));
 }
 
@@ -672,7 +676,7 @@ fn the_comment_reads_are_counted_in_the_stats_as_pulls_requests() {
     let n = |args: &[&str]| -> u64 {
         let mut a = vec!["status", "--root", &r, "--json", "--stats"];
         a.extend_from_slice(args);
-        json_of(&stw(Some(&api.url), &a))["stats"]["requests"]
+        json_of(&stw(Some(&api.url), &a))["data"]["stats"]["requests"]
             .as_u64()
             .unwrap()
     };
@@ -1027,7 +1031,8 @@ fn parent_merged_retarget_reports_the_parent_target() {
         assert!(by_number(&prs, n)["retarget"].is_null());
     }
     assert_eq!(
-        json_of(&o)["repos"][0]["pull_requests"]["review"]["hints"]["parent_merged_retarget"],
+        json_of(&o)["data"]["repos"][0]["pull_requests"]["value"]["review"]["hints"]
+            ["parent_merged_retarget"],
         3
     );
     assert_eq!(
@@ -1279,7 +1284,7 @@ fn hints_clear_not_ready_and_base_not_default_in_json_text_and_counts() {
     assert_eq!(by_number(&prs, 4)["base"], "feat/x");
     assert_eq!(by_number(&prs, 4)["default_branch"], "main");
     assert!(by_number(&prs, 6)["base"].is_null());
-    let rv = &json_of(&o)["repos"][0]["pull_requests"]["review"];
+    let rv = &json_of(&o)["data"]["repos"][0]["pull_requests"]["value"]["review"];
     assert_eq!(
         rv["hints"],
         json!({"clear_not_ready": 2, "base_not_default": 3, "parent_merged_retarget": 0})
@@ -1388,9 +1393,9 @@ fn branch_names_in_hints_are_escaped_and_cut() {
         "{t}"
     );
     let j = json_of(&run_review(&api, &["--json"]));
-    let p = &j["repos"][0]["pull_requests"]["open"][0];
-    assert_eq!(p["base"], "ev\\u{1b}[2J\\u{202e}il");
-    assert_eq!(p["default_branch"], "ma\\rin");
+    let p = &j["data"]["repos"][0]["pull_requests"]["value"]["items"][0];
+    assert_eq!(p["base"], "ev\u{1b}[2J\u{202e}il");
+    assert_eq!(p["default_branch"], "ma\rin");
 }
 
 /// A forge whose k-th comment read (in the order the server sees them) and every later one answer `status` with
@@ -1754,7 +1759,7 @@ fn the_review_notices_are_in_the_json_with_code_count_and_the_text_order() {
     assert_eq!(n[0]["code"], "review-not-read");
     assert_eq!(n[0]["source"], "reviews");
     assert_eq!(n[0]["count"], 3);
-    let name = v["repos"][0]["name"].as_str().unwrap();
+    let name = v["data"]["repos"][0]["repo"].as_str().unwrap();
     assert_eq!(n[0]["repos"], json!([name]));
     let text = out(&run_review(&api, &[]));
     let block = text
@@ -1839,7 +1844,7 @@ fn a_review_author_is_escaped_once_in_the_evidence() {
 }
 
 #[test]
-fn long_base_names_are_cut_in_hints_and_json() {
+fn long_base_names_are_cut_in_hints_and_complete_in_json() {
     let base = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
     let default = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy";
     let api = forge_hints(vec![(1, false, base, default)], vec![(1, clear_for(1))]);
@@ -1853,8 +1858,8 @@ fn long_base_names_are_cut_in_hints_and_json() {
         "{text}"
     );
     let json = prs_json(&run_review(&api, &["--json"]));
-    assert_eq!(json[0]["base"], json!("x".repeat(200)));
-    assert_eq!(json[0]["default_branch"], json!("y".repeat(200)));
+    assert_eq!(json[0]["base"], json!(base));
+    assert_eq!(json[0]["default_branch"], json!(default));
 }
 
 #[test]

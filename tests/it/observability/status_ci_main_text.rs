@@ -124,8 +124,8 @@ fn only_a_red_head_needs_action_and_the_other_classes_do_not() {
             "{label}: {t}"
         );
         let (v, _) = json_of(&api, &[]);
-        assert_eq!(v["repos"][0]["attention"], json!(false), "{label}");
-        assert_eq!(v["summary"]["attention"], json!(0), "{label}");
+        assert_eq!(v["data"]["repos"][0]["attention"], json!([]), "{label}");
+        assert_eq!(v["data"]["summary"]["attention"], json!(0), "{label}");
     }
     let api = fake(red_via_checks());
     let (t, code) = text(&api, &[]);
@@ -144,9 +144,9 @@ fn only_a_red_head_needs_action_and_the_other_classes_do_not() {
         "{t}"
     );
     let (v, _) = json_of(&api, &[]);
-    assert_eq!(v["repos"][0]["attention"], json!(true));
-    assert_eq!(v["repos"][0]["reasons"], json!(["main-red"]));
-    assert_eq!(v["summary"]["attention"], json!(1));
+    assert_eq!(v["data"]["repos"][0]["attention"], json!(["main-red"]));
+    assert_eq!(v["data"]["repos"][0]["ci"]["value"]["class"], "red");
+    assert_eq!(v["data"]["summary"]["attention"], json!(1));
 }
 
 #[test]
@@ -186,8 +186,8 @@ fn a_ci_read_that_failed_is_a_line_a_notice_and_exit_0() {
     assert_eq!(note["code"], json!("ci-not-read"));
     assert_eq!(note["source"], json!("ci"));
     assert_eq!(note["count"], json!(1));
-    assert_eq!(note["repos"], json!([v["repos"][0]["name"]]));
-    let name = v["repos"][0]["name"].as_str().unwrap();
+    assert_eq!(note["repos"], json!([v["data"]["repos"][0]["repo"]]));
+    let name = v["data"]["repos"][0]["name"].as_str().unwrap();
     assert!(
         note["message"]
             .as_str()
@@ -195,7 +195,7 @@ fn a_ci_read_that_failed_is_a_line_a_notice_and_exit_0() {
             .starts_with(&format!("{name}: default branch CI not read (forbidden")),
         "{note}"
     );
-    assert_eq!(v["repos"][0]["attention"], json!(false));
+    assert_eq!(v["data"]["repos"][0]["attention"], json!([]));
 }
 
 #[test]
@@ -275,9 +275,9 @@ fn path_run(api: &FakeRoutes, extra: &[&str]) -> (String, Value) {
 #[test]
 fn status_path_carries_the_ci_main_in_the_json_the_notice_and_the_attention() {
     let (t, v) = path_run(&fake(red_via_checks()), &[]);
-    assert_eq!(v["schema_version"], json!(3));
-    assert_eq!(v["repos"][0]["ci_main"]["class"], json!("red"));
-    assert_eq!(v["repos"][0]["reasons"], json!(["main-red"]));
+    assert_eq!(v["schema_version"], json!(5));
+    assert_eq!(v["data"]["repos"][0]["ci"]["value"]["class"], json!("red"));
+    assert_eq!(v["data"]["repos"][0]["attention"], json!(["main-red"]));
     let row = t.lines().find(|l| l.contains("stack")).unwrap();
     assert!(row.starts_with('!'), "{t}");
     assert!(row.trim_end().ends_with("| main red"), "{row}");
@@ -291,7 +291,10 @@ fn status_path_carries_the_ci_main_in_the_json_the_notice_and_the_attention() {
         ..Scn::default()
     };
     let (t, v) = path_run(&fake(green), &[]);
-    assert_eq!(v["repos"][0]["ci_main"]["class"], json!("green"));
+    assert_eq!(
+        v["data"]["repos"][0]["ci"]["value"]["class"],
+        json!("green")
+    );
     let row = t.lines().find(|l| l.contains("stack")).unwrap();
     assert!(
         row.trim_end().ends_with("PRs 0 | Issues 0"),

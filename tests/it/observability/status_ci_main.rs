@@ -115,8 +115,19 @@ pub fn json_of(api: &FakeRoutes, extra: &[&str]) -> (Value, i32) {
     (v, o.status.code().unwrap())
 }
 
+fn ci_error(v: &Value) -> &Value {
+    assert_eq!(ci(v)["state"], "unknown", "{v}");
+    assert!(ci(v)["reason"].is_string(), "{v}");
+    &v["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|notice| notice["code"] == "ci-not-read")
+        .unwrap()["message"]
+}
+
 fn ci(v: &Value) -> &Value {
-    &v["repos"][0]["ci_main"]
+    &v["data"]["repos"][0]["ci"]
 }
 
 fn hits_of(api: &FakeRoutes, what: &str) -> usize {
@@ -128,10 +139,10 @@ fn class_via(s: Scn) -> (String, String) {
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0, "{v}");
     let c = ci(&v);
-    assert_eq!(c["read"], json!(true), "{c}");
+    assert_eq!(c["state"], json!("ok"), "{c}");
     (
-        c["class"].as_str().unwrap().to_string(),
-        c["source"].as_str().unwrap().to_string(),
+        c["value"]["class"].as_str().unwrap().to_string(),
+        c["value"]["source"].as_str().unwrap().to_string(),
     )
 }
 
@@ -197,10 +208,10 @@ fn the_json_names_the_branch_the_head_and_the_way() {
     let api = fake(s);
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0);
-    assert_eq!(v["schema_version"], json!(3));
+    assert_eq!(v["schema_version"], json!(5));
     assert_eq!(
         ci(&v),
-        &json!({"read": true, "error": null, "branch": "main", "head": SHA, "class": "green", "source": "check-runs"})
+        &json!({"state":"ok","value":{"branch": "main", "commit": SHA, "class": "green", "source": "check-runs"}})
     );
     // check runs read: the run list of the head is the one request more
     assert_eq!(
@@ -235,7 +246,7 @@ fn a_403_on_check_runs_falls_back_to_the_actions_runs_of_the_head() {
     assert_eq!(code, 0);
     assert_eq!(
         ci(&v),
-        &json!({"read": true, "error": null, "branch": "main", "head": SHA, "class": "green", "source": "actions-runs"})
+        &json!({"state":"ok","value":{"branch": "main", "commit": SHA, "class": "green", "source": "actions-runs"}})
     );
     let h = api.hits();
     let at = |what: &str| {
@@ -307,10 +318,14 @@ fn no_actions_run_is_the_state_none_and_neither_forbidden_nor_a_finding() {
     let api = fake(s);
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0);
-    assert_eq!(ci(&v)["read"], json!(true));
-    assert_eq!(ci(&v)["error"], Value::Null);
-    assert_eq!(ci(&v)["class"], json!("none"));
-    assert_eq!(ci(&v)["source"], json!("actions-runs"));
+    assert_eq!(ci(&v)["state"], json!("ok"));
+    assert!(v["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|n| n["code"] != "ci-not-read"));
+    assert_eq!(ci(&v)["value"]["class"], json!("none"));
+    assert_eq!(ci(&v)["value"]["source"], json!("actions-runs"));
 }
 
 #[test]
@@ -324,12 +339,12 @@ fn both_ways_refused_stays_forbidden_and_names_both_rights() {
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0, "a failed GitHub read is no exit code in Rust");
     let c = ci(&v);
-    assert_eq!(c["read"], json!(false));
+    assert_eq!(c["state"], json!("unknown"));
     for k in ["branch", "head", "class", "source"] {
-        assert_eq!(c[k], Value::Null, "{k}");
+        assert_eq!(c["value"][k], Value::Null, "{k}");
     }
-    let e = c["error"].as_str().unwrap();
-    assert!(e.starts_with("forbidden"), "{e}");
+    let e = ci_error(&v).as_str().unwrap();
+    assert!(e.contains("forbidden"), "{e}");
     assert!(
         e.contains("Checks: Read (classic token: scope repo)") && e.contains("Actions: Read"),
         "{e}"
@@ -593,8 +608,8 @@ fn not_read(s: Scn) -> (Value, FakeRoutes) {
     let api = fake(s);
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(ci(&v)["read"], json!(false), "{}", ci(&v));
-    assert_eq!(ci(&v)["class"], Value::Null);
+    assert_eq!(ci(&v)["state"], json!("unknown"), "{}", ci(&v));
+    assert_eq!(ci(&v)["value"]["class"], Value::Null);
     (v, api)
 }
 
@@ -617,9 +632,9 @@ fn only_a_403_on_check_runs_tries_the_actions_runs() {
     });
     let (v, code) = json_of(&limited, &[]);
     assert_eq!(code, 0);
-    assert_eq!(ci(&v)["read"], json!(false));
+    assert_eq!(ci(&v)["state"], json!("unknown"));
     assert!(
-        ci(&v)["error"].as_str().unwrap().contains("rate limit"),
+        ci_error(&v).as_str().unwrap().contains("rate limit"),
         "{}",
         ci(&v)
     );
@@ -633,7 +648,7 @@ fn only_a_403_on_check_runs_tries_the_actions_runs() {
             check_runs: (status, json!({})),
             ..Scn::default()
         });
-        let e = ci(&v)["error"].as_str().unwrap().to_string();
+        let e = ci_error(&v).as_str().unwrap().to_string();
         assert!(e.contains(text), "HTTP {status}: {e}");
         assert_eq!(
             hits_of(&api, "/actions/"),
@@ -656,7 +671,7 @@ fn a_failed_actions_read_or_status_read_is_not_read_with_its_cause() {
             actions: (status, json!({})),
             ..Scn::default()
         });
-        let e = ci(&v)["error"].as_str().unwrap().to_string();
+        let e = ci_error(&v).as_str().unwrap().to_string();
         assert!(e.contains(text), "HTTP {status}: {e}");
     }
     let (v, _) = not_read(Scn {
@@ -674,7 +689,7 @@ fn a_failed_actions_read_or_status_read_is_not_read_with_its_cause() {
         ..Scn::default()
     });
     assert!(
-        ci(&v)["error"].as_str().unwrap().contains("statuses"),
+        ci_error(&v).as_str().unwrap().contains("statuses"),
         "{}",
         ci(&v)
     );
@@ -683,7 +698,7 @@ fn a_failed_actions_read_or_status_read_is_not_read_with_its_cause() {
         ..Scn::default()
     });
     assert!(
-        ci(&v)["error"].as_str().unwrap().contains("HTTP 500"),
+        ci_error(&v).as_str().unwrap().contains("HTTP 500"),
         "{}",
         ci(&v)
     );
@@ -700,7 +715,7 @@ fn an_incomplete_list_or_a_run_without_state_is_not_read_never_a_class() {
     };
     let (v, _) = not_read(s);
     assert!(
-        ci(&v)["error"].as_str().unwrap().contains("incompletely"),
+        ci_error(&v).as_str().unwrap().contains("incompletely"),
         "{}",
         ci(&v)
     );
@@ -720,7 +735,7 @@ fn an_incomplete_list_or_a_run_without_state_is_not_read_never_a_class() {
     };
     let (v, _) = not_read(s);
     assert!(
-        ci(&v)["error"]
+        ci_error(&v)
             .as_str()
             .unwrap()
             .contains("lack state evidence"),
@@ -773,9 +788,9 @@ fn a_failed_ci_read_does_not_hide_the_other_counts_and_exits_0() {
     let api = fake(s);
     let (v, code) = json_of(&api, &[]);
     assert_eq!(code, 0);
-    assert_eq!(v["repos"][0]["pull_requests"]["read"], json!(true));
+    assert_eq!(v["data"]["repos"][0]["pull_requests"]["state"], json!("ok"));
     assert_eq!(
-        v["repos"][0]["counts"]["pull_requests"]["state"],
+        v["data"]["repos"][0]["counts"]["pull_requests"]["state"],
         json!("ok")
     );
 }
@@ -795,10 +810,7 @@ fn without_a_read_there_is_no_request_and_the_field_says_not_read() {
         ],
     );
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(
-        ci(&v),
-        &json!({"read": false, "error": null, "branch": null, "head": null, "class": null, "source": null})
-    );
+    assert_eq!(ci(&v), &json!({"state":"unknown","reason":"not-read"}));
     assert!(api.hits().is_empty(), "{:?}", api.hits());
     // a repository without a GitHub origin
     fx.set_origin_url("https://example.org/x/y.git");
@@ -807,8 +819,7 @@ fn without_a_read_there_is_no_request_and_the_field_says_not_read() {
         &["status", "--root", &path_str(&fx.path), "--json"],
     );
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(ci(&v)["read"], json!(false));
-    assert_eq!(ci(&v)["error"], Value::Null);
+    assert_eq!(ci(&v), &Value::Null);
     assert!(api.hits().is_empty(), "{:?}", api.hits());
 }
 
@@ -932,7 +943,7 @@ fn a_run_list_that_does_not_allow_green_gives_no_class() {
     ];
     for (label, runs) in cases {
         let (v, api) = not_read(green_checks_and(runs));
-        assert!(ci(&v)["error"].is_string(), "{label}: {v}");
+        assert!(ci_error(&v).is_string(), "{label}: {v}");
         assert!(hits_of(&api, "/actions/runs?head_sha=") >= 1, "{label}");
     }
 }
@@ -1024,19 +1035,17 @@ fn without_the_right_for_actions_runs_green_and_none_are_unknown_with_the_cause(
         let (v, code) = json_of(&api, &[]);
         assert_eq!(code, 0, "{v}");
         let c = ci(&v);
-        assert_eq!(
-            (&c["read"], &c["class"]),
-            (&json!(true), &json!(want)),
-            "{c}"
-        );
         let unknown = want == "unknown";
-        assert_eq!(
-            c["error"]
-                .as_str()
-                .is_some_and(|e| e.contains("Actions: Read")),
-            unknown,
-            "{c}"
-        );
+        if unknown {
+            assert_eq!(c["state"], "unknown");
+            assert!(
+                ci_error(&v).as_str().unwrap().contains("Actions: Read"),
+                "{v}"
+            );
+        } else {
+            assert_eq!(c["state"], "ok");
+            assert_eq!(c["value"]["class"], want);
+        }
         let noticed = v["notices"]
             .as_array()
             .unwrap()

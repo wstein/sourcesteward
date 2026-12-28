@@ -333,7 +333,7 @@ fn status_row(repo: &Path, id: &str) -> Value {
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-    doc["repos"][0]["open_changes"]["items"]
+    doc["data"]["repos"][0]["changes"]["items"]
         .as_array()
         .unwrap()
         .iter()

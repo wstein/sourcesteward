@@ -308,7 +308,7 @@ fn status(repo: &Path, id: &str) -> (Value, String) {
     let root = repo.to_str().unwrap();
     let args = ["status", "--root", root, "--offline"];
     let doc = as_agent(repo, "author-1", &args, 0);
-    let item = doc["repos"][0]["open_changes"]["items"]
+    let item = doc["data"]["repos"][0]["changes"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -334,11 +334,10 @@ fn a_cleared_postponed_change_is_not_announced_as_ready() {
 
     let (item, text) = status(&fx.path, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
-    assert_eq!(item["land_blocker"], "postponed", "{item}");
-    let reason = item["land_blocker_reason"].as_str().unwrap();
+    assert_eq!(item["blocker"]["code"], "postponed", "{item}");
+    let reason = item["blocker"]["message"].as_str().unwrap();
     assert!(reason.contains("is postponed: later"), "{item}");
-    assert_eq!(item["land_blocker_next"], next, "{item}");
-    assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
+    assert_eq!(item["blocker"]["next"], next, "{item}");
     assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
     // counted and marked apart from the open ones, as `change list` does
     assert!(text.contains("Open Changes: 1, 1 postponed\n"), "{text}");
@@ -486,7 +485,7 @@ fn change_reasons(doc: &Value) -> Vec<&str> {
         "blocked",
         "change-unknown",
     ];
-    doc["repos"][0]["reasons"]
+    doc["data"]["repos"][0]["attention"]
         .as_array()
         .unwrap()
         .iter()
@@ -566,7 +565,7 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
     let inbox =
         |agent: &str| as_agent(&fx.path, agent, &["review", "inbox", "--all"], 0)["data"].clone();
     let items = |doc: &Value| {
-        doc["repos"][0]["open_changes"]["items"]
+        doc["data"]["repos"][0]["changes"]["items"]
             .as_array()
             .unwrap()
             .clone()

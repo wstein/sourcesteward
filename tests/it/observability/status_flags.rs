@@ -159,7 +159,7 @@ fn icons_never_reach_the_json_and_a_bad_value_is_a_usage_error() {
     let r = path_str(&fx.path);
     let base = out(&stw(None, &["status", "--root", &r, "--offline", "--json"]));
     assert!(
-        serde_json::from_str::<Value>(&base).unwrap()["options"]["icons"].is_null(),
+        serde_json::from_str::<Value>(&base).unwrap()["data"]["options"]["icons"].is_null(),
         "{base}"
     );
     for set in ["unicode", "nerd", "ascii"] {
@@ -221,7 +221,7 @@ fn with_worktrees() -> Fx {
 }
 
 fn wt<'a>(v: &'a Value, suffix: &str) -> &'a Value {
-    v["repos"][0]["worktree_list"]
+    v["data"]["repos"][0]["worktrees"]
         .as_array()
         .unwrap_or_else(|| panic!("no list in {v}"))
         .iter()
@@ -230,7 +230,7 @@ fn wt<'a>(v: &'a Value, suffix: &str) -> &'a Value {
 }
 
 #[test]
-fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_listed() {
+fn trash_worktrees_are_identified_in_json_and_excluded_from_the_active_count() {
     let fx = with_worktrees();
     let r = path_str(&fx.path);
     let args = ["status", "--root", &r, "--offline", "--json", "--worktrees"];
@@ -243,20 +243,23 @@ fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_list
     real_worktree_at(&fx, "trashed", "trashed", &trash);
     assert!(git_worktrees(&fx).contains(".trash"));
     let v = json_of(&stw(None, &args));
+    let active = |doc: &Value| {
+        doc["data"]["repos"][0]["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tree| tree["kind"] != "trash")
+            .map(|tree| tree["path"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(active(&v), active(&before));
     assert_eq!(
-        v["repos"][0]["worktree_list"], before["repos"][0]["worktree_list"],
-        "{v}"
+        v["data"]["repos"][0]["counts"]["worktrees"],
+        before["data"]["repos"][0]["counts"]["worktrees"]
     );
     assert_eq!(
-        v["repos"][0]["counts"]["worktrees"],
-        before["repos"][0]["counts"]["worktrees"]
-    );
-    // the list of `--worktrees` and the counts hide it; `repos[].worktrees` shows it as kind `trash`
-    assert!(
-        !v["repos"][0]["worktree_list"]
-            .to_string()
-            .contains(".trash"),
-        "{v}"
+        wt(&v, trash.file_name().unwrap().to_str().unwrap())["kind"],
+        "trash"
     );
     // only `.worktrees/.trash` is the trash: a `.trash` folder anywhere else is a worktree in use
     fx.branch("elsewhere", c0);
@@ -268,8 +271,13 @@ fn worktrees_that_a_closed_change_left_in_the_trash_are_neither_counted_nor_list
     );
     let v = json_of(&stw(None, &args));
     assert_eq!(
-        v["repos"][0]["counts"]["worktrees"].as_u64().unwrap(),
-        before["repos"][0]["counts"]["worktrees"].as_u64().unwrap() + 1,
+        v["data"]["repos"][0]["counts"]["worktrees"]
+            .as_u64()
+            .unwrap(),
+        before["data"]["repos"][0]["counts"]["worktrees"]
+            .as_u64()
+            .unwrap()
+            + 1,
         "{v}"
     );
     assert!(v.to_string().contains("other/.trash/x"), "{v}");
@@ -285,29 +293,33 @@ fn worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout() 
     );
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
     let v = json_of(&o);
-    assert_eq!(v["options"]["worktrees"], true);
-    let list = v["repos"][0]["worktree_list"].as_array().unwrap();
-    assert_eq!(list.len(), 7, "{list:?}: no main checkout");
+    crate::repositories::cli::validate_status(&v);
+    assert_eq!(v["data"]["options"]["worktrees"], true);
+    let list = v["data"]["repos"][0]["worktrees"].as_array().unwrap();
+    assert_eq!(list.len(), 8, "{list:?}");
+    assert!(list
+        .iter()
+        .any(|w| w["kind"] == "main-checkout" && w["path"] == "."));
     let clean = wt(&v, "/wt-clean");
-    assert_eq!(clean["branch"], "topic");
+    assert_eq!(clean["branch"], "refs/heads/topic");
     assert_eq!(
         (
             clean["detached"].clone(),
-            clean["dirty"].clone(),
-            clean["missing"].clone()
+            clean["files"]["value"].clone(),
+            serde_json::json!(clean["kind"] == "missing")
         ),
-        (false.into(), false.into(), false.into()),
+        (false.into(), 0.into(), false.into()),
         "{clean}"
     );
     assert!(
         clean["locked"].is_null() && clean["prunable"] == false,
         "{clean}"
     );
-    assert_eq!(wt(&v, "/wt-dirty")["dirty"], true);
+    assert_eq!(wt(&v, "/wt-dirty")["files"]["value"], 1);
     let rel = wt(&v, "/wt-rel");
     assert_eq!(
-        (rel["branch"].clone(), rel["dirty"].clone()),
-        ("relbr".into(), false.into()),
+        (rel["branch"].clone(), rel["files"]["value"].clone()),
+        ("refs/heads/relbr".into(), 0.into()),
         "{rel}"
     );
     assert!(
@@ -316,23 +328,26 @@ fn worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout() 
     );
     let locked = wt(&v, "/wt-locked");
     assert_eq!(locked["locked"], "test lock", "{locked}");
-    assert_eq!(locked["dirty"], false);
+    assert_eq!(locked["files"]["value"], 0);
     let det = wt(&v, "/wt-detached");
     assert!(det["branch"].is_null() && det["detached"] == true, "{det}");
     let gone = wt(&v, "/wt-gone");
     assert_eq!(
-        (gone["missing"].clone(), gone["prunable"].clone()),
+        (
+            serde_json::json!(gone["kind"] == "missing"),
+            gone["prunable"].clone()
+        ),
         (true.into(), true.into()),
         "{gone}"
     );
     assert_eq!(
-        gone["dirty"], false,
+        gone["files"]["reason"], "unreadable",
         "a missing checkout makes no dirty claim"
     );
     let lg = wt(&v, "/wt-lockedgone");
     assert_eq!(
         (
-            lg["missing"].clone(),
+            serde_json::json!(lg["kind"] == "missing"),
             lg["prunable"].clone(),
             lg["locked"].clone()
         ),
@@ -340,12 +355,15 @@ fn worktrees_lists_the_linked_ones_with_their_state_and_not_the_main_checkout() 
         "a locked registration is never prunable: {lg}"
     );
     // the count keeps its convention: existing linked checkouts, no stale registrations, no main checkout
-    assert_eq!(v["repos"][0]["counts"]["worktrees"], 5);
-    // without the flag the field is null and everything else is the same
+    assert_eq!(v["data"]["repos"][0]["counts"]["worktrees"], 5);
+    // The JSON lists worktrees even without the display flag.
     let plain = json_of(&stw(None, &["status", "--root", &r, "--offline", "--json"]));
-    assert!(plain["repos"][0]["worktree_list"].is_null());
-    assert_eq!(plain["options"]["worktrees"], false);
-    assert_eq!(plain["repos"][0]["counts"], v["repos"][0]["counts"]);
+    assert!(plain["data"]["repos"][0]["worktrees"].is_array());
+    assert_eq!(plain["data"]["options"]["worktrees"], false);
+    assert_eq!(
+        plain["data"]["repos"][0]["counts"],
+        v["data"]["repos"][0]["counts"]
+    );
 }
 
 #[test]
@@ -431,7 +449,7 @@ fn worktree_text_from_the_repository_is_escaped() {
         None,
         &["status", "--root", &r, "--offline", "--worktrees", "--json"],
     ));
-    assert!(v["repos"][0]["worktree_list"][0]["path"]
+    assert!(v["data"]["repos"][0]["worktrees"][1]["path"]
         .as_str()
         .unwrap()
         .contains('\u{1b}'));
@@ -556,11 +574,11 @@ fn without_fetch_origin_is_not_asked_and_the_counts_stay_as_of_the_last_fetch() 
     let f = fetch_setup();
     let o = status_of(&f, &["--offline", "--json"]);
     let v = json_of(&o);
-    assert_eq!(v["options"]["fetch"], false);
-    assert_eq!(v["repos"][0]["fetch"]["state"], "not-run");
-    assert_eq!(v["repos"][0]["behind"], 0);
-    assert_eq!(v["repos"][0]["counts"]["branches"]["remote"], 2); // main, gone
-    assert!(v["repos"][0]["fetch_error"].is_null());
+    assert_eq!(v["data"]["options"]["fetch"], false);
+    assert_eq!(v["data"]["repos"][0]["fetch"]["state"], "not-run");
+    assert_eq!(v["data"]["repos"][0]["upstream"]["behind"], 0);
+    assert_eq!(v["data"]["repos"][0]["counts"]["branches"]["remote"], 2); // main, gone
+    assert!(v["data"]["repos"][0]["fetch"]["error"].is_null());
 }
 
 #[test]
@@ -571,14 +589,17 @@ fn fetch_updates_the_remote_tracking_refs_and_nothing_else() {
     let o = status_of(&f, &["--offline", "--json", "--fetch"]);
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
     let v = json_of(&o);
-    let r = &v["repos"][0];
-    assert_eq!(v["options"]["fetch"], true);
+    let r = &v["data"]["repos"][0];
+    assert_eq!(v["data"]["options"]["fetch"], true);
     assert_eq!(r["fetch"]["state"], "ok", "{r}");
     assert_eq!(
         r["fetch"]["via"], "git",
         "a local-path remote runs through the runner"
     );
-    assert_eq!(r["behind"], 1, "the fetch moved origin/main: {r}");
+    assert_eq!(
+        r["upstream"]["behind"], 1,
+        "the fetch moved origin/main: {r}"
+    );
     // not pruned: `gone` is gone at origin and stays here
     assert_eq!(r["counts"]["branches"]["remote"], 2);
     let refs_after = refs(&f);
@@ -671,30 +692,30 @@ fn a_fetch_refspec_that_writes_outside_the_remote_tracking_namespace_is_refused_
         err(&o)
     );
     let v = json_of(&o);
-    let r = &v["repos"][0];
+    let r = &v["data"]["repos"][0];
     assert_eq!(r["fetch"]["state"], "failed", "{r}");
     assert!(r["fetch"]["via"].is_null(), "nothing was started: {r}");
     assert!(
-        r["fetch_error"]
+        r["fetch"]["error"]
             .as_str()
             .unwrap()
             .contains("refs/remotes/origin/"),
         "{r}"
     );
     assert!(
-        r["fetch_error"]
+        r["fetch"]["error"]
             .as_str()
             .unwrap()
             .contains("status --fetch must not write a local ref"),
         "{r}"
     );
     assert!(
-        !r["fetch_error"].as_str().unwrap().contains("--prune"),
+        !r["fetch"]["error"].as_str().unwrap().contains("--prune"),
         "{r}"
     );
     assert_eq!(refs(&f), before, "no local branch was written");
     // the rest of the status is still there
-    assert_eq!(r["branch"], "main");
+    assert_eq!(r["head"]["ref"], "refs/heads/main");
 }
 
 #[test]
@@ -730,7 +751,7 @@ fn fetch_without_origin_is_no_remote_not_an_error() {
     f.w.git(&f.ws, &["remote", "remove", "origin"]);
     let o = status_of(&f, &["--offline", "--json", "--fetch"]);
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
-    let r = &json_of(&o)["repos"][0]["fetch"];
+    let r = &json_of(&o)["data"]["repos"][0]["fetch"];
     assert_eq!(r["state"], "no-remote", "{r}");
     assert!(r["error"].is_null(), "{r}");
 }
@@ -902,7 +923,7 @@ fn without_the_flags_there_is_no_diagnostic_output() {
         "{t}"
     );
     let v = json_of(&stw(Some(&api.url), &["status", "--root", &r, "--json"]));
-    assert!(v.get("stats").is_none(), "{v}");
+    assert!(v["data"]["stats"].is_null(), "{v}");
 }
 
 #[test]
@@ -955,8 +976,8 @@ fn stats_json_adds_the_stats_member_and_stays_one_document() {
     );
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
     let v = json_of(&o);
-    assert_eq!(v["schema_version"], 3);
-    let s = &v["stats"];
+    assert_eq!(v["schema_version"], 5);
+    let s = &v["data"]["stats"];
     assert_eq!(s["requests"], 10, "{s}");
     assert_eq!(s["rate_limit_limit"], 5000);
     assert_eq!(s["rate_limit_remaining"], 4890);
@@ -987,7 +1008,7 @@ fn stats_without_any_request_say_so_and_leave_the_rate_limit_null() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0));
-    let s = &json_of(&o)["stats"];
+    let s = &json_of(&o)["data"]["stats"];
     assert_eq!(s["requests"], 0);
     assert!(
         s["rate_limit_limit"].is_null() && s["rate_limit_reset"].is_null(),
@@ -1044,9 +1065,9 @@ fn verbose_with_json_keeps_stdout_a_document_and_writes_the_breakdown_to_stderr(
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
     let v = json_of(&o);
     assert_eq!(
-        v["stats"]["requests"], 10,
+        v["data"]["stats"]["requests"], 10,
         "--verbose includes --stats: {}",
-        v["stats"]
+        v["data"]["stats"]
     );
     assert!(!out(&o).contains("Diagnostic"));
     let e = err(&o);
@@ -1343,7 +1364,11 @@ fn fetch_creates_no_tag_even_with_prune_tags_configured() {
         f.w.git(&f.ws, &["config", key, value]);
         let o = status_of(&f, &["--offline", "--json", "--fetch"]);
         assert_eq!(o.status.code(), Some(0), "{key}: {}{}", out(&o), err(&o));
-        assert_eq!(json_of(&o)["repos"][0]["fetch"]["state"], "ok", "{key}");
+        assert_eq!(
+            json_of(&o)["data"]["repos"][0]["fetch"]["state"],
+            "ok",
+            "{key}"
+        );
         assert_eq!(
             f.w.git(&f.ws, &["tag", "--list"]),
             "",
@@ -1490,18 +1515,22 @@ fn timeout_stops_the_local_git_calls() {
         .output()
         .unwrap();
     let took = t0.elapsed();
-    let repo = json_of(&o)["repos"][0].clone();
+    let repo = json_of(&o)["data"]["repos"][0].clone();
     assert!(
         took < std::time::Duration::from_secs(7),
         "the deadline was not enforced: {took:?}"
     );
-    let rows = repo["open_changes"]["items"].as_array().unwrap();
+    let rows = repo["changes"]["items"].as_array().unwrap();
     assert_eq!(rows.len(), 3, "{repo}");
     for row in rows {
-        assert!(row["net_diff"].is_null(), "{row}");
-        assert_eq!(row["stats_reason"], "time-budget", "{row}");
+        assert!(row["size"]["state"] == "unknown", "{row}");
+        assert_eq!(row["size"]["reason"], "time-budget", "{row}");
     }
-    assert_eq!(repo["open_changes"]["state"], "partial", "{repo}");
+    assert_eq!(
+        repo["changes"]["landed_unpushed"],
+        serde_json::json!({"state":"ok","value":0}),
+        "{repo}"
+    );
 }
 
 /// The time of the local half counts against `--timeout`: the GitHub reads get only what is left.
@@ -1553,8 +1582,8 @@ fn timeout_covers_the_version_read_of_git() {
         took < std::time::Duration::from_secs(7),
         "the deadline was not enforced: {took:?}"
     );
-    let row = json_of(&o)["repos"][0]["open_changes"]["items"][0].clone();
-    assert_eq!(row["dirty_files"]["state"], "partial", "{row}");
-    assert_eq!(row["dirty_files"]["reason"], "time-budget", "{row}");
-    assert!(row["dirty_files"]["count"].is_null(), "{row}");
+    let row = json_of(&o)["data"]["repos"][0]["changes"]["items"][0].clone();
+    assert_eq!(row["worktree"]["files"]["state"], "unknown", "{row}");
+    assert_eq!(row["worktree"]["files"]["reason"], "time-budget", "{row}");
+    assert!(row["worktree"]["files"].get("value").is_none(), "{row}");
 }

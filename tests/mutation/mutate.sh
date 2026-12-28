@@ -98,8 +98,8 @@ m C3 "usage errors exit 1" src/error.rs \
 m C4 "exit codes missing from --help" src/cli.rs \
   "  2  usage error or unusable workspace (nothing was done)" "  2  usage" \
   cli help_documents_the_exit_codes_on_every_command
-m C5 "schema_version changed in status" src/status.rs \
-  '"schema_version": 3, "command": "status"' '"schema_version": 4, "command": "status"' \
+m C5 "schema_version changed in status" src/status/workspace.rs \
+  'schema_version: 5,' 'schema_version: 4,' \
   cli json_documents_carry_schema_version_and_command
 m G1 'gix pin text differs from the constant' src/output.rs \
   'pub const GIX_VERSION: &str = "0.91.0";' 'pub const GIX_VERSION: &str = "0.90.0";' \
@@ -163,11 +163,11 @@ m F5 "no hint when the fetch fails without a token" src/sync/mod.rs \
                 && gh.is_none()
 ' \
   sync a_failed_fetch_without_a_token_says_how_to_provide_one
-m Z1 "status JSON has the old schema version" src/status.rs \
-  '"schema_version": 2, "command": "status"' '"schema_version": 1, "command": "status"' \
-  cli json_documents_carry_schema_version_and_command
-m Z2 "status JSON carries next_steps again" src/status.rs \
-  '"attention": attn,' '"attention": attn, "next_steps": [],' \
+m Z1 "status JSON has the old schema version" src/status/workspace.rs \
+  'schema_version: 5,' 'schema_version: 3,' \
+  cli status_shows_a_repository_without_a_commit_in_the_shared_envelope
+m Z2 "status JSON carries next_steps again" src/status/workspace.rs \
+  '        writes: if opts.fetch' '        writes: if true {vec!["next_steps".into()]} else if opts.fetch' \
   cli no_output_contains_a_command_or_next_steps
 m Z3 "status text prints a command" src/status.rs \
   '"{attention} of {} repositories need attention\n"' '"next: git -C x status\n{attention} of {} repositories need attention\n"' \

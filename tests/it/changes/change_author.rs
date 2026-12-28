@@ -45,7 +45,7 @@ fn shown(repo: &Path, id: &str) -> Value {
 /// The row of the Change in `stw status --json`.
 fn row(repo: &Path, id: &str) -> Value {
     let doc = run(repo, None, &["status", "--root", repo.to_str().unwrap()]);
-    doc["repos"][0]["open_changes"]["items"]
+    doc["data"]["repos"][0]["changes"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -85,7 +85,7 @@ fn start_records_the_author_and_show_status_and_list_name_it() {
     let fx = fixture();
     let (id, _) = started(&fx.path, Some("author-1"));
     assert_eq!(shown(&fx.path, &id)["author"]["value"], author());
-    assert_eq!(row(&fx.path, &id)["author"], author());
+    assert_eq!(row(&fx.path, &id)["author"]["value"], author());
     let listed = run(&fx.path, None, &["change", "list"]);
     assert_eq!(
         listed["data"]["items"][0]["author"]["value"],
@@ -115,7 +115,7 @@ fn no_take_release_review_abandon_or_reopen_changes_the_author() {
         Some("author-3"),
         &["review", "start", &id, "--reviewer", "rev-1"],
     );
-    assert_eq!(row(&fx.path, &id)["author"], author(), "review");
+    assert_eq!(row(&fx.path, &id)["author"]["value"], author(), "review");
     run(&fx.path, Some("author-1"), &["change", "abandon", &id]);
     run(&fx.path, Some("author-4"), &["change", "reopen", &id]);
     assert_eq!(shown(&fx.path, &id)["author"]["value"], author(), "reopen");
@@ -205,12 +205,12 @@ fn an_old_record_has_no_author_whatever_its_claim_says_and_nothing_is_written() 
             serde_json::json!({"state":"unknown","reason":"not-recorded"}),
             "{when}"
         );
-        assert_eq!(row(&fx.path, &id)["author"], Value::Null, "{when}");
+        assert_eq!(row(&fx.path, &id)["author"]["state"], "unknown", "{when}");
     };
     unknown("author claim");
     run(&fx.path, Some("author-2"), &["claim", &id, "--steal"]);
     unknown("after --steal");
-    assert_eq!(row(&fx.path, &id)["claim"]["previous"]["agent"], "author-1");
+    assert_eq!(row(&fx.path, &id)["workflow"]["owner"], "author-2");
     run(&fx.path, Some("author-2"), &["claim", &id, "--release"]);
     run(&fx.path, Some("author-3"), &["claim", &id]);
     unknown("after release and a new claim");
@@ -229,9 +229,15 @@ fn the_claim_names_who_held_it_before() {
     let (id, _) = started(&fx.path, Some("author-1"));
     assert!(row(&fx.path, &id)["claim"].get("previous").is_none());
     run(&fx.path, Some("author-2"), &["claim", &id, "--steal"]);
-    let previous = row(&fx.path, &id)["claim"]["previous"].clone();
+    let previous = serde_json::from_str::<Value>(&git(
+        &fx.path,
+        &["show", &format!("refs/stw/claim/changes/{id}")],
+    ))
+    .unwrap()["previous"]
+        .clone();
+    assert_eq!(row(&fx.path, &id)["claim"]["actor"], "author-2");
     assert_eq!(previous["agent"], "author-1", "{previous}");
-    assert!(previous["since"].is_string(), "{previous}");
+    assert!(previous["created"].is_string(), "{previous}");
 }
 
 /// Store `value` as `key` of the author fact, as a record from another clone could.
@@ -263,7 +269,7 @@ fn a_stored_name_that_start_would_refuse_is_unknown() {
             serde_json::json!({"state":"unknown","reason":"not-recorded"}),
             "{name:?}"
         );
-        assert_eq!(row(&fx.path, &id)["author"], Value::Null, "{name:?}");
+        assert_eq!(row(&fx.path, &id)["author"]["state"], "unknown", "{name:?}");
         let text = String::from_utf8(stw(&fx.path, None, &["change", "show", &id]).stdout).unwrap();
         assert!(
             !text.contains(&name) && !text.contains('\u{1b}') && !text.contains('\u{202e}'),

@@ -141,86 +141,109 @@ fn json_field_names_are_the_documented_ones() {
 
     let st: Value =
         serde_json::from_slice(&stw(&api.url, &["status", "--root", &r, "--json"]).stdout).unwrap();
+    assert_eq!(st["schema_version"], 5);
     assert_eq!(
         keys(&st),
         doc(&[
             "schema_version",
             "command",
+            "outcome",
+            "data",
+            "writes",
+            "operation",
+            "next",
+            "notices",
+            "error"
+        ])
+    );
+    let st = &st["data"];
+    assert_eq!(
+        keys(st),
+        doc(&[
             "root",
             "options",
             "engine",
             "github",
-            "github_auth",
             "agent_rules",
-            "github_note",
-            "notices",
             "rejected_paths",
             "repos",
             "summary",
-            "totals"
+            "totals",
+            "stats"
         ])
     );
+    assert_eq!(keys(&st["github"]), doc(&["read", "auth", "note"]));
     assert_eq!(keys(&st["summary"]), doc(&["total", "attention"]));
-    let counts = doc(&["pull_requests", "issues", "branches", "worktrees", "stash"]);
+    let counts = doc(&[
+        "pull_requests",
+        "issues",
+        "branches",
+        "worktrees",
+        "stashes",
+    ]);
     assert_eq!(keys(&st["totals"]), counts);
-    assert_eq!(keys(&st["repos"][0]["counts"]), counts);
-    let src = |sub: &str| doc(&["state", "open", sub, "truncated"]);
-    assert_eq!(keys(&st["totals"]["pull_requests"]), src("bot"));
-    assert_eq!(keys(&st["totals"]["issues"]), src("bug"));
-    assert_eq!(keys(&st["totals"]["branches"]), doc(&["local", "remote"]));
     let repo = &st["repos"][0];
+    assert_eq!(keys(&repo["counts"]), counts);
+    for (field, sub) in [("pull_requests", "bot"), ("issues", "bug")] {
+        assert_eq!(keys(&st["totals"][field]), doc(&["state", "value"]));
+        assert_eq!(
+            keys(&st["totals"][field]["value"]),
+            doc(&["open", sub, "truncated"])
+        );
+    }
+    assert_eq!(keys(&st["totals"]["branches"]), doc(&["local", "remote"]));
     assert_eq!(
         keys(repo),
         doc(&[
+            "repo",
             "name",
-            "path",
+            "default_branch",
             "state",
-            "branch",
-            "detached",
+            "error",
+            "github",
             "head",
             "upstream",
-            "upstream_gone",
-            "ahead",
-            "behind",
+            "files",
             "changes",
-            "stash",
-            "edits",
-            "operation",
-            "gitlink",
-            "slug",
-            "attention",
-            "reasons",
             "counts",
-            "ci_main",
-            "fetch",
-            "fetch_error",
-            "worktree_list",
-            "oplog_hooks",
-            "pull_requests",
-            "open_issues",
-            "open_changes",
             "worktrees",
             "hotspots",
-            "error"
+            "git_operation",
+            "gitlink",
+            "fetch",
+            "oplog_hooks",
+            "broken_refs",
+            "cleared_refs",
+            "ci",
+            "issues",
+            "pull_requests",
+            "attention",
+            "edits"
         ])
     );
     assert_eq!(
         keys(&st["options"]),
-        doc(&["fetch", "worktrees", "icons", "review", "paths"])
+        doc(&["fetch", "worktrees", "review", "paths"])
     );
     assert_eq!(keys(&repo["fetch"]), doc(&["state", "via", "error"]));
     assert_eq!(
-        keys(&repo["changes"]),
+        keys(&repo["files"]["value"]),
         doc(&["staged", "unstaged", "untracked", "conflicts"])
     );
-    assert_eq!(keys(&repo["gitlink"]), doc(&["recorded", "state"]));
     assert_eq!(
-        keys(&repo["pull_requests"]),
-        doc(&["read", "error", "open", "review"])
+        keys(&repo["changes"]),
+        doc(&["total", "phases", "items", "landed_unpushed"])
+    );
+    assert!(repo["gitlink"].is_null());
+    assert_eq!(keys(&repo["pull_requests"]), doc(&["state", "value"]));
+    assert_eq!(
+        keys(&repo["pull_requests"]["value"]),
+        doc(&["items", "review"])
     );
     assert_eq!(
-        keys(&repo["pull_requests"]["open"][0]),
+        keys(&repo["pull_requests"]["value"]["items"][0]),
         doc(&[
+            "id",
             "number",
             "title",
             "head",
@@ -236,12 +259,8 @@ fn json_field_names_are_the_documented_ones() {
             "merge_state"
         ])
     );
-
-    assert_eq!(
-        keys(&repo["open_issues"]),
-        doc(&["id", "coverage", "error", "issues"])
-    );
-    assert_eq!(repo["open_issues"]["coverage"], "incomplete");
+    assert_eq!(keys(&repo["issues"]["value"]), doc(&["coverage", "items"]));
+    assert_eq!(repo["issues"]["value"]["coverage"], "incomplete");
 
     let td: Value =
         serde_json::from_slice(&stw(&api.url, &["tidy", "plan", "--root", &r, "--json"]).stdout)

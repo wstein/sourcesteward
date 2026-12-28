@@ -47,7 +47,7 @@ fn status_json(fx: &Fx) -> Value {
 }
 
 fn hooks(v: &Value) -> Value {
-    v["repos"][0]["oplog_hooks"].clone()
+    v["data"]["repos"][0]["oplog_hooks"].clone()
 }
 
 fn fixture() -> Fx {
@@ -337,10 +337,10 @@ fn a_repository_that_cannot_be_read_has_no_hint_and_a_null_field() {
     assert_eq!(code, 1, "{t}");
     assert_eq!(t.matches("op log hooks").count(), 1, "{t}");
     let v = status_json(&fx);
-    let repos = v["repos"].as_array().unwrap();
+    let repos = v["data"]["repos"].as_array().unwrap();
     let broken = repos.iter().find(|r| r["name"] == "broken").unwrap();
     assert_eq!(broken["oplog_hooks"], Value::Null);
-    assert_eq!(v["schema_version"], json!(3));
+    assert_eq!(v["schema_version"], json!(5));
 }
 
 #[test]
@@ -349,8 +349,11 @@ fn the_path_form_carries_the_json_field_and_prints_no_hint_line() {
     let p = path_str(&fx.path);
     let o = stw_in(&fx, &["status", "--offline", "--json", &p]);
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["schema_version"], json!(3));
-    assert_eq!(v["repos"][0]["oplog_hooks"]["state"], json!("missing"));
+    assert_eq!(v["schema_version"], json!(5));
+    assert_eq!(
+        v["data"]["repos"][0]["oplog_hooks"]["state"],
+        json!("missing")
+    );
     let o = stw_in(&fx, &["status", "--offline", &p]);
     assert!(
         !String::from_utf8_lossy(&o.stdout).contains("op log hooks"),

@@ -74,7 +74,7 @@ fn row(dir: &Path) -> Value {
     let root = dir.to_str().unwrap();
     let out = run(dir, &["status", "--offline", "--json", "--root", root]);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
-    doc["repos"][0].clone()
+    doc["data"]["repos"][0].clone()
 }
 
 fn text(dir: &Path, args: &[&str]) -> String {
@@ -138,7 +138,7 @@ fn every_broken_form_is_reported_and_the_proposed_command_repairs_it() {
                 ("reflog".into(), head.clone())
             ]
         );
-        assert!(r["reasons"]
+        assert!(r["attention"]
             .as_array()
             .unwrap()
             .contains(&"ref-unreadable".into()));
@@ -157,7 +157,11 @@ fn every_broken_form_is_reported_and_the_proposed_command_repairs_it() {
 
         sh(repair);
         assert_eq!(git(&fx.path, &["rev-parse", MAIN]), head, "{kind}");
-        assert_eq!(row(&fx.path)["broken_refs"], Value::Null, "{kind}");
+        assert_eq!(
+            row(&fx.path)["broken_refs"],
+            serde_json::json!([]),
+            "{kind}"
+        );
     }
 }
 
@@ -262,8 +266,8 @@ fn a_missing_object_or_an_unreadable_source_gets_no_command() {
 fn a_branch_that_was_never_born_is_not_reported() {
     let none = |dir: &Path| {
         let r = row(dir);
-        assert_eq!(r["broken_refs"], Value::Null, "{r}");
-        assert!(!r["reasons"]
+        assert_eq!(r["broken_refs"], serde_json::json!([]), "{r}");
+        assert!(!r["attention"]
             .as_array()
             .unwrap()
             .contains(&"ref-unreadable".into()));
@@ -322,7 +326,11 @@ fn reftable_refs_are_not_looked_at() {
         ],
     );
     assert!(
-        !String::from_utf8_lossy(&out.stdout).contains("broken_refs"),
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["repos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["broken_refs"] == serde_json::json!([])),
         "{out:?}"
     );
 }
@@ -571,14 +579,14 @@ fn a_file_that_an_interrupted_run_moved_away_is_reported_and_the_command_puts_it
     fs::write(fx.path.join(".git/refs/heads/main.lock"), "").unwrap();
     assert_eq!(git(&fx.path, &["rev-parse", MAIN]), old);
     let r = row(&fx.path);
-    assert!(r["reasons"]
+    assert!(r["attention"]
         .as_array()
         .unwrap()
         .contains(&"ref-unreadable".into()));
     sh(r["broken_refs"][0]["repair"].as_str().unwrap());
     assert_eq!(git(&fx.path, &["rev-parse", MAIN]), new);
     assert!(!fx.path.join(".git/refs/heads/main.lock").exists());
-    assert_eq!(row(&fx.path)["broken_refs"], Value::Null);
+    assert_eq!(row(&fx.path)["broken_refs"], serde_json::json!([]));
 }
 
 /// `packed-refs` alone would answer for `main`, but the loose file that was moved aside may hold a newer value: the

@@ -26,7 +26,7 @@ fn status(fx: &Fx) -> Value {
         "owner",
         &["status", "--root", root, "--offline"],
         0,
-    )["repos"][0]
+    )["data"]["repos"][0]
         .clone()
 }
 
@@ -49,7 +49,7 @@ fn change_reasons(fx: &Fx) -> Vec<String> {
         "blocked",
         "change-unknown",
     ];
-    status(fx)["reasons"]
+    status(fx)["attention"]
         .as_array()
         .unwrap()
         .iter()
@@ -59,7 +59,7 @@ fn change_reasons(fx: &Fx) -> Vec<String> {
 }
 
 fn row(fx: &Fx, id: &str) -> Value {
-    status(fx)["open_changes"]["items"]
+    status(fx)["changes"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -70,9 +70,9 @@ fn row(fx: &Fx, id: &str) -> Value {
 
 /// The three schema 5 readers must name the same blocker as the repository status.
 pub(super) fn assert_json_blocker(fx: &Fx, id: &str, phase: &str, code: &str) {
-    let legacy = row(fx, id);
-    assert_eq!(legacy["phase"], phase, "{legacy}");
-    assert_eq!(legacy["land_blocker"], code, "{legacy}");
+    let snapshot = row(fx, id);
+    assert_eq!(snapshot["phase"], phase, "{snapshot}");
+    assert_eq!(snapshot["blocker"]["code"], code, "{snapshot}");
     let shown = change(&fx.path, &["show", id], 0);
     let detail = &shown["data"]["change"];
     assert_eq!(detail["id"], id, "{shown}");
@@ -80,12 +80,12 @@ pub(super) fn assert_json_blocker(fx: &Fx, id: &str, phase: &str, code: &str) {
     assert_eq!(detail["blocker"]["code"], code, "{shown}");
     assert_eq!(
         detail["blocker"]["message"],
-        legacy["land_blocker_reason"].as_str().unwrap(),
+        snapshot["blocker"]["message"].as_str().unwrap(),
         "{shown}"
     );
     assert_eq!(
         detail["blocker"]["next"],
-        legacy["land_blocker_next"].as_str().unwrap(),
+        snapshot["blocker"]["next"].as_str().unwrap(),
         "{shown}"
     );
     for report in [
@@ -156,11 +156,11 @@ fn a_clean_cleared_change_is_ready_to_land_and_land_agrees() {
     let (id, _ws, _) = cleared(&fx);
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "ready-to-land", "{item}");
-    assert!(item["land_blocker"].is_null(), "{item}");
-    assert!(item["land_blocker_reason"].is_null(), "{item}");
-    assert!(item["land_blocker_next"].is_null(), "{item}");
-    assert_eq!(item["commit_count"], 1);
-    assert!(item["stats_reason"].is_null(), "{item}");
+    assert!(item["blocker"]["code"].is_null(), "{item}");
+    assert!(item["blocker"]["message"].is_null(), "{item}");
+    assert!(item["blocker"]["next"].is_null(), "{item}");
+    assert_eq!(item["size"]["value"]["commits"], 1);
+    assert!(item["size"]["reason"].is_null(), "{item}");
     assert_eq!(dry_run(&fx, &id, 0)["outcome"], "planned");
 }
 
@@ -175,22 +175,22 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
     // a clear of the new head does not exist, but the old one has it: the blocker must not depend on the review
     assert_eq!(dry_run(&fx, &id, 1)["error"]["code"], "several-work-heads");
     assert_ne!(item["phase"], "ready-to-land", "{item}");
-    assert!(item["commit_count"].is_null(), "{item}");
-    assert_eq!(item["stats_reason"], "several-work-heads", "{item}");
+    assert!(item["size"]["value"]["commits"].is_null(), "{item}");
+    assert_eq!(item["size"]["reason"], "work-heads-unknown", "{item}");
     let head = item["head"].as_str().unwrap().to_owned();
     clear(&fx, &id, &head);
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
-    assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
+    assert_eq!(item["blocker"]["code"], "several-work-heads", "{item}");
     assert_json_blocker(&fx, &id, "blocked", "several-work-heads");
-    let reason = item["land_blocker_reason"].as_str().unwrap();
+    let reason = item["blocker"]["message"].as_str().unwrap();
     assert!(reason.starts_with("2 work heads: "), "{item}");
     assert!(
         reason.contains(&head[..8]) && reason.contains(" and "),
         "{item}"
     );
     assert_eq!(
-        item["land_blocker_next"],
+        item["blocker"]["next"],
         format!("stw change repair {id}"),
         "{item}"
     );
@@ -266,7 +266,7 @@ fn two_unsaved_heads_have_the_same_blocker_as_a_dry_landing() {
         };
         assert_eq!(landing["error"]["code"], reason, "{landing}");
         let item = row(&fx, &id);
-        assert_eq!(item["land_blocker"], reason, "{item}");
+        assert_eq!(item["blocker"]["code"], reason, "{item}");
         assert_json_blocker(
             &fx,
             &id,
@@ -275,16 +275,16 @@ fn two_unsaved_heads_have_the_same_blocker_as_a_dry_landing() {
         );
         if saved {
             assert_eq!(
-                item["land_blocker_reason"], landing["error"]["message"],
+                item["blocker"]["message"], landing["error"]["message"],
                 "{item}"
             );
             assert_eq!(
-                item["land_blocker_next"], landing["error"]["next"][0]["command"],
+                item["blocker"]["next"], landing["error"]["next"][0]["command"],
                 "{item}"
             );
         } else {
             assert!(
-                item["land_blocker_reason"]
+                item["blocker"]["message"]
                     .as_str()
                     .unwrap()
                     .starts_with("2 work heads: "),
@@ -304,9 +304,9 @@ fn two_saved_work_heads_take_precedence_over_the_unsaved_head() {
     clear(&fx, &id, &saved);
     owned(&ws, &id, "unsaved");
     let item = row(&fx, &id);
-    assert!(item["workflow"]["unsaved_head"].is_string(), "{item}");
+    assert!(item["unsaved"]["head"].is_string(), "{item}");
     assert_eq!(dry_run(&fx, &id, 1)["error"]["code"], "several-work-heads");
-    assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
+    assert_eq!(item["blocker"]["code"], "several-work-heads", "{item}");
 }
 
 #[test]
@@ -316,14 +316,14 @@ fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
     owned(&ws, &id, "two");
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
-    assert_eq!(item["land_blocker"], "unsaved", "{item}");
+    assert_eq!(item["blocker"]["code"], "unsaved", "{item}");
     assert_json_blocker(&fx, &id, "blocked", "unsaved");
     assert_eq!(
-        item["land_blocker_reason"], "the worktree is ahead of the saved head",
+        item["blocker"]["message"], "the worktree is ahead of the saved head",
         "{item}"
     );
     assert_eq!(
-        item["land_blocker_next"],
+        item["blocker"]["next"],
         format!("stw change save {id}"),
         "{item}"
     );
@@ -347,8 +347,8 @@ fn a_commit_with_another_changes_trailer_gives_the_foreign_commit_reason() {
     change(&other_ws, &["save", &other], 0);
     change(&ws, &["save", &id], 0);
     let item = row(&fx, &id);
-    assert!(item["commit_count"].is_null(), "{item}");
-    assert_eq!(item["stats_reason"], "foreign-commit", "{item}");
+    assert!(item["size"]["value"]["commits"].is_null(), "{item}");
+    assert_eq!(item["size"]["reason"], "foreign-commit", "{item}");
 }
 
 #[test]
@@ -466,26 +466,26 @@ fn a_clear_of_the_author_is_awaiting_clear_and_findings_stay_changes_requested()
 }
 
 #[test]
-fn an_open_change_item_names_its_base_and_worktree_but_no_target() {
+fn an_open_change_item_names_its_base_worktree_and_current_target() {
     let fx = fixture();
     let (id, ws, _) = cleared(&fx);
     let base = git(&fx.path, &["rev-parse", "HEAD"]);
     let item = row(&fx, &id);
     assert_eq!(item["base"], base.as_str(), "{item}");
     assert_eq!(
-        fs::canonicalize(item["worktree"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(fx.path.join(item["worktree"]["path"].as_str().unwrap())).unwrap(),
         fs::canonicalize(&ws).unwrap(),
         "{item}"
     );
     // the record does not keep the target of `land --into`: nothing is guessed
     assert!(
-        item.get("into").is_none() && item.get("target").is_none(),
+        item.get("into").is_none() && item["target"]["ref"].is_string(),
         "{item}"
     );
 }
 
 #[test]
-fn an_open_change_without_a_recorded_base_reports_an_explicit_null() {
+fn an_open_change_without_a_recorded_base_is_reported_as_unreadable() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     // Simulate incomplete metadata in an otherwise valid, local draft. Only read status afterwards.
@@ -499,8 +499,20 @@ fn an_open_change_without_a_recorded_base_reports_an_explicit_null() {
     fs::write(&file, serde_json::to_vec(&meta).unwrap()).unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
     git(&fx.path, &["update-ref", &reference, &blob]);
-    let item = row(&fx, &id);
-    assert_eq!(item.get("base"), Some(&Value::Null), "{item}");
+    let doc = stw(
+        &fx.path,
+        "owner",
+        &["status", "--root", fx.path.to_str().unwrap(), "--offline"],
+        0,
+    );
+    let changes = &doc["data"]["repos"][0]["changes"];
+    assert_eq!(changes["total"], 1);
+    assert_eq!(changes["items"], serde_json::json!([]));
+    assert!(doc["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["code"] == "unreadable-record" && n["changes"][0] == id));
 }
 
 #[test]
@@ -511,10 +523,10 @@ fn a_new_patch_set_after_a_clear_says_review_outdated() {
     change(&ws, &["save", &id], 0);
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "awaiting-re-review", "{item}");
-    assert_eq!(item["land_blocker"], "review-outdated", "{item}");
+    assert_eq!(item["blocker"]["code"], "review-outdated", "{item}");
     assert_json_blocker(&fx, &id, "awaiting-re-review", "review-outdated");
     assert_eq!(
-        item["land_blocker_reason"],
+        item["blocker"]["message"],
         format!(
             "the CLEAR is on {}, the saved head is {}",
             &first[..8],
@@ -523,7 +535,7 @@ fn a_new_patch_set_after_a_clear_says_review_outdated() {
         "{item}"
     );
     assert_eq!(
-        item["land_blocker_next"],
+        item["blocker"]["next"],
         format!("stw review status {id}"),
         "{item}"
     );
@@ -545,15 +557,15 @@ fn a_child_of_an_unlanded_base_says_waiting_for_base() {
     clear(&fx, &id, &head);
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "waiting-for-base", "{item}");
-    assert_eq!(item["land_blocker"], "waiting-for-base", "{item}");
+    assert_eq!(item["blocker"]["code"], "waiting-for-base", "{item}");
     assert_json_blocker(&fx, &id, "waiting-for-base", "waiting-for-base");
     assert_eq!(
-        item["land_blocker_reason"],
+        item["blocker"]["message"],
         format!("waits for its base change {parent} to land"),
         "{item}"
     );
     assert_eq!(
-        item["land_blocker_next"],
+        item["blocker"]["next"],
         format!("stw change land {parent}"),
         "{item}"
     );
@@ -571,5 +583,5 @@ fn a_walk_of_another_record_into_main_does_not_hide_the_commit_count() {
     let pred = format!("refs/stw/changes/{other}/pred/1");
     git(&fx.path, &["update-ref", &pred, &old]);
     let item = row(&fx, &id);
-    assert_eq!(item["commit_count"], 1, "{item}");
+    assert_eq!(item["size"]["value"]["commits"], 1, "{item}");
 }

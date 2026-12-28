@@ -75,7 +75,11 @@ fn both(token: bool, api: Option<&str>, args: &[&str]) -> Vec<Value> {
     for x in &arr {
         let mut k: Vec<&str> = x.as_object().unwrap().keys().map(String::as_str).collect();
         k.sort();
-        assert_eq!(k, ["code", "count", "message", "repos", "source"], "{x}");
+        assert_eq!(
+            k,
+            ["changes", "code", "count", "message", "repos", "source"],
+            "{x}"
+        );
         assert!(x["code"].is_string() && x["source"].is_string());
         assert!(x["repos"].is_array() && x["count"].is_u64() && x["count"].as_u64() >= Some(1));
     }
@@ -98,7 +102,7 @@ fn a_run_without_notices_has_an_empty_array_and_none_in_the_text() {
     assert!(a.is_empty(), "{a:?}");
     let o = stw(true, Some(&api.url), &["status", "--root", &r, "--json"]);
     assert_eq!(json_of(&o)["notices"], serde_json::json!([]));
-    assert_eq!(json_of(&o)["schema_version"], 3);
+    assert_eq!(json_of(&o)["schema_version"], 5);
     assert!(out(&stw(true, Some(&api.url), &["status", "--root", &r]))
         .contains("Notices (0)\n  none\n"));
 }
@@ -117,7 +121,7 @@ fn offline_and_no_token_have_the_go_codes_and_the_github_note_as_message() {
         None,
         &["status", "--root", &r, "--offline", "--json"],
     ));
-    assert_eq!(a[0]["message"], v["github_note"]);
+    assert_eq!(a[0]["message"], v["data"]["github"]["note"]);
     let a = both(false, None, &["status", "--root", &r]);
     assert_eq!(codes(&a), ["no-token"]);
     assert!(a[0]["message"]
@@ -125,7 +129,7 @@ fn offline_and_no_token_have_the_go_codes_and_the_github_note_as_message() {
         .unwrap()
         .starts_with("GitHub not read: no GitHub token found"));
     let v = json_of(&stw(false, None, &["status", "--root", &r, "--json"]));
-    assert_eq!(a[0]["message"], v["github_note"]);
+    assert_eq!(a[0]["message"], v["data"]["github"]["note"]);
 }
 
 #[test]
@@ -153,23 +157,29 @@ fn a_failed_pull_request_or_issue_read_is_one_notice_per_source_and_the_old_fiel
             Some(&api.url),
             &["status", "--root", &r, "--json"],
         ));
-        let name = v["repos"][0]["name"].as_str().unwrap();
+        let name = v["data"]["repos"][0]["name"].as_str().unwrap();
         for x in &a {
-            assert_eq!(x["repos"], serde_json::json!([name]));
+            assert_eq!(
+                x["repos"],
+                serde_json::json!([v["data"]["repos"][0]["repo"]])
+            );
             assert!(
                 x["message"].as_str().unwrap().contains(&status.to_string()),
                 "{x}"
             );
         }
-        assert_eq!(
-            a[0]["message"],
-            format!(
-                "{name}: pull requests not read ({})",
-                v["repos"][0]["pull_requests"]["error"].as_str().unwrap()
-            )
-        );
-        assert_eq!(v["repos"][0]["counts"]["issues"]["state"], "failed");
-        assert!(v["github_note"].is_null());
+        assert!(a[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{name}: pull requests not read (")));
+        for source in [
+            &v["data"]["repos"][0]["pull_requests"],
+            &v["data"]["repos"][0]["counts"]["issues"],
+        ] {
+            assert_eq!(source["state"], "unknown");
+            assert!(source["reason"].is_string());
+        }
+        assert!(v["data"]["github"]["note"].is_null());
     }
 }
 
@@ -233,10 +243,10 @@ fn a_failed_fetch_is_a_notice_and_hostile_characters_stay_escaped() {
         assert_eq!(codes(a), ["offline", "fetch-failed"], "{url}");
         let f = &a[1];
         assert_eq!(f["source"], "fetch");
-        assert_eq!(f["repos"], serde_json::json!(["ws"]));
+        assert_eq!(f["repos"], serde_json::json!(["."]));
         let m = f["message"].as_str().unwrap();
         assert!(m.starts_with("ws: fetch failed ("), "{m}");
-        assert!(v["repos"][0]["fetch_error"].is_string());
+        assert!(v["data"]["repos"][0]["fetch"]["error"].is_string());
         // the notices carry no bidi override (older fields such as `fetch_error` are unchanged)
         let raw = serde_json::to_string(a).unwrap();
         assert!(
@@ -366,7 +376,7 @@ fn notices_of_several_repositories_keep_the_list_order_and_escape_the_name() {
         ["offline", "fetch-failed", "fetch-failed", "fetch-failed"],
         "{v}"
     );
-    let names: Vec<&str> = v["repos"]
+    let names: Vec<&str> = v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
@@ -375,8 +385,12 @@ fn notices_of_several_repositories_keep_the_list_order_and_escape_the_name() {
     assert_eq!(names.len(), 3, "{v}");
     let esc_root = "h\\u{1b}[31m\\u{202e}x";
     let expect = [esc_root, "sub/x", "sub/y"];
-    for (n, want) in a[1..].iter().zip(expect) {
-        assert_eq!(n["repos"], serde_json::json!([want]), "{n}");
+    for (i, (n, want)) in a[1..].iter().zip(expect).enumerate() {
+        assert_eq!(
+            n["repos"],
+            serde_json::json!([v["data"]["repos"][i]["repo"]]),
+            "{n}"
+        );
         assert!(
             n["message"]
                 .as_str()

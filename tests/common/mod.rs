@@ -736,9 +736,17 @@ pub fn status_fixture() -> Fx {
 /// Pretty JSON of `stw status` for `root_arg`; the fixture root is redacted.
 pub fn status_json(fx: &Fx, root_arg: &str) -> String {
     let out = stw_stdout(&["status", "--root", root_arg, "--offline", "--json"]);
-    let pretty =
-        serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(&out).unwrap())
-            .unwrap();
+    let mut doc = serde_json::from_str::<serde_json::Value>(&out).unwrap();
+    // Filesystem mtimes vary between runs. Keep the UTC shape under test.
+    for repo in doc["data"]["repos"].as_array_mut().unwrap() {
+        for tree in repo["worktrees"].as_array_mut().unwrap() {
+            if let Some(at) = tree["last_used"].as_str() {
+                assert!(at.ends_with('Z') && at.contains('T'), "{at}");
+                tree["last_used"] = serde_json::json!("[TIME]");
+            }
+        }
+    }
+    let pretty = serde_json::to_string_pretty(&doc).unwrap();
     // stw prints the canonical root; the fixture path may run through a symlink
     let canon = std::fs::canonicalize(&fx.path).unwrap();
     pretty.replace(&path_str(&canon), "[ROOT]")

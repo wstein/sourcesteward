@@ -34,7 +34,7 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
         &["status", "--root", fx.path.to_str().unwrap(), "--offline"],
         0,
     );
-    let rows = &status["repos"][0]["edits"];
+    let rows = &status["data"]["repos"][0]["edits"];
     assert_eq!(rows[0]["id"], id, "{status}");
     assert_eq!(rows[0]["ref"], pin);
     assert_eq!(rows[0]["oid"], oid);

@@ -155,11 +155,11 @@ fn flat(l: &str) -> String {
 
 /// The repository with the key `key` (the `path` member).
 fn repo<'a>(v: &'a Value, key: &str) -> &'a Value {
-    v["repos"]
+    v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["path"] == key)
+        .find(|r| r["repo"] == key)
         .unwrap_or_else(|| panic!("no repository {key} in {v}"))
 }
 
@@ -241,15 +241,15 @@ fn the_json_is_the_status_document_plus_the_additive_fields() {
     let r = all(&s, &["--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    assert_eq!(v["schema_version"], 3);
+    assert_eq!(v["schema_version"], 5);
     assert_eq!(v["command"], "status");
-    assert_eq!(v["options"]["paths"], json!(["."]));
-    assert!(v["options"].get("all").is_none(), "{v}");
+    assert_eq!(v["data"]["options"]["paths"], json!(["."]));
+    assert!(v["data"]["options"].get("all").is_none(), "{v}");
     // no directory was scanned: no scan options
     for k in ["depth", "limit", "timeout"] {
-        assert!(v["options"].get(k).is_none(), "options.{k}");
+        assert!(v["data"]["options"].get(k).is_none(), "options.{k}");
     }
-    let names: Vec<&str> = v["repos"]
+    let names: Vec<&str> = v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
@@ -265,42 +265,46 @@ fn the_json_is_the_status_document_plus_the_additive_fields() {
         assert_eq!(r["name"], name, "{key}");
         assert_eq!(r["kind"], kind, "{key}");
         assert_eq!(r["depth"], depth, "{key}");
-        assert_eq!(r["stack"], json!({"chain": null, "links": 0}), "{key}");
+        assert_eq!(
+            r["stack"],
+            json!({"chain": null, "cycle_at": null, "links": 0}),
+            "{key}"
+        );
         // every field of the plain document is there with the same value, the path (the key) excepted
-        let p = plain["repos"]
+        let p = plain["data"]["repos"]
             .as_array()
             .unwrap()
             .iter()
             .find(|p| p["name"] == name)
             .unwrap();
         for (k, pv) in p.as_object().unwrap() {
-            if k != "path" {
+            if !matches!(k.as_str(), "repo" | "kind" | "depth" | "stack") {
                 assert_eq!(&r[k], pv, "{key}.{k}");
             }
         }
     }
     // top level: nothing but the options differ
-    for (k, pv) in plain.as_object().unwrap() {
+    for (k, pv) in plain["data"].as_object().unwrap() {
         if k != "options" && k != "repos" {
-            assert_eq!(&v[k], pv, "{k}");
+            assert_eq!(&v["data"][k], pv, "{k}");
         }
     }
-    for (k, pv) in plain["options"].as_object().unwrap() {
+    for (k, pv) in plain["data"]["options"].as_object().unwrap() {
         if k != "paths" {
-            assert_eq!(&v["options"][k], pv, "options.{k}");
+            assert_eq!(&v["data"]["options"][k], pv, "options.{k}");
         }
     }
     // without a PATH nothing is added but the empty list of paths
-    assert_eq!(plain["options"]["paths"], json!([]));
+    assert_eq!(plain["data"]["options"]["paths"], json!([]));
     for k in ["all", "depth", "limit", "timeout"] {
-        assert!(plain["options"].get(k).is_none(), "options.{k}");
+        assert!(plain["data"]["options"].get(k).is_none(), "options.{k}");
     }
-    for r in plain["repos"].as_array().unwrap() {
+    for r in plain["data"]["repos"].as_array().unwrap() {
         for k in ["kind", "depth", "stack"] {
-            assert!(r.get(k).is_none(), "repos[].{k}");
+            assert_eq!(r[k], Value::Null, "repos[].{k}");
         }
     }
-    // a scanned directory: the options carry the values that were given, the paths as they were given
+    // a scanned directory: the options carry the values that were given, the paths relative to the workspace
     let (s, _) = grouped();
     let v = run(
         &s.w,
@@ -319,15 +323,15 @@ fn the_json_is_the_status_document_plus_the_additive_fields() {
         ],
     )
     .json();
-    assert_eq!(v["options"]["paths"], json!(["./grp"]));
-    assert_eq!(v["options"]["depth"], 3);
-    assert_eq!(v["options"]["limit"], 9);
-    assert_eq!(v["options"]["timeout"], 120);
+    assert_eq!(v["data"]["options"]["paths"], json!(["grp"]));
+    assert_eq!(v["data"]["options"]["depth"], 3);
+    assert_eq!(v["data"]["options"]["limit"], 9);
+    assert_eq!(v["data"]["options"]["timeout"], 120);
     // the defaults
     let v = at(&s, &s.w.base, &["grp"], &["--json"]).json();
-    assert_eq!(v["options"]["depth"], 16);
-    assert_eq!(v["options"]["limit"], 256);
-    assert_eq!(v["options"]["timeout"], 90);
+    assert_eq!(v["data"]["options"]["depth"], 16);
+    assert_eq!(v["data"]["options"]["limit"], 256);
+    assert_eq!(v["data"]["options"]["timeout"], 90);
 }
 
 #[test]
@@ -351,7 +355,7 @@ fn the_depth_bounds_the_scan_and_a_cut_is_a_notice() {
         r.out
     );
     let v = at(&s, b, &["grp"], &["--depth", "2", "--json"]).json();
-    assert_eq!(v["summary"]["total"], 2);
+    assert_eq!(v["data"]["summary"]["total"], 2);
     let n = v["notices"]
         .as_array()
         .unwrap()
@@ -363,7 +367,7 @@ fn the_depth_bounds_the_scan_and_a_cut_is_a_notice() {
     assert_eq!(n["source"], "submodules");
     // depth 1: the repository found at level 1, and its gitlink is the cut (named by the key of the repository)
     let v = at(&s, b, &["grp"], &["--depth", "1", "--json"]).json();
-    assert_eq!(v["summary"]["total"], 1);
+    assert_eq!(v["data"]["summary"]["total"], 1);
     let n = v["notices"]
         .as_array()
         .unwrap()
@@ -374,7 +378,7 @@ fn the_depth_bounds_the_scan_and_a_cut_is_a_notice() {
     assert_eq!(n["repos"], json!(["grp/ws"]));
     // depth 0: no level is looked at, the repository below is a notice of the scan
     let v = at(&s, b, &["grp"], &["--depth", "0", "--json"]).json();
-    assert_eq!(v["summary"]["total"], 0);
+    assert_eq!(v["data"]["summary"]["total"], 0);
     let n = v["notices"]
         .as_array()
         .unwrap()
@@ -387,7 +391,7 @@ fn the_depth_bounds_the_scan_and_a_cut_is_a_notice() {
     assert_eq!(n["message"], "grp: repositories below depth 0 not listed");
     // deep enough: no notice
     let v = at(&s, b, &["grp"], &["--depth", "3", "--json"]).json();
-    assert_eq!(v["summary"]["total"], 3);
+    assert_eq!(v["data"]["summary"]["total"], 3);
     assert!(
         !notice_codes(&v).contains(&"depth-limit".to_string()),
         "{v}"
@@ -460,12 +464,15 @@ fn the_stack_is_the_chain_of_local_upstreams_of_the_current_branch() {
     let v = all(&s, &["--json"]).json();
     assert_eq!(
         repo(&v, "c")["stack"],
-        json!({"chain": ["main", "a", "b"], "links": 3})
+        json!({"chain": ["main", "a", "b"], "cycle_at": null, "links": 3})
     );
     // a branch without a local parent is no stack: `-` and chain null, the links of the others are counted
     s.w.git(c, &["checkout", "-q", "main"]);
     let v = all(&s, &["--json"]).json();
-    assert_eq!(repo(&v, "c")["stack"], json!({"chain": null, "links": 3}));
+    assert_eq!(
+        repo(&v, "c")["stack"],
+        json!({"chain": null, "cycle_at": null, "links": 3})
+    );
     let r = all(&s, &[]);
     let row = rows(&r.out)
         .iter()
@@ -477,7 +484,10 @@ fn the_stack_is_the_chain_of_local_upstreams_of_the_current_branch() {
     s.w.git(c, &["checkout", "-q", "b"]);
     s.w.git(c, &["config", "branch.b.remote", "origin"]);
     let v = all(&s, &["--json"]).json();
-    assert_eq!(repo(&v, "c")["stack"], json!({"chain": null, "links": 2}));
+    assert_eq!(
+        repo(&v, "c")["stack"],
+        json!({"chain": null, "cycle_at": null, "links": 2})
+    );
     // a branch name that contains `<-` stays one element in the JSON chain
     s.w.git(c, &["checkout", "-q", "-b", "x<-y", "main"]);
     set_parent(&s, c, "x<-y", "main");
@@ -558,18 +568,21 @@ fn counts_sync_forms_and_attention_follow_the_status_rules() {
     );
     let v = all(&s, &["--json"]).json();
     assert_eq!(
-        repo(&v, "c")["reasons"],
+        repo(&v, "c")["attention"],
         json!(["staged", "unstaged", "untracked", "behind"])
     );
-    assert_eq!(repo(&v, "c/n")["reasons"], json!(["detached"]));
+    assert_eq!(repo(&v, "c/n")["attention"], json!(["detached"]));
     assert_eq!(repo(&v, "c/n")["stack"], Value::Null);
-    assert_eq!(repo(&v, ".")["reasons"], json!(["unstaged"]));
-    assert_eq!(repo(&v, ".")["changes"]["unstaged"], 1);
-    assert_eq!(v["summary"], json!({"total": 3, "attention": 3}));
+    assert_eq!(repo(&v, ".")["attention"], json!(["unstaged"]));
+    assert_eq!(repo(&v, ".")["files"]["value"]["unstaged"], 1);
+    assert_eq!(v["data"]["summary"], json!({"total": 3, "attention": 3}));
     // no upstream, upstream gone, unborn
     s.w.git(&s.ws, &["checkout", "-q", "-b", "local"]);
     let v = all(&s, &["--json"]).json();
-    assert_eq!(repo(&v, ".")["reasons"], json!(["unstaged", "no-upstream"]));
+    assert_eq!(
+        repo(&v, ".")["attention"],
+        json!(["unstaged", "no-upstream"])
+    );
     let r = all(&s, &[]);
     assert!(
         flat(&rows(&r.out)[0]).contains(" local no upstream 1 unstaged stack - "),
@@ -585,8 +598,8 @@ fn counts_sync_forms_and_attention_follow_the_status_rules() {
         r.out
     );
     let v = all(&s, &["--json"]).json();
-    assert_eq!(repo(&v, ".")["upstream_gone"], true);
-    assert_eq!(repo(&v, ".")["reasons"], json!(["unstaged"]));
+    assert_eq!(repo(&v, ".")["upstream"]["gone"], true);
+    assert_eq!(repo(&v, ".")["attention"], json!(["unstaged"]));
     let u = s.w.p("unborn-ws");
     std::fs::create_dir(&u).unwrap();
     s.w.git(&u, &["init", "-q"]);
@@ -598,7 +611,7 @@ fn counts_sync_forms_and_attention_follow_the_status_rules() {
         r.out
     );
     let v = run(&s.w, &u, None, &["status", ".", "--offline", "--json"]).json();
-    assert_eq!(v["repos"][0]["stack"], Value::Null);
+    assert_eq!(v["data"]["repos"][0]["stack"], Value::Null);
 }
 
 fn pr(n: u64) -> Value {
@@ -662,8 +675,8 @@ fn github_counts_failed_reads_and_totals() {
     );
     assert!(r.out.contains("c: pull requests not read ("), "{}", r.out);
     let v = run(&s.w, &s.ws, Some(&api.url), &["status", ".", "--json"]).json();
-    assert_eq!(repo(&v, "c")["counts"]["pull_requests"]["state"], "failed");
-    assert_eq!(repo(&v, ".")["counts"]["pull_requests"]["open"], 2);
+    assert_eq!(repo(&v, "c")["counts"]["pull_requests"]["state"], "unknown");
+    assert_eq!(repo(&v, ".")["counts"]["pull_requests"]["value"]["open"], 2);
     // without the failing repository the totals are numbers
     s.w.git(
         &s.c,
@@ -745,7 +758,7 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
     assert_eq!(v.code, 1);
     let v = v.json();
     assert_eq!(repo(&v, "c/n")["state"], "error");
-    assert_eq!(repo(&v, "c/n")["reasons"], json!(["error"]));
+    assert_eq!(repo(&v, "c/n")["attention"], json!(["error"]));
     assert_eq!(repo(&v, "c/n")["stack"], Value::Null);
     assert_eq!(repo(&v, "c/n")["kind"], "submodule");
     assert!(v["notices"]
@@ -753,10 +766,10 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
         .unwrap()
         .iter()
         .all(|n| n["code"] != "submodule-unreadable"));
-    assert!(repo(&v, "c")["reasons"]
+    assert!(repo(&v, "c")["attention"]
         .as_array()
         .unwrap()
-        .contains(&json!("changes-unknown")));
+        .contains(&json!("files-unknown")));
     assert!(ls
         .iter()
         .any(|row| row.starts_with("! c ") && row.contains("unknown")));
@@ -776,7 +789,10 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
         assert_ne!(repo(&v, key)["state"], "error", "{key}");
         assert!(repo(&v, key)["error"].is_null(), "{key}");
     }
-    assert!(repo(&v, ".")["changes"]["unstaged"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        repo(&v, ".")["files"],
+        json!({"state": "unknown", "reason": "git-failed"})
+    );
     for args in [
         &["status", "--offline", "--json"][..],
         &["tidy", "plan", "--offline", "--json"][..],
@@ -785,7 +801,11 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
         assert_eq!(report.code, 1, "{}{}", report.out, report.err);
         let doc = report.json();
         let by_name = |name| {
-            doc["repos"]
+            (if args[0] == "status" {
+                &doc["data"]
+            } else {
+                &doc
+            })["repos"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -816,7 +836,7 @@ fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
         let report = run(&s.w, cwd, None, &args);
         assert_eq!(report.code, 1, "{}{}", report.out, report.err);
         let doc = report.json();
-        assert!(doc["repos"][0]["error"].is_null(), "{doc}");
+        assert!(doc["data"]["repos"][0]["error"].is_null(), "{doc}");
         let notices: Vec<_> = doc["notices"]
             .as_array()
             .unwrap()
@@ -825,10 +845,10 @@ fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
             .collect();
         assert_eq!(notices.len(), 1, "{doc}");
         assert_eq!(notices[0]["repos"], json!([]));
-        assert!(doc["repos"][0]["reasons"]
+        assert!(doc["data"]["repos"][0]["attention"]
             .as_array()
             .unwrap()
-            .contains(&json!("changes-unknown")));
+            .contains(&json!("files-unknown")));
         assert!(notices[0]["message"]
             .as_str()
             .unwrap()
@@ -881,7 +901,7 @@ fn a_hidden_unreadable_submodule_is_reported_as_a_notice_and_exits_1() {
         &["status", "--repo", "c/n", "--offline", "--json"],
     );
     assert_eq!(report.code, 1, "{}{}", report.out, report.err);
-    assert_eq!(report.json()["repos"][0]["state"], "error");
+    assert_eq!(report.json()["data"]["repos"][0]["state"], "error");
 }
 
 #[test]
@@ -904,10 +924,10 @@ fn unavailable_initialized_submodule_metadata_keeps_the_parent_row() {
         let full = full.json();
         assert_eq!(repo(&full, "c")["state"], "ok", "{problem}: {full}");
         assert!(
-            repo(&full, "c")["reasons"]
+            repo(&full, "c")["attention"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("changes-unknown")),
+                .contains(&json!("files-unknown")),
             "{problem}: {full}"
         );
         assert_eq!(repo(&full, "c/n")["state"], "error", "{problem}: {full}");
@@ -931,12 +951,15 @@ fn unavailable_initialized_submodule_metadata_keeps_the_parent_row() {
             filtered.out, filtered.err
         );
         let filtered = filtered.json();
-        assert_eq!(filtered["repos"][0]["state"], "ok", "{problem}: {filtered}");
+        assert_eq!(
+            filtered["data"]["repos"][0]["state"], "ok",
+            "{problem}: {filtered}"
+        );
         assert!(
-            filtered["repos"][0]["reasons"]
+            filtered["data"]["repos"][0]["attention"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("changes-unknown")),
+                .contains(&json!("files-unknown")),
             "{problem}: {filtered}"
         );
         assert_eq!(
@@ -981,13 +1004,13 @@ fn an_inaccessible_submodule_is_reported_by_the_command() {
     };
     assert_eq!(report.code, 1, "{}{}", report.out, report.err);
     let doc = report.json();
-    let parent = &doc["repos"][0];
+    let parent = &doc["data"]["repos"][0];
     assert_eq!(parent["state"], "ok", "{doc}");
     assert!(
-        parent["reasons"]
+        parent["attention"]
             .as_array()
             .unwrap()
-            .contains(&json!("changes-unknown")),
+            .contains(&json!("files-unknown")),
         "{doc}"
     );
     let notices: Vec<_> = doc["notices"]
@@ -1012,13 +1035,13 @@ fn an_inaccessible_submodule_is_ignored_when_diff_ignore_submodules_is_all() {
     };
     assert_eq!(report.code, 0, "{}{}", report.out, report.err);
     let doc = report.json();
-    let parent = &doc["repos"][0];
+    let parent = &doc["data"]["repos"][0];
     assert_eq!(parent["state"], "ok", "{doc}");
     assert!(
-        !parent["reasons"]
+        !parent["attention"]
             .as_array()
             .unwrap()
-            .contains(&json!("changes-unknown")),
+            .contains(&json!("files-unknown")),
         "{doc}"
     );
     assert!(
@@ -1043,16 +1066,16 @@ fn an_uninitialized_submodule_is_not_an_unreadable_checkout() {
     );
     assert_eq!(filtered.code, 0, "{}{}", filtered.out, filtered.err);
     let doc = filtered.json();
-    assert_eq!(doc["repos"][0]["state"], "ok");
+    assert_eq!(doc["data"]["repos"][0]["state"], "ok");
     assert!(doc["notices"]
         .as_array()
         .unwrap()
         .iter()
         .all(|n| n["code"] != "submodule-unreadable"));
-    assert!(!doc["repos"][0]["reasons"]
+    assert!(!doc["data"]["repos"][0]["attention"]
         .as_array()
         .unwrap()
-        .contains(&json!("changes-unknown")));
+        .contains(&json!("files-unknown")));
 }
 
 #[test]
@@ -1090,7 +1113,7 @@ fn two_unreadable_submodules_are_reported_separately() {
     );
     assert_eq!(filtered.code, 1, "{}{}", filtered.out, filtered.err);
     let doc = filtered.json();
-    assert!(doc["repos"][0]["error"].is_null());
+    assert!(doc["data"]["repos"][0]["error"].is_null());
     let notices: Vec<_> = doc["notices"]
         .as_array()
         .unwrap()
@@ -1171,7 +1194,7 @@ fn the_run_of_a_repository_path_has_no_scan_options() {
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
     for k in ["depth", "limit", "timeout"] {
-        assert!(v["options"].get(k).is_none(), "options.{k}");
+        assert!(v["data"]["options"].get(k).is_none(), "options.{k}");
     }
     let r = at(&s, &s.w.base, &["grp/ws"], &[]);
     assert!(
@@ -1210,11 +1233,11 @@ fn a_checkout_inside_a_nested_submodule_has_the_top_level_superproject_as_root()
     let r = run(&s.w, &s.n, None, &["status", ".", "--offline", "--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    assert_eq!(v["root"], s.ws.to_str().unwrap());
-    assert_eq!(v["summary"]["total"], 1);
-    assert_eq!(v["repos"][0]["path"], ".");
-    assert_eq!(v["repos"][0]["name"], "n");
-    assert_eq!(v["repos"][0]["kind"], "root");
+    assert_eq!(v["data"]["root"], s.ws.to_str().unwrap());
+    assert_eq!(v["data"]["summary"]["total"], 1);
+    assert_eq!(v["data"]["repos"][0]["repo"], "c/n");
+    assert_eq!(v["data"]["repos"][0]["name"], "n");
+    assert_eq!(v["data"]["repos"][0]["kind"], "root");
 }
 
 #[test]
@@ -1231,10 +1254,10 @@ fn a_submodule_named_like_the_root_directory_has_its_own_key() {
         ],
     );
     let v = all(&s, &["--json"]).json();
-    let repos = v["repos"].as_array().unwrap();
+    let repos = v["data"]["repos"].as_array().unwrap();
     let key = |r: &Value| {
         (
-            r["path"].as_str().unwrap().to_string(),
+            r["repo"].as_str().unwrap().to_string(),
             r["name"].as_str().unwrap().to_string(),
             r["kind"].clone(),
             r["depth"].clone(),
@@ -1463,7 +1486,7 @@ fn a_gitlink_without_a_checkout_is_no_depth_limit_notice() {
     let r = at(&s, &s.w.base, &["grpc"], &["--json", "--depth", "1"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    assert_eq!(v["summary"]["total"], 1);
+    assert_eq!(v["data"]["summary"]["total"], 1);
     assert!(
         !notice_codes(&v).contains(&"depth-limit".to_string()),
         "{v}"
@@ -1499,15 +1522,15 @@ fn a_directory_without_a_repository_is_scanned_below_in_sorted_order() {
     let r = at(&s, &s.w.base, &["grp"], &["--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    let keys: Vec<&str> = v["repos"]
+    let keys: Vec<&str> = v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["path"].as_str().unwrap())
+        .map(|r| r["repo"].as_str().unwrap())
         .collect();
     // `a/x` sorts before `ws`; the submodules follow their repository; bare, link and inner are not listed
     assert_eq!(keys, ["grp/a/x", "grp/ws", "grp/ws/c", "grp/ws/c/n"], "{v}");
-    let kinds: Vec<&str> = v["repos"]
+    let kinds: Vec<&str> = v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
@@ -1516,11 +1539,11 @@ fn a_directory_without_a_repository_is_scanned_below_in_sorted_order() {
     assert_eq!(kinds, ["root", "root", "submodule", "submodule"]);
     // the scan also works from inside: the keys are relative to the current directory
     let r = at(&s, &grp, &["."], &["--json"]);
-    let keys: Vec<String> = r.json()["repos"]
+    let keys: Vec<String> = r.json()["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["path"].as_str().unwrap().to_string())
+        .map(|r| r["repo"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(keys, ["a/x", "ws", "ws/c", "ws/c/n"]);
 }
@@ -1532,17 +1555,17 @@ fn a_repository_path_lists_that_repository_and_its_submodules_only() {
     let r = at(&s, &s.w.base, &["grp/ws/c"], &["--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    let keys: Vec<&str> = v["repos"]
+    let keys: Vec<&str> = v["data"]["repos"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["path"].as_str().unwrap())
+        .map(|r| r["repo"].as_str().unwrap())
         .collect();
     assert_eq!(keys, ["grp/ws/c", "grp/ws/c/n"]);
-    assert_eq!(v["repos"][0]["kind"], "root");
-    assert_eq!(v["repos"][0]["depth"], 0);
-    assert_eq!(v["repos"][1]["kind"], "submodule");
-    assert_eq!(v["repos"][1]["depth"], 1);
+    assert_eq!(v["data"]["repos"][0]["kind"], "root");
+    assert_eq!(v["data"]["repos"][0]["depth"], 0);
+    assert_eq!(v["data"]["repos"][1]["kind"], "submodule");
+    assert_eq!(v["data"]["repos"][1]["depth"], 1);
     // a linked worktree is a repository path too
     s.w.git(
         &s.ws,
@@ -1558,8 +1581,8 @@ fn a_repository_path_lists_that_repository_and_its_submodules_only() {
     let r = at(&s, &s.w.base, &["wt"], &["--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    assert_eq!(v["repos"][0]["path"], "wt");
-    assert_eq!(v["repos"][0]["branch"], "wt");
+    assert_eq!(v["data"]["repos"][0]["repo"], "grp/ws");
+    assert_eq!(v["data"]["repos"][0]["head"]["ref"], "refs/heads/wt");
 }
 
 #[test]
@@ -1568,11 +1591,11 @@ fn several_paths_keep_their_order_and_a_repository_is_listed_once() {
     scan_tree(&s);
     let b = &s.w.base;
     let keys = |r: &Run| -> Vec<String> {
-        r.json()["repos"]
+        r.json()["data"]["repos"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["path"].as_str().unwrap().to_string())
+            .map(|r| r["repo"].as_str().unwrap().to_string())
             .collect()
     };
     // argument order, sorted inside one path
@@ -1601,10 +1624,14 @@ fn several_paths_keep_their_order_and_a_repository_is_listed_once() {
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
     // `..` is the directory `grp`: `ws` is known already, `a/x` is new
-    assert_eq!(keys(&r), [".", "c", "c/n", "../a/x"], "{v}");
     assert_eq!(
-        v["options"]["paths"],
-        json!([".", "..", "../ws", "../ws-link", "c", "c/n"])
+        keys(&r),
+        [".", "c", "c/n", s.w.p("grp/a/x").to_str().unwrap()],
+        "{v}"
+    );
+    assert_eq!(
+        v["data"]["options"]["paths"],
+        json!([".", s.w.p("grp"), ".", ".", "c", "c/n"])
     );
     // the kind and the depth are those of the first mention: `c` first came as a submodule of `.`
     assert_eq!(repo(&v, "c")["kind"], "submodule");
@@ -1619,7 +1646,7 @@ fn several_paths_keep_their_order_and_a_repository_is_listed_once() {
     let v = r.json();
     assert_eq!(keys(&r), ["c", "c/n", "."]);
     assert_eq!(repo(&v, "c")["kind"], "root");
-    assert_eq!(v["summary"]["total"], 3);
+    assert_eq!(v["data"]["summary"]["total"], 3);
 }
 
 #[test]
@@ -1636,10 +1663,10 @@ fn the_key_of_a_repository_is_its_path_and_the_name_is_only_display() {
     let r = at(&s, b, &["grp/a/x", "grp/b/x"], &["--json"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let v = r.json();
-    assert_eq!(v["repos"][0]["name"], "x");
-    assert_eq!(v["repos"][1]["name"], "x");
-    assert_eq!(v["repos"][0]["path"], "grp/a/x");
-    assert_eq!(v["repos"][1]["path"], "grp/b/x");
+    assert_eq!(v["data"]["repos"][0]["name"], "x");
+    assert_eq!(v["data"]["repos"][1]["name"], "x");
+    assert_eq!(v["data"]["repos"][0]["repo"], "grp/a/x");
+    assert_eq!(v["data"]["repos"][1]["repo"], "grp/b/x");
     // the text and the notices are told apart by the key
     let r = at(&s, b, &["grp/a/x", "grp/b/x"], &[]);
     let ls: Vec<String> = rows(&r.out).iter().map(|l| flat(l)).collect();
@@ -1680,16 +1707,16 @@ fn the_key_of_a_repository_is_its_path_and_the_name_is_only_display() {
         &["status", abs.to_str().unwrap(), ".", "--offline", "--json"],
     );
     let v = r.json();
-    assert_eq!(v["repos"][0]["path"], abs.to_str().unwrap());
-    assert_eq!(v["repos"][1]["path"], ".");
-    // a relative path outside it keeps its `..` components
+    assert_eq!(v["data"]["repos"][0]["repo"], abs.to_str().unwrap());
+    assert_eq!(v["data"]["repos"][1]["repo"], ".");
+    // a relative path outside the workspace resolves to the same absolute key
     let r = run(
         &s.w,
         &x2,
         None,
         &["status", "../../a/x", "--offline", "--json"],
     );
-    assert_eq!(r.json()["repos"][0]["path"], "../../a/x");
+    assert_eq!(r.json()["data"]["repos"][0]["repo"], abs.to_str().unwrap());
     // inside the current directory it is relative, whatever way it was written
     let r = run(
         &s.w,
@@ -1697,11 +1724,11 @@ fn the_key_of_a_repository_is_its_path_and_the_name_is_only_display() {
         None,
         &["status", "./a/../a/x", "--offline", "--json"],
     );
-    assert_eq!(r.json()["repos"][0]["path"], "a/x");
+    assert_eq!(r.json()["data"]["repos"][0]["repo"], "a/x");
 }
 
 #[test]
-fn a_path_that_does_not_exist_or_cannot_be_read_is_a_usage_error_and_prints_nothing() {
+fn a_path_that_does_not_exist_or_cannot_be_read_is_a_usage_error() {
     let (s, _) = grouped();
     let b = &s.w.base;
     std::fs::write(s.w.p("a-file"), "f\n").unwrap();
@@ -1722,7 +1749,18 @@ fn a_path_that_does_not_exist_or_cannot_be_read_is_a_usage_error_and_prints_noth
         );
         let r = at(&s, b, paths, &["--json"]);
         assert_eq!(r.code, 2, "{paths:?}: {}{}", r.out, r.err);
-        assert!(r.out.is_empty(), "{paths:?}: {}", r.out);
+        let refused = r.json();
+        assert_eq!(refused["schema_version"], 5);
+        assert_eq!(refused["command"], "status");
+        assert_eq!(refused["outcome"], "refused");
+        assert_eq!(refused["error"]["code"], "usage");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with(why),
+            "{refused}"
+        );
     }
     // a directory that cannot be read (not as root: the harness may run as root)
     use std::os::unix::fs::PermissionsExt;
@@ -1748,8 +1786,8 @@ fn without_a_path_status_is_the_workspace_status_as_before() {
     assert!(r.out.contains("Counts\n"), "{}", r.out);
     assert!(!r.out.starts_with("status  "), "{}", r.out);
     let v = run(&s.w, &s.ws, None, &["status", "--offline", "--json"]).json();
-    assert_eq!(v["summary"]["total"], 3);
-    assert_eq!(v["options"]["paths"], json!([]));
+    assert_eq!(v["data"]["summary"]["total"], 3);
+    assert_eq!(v["data"]["options"]["paths"], json!([]));
     // --all is gone: no alias
     let r = run(&s.w, &s.ws, None, &["status", "--all", "--offline"]);
     assert_eq!(r.code, 2, "{}{}", r.out, r.err);
@@ -1784,14 +1822,20 @@ fn a_refused_gitlink_path_is_reported_below_the_key_of_its_repository() {
     );
     let bounded = at(&s, &s.w.base, &["grp"], &["--json", "--depth", "1"]).json();
     assert!(
-        bounded["rejected_paths"]
+        bounded["data"]["rejected_paths"]
             .as_array()
             .is_none_or(|paths| paths.is_empty()),
         "{bounded}"
     );
     let v = at(&s, &s.w.base, &["grp/ws"], &["--json"]).json();
-    assert_eq!(v["rejected_paths"][0]["path"], "grp/ws/c/bad name", "{v}");
-    assert_eq!(v["summary"]["total"], 3, "no row for the refused path");
+    assert_eq!(
+        v["data"]["rejected_paths"][0]["path"], "grp/ws/c/bad name",
+        "{v}"
+    );
+    assert_eq!(
+        v["data"]["summary"]["total"], 3,
+        "no row for the refused path"
+    );
     let n = v["notices"]
         .as_array()
         .unwrap()
@@ -1808,10 +1852,14 @@ fn a_refused_gitlink_path_is_reported_below_the_key_of_its_repository() {
     );
     // the same repository from inside: the key is `.`, the path stays below it
     let r = run(&s.w, &s.ws, None, &["status", ".", "--offline", "--json"]);
-    assert_eq!(r.json()["rejected_paths"][0]["path"], "c/bad name");
+    assert_eq!(r.json()["data"]["rejected_paths"][0]["path"], "c/bad name");
     // named twice: reported once
     let v = at(&s, &s.w.base, &["grp/ws", "grp/ws/c"], &["--json"]).json();
-    assert_eq!(v["rejected_paths"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(
+        v["data"]["rejected_paths"].as_array().unwrap().len(),
+        1,
+        "{v}"
+    );
 }
 
 #[test]
@@ -1826,11 +1874,11 @@ fn a_scan_leaves_out_the_agent_rules_checkout_unless_it_is_named() {
             &["--json", "--rules-path", rules.to_str().unwrap()],
         );
         assert_eq!(r.code, 0, "{}{}", r.out, r.err);
-        r.json()["repos"]
+        r.json()["data"]["repos"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["path"].as_str().unwrap().to_string())
+            .map(|r| r["repo"].as_str().unwrap().to_string())
             .collect()
     };
     // a repository found by the scan
@@ -1866,7 +1914,7 @@ fn a_scanned_directory_without_a_repository_is_a_notice_and_exit_0() {
     };
     // a bare repository has no work tree: it is named as such
     let v = one("grp/bare.git");
-    assert_eq!(v["summary"]["total"], 0);
+    assert_eq!(v["data"]["summary"]["total"], 0);
     let n = note(&v).expect("a notice");
     assert_eq!(n["source"], "scan");
     assert_eq!(n["repos"], json!(["grp/bare.git"]));

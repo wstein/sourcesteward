@@ -328,13 +328,22 @@ fn a_full_page_marks_the_count_as_a_lower_bound() {
         .stdout,
     )
     .unwrap();
-    assert_eq!(v["repos"][0]["counts"]["issues"]["truncated"], true);
-    assert_eq!(v["repos"][0]["counts"]["pull_requests"]["truncated"], true);
-    assert_eq!(v["repos"][1]["counts"]["issues"]["truncated"], false);
+    assert_eq!(
+        v["data"]["repos"][0]["counts"]["issues"]["value"]["truncated"],
+        true
+    );
+    assert_eq!(
+        v["data"]["repos"][0]["counts"]["pull_requests"]["value"]["truncated"],
+        true
+    );
+    assert_eq!(
+        v["data"]["repos"][1]["counts"]["issues"]["value"]["truncated"],
+        false
+    );
 }
 
 #[test]
-fn json_carries_counts_per_repository_and_totals_and_keeps_schema_2() {
+fn json_carries_counts_per_repository_and_totals_in_schema_5() {
     let fx = workspace();
     let api = api();
     let o = stw(
@@ -343,29 +352,30 @@ fn json_carries_counts_per_repository_and_totals_and_keeps_schema_2() {
     );
     assert_eq!(o.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["schema_version"], 3);
+    crate::repositories::cli::validate_status(&v);
+    assert_eq!(v["schema_version"], 5);
     assert_eq!(
-        v["repos"][0]["counts"],
+        v["data"]["repos"][0]["counts"],
         json!({
-            "pull_requests": {"state": "ok", "open": 3, "bot": 2, "truncated": false},
-            "issues": {"state": "ok", "open": 3, "bug": 2, "truncated": false},
+            "pull_requests": {"state": "ok", "value": {"open": 3, "bot": 2, "truncated": false}},
+            "issues": {"state": "ok", "value": {"open": 3, "bug": 2, "truncated": false}},
             "branches": {"local": 3, "remote": 2},
             "worktrees": 1,
-            "stash": 2
+            "stashes": 2
         })
     );
     assert_eq!(
-        v["repos"][1]["counts"]["issues"],
-        json!({"state": "failed", "open": null, "bug": null, "truncated": false})
+        v["data"]["repos"][1]["counts"]["issues"],
+        json!({"state":"unknown","reason":"forbidden"})
     );
     assert_eq!(
-        v["totals"],
+        v["data"]["totals"],
         json!({
-            "pull_requests": {"state": "ok", "open": 4, "bot": 2, "truncated": false},
-            "issues": {"state": "failed", "open": null, "bug": null, "truncated": false},
+            "pull_requests": {"state": "ok", "value": {"open": 4, "bot": 2, "truncated": false}},
+            "issues": {"state":"unknown","reason":"failed"},
             "branches": {"local": 3, "remote": 2},
             "worktrees": 1,
-            "stash": 2
+            "stashes": 2
         })
     );
     // offline: not-read, never 0
@@ -381,8 +391,8 @@ fn json_carries_counts_per_repository_and_totals_and_keeps_schema_2() {
     );
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(
-        v["totals"]["pull_requests"],
-        json!({"state": "not-read", "open": null, "bot": null, "truncated": false})
+        v["data"]["totals"]["pull_requests"],
+        json!({"state":"unknown","reason":"not-read"})
     );
 }
 
@@ -446,8 +456,8 @@ fn without_any_github_origin_the_totals_say_no_remote_not_not_read() {
         &["status", "--root", &path_str(&root), "--json"],
     );
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["totals"]["pull_requests"]["state"], "no-remote", "{v}");
-    assert_eq!(v["totals"]["issues"]["state"], "no-remote", "{v}");
+    assert_eq!(v["data"]["totals"]["pull_requests"], Value::Null, "{v}");
+    assert_eq!(v["data"]["totals"]["issues"], Value::Null, "{v}");
     assert!(api.hits().is_empty());
 }
 

@@ -113,7 +113,7 @@ fn a_gitlink_without_a_gitmodules_entry_is_a_repository() {
         &["status", "--offline", "--root", t.ws.to_str().unwrap()],
     );
     assert_eq!(code, 0, "{v}");
-    assert_eq!(repo_names(&v), ["ws", "p"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "p"], "{v}");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_gitmodules_entry_without_a_gitlink_is_no_repository() {
         &["status", "--offline", "--root", t.ws.to_str().unwrap()],
     );
     assert_eq!(code, 0, "{v}");
-    assert_eq!(repo_names(&v), ["ws"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws"], "{v}");
 }
 
 #[test]
@@ -205,9 +205,9 @@ fn the_workspace_of_a_gitlink_checkout_is_its_superproject_without_a_gitmodules_
     t.w.git(&t.ws, &["add", "p"]);
     let (code, v) = stw_in(&t, &t.ws.join("p"), &["status", "--offline"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(repo_names(&v), ["ws", "p"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "p"], "{v}");
     assert_eq!(
-        v["root"]
+        v["data"]["root"]
             .as_str()
             .map(|r| std::fs::canonicalize(r).unwrap()),
         Some(t.ws.canonicalize().unwrap()),
@@ -222,7 +222,7 @@ fn a_repository_with_gitlinks_and_no_gitmodules_file_is_a_workspace_root() {
     t.w.git(&t.ws, &["add", "p"]);
     let (code, v) = stw_in(&t, &t.ws, &["status", "--offline"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(repo_names(&v), ["ws", "p"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "p"], "{v}");
 }
 
 #[test]
@@ -283,13 +283,13 @@ fn a_nested_checkout_belongs_to_the_top_level_superproject() {
     let (code, v) = stw_in(&t, &sub.join("n2"), &["status", "--offline"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(
-        v["root"]
+        v["data"]["root"]
             .as_str()
             .map(|r| std::fs::canonicalize(r).unwrap()),
         Some(t.ws.canonicalize().unwrap()),
         "{v}"
     );
-    assert_eq!(repo_names(&v), ["ws", "sub", "sub/n2"], "{v}");
+    assert_eq!(repo_names(&v["data"]), ["ws", "sub", "sub/n2"], "{v}");
     // a directory below a gitlink path that is no gitlink itself is no checkout of that superproject
     let other = t.ws.join("sub/plain");
     std::fs::create_dir_all(&other).unwrap();
