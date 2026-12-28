@@ -225,6 +225,9 @@ impl Command {
         let options = self.options();
         let json = options.json;
         let wire = match &self {
+            Self::Comment { .. } if json => Some("review comment"),
+            Self::Resolve { .. } if json => Some("review resolve"),
+            Self::Abandon { .. } if json => Some("review abandon"),
             Self::Status { .. } if json => Some("review status"),
             Self::Inbox { .. } if json => Some("review inbox"),
             _ => None,
@@ -233,6 +236,9 @@ impl Command {
             .map_err(Issue::from)
             .and_then(|ctx| {
                 let mut doc = self.execute(&ctx)?;
+                if let Some(name) = wire.filter(|name| crate::change::update::handles(name)) {
+                    return super::projection::action_report(&ctx, name, &doc);
+                }
                 if wire == Some("review inbox") {
                     doc["data"] = super::projection::inbox_page(&doc)?;
                 }
@@ -241,7 +247,15 @@ impl Command {
         if let Some(command) = wire {
             let report = result
                 .map(|doc| {
-                    let mut report = crate::change::Report::new("listed");
+                    let mut report =
+                        crate::change::Report::new(if crate::change::update::handles(command) {
+                            "done"
+                        } else {
+                            "listed"
+                        });
+                    if crate::change::update::handles(command) {
+                        report.writes = vec!["local-ref"];
+                    }
                     report.field("data", doc["data"].clone());
                     report.field("warnings", doc["warnings"].clone());
                     report.field("findings", doc["findings"].clone());
@@ -295,6 +309,7 @@ impl Command {
 
     fn execute(self, ctx: &Ctx) -> Result<Value> {
         let options = self.options();
+        let json_output = options.json;
         let actor = Actor::from_options(options.agent.clone(), options.model.clone())?;
         let refs = store::list_refs(ctx)?;
         let load = |subject: &Subject| {
@@ -726,6 +741,12 @@ impl Command {
                         }
                     }
                     Ok(())
+                })
+                .map(|mut entry| {
+                    if json_output {
+                        entry["comment"] = (*finding).clone();
+                    }
+                    entry
                 })
             }
             Self::Status {

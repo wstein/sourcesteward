@@ -94,12 +94,11 @@ fn votes(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Vote>>
 
 fn findings(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Finding>> {
     let rows = review.rows(ps.head);
-    let id = |local: &str| {
-        FindingId(format!(
-            "{}/{}#{local}",
-            review.subject.change.id, ps.number
-        ))
-    };
+    project_findings(&review.subject.change.id, ps.number, &rows)
+}
+
+fn project_findings(change: &str, number: usize, rows: &[&Value]) -> Result<Vec<wire::Finding>> {
+    let id = |local: &str| FindingId(format!("{}/{}#{local}", change, number));
     rows.iter()
         .filter(|row| row["kind"] == "comment")
         .map(|row| {
@@ -139,6 +138,60 @@ fn findings(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Fin
             })
         })
         .collect()
+}
+
+/// Use the row returned by the append. A later resolution may already have
+/// reopened this finding by the time the caller prints its own result.
+pub(super) fn action_report(ctx: &Ctx, command: &str, entry: &Value) -> Result<Value> {
+    use stw_model::update as write;
+    let id = text(entry, "subject")
+        .strip_prefix("change:")
+        .ok_or_else(|| Issue::incomplete("missing review subject"))?;
+    let ps = entry["ps"]
+        .as_u64()
+        .ok_or_else(|| Issue::incomplete("missing patch set"))? as usize;
+    let head = CommitId(string(entry, "head"));
+    let common = stw_model::WrittenChange {
+        change: ChangeId(id.into()),
+        before: Some(head.clone()),
+        after: Some(head),
+        base: Some(CommitId(string(entry, "base"))),
+        patch_set: Some(patch_id(id, ps)),
+    };
+    let repo =
+        crate::output::model_repo(&ctx.repo).map_err(|why| Issue::incomplete(why.to_string()))?;
+    let mut row = serde_json::to_value(common)?;
+    if command == "review abandon" {
+        row["state"] = entry["state"].clone();
+        row["by"] = entry["author"].clone();
+        row["at"] = serde_json::to_value(at(&entry["created"])?)?;
+        row["note"] = entry["note"].clone();
+        row["model"] = entry["model"].clone();
+    } else {
+        let comment = entry.get("comment").unwrap_or(entry);
+        let finding = project_findings(
+            id,
+            ps,
+            &[comment, entry]
+                .into_iter()
+                .take(if command == "review comment" { 1 } else { 2 })
+                .collect::<Vec<_>>(),
+        )?
+        .pop()
+        .ok_or_else(|| Issue::incomplete("missing finding"))?;
+        row["finding"] = serde_json::to_value(finding)?;
+    }
+    let raw = serde_json::json!({"items":[{"repo":repo,"dry_run":false,"changes":[row]}]});
+    let data = if command == "review abandon" {
+        serde_json::to_value(serde_json::from_value::<
+            write::Updates<write::ReviewAbandon>,
+        >(raw)?)?
+    } else {
+        serde_json::to_value(serde_json::from_value::<write::Updates<write::Comment>>(
+            raw,
+        )?)?
+    };
+    Ok(serde_json::json!({"data":data,"warnings":entry["warnings"]}))
 }
 
 fn commits(ctx: &Ctx, ps: versions::PatchSet) -> Result<Vec<wire::Commit>> {
