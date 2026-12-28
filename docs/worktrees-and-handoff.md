@@ -293,6 +293,14 @@ before this one, when there was one.
 
 ## Author and check a Change
 
+A Change has one target, a durable local branch: a default branch or one that `stw.durableBranches` names (without
+that setting `release/*`). `start` takes it from `--base BRANCH`, from the Change below, or from the branch you are
+on; otherwise it is the default branch, and the Change begins at its tip. A repository without any of these refuses
+with `target-missing`. `change show` prints the target, `(assumed)` for a record of an earlier version. `land` moves
+only this branch and never replaces a renamed or deleted one; a remote-tracking branch of it in `--into` only proves.
+`stw change rebase ID --onto BRANCH` changes the target of the Change and of the Changes above it. A CLEAR given for
+the old target no longer counts.
+
 Create the Change with `stw change start --name "<what the change does>"`. The name is required: an empty or blank
 name is refused with the code `name-required` (exit 2) and writes no record and no worktree. A record that already has
 an empty name is read and shown as before. The name is stored without surrounding blanks; a control character in it is
@@ -685,9 +693,8 @@ target, a GitHub merge seen in another clone) stays `open` in the record.
 stw change reconcile [ID...] [--into REF] [--dry-run] [--json]
 ```
 
-Without IDs it looks at every open Change. The target is `--into`, else the branch that `origin/HEAD` names (the
-local branch of that name, then the remote-tracking one); without `origin/HEAD` it reports `no-default-branch` and
-guesses nothing. A Change counts as landed when the target has its work by one of two proofs, each checked on its
+Without IDs it looks at every open Change. It looks only at the target of the Change: the local branch, then its
+remote-tracking branch at `origin`. `--into` names one of the two; another branch is `target-differs`. A Change counts as landed when the target has its work by one of two proofs, each checked on its
 own and both named in the output (`evidence`):
 
 - `ancestor`: the saved head is an ancestor of the target tip.
@@ -700,7 +707,7 @@ The record is closed by the code of `land`, as `landed`, with the proof `kind: r
 target ref, the evidence and the target tip; the worktree stays in place and `stw change reopen` is the way back.
 `--dry-run` lists what would be closed and writes nothing. Warnings leave the Change open: `unsaved-work` (commits
 in the worktree that the record lacks; run `stw change save`), `uncommitted-work`, an unreadable target
-(`missing-branch`). An abandoned
+(`missing-branch`, `target-missing`). An abandoned
 Change is ignored. `stw sync` (a run, not a plan) does the same for the open Changes of each repository and prints
 `reconciled N changes`; it sends nothing.
 
