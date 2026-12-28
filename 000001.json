@@ -1,0 +1,44 @@
+{
+  "changelog": {
+    "text": "Use the same Change, patch sets and review phase in the version 5 JSON reports for change show, list, path, land, review status and inbox."
+  },
+  "commits": [
+    "118c2acf566fa18c2262c4a2e1eeda9d913e3430",
+    "ba99fd8fbcb81c4d7919e51537576667e5d0541a",
+    "4d31b8a8d044eae26e135d02505c77096b08e17d",
+    "5dd28659db0d24a4eb61617989d4391106c56aa2",
+    "5b4a8d04475baf40996062972b0d64f4a90c323e",
+    "2415c76307978b0e3a40e151d16cf9b3a99527fe",
+    "daad2edb56500f3005cc89875c9b99b794d167be",
+    "d80a75653827f6ab1c4bf62a8510b523209f3275",
+    "24f3f95f26420bf7dd29b5350792506d9749f2d0",
+    "5e48398c526532a6155f2ac7ec0aaee855fbb488",
+    "c2672658ee8728bc98098eb0cb2be9bb9eeeeff6",
+    "e82236d17aa4ac1a75ab0329b5dd50b4c3a5215a",
+    "2bf1b99f1e019aabc24b7b015117760e9bd641bc",
+    "60b975291f575534a95feffea9461c8249fceab4",
+    "897f507e2585fe6d0a3a47d7707ecd98bf3c835d",
+    "a42f4b2593f4e84ef7563a6b1dcdf8b16a6ec22f",
+    "6eeb5ccb8b66416fd829901c8fefa0cc148bcc5b",
+    "7762a87382bb42693f482d94f7e462c00a8229e9",
+    "ab137b5c85a4fb15de5f6c0be8ccb809306745f5",
+    "2cb6e3f3514a3ee6314ed23e5f60a961b1221975",
+    "ecbb628833171aa944dbc18e255de71e23a552bc",
+    "ea5b316487d9762c0820b60ddd1f498ce04fcc01",
+    "aaa672f335364b4e6d4fd4f621e94f86dd0ba552",
+    "ef37bb403f757ca11bd2d16ddec12c41230243f5",
+    "c9673506a502913f3b51899e652dd05fcef40a92",
+    "51c3f12b6e07f0dec422caba2e0c821a227f5b2a",
+    "d4dbc4af2b57b8c529f92688da1d8c9ad221f909",
+    "842e3b8b027224be778ccdeaeae1e2c945f37d63",
+    "4e06c12572ba30197f39d2c6ac0765f67adf0c2b"
+  ],
+  "head": "118c2acf566fa18c2262c4a2e1eeda9d913e3430",
+  "id": "Y2MY7G9NNCHMB",
+  "review": {
+    "head": "118c2acf566fa18c2262c4a2e1eeda9d913e3430",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
