@@ -51,6 +51,7 @@ impl Subject {
         change: Change,
         predecessors: impl FnOnce() -> Result<Vec<(usize, ObjectId)>>,
     ) -> Result<Self> {
+        let stored = crate::change::store::PatchNumbers::read(&change);
         let mut versions: Vec<PatchSet> = Vec::new();
         let mut base = None;
         let mut edge = None;
@@ -101,7 +102,10 @@ impl Subject {
                         // A save after selecting an earlier patch set names that
                         // set as its predecessor. It starts a new line of work.
                         let prior = versions.iter().find(|p| p.head == old).filter(|p| {
-                            fact["predecessor"] == format!("{}/{}", change.id, p.number)
+                            let number = stored.numbers.get(p.head.to_string().as_str()).copied();
+                            number.is_some_and(|n| {
+                                fact["predecessor"] == format!("{}/{n}", change.id)
+                            })
                         });
                         let Some(prior) = prior else {
                             return Err(Issue::incomplete(
@@ -161,7 +165,6 @@ impl Subject {
         if versions.len() > 1000 {
             return Err(Issue::incomplete("too many Change patch sets"));
         }
-        let stored = crate::change::store::PatchNumbers::read(&change);
         // A discard is part of the history even before a writer freezes its numbers.
         let discarded: BTreeSet<_> = change
             .facts("discarded")

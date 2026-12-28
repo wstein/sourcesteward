@@ -1415,3 +1415,37 @@ fn discard_review_a_kept_clear_cannot_land_over_an_open_blocker() {
     assert_eq!(refused["error"]["code"], "review-required", "{refused}");
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), base);
 }
+
+#[test]
+fn current_marker_after_discard_uses_the_frozen_predecessor() {
+    let (fx, id, ws, first, second) = two_beside();
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    own(&ws, "third", "3\n", "third");
+    json(&fx.path, &["save", &id], 0);
+    let latest = reference(&fx, &id, "head");
+    git(&ws, &["checkout", "-q", "--detach", &first]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let local = fx.path.join(format!(".git/stw/changes/{id}.json"));
+    let mut lease: Value = serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+    lease["saved_head"] = serde_json::json!(first);
+    std::fs::write(local, serde_json::to_vec(&lease).unwrap()).unwrap();
+    let mut doc = record(&fx, &id);
+    doc["current"] = serde_json::json!(1);
+    write_record(&fx, &id, &doc);
+    own(&ws, "fourth", "4\n", "fourth");
+    let saved = json(&fx.path, &["save", &id], 0);
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    assert_eq!(
+        reviewed_change(&status)["current"],
+        format!("{id}/4"),
+        "{saved} {status}"
+    );
+}
