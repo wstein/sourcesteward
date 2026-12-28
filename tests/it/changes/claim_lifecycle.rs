@@ -151,7 +151,7 @@ fn review_start_hands_the_claim_to_the_reviewer_and_post_by_that_reviewer_releas
         0,
     );
     assert_eq!(own["entry"]["independent"], true, "{own}");
-    assert_eq!(own["claim_released"]["agent"], "rev-1");
+    assert_eq!(own["claim_released"]["actor"], "rev-1");
     assert_eq!(own["claim_released"]["actor"], "rev-1");
     // the claim goes back to the owner of the work
     let back = record(&fx.path, &id).unwrap();
@@ -198,7 +198,10 @@ fn land_and_abandon_release_the_claim_and_reopen_claims_as_author() {
     assert!(record(&fx.path, &id).is_none());
 
     let reopened = stw_as(&fx.path, Some("author-2"), &["change", "reopen", &id], 0);
-    assert_eq!(reopened["status"], "open", "{reopened}");
+    assert_eq!(
+        reopened["data"]["items"][0]["changes"][0]["status"], "open",
+        "{reopened}"
+    );
     let stored = record(&fx.path, &id).unwrap();
     assert_eq!(
         (stored["agent"].as_str(), stored["role"].as_str()),
@@ -207,7 +210,7 @@ fn land_and_abandon_release_the_claim_and_reopen_claims_as_author() {
 
     let abandoned = stw_as(&fx.path, Some("author-2"), &["change", "abandon", &id], 0);
     assert_eq!(
-        abandoned["claim_released"]["agent"], "author-2",
+        abandoned["data"]["items"][0]["changes"][0]["claim_released"]["actor"], "author-2",
         "{abandoned}"
     );
     assert!(record(&fx.path, &id).is_none());

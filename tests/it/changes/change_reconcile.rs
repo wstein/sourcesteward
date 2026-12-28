@@ -66,11 +66,11 @@ fn closed_fact(fx: &Fx, id: &str) -> Value {
 }
 
 fn row<'a>(doc: &'a Value, id: &str) -> &'a Value {
-    doc["changes"]
+    doc["data"]["items"][0]["changes"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["id"] == id)
+        .find(|c| c["change"] == id)
         .unwrap_or_else(|| panic!("no row for {id}: {doc}"))
 }
 
@@ -96,7 +96,7 @@ fn a_change_that_main_has_by_fast_forward_is_closed_as_landed() {
     ff_main(&fx, &head);
     let doc = json(&fx.path, &["reconcile"], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["reconciled"], 1, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 1, "{doc}");
     let one = row(&doc, &id);
     assert_eq!(one["state"], "reconciled", "{doc}");
     // both proofs hold and are named on their own
@@ -173,7 +173,7 @@ fn only_some_commits_on_the_target_do_not_count() {
         text(&one["message"]).contains("1 of 2"),
         "names how many commits are there: {doc}"
     );
-    assert_eq!(doc["reconciled"], 0);
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 0);
     assert_eq!(status_of(&fx, &id), "open");
     assert!(ws.exists());
     assert_eq!(state(&fx), before);
@@ -218,7 +218,7 @@ fn a_dry_run_lists_and_writes_nothing() {
     let doc = json(&fx.path, &["reconcile", "--dry-run"], 0);
     assert_eq!(doc["outcome"], "planned", "{doc}");
     assert_eq!(row(&doc, &id)["state"], "would-reconcile", "{doc}");
-    assert_eq!(doc["reconciled"], 0);
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 0);
     assert_eq!(doc["writes"].as_array().unwrap().len(), 0, "{doc}");
     assert_eq!(state(&fx), before);
     assert_eq!(status_of(&fx, &id), "open");
@@ -309,7 +309,7 @@ fn without_an_id_every_open_change_is_looked_at() {
     let doc = json(&fx.path, &["reconcile"], 0);
     assert_eq!(row(&doc, &landed)["state"], "reconciled", "{doc}");
     assert_eq!(row(&doc, &waiting)["state"], "open", "{doc}");
-    assert_eq!(doc["reconciled"], 1);
+    assert_eq!(doc["data"]["items"][0]["reconciled"], 1);
     assert_eq!(status_of(&fx, &waiting), "open");
 }
 
@@ -323,7 +323,10 @@ fn an_abandoned_change_is_ignored() {
     let before = state(&fx);
     let doc = json(&fx.path, &["reconcile"], 0);
     assert!(
-        doc["changes"].as_array().unwrap().is_empty(),
+        doc["data"]["items"][0]["changes"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
         "it is not open: {doc}"
     );
     let doc = json(&fx.path, &["reconcile", &id], 0);

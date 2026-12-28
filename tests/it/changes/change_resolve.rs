@@ -88,18 +88,29 @@ fn rerere_leaves_a_binary_conflict_for_explicit_confirmation() {
     change(&first, &["resolve", &a, "--done"], 0);
     change(&fx.path, &["rebase", &b], 0);
     let open = change(&second, &["resolve", &b], 0);
-    assert_eq!(open["rerere_files"], serde_json::json!(["f"]), "{open}");
+    assert_eq!(
+        open["data"]["items"][0]["changes"][0]["rerere_files"],
+        serde_json::json!(["f"]),
+        "{open}"
+    );
     assert_eq!(read(&second, "f"), read(&first, "f"));
     assert!(refused(&second, &["resolve", &b, "--done"], "resolve-confirm").contains("bin"));
     let done = change(&second, &["resolve", &b, "--done", "bin"], 0);
-    assert_eq!(done["next_conflict"], Value::Null, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["next_conflict"],
+        Value::Null,
+        "{done}"
+    );
 }
 
 #[test]
 fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     let (fx, id, ws) = conflicted();
     let first = change(&fx.path, &["resolve", &id], 0);
-    assert_eq!(first["rerere_files"], serde_json::json!([]));
+    assert_eq!(
+        first["data"]["items"][0]["changes"][0]["rerere_files"],
+        serde_json::json!([])
+    );
     solve(&ws, "f", "both\n");
     change(&fx.path, &["resolve", &id, "--done"], 0);
     let base = git(&fx.path, &["rev-parse", "main^"]);
@@ -110,10 +121,16 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     change(&top, &["save", upper], 0);
     change(&fx.path, &["rebase", upper, "--onto", "main"], 0);
     let reused = change(&fx.path, &["resolve", upper], 0);
-    assert_eq!(reused["resolved_by_rerere"], 1, "{reused}");
+    assert_eq!(
+        reused["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 1,
+        "{reused}"
+    );
     let op = reused["operation"].as_str().unwrap();
-    assert_eq!(reused["undo"], format!("stw undo {op}"));
-    assert_eq!(reused["rerere_files"], serde_json::json!(["f"]));
+    assert_eq!(reused["next"][0]["command"], format!("stw undo {op}"));
+    assert_eq!(
+        reused["data"]["items"][0]["changes"][0]["rerere_files"],
+        serde_json::json!(["f"])
+    );
     let wrong = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .args(["undo", op, "--force", "--json"])
@@ -123,15 +140,25 @@ fn rerere_undo_of_the_reuse_opens_the_same_marker_for_manual_editing() {
     let refusal: Value = serde_json::from_slice(&wrong.stdout).unwrap();
     assert_eq!(refusal["error"]["code"], "foreign-operation", "{refusal}");
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
-        .current_dir(reused["undo_worktree"].as_str().unwrap())
+        .current_dir(
+            reused["data"]["items"][0]["changes"][0]["undo_worktree"]
+                .as_str()
+                .unwrap(),
+        )
         .args(["undo", op])
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     for _ in 0..2 {
         let open = change(&top, &["resolve", upper], 0);
-        assert_eq!(open["resolved_by_rerere"], 0, "{open}");
-        assert_eq!(open["rerere_files"], serde_json::json!([]));
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+            "{open}"
+        );
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["rerere_files"],
+            serde_json::json!([])
+        );
         assert!(read(&top, "f").contains("STW conflict"));
     }
     solve(&top, "f", "chosen again\n");
@@ -156,9 +183,19 @@ fn rerere_lists_only_the_written_file_when_another_file_still_needs_an_answer() 
     change(&fx.path, &["resolve", &a, "--done"], 0);
     change(&fx.path, &["rebase", &b], 0);
     let open = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(open["rerere_files"], serde_json::json!(["f"]), "{open}");
-    assert_eq!(open["files"][0]["markers"], false, "{open}");
-    assert_eq!(open["files"][1]["markers"], true, "{open}");
+    assert_eq!(
+        open["data"]["items"][0]["changes"][0]["rerere_files"],
+        serde_json::json!(["f"]),
+        "{open}"
+    );
+    assert_eq!(
+        open["data"]["items"][0]["changes"][0]["files"][0]["markers"], false,
+        "{open}"
+    );
+    assert_eq!(
+        open["data"]["items"][0]["changes"][0]["files"][1]["markers"], true,
+        "{open}"
+    );
     assert_eq!(read(&b_ws, "f"), FILE.replace("two", "known"));
     assert!(read(&b_ws, "g").contains("STW conflict"));
 }
@@ -237,9 +274,18 @@ fn rerere_lets_a_person_finish_the_unmatched_gap_without_losing_context_or_the_f
     std::fs::write(cache.join("postimage"), "my answer\n").unwrap();
     for _ in 0..2 {
         let open = change(&fx.path, &["resolve", &b], 0);
-        assert_eq!(open["resolved_by_rerere"], 1, "{open}");
-        assert_eq!(open["rerere_files"], serde_json::json!(["f"]));
-        assert_eq!(open["files"][0]["markers"], true, "{open}");
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 1,
+            "{open}"
+        );
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["rerere_files"],
+            serde_json::json!(["f"])
+        );
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["files"][0]["markers"], true,
+            "{open}"
+        );
         let contents = read(&b_ws, "f");
         assert!(
             contents.starts_with("one\nknown\nthree\nchanged context\nfive\n"),
@@ -256,7 +302,10 @@ fn rerere_lets_a_person_finish_the_unmatched_gap_without_losing_context_or_the_f
     refused(&fx.path, &["resolve", &b, "--done"], "resolve-open-blocks");
     solve(&b_ws, "f", "chosen by hand\n");
     let edited = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(edited["files"][0]["markers"], false, "{edited}");
+    assert_eq!(
+        edited["data"]["items"][0]["changes"][0]["files"][0]["markers"], false,
+        "{edited}"
+    );
     let out = stw(&fx.path, &["resolve", &b]);
     assert!(!text(&out).contains("replace every marker"), "{out:?}");
     change(&fx.path, &["resolve", &b, "--done"], 0);
@@ -276,7 +325,10 @@ fn rerere_lets_a_person_finish_the_unmatched_gap_without_losing_context_or_the_f
     assert!(!fx.path.join(".git/MERGE_RR").exists());
     undo(&b_ws, "undo");
     let manual = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(manual["resolved_by_rerere"], 0, "{manual}");
+    assert_eq!(
+        manual["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+        "{manual}"
+    );
     assert_eq!(read(&b_ws, "f").matches("<<<<<<< STW conflict").count(), 2);
 }
 
@@ -295,14 +347,18 @@ fn rerere_refusal_keeps_an_editable_open_resolve_and_explains_why() {
     commit(&b_ws, "f", &edited, "Save later work on the same path");
     change(&b_ws, &["save", &b], 0);
     let report = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(report["resolved_by_rerere"], 0, "{report}");
     assert_eq!(
-        report["rerere_refusal"]["code"], "resolve-later-commit",
+        report["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+        "{report}"
+    );
+    assert_eq!(
+        report["data"]["items"][0]["changes"][0]["rerere_refusal"]["code"], "resolve-later-commit",
         "{report}"
     );
     assert!(read(&b_ws, "f").contains("STW conflict"));
     assert_eq!(
-        change(&fx.path, &["resolve", &b], 0)["resolved_by_rerere"],
+        change(&fx.path, &["resolve", &b], 0)["data"]["items"][0]["changes"][0]
+            ["resolved_by_rerere"],
         0
     );
     change(&fx.path, &["resolve", &b, "--abort"], 0);
@@ -327,7 +383,10 @@ fn rerere_retains_unicode_context_without_a_last_newline_and_a_later_commit() {
     commit(&b_ws, "later", "saved later\n", "Keep my subject");
     change(&b_ws, &["save", &b], 0);
     let report = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(report["resolved_by_rerere"], 1, "{report}");
+    assert_eq!(
+        report["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 1,
+        "{report}"
+    );
     assert_eq!(read(&b_ws, "f"), next.replace("other", "beide"));
     assert_eq!(read(&b_ws, "later"), "saved later\n");
     assert_eq!(git(&b_ws, &["log", "-1", "--format=%s"]), "Keep my subject");
@@ -376,7 +435,10 @@ fn rerere_keeps_base_path_mode_and_side_order_part_of_the_key() {
         upstream(&fx, other, &FILE.replace("two", theirs));
         change(&fx.path, &["rebase", id, "--onto", "later"], 0);
         let manual = change(&fx.path, &["resolve", id], 0);
-        assert_eq!(manual["resolved_by_rerere"], 0, "{different}: {manual}");
+        assert_eq!(
+            manual["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+            "{different}: {manual}"
+        );
         assert!(read(&top, other).contains("STW conflict"), "{different}");
     }
 }
@@ -400,7 +462,10 @@ fn rerere_replays_a_live_solution_but_not_one_taken_back() {
     undo(&ws, "undo");
     change(&fx.path, &["rebase", &probe], 0);
     let shown = change(&fx.path, &["resolve", &probe], 0);
-    assert_eq!(shown["resolved_by_rerere"], 0, "{shown}");
+    assert_eq!(
+        shown["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+        "{shown}"
+    );
     assert!(read(&probe_ws, "f").contains("STW conflict"));
     change(&fx.path, &["resolve", &probe, "--abort"], 0);
     change(&fx.path, &["resolve", &id], 0);
@@ -409,7 +474,10 @@ fn rerere_replays_a_live_solution_but_not_one_taken_back() {
     change(&fx.path, &["resolve", &id, "--done"], 0);
     change(&fx.path, &["restack", above], 0);
     let done = change(&fx.path, &["resolve", &next], 0);
-    assert_eq!(done["resolved_by_rerere"], 1, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 1,
+        "{done}"
+    );
     assert_eq!(read(&next_ws, "f"), FILE.replace("two", "both"));
     assert_eq!(conflicts(&fx, &next), serde_json::json!([]));
     assert_eq!(read(&top, "f"), FILE.replace("two", "both"));
@@ -444,7 +512,10 @@ fn rerere_does_not_substitute_the_stored_blob_when_git_fails_or_returns_other_by
         };
         let path = super::change::fake_git_wrapping(fixture.path(), " rerere", ":", script);
         let open = super::change::json_with_path(&fx.path, &["resolve", &two], &path, 0);
-        assert_eq!(open["resolved_by_rerere"], 0, "{fail}: {open}");
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+            "{fail}: {open}"
+        );
         assert!(read(&top, "f").contains("STW conflict"));
     }
 }
@@ -469,7 +540,10 @@ fn rerere_leaves_two_different_answers_for_the_user() {
         change(&fx.path, &["resolve", id, "--done"], 0);
     }
     let open = change(&fx.path, &["resolve", &third], 0);
-    assert_eq!(open["resolved_by_rerere"], 0, "{open}");
+    assert_eq!(
+        open["data"]["items"][0]["changes"][0]["resolved_by_rerere"], 0,
+        "{open}"
+    );
     assert!(read(&folder, "f").contains("STW conflict"));
 }
 
@@ -522,7 +596,10 @@ fn a_conflict_is_opened_solved_and_taken_back() {
     git(&ws, &["checkout", "-q", "--", "keep"]);
     solve(&ws, "f", "both\n");
     let done = change(&fx.path, &["resolve", &id, "--done"], 0);
-    let new = done["head"].as_str().unwrap().to_string();
+    let new = done["data"]["items"][0]["changes"][0]["after"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(new, conflicted);
     assert_eq!(
         (head(&ws), saved_head(&fx, &id)),
@@ -531,7 +608,11 @@ fn a_conflict_is_opened_solved_and_taken_back() {
     assert_eq!(read(&ws, "f"), FILE.replace("two", "both"));
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");
     assert_eq!(conflicts(&fx, &id), serde_json::json!([]));
-    assert_eq!(done["next_conflict"], Value::Null, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["next_conflict"],
+        Value::Null,
+        "{done}"
+    );
 
     undo(&ws, "undo");
     assert!(read(&ws, "f").contains("STW conflict"));
@@ -561,7 +642,9 @@ fn abort_keeps_the_edits_and_leaves_the_conflict() {
     solve(&ws, "f", "half done\n");
     std::fs::write(ws.join("loose"), "loose\n").unwrap();
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    let kept = done["kept"].as_str().unwrap();
+    let kept = done["data"]["items"][0]["changes"][0]["kept"]
+        .as_str()
+        .unwrap();
     assert!(git(&fx.path, &["show", &format!("{kept}:f")]).contains("half done"));
     assert_eq!(head(&ws), before);
     assert_eq!(read(&ws, "loose"), "loose\n");
@@ -573,7 +656,11 @@ fn abort_keeps_the_edits_and_leaves_the_conflict() {
     std::fs::remove_file(ws.join("loose")).unwrap();
     change(&fx.path, &["resolve", &id], 0);
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    assert_eq!(done["kept"], Value::Null, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["kept"],
+        Value::Null,
+        "{done}"
+    );
 }
 
 #[test]
@@ -601,7 +688,11 @@ fn conflicts_of_two_commits_come_one_after_the_other_without_nested_markers() {
     )
     .unwrap();
     let done = change(&fx.path, &["resolve", &id, "--done"], 0);
-    assert_ne!(done["next_conflict"], Value::Null, "{done}");
+    assert_ne!(
+        done["data"]["items"][0]["changes"][0]["next_conflict"],
+        Value::Null,
+        "{done}"
+    );
     let now = read(&ws, "f");
     assert_eq!(now.matches("STW conflict").count(), 2, "{now}");
     assert_eq!(now.matches("<<<<<<<").count(), 2, "{now}");
@@ -616,7 +707,11 @@ fn conflicts_of_two_commits_come_one_after_the_other_without_nested_markers() {
         .replace("six", "both sixes");
     std::fs::write(ws.join("f"), &solved).unwrap();
     let done = change(&fx.path, &["resolve", &id, "--done"], 0);
-    assert_eq!(done["next_conflict"], Value::Null, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["next_conflict"],
+        Value::Null,
+        "{done}"
+    );
     assert_eq!(read(&ws, "f"), solved);
     assert_eq!(read(&ws, "other"), "other\n");
     assert_eq!(
@@ -638,7 +733,7 @@ fn resolve_names_a_blocked_parent_separately() {
     let folder = ws.join("a");
     std::fs::create_dir(folder.join(".git")).unwrap();
     let report = change(&fx.path, &["resolve", &id], 0);
-    let row = &report["files"][0];
+    let row = &report["data"]["items"][0]["changes"][0]["files"][0];
     assert_eq!(row["blocked_parent"], "a", "{report}");
     assert!(row.get("non_regular").is_none(), "{report}");
     assert!(row.get("missing").is_none(), "{report}");
@@ -649,14 +744,14 @@ fn resolve_names_a_blocked_parent_separately() {
     {
         std::os::unix::fs::symlink(ws.join("original"), &folder).unwrap();
         let report = change(&fx.path, &["resolve", &id], 0);
-        let row = &report["files"][0];
+        let row = &report["data"]["items"][0]["changes"][0]["files"][0];
         assert_eq!(row["blocked_parent"], "a", "{report}");
         assert!(row.get("missing").is_none(), "{report}");
         std::fs::remove_file(&folder).unwrap();
     }
     std::fs::write(&folder, "replacement").unwrap();
     let report = change(&fx.path, &["resolve", &id], 0);
-    let row = &report["files"][0];
+    let row = &report["data"]["items"][0]["changes"][0]["files"][0];
     assert_eq!(row["blocked_parent"], "a", "{report}");
     assert_eq!(row["missing"], true, "{report}");
     assert!(row.get("non_regular").is_none(), "{report}");
@@ -678,7 +773,10 @@ fn resolve_names_an_unreadable_view_and_requests_read_access() {
     let report = change(&fx.path, &["resolve", &id], 0);
     let shown = text(&stw(&fx.path, &["resolve", &id]));
     std::fs::set_permissions(path, original).unwrap();
-    assert_eq!(report["files"][0]["unreadable"], true, "{report}");
+    assert_eq!(
+        report["data"]["items"][0]["changes"][0]["files"][0]["unreadable"], true,
+        "{report}"
+    );
     assert!(shown.contains("make the file readable"), "{shown}");
 }
 
@@ -690,7 +788,7 @@ fn resolve_distinguishes_non_regular_paths_from_missing_files() {
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     let report = change(&fx.path, &["resolve", &id], 0);
-    let row = &report["files"][0];
+    let row = &report["data"]["items"][0]["changes"][0]["files"][0];
     assert!(row.get("missing").is_none(), "{report}");
     assert_eq!(row["non_regular"], true, "{report}");
     #[cfg(unix)]
@@ -698,7 +796,7 @@ fn resolve_distinguishes_non_regular_paths_from_missing_files() {
         std::fs::remove_dir(&path).unwrap();
         std::os::unix::fs::symlink("absent", &path).unwrap();
         let report = change(&fx.path, &["resolve", &id], 0);
-        let row = &report["files"][0];
+        let row = &report["data"]["items"][0]["changes"][0]["files"][0];
         assert!(row.get("missing").is_none(), "{report}");
         assert_eq!(row["non_regular"], true, "{report}");
     }
@@ -715,7 +813,10 @@ fn a_damaged_view_is_refused_and_nothing_is_written() {
     ] {
         std::fs::write(ws.join("f"), &damaged).unwrap();
         let open = change(&fx.path, &["resolve", &id], 0);
-        assert_eq!(open["files"][0]["damaged"], true, "{open}");
+        assert_eq!(
+            open["data"]["items"][0]["changes"][0]["files"][0]["damaged"], true,
+            "{open}"
+        );
         let shown = text(&stw(&fx.path, &["resolve", &id]));
         assert!(shown.contains("damaged"), "{shown}");
         refused(
@@ -727,7 +828,10 @@ fn a_damaged_view_is_refused_and_nothing_is_written() {
     }
     std::fs::remove_file(ws.join("f")).unwrap();
     let missing = change(&fx.path, &["resolve", &id], 0);
-    assert_eq!(missing["files"][0]["missing"], true, "{missing}");
+    assert_eq!(
+        missing["data"]["items"][0]["changes"][0]["files"][0]["missing"], true,
+        "{missing}"
+    );
     let shown = text(&stw(&fx.path, &["resolve", &id]));
     assert!(shown.contains("--done f"), "{shown}");
     let message = refused(&fx.path, &["resolve", &id, "--done"], "resolve-confirm");
@@ -778,7 +882,11 @@ fn a_binary_file_and_a_deleted_one_are_confirmed_by_name() {
     assert!(message.contains("nothing"), "{message}");
     std::fs::write(ws.join("b"), "\0both").unwrap();
     let done = change(&ws, &["resolve", &id, "--done", "b"], 0);
-    assert_ne!(done["next_conflict"], Value::Null, "{done}");
+    assert_ne!(
+        done["data"]["items"][0]["changes"][0]["next_conflict"],
+        Value::Null,
+        "{done}"
+    );
     change(&fx.path, &["resolve", &id], 0);
     std::fs::remove_file(ws.join("keep")).ok();
     change(&ws, &["resolve", &id, "--done", "keep"], 0);
@@ -818,7 +926,9 @@ fn a_commit_made_while_open_is_kept_and_the_files_decide() {
         solve(&ws, "f", "unused\n");
         let done = change(&fx.path, &["resolve", &id, "--done"], 0);
         assert_eq!(read(&ws, "f"), FILE.replace("two", "by commit"));
-        let kept = done["kept"].as_str().unwrap();
+        let kept = done["data"]["items"][0]["changes"][0]["kept"]
+            .as_str()
+            .unwrap();
         assert_eq!(git(&fx.path, &["rev-parse", &format!("{kept}^1")]), own);
         assert_eq!(git(&ws, &["log", "--format=%s", "-1"]), "Work");
     }
@@ -1082,7 +1192,9 @@ fn a_missing_worktree_folder_has_a_way_out() {
         assert!(message.contains(&abort), "{message}");
     }
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    let kept = done["kept"].as_str().unwrap();
+    let kept = done["data"]["items"][0]["changes"][0]["kept"]
+        .as_str()
+        .unwrap();
     assert_eq!(git(&fx.path, &["rev-parse", &format!("{kept}^1")]), own);
     assert_eq!(saved_head(&fx, &id), saved);
     assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
@@ -1101,7 +1213,10 @@ fn a_missing_worktree_folder_has_a_way_out() {
         std::fs::remove_dir_all(&ws).unwrap();
         let shown = if json {
             let done = change(&fx.path, &["abandon", &id], 0);
-            done["resolve_kept"].as_str().unwrap().to_string()
+            done["data"]["items"][0]["changes"][0]["resolve_kept"]
+                .as_str()
+                .unwrap()
+                .to_string()
         } else {
             let out = text(&stw(&fx.path, &["abandon", &id]));
             let (_, after) = out.split_once("is kept in ").unwrap();
@@ -1269,7 +1384,11 @@ fn abort_leaves_a_file_of_ones_own_under_an_old_name() {
         }
         let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
         assert_eq!(read(&ws, "f"), "my own file\n", "{staged}: {done}");
-        assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+        assert_eq!(
+            done["data"]["items"][0]["changes"][0]["left"],
+            serde_json::json!(["f"]),
+            "{done}"
+        );
     }
 }
 
@@ -1384,7 +1503,11 @@ fn abort_leads_out_over_an_ignored_file_of_ones_own() {
         }
         let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
         assert_eq!(read(&ws, "f"), "own\n", "{staged}");
-        assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+        assert_eq!(
+            done["data"]["items"][0]["changes"][0]["left"],
+            serde_json::json!(["f"]),
+            "{done}"
+        );
     }
 }
 
@@ -1395,7 +1518,11 @@ fn abort_names_a_folder_of_ones_own() {
     std::fs::write(ws.join("f/x"), "own\n").unwrap();
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
     assert_eq!(read(&ws, "f/x"), "own\n");
-    assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["left"],
+        serde_json::json!(["f"]),
+        "{done}"
+    );
 }
 
 /// The rename conflict; a later saved commit has `w`, the conflict commit has none. Open.
@@ -1412,7 +1539,7 @@ fn later_file() -> (Fx, String, PathBuf) {
 }
 
 fn moved_to(done: &Value) -> PathBuf {
-    PathBuf::from(done["moved"][0]["to"].as_str().expect("moved"))
+    PathBuf::from(done["data"]["items"][0]["changes"][0]["moved"][0]["to"].as_str().expect("moved"))
 }
 
 /// A file, a folder or a link of one's own at `w`, untracked, ignored or staged. Returns the file that has `own`.
@@ -1469,7 +1596,7 @@ fn nothing_of_ones_own_is_removed_or_written_over() {
             );
             assert!(own_is_at(&to.join(file), kind), "{case}: {done}");
             assert_eq!(
-                done["moved"][0]["names"],
+                done["data"]["items"][0]["changes"][0]["moved"][0]["names"],
                 serde_json::json!(["w"]),
                 "{case}"
             );
@@ -1517,7 +1644,9 @@ fn abort_moves_a_folder_with_an_ignored_file_and_never_commits_it() {
     let to = moved_to(&done);
     assert_eq!(read(&to, "f/x.log"), "log\n", "{done}");
     assert_eq!(read(&to, "f/x"), "wanted\n", "{done}");
-    let kept = done["kept"].as_str().unwrap();
+    let kept = done["data"]["items"][0]["changes"][0]["kept"]
+        .as_str()
+        .unwrap();
     let held = git(&fx.path, &["ls-tree", "-r", "--name-only", kept]);
     assert!(held.contains("f/x") && !held.contains("x.log"), "{held}");
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");
@@ -1538,7 +1667,11 @@ fn an_ignored_file_of_ones_own_gets_into_no_backup() {
     let (fx, id, ws) = ignored();
     std::fs::write(ws.join("f"), "secret\n").unwrap();
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    assert_eq!(done["left"], serde_json::json!(["f"]), "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["changes"][0]["left"],
+        serde_json::json!(["f"]),
+        "{done}"
+    );
     for name in backups(&fx, &id) {
         let held = git(&fx.path, &["ls-tree", "-r", "--name-only", &name]);
         assert!(!held.lines().any(|line| line == "f"), "{held}");
@@ -1558,7 +1691,9 @@ fn abort_after_a_stopped_done_names_its_backup() {
         .unwrap();
     assert!(!out.status.success(), "{out:?}");
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    let kept = done["kept"].as_str().expect("kept");
+    let kept = done["data"]["items"][0]["changes"][0]["kept"]
+        .as_str()
+        .expect("kept");
     assert!(git(&fx.path, &["show", &format!("{kept}:f")]).contains("solved"));
 }
 
@@ -1597,7 +1732,7 @@ fn a_name_that_is_not_utf8_is_refused_before_anything_moves() {
     let back = format!("git -C {} reset --keep {conflict}", ws.display());
     assert!(message.contains(&back), "{message}");
     let doc = change(&fx.path, &["resolve", &id, "--abort"], 1);
-    assert_eq!(doc["error"]["next"], back.as_str(), "{doc}");
+    assert_eq!(doc["error"]["next"][0]["command"], back.as_str(), "{doc}");
     git(&ws, &["reset", "-q", "--keep", &conflict]);
     change(&fx.path, &["resolve", &id, "--abort"], 0);
 }
@@ -1636,7 +1771,9 @@ fn an_edit_after_a_stopped_done_is_named() {
     assert!(!out.status.success(), "{out:?}");
     std::fs::write(ws.join("f"), "edited since\n").unwrap();
     let done = change(&fx.path, &["resolve", &id], 0);
-    let kept = done["kept"].as_str().expect("kept");
+    let kept = done["data"]["items"][0]["changes"][0]["kept"]
+        .as_str()
+        .expect("kept");
     assert_eq!(
         git(&fx.path, &["show", &format!("{kept}:f")]),
         "edited since"
@@ -1713,7 +1850,9 @@ fn every_place_in_the_trash_is_named_also_after_a_stop() {
         .unwrap();
     assert!(!out.status.success(), "{out:?}");
     let done = change(&fx.path, &["resolve", &id, "--abort"], 0);
-    let places = done["moved"].as_array().unwrap();
+    let places = done["data"]["items"][0]["changes"][0]["moved"]
+        .as_array()
+        .unwrap();
     assert_eq!(places.len(), 2, "{done}");
     let at = |n: usize, file: &str| {
         Path::new(places[n]["to"].as_str().unwrap())
@@ -1883,7 +2022,7 @@ fn run_cell(head_kind: &str, target: &str, spot: &str, kind: &str, op: &str) {
         }
     }
     for (path, content) in &pieces {
-        let moved = doc["moved"]
+        let moved = doc["data"]["items"][0]["changes"][0]["moved"]
             .as_array()
             .into_iter()
             .flatten()

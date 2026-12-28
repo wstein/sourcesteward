@@ -87,12 +87,18 @@ fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
     let one = commit(&ws, "one", "1\n", "one");
     let doc = json(&fx.path, &["abandon", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["worktree_removed"], true);
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["worktree_removed"],
+        true
+    );
     assert!(!ws.exists() && !live(&fx, &id));
     // the worktree is in the trash and git knows it there
     let moved = trashed(&fx, &id);
     assert_eq!(moved.len(), 1, "{doc}");
-    assert_eq!(doc["trash"], j!(moved[0].display().to_string()));
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["trash"],
+        j!(moved[0].display().to_string())
+    );
     assert_eq!(git(&moved[0], &["rev-parse", "HEAD"]), one);
     assert_eq!(worktrees(&fx), 2);
     assert!(git(&fx.path, &["worktree", "list"]).contains(".worktrees/.trash/"));
@@ -111,8 +117,14 @@ fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
     git(&fx.path, &["gc", "-q", "--prune=now"]);
 
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["status"], "open", "{doc}");
-    assert_eq!(doc["from"], "trash", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["status"], "open",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "trash",
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert!(trashed(&fx, &id).is_empty());
     assert_eq!(worktrees(&fx), 2);
@@ -265,7 +277,7 @@ fn ignored_files_move_with_the_worktree_and_come_back_without_a_copy() {
     symlink("/etc/hostname", ws.join("build/link")).unwrap();
     let doc = json(&fx.path, &["abandon", &id, "--dry-run"], 0);
     assert_eq!(doc["outcome"], "planned", "{doc}");
-    assert!(doc["trash"]
+    assert!(doc["data"]["items"][0]["changes"][0]["trash"]
         .as_str()
         .unwrap()
         .contains(".worktrees/.trash/"));
@@ -280,7 +292,11 @@ fn ignored_files_move_with_the_worktree_and_come_back_without_a_copy() {
     assert!(!copy_dir(&fx, &id).exists());
 
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["skipped"], j!([]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["skipped"],
+        j!([]),
+        "{doc}"
+    );
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "TOKEN=1\n");
     let mode = fs::metadata(ws.join("build/bin/tool"))
         .unwrap()
@@ -340,7 +356,10 @@ fn a_worktree_deleted_by_hand_still_closes_and_keeps_its_commits() {
     let one = commit(&ws, "one", "1\n", "one");
     fs::remove_dir_all(&ws).unwrap();
     let doc = json(&fx.path, &["abandon", &id], 0);
-    assert_eq!(doc["worktree_removed"], false, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["worktree_removed"], false,
+        "{doc}"
+    );
     assert_eq!(
         git(
             &fx.path,
@@ -418,10 +437,16 @@ fn a_run_killed_after_the_move_is_finished_by_abandon_and_reopen_finds_the_trash
         ],
     );
     let doc = json(&fx.path, &["abandon", &id], 0);
-    assert_eq!(doc["worktree_removed"], false, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["worktree_removed"], false,
+        "{doc}"
+    );
     assert_eq!(trashed(&fx, &id).len(), 2);
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["from"], "trash", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "trash",
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
 }
@@ -472,7 +497,10 @@ fn a_dry_run_creates_nothing_and_reopen_takes_the_folder_the_record_names() {
         ],
     );
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["from"], "trash", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "trash",
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
 }
 
@@ -495,7 +523,7 @@ fn the_trash_name_has_the_id_and_a_utc_date_and_reopen_takes_the_newest() {
         ],
     );
     let doc = json(&fx.path, &["abandon", &id], 0);
-    let trash = text(&doc["trash"]);
+    let trash = text(&doc["data"]["items"][0]["changes"][0]["trash"]);
     let name = Path::new(&trash)
         .file_name()
         .unwrap()
@@ -511,7 +539,11 @@ fn the_trash_name_has_the_id_and_a_utc_date_and_reopen_takes_the_newest() {
     );
     assert!(stamp > "20200101T000000Z");
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["trash"], j!(trash), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["trash"],
+        j!(trash),
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     // the older entry stays
     assert_eq!(trashed(&fx, &id).len(), 1);
@@ -534,7 +566,7 @@ fn a_folder_with_the_name_of_the_second_is_never_overwritten() {
         taken.push(dir);
     }
     let doc = json(&fx.path, &["abandon", &id], 0);
-    let trash = PathBuf::from(text(&doc["trash"]));
+    let trash = PathBuf::from(text(&doc["data"]["items"][0]["changes"][0]["trash"]));
     assert!(!taken.contains(&trash), "{trash:?}");
     assert!(trash.display().to_string().ends_with("-1"), "{trash:?}");
     assert!(taken.iter().all(|d| d.join("mine").is_file()));
@@ -558,10 +590,16 @@ fn reopen_says_trash_missing_and_fresh_makes_a_clean_worktree() {
     );
     let doc = json(&fx.path, &["reopen", &id], 1);
     assert_eq!(doc["error"]["code"], "trash-missing", "{doc}");
-    assert!(doc["error"]["next"].as_str().unwrap().contains("--fresh"));
+    assert!(doc["error"]["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("--fresh"));
     assert!(!ws.exists() && !live(&fx, &id));
     let doc = json(&fx.path, &["reopen", &id, "--fresh"], 0);
-    assert_eq!(doc["from"], "fresh", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "fresh",
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert!(!ws.join(".env").exists() && live(&fx, &id));
 }
@@ -592,7 +630,10 @@ fn a_closing_of_an_older_version_is_restored_from_its_ignored_copy() {
     json(&fx.path, &["abandon", &id], 0);
     assert!(trashed(&fx, &id).is_empty());
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["from"], "ignored-copy", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "ignored-copy",
+        "{doc}"
+    );
     assert_eq!(
         fs::read_to_string(ws.join(".env")).unwrap(),
         "from the copy"
@@ -626,9 +667,13 @@ fn reopen_writes_nothing_through_a_link_and_keeps_the_copy() {
     fs::remove_dir_all(&ws).unwrap();
     json(&fx.path, &["abandon", &id], 0);
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["skipped"], j!(["out/secret.log"]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["skipped"],
+        j!(["out/secret.log"]),
+        "{doc}"
+    );
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
-    let kept = PathBuf::from(text(&doc["copy"]));
+    let kept = PathBuf::from(text(&doc["data"]["items"][0]["changes"][0]["copy"]));
     assert_eq!(
         fs::read_to_string(kept.join("out/secret.log")).unwrap(),
         "s"
@@ -672,7 +717,10 @@ fn a_reopen_killed_after_the_move_goes_on() {
         "{findings}"
     );
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["from"], "unfinished-reopen", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "unfinished-reopen",
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
     assert!(live(&fx, &id) && trashed(&fx, &id).is_empty());
@@ -702,15 +750,21 @@ fn a_named_entry_that_is_gone_is_trash_missing_and_never_another_one() {
     let newer = commit(&ws, "newer", "n\n", "newer");
     let doc = json(&fx.path, &["abandon", &id], 0);
     // the folder that the record names is deleted by hand
-    let named = text(&doc["trash"]);
+    let named = text(&doc["data"]["items"][0]["changes"][0]["trash"]);
     git(&fx.path, &["worktree", "remove", "--force", &named]);
     let doc = json(&fx.path, &["reopen", &id], 1);
     assert_eq!(doc["error"]["code"], "trash-missing", "{doc}");
-    assert!(doc["error"]["next"].as_str().unwrap().contains("--fresh"));
+    assert!(doc["error"]["next"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("--fresh"));
     // the older entry of the id is untouched and its old head did not come back
     assert!(old.is_dir() && !ws.exists() && !live(&fx, &id));
     let doc = json(&fx.path, &["reopen", &id, "--fresh"], 0);
-    assert_eq!(doc["from"], "fresh", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["from"], "fresh",
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), newer);
 }
 
@@ -838,7 +892,7 @@ fn abandon_preview_escapes_invisible_reason_characters() {
         &["abandon", &id, "--reason", reason, "--dry-run"],
         0,
     );
-    assert_eq!(preview["reason"], reason);
+    assert_eq!(preview["data"]["items"][0]["changes"][0]["reason"], reason);
     assert_eq!(snapshot(&fx, &ws), before);
 }
 
@@ -973,7 +1027,14 @@ fn abandon_with_discard_moves_unsaved_work_to_the_trash_and_reopen_brings_it_bac
     let before = snapshot(&fx, &ws);
     let plan = json(&fx.path, &["abandon", &id, "--discard", "--dry-run"], 0);
     assert_eq!(plan["outcome"], "planned", "{plan}");
-    assert_eq!(plan["uncommitted"].as_array().unwrap().len(), 3, "{plan}");
+    assert_eq!(
+        plan["data"]["items"][0]["changes"][0]["uncommitted"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3,
+        "{plan}"
+    );
     assert_eq!(snapshot(&fx, &ws), before, "a dry run writes nothing");
 
     let out = stw(&fx.path, &["abandon", &id, "--discard"]);
@@ -1045,7 +1106,7 @@ fn abandon_preview_shows_the_reason_without_recording_it() {
         "--dry-run",
     ];
     let doc = json(&fx.path, &args, 0);
-    assert_eq!(doc["reason"], "finished experiment", "{doc}");
+    assert_eq!(doc["data"]["items"][0]["changes"][0]["reason"], "finished experiment", "{doc}");
     assert_eq!(doc["writes"], j!([]), "{doc}");
     let out = stw(&fx.path, &args);
     assert!(out.status.success(), "{out:?}");
@@ -1075,10 +1136,17 @@ fn reopen_never_uses_an_older_abandonment_after_landing() {
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), landed);
     fs::remove_dir_all(&ws).unwrap();
     let back = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(back["from"], "fresh", "{back}");
+    assert_eq!(
+        back["data"]["items"][0]["changes"][0]["from"], "fresh",
+        "{back}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), landed);
     assert!(!ws.join(".env").exists());
-    assert!(Path::new(abandoned["trash"].as_str().unwrap())
-        .join(".env")
-        .exists());
+    assert!(Path::new(
+        abandoned["data"]["items"][0]["changes"][0]["trash"]
+            .as_str()
+            .unwrap()
+    )
+    .join(".env")
+    .exists());
 }

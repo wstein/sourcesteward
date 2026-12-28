@@ -261,9 +261,12 @@ fn recover_drop_checks_the_change_owner_and_prints_the_original_oid() {
     assert_eq!(no["error"]["code"], "claimed-by-other", "{no}");
     assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
     let list = run(&ws, "bob", &["change", "recover", &id, "--list"], 0);
-    assert_eq!(list["pins"][0]["oid"], oid);
+    assert_eq!(
+        list["data"]["items"][0]["changes"][0]["pins"][0]["oid"],
+        oid
+    );
     let restored = run(&ws, "bob", &["change", "recover", &id], 0);
-    assert_eq!(restored["ref"], pin);
+    assert_eq!(restored["data"]["items"][0]["changes"][0]["ref"], pin);
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&ws)
         .env("STW_AGENT", "alice")
@@ -317,7 +320,11 @@ fn recover_a_missing_registered_checkout_leaves_no_empty_path_and_gives_a_way_ba
     let pin = format!("refs/stw/autostash/{id}/stash-20261226T120000Z-010203040506");
     git(&ws, &["update-ref", &pin, &oid]);
     let first = change(&ws, &["recover", &id], 0);
-    let worktree = PathBuf::from(first["worktree"].as_str().unwrap());
+    let worktree = PathBuf::from(
+        first["data"]["items"][0]["changes"][0]["worktree"]
+            .as_str()
+            .unwrap(),
+    );
     // The fixture's temporary directory may use a symlink (macOS /var).
     let expected_root = fx.path.canonicalize().unwrap().join(".worktrees");
     assert!(
@@ -351,7 +358,7 @@ fn recover_a_missing_registered_checkout_leaves_no_empty_path_and_gives_a_way_ba
     assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
     git(&ws, &["worktree", "remove", worktree.to_str().unwrap()]);
     let restored = change(&ws, &["recover", &id], 0);
-    assert_eq!(restored["ref"], pin);
+    assert_eq!(restored["data"]["items"][0]["changes"][0]["ref"], pin);
     assert_eq!(read(&worktree, "f"), "my edit\n");
 }
 
@@ -381,11 +388,25 @@ fn recover_lists_undo_pins_and_ignores_names_outside_the_private_format() {
         git(&ws, &["update-ref", pin, &oid]);
     }
     let list = change(&fx.path, &["recover", "undo", "--list"], 0);
-    assert_eq!(list["pins"].as_array().unwrap().len(), 1, "{list}");
-    assert_eq!(list["pins"][0]["ref"], name);
+    assert_eq!(
+        list["data"]["items"][0]["changes"][0]["pins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{list}"
+    );
+    assert_eq!(
+        list["data"]["items"][0]["changes"][0]["pins"][0]["ref"],
+        name
+    );
     change(&ws, &["recover", "undo", "--drop", other], 1);
     let restored = change(&ws, &["recover", "undo"], 0);
-    let recovered = PathBuf::from(restored["worktree"].as_str().unwrap());
+    let recovered = PathBuf::from(
+        restored["data"]["items"][0]["changes"][0]["worktree"]
+            .as_str()
+            .unwrap(),
+    );
     assert_eq!(read(&recovered, "f"), "undo edits\n");
     assert_eq!(git(&ws, &["rev-parse", other]), oid);
     assert_eq!(git(&ws, &["rev-parse", name]), oid);
@@ -409,13 +430,29 @@ fn recover_lists_the_latest_pin_keeps_the_source_and_drops_only_the_named_ref() 
     let newer = pin("02", "new");
     let before = git(&ws, &["status", "--porcelain"]);
     let list = change(&ws, &["recover", &id, "--list"], 0);
-    assert_eq!(list["pins"][0]["ref"], newer, "{list}");
-    assert_eq!(list["pins"][1]["ref"], older);
-    assert_eq!(list["pins"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        list["data"]["items"][0]["changes"][0]["pins"][0]["ref"], newer,
+        "{list}"
+    );
+    assert_eq!(
+        list["data"]["items"][0]["changes"][0]["pins"][1]["ref"],
+        older
+    );
+    assert_eq!(
+        list["data"]["items"][0]["changes"][0]["pins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert!(list["writes"].as_array().unwrap().is_empty());
     let restored = change(&fx.path, &["recover", &id[..5]], 0);
-    assert_eq!(restored["ref"], newer);
-    let path = PathBuf::from(restored["worktree"].as_str().unwrap());
+    assert_eq!(restored["data"]["items"][0]["changes"][0]["ref"], newer);
+    let path = PathBuf::from(
+        restored["data"]["items"][0]["changes"][0]["worktree"]
+            .as_str()
+            .unwrap(),
+    );
     assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
     assert_eq!(git(&path, &["show", ":f"]), "index new");
     assert_eq!(read(&path, "f"), "file new\n");
@@ -427,7 +464,11 @@ fn recover_lists_the_latest_pin_keeps_the_source_and_drops_only_the_named_ref() 
     change(&ws, &["recover", &id], 1);
     assert_eq!(read(&path, "f"), "changed after recovery\n");
     let previous = change(&ws, &["recover", &id, &older], 0);
-    let copy = PathBuf::from(previous["worktree"].as_str().unwrap());
+    let copy = PathBuf::from(
+        previous["data"]["items"][0]["changes"][0]["worktree"]
+            .as_str()
+            .unwrap(),
+    );
     assert_eq!(git(&copy, &["show", ":f"]), "index old");
     assert_eq!(read(&copy, "f"), "file old\n");
     for invalid in [&other[..], "refs/heads/main", &older[..older.len() - 2]] {
@@ -1118,7 +1159,7 @@ fn an_open_conflict_refuses_the_closing_of_work_that_the_target_already_has() {
     );
     let abandoned = change(&fx.path, &["abandon", &id], 0);
     assert_eq!(
-        abandoned["conflicts"],
+        abandoned["data"]["items"][0]["changes"][0]["conflicts"],
         serde_json::json!(["b"]),
         "{abandoned}"
     );
@@ -1278,7 +1319,10 @@ fn a_conflict_carried_in_the_base_does_not_strand_the_upper_change() {
     std::fs::write(ws.join("f"), FILE.replace("two", "both")).unwrap();
     let fixed = change(&fx.path, &["resolve", &lower, "--done"], 0);
     let done = change(&fx.path, &["rebase", &upper], 0);
-    assert_eq!(done["onto_tip"], fixed["head"], "{done}");
+    assert_eq!(
+        done["onto_tip"], fixed["data"]["items"][0]["changes"][0]["after"],
+        "{done}"
+    );
     assert_eq!(read(&above, "f"), FILE.replace("two", "both"));
     assert_eq!(read(&above, "above"), "upper\n");
 }

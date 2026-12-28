@@ -248,13 +248,16 @@ fn a_named_remote_is_used_and_remembered_and_closing_names_its_branch() {
     put(&ws, ".env", "y");
     let doc = json(&fx.path, &["abandon", &id], 0);
     assert_eq!(
-        doc["remote_branch"],
+        doc["data"]["items"][0]["changes"][0]["remote_branch"],
         j!({"remote": "fork", "branch": "x"}),
         "{doc}"
     );
     assert_eq!(git(&fork, &["rev-parse", "x"]), two);
     let doc = json(&fx.path, &["reopen", &id], 0);
-    assert_eq!(doc["status"], "open", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["status"], "open",
+        "{doc}"
+    );
 }
 
 #[test]

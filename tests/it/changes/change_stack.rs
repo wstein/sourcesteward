@@ -1560,10 +1560,16 @@ fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
     change(&fx.path, &["restack", &c], 0);
     let conflicted = trees();
     let opened = change(&fx.path, &["resolve", &c], 0);
-    assert_eq!(opened["id"], a, "{opened}");
+    assert_eq!(
+        opened["data"]["items"][0]["changes"][0]["change"], a,
+        "{opened}"
+    );
     super::change_resolve::solve(&a_ws, "lower", "solved a\n");
     let first_done = change(&fx.path, &["resolve", &c, "--done"], 0);
-    assert_eq!(first_done["next_conflict"]["change"], b, "{first_done}");
+    assert_eq!(
+        first_done["data"]["items"][0]["changes"][0]["next_conflict"]["change"], b,
+        "{first_done}"
+    );
     for ws in [&a_ws, &b_ws, &c_ws] {
         assert_eq!(git(ws, &["show", "HEAD:lower"]), "solved a");
     }
@@ -1599,7 +1605,10 @@ fn restack_resolve_starts_at_the_oldest_path_and_each_done_is_one_undo() {
     );
     let half = trees();
     let opened = change(&fx.path, &["resolve", &c], 0);
-    assert_eq!(opened["id"], b, "{opened}");
+    assert_eq!(
+        opened["data"]["items"][0]["changes"][0]["change"], b,
+        "{opened}"
+    );
     super::change_resolve::solve(&b_ws, "middle", "solved b\n");
     change(&fx.path, &["resolve", &b, "--done"], 0);
     assert_eq!(git(&c_ws, &["show", "HEAD:middle"]), "solved b");
@@ -1706,7 +1715,7 @@ fn restack_resolve_leaves_an_upper_edit_and_open_solution_in_place_then_retries(
     run(&fx.path, "terra-2", &["change", "restack", &a], 0);
     let initial = [&a_ws, &b_ws].map(|ws| git(ws, &["rev-parse", "HEAD"]));
     let opened = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(opened["id"], a);
+    assert_eq!(opened["data"]["items"][0]["changes"][0]["change"], a);
     super::change_resolve::solve(&a_ws, "lower", "work saved\n");
     std::fs::write(b_ws.join("middle"), "local edit\n").unwrap();
     let blocked = change(&fx.path, &["resolve", &b, "--done"], 1);
@@ -1734,7 +1743,7 @@ fn restack_resolve_leaves_an_upper_edit_and_open_solution_in_place_then_retries(
     assert_eq!(after["data"]["change"]["claim"]["actor"], "terra-1");
     run(&fx.path, "terra-2", &["undo"], 0);
     let reopened = change(&fx.path, &["resolve", &b], 0);
-    assert_eq!(reopened["id"], a);
+    assert_eq!(reopened["data"]["items"][0]["changes"][0]["change"], a);
     change(&fx.path, &["resolve", &b, "--abort"], 0);
     assert!(std::fs::read_to_string(b_ws.join("lower"))
         .unwrap()
@@ -1804,7 +1813,10 @@ fn restack_done_replays_work_saved_above_the_markers_in_any_member() {
         change(ws, &["save", id], 0);
         let before = all.map(|(_, ws)| git(ws, &["rev-parse", "HEAD^{tree}"]));
         let opened = change(&fx.path, &["resolve", &c], 0);
-        assert_eq!(opened["id"], a, "{opened}");
+        assert_eq!(
+            opened["data"]["items"][0]["changes"][0]["change"], a,
+            "{opened}"
+        );
         super::change_resolve::solve(&a_ws, "lower", "solved\n");
         let done = change(&fx.path, &["resolve", &a, "--done"], 0);
         for (index, (id, ws)) in all.iter().enumerate() {
@@ -1849,7 +1861,11 @@ fn restack_done_leaves_a_closed_or_relinked_top_behind_and_names_it() {
         change(&fx.path, &["resolve", &a], 0);
         super::change_resolve::solve(&a_ws, "lower", "solved\n");
         let done = change(&fx.path, &["resolve", &a, "--done"], 0);
-        assert_eq!(done["left_behind"], serde_json::json!([c]), "{done}");
+        assert_eq!(
+            done["data"]["items"][0]["changes"][0]["left_behind"],
+            serde_json::json!([c]),
+            "{done}"
+        );
         assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved");
         assert_eq!(
             change(&fx.path, &["show", &c], 0)["data"]["change"]["head"],
@@ -1877,7 +1893,10 @@ fn restack_done_after_a_stop_keeps_the_whole_line_live_and_landable() {
             .unwrap();
         assert_eq!(killed.status.code(), None, "{point} {killed:?}");
         let done = change(&fx.path, &["resolve", &a], 0);
-        assert!(done["next_conflict"].is_null(), "{done}");
+        assert!(
+            done["data"]["items"][0]["changes"][0]["next_conflict"].is_null(),
+            "{done}"
+        );
         for (id, ws) in [(&a, &a_ws), (&b, &b_ws), (&c, &c_ws)] {
             let shown = change(&fx.path, &["show", id], 0);
             assert_eq!(
@@ -2031,7 +2050,10 @@ fn restack_done_after_undo_uses_the_inputs_of_the_restored_boundary() {
     change(&fx.path, &["resolve", &b], 0);
     super::change_resolve::solve(&b_ws, "right", "second answer\n");
     let done = change(&fx.path, &["resolve", &b, "--done"], 0);
-    assert!(done["next_conflict"].is_null(), "{done}");
+    assert!(
+        done["data"]["items"][0]["changes"][0]["next_conflict"].is_null(),
+        "{done}"
+    );
     assert_eq!(git(&b_ws, &["show", "HEAD:left"]), "first answer");
     assert_eq!(git(&b_ws, &["show", "HEAD:right"]), "second answer");
 }
@@ -2058,7 +2080,10 @@ fn restack_done_resolves_a_conflict_in_saved_work_and_retains_the_clean_suffix()
         change(&fx.path, &["resolve", &c], 0);
         super::change_resolve::solve(&a_ws, "lower", "lower solution\n");
         let first = change(&fx.path, &["resolve", &a, "--done"], 0);
-        assert_eq!(first["next_conflict"]["change"], b, "{first}");
+        assert_eq!(
+            first["data"]["items"][0]["changes"][0]["next_conflict"]["change"], b,
+            "{first}"
+        );
         if own {
             change(&fx.path, &["resolve", &b], 0);
             super::change_resolve::solve(&b_ws, "middle", "middle solution\n");
@@ -2073,10 +2098,16 @@ fn restack_done_resolves_a_conflict_in_saved_work_and_retains_the_clean_suffix()
             change(&b_ws, &["save", &b], 0);
         }
         let opened = change(&fx.path, &["resolve", if amend { &b } else { &c }], 0);
-        assert_eq!(opened["id"], b, "{opened}");
+        assert_eq!(
+            opened["data"]["items"][0]["changes"][0]["change"], b,
+            "{opened}"
+        );
         super::change_resolve::solve(&b_ws, "shared", "both\n");
         let done = change(&fx.path, &["resolve", &b, "--done"], 0);
-        assert!(done["next_conflict"].is_null(), "{done}");
+        assert!(
+            done["data"]["items"][0]["changes"][0]["next_conflict"].is_null(),
+            "{done}"
+        );
         let mut updated = vec![&b_ws];
         if !amend {
             updated.push(&c_ws);
@@ -2149,7 +2180,7 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
             // exact stand, its subject, the correction and the upper work.
             let before = git(&a_ws, &["rev-parse", "HEAD"]);
             let opened = change(&fx.path, &["resolve", &c], 0);
-            assert_eq!(opened["id"], a);
+            assert_eq!(opened["data"]["items"][0]["changes"][0]["change"], a);
             super::change_resolve::solve(&a_ws, "lower", "solved below\n");
             let refused = change(&fx.path, &["resolve", &a, "--done"], 1);
             assert_eq!(
@@ -2216,7 +2247,10 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
         }
         for file in ["lower", "second"] {
             let opened = change(&fx.path, &["resolve", &c], 0);
-            assert_eq!(opened["id"], a, "{opened}");
+            assert_eq!(
+                opened["data"]["items"][0]["changes"][0]["change"], a,
+                "{opened}"
+            );
             super::change_resolve::solve(&a_ws, file, "solved below\n");
             change(&fx.path, &["resolve", &a, "--done"], 0);
             for ws in [&b_ws, &c_ws] {
@@ -2224,10 +2258,16 @@ fn restack_done_keeps_the_saved_tail_through_two_lower_solutions_and_the_middle_
             }
         }
         let opened = change(&fx.path, &["resolve", &c], 0);
-        assert_eq!(opened["id"], b, "{opened}");
+        assert_eq!(
+            opened["data"]["items"][0]["changes"][0]["change"], b,
+            "{opened}"
+        );
         super::change_resolve::solve(&b_ws, "middle", "solved middle\n");
         let done = change(&fx.path, &["resolve", &b, "--done"], 0);
-        assert!(done["next_conflict"].is_null(), "{done}");
+        assert!(
+            done["data"]["items"][0]["changes"][0]["next_conflict"].is_null(),
+            "{done}"
+        );
         for (id, ws) in [(&b, &b_ws), (&c, &c_ws)] {
             assert_eq!(git(ws, &["show", "HEAD:later"]), "saved work");
             assert_eq!(git(ws, &["show", "HEAD:middle"]), "solved middle");
@@ -2316,7 +2356,7 @@ esac"#,
         let stopped = super::change::json_with_path(&fx.path, &args, &path, 1);
         assert_eq!(stopped["error"]["code"], "restack-checkout", "{stopped}");
         assert_eq!(
-            stopped["error"]["next"],
+            stopped["error"]["next"][0]["command"],
             format!("stw change resolve {a}"),
             "{stopped}"
         );
@@ -2410,7 +2450,9 @@ fn restack_done_resume_checks_the_refs_heads_and_files_before_the_first_checkout
         }
         let done = change(&fx.path, &["resolve", &a], 0);
         if case == "editing" {
-            let kept = done["kept"].as_str().unwrap_or_else(|| panic!("{done}"));
+            let kept = done["data"]["items"][0]["changes"][0]["kept"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{done}"));
             assert_eq!(
                 git(&fx.path, &["show", &format!("{kept}:lower")]),
                 "edited after the stop"
@@ -2466,7 +2508,10 @@ esac"#,
     );
     let path = super::change::fake_git(bin.path(), &failure);
     let refused = super::change::json_with_path(&fx.path, &["resolve", &a], &path, 1);
-    assert_eq!(refused["error"]["next"], format!("stw change resolve {a}"));
+    assert_eq!(
+        refused["error"]["next"][0]["command"],
+        format!("stw change resolve {a}")
+    );
     assert_eq!(git(&a_ws, &["rev-parse", "HEAD"]), initial);
     let done = change(&fx.path, &["resolve", &a], 0);
     assert_eq!(git(&b_ws, &["show", "HEAD:lower"]), "solved", "{done}");

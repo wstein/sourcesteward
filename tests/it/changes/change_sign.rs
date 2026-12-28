@@ -1723,7 +1723,7 @@ fn a_resolve_signs_the_commits_it_writes() {
         assert_eq!(code, 0, "{file}: {doc}");
         // the records name the signed commits, or the next conflict would not be found
         assert_eq!(
-            doc["next_conflict"]["files"][0].as_str(),
+            doc["data"]["items"][0]["changes"][0]["next_conflict"]["files"][0].as_str(),
             next,
             "{file}: {doc}"
         );
