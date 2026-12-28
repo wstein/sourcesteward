@@ -68,6 +68,41 @@ fn row(fx: &Fx, id: &str) -> Value {
         .clone()
 }
 
+/// The three schema 5 readers must name the same blocker as the repository status.
+pub(super) fn assert_json_blocker(fx: &Fx, id: &str, phase: &str, code: &str) {
+    let legacy = row(fx, id);
+    assert_eq!(legacy["phase"], phase, "{legacy}");
+    assert_eq!(legacy["land_blocker"], code, "{legacy}");
+    let shown = change(&fx.path, &["show", id], 0);
+    let detail = &shown["data"]["change"];
+    assert_eq!(detail["id"], id, "{shown}");
+    assert_eq!(detail["phase"], phase, "{shown}");
+    assert_eq!(detail["blocker"]["code"], code, "{shown}");
+    assert_eq!(
+        detail["blocker"]["message"],
+        legacy["land_blocker_reason"].as_str().unwrap(),
+        "{shown}"
+    );
+    assert_eq!(
+        detail["blocker"]["next"],
+        legacy["land_blocker_next"].as_str().unwrap(),
+        "{shown}"
+    );
+    for report in [
+        change(&fx.path, &["list"], 0),
+        stw(&fx.path, "terra-1", &["review", "status", id], 0),
+    ] {
+        let item = report["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}: {report}"));
+        assert_eq!(item["phase"], phase, "{report}");
+        assert_eq!(item["blocker"], detail["blocker"], "{report}");
+    }
+}
+
 fn owned(ws: &Path, id: &str, file: &str) -> String {
     commit(
         ws,
@@ -79,6 +114,10 @@ fn owned(ws: &Path, id: &str, file: &str) -> String {
 
 fn clear(fx: &Fx, id: &str, head: &str) {
     stw(&fx.path, "terra-1", &["review", "start", id], 0);
+    vote_clear(fx, head);
+}
+
+fn vote_clear(fx: &Fx, head: &str) {
     let reason = fx.path.join("rationale.txt");
     fs::write(&reason, "Checked the changed lines and test results.").unwrap();
     stw(
@@ -143,6 +182,7 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
     assert_eq!(item["land_blocker"], "several-work-heads", "{item}");
+    assert_json_blocker(&fx, &id, "blocked", "several-work-heads");
     let reason = item["land_blocker_reason"].as_str().unwrap();
     assert!(reason.starts_with("2 work heads: "), "{item}");
     assert!(
@@ -160,6 +200,48 @@ fn two_work_heads_with_a_clear_are_blocked_and_the_counts_say_why() {
         text.contains("counts unknown: several-work-heads"),
         "{text}"
     );
+}
+
+#[test]
+fn checking_out_a_commit_made_elsewhere_never_counts_as_work() {
+    // A move alone makes no work head. After a save of our own it leaves that one work head behind.
+    for saved in [false, true] {
+        let fx = fixture();
+        let (id, ws) = start(&fx.path);
+        if saved {
+            owned(&ws, &id, "own");
+            change(&ws, &["save", &id], 0);
+        }
+        let base = git(&fx.path, &["rev-parse", "HEAD"]);
+        let other = commit(&fx.path, "other", "other\n", "Made outside the Change");
+        git(&ws, &["checkout", "-q", "--detach", &other]);
+        change(&ws, &["save", &id], 0);
+        // The checkout alone records no review base. Review exactly the commit above its parent.
+        stw(
+            &fx.path,
+            "terra-1",
+            &["review", "start", &id, "--base", &base],
+            0,
+        );
+        vote_clear(&fx, &other);
+        let code = if saved {
+            "work-head-mismatch"
+        } else {
+            "no-commits"
+        };
+        assert_json_blocker(&fx, &id, "blocked", code);
+    }
+}
+
+#[test]
+fn an_expired_head_log_leaves_the_work_heads_unknown() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let head = owned(&ws, &id, "one");
+    git(&ws, &["reflog", "expire", "--expire=all", "HEAD"]);
+    change(&ws, &["save", &id], 0);
+    clear(&fx, &id, &head);
+    assert_json_blocker(&fx, &id, "blocked", "work-heads-unknown");
 }
 
 #[test]
@@ -185,13 +267,19 @@ fn two_unsaved_heads_have_the_same_blocker_as_a_dry_landing() {
         assert_eq!(landing["error"]["code"], reason, "{landing}");
         let item = row(&fx, &id);
         assert_eq!(item["land_blocker"], reason, "{item}");
+        assert_json_blocker(
+            &fx,
+            &id,
+            if saved { "blocked" } else { "not-requested" },
+            reason,
+        );
         if saved {
             assert_eq!(
                 item["land_blocker_reason"], landing["error"]["message"],
                 "{item}"
             );
             assert_eq!(
-                item["land_blocker_next"], landing["next"][0]["command"],
+                item["land_blocker_next"], landing["error"]["next"][0]["command"],
                 "{item}"
             );
         } else {
@@ -229,6 +317,7 @@ fn unsaved_work_with_a_clear_is_blocked_and_counts_as_attention() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "blocked", "{item}");
     assert_eq!(item["land_blocker"], "unsaved", "{item}");
+    assert_json_blocker(&fx, &id, "blocked", "unsaved");
     assert_eq!(
         item["land_blocker_reason"], "the worktree is ahead of the saved head",
         "{item}"
@@ -423,6 +512,7 @@ fn a_new_patch_set_after_a_clear_says_review_outdated() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "awaiting-re-review", "{item}");
     assert_eq!(item["land_blocker"], "review-outdated", "{item}");
+    assert_json_blocker(&fx, &id, "awaiting-re-review", "review-outdated");
     assert_eq!(
         item["land_blocker_reason"],
         format!(
@@ -456,6 +546,7 @@ fn a_child_of_an_unlanded_base_says_waiting_for_base() {
     let item = row(&fx, &id);
     assert_eq!(item["phase"], "waiting-for-base", "{item}");
     assert_eq!(item["land_blocker"], "waiting-for-base", "{item}");
+    assert_json_blocker(&fx, &id, "waiting-for-base", "waiting-for-base");
     assert_eq!(
         item["land_blocker_reason"],
         format!("waits for its base change {parent} to land"),

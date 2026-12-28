@@ -402,7 +402,7 @@ pub(super) fn overview(
     Ok(report)
 }
 
-pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
+pub(super) fn show(ctx: &Ctx, typed: &str, json: bool) -> Result<Report> {
     let found = match lookup::classify(typed)? {
         lookup::Query::Id => None,
         lookup::Query::Hash(hex) => Some(lookup::locate(ctx, &hex)?),
@@ -416,7 +416,11 @@ pub(super) fn show(ctx: &Ctx, typed: &str) -> Result<Report> {
     doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
     let short_id = shortid::Index::load(ctx)?.short(&change.id).to_string();
     doc["short_id"] = json!(short_id);
-    doc["conflicts"] = json!(super::conflict_gate::open_paths(ctx, &change)?);
+    // Schema 5 reads the same conflict state as review status, including
+    // unknown paths and the gate that makes the record unreadable.
+    if !json {
+        doc["conflicts"] = json!(super::conflict_gate::open_paths(ctx, &change)?);
+    }
     let label_state = change.labels();
     let facts = |kinds: &[&str]| -> Vec<Value> {
         change.meta["facts"]

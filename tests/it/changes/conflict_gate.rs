@@ -11,6 +11,7 @@ use stw::conflicts::{
 
 use super::change::{commit, git, json as change, start};
 use super::local_review_autocarry::{advance, cleared, lines_fixture, review, run, vote, TARGET};
+use super::status_land_blockers::assert_json_blocker;
 use crate::common::Fx;
 
 fn oid(hex: &str) -> ObjectId {
@@ -150,6 +151,7 @@ fn an_open_conflict_in_the_range_blocks_every_way_out() {
     let (id, ws, head) = cleared(&fx);
     let base = git(&fx.path, &["rev-parse", TARGET]);
     put(&fx, &record(&fx, &id, &head, &head, &base));
+    assert_json_blocker(&fx, &id, "blocked", "conflicted");
     let message = assert_refused(&fx, &ws, &id, &head, "conflicted");
     assert!(message.contains("lines.txt"), "{message}");
     assert!(message.contains(&head[..12]), "{message}");
@@ -215,6 +217,22 @@ fn a_new_marker_line_blocks_without_any_record() {
     );
     assert_eq!(code(&report), "conflict-markers", "{report}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn an_old_marker_becomes_a_blocker_when_its_base_is_no_longer_a_default_branch() {
+    let fx = with_staging();
+    commit(
+        &fx.path,
+        "example.txt",
+        "<<<<<<< STW conflict 1 of 1\n",
+        "Old marker",
+    );
+    git(&fx.path, &["branch", "-f", "staging", "main"]);
+    let (id, _ws, _) = cleared(&fx);
+    // The marker was in the base at review time. With no default branch the gate checks every line.
+    git(&fx.path, &["branch", "-m", "trunk"]);
+    assert_json_blocker(&fx, &id, "blocked", "conflict-markers");
 }
 
 #[test]
@@ -323,6 +341,7 @@ fn a_record_that_cannot_be_read_stops_the_way_and_is_named() {
         &["change", "land", &id, "--into", TARGET],
         1,
     );
+    assert_json_blocker(&fx, &id, "blocked", "invalid-conflict-record");
     assert_eq!(code(&report), "invalid-conflict-record", "{report}");
     assert!(report.to_string().contains(&name), "{report}");
 }
