@@ -98,6 +98,11 @@ pub fn files() -> Vec<(&'static str, Value)> {
             generate::<inspection::FileChange>(false),
         ),
         ("model/1/diff.json", generate::<inspection::Diff>(false)),
+        (
+            "model/1/operation.json",
+            generate::<history::Operation>(false),
+        ),
+        ("model/1/step.json", generate::<history::Step>(false)),
         ("model/1/error.json", generate::<Error>(false)),
         ("model/1/write-result.json", generate::<WriteResult>(false)),
         ("model/1/actor.json", generate::<Actor>(false)),

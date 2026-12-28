@@ -1,0 +1,218 @@
+{
+  "$defs": {
+    "ChangedRef": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/RefName"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "after",
+        "before",
+        "ref",
+        "state"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Known": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Reason": {
+      "examples": [
+        "not-recorded",
+        "not-read",
+        "time-budget",
+        "limit",
+        "github-no-token",
+        "unauthorized",
+        "forbidden",
+        "rate-limited",
+        "shallow",
+        "unreadable",
+        "failed",
+        "git-failed",
+        "records-incomplete",
+        "foreign-commit",
+        "merge-commit",
+        "work-heads-unknown"
+      ],
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "State": {
+      "examples": [
+        "prepared",
+        "completed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/operation.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "args": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "at": {
+      "$ref": "#/$defs/Time"
+    },
+    "by": {
+      "$ref": "#/$defs/Known"
+    },
+    "can_undo": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/OperationId"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "refs": {
+      "items": {
+        "$ref": "#/$defs/ChangedRef"
+      },
+      "type": "array"
+    },
+    "repo": {
+      "$ref": "#/$defs/Repo"
+    },
+    "state": {
+      "$ref": "#/$defs/State"
+    },
+    "undo_of": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "undone_by": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "args",
+    "at",
+    "by",
+    "can_undo",
+    "command",
+    "id",
+    "notes",
+    "refs",
+    "repo",
+    "state",
+    "undo_of",
+    "undone_by"
+  ],
+  "title": "Operation",
+  "type": "object"
+}

@@ -1,0 +1,211 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Head": {
+      "properties": {
+        "new": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "new",
+        "old"
+      ],
+      "type": "object"
+    },
+    "LeftBehind": {
+      "properties": {
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Move": {
+      "properties": {
+        "new": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/RefName"
+        }
+      },
+      "required": [
+        "new",
+        "old",
+        "ref"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Scope": {
+      "examples": [
+        "clone"
+      ],
+      "type": "string"
+    },
+    "Source": {
+      "examples": [
+        "reflog",
+        "stw",
+        "hook"
+      ],
+      "type": "string"
+    },
+    "StepId": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/step.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "$ref": "#/$defs/Time"
+    },
+    "change": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChangeId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gap": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "head": {
+      "$ref": "#/$defs/Head"
+    },
+    "id": {
+      "$ref": "#/$defs/StepId"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "left_behind": {
+      "$ref": "#/$defs/LeftBehind"
+    },
+    "moves": {
+      "items": {
+        "$ref": "#/$defs/Move"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "repo": {
+      "$ref": "#/$defs/Repo"
+    },
+    "scope": {
+      "$ref": "#/$defs/Scope"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "type": "array"
+    },
+    "text": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "at",
+    "change",
+    "gap",
+    "head",
+    "id",
+    "kind",
+    "left_behind",
+    "moves",
+    "operation",
+    "repo",
+    "scope",
+    "sources",
+    "text",
+    "worktree"
+  ],
+  "title": "Step",
+  "type": "object"
+}
