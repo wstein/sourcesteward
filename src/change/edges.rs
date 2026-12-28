@@ -1242,9 +1242,11 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
             class.base = None;
         }
         let supersedes = replaces(ctx, log, old, head, origin, &class)?.is_some();
+        // A pending rewrite is checked against its selected base before
+        // number_edges runs. Only a separate base fact confirms the range.
         next.add_fact(
             "edge",
-            json!({"old": old.to_string(), "new": head.to_string(), "kind": class.kind,
+            json!({"old": old.to_string(), "new": head.to_string(), "kind": class.kind, "base": base.to_string(),
                    "detected": false, "origin": origin, "supersedes": supersedes}),
         );
         if class.kind != "commit" {

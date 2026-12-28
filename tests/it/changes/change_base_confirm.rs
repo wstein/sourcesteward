@@ -409,3 +409,51 @@ fn current_marker_does_not_confirm_a_new_merge() {
     );
     assert_eq!(refused["code"], "unknown-base", "{refused}");
 }
+
+#[test]
+fn current_marker_confirms_a_rewrite_on_the_selected_base() {
+    use super::local_review_autocarry::review;
+    let (fx, id, ws, base) = two_commits();
+    let first = git(&ws, &["rev-parse", "HEAD"]);
+    review(&fx.path, "terra-1", &["start", &id], 0);
+    let target = commit(&fx.path, "upstream", "new base\n", "feat: upstream");
+    git(&ws, &["rebase", "-q", "--onto", &target, &base]);
+    json(&ws, &["save", &id, "--base", &target], 0);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["checkout", "-q", "--detach", &first]);
+    git(
+        &fx.path,
+        &[
+            "update-ref",
+            &format!("refs/stw/changes/{id}/head"),
+            &first,
+            &latest,
+        ],
+    );
+    let local = fx.path.join(format!(".git/stw/changes/{id}.json"));
+    let mut lease: Value = serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+    lease["saved_head"] = serde_json::json!(first);
+    std::fs::write(local, serde_json::to_vec(&lease).unwrap()).unwrap();
+    let mut doc = record(&fx, &id);
+    doc["current"] = serde_json::json!(1);
+    let file = fx.path.join("selected-record.json");
+    std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(
+        &fx.path,
+        &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
+    );
+    std::fs::remove_file(file).unwrap();
+    squash(&ws, &id, &base);
+    json(&fx.path, &["save", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["data"]["change"]["base"], base, "{shown}");
+    let tip = git(&ws, &["rev-parse", "HEAD"]);
+    let posted = review(
+        &fx.path,
+        "sol-1",
+        &["post", "--head", &tip, "--vote", "Code-Review=+1"],
+        0,
+    );
+    assert_eq!(posted["entry"]["base"], base, "{posted}");
+}
