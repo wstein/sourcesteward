@@ -1,0 +1,25 @@
+{
+  "changelog": {
+    "text": "Read stw ci --json results under data in schema version 5. stw status PATH.. now reports rate-limited for HTTP 403 responses that indicate a rate limit."
+  },
+  "commits": [
+    "7e4a0c3cce64c3c3883e9943b663a7b329ff24a0",
+    "93c28ad71d7bf3746c8bbfc1f6b84004589727db",
+    "e31017d143472d54f107da736e5a0d60af7b0d0e",
+    "0e9d785acb9d55738a83ba9cd1f53111fa94e379",
+    "667ef613dfd16d65ff2b998cdefd0157760cbba7",
+    "5bd1bc29cef6f73def48e3d905307bcaaf684654",
+    "746059f252a5fa551a454330fcef38f3ba689d65",
+    "f30a40f7fe492b8304b46e7ad35a27618bd3e371",
+    "e943b710bd0ad2f7d31a5a4d13ffccb39fe94fe4",
+    "146766c3f10fdf421dbf08d9aebc189de34ead1e"
+  ],
+  "head": "7e4a0c3cce64c3c3883e9943b663a7b329ff24a0",
+  "id": "TSVX4T9ER8JTA",
+  "review": {
+    "head": "7e4a0c3cce64c3c3883e9943b663a7b329ff24a0",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
