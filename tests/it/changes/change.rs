@@ -1365,6 +1365,70 @@ fn label_add_rm_list_roundtrip() {
     );
 }
 
+fn check_owner_label_on_close(action: &str) {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "work", "work\n", "Work");
+    json(&fx.path, &["save", &id], 0);
+    label(&fx.path, &id, &["add", "needs-owner-now"], "human", 0);
+    label(&fx.path, &id, &["add", "needs-owner"], "sol-1", 0);
+    if action == "reconcile" {
+        git(&fx.path, &["merge", "--ff-only", &head]);
+    }
+    let before = record(&fx, &id);
+    json(&fx.path, &[action, &id, "--dry-run"], 0);
+    assert_eq!(record(&fx, &id), before);
+    let added = before["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["k"] == "label" && f["v"] == "needs-owner")
+        .unwrap();
+    assert_eq!(added["op"], "add");
+    assert_eq!(added["by"], "sol-1");
+
+    json(&fx.path, &[action, &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    let change = &shown["data"]["change"];
+    assert_eq!(change["labels"], serde_json::json!(["needs-owner-now"]));
+    let events: Vec<_> = change["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["kind"] == "labels" && f["value"]["label"] == "needs-owner")
+        .map(|f| f["value"]["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(events, ["add", "rm"]);
+    let meta = git(
+        &fx.path,
+        &["cat-file", "blob", &format!("refs/stw/recovery/{id}/meta")],
+    );
+    let stored: Value = serde_json::from_str(&meta).unwrap();
+    assert!(stored["facts"].as_array().unwrap().contains(added));
+    if action == "abandon" {
+        json(&fx.path, &["reopen", &id], 0);
+        assert_eq!(
+            json(&fx.path, &["show", &id], 0)["data"]["change"]["labels"],
+            serde_json::json!(["needs-owner-now"])
+        );
+    }
+}
+
+#[test]
+fn label_needs_owner_ends_on_land() {
+    check_owner_label_on_close("land");
+}
+
+#[test]
+fn label_needs_owner_ends_on_reconcile() {
+    check_owner_label_on_close("reconcile");
+}
+
+#[test]
+fn label_needs_owner_ends_on_abandon() {
+    check_owner_label_on_close("abandon");
+}
+
 #[test]
 fn label_rejects_bad_text() {
     let fx = fixture();
