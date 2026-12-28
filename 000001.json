@@ -1,0 +1,19 @@
+{
+  "changelog": {
+    "text": "Keep an upper Change’s own landing branch when undoing a rebase lower in its former stack."
+  },
+  "commits": [
+    "fbe8db772cf743bde09cb4f65f73af86c013cfb1",
+    "17f7d94f49803d4665d001c1762a9af86c9a8e41",
+    "e80a741a4dd4da029e01250d569aea48829e13d7",
+    "9a5cc6ab2d8466e198179c45beb1959aa9cb17cb"
+  ],
+  "head": "fbe8db772cf743bde09cb4f65f73af86c013cfb1",
+  "id": "R1ES41JHKK5PD",
+  "review": {
+    "head": "fbe8db772cf743bde09cb4f65f73af86c013cfb1",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
