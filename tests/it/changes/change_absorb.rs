@@ -249,8 +249,12 @@ fn apply_rewrites_only_the_commits_of_the_change_and_moves_the_worktree_head() {
     );
     // the record is untouched until `stw change save`
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["head"], before.as_str(), "{shown}");
-    assert_eq!(shown["change"]["unsaved_head"], after.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["head"], before.as_str(), "{shown}");
+    assert_eq!(
+        shown["data"]["change"]["unsaved"]["head"],
+        after.as_str(),
+        "{shown}"
+    );
     let backup = done["backup_ref"].as_str().unwrap();
     assert_eq!(git(&ws, &["rev-parse", backup]), before);
     let text = stw(&ws, &["absorb"]);
@@ -704,10 +708,13 @@ fn a_base_that_is_no_ancestor_of_head_names_the_save_command() {
 
 /// The edges of the record, newest last.
 fn edges(fx: &Fx, id: &str) -> Vec<Value> {
-    json(&fx.path, &["show", id], 0)["change"]["edges"]
+    super::change::record(fx, id)["facts"]
         .as_array()
-        .cloned()
         .unwrap()
+        .iter()
+        .filter(|fact| fact["k"] == "edge")
+        .cloned()
+        .collect()
 }
 
 fn fold(ws: &Path, content: &str) -> Value {
@@ -744,7 +751,16 @@ fn a_fold_into_an_unsaved_commit_leaves_no_second_work_head() {
     let after = done["new_head"].as_str().unwrap();
     let saved = json(&ws, &["save"], 0);
     assert_eq!(saved["change"]["head"], after, "{saved}");
-    let kept = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
+    let kept = json(&fx.path, &["show", &id], 0)["data"]["change"]["patch_sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .skip(1)
+        .rev()
+        .map(|ps| ps["head"].clone())
+        .collect::<serde_json::Value>()
+        .to_string();
     assert!(
         !kept.contains(&unsaved),
         "the unsaved commit is replaced: {kept}"
@@ -877,7 +893,10 @@ fn rebase(ws: &Path, onto: &str, resolved: Option<&str>) {
 fn saved_and_landable(fx: &Fx, ws: &Path, id: &str, onto: &str) {
     json(ws, &["save", "--base", onto], 0);
     let shown = json(&fx.path, &["show", id], 0);
-    assert!(shown["change"]["unsaved_head"].is_null(), "{shown}");
+    assert!(
+        shown["data"]["change"]["unsaved"]["head"].is_null(),
+        "{shown}"
+    );
     land_plans(fx, id);
 }
 

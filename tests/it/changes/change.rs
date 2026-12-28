@@ -182,8 +182,11 @@ pub(crate) fn retarget(dir: &Path, id: &str, branch: &str) {
     git(dir, &["config", "--add", "stw.durableBranches", branch]);
     let exists = git(dir, &["for-each-ref", &format!("refs/heads/{branch}")]);
     if exists.is_empty() {
-        let shown = json(dir, &["show", id], 0)["data"].clone();
-        git(dir, &["branch", branch, &text(&shown["change"]["base"])]);
+        let shown = json(dir, &["show", id], 0);
+        git(
+            dir,
+            &["branch", branch, &text(&shown["data"]["change"]["base"])],
+        );
     }
     json(dir, &["rebase", id, "--onto", branch], 0);
 }
@@ -274,6 +277,21 @@ pub(crate) fn record(fx: &Fx, id: &str) -> Value {
     serde_json::from_str(&blob).unwrap()
 }
 
+pub(crate) fn predecessors(fx: &Fx, id: &str) -> Vec<String> {
+    let doc = record(fx, id);
+    doc["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|fact| match fact["k"].as_str()? {
+            "edge" if fact["kind"] != "commit" => fact["old"].as_str(),
+            "kept" | "discarded" => fact["v"].as_str(),
+            _ => None,
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 fn facts<'a>(record: &'a Value, kind: &str) -> Vec<&'a Value> {
     record["facts"]
         .as_array()
@@ -312,8 +330,18 @@ fn start_creates_a_detached_worktree_and_no_branch() {
         fx.path.canonicalize().unwrap().join(".worktrees").join(&id)
     );
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["worktree_state"], "ok", "{shown}");
-    assert_eq!(shown["change"]["worktree"], ws.to_str().unwrap(), "{shown}");
+    assert_eq!(
+        shown["data"]["change"]["worktree"]["state"], "ok",
+        "{shown}"
+    );
+    assert_eq!(
+        fx.path
+            .join(text(&shown["data"]["change"]["worktree"]["path"]))
+            .canonicalize()
+            .unwrap(),
+        ws.canonicalize().unwrap(),
+        "{shown}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
     assert_eq!(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/heads"]), branches);
@@ -468,9 +496,9 @@ fn a_record_with_an_empty_name_is_still_read() {
         &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
     );
     let doc = json(&fx.path, &[], 0);
-    assert_eq!(doc["changes"][0]["name"], "", "{doc}");
+    assert_eq!(doc["data"]["items"][0]["title"], "", "{doc}");
     let doc = json(&fx.path, &["show", &id], 0);
-    assert_eq!(doc["change"]["name"], "", "{doc}");
+    assert_eq!(doc["data"]["change"]["title"], "", "{doc}");
 }
 
 #[test]
@@ -582,14 +610,14 @@ fn ids_are_read_tolerantly_and_refused_when_short_or_ambiguous() {
     let (id, _) = start(&fx.path);
     let typed = id.to_lowercase().replace('1', "l").replace('0', "o");
     let doc = json(&fx.path, &["show", &typed[..6]], 0);
-    assert_eq!(doc["change"]["id"], id.as_str());
+    assert_eq!(doc["data"]["change"]["id"], id.as_str());
     for bad in ["K7M", "chg-K7M3", "K7MU", "K7M39QW2X4TBU"] {
         let doc = json(&fx.path, &["show", bad], 2);
         assert_eq!(doc["error"]["code"], "bad-id", "{bad}");
     }
     let doc = json(&fx.path, &["show", "ZZZZZZZZZZZZ"], 1);
     assert_eq!(doc["error"]["code"], "not-found");
-    assert_eq!(doc["error"]["next"], "stw change --all");
+    assert_eq!(doc["error"]["next"][0]["command"], "stw change --all");
     // a second change with the same first four characters
     let twin = format!("{}{}", &id[..11], if id.ends_with('7') { "8" } else { "7" });
     for leaf in ["head", "meta"] {
@@ -697,8 +725,8 @@ fn a_save_dry_run_writes_nothing() {
 fn the_overview_and_list_read_and_name_findings() {
     let fx = fixture();
     let empty = json(&fx.path, &[], 0);
-    assert_eq!(empty["outcome"], "shown");
-    assert_eq!(empty["changes"], serde_json::json!([]));
+    assert_eq!(empty["outcome"], "listed");
+    assert_eq!(empty["data"]["items"], serde_json::json!([]));
     // a suggested command must be one that stw accepts: it names the required --name
     assert_eq!(
         empty["next"][0]["command"],
@@ -712,12 +740,12 @@ fn the_overview_and_list_read_and_name_findings() {
     let before = state(&fx);
     for args in [&[][..], &["list"][..]] {
         let doc = json(&fx.path, args, 0);
-        assert_eq!(doc["changes"].as_array().unwrap().len(), 2, "{doc}");
-        let codes: BTreeSet<_> = doc["findings"]
+        assert_eq!(doc["data"]["items"].as_array().unwrap().len(), 2, "{doc}");
+        let codes: BTreeSet<_> = doc["notices"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|f| (text(&f["id"]), text(&f["code"])))
+            .map(|f| (text(&f["changes"][0]), text(&f["code"])))
             .collect();
         assert_eq!(
             codes,
@@ -738,7 +766,10 @@ fn the_overview_and_list_read_and_name_findings() {
         );
     }
     // the worktree of a change sees the same repository
-    assert_eq!(json(&ws, &[], 0)["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        json(&ws, &[], 0)["data"]["items"].as_array().unwrap().len(),
+        2
+    );
     let out = stw(&fx.path, &[]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(shown.starts_with("2 open changes\n"), "{shown}");
@@ -779,7 +810,7 @@ fn list_counts_unsaved_commits_and_files_separately() {
     let before = state(&fx);
     let doc = json(&fx.path, &["list"], 0);
     let row = |id: &str| {
-        doc["changes"]
+        doc["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -806,15 +837,26 @@ fn list_counts_unsaved_commits_and_files_separately() {
         (both.clone(), 2, 3),
         (moved.clone(), 0, 0),
     ] {
-        assert_eq!(row(&id)["unsaved_commits"], commits, "{doc}");
-        assert_eq!(row(&id)["unsaved_files"], files, "{doc}");
+        assert_eq!(
+            row(&id)["unsaved"]["commits"].as_u64().unwrap_or_default(),
+            commits,
+            "{doc}"
+        );
+        assert_eq!(
+            row(&id)["worktree"]["files"]["value"]["count"],
+            files,
+            "{doc}"
+        );
     }
-    assert!(row(&dirty)["unsaved_head"].is_null(), "{doc}");
+    assert!(row(&dirty)["unsaved"]["head"].is_null(), "{doc}");
     assert_eq!(row(&both)["head"], saved, "{doc}");
-    assert_eq!(row(&both)["unsaved_head"], tip, "{doc}");
-    assert!(row(&missing)["unsaved_files"].is_null(), "{doc}");
-    assert!(row(&missing)["unsaved_commits"].is_null(), "{doc}");
-    assert_eq!(row(&moved)["unsaved_head"], old, "{doc}");
+    assert_eq!(row(&both)["unsaved"]["head"], tip, "{doc}");
+    assert!(
+        row(&missing)["worktree"]["files"]["value"]["count"].is_null(),
+        "{doc}"
+    );
+    assert!(row(&missing)["unsaved"]["commits"].is_null(), "{doc}");
+    assert_eq!(row(&moved)["unsaved"]["head"], old, "{doc}");
     assert_eq!(state(&fx), before);
 
     let fake = fx.path.join("fake-status");
@@ -824,14 +866,21 @@ fn list_counts_unsaved_commits_and_files_separately() {
         "case \"$*\" in *'status --porcelain'*) exit 7;; esac",
     );
     let failed = json_with_path(&fx.path, &["list"], &path, 0);
-    let row = failed["changes"]
+    let row = failed["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["id"] == dirty)
         .unwrap();
-    assert_eq!(row["unsaved_commits"], 0, "{failed}");
-    assert!(row["unsaved_files"].is_null(), "{failed}");
+    assert_eq!(
+        row["unsaved"]["commits"].as_u64().unwrap_or_default(),
+        0,
+        "{failed}"
+    );
+    assert!(
+        row["worktree"]["files"]["value"]["count"].is_null(),
+        "{failed}"
+    );
     let shown = String::from_utf8(run_with_path(&fx.path, &["list"], &path).stdout).unwrap();
     assert!(shown.contains("files unknown"), "{shown}");
     assert_eq!(state(&fx), before);
@@ -854,7 +903,7 @@ fn list_counts_no_commit_of_a_fetched_main_that_is_ahead_of_the_local_one() {
     git(&fx.path, &["reset", "--hard", &local]);
     git(&ws, &["rebase", "origin/main"]);
     let doc = json(&fx.path, &["list"], 0);
-    assert_eq!(doc["changes"][0]["unsaved_commits"], 1, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["unsaved"]["commits"], 1, "{doc}");
 }
 
 #[test]
@@ -870,9 +919,9 @@ fn list_counts_unsaved_commits_after_target_advances() {
     git(&ws, &["rebase", &main]);
     let before = state(&fx);
     let doc = json(&fx.path, &["list"], 0);
-    let row = &doc["changes"][0];
+    let row = &doc["data"]["items"][0];
     assert_eq!(row["id"], id);
-    assert_eq!(row["unsaved_commits"], 1, "{doc}");
+    assert_eq!(row["unsaved"]["commits"], 1, "{doc}");
     let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
     assert!(shown.contains("1 commit  "), "{shown}");
     assert_eq!(state(&fx), before);
@@ -889,10 +938,10 @@ fn list_keeps_head_movement_with_dirty_files() {
     fs::write(ws.join("untracked"), "dirty\n").unwrap();
     let before = state(&fx);
     let doc = json(&fx.path, &["list"], 0);
-    let row = &doc["changes"][0];
-    assert_eq!(row["unsaved_head"], base);
-    assert_eq!(row["unsaved_commits"], 0);
-    assert_eq!(row["unsaved_files"], 1);
+    let row = &doc["data"]["items"][0];
+    assert_eq!(row["unsaved"]["head"], base);
+    assert_eq!(row["unsaved"]["commits"].as_u64().unwrap_or_default(), 0);
+    assert_eq!(row["worktree"]["files"]["value"]["count"], 1);
     let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
     assert!(shown.contains("head moved, 1 file"), "{shown}");
     assert_eq!(state(&fx), before);
@@ -929,12 +978,12 @@ fn records_of_the_spike_are_read() {
         }
     }
     let doc = json(&fx.path, &[], 0);
-    assert_eq!(doc["changes"].as_array().unwrap().len(), 1, "{doc}");
-    assert_eq!(doc["changes"][0]["published"]["branch"], "docs/cli");
+    assert_eq!(doc["data"]["items"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["published"]["branch"], "docs/cli");
     let doc = json(&fx.path, &["--all"], 0);
-    assert_eq!(doc["changes"][1]["status"], "abandoned", "{doc}");
+    assert_eq!(doc["data"]["items"][1]["status"], "abandoned", "{doc}");
     let doc = json(&fx.path, &["show", "p2wq"], 0);
-    assert_eq!(doc["change"]["name"], "from the spike");
+    assert_eq!(doc["data"]["change"]["title"], "from the spike");
     let doc = json(&fx.path, &["save", closed], 1);
     assert_eq!(doc["error"]["code"], "change-closed", "{doc}");
 }
@@ -949,8 +998,8 @@ fn parallel_starts_get_their_own_worktrees() {
     let ids: BTreeSet<_> = started.iter().map(|s| s.0.clone()).collect();
     assert_eq!(ids.len(), 8);
     let doc = json(&fx.path, &[], 0);
-    assert_eq!(doc["changes"].as_array().unwrap().len(), 8);
-    assert_eq!(doc["findings"], serde_json::json!([]), "{doc}");
+    assert_eq!(doc["data"]["items"].as_array().unwrap().len(), 8);
+    assert_eq!(doc["notices"], serde_json::json!([]), "{doc}");
     let exclude = fs::read_to_string(fx.path.join(".git/info/exclude")).unwrap_or_default();
     assert!(exclude.lines().any(|l| l == ".worktrees/"), "{exclude}");
 }
@@ -974,7 +1023,7 @@ fn a_submodule_repository_gets_its_worktree_inside_itself() {
     let sub = outer.path.join("sub").canonicalize().unwrap();
     let (id, ws) = start(&sub);
     assert_eq!(ws, sub.join(".worktrees").join(&id));
-    assert_eq!(json(&ws, &[], 0)["changes"][0]["id"], id.as_str());
+    assert_eq!(json(&ws, &[], 0)["data"]["items"][0]["id"], id.as_str());
 }
 
 /// A record written before the rename names the checkout `workspace`; it is data, read as before and written as `worktree`.
@@ -1027,7 +1076,12 @@ fn a_record_from_before_the_rename_still_finds_its_worktree_in_a_submodule() {
             assert_eq!(doc["error"]["code"], "caller-in-worktree", "{doc}");
             assert!(ws.is_dir());
         } else {
-            assert_eq!(doc["change"]["worktree_state"], "ok", "{command}: {doc}");
+            let state = if command == "show" {
+                &doc["data"]["change"]["worktree"]["state"]
+            } else {
+                &doc["change"]["worktree_state"]
+            };
+            assert_eq!(state, "ok", "{command}: {doc}");
         }
     }
 }
@@ -1052,7 +1106,7 @@ fn a_closed_record_from_before_the_rename_reopens_and_an_open_one_lands_in_a_sub
 #[test]
 fn a_record_without_a_path_finds_its_worktree_below_the_work_tree_of_a_submodule() {
     for relative in ["sub", "projects/sub"] {
-        let (_inner, _outer, _sub, id, ws, common) = submodule_with_change(relative);
+        let (_inner, _outer, sub, id, ws, common) = submodule_with_change(relative);
         assert!(
             common.ends_with(Path::new(".git/modules").join(relative)),
             "{common:?}"
@@ -1064,12 +1118,12 @@ fn a_record_without_a_path_finds_its_worktree_below_the_work_tree_of_a_submodule
         // core.worktree names the actual submodule checkout at either nesting depth.
         let shown = json(&ws, &["show", &id], 0);
         assert_eq!(
-            shown["change"]["worktree_state"], "ok",
+            shown["data"]["change"]["worktree"]["state"], "ok",
             "{relative}: {shown}"
         );
         assert_eq!(
-            shown["change"]["worktree"],
-            ws.to_str().unwrap(),
+            shown["data"]["change"]["worktree"]["path"],
+            ws.strip_prefix(&sub).unwrap().to_str().unwrap(),
             "{relative}: {shown}"
         );
     }
@@ -1129,12 +1183,12 @@ fn broken_records_and_orphaned_worktrees_are_findings_not_failures() {
         ],
     );
     let doc = json(&fx.path, &[], 0);
-    assert_eq!(doc["changes"], serde_json::json!([]), "{doc}");
-    let codes: BTreeSet<_> = doc["findings"]
+    assert_eq!(doc["data"]["items"], serde_json::json!([]), "{doc}");
+    let codes: BTreeSet<_> = doc["notices"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| (text(&f["id"]), text(&f["code"])))
+        .map(|f| (text(&f["changes"][0]), text(&f["code"])))
         .collect();
     assert_eq!(
         codes,
@@ -1162,7 +1216,7 @@ fn tidy_apply_leaves_the_worktree_of_a_change() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(ws.join("a").is_file());
-    assert_eq!(json(&fx.path, &[], 0)["findings"], serde_json::json!([]));
+    assert_eq!(json(&fx.path, &[], 0)["notices"], serde_json::json!([]));
 }
 
 #[test]
@@ -1177,7 +1231,7 @@ fn a_refused_start_leaves_nothing_and_no_start_leaves_a_lock_file() {
     assert_eq!(doc["error"]["code"], "git-failed", "{doc}");
     assert!(!fx.path.join(".worktrees").exists());
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
-    assert_eq!(json(&fx.path, &[], 0)["findings"], serde_json::json!([]));
+    assert_eq!(json(&fx.path, &[], 0)["notices"], serde_json::json!([]));
 
     let (id, ws) = start(&fx.path);
     commit(&ws, "b", "b\n", "b");
@@ -1237,11 +1291,11 @@ fn label_json_always_has_labels() {
     let fx = fixture();
     let (id, _) = start(&fx.path);
     assert_eq!(
-        json(&fx.path, &["show", &id], 0)["change"]["labels"],
+        json(&fx.path, &["show", &id], 0)["data"]["change"]["labels"],
         serde_json::json!([])
     );
     assert_eq!(
-        json(&fx.path, &["list"], 0)["changes"][0]["labels"],
+        json(&fx.path, &["list"], 0)["data"]["items"][0]["labels"],
         serde_json::json!([])
     );
 }
@@ -1267,15 +1321,15 @@ fn label_add_rm_list_roundtrip() {
     label(&fx.path, &id, &["rm", "spike"], "human", 0);
     let shown = json(&fx.path, &["show", &id], 0);
     assert_eq!(
-        shown["change"]["labels"],
+        shown["data"]["change"]["labels"],
         serde_json::json!(["performance"])
     );
-    let label_history: Vec<_> = shown["change"]["history"]
+    let label_history: Vec<_> = shown["data"]["change"]["history"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["k"] == "label")
-        .map(|f| f["op"].as_str().unwrap())
+        .filter(|f| f["kind"] == "label")
+        .map(|f| f["value"].as_str().unwrap())
         .collect();
     assert_eq!(label_history, ["add", "add", "rm"]);
 }
@@ -1414,8 +1468,10 @@ fn label_state_is_derived_in_array_order() {
         serde_json::json!([{"code":"bad-label-fact","count":4}])
     );
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["labels"], serde_json::json!(["b"]));
-    assert!(!shown["change"]["history"].to_string().contains("toggle"));
+    assert_eq!(shown["data"]["change"]["labels"], serde_json::json!(["b"]));
+    assert!(!shown["data"]["change"]["history"]
+        .to_string()
+        .contains("toggle"));
 }
 
 #[test]
@@ -1490,15 +1546,15 @@ fn list_label_filter_and_closed_changes() {
         &["list", "--label", "spike", "--label", "performance"],
         0,
     );
-    assert_eq!(filtered["changes"].as_array().unwrap().len(), 1);
-    assert_eq!(filtered["changes"][0]["id"], a);
-    assert!(filtered["findings"]
+    assert_eq!(filtered["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["data"]["items"][0]["id"], a);
+    assert!(filtered["notices"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|f| f["id"] == bad && f["code"] == "unreadable-record"));
+        .any(|f| f["changes"][0] == bad && f["code"] == "unreadable-record"));
     assert_eq!(
-        json(&fx.path, &["list", "--label", "missing"], 0)["changes"],
+        json(&fx.path, &["list", "--label", "missing"], 0)["data"]["items"],
         serde_json::json!([])
     );
     assert_eq!(
@@ -1515,7 +1571,7 @@ fn list_label_filter_and_closed_changes() {
         serde_json::json!(["performance", "spike"])
     );
     assert_eq!(
-        json(&fx.path, &["list", "--all", "--label", "performance"], 0)["changes"][0]["id"],
+        json(&fx.path, &["list", "--all", "--label", "performance"], 0)["data"]["items"][0]["id"],
         a
     );
     json(&fx.path, &["reopen", &a], 0);
@@ -1608,7 +1664,8 @@ fn label_request_owner_and_review_are_unchanged() {
     json(&ws, &["commit", "-m", "Work"], 0);
     json(&ws, &["save", &id], 0);
     label_review(&fx.path, "terra-1", &["start", &id], 0);
-    let before_status = label_review(&fx.path, "sol-1", &["status", &id], 0);
+    let before_status =
+        label_review(&fx.path, "sol-1", &["status", &id], 0)["data"]["items"][0]["review"].clone();
     let before_check = label_review(&fx.path, "sol-1", &["check", &id], 1);
     let before_land = json(&fx.path, &["land", &id, "--dry-run"], 0);
     let metadata = format!("refs/stw/changes/{id}/meta");
@@ -1626,7 +1683,7 @@ fn label_request_owner_and_review_are_unchanged() {
     );
     label(&fx.path, &id, &["add", "spike"], "terra-1", 0);
     assert_eq!(
-        label_review(&fx.path, "sol-1", &["status", &id], 0),
+        label_review(&fx.path, "sol-1", &["status", &id], 0)["data"]["items"][0]["review"].clone(),
         before_status
     );
     assert_eq!(
@@ -1732,7 +1789,7 @@ fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
     );
     let doc = json(&fx.path, &[], 0);
     assert_eq!(
-        doc["findings"]
+        doc["notices"]
             .as_array()
             .unwrap()
             .iter()
@@ -1742,11 +1799,11 @@ fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
         "{doc}"
     );
     assert_eq!(
-        doc["changes"]
+        doc["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|row| row["conflicts"].is_null())
+            .filter(|row| row["conflicts"]["state"] == "unknown")
             .count(),
         4
     );
@@ -1765,7 +1822,10 @@ fn a_change_keeps_its_named_target_even_at_the_same_commit() {
     assert_eq!(doc["change"]["target"], "refs/heads/release/1", "{doc}");
     git(&fx.path, &["branch", "-m", "release/1", "release/2"]);
     let shown = json(&fx.path, &["show", id], 0);
-    assert_eq!(shown["change"]["target"], "refs/heads/release/1");
+    assert_eq!(
+        shown["data"]["change"]["target"]["ref"],
+        "refs/heads/release/1"
+    );
     let ws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
     commit(&ws, "work", "1\n", "work");
     json(&fx.path, &["save", id], 0);
@@ -1773,7 +1833,10 @@ fn a_change_keeps_its_named_target_even_at_the_same_commit() {
     assert_eq!(refused["error"]["code"], "target-missing");
     json(&fx.path, &["rebase", id, "--onto", "release/2"], 0);
     let shown = json(&fx.path, &["show", id], 0);
-    assert_eq!(shown["change"]["target"], "refs/heads/release/2");
+    assert_eq!(
+        shown["data"]["change"]["target"]["ref"],
+        "refs/heads/release/2"
+    );
     let other = json(&fx.path, &["land", id, "--into", "main", "--dry-run"], 1);
     assert_eq!(other["error"]["code"], "target-differs");
 }
@@ -1833,7 +1896,7 @@ fn a_new_target_needs_a_new_clear_without_a_new_commit() {
             .output()
             .unwrap();
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-        doc["subjects"][0]["versions"][0]["verdict"].clone()
+        doc["data"]["items"][0]["patch_sets"][0]["verdict"].clone()
     };
     assert_eq!(verdict(), "clear");
     json(&fx.path, &["rebase", &id, "--onto", "release/1"], 0);
@@ -1859,7 +1922,8 @@ fn an_assumed_target_stays_assumed_until_it_is_chosen() {
     fs::write(&file, doc.to_string()).unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
     git(&fx.path, &["update-ref", &meta, &blob]);
-    let assumed = || json(&fx.path, &["show", &id], 0)["change"]["target_assumed"].clone();
+    let assumed =
+        || json(&fx.path, &["show", &id], 0)["data"]["change"]["target"]["assumed"].clone();
     assert_eq!(assumed(), true);
     commit(&ws, "work", "1\n", "work");
     json(&fx.path, &["save", &id], 0);

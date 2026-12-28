@@ -159,7 +159,7 @@ fn clear(repo: &Path, agent: &str, head: &str) {
 }
 
 fn phase_of(repo: &Path, id: &str) -> String {
-    review(repo, "author-1", &["status", id], 0)["subjects"][0]["phase"]
+    review(repo, "author-1", &["status", id], 0)["data"]["items"][0]["phase"]
         .as_str()
         .unwrap()
         .to_owned()

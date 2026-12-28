@@ -126,12 +126,12 @@ fn publish_pushes_the_work_without_a_local_branch_and_states_the_gh_step() {
     assert!(doc["writes"].as_array().unwrap().contains(&j!("remote")));
     // published is a fact beside the status: the change stays open
     let doc = json(&fx.path, &["show", &id], 0);
-    assert_eq!(doc["change"]["status"], "open", "{doc}");
-    let fact = &doc["change"]["published"];
+    assert_eq!(doc["data"]["change"]["status"], "open", "{doc}");
+    let fact = &doc["data"]["change"]["published"];
     assert_eq!(fact["remote"], "origin", "{doc}");
     assert_eq!(fact["branch"], "fix-it-don-t-touch-pwned", "{doc}");
-    assert_eq!(fact["sha"], one.as_str(), "{doc}");
-    assert!(fact["at"].as_u64().unwrap() > 0, "{doc}");
+    assert_eq!(fact["commit"], one.as_str(), "{doc}");
+    assert!(fact["at"].as_str().unwrap().ends_with('Z'), "{doc}");
     let out = stw(&fx.path, &["show", &id]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -822,7 +822,11 @@ fn publish_needs_a_clear_of_the_exact_saved_head_and_sends_nothing_without() {
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     let doc = json(&fx.path, &["show", &id], 0);
-    assert_eq!(doc["change"]["published"], serde_json::Value::Null, "{doc}");
+    assert_eq!(
+        doc["data"]["change"]["published"],
+        serde_json::Value::Null,
+        "{doc}"
+    );
 
     // CLEAR of the head, then a new head: the new head has none
     cleared(&fx, &id, &ws, &one, false);
@@ -846,8 +850,12 @@ fn a_rejected_push_records_no_published_fact() {
     let doc = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(doc["error"]["code"], "lease-rejected", "{doc}");
     let doc = json(&fx.path, &["show", &id], 0);
-    assert_eq!(doc["change"]["published"], serde_json::Value::Null, "{doc}");
-    assert_eq!(doc["change"]["status"], "open", "{doc}");
+    assert_eq!(
+        doc["data"]["change"]["published"],
+        serde_json::Value::Null,
+        "{doc}"
+    );
+    assert_eq!(doc["data"]["change"]["status"], "open", "{doc}");
 }
 
 #[test]
@@ -873,11 +881,11 @@ fn a_landed_change_is_published_from_its_closed_record_and_stays_landed() {
     assert_eq!(git(&bare, &["rev-parse", "landed-work"]), one);
     // the fact lands in the closed record; the status stays
     let doc = json(&fx.path, &["show", &id], 0);
-    assert_eq!(doc["change"]["status"], "landed", "{doc}");
-    let fact = &doc["change"]["published"];
+    assert_eq!(doc["data"]["change"]["status"], "landed", "{doc}");
+    let fact = &doc["data"]["change"]["published"];
     assert_eq!(fact["remote"], "origin", "{doc}");
     assert_eq!(fact["branch"], "landed-work", "{doc}");
-    assert_eq!(fact["sha"], one.as_str(), "{doc}");
+    assert_eq!(fact["commit"], one.as_str(), "{doc}");
     let out = stw(&fx.path, &["show", &id]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -894,7 +902,7 @@ fn a_landed_change_is_published_from_its_closed_record_and_stays_landed() {
     let doc = json(&fx.path, &["publish", &id, "--branch", "landed-work"], 0);
     assert_eq!(doc["kind"], "update", "{doc}");
     assert_eq!(
-        json(&fx.path, &["show", &id], 0)["change"]["status"],
+        json(&fx.path, &["show", &id], 0)["data"]["change"]["status"],
         "landed"
     );
 }
@@ -907,14 +915,17 @@ fn a_change_rebased_at_land_needs_review_of_the_landed_head() {
     cleared(&fx, &id, &ws, &old, true);
     commit(&fx.path, "upstream", "upstream\n", "upstream");
     let landed = json(&fx.path, &["land", &id], 0);
-    assert_eq!(landed["rebased"][0]["old"], old, "{landed}");
+    assert_eq!(
+        landed["data"]["items"][0]["changes"][0]["rebased"][0]["before"], old,
+        "{landed}"
+    );
     assert_ne!(git(&fx.path, &["rev-parse", "main"]), old);
     let refused = json(&fx.path, &["publish", &id, "--branch", "x"], 1);
     assert_eq!(refused["error"]["code"], "review-required", "{refused}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["status"], "landed", "{shown}");
-    assert_eq!(shown["change"]["published"], j!(null), "{shown}");
+    assert_eq!(shown["data"]["change"]["status"], "landed", "{shown}");
+    assert_eq!(shown["data"]["change"]["published"], j!(null), "{shown}");
 }
 
 #[test]
@@ -928,7 +939,7 @@ fn a_landed_change_without_an_independent_clear_is_not_published() {
     assert_eq!(doc["error"]["code"], "review-required", "{doc}");
     assert_eq!(git(&bare, &["for-each-ref"]), "");
     assert_eq!(
-        json(&fx.path, &["show", &id], 0)["change"]["published"],
+        json(&fx.path, &["show", &id], 0)["data"]["change"]["published"],
         j!(null)
     );
 }

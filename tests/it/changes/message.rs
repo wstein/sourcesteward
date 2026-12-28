@@ -471,13 +471,16 @@ fn unread_messages_are_added_to_the_review_inbox() {
     run_json(&fx.path, &["claim", &id, "--as", "claude-1"], 0);
     let before = run_json(&fx.path, &["review", "inbox", "--as", "claude-1"], 0);
     let before_text = human(&fx.path, &["review", "inbox", "--as", "claude-1"]);
-    assert!(before.get("agent_messages").is_none(), "{before}");
+    assert!(
+        before["data"]["messages"] == serde_json::json!([]),
+        "{before}"
+    );
     let first = send(&fx.path, "codex-1", "claude-1", "look at this\nmore");
     let after = run_json(&fx.path, &["review", "inbox", "--as", "claude-1"], 0);
-    assert_eq!(after["items"], before["items"]);
-    assert_eq!(after["agent_messages"][0]["kind"], "message");
-    assert_eq!(after["agent_messages"][0]["id"], first.as_str());
-    assert_eq!(after["agent_messages"][0]["from"], "codex-1");
+    assert_eq!(after["data"]["items"], before["data"]["items"]);
+    assert_eq!(after["data"]["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(after["data"]["messages"][0]["id"], first.as_str());
+    assert_eq!(after["data"]["messages"][0]["from"], "codex-1");
     let after_text = human(&fx.path, &["review", "inbox", "--as", "claude-1"]);
     assert_eq!(
         after_text,

@@ -573,7 +573,8 @@ fn the_restack_of_prepare_is_taken_back_with_its_base() {
     let first = head(&ws);
     run(&fx.path, &["review", "start", &id], 0);
     vote(&fx, &id, &first);
-    let base = |fx: &Fx| run(&fx.path, &["change", "show", &id], 0)["change"]["base"].clone();
+    let base =
+        |fx: &Fx| run(&fx.path, &["change", "show", &id], 0)["data"]["change"]["base"].clone();
     let old_base = base(&fx);
     git(
         &fx.path,

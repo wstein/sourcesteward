@@ -41,7 +41,7 @@ pub(crate) fn record(fx: &Fx, id: &str) {
 
 fn ids(fx: &Fx) -> Vec<String> {
     let doc = json(&fx.path, &["--all"], 0);
-    let mut out: Vec<String> = doc["changes"]
+    let mut out: Vec<String> = doc["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -57,7 +57,7 @@ fn a_12_character_id_stays_12_and_a_13_character_id_is_its_own() {
     record(&fx, TWELVE);
     assert_eq!(ids(&fx), [TWELVE]);
     let doc = json(&fx.path, &["show", TWELVE], 0);
-    assert_eq!(doc["change"]["id"], TWELVE, "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], TWELVE, "{doc}");
     record(&fx, THIRTEEN);
     record(&fx, &long());
     let mut expected = vec![TWELVE.to_string(), THIRTEEN.to_string(), long()];
@@ -65,7 +65,7 @@ fn a_12_character_id_stays_12_and_a_13_character_id_is_its_own() {
     assert_eq!(ids(&fx), expected);
     for id in [THIRTEEN.to_string(), long()] {
         let doc = json(&fx.path, &["show", &id], 0);
-        assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+        assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
     }
 }
 
@@ -89,15 +89,15 @@ fn an_exact_id_goes_before_the_prefix_of_a_longer_id() {
     record(&fx, TWELVE);
     record(&fx, THIRTEEN);
     let doc = json(&fx.path, &["show", TWELVE], 0);
-    assert_eq!(doc["change"]["id"], TWELVE, "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], TWELVE, "{doc}");
     let doc = json(&fx.path, &["show", THIRTEEN], 0);
-    assert_eq!(doc["change"]["id"], THIRTEEN, "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], THIRTEEN, "{doc}");
     // a prefix that is no id of its own still must be unique
     let doc = json(&fx.path, &["show", "k7m39qw2x4t"], 1);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     record(&fx, "P2WQ8F1C0D9E0");
     let doc = json(&fx.path, &["show", "p2wq"], 0);
-    assert_eq!(doc["change"]["id"], "P2WQ8F1C0D9E0", "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], "P2WQ8F1C0D9E0", "{doc}");
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
     let prefix = id[..12].to_string();
     record(&fx, &prefix);
     let shown = json(&fx.path, &["show", &prefix], 0);
-    assert_eq!(shown["change"]["id"], prefix.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["id"], prefix.as_str(), "{shown}");
     put(&ws, "one", "one\n");
     git(&ws, &["add", "one"]);
     let out = stw(&ws, &["commit", "-m", "one"]);
@@ -263,8 +263,8 @@ fn a_new_13_character_change_runs_its_whole_life_next_to_a_12_character_one() {
     json(&fx.path, &["land", &id], 0);
     json(&fx.path, &["reopen", &id], 0);
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
-    assert_eq!(shown["change"]["status"], "open", "{shown}");
+    assert_eq!(shown["data"]["change"]["id"], id.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["status"], "open", "{shown}");
     let mut expected = vec![TWELVE.to_string(), prefix, id.clone()];
     expected.sort();
     assert_eq!(ids(&fx), expected);

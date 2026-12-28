@@ -742,11 +742,14 @@ fn abandon_records_the_reason_and_show_and_list_print_it() {
     assert_eq!(doc["outcome"], "done", "{doc}");
     assert_eq!(closed_facts(&fx, &id)[0]["reason"], "superseded by #12");
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["reason"], "superseded by #12", "{shown}");
-    let history = shown["change"]["history"].as_array().unwrap();
+    assert_eq!(
+        shown["data"]["change"]["closed_reason"], "superseded by #12",
+        "{shown}"
+    );
+    let history = shown["data"]["change"]["history"].as_array().unwrap();
     assert!(history
         .iter()
-        .any(|f| f["k"] == "closed" && f["reason"] == "superseded by #12"));
+        .any(|f| f["kind"] == "closed" && f["value"] == "superseded by #12"));
     let out = stw(&fx.path, &["show", &id]);
     let out = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
@@ -755,7 +758,7 @@ fn abandon_records_the_reason_and_show_and_list_print_it() {
     );
     let listed = json(&fx.path, &["--all"], 0);
     assert_eq!(
-        listed["changes"][0]["reason"], "superseded by #12",
+        listed["data"]["items"][0]["closed_reason"], "superseded by #12",
         "{listed}"
     );
 }
@@ -775,7 +778,11 @@ fn abandon_without_a_reason_or_with_a_blank_one_records_none() {
             "{reason:?}"
         );
         let shown = json(&fx.path, &["show", &id], 0);
-        assert_eq!(shown["change"]["reason"], Value::Null, "{reason:?}");
+        assert_eq!(
+            shown["data"]["change"]["closed_reason"],
+            Value::Null,
+            "{reason:?}"
+        );
         let out = stw(&fx.path, &["show", &id]);
         assert!(
             !String::from_utf8_lossy(&out.stdout).contains("reason"),
@@ -843,8 +850,8 @@ fn change_display_escapes_invisible_name_and_reason_characters() {
     let reason = "closed\u{2069} reason";
     json(&fx.path, &["abandon", id, "--reason", reason], 0);
     let doc = json(&fx.path, &["show", id], 0);
-    assert_eq!(doc["change"]["name"], "work\u{2066} title");
-    assert_eq!(doc["change"]["reason"], reason);
+    assert_eq!(doc["data"]["change"]["title"], "work\u{2066} title");
+    assert_eq!(doc["data"]["change"]["closed_reason"], reason);
     let out = stw(&fx.path, &["show", id]);
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8_lossy(&out.stdout);
@@ -873,16 +880,24 @@ fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
     assert_eq!(closed_facts(&fx, &id)[0]["reason"], "dead end");
     json(&fx.path, &["reopen", &id], 0);
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["status"], "open", "{shown}");
-    assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
-    let history = shown["change"]["history"].as_array().unwrap();
+    assert_eq!(shown["data"]["change"]["status"], "open", "{shown}");
+    assert_eq!(
+        shown["data"]["change"]["closed_reason"],
+        Value::Null,
+        "{shown}"
+    );
+    let history = shown["data"]["change"]["history"].as_array().unwrap();
     assert!(history
         .iter()
-        .any(|f| f["k"] == "closed" && f["reason"] == "dead end"));
+        .any(|f| f["kind"] == "closed" && f["value"] == "dead end"));
     // closing again without a reason shows none, not the old one
     json(&fx.path, &["abandon", &id], 0);
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
+    assert_eq!(
+        shown["data"]["change"]["closed_reason"],
+        Value::Null,
+        "{shown}"
+    );
 }
 
 #[test]
@@ -893,9 +908,9 @@ fn a_record_closed_before_reasons_existed_stays_readable() {
     // the closed fact of every older version has no `reason` key
     assert!(closed_facts(&fx, &id)[0].get("reason").is_none());
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["status"], "abandoned", "{shown}");
-    assert_eq!(shown["change"]["reason"], Value::Null);
-    assert_eq!(json(&fx.path, &["--all"], 0)["findings"], j!([]));
+    assert_eq!(shown["data"]["change"]["status"], "abandoned", "{shown}");
+    assert_eq!(shown["data"]["change"]["closed_reason"], Value::Null);
+    assert_eq!(json(&fx.path, &["--all"], 0)["notices"], j!([]));
 }
 
 #[test]
@@ -999,7 +1014,11 @@ fn abandon_preview_shows_the_reason_without_recording_it() {
     assert!(live(&fx, &id));
     assert!(ws.is_dir());
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["reason"], Value::Null, "{shown}");
+    assert_eq!(
+        shown["data"]["change"]["closed_reason"],
+        Value::Null,
+        "{shown}"
+    );
 }
 
 #[test]

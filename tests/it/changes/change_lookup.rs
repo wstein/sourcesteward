@@ -62,18 +62,18 @@ fn a_full_or_abbreviated_hash_names_the_change_of_its_commit() {
     ] {
         let doc = json(&fx.path, &["show", &typed], 0);
         assert_eq!(doc["outcome"], "shown", "{typed}: {doc}");
-        assert_eq!(doc["change"]["id"], id.as_str(), "{typed}");
-        assert_eq!(doc["lookup"]["kind"], "hash");
-        assert_eq!(doc["lookup"]["commit"], two.as_str());
-        assert_eq!(doc["lookup"]["subject"], "two");
-        assert_eq!(doc["lookup"]["via"], json!(["record", "trailer"]));
-        assert_eq!(doc["lookup"]["is_head"], true);
+        assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{typed}");
+        assert_eq!(doc["data"]["lookup"]["query"], typed);
+        assert_eq!(doc["data"]["lookup"]["commit"], two.as_str());
+        assert_eq!(doc["data"]["lookup"]["title"], "two");
+        assert_eq!(doc["data"]["lookup"]["via"], json!(["record", "trailer"]));
+        assert_eq!(doc["data"]["lookup"]["is_head"], true);
     }
     let doc = json(&fx.path, &["show", &one], 0);
-    assert_eq!(doc["change"]["id"], id.as_str());
-    assert_eq!(doc["lookup"]["is_head"], false);
-    assert_eq!(doc["lookup"]["head"], two.as_str());
-    assert_eq!(doc["lookup"]["subject"], "one");
+    assert_eq!(doc["data"]["change"]["id"], id.as_str());
+    assert_eq!(doc["data"]["lookup"]["is_head"], false);
+    assert_eq!(doc["data"]["change"]["head"], two.as_str());
+    assert_eq!(doc["data"]["lookup"]["title"], "one");
     let out = stw(&fx.path, &["show", &one[..8]]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(shown.contains(&format!("commit {}", &one[..12])), "{shown}");
@@ -91,7 +91,7 @@ fn a_lookup_subject_keeps_its_value_and_is_escaped_once_in_text() {
     let head = commit(&ws, "one", "one\n", subject);
     json(&fx.path, &["save", &id], 0);
     let doc = json(&fx.path, &["show", &head], 0);
-    assert_eq!(doc["lookup"]["subject"], subject, "{doc}");
+    assert_eq!(doc["data"]["lookup"]["title"], subject, "{doc}");
     let out = stw(&fx.path, &["show", &head]);
     assert!(out.status.success(), "{out:?}");
     let shown = String::from_utf8(out.stdout).unwrap();
@@ -107,7 +107,7 @@ fn an_id_still_shows_the_change_and_has_no_lookup_block() {
     let fx = fixture();
     let (id, _, _) = two_commits(&fx);
     let doc = json(&fx.path, &["show", &id[..5]], 0);
-    assert_eq!(doc["change"]["id"], id.as_str());
+    assert_eq!(doc["data"]["change"]["id"], id.as_str());
     assert!(doc.get("lookup").is_none(), "{doc}");
 }
 
@@ -130,10 +130,10 @@ fn a_hash_from_before_a_rewrite_leads_to_the_current_head() {
         (&newest, "one, reworded"),
     ] {
         let doc = json(&fx.path, &["show", hash], 0);
-        assert_eq!(doc["change"]["id"], id.as_str(), "{subject}");
-        assert_eq!(doc["lookup"]["head"], newest.as_str());
-        assert_eq!(doc["lookup"]["subject"], subject);
-        assert_eq!(doc["lookup"]["is_head"], *hash == newest);
+        assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{subject}");
+        assert_eq!(doc["data"]["change"]["head"], newest.as_str());
+        assert_eq!(doc["data"]["lookup"]["title"], subject);
+        assert_eq!(doc["data"]["lookup"]["is_head"], *hash == newest);
     }
 }
 
@@ -158,7 +158,7 @@ fn a_predecessor_counts_by_its_pred_ref_or_by_the_record_alone() {
         &["update-ref", "-d", &format!("refs/stw/changes/{id}/pred/1")],
     );
     let doc = json(&fx.path, &["show", &old], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
     // the pred ref alone: no fact of the record names the old head
     git(
         &fx.path,
@@ -183,7 +183,7 @@ fn a_predecessor_counts_by_its_pred_ref_or_by_the_record_alone() {
         &["update-ref", &format!("refs/stw/changes/{id}/meta"), &blob],
     );
     let doc = json(&fx.path, &["show", &old], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
 }
 
 #[test]
@@ -192,9 +192,9 @@ fn a_closed_change_is_found_by_its_commits() {
     let (id, one, _) = two_commits(&fx);
     json(&fx.path, &["abandon", &id], 0);
     let doc = json(&fx.path, &["show", &one], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
-    assert_eq!(doc["change"]["status"], "abandoned");
-    assert_eq!(doc["lookup"]["via"], json!(["record", "trailer"]));
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["change"]["status"], "abandoned");
+    assert_eq!(doc["data"]["lookup"]["via"], json!(["record", "trailer"]));
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn a_commit_that_is_in_no_change_is_refused_with_the_next_command() {
     let doc = json(&fx.path, &["show", &base[..10]], 1);
     assert_eq!(doc["outcome"], "refused");
     assert_eq!(doc["error"]["code"], "no-change", "{doc}");
-    assert_eq!(doc["error"]["next"], "stw change --all");
+    assert_eq!(doc["error"]["next"][0]["command"], "stw change --all");
     assert!(
         text(&doc["error"]["message"]).contains(&base[..12]),
         "{doc}"
@@ -220,10 +220,10 @@ fn a_trailer_names_a_change_for_a_commit_that_no_record_lists() {
     let (id, _, _) = two_commits(&fx);
     let loose = plain_commit(&fx.path, &format!("fix\n\nbody\n\nStw-Id: {id}"));
     let doc = json(&fx.path, &["show", &loose], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
-    assert_eq!(doc["lookup"]["via"], json!(["trailer"]));
-    assert_eq!(doc["lookup"]["trailer_ids"], json!([id]));
-    assert_eq!(doc["lookup"]["is_head"], false);
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["lookup"]["via"], json!(["trailer"]));
+    assert_eq!(doc["data"]["lookup"]["trailer_changes"], json!([id]));
+    assert_eq!(doc["data"]["lookup"]["is_head"], false);
     let out = stw(&fx.path, &["show", &loose]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(shown.contains("names the change in its trailer"), "{shown}");
@@ -237,7 +237,11 @@ fn a_member_with_a_trailer_of_its_own_change_is_listed_once() {
     json(&fx.path, &["save", &id], 0);
     let head = git(&ws, &["rev-parse", "HEAD"]);
     let doc = json(&fx.path, &["show", &head], 0);
-    assert_eq!(doc["lookup"]["via"], json!(["record", "trailer"]), "{doc}");
+    assert_eq!(
+        doc["data"]["lookup"]["via"],
+        json!(["record", "trailer"]),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -306,8 +310,8 @@ fn a_trailer_with_crlf_and_trailing_blanks_counts() {
     assert!(out.status.success());
     let hash = String::from_utf8(out.stdout).unwrap().trim().to_string();
     let doc = json(&fx.path, &["show", &hash], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
-    assert_eq!(doc["lookup"]["via"], json!(["trailer"]));
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["lookup"]["via"], json!(["trailer"]));
 }
 
 #[test]
@@ -321,9 +325,9 @@ fn a_forged_trailer_does_not_add_a_change_to_one_that_a_record_lists() {
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     json(&fx.path, &["save", &id], 0);
     let doc = json(&fx.path, &["show", &mine], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
-    assert_eq!(doc["lookup"]["via"], json!(["record"]));
-    assert_eq!(doc["lookup"]["trailer_ids"], json!([other]));
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["lookup"]["via"], json!(["record"]));
+    assert_eq!(doc["data"]["lookup"]["trailer_changes"], json!([other]));
     let out = stw(&fx.path, &["show", &mine]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -347,7 +351,7 @@ fn a_commit_in_two_records_is_ambiguous() {
         "{message}"
     );
     assert_eq!(
-        doc["error"]["next"],
+        doc["error"]["next"][0]["command"],
         format!("stw change show {}", id.min(twin))
     );
 }
@@ -372,8 +376,8 @@ fn a_broken_record_is_named_and_does_not_stop_the_lookup() {
         );
     }
     let doc = json(&fx.path, &["show", &one], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
-    assert_eq!(doc["lookup"]["unreadable"], json!([broken]));
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["notices"][0]["changes"], json!([broken]));
 }
 
 #[test]
@@ -386,7 +390,7 @@ fn an_unknown_hash_a_blob_and_too_few_digits_are_refused() {
         text(&doc["error"]["message"]).contains("no commit"),
         "{doc}"
     );
-    assert_eq!(doc["error"]["next"], "stw change --all");
+    assert_eq!(doc["error"]["next"][0]["command"], "stw change --all");
     let doc = json(&fx.path, &["show", &"0123456789".repeat(4)], 1);
     assert_eq!(doc["error"]["code"], "not-found", "{doc}");
     let blob = git(&fx.path, &["rev-parse", "HEAD:a"]);
@@ -531,7 +535,7 @@ fn a_rebased_change_does_not_claim_the_history_of_its_old_base() {
     json(&fx.path, &["save", &id], 0);
     // the old line runs through the old base into the history of main
     let doc = json(&fx.path, &["show", &old], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
     for hash in mains
         .iter()
         .chain([&git(&fx.path, &["rev-parse", "HEAD~4"])])
@@ -701,8 +705,8 @@ fn a_walk_into_main_claims_only_commits_that_name_the_change() {
             (&work, json!(["record"])),
         ] {
             let doc = json(&fx.path, &["show", hash], 0);
-            assert_eq!(doc["change"]["id"], id.as_str(), "{case}: {doc}");
-            assert_eq!(doc["lookup"]["via"], via, "{case}: {doc}");
+            assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{case}: {doc}");
+            assert_eq!(doc["data"]["lookup"]["via"], via, "{case}: {doc}");
         }
     }
 }
@@ -758,7 +762,7 @@ fn a_landed_change_keeps_the_commits_down_to_its_last_base() {
             let exit = i32::from(case != "landed");
             let doc = json(&fx.path, &["show", hash], exit);
             if case == "landed" {
-                assert_eq!(doc["change"]["id"], TRAILER_ID, "{case}: {doc}");
+                assert_eq!(doc["data"]["change"]["id"], TRAILER_ID, "{case}: {doc}");
             } else {
                 assert_eq!(doc["error"]["code"], "no-change", "{case}: {doc}");
             }
@@ -769,7 +773,7 @@ fn a_landed_change_keeps_the_commits_down_to_its_last_base() {
         }
         for hash in [&three, &old] {
             let doc = json(&fx.path, &["show", hash], 0);
-            assert_eq!(doc["change"]["id"], TRAILER_ID, "{case}: {doc}");
+            assert_eq!(doc["data"]["change"]["id"], TRAILER_ID, "{case}: {doc}");
         }
     }
 }

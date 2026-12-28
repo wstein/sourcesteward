@@ -5,7 +5,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::change::{commit, fixture, git, json, start};
+use super::change::{commit, fixture, git, json, predecessors, start};
 use crate::common::Fx;
 
 const TEN: &str = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\n";
@@ -31,10 +31,6 @@ fn saved_change() -> (Fx, String, PathBuf, String) {
     own(&ws, &with_line(TEN, 3, "l03 own"), "own1");
     json(&ws, &["save"], 0);
     (fx, id, ws, base)
-}
-
-fn predecessors(fx: &Fx, id: &str) -> String {
-    json(&fx.path, &["show", id], 0)["change"]["predecessors"].to_string()
 }
 
 fn land_plans(fx: &Fx, id: &str) {
@@ -84,8 +80,8 @@ fn a_fixup_that_autosquash_folded_is_no_second_work_head() {
     rebase_i(&ws, &base, "true", true);
     json(&ws, &["save"], 0);
     let kept = predecessors(&fx, &id);
-    assert!(!kept.contains(&fixup), "{kept}");
-    assert!(!kept.contains(&first), "{kept}");
+    assert!(!kept.contains(&fixup), "{kept:?}");
+    assert!(!kept.contains(&first), "{kept:?}");
     land_plans(&fx, &id);
 }
 
@@ -102,7 +98,7 @@ fn a_squash_and_a_reword_leave_no_second_work_head() {
         let kept = predecessors(&fx, &id);
         assert!(
             !kept.contains(&first) && !kept.contains(&second),
-            "{name}: {kept}"
+            "{name}: {kept:?}"
         );
         land_plans(&fx, &id);
     }
@@ -143,7 +139,7 @@ fn a_commit_that_a_rebase_did_not_replay_stays_a_second_work_head() {
         }
         json(&ws, &["save"], 0);
         let kept = predecessors(&fx, &id);
-        assert!(kept.contains(&second), "{name}: {kept}");
+        assert!(kept.contains(&second), "{name}: {kept:?}");
         // refused: the second commit is work that no head has, so the Change does not land as it is
         let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
         assert_eq!(refused["outcome"], "refused", "{name}: {refused}");

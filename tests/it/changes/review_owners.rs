@@ -62,9 +62,23 @@ fn a_third_party_who_steals_the_claim_does_not_make_the_authors_vote_independent
     );
     assert_eq!(post(&fx.path, "rev-r", &head)["entry"]["independent"], true);
     let status = stw_as(&fx.path, "auth-a", &["review", "status", &id], 0);
-    // the owner shown is the owner of the request
+    // The request records the coordinator as caller and the author as owner.
+    let body = super::change::git(
+        &fx.path,
+        &[
+            "show",
+            "-s",
+            "--format=%B",
+            &format!("refs/stw/review/{id}/meta~3"),
+        ],
+    );
+    assert!(
+        body.lines()
+            .any(|line| line == "Stw-Owner: auth-a" || line == "Stw-Owner: \"auth-a\""),
+        "{body}"
+    );
     assert_eq!(
-        status["subjects"][0]["versions"][0]["owner"], "auth-a",
+        status["data"]["items"][0]["patch_sets"][0]["request"]["by"], "coord",
         "{status}"
     );
 }

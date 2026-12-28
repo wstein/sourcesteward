@@ -20,7 +20,7 @@ fn saved(fx: &Fx, file: &str, base: Option<&str>) -> (String, String) {
 }
 
 fn follows(fx: &Fx, id: &str) -> Value {
-    change(&fx.path, &["show", id], 0)["change"]["follows"].clone()
+    change(&fx.path, &["show", id], 0)["data"]["change"]["follows"].clone()
 }
 
 fn branch(name: &str, source: &str) -> Value {
@@ -60,7 +60,7 @@ fn start_records_the_default_branch_or_the_open_change_below() {
     assert_eq!(follows(&fx, &low), branch("refs/heads/main", "recorded"));
     let (up, _) = saved(&fx, "up", Some(&head));
     assert_eq!(follows(&fx, &up), on(&low, "recorded"));
-    let shown = change(&fx.path, &["show", &up], 0)["change"]["history"].to_string();
+    let shown = change(&fx.path, &["show", &up], 0)["data"]["change"]["history"].to_string();
     assert!(shown.contains(&format!("change:{low}")), "{shown}");
     for args in [vec!["show", up.as_str()], vec!["list"]] {
         let out = stw(&fx.path, &args);
@@ -89,7 +89,7 @@ fn a_record_without_the_fact_is_read_from_its_base_and_nothing_is_written() {
     let out = stw(&fx.path, &["show", &up]);
     assert!(String::from_utf8(out.stdout).unwrap().contains("(derived)"));
     let listed = change(&fx.path, &["list"], 0);
-    let row = listed["changes"]
+    let row = listed["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -301,7 +301,7 @@ fn a_base_off_the_default_branch_is_told_from_one_on_it_in_one_list() {
     let (on_main, _) = saved(&fx, "on-main", Some(&old));
     let listed = change(&fx.path, &["list"], 0);
     let of = |id: &str| {
-        let rows = listed["changes"].as_array().unwrap();
+        let rows = listed["data"]["items"].as_array().unwrap();
         rows.iter().find(|c| c["id"] == id).unwrap()["follows"].clone()
     };
     assert_eq!(of(&off), Value::Null);
@@ -318,13 +318,13 @@ fn show_and_list_count_only_the_missing_work_of_the_target() {
     let behind = |id: &str, expected: Value| {
         let doc = change(&fx.path, &["show", id], 0);
         let listed = change(&fx.path, &["list"], 0);
-        let item = listed["changes"]
+        let item = listed["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
             .find(|row| row["id"] == id)
             .unwrap();
-        for row in [&doc["change"], item] {
+        for row in [&doc["data"]["change"], item] {
             assert_eq!(row.get("behind"), Some(&expected), "{row}");
         }
     };
@@ -335,7 +335,9 @@ fn show_and_list_count_only_the_missing_work_of_the_target() {
     behind(&low, json!({"state": "behind", "commits": 2}));
     behind(&up, json!({"state": "current", "commits": 0}));
     let own = change(&fx.path, &["show", &low], 0);
-    let ws = std::path::PathBuf::from(own["change"]["worktree"].as_str().unwrap());
+    let ws = fx
+        .path
+        .join(own["data"]["change"]["worktree"]["path"].as_str().unwrap());
     commit(&ws, "extra", "one\n", "extra");
     behind(&up, json!({"state": "current", "commits": 0}));
     change(&ws, &["save", &low], 0);
@@ -362,7 +364,7 @@ fn the_display_distinguishes_a_rewritten_and_a_closed_target() {
     let check = |phase: &str| {
         let doc = change(&fx.path, &["show", &up], 0);
         assert_eq!(
-            doc["change"]["behind"],
+            doc["data"]["change"]["behind"],
             json!({"state": phase, "commits": null})
         );
     };
@@ -378,9 +380,9 @@ fn a_landed_target_stays_named_and_an_unknown_base_has_no_count() {
     let (up, _) = saved(&fx, "up", Some(&head));
     change(&fx.path, &["land", &low], 0);
     let shown = change(&fx.path, &["show", &up], 0);
-    assert_eq!(shown["change"]["follows"], on(&low, "recorded"));
+    assert_eq!(shown["data"]["change"]["follows"], on(&low, "recorded"));
     assert_eq!(
-        shown["change"]["behind"],
+        shown["data"]["change"]["behind"],
         json!({"state": "landed", "commits": null})
     );
     let shown = String::from_utf8(stw(&fx.path, &["list"]).stdout).unwrap();
@@ -392,8 +394,8 @@ fn a_landed_target_stays_named_and_an_unknown_base_has_no_count() {
     let (loose, _) = saved(&fx, "loose", Some(&side));
     let before = (state(&fx), reference(&fx, &loose, "meta"));
     let doc = change(&fx.path, &["show", &loose], 0);
-    assert_eq!(doc["change"]["follows"], Value::Null);
-    assert_eq!(doc["change"].get("behind"), Some(&Value::Null));
+    assert_eq!(doc["data"]["change"]["follows"], Value::Null);
+    assert_eq!(doc["data"]["change"].get("behind"), Some(&Value::Null));
     assert_eq!(before, (state(&fx), reference(&fx, &loose, "meta")));
 }
 
@@ -403,7 +405,7 @@ fn the_branch_distance_starts_at_the_base_and_counts_every_merge_parent_once() {
     let (own, head) = saved(&fx, "own", None);
     git(&fx.path, &["branch", "topic", &head]);
     legacy_link(&fx, &own, "refs/heads/topic");
-    let shown = || change(&fx.path, &["show", &own], 0)["change"]["behind"].clone();
+    let shown = || change(&fx.path, &["show", &own], 0)["data"]["change"]["behind"].clone();
     assert_eq!(shown(), json!({"state": "behind", "commits": 1}));
     commit(&fx.path, "new", "one\n", "independent");
     git(&fx.path, &["checkout", "-q", "topic"]);
@@ -425,11 +427,11 @@ fn closed_changes_have_no_distance_as_their_branch_moves() {
     for file in ["later", "another"] {
         commit(&fx.path, file, "later\n", file);
         let listed = change(&fx.path, &["list", "--all"], 0);
-        let rows = listed["changes"].as_array().unwrap();
+        let rows = listed["data"]["items"].as_array().unwrap();
         for id in [&landed, &abandoned] {
             let shown = change(&fx.path, &["show", id], 0);
             let row = rows.iter().find(|row| row["id"] == id.as_str()).unwrap();
-            for record in [&shown["change"], row] {
+            for record in [&shown["data"]["change"], row] {
                 assert_eq!(record["follows"], branch("refs/heads/main", "recorded"));
                 assert_eq!(record.get("behind"), Some(&Value::Null), "{record}");
             }
@@ -463,12 +465,12 @@ fn an_advanced_branch_in_a_shallow_clone_has_an_unknown_distance() {
     commit(&clone, "next", "next\n", "next");
     let shown = change(&clone, &["show", &id], 0);
     assert_eq!(
-        shown["change"]["behind"],
+        shown["data"]["change"]["behind"],
         json!({"state": "unknown", "commits": null})
     );
     assert_eq!(
-        change(&clone, &["list"], 0)["changes"][0]["behind"],
-        shown["change"]["behind"]
+        change(&clone, &["list"], 0)["data"]["items"][0]["behind"],
+        shown["data"]["change"]["behind"]
     );
 }
 
@@ -505,7 +507,7 @@ fn the_same_tip_has_different_meanings_for_a_branch_and_a_lower_change() {
     legacy_link(&fx, &first, "refs/heads/side");
     legacy_link(&fx, &second, &format!("change:{low}"));
     let list = change(&fx.path, &["list"], 0);
-    let rows = list["changes"].as_array().unwrap();
+    let rows = list["data"]["items"].as_array().unwrap();
     let distance = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap()["behind"].clone();
     assert_eq!(distance(&first), json!({"state": "behind", "commits": 1}));
     assert_eq!(
@@ -576,7 +578,7 @@ fn onto_can_change_just_the_record_and_undo_it() {
     change_undo(&fx, moved["operation"].as_str().unwrap());
     assert_eq!(follows(&fx, &b), on(&a, "recorded"));
     assert_eq!(
-        change(&fx.path, &["show", &b], 0)["change"]["labels"],
+        change(&fx.path, &["show", &b], 0)["data"]["change"]["labels"],
         json!(["later"])
     );
     assert_eq!(
@@ -612,7 +614,7 @@ fn a_link_undo_resumes_with_the_later_label() {
         super::local_review_autocarry::run(&fx.path, "terra-1", &["undo"], 0);
         assert_eq!(follows(&fx, &b), on(&a, "recorded"));
         assert_eq!(
-            change(&fx.path, &["show", &b], 0)["change"]["labels"],
+            change(&fx.path, &["show", &b], 0)["data"]["change"]["labels"],
             json!(["later"])
         );
         super::local_review_autocarry::run(&fx.path, "terra-1", &["redo"], 0);
@@ -696,7 +698,9 @@ fn repair_finds_the_parent_after_a_manual_rebase_and_refuses_two_matching_target
     let (b, _) = saved(&fx, "upper", Some(&first));
     let (d, target) = saved(&fx, "other", None);
     let doc = change(&fx.path, &["show", &b], 0);
-    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let ws = fx
+        .path
+        .join(doc["data"]["change"]["worktree"]["path"].as_str().unwrap());
     git(&ws, &["rebase", "--onto", &target, &first]);
     change(&ws, &["save", &b], 0);
     assert_eq!(follows(&fx, &b), on(&a, "recorded"));
@@ -828,7 +832,9 @@ fn onto_two_undos_and_redo_follow_the_restored_heads() {
     let (d, _) = saved(&fx, "other", None);
     let moved = change(&fx.path, &["restack", &b, "--onto", &d], 0);
     let doc = change(&fx.path, &["show", &d], 0);
-    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let ws = fx
+        .path
+        .join(doc["data"]["change"]["worktree"]["path"].as_str().unwrap());
     commit(&ws, "later", "later\n", "More");
     change(&ws, &["save", &d], 0);
     let again = change(&fx.path, &["restack", &b], 0);
@@ -846,7 +852,9 @@ fn repair_prefers_the_local_default_branch_even_after_it_advances() {
         let (_, first) = saved(&fx, "lower", None);
         let (b, _) = saved(&fx, "upper", Some(&first));
         let doc = change(&fx.path, &["show", &b], 0);
-        let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+        let ws = fx
+            .path
+            .join(doc["data"]["change"]["worktree"]["path"].as_str().unwrap());
         git(&ws, &["rebase", "--onto", "main", &first]);
         change(&ws, &["save", &b], 0);
         if remote {
@@ -875,7 +883,9 @@ fn onto_undo_after_resolution_restores_the_original_link() {
     let moved = change(&fx.path, &["restack", &b, "--onto", "release"], 0);
     change(&fx.path, &["resolve", &c], 0);
     let doc = change(&fx.path, &["show", &b], 0);
-    let ws = std::path::PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    let ws = fx
+        .path
+        .join(doc["data"]["change"]["worktree"]["path"].as_str().unwrap());
     super::change_resolve::solve(&ws, "file", "solved\n");
     let done = change(&fx.path, &["resolve", &b, "--done"], 0);
     change_undo(&fx, done["operation"].as_str().unwrap());

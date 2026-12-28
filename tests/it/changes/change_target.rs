@@ -23,7 +23,7 @@ fn without_target(facts: &mut Vec<Value>) {
 }
 
 fn show(fx: &Fx, id: &str) -> Value {
-    json(&fx.path, &["show", id], 0)["change"].clone()
+    json(&fx.path, &["show", id], 0)["data"]["change"].clone()
 }
 
 fn started(fx: &Fx, dir: &std::path::Path, extra: &[&str]) -> (String, PathBuf) {
@@ -80,7 +80,7 @@ fn vote(fx: &Fx, head: &str, vote: &str) {
 
 fn verdict(fx: &Fx, id: &str) -> Value {
     let doc = review(fx, "terra-1", &["status", id]);
-    let versions = doc["subjects"][0]["versions"].as_array().unwrap();
+    let versions = doc["data"]["items"][0]["patch_sets"].as_array().unwrap();
     versions.last().unwrap()["verdict"].clone()
 }
 
@@ -98,17 +98,21 @@ fn an_old_record_without_a_known_default_branch_stays_usable() {
         }
     });
     git(&fx.path, &["config", "--unset", "stw.durableBranches"]);
-    assert_eq!(show(&fx, &id)["target"], Value::Null);
+    assert_eq!(show(&fx, &id)["target"]["ref"], "");
     commit(&ws, "work", "1\n", "work");
     json(&fx.path, &["save", &id], 0);
     review(&fx, "terra-1", &["start", &id]);
     let listed = json(&fx.path, &[], 0);
-    assert_eq!(listed["changes"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(
+        listed["data"]["items"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
     let refused = json(&fx.path, &["land", &id, "--dry-run"], 1);
     assert_eq!(refused["error"]["code"], "target-missing", "{refused}");
     git(&fx.path, &["config", "stw.durableBranches", "trunk"]);
     json(&fx.path, &["rebase", &id, "--onto", "trunk"], 0);
-    assert_eq!(show(&fx, &id)["target"], "refs/heads/trunk");
+    assert_eq!(show(&fx, &id)["target"]["ref"], "refs/heads/trunk");
     json(&fx.path, &["abandon", &id], 0);
 }
 
@@ -127,7 +131,7 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
     let own_meta = reference(&fx, &later, "meta");
     assert_ne!(moved, head);
     for one in [&id, &above, &top] {
-        assert_eq!(show(&fx, one)["target"], "refs/heads/release/1");
+        assert_eq!(show(&fx, one)["target"]["ref"], "refs/heads/release/1");
     }
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&ws)
@@ -136,7 +140,7 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     for one in [&id, &above, &top] {
-        assert_eq!(show(&fx, one)["target"], "refs/heads/main", "{one}");
+        assert_eq!(show(&fx, one)["target"]["ref"], "refs/heads/main", "{one}");
     }
     assert_eq!(reference(&fx, &later, "meta"), own_meta);
     assert_eq!(show(&fx, &id)["follows"]["value"], "refs/heads/main");
@@ -147,7 +151,11 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     for one in [&id, &above, &top] {
-        assert_eq!(show(&fx, one)["target"], "refs/heads/release/1", "{one}");
+        assert_eq!(
+            show(&fx, one)["target"]["ref"],
+            "refs/heads/release/1",
+            "{one}"
+        );
     }
 }
 
@@ -162,7 +170,7 @@ fn undo_of_the_lower_rebase_keeps_the_target_of_a_change_that_left_the_stack() {
         let (lower, ws, head) = saved(&fx, &[], "lower");
         let (upper, _, _) = saved(&fx, &["--base", &head], "upper");
         json(&fx.path, &["rebase", &lower, "--onto", "release/1"], 0);
-        assert_eq!(show(&fx, &upper)["target"], "refs/heads/release/1");
+        assert_eq!(show(&fx, &upper)["target"]["ref"], "refs/heads/release/1");
         // Restacking directly onto the inherited target severs the link without changing the branch name.
         let (branch, parent) = if same_branch {
             ("refs/heads/release/1", first)
@@ -182,13 +190,16 @@ fn undo_of_the_lower_rebase_keeps_the_target_of_a_change_that_left_the_stack() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        assert_eq!(show(&fx, &lower)["target"], "refs/heads/main");
-        assert_eq!(show(&fx, &upper)["target"], branch);
+        assert_eq!(show(&fx, &lower)["target"]["ref"], "refs/heads/main");
+        assert_eq!(show(&fx, &upper)["target"]["ref"], branch);
         assert_eq!(show(&fx, &upper)["follows"]["value"], branch);
         assert_eq!(reference(&fx, &upper, "head"), detached);
         assert_eq!(reference(&fx, &upper, "meta"), meta);
         let plan = json(&fx.path, &["land", &upper, "--dry-run"], 0);
-        assert_eq!(plan["target_ref"], branch, "{plan}");
+        assert_eq!(
+            plan["data"]["items"][0]["changes"][0]["landing"]["target"], branch,
+            "{plan}"
+        );
     }
 }
 
@@ -204,16 +215,16 @@ fn undo_leaves_a_later_target_fact_alone_even_when_the_link_still_points_down() 
     rewrite(&fx, &upper, |facts| {
         facts.push(value!({"k": "target", "v": "refs/heads/release/2", "why": "rebase", "at": 1}));
     });
-    assert_eq!(show(&fx, &upper)["target"], "refs/heads/release/2");
+    assert_eq!(show(&fx, &upper)["target"]["ref"], "refs/heads/release/2");
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&ws)
         .arg("undo")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(show(&fx, &lower)["target"], "refs/heads/main");
+    assert_eq!(show(&fx, &lower)["target"]["ref"], "refs/heads/main");
     assert_eq!(show(&fx, &upper)["follows"]["value"], lower.as_str());
-    assert_eq!(show(&fx, &upper)["target"], "refs/heads/release/2");
+    assert_eq!(show(&fx, &upper)["target"]["ref"], "refs/heads/release/2");
 }
 
 #[test]
@@ -226,7 +237,7 @@ fn a_change_above_an_open_one_keeps_its_link_when_nothing_moves() {
     git(&fx.path, &["branch", "release/1"]);
     let refused = json(&fx.path, &["rebase", &above, "--onto", "release/1"], 1);
     assert_eq!(refused["error"]["code"], "target-differs", "{refused}");
-    assert_eq!(show(&fx, &above)["target"], "refs/heads/main");
+    assert_eq!(show(&fx, &above)["target"]["ref"], "refs/heads/main");
 }
 
 #[test]
@@ -238,7 +249,11 @@ fn the_changes_above_move_to_the_new_target_with_the_lowest_one() {
     let (top, _, _) = saved(&fx, &["--base", &head], "top");
     json(&fx.path, &["rebase", &below, "--onto", "release/1"], 0);
     for one in [&below, &middle, &top] {
-        assert_eq!(show(&fx, one)["target"], "refs/heads/release/1", "{one}");
+        assert_eq!(
+            show(&fx, one)["target"]["ref"],
+            "refs/heads/release/1",
+            "{one}"
+        );
     }
 }
 
@@ -260,7 +275,7 @@ fn an_old_record_of_a_release_branch_is_rebased_and_landed_there() {
                 facts.push(value!({"k": "follows", "v": "refs/heads/main", "at": 1}));
             }
         });
-        assert_eq!(show(&fx, &id)["target"], "refs/heads/release/1");
+        assert_eq!(show(&fx, &id)["target"]["ref"], "refs/heads/release/1");
         let other = commit(&fx.path, "other", "o\n", "On main");
         json(&fx.path, &["rebase", &id], 0);
         json(&fx.path, &["restack", &id], 0);
@@ -268,7 +283,10 @@ fn an_old_record_of_a_release_branch_is_rebased_and_landed_there() {
         let holds = git(&fx.path, &["rev-list", &head]);
         assert!(!holds.contains(&other), "{own_commit}: {holds}");
         let planned = json(&fx.path, &["land", &id, "--dry-run"], 0);
-        assert_eq!(planned["target_ref"], "refs/heads/release/1", "{planned}");
+        assert_eq!(
+            planned["data"]["items"][0]["changes"][0]["landing"]["target"], "refs/heads/release/1",
+            "{planned}"
+        );
     }
 }
 
@@ -278,7 +296,7 @@ fn restack_onto_another_durable_branch_changes_the_target() {
     release(&fx);
     let (id, _, _) = saved(&fx, &[], "work");
     json(&fx.path, &["restack", &id, "--onto", "release/1"], 0);
-    assert_eq!(show(&fx, &id)["target"], "refs/heads/release/1");
+    assert_eq!(show(&fx, &id)["target"]["ref"], "refs/heads/release/1");
 }
 
 #[test]
@@ -302,7 +320,7 @@ fn a_damaged_record_of_another_change_does_not_stop_a_new_target() {
         String::from_utf8_lossy(&out.stderr).contains(&other),
         "{out:?}"
     );
-    assert_eq!(show(&fx, &id)["target"], "refs/heads/release/1");
+    assert_eq!(show(&fx, &id)["target"]["ref"], "refs/heads/release/1");
 }
 
 #[test]
@@ -356,14 +374,14 @@ fn start_takes_the_target_from_where_one_is() {
     let fx = fixture();
     git(&fx.path, &["checkout", "-q", "-b", "release/1"]);
     let (id, ws) = start(&fx.path);
-    assert_eq!(show(&fx, &id)["target"], "refs/heads/release/1");
+    assert_eq!(show(&fx, &id)["target"]["ref"], "refs/heads/release/1");
     git(&fx.path, &["checkout", "-q", "main"]);
     let (inside, _) = started(&fx, &ws, &[]);
-    assert_eq!(show(&fx, &inside)["target"], "refs/heads/release/1");
+    assert_eq!(show(&fx, &inside)["target"]["ref"], "refs/heads/release/1");
     let head = commit(&ws, "work", "1\n", "work");
     json(&fx.path, &["save", &id], 0);
     let (above, _) = started(&fx, &fx.path, &["--base", &head]);
-    assert_eq!(show(&fx, &above)["target"], "refs/heads/release/1");
+    assert_eq!(show(&fx, &above)["target"]["ref"], "refs/heads/release/1");
 }
 
 #[test]
@@ -375,7 +393,7 @@ fn start_on_a_remote_copy_targets_the_local_branch() {
         &["update-ref", "refs/remotes/origin/release/1", &tip],
     );
     let (id, _) = started(&fx, &fx.path, &["--base", "origin/release/1"]);
-    assert_eq!(show(&fx, &id)["target"], "refs/heads/release/1");
+    assert_eq!(show(&fx, &id)["target"]["ref"], "refs/heads/release/1");
 }
 
 #[test]

@@ -178,10 +178,10 @@ fn an_old_record_without_stored_numbers_still_marks_and_refuses_a_discarded_head
         ],
     );
     let status = review(&fx.path, &as_agent("terra", &["status", &id]), 0);
-    let versions = &status["subjects"][0]["versions"];
+    let versions = &status["data"]["items"][0]["patch_sets"];
     assert_eq!(versions[0]["head"], other, "{status}");
-    assert_eq!(versions[0]["ps"], 1, "{status}");
-    assert_eq!(versions[0]["state"], "discarded", "{status}");
+    assert_eq!(versions[0]["number"], 1, "{status}");
+    assert_eq!(versions[0]["discarded"], true, "{status}");
     let refused = review(
         &fx.path,
         &as_agent("terra", &["start", &id, "--ps", "1"]),

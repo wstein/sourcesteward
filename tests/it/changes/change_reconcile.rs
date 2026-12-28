@@ -47,7 +47,7 @@ fn work(fx: &Fx, id: &str, ws: &Path, file: &str, content: &str) -> String {
 
 fn status_of(fx: &Fx, id: &str) -> String {
     let doc = json(&fx.path, &["show", id], 0);
-    text(&doc["change"]["status"])
+    text(&doc["data"]["change"]["status"])
 }
 
 fn closed_fact(fx: &Fx, id: &str) -> Value {

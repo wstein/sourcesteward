@@ -88,7 +88,7 @@ fn after_undo_and_a_new_commit_land_sees_one_work_head() {
         json(&fx.path, &["save", &id], 0);
         let plan = json(&fx.path, &["land", &id, "--into", "main", "--dry-run"], 0);
         assert_eq!(
-            plan["work_heads"],
+            plan["data"]["items"][0]["changes"][0]["work_heads"],
             serde_json::json!([head(&ws)]),
             "{folded}: {plan}"
         );
@@ -316,7 +316,7 @@ fn an_amend_undone_and_redone_leaves_one_work_head() {
         json(&fx.path, &["save", &id], 0);
         let plan = json(&fx.path, &["land", &id, "--into", "main", "--dry-run"], 0);
         assert_eq!(
-            plan["work_heads"],
+            plan["data"]["items"][0]["changes"][0]["work_heads"],
             serde_json::json!([head(&ws)]),
             "{redo}: {plan}"
         );
@@ -350,8 +350,8 @@ fn a_head_that_save_kept_is_not_taken_back() {
     commit(&ws, "h", "h\n", "feat: h");
     json(&fx.path, &["save", &id], 0);
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_ne!(shown["change"]["head"], kept.as_str(), "{shown}");
-    let predecessors = shown["change"]["predecessors"].to_string();
+    assert_ne!(shown["data"]["change"]["head"], kept.as_str(), "{shown}");
+    let predecessors = super::change::predecessors(&fx, &id);
     assert!(predecessors.contains(&kept), "{shown}");
     git(&ws, &["checkout", "-q", "--detach", &kept]);
     let no = run(&ws, &["undo", &op], 1);

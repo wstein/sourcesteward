@@ -82,8 +82,8 @@ fn start_claims_as_author() {
     assert_eq!(stored["role"], "author");
     assert_eq!(stored["model"], "sonnet");
     let shown = stw_as(&fx.path, Some("author-1"), &["change", "show", &id], 0);
-    let claim = &shown["change"]["claim"];
-    assert_eq!(claim["agent"], "author-1", "{shown}");
+    let claim = &shown["data"]["change"]["claim"];
+    assert_eq!(claim["actor"], "author-1", "{shown}");
     assert_eq!(claim["role"], "author");
     assert_eq!(claim["model"], "sonnet");
     assert!(claim["since"].as_str().unwrap().ends_with('Z'));
@@ -113,11 +113,11 @@ fn review_start_hands_the_claim_to_the_reviewer_and_post_by_that_reviewer_releas
     // the claim of the reviewer does not make the reviewer the owner: the vote stays independent
     let status = stw_as(&fx.path, Some("author-1"), &["review", "status", &id], 0);
     assert_eq!(
-        status["subjects"][0]["versions"][0]["owner"], "author-1",
+        status["data"]["items"][0]["workflow"]["owner"], "author-1",
         "{status}"
     );
-    assert_eq!(status["subjects"][0]["claim"]["agent"], "rev-1");
-    assert_eq!(status["subjects"][0]["claim"]["actor"], "rev-1");
+    assert_eq!(status["data"]["items"][0]["claim"]["role"], "reviewer");
+    assert_eq!(status["data"]["items"][0]["claim"]["actor"], "rev-1");
 
     // another agent's post leaves the claim of the reviewer
     let other = stw_as(
@@ -183,9 +183,18 @@ fn land_and_abandon_release_the_claim_and_reopen_claims_as_author() {
     commit(&ws, "one", "one\n", "one");
     let landed = stw_as(&fx.path, Some("lander-1"), &["change", "land", &id], 0);
     // the lander held the claim while landing; the claim of the author was its previous owner
-    assert_eq!(landed["claim_released"]["agent"], "lander-1", "{landed}");
-    assert_eq!(landed["claim_released"]["actor"], "lander-1", "{landed}");
-    assert_eq!(landed["claim_released"]["role"], "lander");
+    assert_eq!(
+        landed["data"]["items"][0]["changes"][0]["claim_released"]["actor"], "lander-1",
+        "{landed}"
+    );
+    assert_eq!(
+        landed["data"]["items"][0]["changes"][0]["claim_released"]["model"], "sonnet",
+        "{landed}"
+    );
+    assert_eq!(
+        landed["data"]["items"][0]["changes"][0]["claim_released"]["role"],
+        "lander"
+    );
     assert!(record(&fx.path, &id).is_none());
 
     let reopened = stw_as(&fx.path, Some("author-2"), &["change", "reopen", &id], 0);
@@ -228,20 +237,26 @@ fn the_human_claim_carries_the_git_name_and_a_record_without_role_stays_readable
     assert_eq!(doc["claim"]["role"], "human", "{doc}");
     assert_eq!(doc["claim"]["git_name"], "T");
     let shown = stw_as(&fx.path, None, &["change", "show", &id], 0);
-    assert_eq!(shown["change"]["claim"]["agent"], "human");
-    assert_eq!(shown["change"]["claim"]["actor"], "human");
-    assert_eq!(shown["change"]["claim"]["git_name"], "T");
+    assert_eq!(shown["data"]["change"]["claim"]["actor"], "human");
+    assert_eq!(shown["data"]["change"]["claim"]["actor"], "human");
+    assert_eq!(shown["data"]["change"]["claim"]["role"], "human");
 
     // records from before the field: `unknown`, except the agent `human`
     let (old, _) = started(&fx.path, None);
     legacy(&fx.path, &old, "terra-1");
     let shown = stw_as(&fx.path, None, &["change", "show", &old], 0);
-    assert_eq!(shown["change"]["claim"]["agent"], "terra-1", "{shown}");
-    assert_eq!(shown["change"]["claim"]["actor"], "terra-1", "{shown}");
-    assert_eq!(shown["change"]["claim"]["role"], "unknown");
+    assert_eq!(
+        shown["data"]["change"]["claim"]["actor"], "terra-1",
+        "{shown}"
+    );
+    assert_eq!(
+        shown["data"]["change"]["claim"]["actor"], "terra-1",
+        "{shown}"
+    );
+    assert_eq!(shown["data"]["change"]["claim"]["role"], "unknown");
     legacy(&fx.path, &old, "human");
     let shown = stw_as(&fx.path, None, &["change", "show", &old], 0);
-    assert_eq!(shown["change"]["claim"]["role"], "human");
+    assert_eq!(shown["data"]["change"]["claim"]["role"], "human");
     let listed = stw_as(&fx.path, None, &["claim", "--list"], 0);
     assert!(listed["claims"]
         .as_array()
@@ -322,15 +337,15 @@ fn status_rows_name_the_claim_or_null() {
         0,
     );
     let by = |want: &str| {
-        rows["subjects"]
+        rows["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["subject"] == format!("change:{want}"))
+            .find(|row| row["id"] == want)
             .unwrap_or_else(|| panic!("{rows}"))
             .clone()
     };
-    assert_eq!(by(&id)["claim"]["agent"], "author-1");
+    assert_eq!(by(&id)["claim"]["actor"], "author-1");
     assert_eq!(by(&free)["claim"], Value::Null);
 }
 
@@ -379,7 +394,7 @@ fn the_owner_survives_a_released_claim_so_the_author_cannot_clear_their_own_chan
     assert_eq!(own["entry"]["independent"], false, "{own}");
     let status = stw_as(&fx.path, Some("auth-a"), &["review", "status", &id], 0);
     assert_eq!(
-        status["subjects"][0]["versions"][0]["owner"], "auth-a",
+        status["data"]["items"][0]["workflow"]["owner"], "auth-a",
         "{status}"
     );
 }

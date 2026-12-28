@@ -284,8 +284,14 @@ fn a_rewrite_that_leaves_the_base_off_the_head_records_the_base_in_the_same_save
     assert_eq!(doc["change"]["base"], amended.as_str(), "{doc}");
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     let shown = json(&fx.path, &["show", &child], 0);
-    let base = shown["change"]["base"].as_str().unwrap().to_string();
-    let head = shown["change"]["head"].as_str().unwrap().to_string();
+    let base = shown["data"]["change"]["base"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let head = shown["data"]["change"]["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(base, amended, "{shown}");
     assert!(
         is_ancestor(&fx, &base, &head),
@@ -325,8 +331,11 @@ fn a_rebase_before_the_first_save_records_the_base_of_the_head() {
     let doc = json(&fx.path, &["save", &child], 0);
     assert_eq!(doc["kind"], "rewrite", "{doc}");
     let shown = json(&fx.path, &["show", &child], 0);
-    let head = shown["change"]["head"].as_str().unwrap().to_string();
-    assert_eq!(shown["change"]["base"], amended.as_str(), "{shown}");
+    let head = shown["data"]["change"]["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(shown["data"]["change"]["base"], amended.as_str(), "{shown}");
     assert!(is_ancestor(&fx, &amended, &head), "{shown}");
 }
 
@@ -480,12 +489,18 @@ fn equal_titles_on_the_rewritten_commits_give_no_warning_even_with_a_clear_paren
 
 fn base_of(fx: &crate::common::Fx, id: &str) -> String {
     let shown = json(&fx.path, &["show", id], 0);
-    shown["change"]["base"].as_str().unwrap().to_string()
+    shown["data"]["change"]["base"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn head_of(fx: &crate::common::Fx, id: &str) -> String {
     let shown = json(&fx.path, &["show", id], 0);
-    shown["change"]["head"].as_str().unwrap().to_string()
+    shown["data"]["change"]["head"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -704,7 +719,7 @@ fn a_head_that_main_has_is_no_own_work() {
 
 fn first_of(fx: &crate::common::Fx, id: &str) -> String {
     let shown = json(&fx.path, &["show", id], 0);
-    shown["change"]["first_commit"]
+    shown["data"]["change"]["first_commit"]
         .as_str()
         .unwrap()
         .to_string()

@@ -56,7 +56,7 @@ fn set(repo: &Path, id: &str, args: &[&str], exit: i32) -> Value {
 }
 
 fn shown(repo: &Path, id: &str) -> Value {
-    change(repo, &["show", id], 0)["change"].clone()
+    change(repo, &["show", id], 0)["data"]["change"].clone()
 }
 
 fn text(repo: &Path, args: &[&str]) -> String {
@@ -82,7 +82,7 @@ fn a_reason_sets_the_state_and_every_view_names_it() {
     let doc = shown(&fx.path, &id);
     assert_eq!(doc["postponed"]["reason"], "waits for WI-9", "{doc}");
     assert!(
-        doc["postponed"]["since"].as_u64().unwrap() > 1_700_000_000,
+        doc["postponed"]["since"].as_str().unwrap() > "2023-11-14T22:13:20Z",
         "{doc}"
     );
     assert_eq!(doc["status"], "open", "an older stw reads an open change");
@@ -98,8 +98,14 @@ fn a_reason_sets_the_state_and_every_view_names_it() {
     // a new reason keeps the start of the state
     let changed = set(&fx.path, &id, &["--postponed", "other"], 0);
     assert_eq!(
-        changed["change"]["postponed"]["since"],
-        doc["postponed"]["since"]
+        doc["postponed"]["since"],
+        serde_json::to_value(
+            stw_model::Time::from_seconds(
+                changed["change"]["postponed"]["since"].as_i64().unwrap()
+            )
+            .unwrap()
+        )
+        .unwrap()
     );
 
     let done = set(&fx.path, &id, &["--no-postponed"], 0);
@@ -141,7 +147,7 @@ fn a_postponed_change_is_not_counted_as_open_and_ends_the_list() {
     let (second, _) = start(&fx.path);
     let (third, _) = start(&fx.path);
     let ids = |listed: &Value| -> Vec<String> {
-        listed["changes"]
+        listed["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -213,7 +219,7 @@ fn work_is_refused_until_the_state_is_ended() {
     );
     let status = plain_json(&ws, &["review", "status", &id], 0);
     assert_eq!(
-        status["subjects"][0]["postponed"]["reason"], "later",
+        status["data"]["items"][0]["postponed"]["reason"], "later",
         "{status}"
     );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
@@ -327,7 +333,7 @@ fn a_cleared_postponed_change_is_not_announced_as_ready() {
     assert!(reason.contains("is postponed: later"), "{item}");
     assert_eq!(item["land_blocker_next"], next, "{item}");
     assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
-    assert_eq!(item["workflow"]["review_ready"], false, "{item}");
+    assert_eq!(item["workflow"]["next_action"], "postponed", "{item}");
     // counted and marked apart from the open ones, as `change list` does
     assert!(text.contains("Open Changes: 1, 1 postponed\n"), "{text}");
     assert!(text.contains("not-requested: 1\n"), "{text}");
@@ -340,14 +346,13 @@ fn a_cleared_postponed_change_is_not_announced_as_ready() {
     assert!(!needs.contains("blocked"), "{text}");
 
     let doc = plain_json(&fx.path, &["review", "status", &id], 0);
-    let row = &doc["subjects"][0];
+    let row = &doc["data"]["items"][0];
     assert_eq!(row["phase"], "blocked", "{doc}");
     assert_eq!(row["workflow"]["next_action"], "postponed", "{doc}");
-    assert_eq!(row["workflow"]["review_ready"], false, "{doc}");
-    assert_eq!(row["land_blocker"], "postponed", "{doc}");
-    assert_eq!(row["land_blocker_next"], next, "{doc}");
+    assert_eq!(row["blocker"]["code"], "postponed", "{doc}");
+    assert_eq!(row["blocker"]["next"], next, "{doc}");
     assert!(
-        row["land_blocker_reason"]
+        row["blocker"]["message"]
             .as_str()
             .unwrap()
             .contains("later"),
@@ -552,7 +557,8 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
             0,
         )
     };
-    let inbox = |agent: &str| as_agent(&fx.path, agent, &["review", "inbox", "--all"], 0);
+    let inbox =
+        |agent: &str| as_agent(&fx.path, agent, &["review", "inbox", "--all"], 0)["data"].clone();
     let items = |doc: &Value| {
         doc["repos"][0]["open_changes"]["items"]
             .as_array()
@@ -571,8 +577,7 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["kind"] == "fix-findings"
-                && row["subject"] == format!("change:{findings}")),
+            .any(|row| row["kind"] == "fix-findings" && row["id"] == findings),
         "{owner}"
     );
     let reviewer = inbox("rev-2");
@@ -581,14 +586,16 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["subject"] == format!("change:{waiting}")),
+            .any(|row| row["id"] == waiting),
         "{reviewer}"
     );
-    let notices = owner["agent_messages"].as_array().unwrap();
+    let notices = owner["messages"].as_array().unwrap();
     assert_eq!(notices.len(), 4, "{owner}");
     for id in [&findings, &half, &ready, &blocked] {
         assert!(
-            notices.iter().any(|m| m["change"] == id.as_str()),
+            notices
+                .iter()
+                .any(|m| m["preview"].as_str().unwrap().contains(&id[..4])),
             "{owner}"
         );
     }
@@ -609,8 +616,8 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
     let (author, other) = (inbox("author-1"), inbox("rev-2"));
     assert_eq!(author["items"], json!([]), "{author}");
     assert_eq!(other["items"], json!([]), "{other}");
-    assert_eq!(author["agent_messages"], owner["agent_messages"]);
-    assert!(other.get("agent_messages").is_none(), "{other}");
+    assert_eq!(author["messages"], owner["messages"]);
+    assert!(other["messages"] == json!([]), "{other}");
     let text = String::from_utf8(plain(&fx.path, &["status", "--root", root, "--offline"]).stdout);
     let text = text.unwrap();
     let line = text

@@ -30,7 +30,12 @@ fn saved_head(fx: &Fx, id: &str) -> String {
 }
 
 fn conflicts(fx: &Fx, id: &str) -> Value {
-    change(&fx.path, &["show", id], 0)["change"]["conflicts"].clone()
+    change(&fx.path, &["show", id], 0)["data"]["change"]["conflicts"]["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].clone())
+        .collect::<Value>()
 }
 
 /// Every marker block of `file` replaced by `with`.
@@ -1083,7 +1088,7 @@ fn a_missing_worktree_folder_has_a_way_out() {
     assert_eq!(conflicts(&fx, &id), serde_json::json!(["f"]));
     change(&fx.path, &["abandon", &id], 0);
     let shown_head =
-        |id: &str, fx: &Fx| change(&fx.path, &["show", id], 0)["change"]["head"].clone();
+        |id: &str, fx: &Fx| change(&fx.path, &["show", id], 0)["data"]["change"]["head"].clone();
     assert_eq!(shown_head(&id, &fx), saved.as_str());
 
     // what the gone folder held is kept and named by abandon
@@ -1117,7 +1122,7 @@ fn a_missing_worktree_folder_has_a_way_out() {
         change(&fx.path, &args, 0);
         let shown = change(&fx.path, &["show", &id], 0);
         assert_eq!(
-            shown["change"]["head"],
+            shown["data"]["change"]["head"],
             saved.as_str(),
             "{discard}: {shown}"
         );

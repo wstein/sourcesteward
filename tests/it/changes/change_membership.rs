@@ -141,7 +141,7 @@ fn reconcile_lists_the_commits_of_a_rebase_merge() {
     assert_eq!(doc["reconciled"], 1, "{doc}");
     assert_eq!(landed(&fx, &id), main_commits(&fx, 2));
     let shown = json(&fx.path, &["show", &main_commits(&fx, 1)[0]], 0);
-    assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["id"], id.as_str(), "{shown}");
     assert!(shown.to_string().contains("\"record\""), "{shown}");
 }
 
@@ -207,9 +207,9 @@ fn the_commits_that_resolve_computes_are_the_changes_by_its_record() {
     assert_eq!(made.lines().count(), 2, "{made}");
     for commit in made.lines() {
         let doc = json(&fx.path, &["show", commit], 0);
-        assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
+        assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
         assert_eq!(
-            doc["lookup"]["via"],
+            doc["data"]["lookup"]["via"],
             serde_json::json!(["record", "trailer"]),
             "{doc}"
         );
@@ -230,7 +230,7 @@ fn a_landed_list_counts_before_the_saved_work_of_another_record() {
     // the other record walks main down to its old base and so lists the landed commit too
     set_head(&fx, &stale, &main);
     let shown = json(&fx.path, &["show", &main], 0);
-    assert_eq!(shown["change"]["id"], first.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["id"], first.as_str(), "{shown}");
 }
 
 #[test]
@@ -472,7 +472,10 @@ fn a_landing_names_the_commits_without_a_line_that_no_record_lists() {
         } else {
             serde_json::json!([plain])
         };
-        assert_eq!(doc["unlisted"], named, "{doc}");
+        assert_eq!(
+            doc["data"]["items"][0]["changes"][0]["unlisted"], named,
+            "{doc}"
+        );
         assert!(facts(&closed(&fx, &id), "commits").is_empty(), "{doc}");
     }
 }

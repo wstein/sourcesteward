@@ -508,8 +508,8 @@ fn no_clear_is_carried_over_a_conflict() {
     assert_eq!(report["carry"]["carried"], false, "{report}");
     assert_eq!(report["carry"]["reason"], "conflicted-rebase", "{report}");
     let head = report["head"].as_str().unwrap();
-    let from = review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0]["versions"][0]
-        ["head"]
+    let from = review(&fx.path, "terra-1", &["status", &id], 0)["data"]["items"][0]["patch_sets"]
+        [0]["head"]
         .as_str()
         .unwrap()
         .to_string();
@@ -530,7 +530,7 @@ fn a_carry_already_made_over_a_conflict_does_not_count() {
     let (fx, id, report) = prepared(false);
     let head = report["head"].as_str().unwrap().to_string();
     let target = git(&fx.path, &["rev-parse", TARGET]);
-    let old = review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0]["versions"][0]
+    let old = review(&fx.path, "terra-1", &["status", &id], 0)["data"]["items"][0]["patch_sets"][0]
         ["head"]
         .as_str()
         .unwrap()

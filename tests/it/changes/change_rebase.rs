@@ -62,7 +62,7 @@ fn a_clean_rebase_moves_the_change_and_the_plan_writes_nothing() {
     assert_eq!(git(&ws, &["rev-parse", "HEAD~1"]), main);
     assert_eq!(read(&ws, "up"), "up\n");
     let shown = change(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["base"], main.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["base"], main.as_str(), "{shown}");
     let again = change(&fx.path, &["rebase", &id], 0);
     assert_eq!(again["disposition"], "unchanged", "{again}");
 }
@@ -165,7 +165,12 @@ fn a_conflict_is_kept_and_blocks_the_landing() {
     assert_eq!(refused["error"]["code"], "conflicted", "{refused}");
     let shown = change(&fx.path, &["show", &id], 0);
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!(["f"]),
         "{shown}"
     );
@@ -795,9 +800,14 @@ fn undo_and_redo(file: &str, mine: &str, upstream_content: Option<&str>) {
         git(&ws, &["rev-parse", &format!("{head}^{{tree}}")])
     );
     let shown = change(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["head"], back.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["head"], back.as_str(), "{shown}");
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!([]),
         "{shown}"
     );
@@ -807,7 +817,12 @@ fn undo_and_redo(file: &str, mine: &str, upstream_content: Option<&str>) {
     assert_ne!(again, conflicted);
     let shown = change(&fx.path, &["show", &id], 0);
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!([file]),
         "{shown}"
     );
@@ -851,12 +866,17 @@ fn a_rebase_that_was_stopped_can_still_be_taken_back() {
         }
         let shown = change(&fx.path, &["show", &id], 0);
         assert_eq!(
-            shown["change"]["conflicts"],
+            shown["data"]["change"]["conflicts"]["value"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["path"].clone())
+                .collect::<Value>(),
             serde_json::json!(["f"]),
             "{step}: {shown}"
         );
         assert_eq!(
-            shown["change"]["base"],
+            shown["data"]["change"]["base"],
             git(&fx.path, &["rev-parse", "main"]),
             "{step}: {shown}"
         );
@@ -959,7 +979,12 @@ fn a_rewritten_conflict_commit_still_blocks_the_landing() {
             change(&ws, &["save", &id], 0);
             let shown = change(&fx.path, &["show", &id], 0);
             assert_eq!(
-                shown["change"]["conflicts"],
+                shown["data"]["change"]["conflicts"]["value"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|file| file["path"].clone())
+                    .collect::<Value>(),
                 serde_json::json!([file]),
                 "{context}: {shown}"
             );
@@ -977,7 +1002,12 @@ fn undo_leaves_a_rewritten_conflict_and_redo_brings_it_back() {
     undo(&ws, "undo");
     let shown = change(&fx.path, &["show", &id], 0);
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!([]),
         "{shown}"
     );
@@ -1041,7 +1071,12 @@ fn a_change_on_a_conflict_lists_it_with_the_change_that_made_it() {
     let above = started["change"]["id"].as_str().unwrap().to_string();
     let shown = change(&fx.path, &["show", &above], 0);
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!([format!("b (from {id})")]),
         "{shown}"
     );
@@ -1065,12 +1100,20 @@ fn an_open_conflict_refuses_the_closing_of_work_that_the_target_already_has() {
     );
     land_refused(&fx, &id, "the work is there but for the conflict");
     let shown = change(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["conflicts"], serde_json::json!(["b"]));
+    assert_eq!(
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
+        serde_json::json!(["b"])
+    );
     let reconciled = change(&fx.path, &["reconcile", &id, "--into", "main"], 0);
     let text = reconciled.to_string();
     assert!(text.contains("conflicted"), "{text}");
     assert_eq!(
-        change(&fx.path, &["show", &id], 0)["change"]["status"],
+        change(&fx.path, &["show", &id], 0)["data"]["change"]["status"],
         "open"
     );
     let abandoned = change(&fx.path, &["abandon", &id], 0);
@@ -1097,7 +1140,12 @@ fn a_conflict_in_a_renamed_file_is_kept_under_the_new_name() {
     assert!(read(&ws, "g").contains("mine"));
     let doc = change(&fx.path, &["show", &id], 0);
     assert_eq!(
-        doc["change"]["conflicts"],
+        doc["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!(["g (was f)"]),
         "{doc}"
     );
@@ -1154,7 +1202,12 @@ fn a_conflicted_file_that_a_later_commit_renames_is_listed_once() {
     assert!(out.contains("rebased, 1 conflict onto main"), "{out}");
     let shown = change(&fx.path, &["show", &id], 0);
     assert_eq!(
-        shown["change"]["conflicts"],
+        shown["data"]["change"]["conflicts"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].clone())
+            .collect::<Value>(),
         serde_json::json!(["g (was f)"]),
         "{shown}"
     );
@@ -1333,7 +1386,14 @@ fn the_upper_change_leaves_the_conflict_when_its_base_is_replaced_after_resoluti
         );
         let conflict = git(&ws, &["rev-parse", "HEAD"]);
         let (upper, above, _) = on_top(&fx, &conflict, "above");
-        let paths = || change(&fx.path, &["show", &upper], 0)["change"]["conflicts"].clone();
+        let paths = || {
+            change(&fx.path, &["show", &upper], 0)["data"]["change"]["conflicts"]["value"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["path"].clone())
+                .collect::<Value>()
+        };
         assert_eq!(paths(), serde_json::json!([format!("f (from {lower})")]));
         change(&fx.path, &["resolve", &lower], 0);
         std::fs::write(ws.join("f"), FILE.replace("two", "both")).unwrap();
@@ -1385,7 +1445,12 @@ fn squash_inherited(binary: bool, at_start: bool) -> (Fx, String, String, PathBu
     let check = || {
         let doc = change(&fx.path, &["show", &upper], 0);
         assert_eq!(
-            doc["change"]["conflicts"],
+            doc["data"]["change"]["conflicts"]["value"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["path"].clone())
+                .collect::<Value>(),
             serde_json::json!([format!("{path} (from {lower})")]),
             "{doc}"
         );

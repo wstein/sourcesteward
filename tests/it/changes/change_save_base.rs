@@ -269,10 +269,11 @@ fn save_base_skips_merges_and_checks_the_commits_of_their_side() {
 
 /// The edge of the newest head in the record.
 fn last_edge(fx: &crate::common::Fx, id: &str) -> serde_json::Value {
-    json(&fx.path, &["show", id], 0)["change"]["edges"]
+    super::change::record(fx, id)["facts"]
         .as_array()
         .unwrap()
-        .last()
+        .iter()
+        .rfind(|fact| fact["k"] == "edge")
         .cloned()
         .unwrap()
 }

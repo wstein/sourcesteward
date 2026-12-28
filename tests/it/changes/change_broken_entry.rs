@@ -57,11 +57,11 @@ fn corrupt(fx: &Fx, reference: &str) -> String {
 }
 
 fn warnings(doc: &Value) -> Vec<String> {
-    doc["warnings"]
+    doc["notices"]
         .as_array()
         .map(|rows| {
             rows.iter()
-                .map(|w| w.as_str().unwrap().to_string())
+                .map(|w| w["message"].as_str().unwrap().to_string())
                 .collect()
         })
         .unwrap_or_default()
@@ -77,11 +77,11 @@ fn a_closed_entry_with_a_doubled_head_does_not_block_other_changes() {
     // review start of the other Change appends an entry and checks the uniqueness of its head
     review(&ws, "terra-1", &["start", &other], 0);
     let status = review(&ws, "terra-1", &["status", &other], 0);
-    assert_eq!(status["subjects"][0]["subject"], format!("change:{other}"));
+    assert_eq!(status["data"]["items"][0]["id"], other);
     review(&ws, "terra-1", &["check", &other], 1);
     // carry on the other Change reaches the same uniqueness check
     let (first, second) = {
-        let versions = &status["subjects"][0]["versions"];
+        let versions = &status["data"]["items"][0]["patch_sets"];
         (
             versions[0]["head"].as_str().unwrap().to_string(),
             versions[1]["head"].as_str().unwrap().to_string(),
@@ -96,7 +96,7 @@ fn a_closed_entry_with_a_doubled_head_does_not_block_other_changes() {
     assert_ne!(carried["code"], "incomplete", "{carried}");
     // the Change itself is named in the error, with the doubled head and where to look
     let own = review(&ws, "terra-1", &["status", &broken], 3);
-    let message = own["message"].as_str().unwrap();
+    let message = own["error"]["message"].as_str().unwrap();
     assert!(message.contains(&broken), "{message}");
     assert!(message.contains(&doubled), "{message}");
     assert!(message.contains("refs/stw/recovery"), "{message}");
@@ -111,7 +111,7 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
     review(&ws, "terra-1", &["start", &other], 0);
     // without an ID, from the worktree of the other Change
     let doc = review(&ws, "terra-1", &["status"], 0);
-    assert_eq!(doc["subjects"][0]["subject"], format!("change:{other}"));
+    assert_eq!(doc["data"]["items"][0]["id"], other);
     let rows = warnings(&doc);
     assert_eq!(rows.len(), 1, "{doc}");
     assert!(
@@ -120,7 +120,7 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
     );
     // --all lists the readable Changes and the warning
     let all = review(&ws, "terra-1", &["status", "--all"], 0);
-    assert_eq!(all["subjects"].as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(all["data"]["items"].as_array().unwrap().len(), 1, "{all}");
     assert_eq!(warnings(&all), rows);
     // the text form carries the line
     let text = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -139,7 +139,10 @@ fn a_live_entry_with_a_doubled_head_is_a_warning_line_in_review_status() {
     assert_eq!(warnings(&inbox), rows);
     // the Change itself fails, with its ID
     let own = review(&ws, "terra-1", &["status", &broken], 3);
-    assert!(own["message"].as_str().unwrap().contains(&broken), "{own}");
+    assert!(
+        own["error"]["message"].as_str().unwrap().contains(&broken),
+        "{own}"
+    );
     // the Change list still reads every entry
     let list = change(&fx.path, &["--all"], 0);
     assert!(list.to_string().contains(&broken), "{list}");
@@ -517,7 +520,12 @@ fn reviewed_land_agrees_with_the_check_next_to_and_above_a_broken_entry() {
         ],
         0,
     );
-    assert_eq!(landed["moved"], true, "{landed}");
+    assert_eq!(
+        (landed["data"]["items"][0]["changes"][0]["before"]
+            != landed["data"]["items"][0]["changes"][0]["after"]),
+        true,
+        "{landed}"
+    );
 
     // a child of an unreadable parent: the check cannot say; the reviewed land needs a fast-forward of the target, which a stacked child is not
     // the parent stays on the old main: a detached HEAD would start at the new tip

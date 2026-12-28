@@ -15,7 +15,7 @@ fn started(repo: &Path, extra: &[&str]) -> Value {
 }
 
 fn shown(repo: &Path, id: &str) -> Value {
-    change(repo, &["show", id], 0)["change"].clone()
+    change(repo, &["show", id], 0)["data"]["change"].clone()
 }
 
 fn set(repo: &Path, id: &str, args: &[&str], exit: i32) -> Value {
@@ -34,8 +34,8 @@ fn a_change_without_metadata_shows_null_fields() {
     assert!(doc.as_object().unwrap().contains_key("work_item"), "{doc}");
     assert!(doc.as_object().unwrap().contains_key("topic"), "{doc}");
     let listed = change(&fx.path, &["list"], 0);
-    assert_eq!(listed["changes"][0]["work_item"], Value::Null);
-    assert_eq!(listed["changes"][0]["topic"], Value::Null);
+    assert_eq!(listed["data"]["items"][0]["work_item"], Value::Null);
+    assert_eq!(listed["data"]["items"][0]["topic"], Value::Null);
 }
 
 #[test]
@@ -51,8 +51,8 @@ fn start_records_both_and_list_and_show_report_them() {
         (&json!("WI-142"), &json!("stack-1"))
     );
     let listed = change(&fx.path, &["list"], 0);
-    assert_eq!(listed["changes"][0]["work_item"], "WI-142");
-    assert_eq!(listed["changes"][0]["topic"], "stack-1");
+    assert_eq!(listed["data"]["items"][0]["work_item"], "WI-142");
+    assert_eq!(listed["data"]["items"][0]["topic"], "stack-1");
     let text = String::from_utf8(change_cmd(&fx.path, &["list"]).stdout).unwrap();
     assert!(
         text.contains("WI-142") && text.contains("stack-1"),
@@ -79,11 +79,11 @@ fn the_metadata_is_a_record_fact_and_never_a_commit_trailer() {
         "{message}"
     );
     let doc = change(&fx.path, &["show", id], 0);
-    let kinds: Vec<&str> = doc["change"]["history"]
+    let kinds: Vec<&str> = doc["data"]["change"]["history"]
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|fact| fact["k"].as_str())
+        .filter_map(|fact| fact["kind"].as_str())
         .collect();
     assert!(
         kinds.contains(&"wi") && kinds.contains(&"topic"),
@@ -159,7 +159,7 @@ fn a_refused_start_value_creates_no_change_and_no_worktree() {
             "{doc}"
         );
     }
-    assert_eq!(change(&fx.path, &["list"], 0)["changes"], json!([]));
+    assert_eq!(change(&fx.path, &["list"], 0)["data"]["items"], json!([]));
     assert!(!fx.path.join(".worktrees").exists());
 }
 
@@ -223,8 +223,8 @@ fn metadata_history_retains_the_latest_sixteen_facts_of_each_kind() {
     for (kind, prefix) in [("wi", "WI-"), ("topic", "topic-")] {
         let values: Vec<&str> = history
             .iter()
-            .filter(|fact| fact["k"] == kind)
-            .map(|fact| fact["v"].as_str().unwrap())
+            .filter(|fact| fact["kind"] == kind)
+            .map(|fact| fact["value"].as_str().unwrap())
             .collect();
         let expected: Vec<String> = (2..=17).map(|number| format!("{prefix}{number}")).collect();
         assert_eq!(
@@ -264,7 +264,7 @@ fn list_filters_by_work_item_topic_and_label() {
     let ids = |args: &[&str]| -> Vec<String> {
         let mut all = vec!["list"];
         all.extend_from_slice(args);
-        let mut ids: Vec<String> = change(&fx.path, &all, 0)["changes"]
+        let mut ids: Vec<String> = change(&fx.path, &all, 0)["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -346,7 +346,7 @@ fn status_and_review_status_carry_the_fields() {
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let subject = &doc["subjects"][0];
+    let subject = &doc["data"]["items"][0];
     assert_eq!(subject["work_item"], "WI-7", "{doc}");
     assert_eq!(subject["topic"], "big-plan");
     let text = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -378,7 +378,7 @@ fn leading_zeros_of_a_work_item_are_removed_when_it_is_recorded() {
         );
         let listed = change(&fx.path, &["list", "--wi", same], 0);
         assert_eq!(
-            listed["changes"].as_array().unwrap().len(),
+            listed["data"]["items"].as_array().unwrap().len(),
             1,
             "{same}: {listed}"
         );
@@ -408,7 +408,11 @@ fn a_work_item_recorded_with_leading_zeros_reads_and_filters_like_the_short_form
         "unchanged"
     );
     let listed = change(&fx.path, &["list", "--wi", "WI-7"], 0);
-    assert_eq!(listed["changes"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(
+        listed["data"]["items"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
 }
 
 /// A record can come from elsewhere or from an older version, so no text output trusts its values.
@@ -473,8 +477,8 @@ fn stored_values_are_escaped_in_every_text_output() {
 
 fn names(doc: &Value) -> Vec<&str> {
     let history = doc["history"].as_array().unwrap();
-    let facts = history.iter().filter(|fact| fact["k"] == "name");
-    facts.map(|fact| fact["v"].as_str().unwrap()).collect()
+    let facts = history.iter().filter(|fact| fact["kind"] == "name");
+    facts.map(|fact| fact["value"].as_str().unwrap()).collect()
 }
 
 #[test]
@@ -498,11 +502,14 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
     review(&["start", &id]);
     let subject = |name: &str| {
         let doc = review(&["status", &id]);
-        let mut subject = doc["subjects"][0].clone();
+        let mut subject = doc["data"]["items"][0].clone();
         assert_eq!(subject["title"], name, "{doc}");
         let fields = subject.as_object_mut().unwrap();
         fields.remove("title");
-        fields.remove("activity_epoch");
+        fields.remove("history");
+        fields.remove("updated");
+        fields.remove("updated");
+        fields.remove("history");
         subject
     };
     let reviewed = subject("work");
@@ -516,7 +523,7 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
     assert_eq!(done["change"]["name"], "Rename me", "{done}");
 
     let after = shown(&fx.path, &id);
-    assert_eq!(after["name"], "Rename me");
+    assert_eq!(after["title"], "Rename me");
     for key in [
         "head",
         "base",
@@ -533,13 +540,13 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
         .as_array()
         .unwrap()
         .iter()
-        .rfind(|f| f["k"] == "name")
+        .rfind(|f| f["kind"] == "name")
         .unwrap();
     let mut keys: Vec<&String> = fact.as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["at", "k", "v"]);
+    assert_eq!(keys, ["at", "by", "kind", "value"]);
     assert_eq!(
-        change(&fx.path, &["list"], 0)["changes"][0]["name"],
+        change(&fx.path, &["list"], 0)["data"]["items"][0]["title"],
         "Rename me"
     );
     assert_eq!(status_row(&fx.path, &id)["title"], "Rename me");
@@ -626,7 +633,7 @@ fn set_refuses_to_rename_a_closed_change() {
     change(&fx.path, &["abandon", &id], 0);
     let refused = set(&fx.path, &id, &["--name", "late"], 1);
     assert_eq!(refused["error"]["code"], "change-closed", "{refused}");
-    assert_eq!(shown(&fx.path, &id)["name"], "work");
+    assert_eq!(shown(&fx.path, &id)["title"], "work");
 }
 
 #[test]
@@ -682,5 +689,5 @@ fn undo_right_after_a_rename_names_the_older_operation_it_takes_and_keeps_the_na
     let done = undo(&[]);
     assert!(done.contains("(commit, "), "{done}");
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), head, "{done}");
-    assert_eq!(shown(&fx.path, &id)["name"], "renamed", "{done}");
+    assert_eq!(shown(&fx.path, &id)["title"], "renamed", "{done}");
 }

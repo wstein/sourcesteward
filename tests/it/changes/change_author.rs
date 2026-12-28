@@ -39,7 +39,7 @@ fn started(repo: &Path, agent: Option<&str>) -> (String, PathBuf) {
 }
 
 fn shown(repo: &Path, id: &str) -> Value {
-    run(repo, None, &["change", "show", id])["change"].clone()
+    run(repo, None, &["change", "show", id])["data"]["change"].clone()
 }
 
 /// The row of the Change in `stw status --json`.
@@ -84,10 +84,14 @@ fn forget_author(repo: &Path, id: &str) -> String {
 fn start_records_the_author_and_show_status_and_list_name_it() {
     let fx = fixture();
     let (id, _) = started(&fx.path, Some("author-1"));
-    assert_eq!(shown(&fx.path, &id)["author"], author());
+    assert_eq!(shown(&fx.path, &id)["author"]["value"], author());
     assert_eq!(row(&fx.path, &id)["author"], author());
     let listed = run(&fx.path, None, &["change", "list"]);
-    assert_eq!(listed["changes"][0]["author"], author(), "{listed}");
+    assert_eq!(
+        listed["data"]["items"][0]["author"]["value"],
+        author(),
+        "{listed}"
+    );
     let text = String::from_utf8(stw(&fx.path, None, &["change", "show", &id]).stdout).unwrap();
     assert!(
         text.contains("  author          author-1 (sonnet)\n"),
@@ -102,9 +106,9 @@ fn no_take_release_review_abandon_or_reopen_changes_the_author() {
     commit(&ws, "notes.txt", "one\n", &format!("Work\n\nStw-Id: {id}"));
     run(&fx.path, Some("author-1"), &["change", "save", &id]);
     run(&fx.path, Some("author-2"), &["claim", &id, "--steal"]);
-    assert_eq!(shown(&fx.path, &id)["author"], author(), "steal");
+    assert_eq!(shown(&fx.path, &id)["author"]["value"], author(), "steal");
     run(&fx.path, Some("author-2"), &["claim", &id, "--release"]);
-    assert_eq!(shown(&fx.path, &id)["author"], author(), "release");
+    assert_eq!(shown(&fx.path, &id)["author"]["value"], author(), "release");
     run(&fx.path, Some("author-3"), &["claim", &id]);
     run(
         &fx.path,
@@ -114,7 +118,7 @@ fn no_take_release_review_abandon_or_reopen_changes_the_author() {
     assert_eq!(row(&fx.path, &id)["author"], author(), "review");
     run(&fx.path, Some("author-1"), &["change", "abandon", &id]);
     run(&fx.path, Some("author-4"), &["change", "reopen", &id]);
-    assert_eq!(shown(&fx.path, &id)["author"], author(), "reopen");
+    assert_eq!(shown(&fx.path, &id)["author"]["value"], author(), "reopen");
 }
 
 #[test]
@@ -458,7 +462,12 @@ fn closing_after_a_manual_fast_forward_does_not_claim_the_later_tip() {
         Some("closer"),
         &["change", "land", &id, "--check", "false"],
     );
-    assert_eq!(result["moved"], false, "{result}");
+    assert_eq!(
+        (result["data"]["items"][0]["changes"][0]["before"]
+            != result["data"]["items"][0]["changes"][0]["after"]),
+        false,
+        "{result}"
+    );
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), later);
     let doc = closed_meta(&fx.path, &id);
     let closed = facts_of(&doc, "closed").next().unwrap();

@@ -51,7 +51,7 @@ fn planted(open: &[&str], closed: &[&str]) -> (Fx, String, std::path::PathBuf) {
 
 fn listed(fx: &Fx) -> Vec<(String, String)> {
     let doc = change(&fx.path, &["list", "--all"], 0);
-    doc["changes"]
+    doc["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -128,11 +128,11 @@ fn the_display_is_a_function_of_the_set_of_ids_and_phases() {
 fn a_prefix_that_names_an_open_and_a_closed_change_names_the_open_one_and_says_so() {
     let (fx, _, _) = planted(&[OPEN_A], &[CLOSED_C]);
     let doc = change(&fx.path, &["show", "GGGG"], 0);
-    assert_eq!(doc["change"]["id"], OPEN_A, "{doc}");
-    assert_eq!(doc["change"]["short_id"], "GGGG");
-    let notes = doc["notes"].as_array().unwrap();
+    assert_eq!(doc["data"]["change"]["id"], OPEN_A, "{doc}");
+    assert_eq!(doc["data"]["change"]["short_id"], "GGGG");
+    let notes = doc["notices"].as_array().unwrap();
     assert_eq!(notes.len(), 1, "{doc}");
-    let note = text(&notes[0]);
+    let note = text(&notes[0]["message"]);
     assert!(
         note.contains(OPEN_A) && note.contains(CLOSED_C) && note.contains("closed"),
         "{note}"
@@ -142,11 +142,11 @@ fn a_prefix_that_names_an_open_and_a_closed_change_names_the_open_one_and_says_s
     assert!(err.contains(OPEN_A) && err.contains("closed"), "{err}");
     // the short id of a closed change names it
     let doc = change(&fx.path, &["show", "GGGG13"], 0);
-    assert_eq!(doc["change"]["id"], CLOSED_C, "{doc}");
-    assert!(doc.get("notes").is_none(), "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], CLOSED_C, "{doc}");
+    assert!(doc["notices"] == serde_json::json!([]), "{doc}");
     // a full id never prints a note
     let doc = change(&fx.path, &["show", OPEN_A], 0);
-    assert!(doc.get("notes").is_none(), "{doc}");
+    assert!(doc["notices"] == serde_json::json!([]), "{doc}");
 }
 
 #[test]
@@ -184,8 +184,8 @@ fn the_full_id_stays_in_the_trailer_and_the_record() {
     assert!(message.contains(&format!("Stw-Id: {id}")), "{message}");
     assert_eq!(record(&fx, &id)["id"], id.as_str());
     let doc = change(&fx.path, &["show", &id[..4]], 0);
-    assert_eq!(doc["change"]["id"], id.as_str(), "{doc}");
-    assert_eq!(doc["change"]["short_id"], &id[..4]);
+    assert_eq!(doc["data"]["change"]["id"], id.as_str(), "{doc}");
+    assert_eq!(doc["data"]["change"]["short_id"], &id[..4]);
     let out = stw(&fx.path, &["show", &id]);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -235,26 +235,18 @@ fn review_status_and_inbox_show_the_short_id_and_keep_the_full_one_in_json() {
     );
     let short = &id[..4];
     let doc = review_json(&fx.path, "sol-1", &["status", &id]);
-    assert_eq!(
-        doc["subjects"][0]["subject"],
-        format!("change:{id}"),
-        "{doc}"
-    );
-    assert_eq!(doc["subjects"][0]["short_id"], short, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["id"], id, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["short_id"], short, "{doc}");
     let shown = review_text(&fx.path, "sol-1", &["status", &id]);
     assert!(shown.starts_with(&format!("change:{short} ")), "{shown}");
     let doc = review_json(&fx.path, "sol-1", &["inbox"]);
-    assert_eq!(doc["items"][0]["subject"], format!("change:{id}"), "{doc}");
-    assert_eq!(doc["items"][0]["short_id"], short, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["id"], id, "{doc}");
+    assert_eq!(doc["data"]["items"][0]["short_id"], short, "{doc}");
     let shown = review_text(&fx.path, "sol-1", &["inbox"]);
     assert!(shown.contains(&format!(" change:{short} ")), "{shown}");
     // `change:` takes the short id, as it took a prefix before
     let doc = review_json(&fx.path, "sol-1", &["status", &format!("change:{short}")]);
-    assert_eq!(
-        doc["subjects"][0]["subject"],
-        format!("change:{id}"),
-        "{doc}"
-    );
+    assert_eq!(doc["data"]["items"][0]["id"], id, "{doc}");
 }
 
 #[test]
@@ -275,14 +267,17 @@ fn ids_of_12_13_and_64_characters_mix() {
     // every full id names itself
     for full in [TWELVE, THIRTEEN, long.as_str(), long_closed.as_str()] {
         let doc = change(&fx.path, &["show", full], 0);
-        assert_eq!(doc["change"]["id"], full, "{doc}");
+        assert_eq!(doc["data"]["change"]["id"], full, "{doc}");
     }
     // a prefix of both the 12 and the 13 character id is ambiguous; the open one wins over the closed 64
     let doc = change(&fx.path, &["show", "K7M39QW2X4T"], 1);
     assert_eq!(doc["error"]["code"], "ambiguous-id", "{doc}");
     let doc = change(&fx.path, &["show", "P777"], 0);
-    assert_eq!(doc["change"]["id"], long.as_str(), "{doc}");
-    assert!(text(&doc["notes"][0]).contains(&long_closed), "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], long.as_str(), "{doc}");
+    assert!(
+        text(&doc["notices"][0]["message"]).contains(&long_closed),
+        "{doc}"
+    );
 }
 
 const PROBE_OPEN: &str = "XZ88V3Y8QCZV";
@@ -354,7 +349,7 @@ fn a_command_that_writes_refuses_a_prefix_that_only_the_open_first_rule_resolves
             message.contains("the full id XZ88V3Y8QCZV or the longer prefix XZ88V3Y8Q"),
             "{args:?}: {message}"
         );
-        assert!(doc.get("notes").is_none(), "{args:?}: {doc}");
+        assert!(doc["notices"] == serde_json::json!([]), "{args:?}: {doc}");
         assert_eq!(super::change::state(&fx), before, "{args:?} wrote");
     }
 }
@@ -375,7 +370,10 @@ fn a_full_id_and_a_prefix_without_a_closed_match_still_reach_the_command() {
                 "{args:?} {typed}: {doc}"
             );
             assert_ne!(doc["error"]["code"], "bad-id", "{args:?} {typed}: {doc}");
-            assert!(doc.get("notes").is_none(), "{args:?} {typed}: {doc}");
+            assert!(
+                doc["notices"] == serde_json::json!([]),
+                "{args:?} {typed}: {doc}"
+            );
         }
     }
 }
@@ -384,8 +382,11 @@ fn a_full_id_and_a_prefix_without_a_closed_match_still_reach_the_command() {
 fn a_command_that_only_reads_keeps_the_precedence() {
     let (fx, _) = probe();
     let doc = change(&fx.path, &["show", "XZ88"], 0);
-    assert_eq!(doc["change"]["id"], PROBE_OPEN, "{doc}");
-    assert!(text(&doc["notes"][0]).contains(PROBE_CLOSED), "{doc}");
+    assert_eq!(doc["data"]["change"]["id"], PROBE_OPEN, "{doc}");
+    assert!(
+        text(&doc["notices"][0]["message"]).contains(PROBE_CLOSED),
+        "{doc}"
+    );
     let doc = change(&fx.path, &["label", "XZ88", "list"], 0);
     assert_eq!(doc["id"], PROBE_OPEN, "{doc}");
     let args: Vec<String> = ["check", "XZ88", "--base", "HEAD"]
@@ -437,5 +438,5 @@ fn review_commands_that_write_refuse_such_a_prefix_and_status_reads_it() {
         .unwrap();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_ne!(doc["code"], "needs-full-id", "{doc}");
-    assert_eq!(doc["notes"].as_array().map(Vec::len), Some(1), "{doc}");
+    assert_eq!(doc["notices"].as_array().map(Vec::len), Some(1), "{doc}");
 }

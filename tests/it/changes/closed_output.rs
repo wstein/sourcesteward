@@ -108,7 +108,7 @@ fn a_write_command_without_a_reader_does_all_its_work() {
     command.env("STW_ACTOR", "author-1").stdout(gone());
     assert_quiet(&command.output().unwrap(), 0);
     let listed = change(&fx.path, &["list"], 0);
-    let changes = listed["changes"].as_array().unwrap();
+    let changes = listed["data"]["items"].as_array().unwrap();
     assert_eq!(changes.len(), 1, "{listed}");
     let id = changes[0]["id"].as_str().unwrap();
     let worktrees = git(&fx.path, &["worktree", "list", "--porcelain"]);

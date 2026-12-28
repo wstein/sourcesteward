@@ -468,8 +468,14 @@ fn a_branch_with_an_equivalent_landing_is_integration_until_main_has_it() {
             );
         } else {
             let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
-            assert_eq!(doc["proof"]["kind"], kind, "{doc}");
-            assert_eq!(doc["moved"], false, "{doc}");
+            assert_eq!(
+                doc["data"]["items"][0]["changes"][0]["proof"]["kind"], kind,
+                "{doc}"
+            );
+            assert_eq!(
+                doc["data"]["items"][0]["changes"][0]["moved"], false,
+                "{doc}"
+            );
         }
         assert_eq!(
             entry(&repo_json(&fx.path), &dir)["kind"],
@@ -513,8 +519,14 @@ fn the_old_head_is_not_integration_after_an_equivalent_landing_on_main() {
             );
         } else {
             let doc = change(&fx.path, &["land", &id], 0);
-            assert_eq!(doc["proof"]["kind"], kind, "{doc}");
-            assert_eq!(doc["moved"], false, "{doc}");
+            assert_eq!(
+                doc["data"]["items"][0]["changes"][0]["proof"]["kind"], kind,
+                "{doc}"
+            );
+            assert_eq!(
+                doc["data"]["items"][0]["changes"][0]["moved"], false,
+                "{doc}"
+            );
         }
         assert_eq!(
             entry(&repo_json(&fx.path), &dir)["kind"],
@@ -594,8 +606,17 @@ fn all_landing_heads_are_recognized_from_the_common_landing_target() {
     }
     target_integ(&fx.path, &id);
     let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
-    assert_eq!(doc["proof"]["kind"], "each", "{doc}");
-    assert_eq!(doc["proof"]["proofs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["proof"]["kind"], "each",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["proof"]["proofs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(entry(&repo_json(&fx.path), &dir)["kind"], "integration");
 }
 
