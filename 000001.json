@@ -1,0 +1,19 @@
+{
+  "changelog": {
+    "text": "Keep patch set numbers stable when discarding a saved head."
+  },
+  "commits": [
+    "4f3bae60ddfeb2b427276ce5ac5adc046bdfa18d",
+    "d41fd61a300559c7d27ba440b39fd060138b1361",
+    "7b630db5f010f146f57dce91b40ff572d4bf814c",
+    "670e7c5b57d9bffd397f14b19a617523cfb1d8e9"
+  ],
+  "head": "4f3bae60ddfeb2b427276ce5ac5adc046bdfa18d",
+  "id": "K9JYEYJ6KXBBH",
+  "review": {
+    "head": "4f3bae60ddfeb2b427276ce5ac5adc046bdfa18d",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear-carried"
+  },
+  "v": 1
+}
