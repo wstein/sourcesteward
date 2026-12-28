@@ -256,6 +256,75 @@ fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u
                 };
             }
             report.writes = success.writes.into_iter().map(String::from).collect();
+            for id in success.fields.get("lookup").unwrap_or(&Value::Null)["unreadable"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                report.notices.push(Notice {
+                    code: "unreadable-record".into(),
+                    message: format!("Cannot read Change {id} during lookup"),
+                    source: command.into(),
+                    repos: vec![],
+                    changes: vec![stw_model::ChangeId(id.into())],
+                    count: None,
+                });
+            }
+            for finding in success
+                .fields
+                .get("findings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                report.notices.push(stw_model::Notice {
+                    code: finding["code"].as_str().unwrap_or("record-warning").into(),
+                    message: finding["message"].as_str().unwrap_or_default().into(),
+                    source: command.into(),
+                    repos: vec![],
+                    changes: finding["id"]
+                        .as_str()
+                        .map(|id| stw_model::ChangeId(id.into()))
+                        .into_iter()
+                        .collect(),
+                    count: None,
+                });
+            }
+            for message in success
+                .fields
+                .get("warnings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                report.notices.push(stw_model::Notice {
+                    code: "warning".into(),
+                    message: message.into(),
+                    source: command.into(),
+                    repos: vec![],
+                    changes: vec![],
+                    count: None,
+                });
+            }
+            for id in success
+                .fields
+                .get("ignored")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                report.notices.push(stw_model::Notice {
+                    code: "ignored-label".into(),
+                    message: "ignored the historical Verified label".into(),
+                    source: command.into(),
+                    repos: vec![],
+                    changes: vec![stw_model::ChangeId(id.into())],
+                    count: None,
+                });
+            }
             report.data = success.fields.remove("data");
             report.next = success
                 .next

@@ -240,6 +240,14 @@ fn patch_sets(ctx: &Ctx, review: &Review<'_>, doc: &Value) -> Result<Vec<wire::P
         let timestamp = seconds(&edge["at"])
             .or_else(|| change.facts("base").next().and_then(|f| seconds(&f["at"])))
             .or_else(|| facts.iter().find_map(|f| seconds(&f["at"])))
+            .or_else(|| {
+                ctx.repo
+                    .find_commit(ps.head)
+                    .ok()?
+                    .time()
+                    .ok()
+                    .map(|at| at.seconds)
+            })
             .ok_or_else(|| Issue::incomplete("patch set has no timestamp"))?;
         result.push(wire::PatchSet {
             id: patch_id(&change.id, ps.number),
@@ -356,9 +364,7 @@ fn tree(
     else {
         return Ok(None);
     };
-    if row["worktree_state"] == "no-worktree" {
-        return Ok(None);
-    }
+
     let state: wire::WorktreeState = serde_json::from_value(row["worktree_state"].clone())?;
     let files = if state == wire::WorktreeState::Ok {
         let data = super::worktrees::dirty_files(
@@ -384,7 +390,11 @@ fn tree(
             }
         } else {
             Known::Unknown {
-                reason: serde_json::from_value(data["reason"].clone())?,
+                reason: if data["state"] == "partial" {
+                    Reason::TimeBudget
+                } else {
+                    Reason::GitFailed
+                },
             }
         }
     } else {
@@ -409,13 +419,19 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
     let row = status_row(ctx, subject, Some(peers))?;
     let doc = status(ctx, &review, Some(&row))?;
     let mut info = view::describe(ctx, change)?;
+    if let Some(entry) = change.facts("closed").last().filter(|_| change.closed) {
+        info["reason"] = entry["reason"].clone();
+    }
 
     info["behind"] = crate::change::follows::behind(ctx, change, &info["follows"]);
     let facts = change.meta["facts"]
         .as_array()
         .ok_or_else(|| Issue::incomplete("missing facts"))?;
     let versions = patch_sets(ctx, &review, &doc)?;
-    let current = subject.versions.iter().rev().find(|ps| !ps.discarded);
+    let current = subject
+        .versions
+        .iter()
+        .find(|ps| !ps.discarded && ps.head == change.head);
     let assessment = current
         .map(|ps| review.overview(*ps).assessment)
         .unwrap_or_default();
@@ -429,31 +445,39 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
     let workflow = &row["workflow"];
     let target = string(&info, "target");
     let base = change.base()?;
-    let commits =
-        |head| crate::repo::range_commits(&ctx.repo, head, change.head).map(|ids| ids.len());
+    let commits = |head| -> Result<usize> {
+        let names = crate::change::defaults::default_names(ctx)?;
+        let mut tips = crate::change::defaults::default_tips(ctx, &names)?;
+        tips.extend(crate::change::defaults::remote_default_tips(ctx, &names)?);
+        tips.push(change.head);
+        crate::repo::range_commits_excluding(&ctx.repo, head, &tips)
+            .map(|ids| ids.len())
+            .map_err(|why| Issue::incomplete(why.to_string()))
+    };
     let unsaved = store::oid(text(&info, "unsaved_head"))
         .map(|head| -> Result<_> {
             Ok(wire::Unsaved {
                 head: CommitId(head.to_string()),
-                commits: commits(head).map_err(|why| Issue::incomplete(why.to_string()))?,
+                commits: commits(head)?,
             })
         })
         .transpose()?;
-    let conflicts = if row["conflicts_unknown"].is_string() {
-        Known::Unknown {
-            reason: Reason::Unreadable,
-        }
-    } else {
-        Known::Ok {
-            value: row["conflicts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(|p| FilePath::new(&ctx.main, &ctx.main.join(p)))
-                .collect(),
-        }
-    };
+    let conflicts =
+        if row["conflicts_unknown"].is_string() || row["conflicts"].is_null() && change.closed {
+            Known::Unknown {
+                reason: Reason::Unreadable,
+            }
+        } else {
+            Known::Ok {
+                value: row["conflicts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|p| FilePath::new(&ctx.main, &ctx.main.join(p)))
+                    .collect(),
+            }
+        };
     let blocker = row["land_blocker"]
         .as_str()
         .map(|code| -> Result<_> {
@@ -495,6 +519,14 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
     let mut times = facts.iter().filter_map(|f| seconds(&f["at"]));
     let created = times
         .next()
+        .or_else(|| {
+            ctx.repo
+                .find_commit(change.head)
+                .ok()?
+                .time()
+                .ok()
+                .map(|at| at.seconds)
+        })
         .ok_or_else(|| Issue::incomplete("missing creation time"))?;
     let updated = times
         .chain(history.iter().filter_map(|r| seconds(&r["created"])))
@@ -507,7 +539,11 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         repo: crate::output::model_repo(&ctx.repo)
             .map_err(|why| Issue::incomplete(why.to_string()))?,
         title: change.name().into(),
-        status: serde_json::from_value(Value::from(change.status()))?,
+        status: if !change.closed {
+            wire::Status::Open
+        } else {
+            serde_json::from_value(Value::from(change.status()))?
+        },
         head: CommitId(change.head.to_string()),
         phase: serde_json::from_value(row["phase"].clone())?,
         blocker,
@@ -540,7 +576,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         postponed,
         follows: serde_json::from_value(follows)?,
         target: wire::Target {
-            state: if !target.is_empty() && ctx.reference(&target)?.is_some() {
+            state: if target.starts_with("refs/") && ctx.reference(&target)?.is_some() {
                 wire::TargetState::Ok
             } else {
                 wire::TargetState::Missing
@@ -561,13 +597,22 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         created: Time::from_seconds(created)?,
         updated: Time::from_seconds(updated)?,
     };
+    let accepted = change.labels().accepted;
     let history = facts
         .iter()
-        .filter(|fact| !matches!(text(fact, "k"), "edge" | "discarded" | "base"))
-        .map(|fact| -> Result<_> {
+        .enumerate()
+        .filter(|(index, fact)| {
+            !matches!(text(fact, "k"), "edge" | "discarded" | "base")
+                && (fact["k"] != "label" || accepted.contains(index))
+        })
+        .map(|(_, fact)| -> Result<_> {
             Ok(wire::History {
                 kind: string(fact, "k"),
-                value: fact["v"].clone(),
+                value: match text(fact, "k") {
+                    "closed" => fact["reason"].clone(),
+                    "label" => fact["op"].clone(),
+                    _ => fact["v"].clone(),
+                },
                 at: stored_time(&fact["at"])?,
                 by: known(fact["by"].as_str().map(String::from)),
             })
@@ -583,7 +628,18 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
 
 pub(in crate::change) fn read_change(ctx: &Ctx, id: &str) -> crate::change::Result<wire::Change> {
     let load = || -> Result<_> {
-        let subject = Subject::load(ctx, ctx.load(id)?)?;
+        let change = ctx.load(id)?;
+        // A historical lookup can match a partial edge that records only its
+        // old commit, or an externally moved ref. Neither establishes a review sequence.
+        let subject =
+            if change.moved_outside() || change.facts("edge").any(|edge| edge["new"].is_null()) {
+                Subject {
+                    change,
+                    versions: Vec::new(),
+                }
+            } else {
+                Subject::load(ctx, change)?
+            };
         let peers = versions::load_all(ctx, false)?.0;
         project(ctx, &subject, &peers)
     };
@@ -593,7 +649,7 @@ pub(in crate::change) fn read_change(ctx: &Ctx, id: &str) -> crate::change::Resu
 pub(in crate::change) fn inspect(
     ctx: &Ctx,
     command: &str,
-    fields: &serde_json::Map<String, Value>,
+    fields: &mut serde_json::Map<String, Value>,
 ) -> crate::change::Result<Value> {
     let model_error = |e: serde_json::Error| crate::change::Refusal::failed(e.to_string());
     match command {
@@ -603,7 +659,13 @@ pub(in crate::change) fn inspect(
                 query: string(entry, "query"),
                 commit: CommitId(string(entry, "commit")),
                 title: string(entry, "subject"),
-                via: string(entry, "via"),
+                via: entry["via"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect(),
                 trailer_changes: entry["trailer_ids"]
                     .as_array()
                     .into_iter()
@@ -621,6 +683,7 @@ pub(in crate::change) fn inspect(
         }
         "change list" => {
             let mut items = Vec::new();
+            let mut findings = Vec::new();
             let peers = versions::load_all(ctx, false)
                 .map_err(|why| crate::change::Refusal::failed(why.message))?
                 .0;
@@ -633,11 +696,23 @@ pub(in crate::change) fn inspect(
                             .map_err(|error| crate::change::Refusal::failed(error.message))?
                             .into_item()
                     } else {
-                        read_change(ctx, id)?.into_item()
+                        match read_change(ctx, id) {
+                            Ok(change) => change.into_item(),
+                            Err(error) => {
+                                findings.push(serde_json::json!({"code":"unreadable-record","id":id,"message":error.message}));
+                                continue;
+                            }
+                        }
                     };
                     items.push(item)
                 }
             }
+            fields
+                .entry("findings")
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .expect("list findings")
+                .extend(findings);
             serde_json::to_value(Page {
                 total: Some(items.len() as u64),
                 items,

@@ -67,7 +67,14 @@ pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
         };
         count += 1;
         if items.len() < MAX_DIRTY_ITEMS {
-            items.push(json!({"path": super::repository_status::display_path(&entry[3..]), "status": status}));
+            let Ok(raw) = gix::path::from_bstr(std::borrow::Cow::Borrowed(entry[3..].as_ref()))
+            else {
+                return dirty_unknown("unknown");
+            };
+            let mut item = serde_json::to_value(stw_model::FilePath::new(dir, &dir.join(raw)))
+                .expect("a path serializes");
+            item["status"] = json!(status);
+            items.push(item);
         }
     }
     json!({"state":"ok","count":count,"items":items,"truncated":count > items.len()})

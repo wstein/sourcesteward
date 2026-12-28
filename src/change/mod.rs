@@ -518,8 +518,10 @@ fn execute(
         report.field("data", data);
     }
     if json && matches!(command, "change show" | "change list" | "change path") {
-        let data = local_review::inspect(&ctx, command, &report.fields)?;
-        report.fields.clear();
+        let data = local_review::inspect(&ctx, command, &mut report.fields)?;
+        report
+            .fields
+            .retain(|key, _| matches!(key.as_str(), "findings" | "warnings" | "lookup"));
         report.field("data", data);
     }
     Ok(report)

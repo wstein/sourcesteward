@@ -244,6 +244,7 @@ impl Command {
                     let mut report = crate::change::Report::new("listed");
                     report.field("data", doc["data"].clone());
                     report.field("warnings", doc["warnings"].clone());
+                    report.field("ignored", doc["ignored"].clone());
                     report
                 })
                 .map_err(|error| {
@@ -745,7 +746,19 @@ impl Command {
                 };
                 if options.json {
                     let data = super::projection::status_page(ctx, &subjects, all)?;
-                    return Ok(json!({"data":data,"warnings":warnings}));
+                    let ignored = subjects
+                        .iter()
+                        .map(|s| &s.change.id)
+                        .zip(data["items"].as_array().into_iter().flatten())
+                        .filter_map(|(id, _)| {
+                            let subject = subjects.iter().find(|peer| &peer.change.id == id)?;
+                            let rows = load(subject).ok()?;
+                            rows.iter()
+                                .any(|entry| entry["votes"].get("Verified").is_some())
+                                .then_some(id.clone())
+                        })
+                        .collect::<Vec<_>>();
+                    return Ok(json!({"data":data,"warnings":warnings,"ignored":ignored}));
                 }
                 let mut output = Vec::new();
                 for subject in subjects {
