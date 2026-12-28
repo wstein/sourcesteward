@@ -472,3 +472,50 @@ fn rebase_merge_and_autostash_settings_are_not_followed_and_a_diverged_skip_says
         .unwrap()
         .contains("does not follow it"));
 }
+
+fn hidden_edit(flag: &str, touched: bool) {
+    let d = setup();
+    if touched {
+        let seed = d.w.p("seed");
+        d.w.commit(&seed, "a.txt", "upstream edit\n");
+        d.w.git(
+            &seed,
+            &["push", "-q", d.origin.to_str().unwrap(), "HEAD:main"],
+        );
+    }
+    d.w.git(&d.ws, &["update-index", flag, "a.txt"]);
+    let flags = || d.w.git(&d.ws, &["ls-files", "-v", "a.txt"]);
+    let before = flags();
+    std::fs::write(d.ws.join("a.txt"), "hidden edit\n").unwrap();
+    let (code, v, err) = d.run(&[]);
+    assert_eq!(
+        std::fs::read_to_string(d.ws.join("a.txt")).unwrap(),
+        "hidden edit\n",
+        "{flag} {v} {err}"
+    );
+    assert_eq!(flags(), before);
+    let r = entry(&v, "ws");
+    if touched {
+        assert_eq!(code, 1, "{v} {err}");
+        assert_eq!(r["result"], "error", "{r}");
+        assert!(r["error"].as_str().unwrap().contains("a.txt"), "{r}");
+        assert_eq!(d.tip(), d.old);
+        assert!(!d.ws.join("b.txt").exists());
+    } else {
+        assert_eq!(code, 0, "{v} {err}");
+        assert_eq!(r["result"], "fast-forwarded", "{r}");
+        assert_eq!(d.tip(), d.new);
+    }
+}
+
+#[test]
+fn sync_protects_assume_unchanged_edits() {
+    hidden_edit("--assume-unchanged", true);
+    hidden_edit("--assume-unchanged", false);
+}
+
+#[test]
+fn sync_protects_skip_worktree_edits() {
+    hidden_edit("--skip-worktree", true);
+    hidden_edit("--skip-worktree", false);
+}
