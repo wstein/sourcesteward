@@ -68,11 +68,11 @@ pub(crate) enum Command {
     Post {
         #[command(flatten)]
         options: Options,
-        /// Change ID: the head must be a patch set of this Change (also decides a head shared by several Changes)
+        /// Numbered patch set (ID/2), or a Change ID to disambiguate --head
         change: Option<String>,
         /// Patch-set address (ID/2) or full lower-case SHA of the head being voted on
         #[arg(long)]
-        head: String,
+        head: Option<String>,
         /// Vote as LABEL=VALUE, for example Code-Review=+2 (repeatable)
         #[arg(long = "vote", required = true, value_name = "LABEL=VALUE")]
         votes: Vec<String>,
@@ -449,10 +449,7 @@ impl Command {
                 historical,
                 ..
             } => {
-                let (subject, ps) = match change.as_deref() {
-                    Some(id) => for_change_head(ctx, id, &head)?,
-                    None => for_head(ctx, &head)?,
-                };
+                let (subject, ps) = vote_target(ctx, change.as_deref(), head.as_deref())?;
                 // The review protocol and persistent record bind to a commit,
                 // even when the caller supplied a movable address.
                 let unique = change.is_none() && crate::change::address::parse(&head)?.is_none();
@@ -1328,6 +1325,39 @@ fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, 
         .map_err(|_| Issue::new(3, "unreadable", "resolving commit object is not readable"))?;
     versions::require_unique(ctx, &cid, head)?;
     Ok((cid, resolving))
+}
+
+/// A vote needs a stable, explicit target. The current patch set is
+/// advice for a missing argument, never a default.
+fn vote_target(ctx: &Ctx, change: Option<&str>, head: Option<&str>) -> Result<(Subject, PatchSet)> {
+    use crate::change::address::{parse, Selector};
+    let missing = "name a numbered patch set (ID/2) or use --head with its full SHA";
+    let Some(typed) = change else {
+        return for_head(ctx, head.ok_or_else(|| Issue::new(2, "usage", missing))?);
+    };
+    if let Some(address) = parse(typed)? {
+        if head.is_some() {
+            return Err(Issue::new(
+                2,
+                "usage",
+                "give either ID/2 or --head, not both",
+            ));
+        }
+        if !matches!(address.selector, Selector::Number(_)) || !address.ancestry.is_empty() {
+            return Err(Issue::new(2, "usage", missing));
+        }
+        return for_head(ctx, typed);
+    }
+    if let Some(raw) = head {
+        return for_change_head(ctx, typed, raw);
+    }
+    let id = ctx.resolve_for_write(typed)?;
+    let subject = Subject::load(ctx, ctx.load(&id)?)?;
+    let advice = match subject.selected() {
+        Some(ps) => format!("{missing}; the current patch set is {id}/{}", ps.number),
+        None => format!("{missing}; Change {id} has no saved patch set"),
+    };
+    Err(Issue::new(2, "usage", advice))
 }
 
 fn addressed_patch(ctx: &Ctx, raw: &str) -> Result<Option<(Subject, PatchSet)>> {

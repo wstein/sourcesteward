@@ -1263,6 +1263,77 @@ fn overdepth_history_fails_closed_in_status_check_and_inbox() {
 }
 
 #[test]
+fn explicit_vote_target_never_defaults_to_the_current_patch_set() {
+    let fx = fixture();
+    let (id, ws, first) = saved(&fx.path);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let second = commit(&ws, "second", "2\n", "Second work");
+    change(&ws, &["save", &id], 0);
+    review(&fx.path, "terra", &["start", &id], 0);
+    let before = git(
+        &fx.path,
+        &["rev-parse", &format!("refs/stw/review/{id}/meta")],
+    );
+    let vote = "Code-Review=+1";
+    for target in [
+        "",
+        &id,
+        &id[..4],
+        &format!("{id}/latest"),
+        &format!("{id}/-1"),
+    ] {
+        let mut args = vec!["post", "--vote", vote];
+        if !target.is_empty() {
+            args.push(target);
+        }
+        let refused = review(&fx.path, "sol", &args, 2);
+        assert_eq!(refused["code"], "usage", "{refused}");
+        if target == id || target == &id[..4] {
+            assert!(
+                refused["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("{id}/2")),
+                "{refused}"
+            );
+        }
+    }
+    let ps = format!("{id}/2");
+    review(
+        &fx.path,
+        "sol",
+        &["post", &ps, "--head", &first, "--vote", vote],
+        2,
+    );
+    assert_eq!(
+        git(
+            &fx.path,
+            &["rev-parse", &format!("refs/stw/review/{id}/meta")]
+        ),
+        before
+    );
+    let posted = review(&fx.path, "sol", &["post", &ps, "--vote", vote], 0);
+    assert_eq!(posted["entry"]["head"], second);
+    let by_hash = review(
+        &fx.path,
+        "sol",
+        &["post", &id, "--head", &second, "--vote", vote],
+        0,
+    );
+    assert_eq!(by_hash["entry"]["head"], second);
+    let old = format!("{id}/1");
+    let refused = review(&fx.path, "sol", &["post", &old, "--vote", vote], 1);
+    assert_eq!(refused["code"], "review-head-moved");
+    let historical = review(
+        &fx.path,
+        "sol",
+        &["post", &old, "--historical", "--vote", vote],
+        0,
+    );
+    assert_eq!(historical["entry"]["head"], first);
+}
+
+#[test]
 fn review_post_leases_current_head_and_requires_explicit_historical_vote() {
     let fx = fixture();
     let (id, worktree, old) = saved(&fx.path);

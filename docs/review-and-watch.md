@@ -46,6 +46,11 @@ The local `stw review` commands work on saved SourceSteward Change patch sets. U
 to name the owner (`stw review start` hands the claim to the first named reviewer, and the claim goes
 back to the owner when that reviewer posts; see [Claim a local branch or Change](worktrees-and-handoff.md#claim-a-local-branch-or-change)),
 `stw review start CHANGE --reviewer AGENT` to request review, and
+Name the exact patch set in a vote. For example, `stw review post ID/2 --vote Code-Review=+1`
+votes on patch set 2. A bare ID reports the current number and refuses the vote. For a full
+commit ID, use `--head` and supply the Change ID if several Changes have that commit.
+A vote on a previously requested older patch set also needs `--historical`.
+
 `stw review post [CHANGE] --head FULL_SHA --vote Code-Review=+2 --body-file RATIONALE` to record CLEAR with a brief explanation. Supply only the explanation in the body file; `stw` generates the protocol line. Model names are
 optional display metadata from `--model` or `STW_MODEL`. The agent ID from `--as` or
 `STW_ACTOR` determines review identity. The Change owner cannot give their own head CLEAR.
