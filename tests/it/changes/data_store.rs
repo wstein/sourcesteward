@@ -258,6 +258,25 @@ fn data_read_projects_decisions_and_nits_without_replacing_the_events() {
         json!([{"title":"historical format"}])
     );
     assert_eq!(raw["data"].get("decision"), Some(&Value::Null));
+    let opened = json!({"type":"opened", "repo":"workspace", "file":"doc.md", "kind":"doc",
+        "text":"fix root", "source":"review"});
+    append("debt-ledger", "N0", opened.clone());
+    let (_, root) = data(&fx.path, &["read", "debt-ledger", "N0"], "");
+    assert_eq!(root["data"]["events"][0], opened);
+    assert_eq!(root["data"]["nit"]["repo"], ".");
+    append(
+        "debt-ledger",
+        "N0",
+        json!({"type":"moved", "repo":"nested", "file":"a"}),
+    );
+    append(
+        "debt-ledger",
+        "N0",
+        json!({"type":"moved", "repo":"workspace", "file":"b"}),
+    );
+    let (_, moved) = data(&fx.path, &["read", "debt-ledger", "N0"], "");
+    assert_eq!(moved["data"]["nit"]["repo"], ".");
+    assert_eq!(moved["data"]["events"][2]["repo"], "workspace");
     append(
         "debt-ledger",
         "N1",

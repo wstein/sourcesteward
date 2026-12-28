@@ -293,18 +293,27 @@ fn decision(id: &str, events: &[Value]) -> Option<Decision> {
 }
 
 fn nit(id: &str, events: &[Value]) -> Option<Nit> {
-    let first = events.first()?;
-    if first["type"] != "opened" {
+    // Earlier standalone stores wrote "workspace" for their own repository.
+    // Normalize only the projection. The original events remain available in full.
+    let key = |name: &str| Repo(if name == "workspace" { "." } else { name }.into());
+    let Some(first) = events.first().filter(|e| e["type"] == "opened") else {
         return None;
-    }
+    };
+    let (Some(repo), Some(text), Some(source)) = (
+        first["repo"].as_str(),
+        first["text"].as_str(),
+        first["source"].as_str(),
+    ) else {
+        return None;
+    };
     let mut row = Nit {
         id: NitId(id.into()),
-        repo: Repo(first["repo"].as_str()?.into()),
+        repo: key(repo),
         file: first["file"].as_str().map(String::from),
         kind: None,
         state: "open".into(),
-        text: first["text"].as_str()?.into(),
-        source: first["source"].as_str()?.into(),
+        text: text.into(),
+        source: source.into(),
         private: first["private"].as_bool().unwrap_or(false),
     };
     for event in events {
@@ -320,7 +329,7 @@ fn nit(id: &str, events: &[Value]) -> Option<Nit> {
                 }
                 if event["type"] == "moved" {
                     if let Some(repo) = event["repo"].as_str().filter(|s| !s.is_empty()) {
-                        row.repo = Repo(repo.into());
+                        row.repo = key(repo);
                     }
                 }
             }
