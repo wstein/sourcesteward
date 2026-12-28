@@ -73,3 +73,41 @@ fn status_repository_bytes_are_optional_on_rows_and_change_items() {
     output["data"]["repos"][0]["repo_bytes"] = json!(false);
     assert!(!validator.is_valid(&output));
 }
+
+#[test]
+fn inspection_schemas_distinguish_immutable_objects_from_checkout_facts() {
+    let files = schema::files();
+    let schema = |name: &str| {
+        &files
+            .iter()
+            .find(|(path, _)| *path == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .1
+    };
+    let commit = &schema("model/1/commit.json")["properties"];
+    let brief = &schema("model/1/commit-brief.json")["properties"];
+    let mut fixed = commit.clone();
+    assert!(fixed.as_object_mut().unwrap().remove("files").is_some());
+    assert_eq!(&fixed, brief);
+    for key in ["refs", "change"] {
+        assert!(commit.get(key).is_none());
+        assert!(schema("model/1/commit-item.json")["properties"]
+            .get(key)
+            .is_some());
+    }
+    let file = schema("model/1/file-change.json");
+    let valid = json!({"path":"bin","old_path":null,"kind":"file","status":"added","old":null,"new":"abc","added":null,"removed":null,"binary":true});
+    let validator = jsonschema::validator_for(file).unwrap();
+    assert!(validator.is_valid(&valid));
+    for field in ["old", "new", "old_path", "binary"] {
+        let mut missing = valid.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(!validator.is_valid(&missing));
+    }
+    let diff = schema("model/1/diff.json");
+    let mut empty = json!({"from":null,"to":"abc","files":[],"hunks":[],"cut":false});
+    let validator = jsonschema::validator_for(diff).unwrap();
+    assert!(validator.is_valid(&empty));
+    empty.as_object_mut().unwrap().remove("cut");
+    assert!(!validator.is_valid(&empty));
+}

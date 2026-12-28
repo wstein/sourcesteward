@@ -1,0 +1,228 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "Commit": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "authored_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "body": {
+          "type": "string"
+        },
+        "co_authors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "committed_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "committer": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          },
+          "type": "array"
+        },
+        "hash": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "parents": {
+          "items": {
+            "$ref": "#/$defs/CommitId"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "title": {
+          "type": "string"
+        },
+        "trailer_change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "author",
+        "authored_at",
+        "body",
+        "co_authors",
+        "committed_at",
+        "committer",
+        "files",
+        "hash",
+        "parents",
+        "repo",
+        "title",
+        "trailer_change"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "FileChange": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "new": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old_path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        }
+      },
+      "required": [
+        "added",
+        "binary",
+        "kind",
+        "new",
+        "old",
+        "old_path",
+        "path",
+        "removed",
+        "status"
+      ],
+      "type": "object"
+    },
+    "FilePath": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Kind": {
+      "examples": [
+        "file",
+        "link",
+        "repository"
+      ],
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Status": {
+      "examples": [
+        "added",
+        "deleted",
+        "modified",
+        "renamed",
+        "mode",
+        "type-changed"
+      ],
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/commit-item.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "change": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChangeId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "commit": {
+      "$ref": "#/$defs/Commit"
+    },
+    "refs": {
+      "items": {
+        "$ref": "#/$defs/RefName"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "change",
+    "commit",
+    "refs"
+  ],
+  "title": "CommitItem",
+  "type": "object"
+}

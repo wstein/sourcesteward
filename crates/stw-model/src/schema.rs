@@ -84,6 +84,20 @@ pub fn status(closed: bool) -> Value {
 
 pub fn files() -> Vec<(&'static str, Value)> {
     vec![
+        ("model/1/commit.json", generate::<inspection::Commit>(false)),
+        (
+            "model/1/commit-brief.json",
+            generate::<inspection::CommitBrief>(false),
+        ),
+        (
+            "model/1/commit-item.json",
+            generate::<inspection::CommitItem>(false),
+        ),
+        (
+            "model/1/file-change.json",
+            generate::<inspection::FileChange>(false),
+        ),
+        ("model/1/diff.json", generate::<inspection::Diff>(false)),
         ("model/1/error.json", generate::<Error>(false)),
         ("model/1/write-result.json", generate::<WriteResult>(false)),
         ("model/1/actor.json", generate::<Actor>(false)),

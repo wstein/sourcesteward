@@ -192,6 +192,7 @@ record!(Ci {
 });
 
 pub mod change;
+pub mod inspection;
 pub mod update;
 pub use change::{ChangeItem, ShowChange};
 pub mod repository;

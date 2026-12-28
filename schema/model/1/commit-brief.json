@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/commit-brief.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "author": {
+      "type": "string"
+    },
+    "authored_at": {
+      "$ref": "#/$defs/Time"
+    },
+    "body": {
+      "type": "string"
+    },
+    "co_authors": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "committed_at": {
+      "$ref": "#/$defs/Time"
+    },
+    "committer": {
+      "type": "string"
+    },
+    "hash": {
+      "$ref": "#/$defs/CommitId"
+    },
+    "parents": {
+      "items": {
+        "$ref": "#/$defs/CommitId"
+      },
+      "type": "array"
+    },
+    "repo": {
+      "$ref": "#/$defs/Repo"
+    },
+    "title": {
+      "type": "string"
+    },
+    "trailer_change": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChangeId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "author",
+    "authored_at",
+    "body",
+    "co_authors",
+    "committed_at",
+    "committer",
+    "hash",
+    "parents",
+    "repo",
+    "title",
+    "trailer_change"
+  ],
+  "title": "CommitBrief",
+  "type": "object"
+}

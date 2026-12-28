@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "FilePath": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Kind": {
+      "examples": [
+        "file",
+        "link",
+        "repository"
+      ],
+      "type": "string"
+    },
+    "Status": {
+      "examples": [
+        "added",
+        "deleted",
+        "modified",
+        "renamed",
+        "mode",
+        "type-changed"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/file-change.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "added": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "binary": {
+      "type": "boolean"
+    },
+    "kind": {
+      "$ref": "#/$defs/Kind"
+    },
+    "new": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "old": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "old_path": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FilePath"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "path_bytes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "removed": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "status": {
+      "$ref": "#/$defs/Status"
+    }
+  },
+  "required": [
+    "added",
+    "binary",
+    "kind",
+    "new",
+    "old",
+    "old_path",
+    "path",
+    "removed",
+    "status"
+  ],
+  "title": "FileChange",
+  "type": "object"
+}

@@ -1,0 +1,205 @@
+{
+  "$defs": {
+    "CommitId": {
+      "type": "string"
+    },
+    "FileChange": {
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "new": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old_path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        }
+      },
+      "required": [
+        "added",
+        "binary",
+        "kind",
+        "new",
+        "old",
+        "old_path",
+        "path",
+        "removed",
+        "status"
+      ],
+      "type": "object"
+    },
+    "FilePath": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Hunk": {
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/Line"
+          },
+          "type": "array"
+        },
+        "new_start": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_start": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "lines",
+        "new_start",
+        "old_start"
+      ],
+      "type": "object"
+    },
+    "Kind": {
+      "examples": [
+        "file",
+        "link",
+        "repository"
+      ],
+      "type": "string"
+    },
+    "Line": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LineKind"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "LineKind": {
+      "examples": [
+        "context",
+        "added",
+        "removed"
+      ],
+      "type": "string"
+    },
+    "Status": {
+      "examples": [
+        "added",
+        "deleted",
+        "modified",
+        "renamed",
+        "mode",
+        "type-changed"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/diff.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "cut": {
+      "type": "boolean"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/FileChange"
+      },
+      "type": "array"
+    },
+    "from": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CommitId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hunks": {
+      "items": {
+        "$ref": "#/$defs/Hunk"
+      },
+      "type": "array"
+    },
+    "to": {
+      "$ref": "#/$defs/CommitId"
+    }
+  },
+  "required": [
+    "cut",
+    "files",
+    "from",
+    "hunks",
+    "to"
+  ],
+  "title": "Diff",
+  "type": "object"
+}
