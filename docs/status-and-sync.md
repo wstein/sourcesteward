@@ -245,7 +245,7 @@ new commits and changed files are listed; files under `rules/`, `skills/`, `guar
 marked `!`. After it: the change applies to NEW sessions; running agents keep their loaded rules. stw never runs
 `install.sh` and never writes to `~/.claude`.
 
-JSON (`schema_version` stays 2; the field is additive): `sync` and `status` carry `agent_rules` {path, state, branch, head, detached, submodule, default_ref, ahead, behind, dirty_files,
+The JSON of `sync` carries `agent_rules` {path, state, branch, head, detached, submodule, default_ref, ahead, behind, dirty_files,
 fetch, last_fetch_seconds_ago, requested, action (`none`, `would-update`, `updated`, `refused`), reason, commits, files,
 flagged_files, foreign_authors, updated}.
 
@@ -267,23 +267,24 @@ When the root and a submodule share a displayed name, select by checkout path wi
 
 ## Output for agents
 
-stw executes what it does and never prints a command for someone else to run: no `next:` lines in the text output
-and no `next_steps` field in JSON (one exception: the op log hook hint of `stw status` names `stw oplog hooks install`, owner decision 2026-11-13). Notes say what happened or why something was skipped.
-`--json` prints one compact JSON object. `schema_version` is `3` for `status`, `tidy-plan` and `tidy-apply` (landed worktrees) and `2` for the other commands here (version 1 had `next_steps` in `status`, `tidy-plan`
-and `sync`; there is no `next_steps` any more); fields are only added within a version, a
-removal or a changed meaning raises it. Common top-level fields: `schema_version`, `command` (`status`,
-`tidy-plan`, `tidy-apply`, `tidy-restore`, `tidy-history`, `sync`; `prove` has its own layout, see "Local rebase proof"), `root`, `engine`, `repos`, `summary`. `status` and `tidy-plan` also carry `github` (bool),
-`github_auth` (where the token came from, never the token) and `github_note` (why GitHub was not read). `status` also carries `notices` (below).
-Every repository entry has `name`, `path` and `error` (string or null). `tidy-plan` carries `read_only` (always true); `sync` carries `mode` (`dry-run` for `--plan`/`--dry-run`, else `apply`).
+### Workspace and repository status
 
-`summary`: `status` {total, attention}; `tidy-plan` {delete, delete_with_worktree, review, keep, similar, rebase} (`similar`: the branches with the proof `similar-patches`, `rebase`: those with `rebase-identity`; both are counted in `review`, too. `delete_with_worktree`: kept branches whose worktree `apply` will remove, so `apply` deletes them; they are not in `keep`. A worktree that `apply` leaves alone because it is dirty, locked or has unpushed commits keeps its branch in `keep`); `sync` {total, fast_forwarded,
-would_fast_forward, skipped, errors}.
+`stw status --json` returns the [schema 5 envelope](../schema/cli/5/status.json). A successful read has
+`command: "status"`, `outcome: "shown"` and the workspace in `data`. Check `error` on a refusal or a failed run.
+`writes` lists the effects of a fetch. The top-level `notices` array is present even when empty.
 
-- `status` repo: `counts` (below), `state`, `branch`, `detached`, `head`, `upstream`, `upstream_gone`, `ahead`, `behind`,
-  `changes{staged,unstaged,untracked,conflicts}`, `stash`, `edits[{id,ref,oid}]`, `operation`, `gitlink{recorded,state}`, `slug`,
-  `attention`, `reasons`, `oplog_hooks{state,reason,missing}` (null when the repository could not be read; see the hook hint under "`stw oplog hooks status | install | uninstall | print`"), `ci_main{read,error,branch,head,class,source}` (the CI of the default branch, null members when it was not read; see "CI of the default branch in `stw status`"), `pull_requests{read,error,open[{number,title,head,draft,author,review,review_state,hints,retarget,retarget_reason,base,default_branch,merge_state}]}`. `review` of a pull request is null unless `--review` read it (REST has no `reviewDecision`; then the status label of the review state, see "Review state in `stw status --review`"); `review_state` is null or the state document; `merge_state` is gh's `mergeStateStatus` value, taken from REST `mergeable_state`.
-  Additive, from the flags (see "Status flags"): top level `options{fetch,worktrees,icons,review}` (`icons` is always null: the JSON carries no glyphs), per repository `pull_requests.review` (null without `--review`, and also with it when the pull request list of the repository was not read; else `{states{clear,clear_carried,findings,no_review,unverified_author,unknown},hints{clear_not_ready,base_not_default,parent_merged_retarget},not_read,limit}`), per pull request `review_state`, `hints`, `base` and `default_branch` (below) and, only with `--stats` or `--verbose`, `stats{requests,rate_limit_limit,rate_limit_remaining,rate_limit_reset,duration_ms}` (the three rate-limit values are null until GitHub reported them; `rate_limit_reset` is `YYYY-MM-DDTHH:MM:SSZ`; no URL, no token); per repository `fetch{state,via,error}` (`state`: `not-run`, `ok`, `no-remote`, `failed`, `unsupported-remote`, `unsupported`; `via`: `git`, `gix` or null), `fetch_error` (the error text of a failed fetch, else null) and `worktree_list` (null without `--worktrees`, else `[{path,branch,detached,dirty,missing,locked,prunable}]`: `locked` is null or the lock reason, empty when none was given; the main checkout is not in it; `dirty` is null when its changes were not read in time).
-- `status` notices: top level `notices`, an array that is always present (`[]` when there is nothing to say), additive in schema 2. It is made from the same list as the text block `Notices (N)`: N is its length, element i is line i, the order is fixed (the GitHub note; then per repository in list order `fetch-failed`, `prs-not-read`, `issues-not-read`, `ci-not-read`, `retarget-not-read`, `review-not-read`, `review-limit`; then `rate-limited` of the run; then `rejected-path`). Element: `code` (string, below), `source` (string: `github`, `fetch`, `pulls`, `issues`, `ci`, `reviews`, `submodules`), `repos` (array of repository names the notice is about, escaped and cut to 300 characters like in the text; `[]` for a notice of the run), `message` (string, the text line without its two leading spaces, text from outside escaped like in the text: no control character, no bidi override), `count` (integer, at least 1: the pull requests or reads the notice names; 1 for the others). `github_note`, `pull_requests.error`, `fetch_error` and the issues `state` stay as they are. Codes (a closed list; a new code is an additive change):
+Each entry in `data.repos` is a [Repository](../schema/model/1/repository.json). Its key `repo` is relative to
+`data.root`, with `.` for the root. Paths inside each repository are relative to its main checkout. Branch refs in
+`head.ref`, `upstream.ref` and `default_branch` are full refs. An unborn branch has a null `head.commit`.
+Read `files`, `issues`, `pull_requests`, `ci` and remote counts by `state`. An `ok` carries a `value`, an
+`unknown` carries a `reason`. A repository without a GitHub origin has null GitHub lists and counts.
+
+Use `attention` for the codes that need action. A pull request in `pull_requests.value.items` carries
+`merge_state`, `review_state`, `hints`, its short `head` and `base` refs and its repository-scoped id. The repository has `edits` for saved layers,
+`oplog_hooks` for the hook hint and `fetch` with `state`, `via` and `error`. The workspace has
+`github.auth` and `github.note`, `agent_rules` with `last_fetch` in UTC, `summary` and `totals`.
+
+- `status` notices: each entry names its affected repositories and Changes in `repos` and `changes`. It is made from the same list as the text block `Notices (N)`: N is its length, element i is line i, the order is fixed (the GitHub note; then per repository in list order `fetch-failed`, `prs-not-read`, `issues-not-read`, `ci-not-read`, `retarget-not-read`, `review-not-read`, `review-limit`; then `rate-limited` of the run; then `rejected-path`). Element: `code` (string, below), `source` (string: `github`, `fetch`, `pulls`, `issues`, `ci`, `reviews`, `submodules`), `repos` (array of repository names the notice is about, escaped and cut to 300 characters like in the text; `[]` for a notice of the run), `message` (string, the text line without its two leading spaces, text from outside escaped like in the text: no control character, no bidi override), `count` (integer, at least 1: the pull requests or reads the notice names; 1 for the others). `github_note`, `pull_requests.error`, `fetch_error` and the issues `state` stay as they are. Codes (a closed list; a new code is an additive change):
 
   | `code` | `source` | `repos` | `count` | meaning (Go: same meaning) |
   |---|---|---|---|---|
@@ -302,19 +303,20 @@ would_fast_forward, skipped, errors}.
   | `rejected-path` | `submodules` | none | 1 | a `.gitmodules` path that is not a plain directory below the root was not used; the path is in `message` |
 
   The cause of a failed read (rate limit, 401, 403, `deadline`) is not a code of its own: it is part of `message` (the class of a failed read is shown by `status PATH` only; Go's `unauthorized`, `forbidden`, `deadline` reasons have no counterpart as codes). A repository that cannot be read locally has no notice: its `error` is set and the exit code is 1. Differences to the notice of Go (`internal/overview/notice.go` in `wstein/sourcesteward-go`, archived, commit `66010318`), one by one: (1) Go creates no notice for `offline` (it skips that reason), Rust creates `offline`; (2) Go sets `source` to `remote` for `no-token`, `deadline` and `rate-limited`, Rust uses `github`, `pulls`, `issues`, `reviews`, `fetch`, `submodules`; (3) Go groups all repositories of one code and source into ONE notice (`repos` lists them, also for `no-token`), Rust creates one notice per repository and source, and for `offline`, `no-token`, `rate-limited` and `rejected-path` `repos` is `[]`; (4) Go names a repository `OWNER/NAME` when the slug is valid, Rust uses the local name; (5) Go sorts by code, source, message, Rust has the fixed order above; (6) the Go schema limits `message` to 512 characters (I did not find the cut in the code), Rust escapes it and cuts the text from outside (300 characters for names, 200 for causes); (7) `count` exists only in Rust; (8) Go's codes `unauthorized`, `forbidden`, `deadline`, `drafts-not-visible` and the others have no counterpart in Rust; (9) the failed `ci-main` source is the code `ci-not-read` per repository with the cause in `message` (Go: the error code of the read, e.g. `forbidden`, grouped over repositories). The Rust document is not valid against the Go schema v2 anyway (fields are missing), `count` does not change that. `notices[].repos` is not a join key for hostile names: `repos[].name` is raw, `notices[].repos` is escaped and cut.
-- `status` counts: per repository `counts`, in total the top-level `totals`, same shape: `pull_requests{state,open,bot,truncated}`,
-  `issues{state,open,bug,truncated}`, `branches{local,remote}`, `worktrees`, `stash` (all numbers or null). `state` is `ok`,
-  `not-read` (`--offline` or no token), `no-remote` (no GitHub origin; left out of a total) or `failed` (the read failed or the
-  repository cannot be read; a notice says why); `open` and `bot`/`bug` are null unless `ok`, never 0 for a missing read.
-  `truncated` is true when one page of 100 was full: the numbers are lower bounds. `bot`: author type `Bot` or a `[bot]`
-  login; `bug`: a label named `bug`, case-insensitive; issues exclude pull requests. `branches.remote` counts
-  `refs/remotes/origin/*` without `HEAD` as of the last fetch; `worktrees` counts linked worktrees whose directory exists, relative links included (not the main checkout, no stale registrations).
-  A total is a number only when every repository with a GitHub origin gave one, else null with `state` `failed` (any), `not-read`, or `no-remote` (no repository has a GitHub origin). Schema rule:
-  `counts` and `totals` are additive, `schema_version` stays `2`; `day briefing` reads this contract, so a removal or a changed
-  meaning raises the version.
+- `data.repos[].counts` and `data.totals` have `branches{local,remote}`, `stashes` and `worktrees`. The latter
+  counts linked checkouts that exist. The list `worktrees` also includes the main checkout and missing registrations.
+  Read `counts.issues.value` for `open`, `bug` and `truncated`, `counts.pull_requests.value` for `open`, `bot` and
+  `truncated`. A full page of 100 makes those counts lower bounds. A total is unknown if any applicable repository
+  could not supply a count. The corresponding notice carries the remote error.
+- `tidy-plan`, `tidy-apply`, `tidy-restore`, `tidy-history` and `sync` use the earlier envelope with `schema_version`,
+  `command`, `root`, `engine`, `github`, `github_auth`, `github_note` and `repos`. Each repository has `name`, `path`
+  and `error`. The tracking fields are `upstream_gone`, `ahead`, `behind`; update commands report `dirty_files`.
+  `tidy-plan` has `read_only`; it lists the `reasons` for each decision.
+
 - `tidy-plan` repo: `base`, `base_commit`, `slug`, `note`, `branches[{branch,commit,decision,proof,detail,unique_commits,upstream,upstream_track,worktree,similarity,rebase,squash,shallow,landed_via}]` (`shallow` is null or `{unreadable_commits,without_partner,base_cut}`, see "Shallow clones"; `similarity` is null or the object of "Similar patches in `tidy plan`"; `rebase` is null or the object of "Rebase evidence in `tidy plan`"; `landed_via` is always there) (`worktree` is null, or `{path,removable_proof,outside_worktrees_dir,blocker}` for a `keep`/`in-worktree` branch that `tidy apply` may remove with its worktree; `blocker` is null when `apply` will remove both, else the reason it leaves them),
   `stale_worktree_registrations[{path,locked,lock_reason}]`. Proofs: `in-worktree`, `open-pull-request`, `merged-ancestor`, `equal-patches`,
   `merged-pull-request-head`, `backup-older-than-days`, `backup-recent`, `rebase-identity`, `similar-patches`, `shallow-history`, `pull-request-merged-branch-moved`, `upstream-gone`, `unmerged`.
+- `sync` plans record `would_fast_forward` and runs record `fast_forwarded`.
 - `sync` repo: `branch`, `upstream`, `ahead`, `behind`, `dirty_files`, `fetch` (`not-run`, `skipped-offline`,
   `ok`, `failed`, `no-remote`, `unsupported-remote`), `last_fetch_seconds_ago`, `remote_moved`, `result`
   (`none`, `fast-forward`, `fast-forwarded`, `skip`, `error`; with `--submodules` also `submodule-move`, `submodule-moved`), `reason`.
@@ -338,7 +340,10 @@ The REST counts remain a separate summary. If pagination or an API read fails,
 the card retains the issues and metadata already read and marks the list
 incomplete. An empty result is shown only after a successful read.
 
-In `stw status --json`, each repository has an `open_issues` field.
+Read the known list at `data.repos[].issues.value.items`. It has `coverage`; each issue has
+`id`, `number`, `title`, `url`, `updated`, `labels` and `assignees`.
+
+The old schema 3 field was `open_issues`.
 The value is `null` when the query was skipped, for example with `--offline`,
 without GitHub credentials, or without a GitHub repository slug. A query result
 contains `id` (the GitHub repository node ID or null), `coverage`
@@ -394,7 +399,12 @@ and canonical ID. CR is the effective independent vote from the same
 policy as `stw review status`; a dash means no effective vote, and `~`
 marks carried evidence. Votes by the owner remain informational.
 
-The `repos[].open_changes` field was added in schema version 2.
+Schema 5 uses `data.repos[].changes` with `total`, `phases`, `items` and `landed_unpushed`.
+Each item shares its fields with `change list`. Worktree files are under `worktree.files` and
+the saved range is under `size`. Both carry their own state and reason when unknown.
+An unreadable record is named in `notices[].changes` and still counts towards `total`.
+
+The following description of `repos[].open_changes` covers the input of the text view and the old schema 3 reader.
 It contains `state` (`ok`, `partial`, `unknown`), `count`, `phases`,
 `truncated`, `items`, `landed_unpushed` and `landed_unpushed_complete`.
 Each item contains `id`, `title`, exact saved `head`, `phase`, `workflow`,
@@ -497,7 +507,10 @@ requests.
 
 ### Changed files and worktrees in repository status
 
-Each open Change item has `dirty_files`: `{state, count, items, truncated}`
+In schema 5 `worktrees[]` includes the UTC time `last_used`, the full branch ref and the number of changed files
+as a known value in `files`. A Change worktree has its Change id in `change`.
+
+The old schema 3 fields below explain the text view. Each open Change item has `dirty_files`: `{state, count, items, truncated}`
 from `git status --porcelain -z --untracked-files=all` in the worktree of the
 Change. `count` is the full number of paths; `items` lists up to 50 of them as
 `{path, status}` with `status` one of `modified`, `added`, `deleted`,
@@ -620,7 +633,8 @@ runs nor Actions runs; it needs Checks: Read (classic token: scope repo) or Acti
 Output. Text, under the repository: `main CI green (main@163ada585103, via check runs)`, `... via Actions runs)`, or
 `main CI not read (cause)`; no line without a read. A red head is the attention reason `main-red` (Go: the red action
 `main-red`); `--long` explains it without a command. A read that failed is the notice `ci-not-read` (source `ci`), and exit 0.
-JSON, per repository `ci_main{read,error,branch,head,class,source}`: `read` true with `branch`, `head` (full commit id), `class`
+Schema 5 uses `ci.value` with `branch`, `commit`, `class` and `source`. A failed read has a reason and a notice.
+The schema 3 field was `ci_main{read,error,branch,head,class,source}`: `read` true with `branch`, `head` (full commit id), `class`
 and `source` (`check-runs` or `actions-runs`). The class is made stricter by the Actions runs of the head as in "CI runs of
 the tested commits" (one request more when check runs were read; a run list that failed or was cut is `read` false). A token that is refused the run list but not the check runs gets `red` or `pending` as read, and the class `unknown` with `error` in place of `none` or `green`, with the notice `ci-not-read`; `read` false with `error` (the cause, null when nothing was asked: `--offline`, no
 token, no GitHub origin) and the rest null. `schema_version` stays `2` (additive, see "Output for agents"). `status PATH..` reads
@@ -724,7 +738,7 @@ one (`n+` when a page was full), else `n/a` (the JSON `totals` has the state); `
 Exit codes as `status`: 1 when a repository cannot be read, 0 otherwise (a failed GitHub read is a notice); an unusable
 PATH, a flag that does not fit or more than `--limit` repositories is exit 2.
 
-JSON (`status PATH.. --json`): the document of `status --json` (`schema_version` 2, `command` `status`) plus per repository `kind` (`root`: the repository that was
+JSON (`status PATH.. --json`): the document of `status --json` (`schema_version` 5, `command` `status`, workspace in `data`) plus per repository `kind` (`root`: the repository that was
 named or found, or `submodule`), `depth` (0 for the root) and `stack` (`{"chain": [...] | null, "links": n}`; `null` for a detached or unborn head and for a
 repository that cannot be read; `links` is the number of branches of the repository with a local parent), and `path` is the key. `options.paths` is the list of the arguments as
 given (empty without a PATH, in every `status --json`); `options.depth`, `options.limit` and `options.timeout` (whole seconds of `--timeout`) are there only when a directory was
