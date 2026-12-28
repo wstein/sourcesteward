@@ -769,7 +769,7 @@ Options:
           Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --head <HEAD>
-          Full lower-case SHA of the patch-set head that the vote is for
+          Patch-set address (ID/2) or full lower-case SHA of the head being voted on
 
       --vote <LABEL=VALUE>
           Vote as LABEL=VALUE, for example Code-Review=+2 (repeatable)
@@ -809,7 +809,7 @@ Options:
           Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --head <HEAD>
-          Full SHA of the patch-set head the finding is for
+          Patch-set address (ID/2) or full SHA of the head the finding is for
 
       --file <FILE>
           Path of the file in the saved tree
@@ -861,7 +861,7 @@ Options:
           Print JSON (v2 for successful post and comment, v1 otherwise)
 
       --head <HEAD>
-          Full SHA of the patch-set head the finding belongs to
+          Patch-set address (ID/2) or full SHA of the head the finding belongs to
 
       --resolved
           Mark the finding resolved; needs --by-head
