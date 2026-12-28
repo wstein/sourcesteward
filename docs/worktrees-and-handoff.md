@@ -436,7 +436,9 @@ files and index return to their previous state.
 Ctrl-C and a closed terminal also reach Git. If the signal stops Git, stw tries to abort the rebase or merge,
 reports the outcome and exits by the signal. A second Ctrl-C cannot interrupt the abort itself.
 It can interrupt the checks that follow. If stw cannot finish restoring local edits, it keeps the private
-pin and prints its name and the recovery command `git stash apply --index <ref>`.
+pin. After the operation has ended, run `stw edits list` to find its full ref and
+`stw edits restore REF --dry-run` to check for conflicting files. The printed command
+`stw edits restore REF` returns both layers to the original checkout and keeps the ref.
 
 A signal sent to stw alone, for example `SIGTERM`, lets Git finish. stw then rolls back an unfinished run
 or reports success and exits by the signal. A conflict stays in progress, and `git rebase --continue` signs.
@@ -1277,7 +1279,7 @@ The command pins tracked edits under `refs/stw/autostash/ID/` before clearing tr
 It leaves the Git stash list alone. A successful restore removes its pin. If edits conflict with
 the new head, the output names the pin (`autostash[].kept` in JSON) and prints a command to
 recover it. After an interruption or a conflict, run these commands from any worktree of the
-repository. For an undo outside a Change, use the owner printed by `stw edits list` in the ref
+repository. For a sync or undo outside a Change, use the owner printed by `stw edits list` in the ref
 between `autostash/` and the next slash.
 
 - `stw status` shows each saved ref. In JSON, `repos[].edits` holds the owner (`id`), full `ref`
@@ -1290,9 +1292,8 @@ between `autostash/` and the next slash.
   edits with their staging intact. A conflict in the preview leaves the index and files alone.
   If Git fails during application, inspect the files and index before retrying. The saved ref
   stays in place in either case. After checking `git diff --cached` and `git diff` and saving
-  the edits, `stw edits drop REF` removes only that ref.
-
-
+  the edits, `stw edits drop REF` removes only that ref. Sync uses the checkout's line endings
+  and leaves local edits inside submodules alone. Finish or abort pending Git operations first.
 - `stw change recover ID --list` lists the full refs and stash object IDs, newest first, without writing.
 - `stw change recover ID` uses the newest pin by stash time. If several pins share the latest second,
   choose one with `stw change recover ID REF`, using the full ref from the list. This also selects an older pin.
