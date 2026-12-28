@@ -1,0 +1,33 @@
+{
+  "changelog": {
+    "text": "Use schema 5 for local Change writes and review comments, resolutions and withdrawals."
+  },
+  "commits": [
+    "adb6d230545c0ff3569c6d8650e0164cc6258a50",
+    "a025c097600eaf0545c8e08443d889297ce83c90",
+    "9fd957e2fe7bb6c546be3ec3d96d45e6f5c8bff8",
+    "d9cecce25d99ae0715ab995c877efdc6d062c179",
+    "fd29fec88e02934e0acd196223e5f79586f39c74",
+    "7d662f246c86294c12df9a1295cd0452e7afcd8e",
+    "d66af303fb8f7f07053e88360e8c816758de0e95",
+    "34c23446ab31f01a16e11ee1c2085f3f60cf3317",
+    "3fd181636381700974c3f7fb5a43f0bbd3fc862e",
+    "eaf6c0b411bc9d9e15a7a79c7055c2585117b25e",
+    "8365ed04b3158243648bb5e363ec5ce85308e21e",
+    "a86b017bdde4088ffada7e4cd7433809079a8b9b",
+    "ccf410b449189f83ab0d6ae7b8b6c2a8bc460ec5",
+    "69a42f1ea7f01fdf23a1e9a92bb3689f7792bfc5",
+    "899a7cc91e2a12eafd00f603b8a505062e9c1b33",
+    "a8c33ed0fd000f154554a7ec04d21d12f8e57d20",
+    "92bb159006482eff0877e245bd41870e48ab5e1f",
+    "fe1f295792a436ea90c4ea39bcb79a80a24e9c0a"
+  ],
+  "head": "adb6d230545c0ff3569c6d8650e0164cc6258a50",
+  "id": "YRD97CN9JPRH3",
+  "review": {
+    "head": "adb6d230545c0ff3569c6d8650e0164cc6258a50",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
