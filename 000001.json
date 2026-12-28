@@ -1,0 +1,18 @@
+{
+  "changelog": {
+    "text": "After conflict resolution the new patch set keeps its confirmed base, so reviewers can vote on the resolved head without restarting the request."
+  },
+  "commits": [
+    "355409ebbe5d50969349400e459665a01cd1374c",
+    "9beb8ad11e83805249266c945d9bd31110fc4436",
+    "b28a4925b2fcebf13f7665d620bb049e7e2fec13"
+  ],
+  "head": "355409ebbe5d50969349400e459665a01cd1374c",
+  "id": "SEW99YM2H7JVG",
+  "review": {
+    "head": "355409ebbe5d50969349400e459665a01cd1374c",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
