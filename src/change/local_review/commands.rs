@@ -890,7 +890,9 @@ fn warn_left_unsaved(ctx: &Ctx, id: &str, head: &ObjectId, doc: &mut Value) {
 }
 
 fn gate_issue(refusal: crate::change::Refusal) -> Issue {
-    Issue::new(1, refusal.code, refusal.message)
+    let mut issue = Issue::new(1, refusal.code, refusal.message);
+    issue.next = refusal.next;
+    issue
 }
 
 /// Refuse what `land` would refuse for a conflict on the way of `head` to `targets`; without any, to every branch
@@ -2797,4 +2799,18 @@ fn prune(ctx: &Ctx, refs: &BTreeMap<String, ObjectId>, apply: bool) -> Result<Va
         actions.push(json!({"subject":format!("change:{id}"),"action":"remove-review"}));
     }
     Ok(json!({"v":1,"applied":apply,"actions":actions}))
+}
+
+#[cfg(test)]
+mod gate_next_tests {
+    #[test]
+    fn preserves_the_gate_refusal_next_step() {
+        let error = crate::change::Refusal::new(
+            "conflicted",
+            "an open conflict blocks review",
+            "stw change resolve ABC",
+        );
+        let issue = super::gate_issue(error);
+        assert_eq!(issue.json()["next"], "stw change resolve ABC");
+    }
 }
