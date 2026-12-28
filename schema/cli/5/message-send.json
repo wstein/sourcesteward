@@ -76,6 +76,9 @@
             }
           ]
         },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
         "text": {
           "type": "string"
         },
@@ -90,6 +93,7 @@
         "id",
         "read_by",
         "reply_to",
+        "repo",
         "text",
         "to"
       ],
