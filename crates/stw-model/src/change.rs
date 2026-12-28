@@ -399,6 +399,7 @@ pub struct LandedChange {
     pub changelog: Option<Changelog>,
     pub upstream: Option<RefName>,
     pub unowned_commits: usize,
+    pub unlisted: Option<Vec<CommitId>>,
     pub left_out: Vec<ChangeId>,
     pub claim_released: Option<Claim>,
     pub disposition: String,

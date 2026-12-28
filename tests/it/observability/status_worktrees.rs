@@ -469,11 +469,12 @@ fn a_branch_with_an_equivalent_landing_is_integration_until_main_has_it() {
         } else {
             let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
             assert_eq!(
-                doc["data"]["items"][0]["changes"][0]["proof"]["kind"], kind,
+                doc["data"]["items"][0]["changes"][0]["carry"]["kind"], kind,
                 "{doc}"
             );
             assert_eq!(
-                doc["data"]["items"][0]["changes"][0]["moved"], false,
+                doc["data"]["items"][0]["changes"][0]["before"],
+                doc["data"]["items"][0]["changes"][0]["after"],
                 "{doc}"
             );
         }
@@ -520,11 +521,12 @@ fn the_old_head_is_not_integration_after_an_equivalent_landing_on_main() {
         } else {
             let doc = change(&fx.path, &["land", &id], 0);
             assert_eq!(
-                doc["data"]["items"][0]["changes"][0]["proof"]["kind"], kind,
+                doc["data"]["items"][0]["changes"][0]["carry"]["kind"], kind,
                 "{doc}"
             );
             assert_eq!(
-                doc["data"]["items"][0]["changes"][0]["moved"], false,
+                doc["data"]["items"][0]["changes"][0]["before"],
+                doc["data"]["items"][0]["changes"][0]["after"],
                 "{doc}"
             );
         }
@@ -607,11 +609,11 @@ fn all_landing_heads_are_recognized_from_the_common_landing_target() {
     target_integ(&fx.path, &id);
     let doc = change(&fx.path, &["land", &id, "--into", "integ"], 0);
     assert_eq!(
-        doc["data"]["items"][0]["changes"][0]["proof"]["kind"], "each",
+        doc["data"]["items"][0]["changes"][0]["carry"]["kind"], "each",
         "{doc}"
     );
     assert_eq!(
-        doc["data"]["items"][0]["changes"][0]["proof"]["proofs"]
+        doc["data"]["items"][0]["changes"][0]["carry"]["proofs"]
             .as_array()
             .unwrap()
             .len(),

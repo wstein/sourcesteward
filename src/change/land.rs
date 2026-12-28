@@ -1858,6 +1858,8 @@ pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
                 .map_err(|why| Refusal::failed(why.to_string()))?,
             upstream: step["upstream"].as_str().map(|name| RefName(name.into())),
             unowned_commits: step["unowned_commits"].as_u64().unwrap_or_default() as usize,
+            unlisted: serde_json::from_value(step["unlisted"].clone())
+                .map_err(|why| Refusal::failed(why.to_string()))?,
             left_out: step["left_out"]
                 .as_array()
                 .into_iter()

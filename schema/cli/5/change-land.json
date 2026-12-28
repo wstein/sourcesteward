@@ -252,6 +252,15 @@
           },
           "type": "array"
         },
+        "unlisted": {
+          "items": {
+            "$ref": "#/$defs/CommitId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "unowned_commits": {
           "format": "uint",
           "minimum": 0,
@@ -284,6 +293,7 @@
         "patch_set",
         "rebase_needed",
         "rebased",
+        "unlisted",
         "unowned_commits",
         "upstream"
       ],
