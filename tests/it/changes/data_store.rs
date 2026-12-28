@@ -67,6 +67,12 @@ fn events_are_appended_read_and_listed() {
     let (_, doc) = data(&fx.path, &["read", "decisions", "D-1", "--event", "2"], "");
     assert_eq!(doc["data"]["events"], json!([{"state": "superseded"}]));
     assert_eq!(doc["data"].get("decision"), Some(&Value::Null));
+    let (exit, refused) = data(&fx.path, &["read", "decisions", "D-1", "--event", "99"], "");
+    assert_ne!(exit, 0, "{refused}");
+    assert_eq!(
+        refused["error"]["next"][0]["command"], "stw data read decisions D-1",
+        "{refused}"
+    );
     data(&fx.path, &["append", "backlog", "B-7"], "{}");
     let (_, doc) = data(&fx.path, &["list"], "");
     assert_eq!(doc["outcome"], "listed");

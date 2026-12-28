@@ -66,7 +66,7 @@ pub(crate) fn run(
     };
     let json = args.place.json;
     let result =
-        open_place(args.place, "stw edits", repository).and_then(|ctx| match args.command {
+        open_place(args.place, "stw edits --help", repository).and_then(|ctx| match args.command {
             Action::List => {
                 let mut report = Report::new("listed");
                 let rows = rows(&ctx)?;

@@ -825,7 +825,7 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
             return Err(Refusal::new(
                 "follows-cycle",
                 format!("stack loops back to {cid}"),
-                "stw change follows",
+                format!("stw change show {cid}"),
             ));
         }
         super::save::require_savable(ctx, &cid)?;

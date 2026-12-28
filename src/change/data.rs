@@ -544,7 +544,7 @@ fn apply_incoming(ctx: &Ctx, prefix: &str, staged: &[(String, ObjectId)]) -> Res
                 divergent.len(),
                 divergent.join(", ")
             ),
-            "stw data read",
+            "stw data list",
         ));
     }
     if !edits.is_empty() {

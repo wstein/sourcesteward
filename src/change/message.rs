@@ -481,7 +481,7 @@ fn send(
             return Err(Refusal::new(
                 "moved-since",
                 "the id is taken",
-                "stw message",
+                "stw message list",
             ));
         }
         ctx.update_refs_for(std::slice::from_ref(&update), "message")?;
@@ -663,7 +663,7 @@ fn execute(
     args: MessageArgs,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> Result<Report> {
-    let ctx = open_place(args.place, "stw message", repository)?;
+    let ctx = open_place(args.place, "stw message --help", repository)?;
     match args.command {
         MessageCommand::Send {
             to,
@@ -885,7 +885,7 @@ pub(crate) fn run(
     let json = args.place.json;
     if let MessageCommand::Read { ids, all, agent } = &args.command {
         let (ids, all, agent) = (ids.clone(), *all, agent.clone());
-        let done = open_place(args.place, "stw message", repository)
+        let done = open_place(args.place, "stw message --help", repository)
             .and_then(|ctx| read(&ctx, &ids, all, &required(agent.as_deref())?, json));
         return match done {
             Ok(code) => code,

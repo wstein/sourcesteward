@@ -75,7 +75,7 @@ fn execute(
     args: DataArgs,
     repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> Result<Report> {
-    let ctx = open_place(args.place, "stw data", repository)?;
+    let ctx = open_place(args.place, "stw data --help", repository)?;
     match args.command {
         DataCommand::Append { category, id } => {
             if category == "changes" {
@@ -147,7 +147,7 @@ fn execute(
                     return Err(Refusal::new(
                         "not-found",
                         format!("{category}/{id} has {} event(s), not {n}", events.len()),
-                        "stw data read",
+                        format!("stw data read {category} {id}"),
                     ));
                 }
                 events = vec![events.swap_remove(n - 1)];

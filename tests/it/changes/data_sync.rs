@@ -182,6 +182,7 @@ fn two_events_at_the_same_place_are_refused_on_both_ways_and_nothing_moves() {
     let (code, doc) = data(&two, &["fetch"], "");
     assert_ne!(code, 0, "{doc}");
     assert_eq!(doc["error"]["code"], "divergent-record", "{doc}");
+    assert_eq!(doc["error"]["next"], "stw data list", "{doc}");
     assert_eq!(
         git(&two, &["rev-parse", "refs/stw/data/decisions/D-9"]),
         local_before

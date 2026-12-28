@@ -449,7 +449,16 @@ impl Ctx {
             Refusal::new(
                 "moved-since",
                 format!("the refs of the {operation} were not written: {detail}"),
-                format!("stw {operation}"),
+                match operation {
+                    "claim" => "stw claim --help",
+                    "message" => "stw message --help",
+                    "data" => "stw data --help",
+                    "resolve" => "stw change resolve --help",
+                    "restack" => "stw change restack --help",
+                    "change recover" => "stw change recover --help",
+                    "change" => "stw change --help",
+                    _ => "stw --help",
+                },
             )
         };
         let locked = self
