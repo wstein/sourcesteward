@@ -279,13 +279,25 @@ fn recover_a_partial_checkout_names_the_files_left_for_inspection() {
     let suffix = "stash-20261226T120000Z-010203040506";
     let pin = format!("refs/stw/autostash/{id}/{suffix}");
     git(&ws, &["update-ref", &pin, &oid]);
-    let dir = fx.path.canonicalize().unwrap().join(".worktrees").join(format!("stw-recover-{suffix}"));
-    let path = super::change::fake_git(&fx.path, &format!(
-        r#"case "$*" in *'worktree add'*) echo partial > '{}/left'; exit 1;; esac"#, dir.display()
-    ));
+    let dir = fx
+        .path
+        .canonicalize()
+        .unwrap()
+        .join(".worktrees")
+        .join(format!("stw-recover-{suffix}"));
+    let path = super::change::fake_git(
+        &fx.path,
+        &format!(
+            r#"case "$*" in *'worktree add'*) echo partial > '{}/left'; exit 1;; esac"#,
+            dir.display()
+        ),
+    );
     let failed = super::change::json_with_path(&ws, &["recover", &id], &path, 1);
     let message = failed["error"]["message"].as_str().unwrap();
-    assert!(message.contains(&format!("inspect {}", dir.display())), "{failed}");
+    assert!(
+        message.contains(&format!("inspect {}", dir.display())),
+        "{failed}"
+    );
     assert_eq!(read(&dir, "left"), "partial\n");
     assert_eq!(git(&ws, &["rev-parse", &pin]), oid);
 }
