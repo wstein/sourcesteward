@@ -5,6 +5,7 @@ use crate::patch_rename::paired_entries;
 use gix::diff::blob::{Algorithm, Diff as Changes, InternedInput};
 use gix::objs::tree::EntryKind;
 use gix::{ObjectId, Repository};
+use std::str::from_utf8;
 use stw_model::inspection::*;
 use stw_model::{ChangeId, CommitId, FilePath, Known, Reason, Repo, Time};
 
@@ -79,7 +80,11 @@ fn describe(repo: &Repository, pair: Pair, result: &mut Diff, limit: usize) -> R
         let input = InternedInput::new(before.as_slice(), after.as_slice());
         let mut edits = Changes::compute(Algorithm::Myers, &input);
         edits.postprocess_no_heuristic(&input);
-        append_hunks(result, limit, &input, &edits);
+        // Only a prefix of whole hunks can be represented. Never replace
+        // bytes in a line or emit a later hunk across a gap in the patch.
+        if !result.cut && append_hunks(result, limit, &input, &edits).is_err() {
+            result.cut = true;
+        }
         (
             Some(edits.count_additions().into()),
             Some(edits.count_removals().into()),
@@ -102,7 +107,12 @@ fn describe(repo: &Repository, pair: Pair, result: &mut Diff, limit: usize) -> R
     })
 }
 
-fn append_hunks(result: &mut Diff, limit: usize, input: &InternedInput<&[u8]>, edits: &Changes) {
+fn append_hunks(
+    result: &mut Diff,
+    limit: usize,
+    input: &InternedInput<&[u8]>,
+    edits: &Changes,
+) -> std::result::Result<(), std::str::Utf8Error> {
     const CONTEXT: u32 = 3;
     let mut parts = edits.hunks().peekable();
     while let Some(first) = parts.next() {
@@ -118,25 +128,25 @@ fn append_hunks(result: &mut Diff, limit: usize, input: &InternedInput<&[u8]>, e
             lines: Vec::new(),
         };
         let mut part = first;
-        let text = |token| String::from_utf8_lossy(input.interner[token]).into_owned();
+        let text = |token| from_utf8(input.interner[token]).map(str::to_owned);
         loop {
             while old < part.before.start {
                 hunk.lines.push(Line {
                     kind: LineKind::Context,
-                    text: text(input.before[old as usize]),
+                    text: text(input.before[old as usize])?,
                 });
                 old += 1;
             }
             for position in part.before.clone() {
                 hunk.lines.push(Line {
                     kind: LineKind::Removed,
-                    text: text(input.before[position as usize]),
+                    text: text(input.before[position as usize])?,
                 });
             }
             for position in part.after.clone() {
                 hunk.lines.push(Line {
                     kind: LineKind::Added,
-                    text: text(input.after[position as usize]),
+                    text: text(input.after[position as usize])?,
                 });
             }
             old = part.before.end;
@@ -149,7 +159,7 @@ fn append_hunks(result: &mut Diff, limit: usize, input: &InternedInput<&[u8]>, e
         for pos in old..(old + CONTEXT).min(input.before.len() as u32) {
             hunk.lines.push(Line {
                 kind: LineKind::Context,
-                text: text(input.before[pos as usize]),
+                text: text(input.before[pos as usize])?,
             });
         }
         if input.before.is_empty() {
@@ -160,6 +170,7 @@ fn append_hunks(result: &mut Diff, limit: usize, input: &InternedInput<&[u8]>, e
         }
         result.hunks.push(hunk);
     }
+    Ok(())
 }
 
 /// Project the raw header without walking or caching its parents.
@@ -177,16 +188,20 @@ pub fn brief(repo: &Repository, key: Repo, id: ObjectId) -> Result<CommitBrief> 
             .parent_ids()
             .map(|p| CommitId(p.to_string()))
             .collect(),
-        title: message.title.to_string(),
-        body: message.body.unwrap_or_default().to_string(),
-        author: format!("{} <{}>", author.name, author.email),
-        committer: format!("{} <{}>", committer.name, committer.email),
+        title: from_utf8(message.title)?.to_owned(),
+        body: from_utf8(message.body.unwrap_or_default())?.to_owned(),
+        author: format!("{} <{}>", from_utf8(author.name)?, from_utf8(author.email)?),
+        committer: format!(
+            "{} <{}>",
+            from_utf8(committer.name)?,
+            from_utf8(committer.email)?
+        ),
         authored_at: Time::from_seconds(author.time()?.seconds)?,
         committed_at: Time::from_seconds(committer.time()?.seconds)?,
         co_authors: decoded
             .co_authored_by_trailers()
-            .map(|trailer| trailer.value.to_string())
-            .collect(),
+            .map(|trailer| from_utf8(&trailer.value).map(str::to_owned))
+            .collect::<std::result::Result<_, _>>()?,
         trailer_change: match ids.as_slice() {
             [one] => Some(ChangeId(one.clone())),
             _ => None,

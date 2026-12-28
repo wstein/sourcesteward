@@ -241,3 +241,68 @@ fn shallow_boundary_is_unknown_even_if_the_parent_object_is_present_then_can_be_
     assert_eq!(now["from"], base.to_string());
     assert_eq!(now["files"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn undecodable_headers_are_not_returned_as_other_people_or_messages() {
+    let fx = Fx::new();
+    let tip = fx.commit(None, &[], "root");
+    let repo = fx.repo();
+    let mut entry = repo
+        .find_commit(tip)
+        .unwrap()
+        .decode()
+        .unwrap()
+        .into_owned()
+        .unwrap();
+    let clean = entry.clone();
+    for field in ["title", "body", "author", "committer", "co-author"] {
+        entry = clean.clone();
+        match field {
+            "title" => entry.message = b"label-\xff\n".as_slice().into(),
+            "body" => entry.message = b"subject\n\ntext-\xfe\n".as_slice().into(),
+            "author" => entry.author.name = b"a\xff".as_slice().into(),
+            "committer" => entry.committer.email = b"b\xff@e".as_slice().into(),
+            _ => {
+                entry.message = b"subject\n\nCo-authored-by: J\xff <j@example.org>\n"
+                    .as_slice()
+                    .into()
+            }
+        }
+        let id = repo.write_object(&entry).unwrap().detach();
+        assert!(
+            inspection::brief(&repo, stw_model::Repo(".".into()), id).is_err(),
+            "{field}"
+        );
+        assert!(
+            inspection::commit(&repo, stw_model::Repo(".".into()), id).is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn unreadable_hunk_text_is_never_replaced_in_a_complete_diff() {
+    let fx = Fx::new();
+    let root = fx.commit(None, &[("file", Some("hi\n"))], "root");
+    let middle = fx.commit_bytes_path(root, b"broken", b"a\xff\n");
+    let tip = fx.commit(
+        Some(middle),
+        &[("aaa", Some("real �\n")), ("zzz", Some("later\n"))],
+        "edit",
+    );
+    let repo = fx.repo();
+    let report = value(inspection::diff(&repo, Some(root), tip, 8).unwrap());
+    assert_eq!(report["cut"], true);
+    assert_eq!(report["hunks"].as_array().unwrap().len(), 1);
+    assert_eq!(report["hunks"][0]["lines"][0]["text"], "real �\n");
+    assert_eq!(file(&report, "zzz")["added"], 1);
+    let binary = file(&report, "broken");
+    assert_eq!(binary["binary"], false);
+    assert_eq!(binary["added"], 1);
+    assert_eq!(
+        binary["new"],
+        repo.write_blob(b"a\xff\n").unwrap().to_string()
+    );
+    let commit = value(inspection::commit(&repo, stw_model::Repo(".".into()), middle).unwrap());
+    assert_eq!(file(&report, "broken"), file(&commit, "broken"));
+}
