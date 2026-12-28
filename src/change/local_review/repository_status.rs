@@ -13,6 +13,7 @@ use crate::change::{
     trailer,
 };
 use crate::git_runner::{self, Hex40, Op};
+use crate::status::Prediction;
 
 const MAX_ITEMS: usize = 100;
 const _: () = assert!(MAX_ITEMS <= u128::BITS as usize);
@@ -193,24 +194,9 @@ pub(super) fn size(ctx: &Ctx, change: &Change) -> stw_model::Known<stw_model::ch
     }
 }
 
-pub(super) fn display_hotspot_path(path: &[u8]) -> String {
-    if let Ok(text) = std::str::from_utf8(path) {
-        return crate::github::reads::escape_untrusted(text, usize::MAX).0;
-    }
-    let mut escaped = String::new();
-    for &byte in path {
-        match byte {
-            b'\\' => escaped.push_str("\\\\"),
-            b' '..=b'~' => escaped.push(char::from(byte)),
-            _ => escaped.push_str(&format!("\\x{byte:02x}")),
-        }
-    }
-    escaped
-}
-
 /// Up to MAX_ITEMS verified ranges contribute one bit each. Directory counts
 /// are unions of the touching Changes, never sums of the child file counts.
-fn predictions(files: BTreeMap<Vec<u8>, u128>, partial: bool) -> Vec<Value> {
+fn predictions(files: BTreeMap<Vec<u8>, u128>, partial: bool) -> Vec<Prediction> {
     let mut candidates = Vec::new();
     let mut directories = BTreeMap::<Vec<u8>, (usize, u128)>::new();
     for (path, changes) in files {
@@ -238,16 +224,10 @@ fn predictions(files: BTreeMap<Vec<u8>, u128>, partial: bool) -> Vec<Value> {
     candidates
         .into_iter()
         .take(crate::status::MAX_PREDICTIONS)
-        .map(|(count, _, path)| {
-            let mut prediction = json!({
-                "path": display_hotspot_path(&path),
-                "count": count,
-                "kind": "predicted"
-            });
-            if partial {
-                prediction["partial"] = json!(true);
-            }
-            prediction
+        .map(|(count, _, path)| Prediction {
+            path,
+            count: count as usize,
+            partial,
         })
         .collect()
 }
@@ -358,7 +338,7 @@ pub(crate) fn open_changes(
     head: Option<ObjectId>,
     upstream: Option<ObjectId>,
     shared_deadline: Option<Instant>,
-) -> (Value, Vec<Value>) {
+) -> (Value, Vec<Prediction>) {
     let deadline =
         (Instant::now() + BUDGET).min(shared_deadline.unwrap_or_else(|| Instant::now() + BUDGET));
     let Ok(ctx) = Ctx::open_for_status(path) else {

@@ -63,12 +63,15 @@ impl FilePath {
         } else {
             path
         };
+        Self::from_bytes(path.as_os_str().as_encoded_bytes())
+    }
+
+    /// Keep a relative path from a Git record, including directory markers.
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        let path = String::from_utf8_lossy(bytes);
         Self {
-            path: path.to_string_lossy().into_owned(),
-            path_bytes: path
-                .to_str()
-                .is_none()
-                .then(|| STANDARD.encode(path.as_os_str().as_encoded_bytes())),
+            path_bytes: matches!(path, std::borrow::Cow::Owned(_)).then(|| STANDARD.encode(bytes)),
+            path: path.into_owned(),
         }
     }
 }

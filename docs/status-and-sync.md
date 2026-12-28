@@ -448,7 +448,9 @@ at equal counts). Predictions use the same verified net saved ranges. Both
 paths of a rename participate, and a containing directory is eligible only
 when at least two of its immediate files qualify. Directory counts are the
 union of the Changes touching those files. Each item has `path` (directories
-end in `/`), `count`, `kind: "predicted"` and the boolean `partial`. Unavailable ranges contribute
+end in `/`), `count`, `kind: "predicted"` and the boolean `partial`. JSON preserves file names, including
+line breaks and backslashes. For a non-UTF-8 path, decode `path_bytes` as Base64 to get the original bytes.
+The terminal escapes these names. Unavailable ranges contribute
 nothing. When rows or net diffs are missing (not: only changed files unread),
 overlaps can be omitted; each prediction then carries `partial: true` and its
 text line ends in `(partial)`. Text shows at most three prediction lines across

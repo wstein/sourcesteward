@@ -5094,7 +5094,7 @@ fn a_carry_proof_is_accepted_only_as_written_and_only_on_a_carry() {
     });
 }
 
-fn hotspot_change(repo: &Path, paths: &[&str]) -> (String, std::path::PathBuf) {
+fn hotspot_change(repo: &Path, paths: &[impl AsRef<Path>]) -> (String, std::path::PathBuf) {
     let (id, worktree) = start(repo);
     for path in paths {
         let path = worktree.join(path);
@@ -5127,6 +5127,60 @@ fn predicted(repo: &Path) -> Value {
     serde_json::from_str::<Value>(&hotspot_status(repo, true)).unwrap()["data"]["repos"][0]
         ["hotspots"]
         .clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn predicted_hotspot_paths_keep_line_breaks_and_escape_only_in_text() {
+    let fx = fixture();
+    let paths = ["src/line\nname", "src/line\\nname"];
+    hotspot_change(&fx.path, &paths);
+    hotspot_change(&fx.path, &paths);
+    let list = predicted(&fx.path);
+    for (row, path) in list
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(paths.iter().chain(["src/"].iter()))
+    {
+        assert_eq!(row["path"], *path, "{row}");
+        assert!(row.get("path_bytes").is_none(), "{row}");
+    }
+    assert_eq!(list.as_array().unwrap().len(), 3);
+    let text = hotspot_status(&fx.path, false);
+    assert!(text.contains("Prediction: src/line\\nname · 2"), "{text}");
+    assert!(text.contains("Prediction: src/line\\\\nname · 2"), "{text}");
+    assert!(!text.contains(paths[0]), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn predicted_hotspot_paths_keep_distinct_non_utf8_file_and_directory_bytes() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use std::os::unix::ffi::OsStrExt;
+    let fx = fixture();
+    let paths = [b"src/\xff/\xfe".as_slice(), b"src/\xff/\xff".as_slice()];
+    let names = paths.map(std::ffi::OsStr::from_bytes);
+    hotspot_change(&fx.path, &names);
+    hotspot_change(&fx.path, &names);
+    let report: Value = serde_json::from_str(&hotspot_status(&fx.path, true)).unwrap();
+    crate::repositories::cli::validate_status(&report);
+    let list = report["data"]["repos"][0]["hotspots"].as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    for (row, bytes) in list
+        .iter()
+        .zip(paths.into_iter().chain([b"src/\xff/".as_slice()]))
+    {
+        assert_eq!(
+            row["path"],
+            String::from_utf8_lossy(bytes).as_ref(),
+            "{row}"
+        );
+        assert_eq!(row["path_bytes"], STANDARD.encode(bytes), "{row}");
+    }
+    let text = hotspot_status(&fx.path, false);
+    assert!(text.contains("Prediction: src/\\xff/\\xfe · 2"), "{text}");
+    assert!(text.contains("Prediction: src/\\xff/\\xff · 2"), "{text}");
 }
 
 #[test]

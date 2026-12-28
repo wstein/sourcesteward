@@ -182,6 +182,17 @@ fn trees(s: &RepoStatus, main: &Path) -> Vec<Value> {
         .collect()
 }
 
+fn hotspot(item: &Prediction) -> wire::Hotspot {
+    let FilePath { path, path_bytes } = FilePath::from_bytes(&item.path);
+    wire::Hotspot {
+        path,
+        path_bytes,
+        count: item.count,
+        kind: "predicted".into(),
+        partial: item.partial,
+    }
+}
+
 fn attention(s: &RepoStatus) -> Vec<String> {
     let mut result = Vec::new();
     for code in reasons(s) {
@@ -275,7 +286,7 @@ fn repo_row(
         "default_branch":default,"head":{"ref":branch,"commit":s.facts.head.map(|oid|oid.to_string())},"upstream":upstream,
         "files":files(s),"changes":{"total":open["count"],"phases":open["phases"].as_object().cloned().unwrap_or_default(),"items":items,"landed_unpushed":landed},
         "counts":counters(&counts_of(s),reason,Some(s)),"worktrees":trees(s,&main),
-        "hotspots":s.hotspots.iter().map(|h|json!({"path":h["path"],"count":h["count"],"kind":h["kind"],"partial":h["partial"]==true})).collect::<Vec<_>>(),
+        "hotspots":s.hotspots.iter().map(hotspot).collect::<Vec<_>>(),
         "git_operation":s.op,"gitlink":s.pin.as_ref().map(|commit|json!({"commit":commit,"state":s.pinstate.unwrap_or("diverged-or-unknown")})),
         "fetch":s.fetch.json(),"oplog_hooks":s.oplog_hooks.as_ref().map(hooks_json),
         "broken_refs":s.broken_refs.iter().map(ref_health::Broken::json).collect::<Vec<_>>(),"cleared_refs":s.cleared_refs,

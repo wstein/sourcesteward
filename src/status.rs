@@ -757,6 +757,14 @@ pub fn worktree_list(
     v
 }
 
+/// Keep the Git path as bytes until the output format is chosen.
+#[derive(Clone, Debug)]
+pub struct Prediction {
+    pub path: Vec<u8>,
+    pub count: usize,
+    pub partial: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct RepoStatus {
     pub name: String,
@@ -774,7 +782,7 @@ pub struct RepoStatus {
     pub open_changes: Value,
     /// Every worktree of the repository with its kind and whether it is shown (null when not read).
     pub worktrees_report: Value,
-    pub hotspots: Vec<Value>,
+    pub hotspots: Vec<Prediction>,
     pub stash: usize,
     pub edits: Vec<Value>,
     pub op: Option<&'static str>,
@@ -2218,17 +2226,26 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
 
 pub(crate) const MAX_PREDICTIONS: usize = 3;
 
-pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Value], remaining: &mut usize) {
+fn display_hotspot_path(path: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(path) {
+        return crate::github::reads::escape_untrusted(text, usize::MAX).0;
+    }
+    let mut escaped = String::new();
+    for &byte in path {
+        match byte {
+            b'\\' => escaped.push_str("\\\\"),
+            b' '..=b'~' => escaped.push(char::from(byte)),
+            _ => escaped.push_str(&format!("\\x{byte:02x}")),
+        }
+    }
+    escaped
+}
+
+pub(crate) fn render_hotspots(out: &mut String, hotspots: &[Prediction], remaining: &mut usize) {
     for hotspot in hotspots.iter().take(*remaining) {
-        let (Some(path), Some(count)) = (hotspot["path"].as_str(), hotspot["count"].as_u64())
-        else {
-            continue;
-        };
-        let partial = if hotspot["partial"] == true {
-            " (partial)"
-        } else {
-            ""
-        };
+        let path = display_hotspot_path(&hotspot.path);
+        let count = hotspot.count;
+        let partial = if hotspot.partial { " (partial)" } else { "" };
         out.push_str(&format!(
             "    Prediction: {path} · {count} open Changes{partial}\n"
         ));
