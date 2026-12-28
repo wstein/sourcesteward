@@ -138,6 +138,27 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
         result["data"]["items"][0]["changes"][0]["finding"]["id"],
         format!("{id}/1#c1")
     );
+    let full = result["data"]["items"][0]["changes"][0]["finding"]["id"]
+        .as_str()
+        .unwrap();
+    let wrong = format!("{id}/2#c1");
+    assert_eq!(
+        review(
+            &fx.path,
+            "terra-1",
+            &[
+                "resolve",
+                "--head",
+                &head,
+                &wrong,
+                "--resolved",
+                "--by-head",
+                &head
+            ],
+            1
+        )["error"]["code"],
+        "unknown-comment"
+    );
     assert_eq!(
         git(&fx.path, &["ls-tree", "--name-only", &meta]),
         "comments.json"
@@ -165,7 +186,7 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
             "resolve",
             "--head",
             &head,
-            "c1",
+            full,
             "--resolved",
             "--by-head",
             &head,
@@ -366,6 +387,13 @@ fn local_review_roundtrip_with_exact_model_and_finding() {
     );
     assert_eq!(fs::read(fx.path.join(".git/config")).unwrap(), config);
     assert_eq!(git(&fx.path, &["rev-parse", "HEAD"]), base);
+    let mut reply = comment.to_vec();
+    reply.extend(["--reply-to", full]);
+    let response = review(&fx.path, "sol-1", &reply, 0);
+    assert_eq!(
+        response["data"]["items"][0]["changes"][0]["finding"]["reply_to"], full,
+        "{response}"
+    );
 }
 
 #[test]
@@ -5263,7 +5291,10 @@ mod follow_up_author {
             entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["change"],
             b
         );
-        assert_eq!(entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["by"], "terra-2");
+        assert_eq!(
+            entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["by"],
+            "terra-2"
+        );
         let status = review(&fx.path, "terra-1", &["status", &a], 0);
         let ps = &status["data"]["items"][0]["patch_sets"][0];
         assert_eq!(ps["findings"].as_array().unwrap().len(), 1);
@@ -5359,7 +5390,10 @@ mod follow_up_author {
             entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["change"],
             b
         );
-        assert_eq!(entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["by"], "terra-2");
+        assert_eq!(
+            entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["by"],
+            "terra-2"
+        );
     }
 
     #[test]
@@ -5479,7 +5513,10 @@ mod follow_up_author {
             entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["change"],
             built
         );
-        assert_eq!(entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["by"], "terra-3");
+        assert_eq!(
+            entry["data"]["items"][0]["changes"][0]["finding"]["resolution"]["by"],
+            "terra-3"
+        );
     }
 }
 

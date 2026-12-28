@@ -568,6 +568,9 @@ impl Command {
                 ..
             } => {
                 let (subject, ps) = for_head(ctx, &head)?;
+                let prefix = format!("{}/{}#", subject.change.id, ps.number);
+                let reply_to =
+                    reply_to.map(|key| key.strip_prefix(&prefix).unwrap_or(&key).to_owned());
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
                 let base = actionable_base(&review, ps)?;
@@ -623,6 +626,8 @@ impl Command {
                     _ => return Err(Issue::new(2, "usage", "--by-change requires --by-head")),
                 };
                 let (subject, ps) = for_head(ctx, &head)?;
+                let prefix = format!("{}/{}#", subject.change.id, ps.number);
+                let id = id.strip_prefix(&prefix).unwrap_or(&id).to_owned();
                 let history = load(&subject)?;
                 let review = Review::from_subject(ctx, &subject, &history)?;
                 let base = requested_base(&review, ps)?;
