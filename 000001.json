@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "skip": true
+  },
+  "commits": [
+    "e2121f8c891545e550a524679f0fbfa9b50b7c68",
+    "2f817ed9092972ebf856971b42583efd00bab434"
+  ],
+  "head": "e2121f8c891545e550a524679f0fbfa9b50b7c68",
+  "id": "WV85AAB2GH0P3",
+  "review": {
+    "head": "e2121f8c891545e550a524679f0fbfa9b50b7c68",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
