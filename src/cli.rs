@@ -720,6 +720,53 @@ mod next_command_tests {
         }
     }
 
+    fn undo_command_examples(syntax: &syn::File) -> Vec<String> {
+        let implementation = syntax.items.iter().find_map(|item| match item {
+            syn::Item::Impl(item) if matches!(item.self_ty.as_ref(), syn::Type::Path(path) if path.path.is_ident("Cmd")) => Some(item),
+            _ => None,
+        }).expect("undo Cmd implementation not found");
+        let method = implementation
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::ImplItem::Fn(method) if method.sig.ident == "name" => Some(method),
+                _ => None,
+            })
+            .expect("undo Cmd::name not found");
+        let arms = match method.block.stmts.as_slice() {
+            [syn::Stmt::Expr(syn::Expr::Match(value), None)] => &value.arms,
+            _ => panic!("undo Cmd::name must expose its command names"),
+        };
+        let mut variants = std::collections::BTreeSet::new();
+        let mut commands = Vec::new();
+        for arm in arms {
+            let syn::Pat::Path(path) = &arm.pat else {
+                panic!("unsupported undo command pattern")
+            };
+            let variant = path
+                .path
+                .segments
+                .last()
+                .expect("empty undo command pattern")
+                .ident
+                .to_string();
+            assert!(variants.insert(variant), "duplicate undo command pattern");
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(name),
+                ..
+            }) = arm.body.as_ref()
+            else {
+                panic!("undo command name must be a string literal")
+            };
+            commands.push(format!("stw {}", name.value()));
+        }
+        assert!(
+            variants.contains("Undo") && variants.contains("Redo"),
+            "undo and redo must both be checked"
+        );
+        commands
+    }
+
     #[test]
     fn stw_hint_literals_parse_with_the_cli() {
         use syn::visit::Visit;
@@ -840,8 +887,8 @@ mod next_command_tests {
                 }
                 checked += 1;
                 if path.ends_with("undo.rs") && s == "stw {}" {
-                    for command in ["stw undo", "stw redo"] {
-                        if !next_command_parses(command) {
+                    for command in undo_command_examples(&syntax) {
+                        if !next_command_parses(&command) {
                             bad.push(format!("{}: {command}", path.display()));
                         }
                     }
@@ -884,6 +931,15 @@ mod next_command_tests {
         }
         assert!(checked > 0, "no command hints were inspected");
         assert!(bad.is_empty(), "invalid command hints:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn undo_examples_follow_the_name_producer() {
+        let source = r#"impl Cmd { fn name(self) -> &'static str { match self { Cmd::Undo => "undo", Cmd::Redo => "removed-subcommand" } } }"#;
+        let syntax = syn::parse_file(source).unwrap();
+        let examples = undo_command_examples(&syntax);
+        assert_eq!(examples, ["stw undo", "stw removed-subcommand"]);
+        assert!(!next_command_parses(&examples[1]));
     }
 
     #[test]
