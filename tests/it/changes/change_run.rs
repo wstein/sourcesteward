@@ -189,7 +189,7 @@ fn undo_takes_back_every_ref_of_a_run_and_redo_puts_them_back() {
     assert_at(&t, true);
     assert!(journal(&t.fx).join(format!("{undo}.refs.json")).exists());
     let listed = run(&t.fx.path, &["oplog", "operations"], None, 0);
-    let listed = listed["data"]["operations"].as_array().unwrap();
+    let listed = listed["data"]["items"].as_array().unwrap();
     for kind in ["stand", "meta", "branch"] {
         assert!(
             listed.iter().any(|op| op["refs"]

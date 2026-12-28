@@ -101,6 +101,16 @@ pub(super) fn report(
     let key = Repo(crate::oplog::repo_key(&common));
     let mut notices = Vec::new();
     let mut items = Vec::new();
+    if shown.len() < records.len() {
+        notices.push(Notice {
+            code: "operation-limit".into(),
+            message: "Only the newest operations were requested.".into(),
+            source: "journal".into(),
+            repos: vec![key.clone()],
+            changes: vec![],
+            count: Some((records.len() - shown.len()) as u64),
+        });
+    }
     for record in shown {
         match project(record, records, &common, &key) {
             Some(item) => {
@@ -136,13 +146,15 @@ pub(super) fn report(
             count: Some(1),
         });
     }
+    items.sort_by(|a, b| a.id.0.cmp(&b.id.0));
     Envelope {
         schema_version: 5,
         command: "oplog operations".into(),
-        outcome: Outcome::Shown,
+        outcome: Outcome::Listed,
         data: Some(Operations {
-            operations: items,
-            total: records.len(),
+            items,
+            next_cursor: None,
+            total: Some((records.len() + damaged.len()) as u64),
         }),
         writes: vec![],
         operation: None,
@@ -213,9 +225,9 @@ mod tests {
             std::slice::from_ref(&record),
             &[],
         );
-        let item = &v["data"]["operations"][0];
+        let item = &v["data"]["items"][0];
         assert_eq!(v["schema_version"], 5);
-        assert_eq!(v["outcome"], "shown");
+        assert_eq!(v["outcome"], "listed");
         assert_eq!(v["data"]["total"], 1);
         assert_eq!(item["repo"], ".");
         assert!(item["worktree"].is_null());
@@ -246,9 +258,9 @@ mod tests {
             std::slice::from_ref(&missing),
             &[],
         );
-        assert!(v["data"]["operations"][0]["at"].is_null());
+        assert!(v["data"]["items"][0]["at"].is_null());
         assert_eq!(
-            v["data"]["operations"][0]["by"],
+            v["data"]["items"][0]["by"],
             json!({"state":"unknown","reason":"not-recorded"})
         );
         assert_eq!(v["notices"][0]["code"], "time-unknown");
@@ -258,8 +270,8 @@ mod tests {
             std::slice::from_ref(&missing),
             &["damaged record".into()],
         );
-        assert_eq!(v["data"]["total"], 1);
-        assert_eq!(v["data"]["operations"], json!([]));
+        assert_eq!(v["data"]["total"], 2);
+        assert_eq!(v["data"]["items"], json!([]));
         assert_eq!(v["notices"][0]["code"], "journal-record-invalid");
         assert_eq!(v["notices"][1]["code"], "journal-record-damaged");
     }
@@ -274,10 +286,7 @@ mod tests {
             std::slice::from_ref(&operation),
             &[],
         );
-        assert_eq!(
-            v["data"]["operations"][0]["at"],
-            "2026-11-11T12:54:56.000001Z"
-        );
+        assert_eq!(v["data"]["items"][0]["at"], "2026-11-11T12:54:56.000001Z");
         assert_eq!(v["notices"], json!([]));
     }
 

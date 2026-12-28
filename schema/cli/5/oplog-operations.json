@@ -293,26 +293,6 @@
     "OperationId": {
       "type": "string"
     },
-    "Operations": {
-      "properties": {
-        "operations": {
-          "items": {
-            "$ref": "#/$defs/Operation"
-          },
-          "type": "array"
-        },
-        "total": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "operations",
-        "total"
-      ],
-      "type": "object"
-    },
     "Outcome": {
       "examples": [
         "done",
@@ -326,6 +306,36 @@
         "failed"
       ],
       "type": "string"
+    },
+    "Page": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Operation"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "total"
+      ],
+      "type": "object"
     },
     "Reason": {
       "examples": [
@@ -375,7 +385,7 @@
     "data": {
       "anyOf": [
         {
-          "$ref": "#/$defs/Operations"
+          "$ref": "#/$defs/Page"
         },
         {
           "type": "null"

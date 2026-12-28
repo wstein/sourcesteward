@@ -275,7 +275,7 @@ fn the_operations_listing_names_operations_and_marks_the_undone_one() {
     assert_eq!(j["schema_version"], 5);
     assert_eq!(j["command"], "oplog operations");
     assert_eq!(j["data"]["total"], 2);
-    let ops = j["data"]["operations"].as_array().unwrap();
+    let ops = j["data"]["items"].as_array().unwrap();
     assert_eq!(ops.len(), 2);
     assert_eq!(ops[0]["id"], id);
     assert_eq!(ops[1]["id"], ops[0]["undone_by"]);

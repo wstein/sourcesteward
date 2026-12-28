@@ -106,9 +106,10 @@ fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
     let doc = json(&out);
     assert_eq!(doc["schema_version"], 5);
     assert_eq!(doc["command"], "oplog operations");
-    assert_eq!(doc["outcome"], "shown");
+    assert_eq!(doc["outcome"], "listed");
     assert_eq!(doc["data"]["total"], 3);
-    let operation = &doc["data"]["operations"][0];
+    assert!(doc["data"]["next_cursor"].is_null());
+    let operation = &doc["data"]["items"][0];
     assert_eq!(operation["id"], extended);
     assert_eq!(operation["repo"], ".");
     assert_eq!(operation["worktree"], ".");
@@ -122,7 +123,7 @@ fn mixed_id_widths_are_loaded_and_listed_in_record_order() {
     assert!(operation.get("yours").is_none());
     assert!(operation["undo_of"].is_null());
     assert!(operation["undone_by"].is_null());
-    assert_eq!(doc["data"]["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["data"]["items"].as_array().unwrap().len(), 1);
     assert_eq!(doc["writes"], serde_json::json!([]));
 
     // Empty records let the dry-run test name resolution without any ref changes.
