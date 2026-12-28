@@ -22,6 +22,15 @@
             }
           ]
         },
+        "files": {
+          "type": "string"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ref": {
           "$ref": "#/$defs/RefName"
         },
@@ -32,6 +41,8 @@
       "required": [
         "after",
         "before",
+        "files",
+        "kind",
         "ref",
         "state"
       ],
@@ -197,6 +208,12 @@
           "type": "null"
         }
       ]
+    },
+    "worktree": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -211,7 +228,8 @@
     "repo",
     "state",
     "undo_of",
-    "undone_by"
+    "undone_by",
+    "worktree"
   ],
   "title": "Operation",
   "type": "object"

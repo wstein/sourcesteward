@@ -128,6 +128,13 @@ fn operation_and_step_schemas_keep_scope_sources_and_undo_links_explicit() {
     let operation = check("model/1/operation.json");
     let step = check("model/1/step.json");
     let mut op = json!({"id":"undo-20261227T110400Z-0c11aa93d2f7","repo":".","command":"undo","args":["undo"],"at":"2026-12-27T11:04:00Z","by":{"state":"unknown","reason":"not-recorded"},"state":"completed","refs":[],"can_undo":"already-undone","undone_by":null,"undo_of":"stack-20261227T110000Z-0c11aa9322aa","notes":[]});
+    op["worktree"] = json!(".");
+    op["refs"] = json!([{"ref":"refs/heads/topic","before":"abc","after":"def","state":"completed","files":"moved","kind":null}]);
+    for key in ["files", "kind"] {
+        let field = op["refs"][0].as_object_mut().unwrap().remove(key).unwrap();
+        assert!(!operation.is_valid(&op), "missing {key}");
+        op["refs"][0][key] = field;
+    }
     assert!(operation.is_valid(&op));
     op.as_object_mut().unwrap().remove("by");
     assert!(!operation.is_valid(&op));

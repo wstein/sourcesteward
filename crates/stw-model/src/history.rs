@@ -12,11 +12,11 @@ pub enum State {
 }
 
 record!(ChangedRef {
-    r#ref:RefName,before:Option<CommitId>,after:Option<CommitId>,state:State
+    r#ref:RefName,before:Option<CommitId>,after:Option<CommitId>,state:State,files:String,kind:Option<String>
 });
 
 record!(Operation {
-    id:OperationId, repo:Repo, command:String, args:Vec<String>,at:Time,by:Known<String>,
+    id:OperationId, repo:Repo, worktree:Option<String>, command:String, args:Vec<String>,at:Time,by:Known<String>,
     state:State, refs:Vec<ChangedRef>,can_undo:String,undone_by:Option<OperationId>,
     undo_of:Option<OperationId>,notes:Vec<String>
 });
