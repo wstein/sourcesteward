@@ -550,6 +550,7 @@ fn wait(
     let start = Instant::now();
     let mut parent = None;
     let mut seen = BTreeMap::new();
+    let mut warnings = Vec::new();
     loop {
         if let Some(signal) = stop.arrived() {
             return Err(Refusal {
@@ -561,7 +562,12 @@ fn wait(
                 )
             });
         }
-        let (messages, warnings) = load_changed(ctx, &mut seen)?;
+        let (messages, unreadable) = load_changed(ctx, &mut seen)?;
+        for warning in unreadable {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
         if parent.is_none() {
             if let Some(typed) = reply_to {
                 parent = Some(find(&messages, typed)?.id.clone());
@@ -869,6 +875,62 @@ mod tests {
         assert_eq!(pauses.len(), 1);
         assert!(pauses[0] >= Duration::from_millis(500));
         assert_eq!(result.err().unwrap().code, "failed");
+    }
+
+    #[test]
+    fn wait_keeps_unreadable_record_warnings_until_the_match() {
+        let dir = tempfile::tempdir().unwrap();
+        gix::init(dir.path()).unwrap();
+        let ctx = Ctx::open(dir.path()).unwrap_or_else(|e| panic!("{}", e.message));
+        let refs = ctx.common.join(PREFIX);
+        std::fs::create_dir_all(&refs).unwrap();
+        let tip = ctx.repo.write_blob(b"invalid".as_slice()).unwrap();
+        std::fs::write(refs.join("K7M39QW2X4TB0"), format!("{tip}\n")).unwrap();
+        let mut polls = 0;
+        let result = wait(
+            &ctx,
+            "reader",
+            None,
+            None,
+            Some(Duration::from_secs(5)),
+            |_| {
+                polls += 1;
+                if polls == 2 {
+                    let body = br#"{"from":"writer","to":"reader","text":"arrived","at":1}"#;
+                    let tree = ctx
+                        .repo
+                        .write_object(&gix::objs::Tree {
+                            entries: vec![gix::objs::tree::Entry {
+                                mode: gix::objs::tree::EntryKind::Blob.into(),
+                                filename: "000001.json".into(),
+                                oid: ctx.repo.write_blob(body.as_slice()).unwrap().detach(),
+                            }],
+                        })
+                        .unwrap();
+                    let author = gix::actor::Signature::default();
+                    let record = ctx
+                        .repo
+                        .write_object(&gix::objs::Commit {
+                            tree: tree.detach(),
+                            author: author.clone(),
+                            committer: author,
+                            parents: Default::default(),
+                            encoding: None,
+                            message: "record".into(),
+                            extra_headers: vec![],
+                        })
+                        .unwrap();
+                    std::fs::write(refs.join("K7M39QW2X4TB1"), format!("{record}\n")).unwrap();
+                }
+            },
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(polls, 2);
+        assert!(result.text.contains("arrived"));
+        assert_eq!(
+            result.text.matches("K7M39QW2X4TB0 is unreadable").count(),
+            1
+        );
     }
 
     #[test]
