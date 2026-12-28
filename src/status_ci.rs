@@ -11,6 +11,7 @@
 //! read. A run list that was not read completely is no class at all. A token that may read the check runs but not the
 //! Actions runs still learns `red` or `pending`; `none` and `green` become `unknown` with the cause.
 //! Read-only (GET), bounded by the `Budget` of the list reads.
+use crate::error::{Class, Error};
 use std::collections::BTreeMap;
 
 use crate::github::reads::{Budget, CheckRun, Denial, Read, WorkflowRun};
@@ -54,24 +55,26 @@ impl CiMain {
 fn whole<T>(what: &str, r: Read<T>) -> Result<Vec<T>, Gap> {
     match r {
         Read::Observed(o) if o.incomplete.is_none() => Ok(o.items),
-        Read::Observed(o) => Err(Gap::Other(format!(
+        Read::Observed(o) => Err(Gap::Other(Error::github(format!(
             "{what} read incompletely ({})",
             o.incomplete.unwrap_or_default()
-        ))),
+        )))),
         Read::Denied {
             kind: Denial::Forbidden,
             ..
         } => Err(Gap::Forbidden),
-        Read::Denied { message, .. } => Err(Gap::Other(message)),
-        Read::NotFound => Err(Gap::Other(format!("{what}: not found"))),
-        Read::Failed(m) => Err(Gap::Other(m)),
+        Read::Denied { kind, message, .. } => {
+            Err(Gap::Other(Error::github_class(kind.class(), message)))
+        }
+        Read::NotFound => Err(Gap::Other(Error::github(format!("{what}: not found")))),
+        Read::Failed(m) => Err(Gap::Other(Error::github(m))),
     }
 }
 
 /// Why a list is missing: the token may not read it (the one case that has a fallback) or something else.
 enum Gap {
     Forbidden,
-    Other(String),
+    Other(Error),
 }
 
 /// The newest run of every workflow and event of `sha`, as the check runs the classification takes. Runs of another
@@ -170,7 +173,7 @@ pub(crate) fn with_runs(
 /// Read the CI of the default branch of `slug`. The `Err` is the cause for the notice, already cut to one line.
 pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
     let (branch, head) = c.default_branch_head(slug).map_err(|e| e.to_string())?;
-    let (class, source, listed) = read_class(c, slug, &head)?;
+    let (class, source, listed) = read_class(c, slug, &head).map_err(|e| e.to_string())?;
     let listed = match listed {
         Some(runs) => Some(runs),
         None => {
@@ -180,7 +183,7 @@ pub fn read_ci_main(c: &Client, slug: &str) -> Result<CiMain, String> {
             match whole("Actions runs", actions) {
                 Ok(runs) => Some(runs),
                 Err(Gap::Forbidden) => None,
-                Err(Gap::Other(m)) => return Err(m),
+                Err(Gap::Other(m)) => return Err(m.to_string()),
             }
         }
     };
@@ -215,39 +218,42 @@ pub(crate) fn read_class(
     c: &Client,
     slug: &str,
     sha: &str,
-) -> Result<(&'static str, &'static str, Option<Vec<WorkflowRun>>), String> {
+) -> Result<(&'static str, &'static str, Option<Vec<WorkflowRun>>), Error> {
     let mut listed = None;
     let budget = Budget::default();
-    let direct = c
-        .check_runs(slug, sha, &budget)
-        .map_err(|e| e.to_string())?;
+    let direct = c.check_runs(slug, sha, &budget)?;
     let (runs, source) = match whole("check runs", direct) {
         Ok(runs) => (runs, VIA_CHECK_RUNS),
         Err(Gap::Other(m)) => return Err(m),
         Err(Gap::Forbidden) => {
-            let actions = c
-                .workflow_runs(slug, sha, &budget)
-                .map_err(|e| e.to_string())?;
+            let actions = c.workflow_runs(slug, sha, &budget)?;
             match whole("Actions runs", actions) {
                 Ok(runs) => {
                     let latest = latest_runs(&runs, sha);
                     listed = Some(runs);
                     (latest, VIA_ACTIONS_RUNS)
                 }
-                Err(Gap::Forbidden) => return Err(NEEDS_RIGHTS.into()),
+                Err(Gap::Forbidden) => {
+                    return Err(Error::github_class(Class::Forbidden, NEEDS_RIGHTS))
+                }
                 Err(Gap::Other(m)) => return Err(m),
             }
         }
     };
-    let statuses = c
-        .commit_statuses(slug, sha, &budget)
-        .map_err(|e| e.to_string())?;
+    let statuses = c.commit_statuses(slug, sha, &budget)?;
     let statuses = match whole("commit statuses", statuses) {
         Ok(s) => s,
         Err(Gap::Forbidden) => {
-            return Err("forbidden: the token cannot read commit statuses".into())
+            return Err(Error::github_class(
+                Class::Forbidden,
+                "forbidden: the token cannot read commit statuses",
+            ))
         }
         Err(Gap::Other(m)) => return Err(m),
     };
-    Ok((check_class(&runs, &statuses)?, source, listed))
+    Ok((
+        check_class(&runs, &statuses).map_err(Error::github)?,
+        source,
+        listed,
+    ))
 }

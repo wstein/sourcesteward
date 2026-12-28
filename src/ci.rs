@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use crate::error::{Class, Error};
 use crate::github::reads::{Budget, Job, Read, WorkflowRun, BRANCH_RUN_PAGES};
 use crate::github::{parse_utc, Client};
 use crate::status_ci::{counts, current_runs, read_class, with_runs};
@@ -121,13 +122,23 @@ struct Listed {
     truncated: Option<String>,
 }
 
-fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Listed, String> {
-    let branch = c.default_branch(slug).map_err(|e| e.to_string())?;
-    let read = c
-        .branch_runs(slug, &branch, |runs| {
-            tested(runs, &branch, true).len() >= ask.limit
-        })
-        .map_err(|e| e.to_string())?;
+fn read_reason(class: Class) -> stw_model::Reason {
+    use stw_model::Reason;
+    match class {
+        Class::Timeout => Reason::TimeBudget,
+        Class::Unauthorized => Reason::Unauthorized,
+        Class::Forbidden => Reason::Forbidden,
+        Class::RateLimited => Reason::RateLimited,
+        Class::Unreadable => Reason::Unreadable,
+        _ => Reason::Failed,
+    }
+}
+
+fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Listed, Error> {
+    let branch = c.default_branch(slug)?;
+    let read = c.branch_runs(slug, &branch, |runs| {
+        tested(runs, &branch, true).len() >= ask.limit
+    })?;
     let mut tested = tested(&read.runs, &branch, read.more);
     let bound = (read.more && tested.len() < ask.limit).then(|| {
         format!(
@@ -140,7 +151,7 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
         .map(|total| format!("total_count is {total}, {} runs were read", read.runs.len()));
     let truncated = bound.or(short);
     if let (true, Some(why)) = (tested.is_empty(), &truncated) {
-        return Err(format!("no commit is complete: {why}"));
+        return Err(Error::github(format!("no commit is complete: {why}")));
     }
     tested.truncate(ask.limit);
     let ids: BTreeSet<gix::ObjectId> = tested
@@ -164,14 +175,17 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
         .map(|(sha, runs)| {
             let limited = || "not read: the rate limit is reached".to_string();
             let class = if c.rate_limited() {
-                Err(limited())
+                Err(Error::github_class(Class::RateLimited, limited()))
             } else {
                 read_class(c, slug, &sha)
-                    .and_then(|(class, source, _)| Ok((with_runs(class, &runs)?, source)))
+                    .and_then(|(class, source, _)| {
+                        with_runs(class, &runs).map(|value| (value,source)).map_err(Error::github)
+                    })
             };
+            let failure = class.as_ref().err().map(|e| read_reason(e.class()));
             let (class, source, reason) = match class {
                 Ok((class, source)) => (class, Some(source), None),
-                Err(why) => ("unknown", None, Some(why.chars().take(200).collect::<String>())),
+                Err(why) => ("unknown", None, Some(why.to_string().chars().take(200).collect::<String>())),
             };
             let workflows: Vec<Value> = runs
                 .iter()
@@ -192,7 +206,7 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
                     };
                     let (jobs, jobs_error) = match jobs {
                         Some(Ok(jobs)) => (Some(jobs.iter().map(|j| job_json(j, now, || lost(j.id))).collect::<Vec<_>>()), None),
-                        Some(Err(why)) => (None, Some(why.chars().take(200).collect::<String>())),
+                        Some(Err(why)) => (None, Some(why.to_string().chars().take(200).collect::<String>())),
                         None => (None, None),
                     };
                     // only an https page of GitHub is passed on: a viewer links it
@@ -209,7 +223,7 @@ fn commits(c: &Client, slug: &str, dir: &Path, ask: &Ask, now: i64) -> Result<Li
                 .ok()
                 .and_then(|id| changes.get(&id));
             json!({
-                "sha": sha, "class": class, "source": source, "reason": reason, "change": change,
+                "sha": sha, "class": class, "source": source, "reason": reason, "failure": failure, "change": change,
                 "workflows": workflows,
             })
         })
@@ -230,13 +244,15 @@ pub fn document(
     ask: &Ask,
     now: i64,
 ) -> Value {
+    let mut failure = None;
     let (listed, error, requests) = match (slug, client) {
         (None, _) => (None, None, 0),
         (Some(_), Err(why)) => (None, Some(why), 0),
         (Some(slug), Ok(c)) => match commits(c, slug, dir, ask, now) {
             Ok(listed) => (Some(listed), None, c.stats().requests),
             Err(why) => {
-                let why = why.chars().take(300).collect::<String>();
+                failure = Some(read_reason(why.class()));
+                let why = why.to_string().chars().take(300).collect::<String>();
                 (None, Some(why), c.stats().requests)
             }
         },
@@ -247,7 +263,7 @@ pub fn document(
     };
     json!({
         "schema_version": 1, "command": "ci", "repository": slug, "branch": branch, "read": error.is_none(),
-        "error": error, "truncated": truncated, "read_at": now, "requests": requests, "commits": list,
+        "error": error, "failure": failure, "truncated": truncated, "read_at": now, "requests": requests, "commits": list,
     })
 }
 
@@ -330,27 +346,16 @@ pub fn report(
     doc: &Value,
     repo: stw_model::Repo,
     note: Option<&str>,
-    limited: bool,
 ) -> crate::error::Result<stw_model::Envelope<stw_model::Ci>> {
     use stw_model::{Ci, Envelope, Known, Outcome, Reason, Time};
-    let reason = |message: &str| {
-        if limited || crate::github::mentions_rate_limit(message) {
-            Reason::RateLimited
-        } else if message.contains("403") || message.contains("Actions: Read") {
-            Reason::Forbidden
-        } else if message.contains("401") {
-            Reason::Unauthorized
-        } else {
-            Reason::Failed
-        }
-    };
     let mut error = None;
     let mut notices = Vec::new();
     let commits = if let Some(message) = doc["error"].as_str() {
         let why = match note {
             Some("offline") => Reason::NotRead,
             Some("no-token") => Reason::GithubNoToken,
-            _ => reason(message),
+            Some(_) => Reason::Failed,
+            None => serde_json::from_value(doc["failure"].clone())?,
         };
         if note == Some("offline") {
             notices.push(stw_model::Notice {
@@ -380,9 +385,14 @@ pub fn report(
         {
             entry["commit"] = entry.as_object_mut().unwrap().remove("sha").unwrap();
             let class = entry["class"].take();
-            let known = if let Some(message) = entry["reason"].as_str() {
+            let known = if let Some(reason) = entry
+                .as_object_mut()
+                .unwrap()
+                .remove("failure")
+                .filter(|r| !r.is_null())
+            {
                 Known::Unknown {
-                    reason: reason(message),
+                    reason: serde_json::from_value(reason)?,
                 }
             } else {
                 Known::Ok { value: class }

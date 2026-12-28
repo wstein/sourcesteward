@@ -486,7 +486,8 @@ impl Client {
         let rate = sent.as_ref().ok().and_then(|r| rate_from(r.headers()));
         self.record(path, started.elapsed(), rate);
         let mut resp = sent?;
-        if is_rate_limit(&mut resp) {
+        let limited = is_rate_limit(&mut resp);
+        if limited {
             self.note_rate_limit();
         }
         match resp.status().as_u16() {
@@ -502,7 +503,7 @@ impl Client {
                 format!("GitHub API HTTP 401 for {path}: token rejected; set a valid GH_TOKEN or log in to GitHub with gh"),
             )),
             403 => Err(Error::github_class(
-                Class::Forbidden,
+                if limited { Class::RateLimited } else { Class::Forbidden },
                 format!("GitHub API HTTP 403 for {path}: forbidden or rate limited; retry later or check the token scopes"),
             )),
             code => Err(Error::github_class(

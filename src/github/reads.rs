@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::Client;
-use crate::error::{Error, Result};
+use crate::error::{Class, Error, Result};
 
 /// Bounds of one list read.
 #[derive(Clone, Debug)]
@@ -69,6 +69,14 @@ pub enum Denial {
 }
 
 impl Denial {
+    pub(crate) fn class(self) -> Class {
+        match self {
+            Self::Unauthorized => Class::Unauthorized,
+            Self::Forbidden => Class::Forbidden,
+            Self::RateLimited => Class::RateLimited,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Denial::Unauthorized => "unauthorized",
@@ -439,6 +447,7 @@ enum Page {
     Denied(Denial, u16, String),
     NotFound,
     Failed(String),
+    Timeout(String),
 }
 
 impl Client {
@@ -448,7 +457,7 @@ impl Client {
         let path = url.trim_start_matches(self.base.as_str()).to_string();
         let timeout = match self.time_left() {
             Ok(left) => timeout.min(left),
-            Err(m) => return Page::Failed(m),
+            Err(m) => return Page::Timeout(m),
         };
         let started = Instant::now();
         let sent = self
@@ -469,10 +478,10 @@ impl Client {
         let mut resp = match sent {
             Ok(r) => r,
             Err(e) => {
-                return Page::Failed(match self.deadline_passed() {
-                    Some(total) => super::deadline_message(total),
-                    None => format!("GitHub API unreachable for {path}: {e}"),
-                })
+                return match self.deadline_passed() {
+                    Some(total) => Page::Timeout(super::deadline_message(total)),
+                    None => Page::Failed(format!("GitHub API unreachable for {path}: {e}")),
+                }
             }
         };
         let status = resp.status().as_u16();
@@ -513,6 +522,18 @@ impl Client {
         items_of: impl Fn(&Value) -> Option<&Vec<Value>>,
         parse: impl Fn(&Value, &Budget) -> Option<T>,
     ) -> Read<T> {
+        self.checked_list(path, budget, items_of, parse)
+            .unwrap_or_else(|e| Read::Failed(e.to_string()))
+    }
+
+    /// Keep a deadline typed for CI. Other consumers use the list's failure text.
+    fn checked_list<T>(
+        &self,
+        path: &str,
+        budget: &Budget,
+        items_of: impl Fn(&Value) -> Option<&Vec<Value>>,
+        parse: impl Fn(&Value, &Budget) -> Option<T>,
+    ) -> Result<Read<T>> {
         let per_page = budget.per_page.clamp(1, 100);
         let start = Instant::now();
         let mut out: Vec<T> = Vec::new();
@@ -539,7 +560,7 @@ impl Client {
             ) {
                 Page::Json(v) => v,
                 other if pages == 0 => {
-                    return match other {
+                    return Ok(match other {
                         Page::Denied(kind, status, message) => Read::Denied {
                             kind,
                             status,
@@ -547,10 +568,11 @@ impl Client {
                         },
                         Page::NotFound => Read::NotFound,
                         Page::Failed(m) => Read::Failed(m),
+                        Page::Timeout(m) => return Err(Error::github_class(Class::Timeout, m)),
                         Page::Json(_) => unreachable!(),
-                    }
+                    })
                 }
-                Page::Denied(_, _, m) | Page::Failed(m) => {
+                Page::Timeout(m) | Page::Denied(_, _, m) | Page::Failed(m) => {
                     incomplete = Some(format!("page {page}: {m}"));
                     break;
                 }
@@ -562,7 +584,7 @@ impl Client {
             let Some(items) = items_of(&v) else {
                 let m = format!("unexpected response shape on page {page}");
                 if pages == 0 {
-                    return Read::Failed(m);
+                    return Ok(Read::Failed(m));
                 }
                 incomplete = Some(m);
                 break;
@@ -588,11 +610,11 @@ impl Client {
         if incomplete.is_none() && total > seen {
             incomplete = Some(format!("total_count is {total}, {seen} were read"));
         }
-        Read::Observed(Observed {
+        Ok(Read::Observed(Observed {
             items: out,
             pages,
             incomplete,
-        })
+        }))
     }
 
     pub(super) fn check_slug(slug: &str) -> Result<()> {
@@ -644,7 +666,7 @@ impl Client {
     pub fn check_runs(&self, slug: &str, sha: &str, budget: &Budget) -> Result<Read<CheckRun>> {
         Self::check_slug(slug)?;
         Self::check_sha(sha)?;
-        Ok(self.list(
+        self.checked_list(
             &format!("/repos/{slug}/commits/{sha}/check-runs"),
             budget,
             |v| {
@@ -655,7 +677,7 @@ impl Client {
                 v["check_runs"].as_array()
             },
             parse_check_run,
-        ))
+        )
     }
 
     /// Commit statuses of one commit, newest first.
@@ -667,12 +689,12 @@ impl Client {
     ) -> Result<Read<CommitStatus>> {
         Self::check_slug(slug)?;
         Self::check_sha(sha)?;
-        Ok(self.list(
+        self.checked_list(
             &format!("/repos/{slug}/commits/{sha}/statuses"),
             budget,
             Value::as_array,
             parse_status,
-        ))
+        )
     }
 
     /// Actions runs of one commit (`actions/runs?head_sha=`), newest first as GitHub sends them, of every branch. The CI
@@ -686,7 +708,7 @@ impl Client {
     ) -> Result<Read<WorkflowRun>> {
         Self::check_slug(slug)?;
         Self::check_sha(sha)?;
-        Ok(self.list(
+        self.checked_list(
             &format!("/repos/{slug}/actions/runs?head_sha={sha}"),
             budget,
             |v| {
@@ -697,7 +719,7 @@ impl Client {
                 v["workflow_runs"].as_array()
             },
             parse_workflow_run,
-        ))
+        )
     }
 
     /// The Actions runs of a branch, newest first, page by page until `enough` says so, the list ends or
@@ -723,9 +745,14 @@ impl Client {
             let v = match self.page(&url, Duration::from_secs(30)) {
                 Page::Json(v) => v,
                 Page::Denied(Denial::Forbidden, _, m) => {
-                    return Err(Error::github(format!("{m}; it needs Actions: Read")))
+                    return Err(Error::github_class(
+                        Class::Forbidden,
+                        format!("{m}; it needs Actions: Read"),
+                    ))
                 }
-                Page::Denied(_, _, m) | Page::Failed(m) => return Err(Error::github(m)),
+                Page::Denied(kind, _, m) => return Err(Error::github_class(kind.class(), m)),
+                Page::Failed(m) => return Err(Error::github(m)),
+                Page::Timeout(m) => return Err(Error::github_class(Class::Timeout, m)),
                 Page::NotFound => return Err(Error::github("Actions runs: not found")),
             };
             let items = v["workflow_runs"]
@@ -1045,7 +1072,7 @@ impl Client {
                     message,
                 },
                 Page::NotFound => ReadOne::NotFound,
-                Page::Failed(m) => ReadOne::Failed(m),
+                Page::Failed(m) | Page::Timeout(m) => ReadOne::Failed(m),
             },
         )
     }

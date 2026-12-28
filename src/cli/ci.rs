@@ -53,7 +53,6 @@ pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
             &doc,
             crate::output::model_repo(&repository)?,
             gh.note_code(),
-            gh.client().is_some_and(|c| c.rate_limited()),
         )?;
         crate::output::print_report(&report);
     } else {

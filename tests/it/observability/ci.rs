@@ -1049,3 +1049,65 @@ fn repository_name_follows_the_main_checkout() {
     git(&sub, &["worktree", "add", "--detach", &path_str(&linked)]);
     assert_eq!(repo(&linked), "child");
 }
+
+#[test]
+fn http_errors_do_not_take_the_class_from_the_commit_id() {
+    for digits in ["403", "401"] {
+        let sha = format!("1a{digits}{}", "b".repeat(35));
+        let gh = Gh::new()
+            .runs(vec![run_of(
+                1,
+                1,
+                &sha,
+                "push",
+                "2026-11-17T10:00:00Z",
+                "completed",
+                Some("success"),
+            )])
+            .set(&format!("/commits/{sha}/check-runs"), 500, json!({}));
+        let v = doc(gh);
+        assert_eq!(v["commits"]["value"][0]["class"]["reason"], "failed", "{v}");
+    }
+}
+
+#[test]
+fn the_rate_limit_of_a_later_commit_does_not_change_an_earlier_error() {
+    let v = doc(two_commits()
+        .set(&format!("/commits/{NEW}/check-runs"), 500, json!({}))
+        .set(&format!("/commits/{OLD}/check-runs"), 429, json!({})));
+    let c = &v["commits"]["value"];
+    assert_eq!(c[0]["class"]["reason"], "failed", "{v}");
+    assert_eq!(c[1]["class"]["reason"], "rate-limited", "{v}");
+}
+
+#[test]
+fn the_overall_deadline_is_a_time_budget() {
+    use stw::{auth::TokenSource, ci, github::Client};
+    let client = Client::with_base(TOKEN.into(), TokenSource::Env, "http://127.0.0.1:0".into());
+    client.arm_deadline(std::time::Duration::ZERO);
+    let doc = ci::document(
+        std::path::Path::new("."),
+        Some("test/fixture"),
+        Ok(&client),
+        &ci::Ask {
+            limit: 1,
+            all_jobs: false,
+        },
+        0,
+    );
+    let report = ci::report(&doc, stw_model::Repo(".".into()), None).unwrap();
+    let v = serde_json::to_value(report).unwrap();
+    assert_eq!(v["data"]["commits"]["reason"], "time-budget", "{v}");
+}
+
+#[test]
+fn the_repository_response_distinguishes_rate_limits_from_missing_rights() {
+    for (body, reason) in [
+        (json!({"message":"rate limit exceeded"}), "rate-limited"),
+        (json!({"message":"denied"}), "forbidden"),
+    ] {
+        let (v, code, _) = doc_of(&status_fixture(), Gh::new().set("", 403, body), &[]);
+        assert_eq!(code, 1);
+        assert_eq!(v["commits"]["reason"], reason, "{v}");
+    }
+}
