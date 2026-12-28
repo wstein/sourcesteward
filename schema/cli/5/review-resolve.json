@@ -1,0 +1,436 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "Comment": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "finding": {
+          "$ref": "#/$defs/Finding"
+        },
+        "patch_set": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "after",
+        "base",
+        "before",
+        "change",
+        "finding",
+        "patch_set"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/FindingId"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FindingId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "state": {
+          "$ref": "#/$defs/FindingState"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "file",
+        "id",
+        "line",
+        "model",
+        "reply_to",
+        "resolution",
+        "severity",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FindingId": {
+      "type": "string"
+    },
+    "FindingState": {
+      "examples": [
+        "open",
+        "resolved",
+        "skipped",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Resolution": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "change",
+        "commit",
+        "note"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "examples": [
+        "blocking",
+        "nit",
+        "info"
+      ],
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    },
+    "UpdatedRepo": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/Comment"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "changes",
+        "dry_run",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Updates": {
+      "description": "A write always has one result per repository, including hooks with no Change.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UpdatedRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/review-resolve.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "review resolve"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Updates"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

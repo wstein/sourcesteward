@@ -1,0 +1,507 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Conflict": {
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "change",
+        "commit",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ConflictFile": {
+      "properties": {
+        "blocked_parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "damaged": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "markers": {
+          "type": "boolean"
+        },
+        "missing": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "non_regular": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "unreadable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "blocked_parent",
+        "damaged",
+        "markers",
+        "missing",
+        "non_regular",
+        "path",
+        "unreadable"
+      ],
+      "type": "object"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "LinkIssue": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Moved": {
+      "properties": {
+        "names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "names",
+        "to"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Resolve": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ConflictFile"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kept": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "left_behind": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "moved": {
+          "items": {
+            "$ref": "#/$defs/Moved"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "next_conflict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Conflict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch_set": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rerere_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "rerere_refusal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkIssue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolved_by_rerere": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "undo_worktree": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "after",
+        "base",
+        "before",
+        "change",
+        "commit",
+        "files",
+        "kept",
+        "left",
+        "left_behind",
+        "moved",
+        "next_conflict",
+        "patch_set",
+        "rerere_files",
+        "rerere_refusal",
+        "resolved_by_rerere",
+        "undo_worktree"
+      ],
+      "type": "object"
+    },
+    "UpdatedRepo": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/Resolve"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "changes",
+        "dry_run",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Updates": {
+      "description": "A write always has one result per repository, including hooks with no Change.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UpdatedRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/change-resolve.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "change resolve"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Updates"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

@@ -89,6 +89,66 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("model/1/target.json", generate::<change::Target>(false)),
         ("cli/5/change-show.json", change_show(false)),
         (
+            "cli/5/change-set.json",
+            output::<update::Updates<update::Set>>("change set", false),
+        ),
+        (
+            "cli/5/change-save.json",
+            output::<update::Updates<update::Save>>("change save", false),
+        ),
+        (
+            "cli/5/change-repair.json",
+            output::<update::Updates<update::Repair>>("change repair", false),
+        ),
+        (
+            "cli/5/change-hook-status.json",
+            output::<update::HookOutput>("change hook status", false),
+        ),
+        (
+            "cli/5/change-hook-install.json",
+            output::<update::HookOutput>("change hook install", false),
+        ),
+        (
+            "cli/5/change-hook-remove.json",
+            output::<update::HookOutput>("change hook remove", false),
+        ),
+        (
+            "cli/5/change-label.json",
+            output::<update::Updates<update::Label>>("change label", false),
+        ),
+        (
+            "cli/5/change-recover.json",
+            output::<update::Updates<update::Recover>>("change recover", false),
+        ),
+        (
+            "cli/5/change-resolve.json",
+            output::<update::Updates<update::Resolve>>("change resolve", false),
+        ),
+        (
+            "cli/5/change-reconcile.json",
+            output::<update::Reconcile>("change reconcile", false),
+        ),
+        (
+            "cli/5/change-abandon.json",
+            output::<update::Updates<update::Abandon>>("change abandon", false),
+        ),
+        (
+            "cli/5/change-reopen.json",
+            output::<update::Updates<update::Reopen>>("change reopen", false),
+        ),
+        (
+            "cli/5/review-comment.json",
+            output::<update::Updates<update::Comment>>("review comment", false),
+        ),
+        (
+            "cli/5/review-resolve.json",
+            output::<update::Updates<update::Comment>>("review resolve", false),
+        ),
+        (
+            "cli/5/review-abandon.json",
+            output::<update::Updates<update::ReviewAbandon>>("review abandon", false),
+        ),
+        (
             "cli/5/change-path.json",
             output::<change::ChangePath>("change path", false),
         ),
