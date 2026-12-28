@@ -31,6 +31,13 @@ fn dirty_unknown(state: &str) -> Value {
 /// close checks use). `state` is `ok`, `partial` (the time ran out: git was not asked, or was stopped) or `unknown`
 /// (git failed). The call gets what is left of the budget; a command that needs a clean tree asks git without it.
 pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
+    read_files(dir, deadline, |bytes| {
+        let path = gix::path::from_bstr(std::borrow::Cow::Borrowed(bytes.as_ref())).ok()?;
+        serde_json::to_value(stw_model::FilePath::new(dir, &dir.join(path))).ok()
+    })
+}
+
+fn read_files(dir: &Path, deadline: Instant, file: impl Fn(&[u8]) -> Option<Value>) -> Value {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return dirty_unknown("partial");
@@ -67,12 +74,9 @@ pub(super) fn dirty_files(dir: &Path, deadline: Instant) -> Value {
         };
         count += 1;
         if items.len() < MAX_DIRTY_ITEMS {
-            let Ok(raw) = gix::path::from_bstr(std::borrow::Cow::Borrowed(entry[3..].as_ref()))
-            else {
+            let Some(mut item) = file(&entry[3..]) else {
                 return dirty_unknown("unknown");
             };
-            let mut item = serde_json::to_value(stw_model::FilePath::new(dir, &dir.join(raw)))
-                .expect("a path serializes");
             item["status"] = json!(status);
             items.push(item);
         }
@@ -91,8 +95,11 @@ pub(super) fn dir_of(ctx: &Ctx, change: &crate::change::store::Change) -> Option
 /// `dirty_files` of each directory, at most `PARALLEL` read at once, in the order of `dirs`; null for none.
 pub(in crate::change) fn dirty_files_in(dirs: &[Option<PathBuf>], deadline: Instant) -> Vec<Value> {
     crate::repo::par_map(dirs, PARALLEL, |dir| {
-        dir.as_deref()
-            .map_or(Value::Null, |dir| dirty_files(dir, deadline))
+        dir.as_deref().map_or(Value::Null, |dir| {
+            read_files(dir, deadline, |bytes| {
+                Some(json!({"path":super::repository_status::display_hotspot_path(bytes)}))
+            })
+        })
     })
 }
 

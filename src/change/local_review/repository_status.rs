@@ -193,7 +193,7 @@ pub(super) fn size(ctx: &Ctx, change: &Change) -> stw_model::Known<stw_model::ch
     }
 }
 
-fn display_hotspot_path(path: &[u8]) -> String {
+pub(super) fn display_hotspot_path(path: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(path) {
         return crate::github::reads::escape_untrusted(text, usize::MAX).0;
     }
