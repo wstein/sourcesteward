@@ -104,6 +104,7 @@ pub fn data_output(command: &str, closed: bool) -> Value {
 
 pub fn message_output(command: &str, closed: bool) -> Value {
     match command {
+        "message wake" => output::<message::Wakes>(command, closed),
         "message list" | "message wait" => output::<Page<message::Message>>(command, closed),
         _ => output::<message::MessageWrites>(command, closed),
     }
@@ -169,6 +170,10 @@ pub fn files() -> Vec<(&'static str, Value)> {
             checkpoint_output("worktree checkpoint", false),
         ),
         ("model/1/message.json", generate::<message::Message>(false)),
+        (
+            "cli/5/message-wake.json",
+            message_output("message wake", false),
+        ),
         (
             "cli/5/message-send.json",
             message_output("message send", false),

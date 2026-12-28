@@ -19,3 +19,9 @@ record!(MessageWrite {
     messages: Vec<Message>
 });
 record!(MessageWrites { items: Vec<MessageWrite> });
+
+record!(Wake {
+    repo: Repo, dry_run: bool, changes: Vec<WrittenChange>, recipient: String,
+    action: String, unread: u64, first: u64, again: u64
+});
+record!(Wakes {items: Vec<Wake>});
