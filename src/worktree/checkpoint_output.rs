@@ -131,6 +131,7 @@ pub(super) fn schema5(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn validate(doc: &Value) {
         let schema = stw_model::schema::checkpoint_output(doc["command"].as_str().unwrap(), true);
@@ -189,8 +190,9 @@ mod tests {
                 &json!({"destination":"/elsewhere/task"}),
                 "destination",
                 Some(Path::new("/repo"))
-            ),
-            json!("/elsewhere/task")
+            )
+            .as_deref(),
+            Some("/elsewhere/task")
         );
     }
 }
