@@ -165,7 +165,7 @@ fn execute(
                 None
             };
             let nit = if event.is_none() && category == "debt-ledger" {
-                nit(&id, &events)
+                nit(&id, &events, crate::output::model_repo(&ctx.repo)?)
             } else {
                 None
             };
@@ -292,9 +292,9 @@ fn decision(id: &str, events: &[Value]) -> Option<Decision> {
     Some(row)
 }
 
-fn nit(id: &str, events: &[Value]) -> Option<Nit> {
-    // Earlier standalone stores wrote "workspace" for their own repository.
-    // Normalize only the projection. The original events remain available in full.
+fn nit(id: &str, events: &[Value], store: Repo) -> Option<Nit> {
+    // A public event opened in a standalone checkout used "workspace" for the
+    // checkout itself. Private records and explicit moves name the root instead.
     let key = |name: &str| Repo(if name == "workspace" { "." } else { name }.into());
     let Some(first) = events.first().filter(|e| e["type"] == "opened") else {
         return None;
@@ -306,15 +306,20 @@ fn nit(id: &str, events: &[Value]) -> Option<Nit> {
     ) else {
         return None;
     };
+    let private = first["private"].as_bool().unwrap_or(false);
     let mut row = Nit {
         id: NitId(id.into()),
-        repo: key(repo),
+        repo: if repo == "workspace" && !private {
+            store
+        } else {
+            key(repo)
+        },
         file: first["file"].as_str().map(String::from),
         kind: None,
         state: "open".into(),
         text: text.into(),
         source: source.into(),
-        private: first["private"].as_bool().unwrap_or(false),
+        private,
     };
     for event in events {
         match event["type"].as_str() {

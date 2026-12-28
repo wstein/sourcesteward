@@ -208,6 +208,42 @@ fn append_checks_the_total_before_writing_objects_or_refs() {
 }
 
 #[test]
+fn old_workspace_nits_follow_the_store_only_when_public_and_first_opened() {
+    let fx = fixture();
+    let workspace = tempfile::tempdir().unwrap();
+    git(workspace.path(), &["init", "-q"]);
+    let project = workspace.path().join("projects/demo");
+    std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+    std::fs::rename(&fx.path, &project).unwrap();
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    git(
+        workspace.path(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},projects/demo"),
+        ],
+    );
+    let append = |id: &str, event: Value| {
+        let (code, doc) = data(&project, &["append", "debt-ledger", id], &event.to_string());
+        assert_eq!(code, 0, "{doc}");
+    };
+    let get = |id: &str| data(&project, &["read", "debt-ledger", id], "").1;
+    let opened = json!({"type":"opened", "repo":"workspace", "file":"file.rs", "text":"fix", "source":"review"});
+    append("N1", opened.clone());
+    let public = get("N1");
+    assert_eq!(public["data"]["events"][0], opened);
+    assert_eq!(public["data"]["nit"]["repo"], "projects/demo");
+    append("N1", json!({"type":"moved", "repo":"workspace"}));
+    assert_eq!(get("N1")["data"]["nit"]["repo"], ".");
+    let mut private = opened;
+    private["private"] = json!(true);
+    append("N2", private);
+    assert_eq!(get("N2")["data"]["nit"]["repo"], ".");
+}
+
+#[test]
 fn data_read_projects_decisions_and_nits_without_replacing_the_events() {
     let fx = fixture();
     let append = |category: &str, id: &str, event: Value| {
