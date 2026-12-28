@@ -673,8 +673,7 @@ fn a_rebase_flattens_a_local_merge_commit_whatever_rebase_rebase_merges_says() {
     );
 }
 
-#[test]
-fn a_changed_submodule_is_no_local_change_for_the_gate() {
+fn with_submodule() -> D {
     let d = diverged();
     let subsrc = d.w.p("subsrc");
     std::fs::create_dir(&subsrc).unwrap();
@@ -685,6 +684,56 @@ fn a_changed_submodule_is_no_local_change_for_the_gate() {
         &["submodule", "add", "-q", subsrc.to_str().unwrap(), "sub"],
     );
     d.w.git(&d.ws, &["commit", "-q", "-m", "add sub"]);
+    d
+}
+
+#[test]
+fn sync_autostash_leaves_submodule_edits_and_moved_checkouts_alone() {
+    for flag in ["--rebase", "--merge"] {
+        for moved in [false, true] {
+            for other in [false, true] {
+                let d = with_submodule();
+                let sub = d.ws.join("sub");
+                if moved {
+                    d.w.git(&sub, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+                } else {
+                    std::fs::write(sub.join("s.txt"), "pending\n").unwrap();
+                }
+                let before = d.w.git(&sub, &["rev-parse", "HEAD"]);
+                if other {
+                    std::fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+                }
+                let (code, v, err) = d.w.stw(&d.ws, &[flag, "--autostash"]);
+                assert_eq!(code, 0, "{flag} moved={moved} other={other}: {v} {err}");
+                assert!(
+                    matches!(
+                        repo(&v, "ws")["result"].as_str(),
+                        Some("rebased" | "merged")
+                    ),
+                    "{v}"
+                );
+                assert_eq!(d.w.git(&sub, &["rev-parse", "HEAD"]), before);
+                assert_eq!(
+                    std::fs::read_to_string(sub.join("s.txt")).unwrap(),
+                    if moved { "s\n" } else { "pending\n" }
+                );
+                assert_eq!(
+                    std::fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+                    if other { "pending\n" } else { "base\n" }
+                );
+                assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
+                assert!(d
+                    .w
+                    .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+                    .is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_submodule_is_no_local_change_for_the_gate() {
+    let d = with_submodule();
     // the submodule moves on: the superproject shows a modified gitlink
     d.w.git(
         &d.ws.join("sub"),

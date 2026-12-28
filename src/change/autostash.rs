@@ -159,12 +159,25 @@ fn validate_paths(ctx: &Ctx, item: &Move<'_>, paths: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn tracked(ws: &Path) -> Result<Vec<String>> {
+impl Move<'_> {
+    fn tracked(&self, ctx: &Ctx) -> Result<Vec<String>> {
+        tracked(self.ws, |row| {
+            // Sync ignores edits inside a submodule and a moved checkout.
+            // A staged change to the gitlink itself still needs validation.
+            Ok(self.id == "sync"
+                && row.starts_with(b" M ")
+                && super::proof::entry(ctx, self.old, &row[3..])?
+                    .is_some_and(|(mode, _)| mode == 0o160000))
+        })
+    }
+}
+
+fn tracked(ws: &Path, ignore: impl Fn(&[u8]) -> Result<bool>) -> Result<Vec<String>> {
     let status = git(ws, WorktreeOp::StatusAll)?;
     let mut names = Vec::new();
     let mut parts = status.split(|b| *b == 0);
     while let Some(row) = parts.next().filter(|row| !row.is_empty()) {
-        if row.starts_with(b"?? ") {
+        if row.starts_with(b"?? ") || ignore(row)? {
             continue;
         }
         if row[1] == b'D' && matches!(row[0], b'A' | b'R' | b'C') {
@@ -222,7 +235,7 @@ impl Backup<'_> {
         if actual != self.item.old && actual != self.item.new {
             return Err(Refusal::failed("worktree moved outside replay"));
         }
-        let clean = tracked(self.item.ws)?.is_empty();
+        let clean = self.item.tracked(ctx)?.is_empty();
         if !clean && actual != self.item.old {
             return Err(Refusal::failed("worktree changed after publication"));
         }
@@ -249,7 +262,7 @@ impl Backup<'_> {
                 paths: self.paths.clone(),
             },
         )?;
-        if !tracked(self.item.ws)?.is_empty() {
+        if !self.item.tracked(ctx)?.is_empty() {
             return Err(Refusal::failed("tracked work remains after autostash"));
         }
         Ok(())
@@ -358,7 +371,7 @@ impl UndoMove {
         repo: &gix::Repository,
     ) -> std::result::Result<(), super::stand::Failure> {
         self.item().preview(repo).map_err(super::stand::failure)?;
-        let paths = tracked(&self.ws).map_err(super::stand::failure)?;
+        let paths = tracked(&self.ws, |_| Ok(false)).map_err(super::stand::failure)?;
         if !paths.is_empty() {
             let ctx = Ctx::open(&self.ws).map_err(super::stand::failure)?;
             validate_paths(&ctx, &self.item(), &paths).map_err(super::stand::failure)?;
@@ -405,7 +418,7 @@ pub(super) fn around<'a, T>(
 }
 
 fn snapshot<'a>(ctx: &Ctx, item: Move<'a>, undo_of: Option<&str>) -> Result<Option<Backup<'a>>> {
-    let paths = tracked(item.ws)?;
+    let paths = item.tracked(ctx)?;
     if paths.is_empty() {
         return Ok(None);
     }
@@ -588,7 +601,7 @@ fn park_and_publish<'a, T>(
         let ws = backup.item.ws;
         let name = &backup.name;
         if applicable(ctx, backup).unwrap_or(false)
-            && tracked(ws).is_ok_and(|edits| edits.is_empty())
+            && tracked(ws, |_| Ok(false)).is_ok_and(|edits| edits.is_empty())
             && backup.restore().is_ok()
             && ctx
                 .update_refs(&[(name.clone(), Some(backup.oid), None)])
