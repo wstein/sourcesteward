@@ -68,6 +68,10 @@ fn output<T: JsonSchema>(command: &str, closed: bool) -> Value {
     root
 }
 
+pub fn return_report(command: &str, closed: bool) -> Value {
+    output::<return_report::Returns>(command, closed)
+}
+
 pub fn hooks_output(command: &str, closed: bool) -> Value {
     output::<hooks::HooksData>(command, closed)
 }
@@ -111,6 +115,8 @@ pub fn files() -> Vec<(&'static str, Value)> {
             generate::<history::Operation>(false),
         ),
         ("model/1/step.json", generate::<history::Step>(false)),
+        ("cli/5/undo.json", return_report("undo", false)),
+        ("cli/5/redo.json", return_report("redo", false)),
         ("cli/5/oplog-operations.json", oplog_operations(false)),
         ("model/1/error.json", generate::<Error>(false)),
         ("model/1/write-result.json", generate::<WriteResult>(false)),

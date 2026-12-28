@@ -195,6 +195,7 @@ pub mod change;
 pub mod history;
 pub mod hooks;
 pub mod inspection;
+pub mod return_report;
 pub mod update;
 pub use change::{ChangeItem, ShowChange};
 pub mod repository;
