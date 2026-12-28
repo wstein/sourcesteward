@@ -1,0 +1,17 @@
+{
+  "changelog": {
+    "text": "Keep reviews available with more than 2000 Changes overall by counting only open Changes against the read limit. Older Changes show discarded patch sets even before their numbers are saved."
+  },
+  "commits": [
+    "4afa4bd95d09b86cd7ca25067b9a4463736b3393",
+    "b2094a70e7426398abc447e98301e59b590472e9"
+  ],
+  "head": "4afa4bd95d09b86cd7ca25067b9a4463736b3393",
+  "id": "RVRQGSRZGZFRF",
+  "review": {
+    "head": "4afa4bd95d09b86cd7ca25067b9a4463736b3393",
+    "reviewer": "claude-rev-notes",
+    "verdict": "clear"
+  },
+  "v": 1
+}
