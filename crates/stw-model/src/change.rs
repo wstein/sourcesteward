@@ -132,7 +132,7 @@ pub enum Changelog {
 record!(Postponed {
     reason: String,
     since: Time,
-    by: String
+    by: Option<String>
 });
 record!(Follows {
     kind: FollowKind,

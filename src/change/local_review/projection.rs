@@ -516,7 +516,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
             Ok(wire::Postponed {
                 reason: string(p, "reason"),
                 since: at(&p["since"])?,
-                by: string(p, "by"),
+                by: p["by"].as_str().map(String::from),
             })
         })
         .transpose()?;

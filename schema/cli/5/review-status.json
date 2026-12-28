@@ -1798,7 +1798,10 @@
     "Postponed": {
       "properties": {
         "by": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "type": "string"

@@ -234,8 +234,13 @@ fn watch_tells_the_start_and_the_end_once() {
     let (id, _) = start(&fx.path);
     let dir = fx.path.parent().unwrap().join("watch-state-postponed");
     watched(&fx.path, &dir);
-    set(&fx.path, &id, &["--postponed", "later"], 0);
-    let since = shown(&fx.path, &id)["postponed"]["since"].clone();
+    let since =
+        set(&fx.path, &id, &["--postponed", "later"], 0)["change"]["postponed"]["since"].clone();
+    assert_eq!(
+        shown(&fx.path, &id)["postponed"]["since"],
+        serde_json::to_value(stw_model::Time::from_seconds(since.as_i64().unwrap()).unwrap())
+            .unwrap()
+    );
     let (events, _) = watched(&fx.path, &dir);
     assert_eq!(
         events[0]["details"]["detail"],
