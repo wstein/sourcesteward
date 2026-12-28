@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::change::{fixture, git, json, start};
+use super::change_repair::preds;
 use crate::common::Fx;
 
 const TEN: &str = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\n";
@@ -44,8 +45,22 @@ fn assert_replaced(fx: &Fx, id: &str, ws: &Path, old: &str, what: &str) {
     assert_ne!(new, old, "{what}: the rewrite did not move HEAD");
     assert_eq!(saved["change"]["head"], new.as_str(), "{what}: {saved}");
     let shown = json(&fx.path, &["show", id], 0);
+    let change = &shown["data"]["change"];
+    assert_eq!(change["head"], new, "{what}: {shown}");
+    let sets = change["patch_sets"].as_array().unwrap();
+    let current = sets
+        .iter()
+        .find(|ps| ps["id"] == change["current"])
+        .unwrap();
+    assert_eq!(current["head"], new, "{what}: {shown}");
+    let previous = sets.iter().find(|ps| ps["head"] == old).unwrap();
+    assert_eq!(current["predecessor"]["state"], "ok", "{what}: {shown}");
+    assert_eq!(
+        current["predecessor"]["value"], previous["id"],
+        "{what}: {shown}"
+    );
     assert!(
-        shown["change"]["predecessors"].to_string().contains(old),
+        preds(fx, id).lines().any(|head| head == old),
         "{what}: the old head is no predecessor: {shown}"
     );
     let landed = json(&fx.path, &["land", id, "--dry-run"], 0);
@@ -216,12 +231,13 @@ fn the_commits_of_a_rewritten_chain_are_not_kept_one_by_one() {
         );
     }
     let first = json(&ws, &["save"], 0);
-    let before = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].clone();
+    // The pinned Git refs are the evidence, including tips that have no patch-set entry.
+    let before = preds(&fx, &id);
     let again = json(&ws, &["save"], 0);
     assert_eq!(again["outcome"], "unchanged", "{first} {again}");
-    let after = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].clone();
+    let after = preds(&fx, &id);
     assert_eq!(before, after);
-    let shown = after.to_string();
+    let shown = after;
     for lower in commits.lines().take(2) {
         assert!(
             !shown.contains(lower),
@@ -253,11 +269,11 @@ fn a_kept_tip_covers_the_commits_below_it_on_the_next_look() {
     git(&ws, &["add", "-A"]);
     json(&ws, &["commit", "-m", "second try"], 0);
     let first = json(&ws, &["save"], 0);
-    let shown = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
+    let shown = preds(&fx, &id);
     assert!(shown.contains(&tip), "{first} {shown}");
     let again = json(&ws, &["save"], 0);
     assert_eq!(again["outcome"], "unchanged", "{first} {again}");
-    let shown = json(&fx.path, &["show", &id], 0)["change"]["predecessors"].to_string();
+    let shown = preds(&fx, &id);
     assert!(
         !shown.contains(&lower),
         "{lower} below the kept tip was kept too: {shown}"

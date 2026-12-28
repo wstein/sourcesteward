@@ -409,7 +409,7 @@ fn repair_discards_a_stray_work_head_after_a_dry_run_and_keeps_it_in_a_backup() 
     assert_eq!(landed["outcome"], "planned", "{landed}");
     // the old head is still found through the change, and a later save adds nothing back
     let shown = json(&fx.path, &["show", &other], 0);
-    assert_eq!(shown["change"]["id"], id.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["id"], id.as_str(), "{shown}");
     json(&fx.path, &["save", &id], 0);
     assert_eq!(tips(&fx, &id), vec![saved]);
 }
@@ -502,6 +502,26 @@ fn by(fx: &crate::common::Fx, agent: &str, args: &[&str], exit: i32) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+/// Schema 5 lists historical patch sets in saved order. Repair can make an earlier one current.
+fn reviewed_change(status: &Value) -> &Value {
+    assert_eq!(status["schema_version"], 5, "{status}");
+    let items = status["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{status}");
+    &items[0]
+}
+
+fn current_patch_set(change: &Value) -> &Value {
+    let current = change["patch_sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ps| ps["id"] == change["current"])
+        .unwrap_or_else(|| panic!("no current patch set: {change}"));
+    assert_eq!(current["discarded"], false, "{change}");
+    assert_eq!(current["head"], change["head"], "{change}");
+    current
+}
+
 fn clear(fx: &crate::common::Fx, id: &str, head: &str) {
     by(fx, "author-1", &["review", "start", id], 0);
     let reason = fx.path.parent().unwrap().join("reason.txt");
@@ -544,7 +564,7 @@ fn two_beside() -> (
     (fx, id, ws, first, second)
 }
 
-fn preds(fx: &crate::common::Fx, id: &str) -> String {
+pub(super) fn preds(fx: &crate::common::Fx, id: &str) -> String {
     git(
         &fx.path,
         &[
@@ -599,14 +619,10 @@ fn after_discarding_the_saved_head_the_change_is_reviewed_saved_published_and_la
     );
 
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    assert_eq!(
-        status["subjects"][0]["phase_head"],
-        first.as_str(),
-        "{status}"
-    );
-    let versions = status["subjects"][0]["versions"].as_array().unwrap();
-    let newest = versions.last().unwrap();
-    assert_eq!(newest["ps"], 1, "{status}");
+    let change = reviewed_change(&status);
+    assert_eq!(change["head"], first.as_str(), "{status}");
+    let newest = current_patch_set(change);
+    assert_eq!(newest["number"], 1, "{status}");
     assert_eq!(newest["head"], first.as_str(), "{status}");
     assert_ne!(newest["verdict"], "clear", "{status}");
     // the reviewed landing goes into the target of the Change
@@ -703,24 +719,24 @@ fn discarding_a_head_takes_the_heads_below_it_along() {
     assert_eq!(tips(&fx, &id), vec![second]);
 }
 
-/// The newest patch set as `review status` shows it, after its numbers were found in order.
+/// Check the saved order, including discarded numbers, then select the current patch set.
 fn newest_patch_set(fx: &crate::common::Fx, id: &str) -> Value {
     let status = by(fx, "author-1", &["review", "status", id], 0);
-    let versions = status["subjects"][0]["versions"].as_array().unwrap();
+    let versions = reviewed_change(&status)["patch_sets"].as_array().unwrap();
     let numbers: Vec<_> = versions
         .iter()
-        .map(|version| version["ps"].as_u64().unwrap())
+        .map(|version| version["number"].as_u64().unwrap())
         .collect();
     assert_eq!(
         numbers,
         if versions.len() == 2 {
-            vec![2, 1]
+            vec![1, 2]
         } else {
-            vec![2, 1, 3]
+            vec![1, 2, 3]
         },
         "{status}"
     );
-    versions.last().unwrap().clone()
+    current_patch_set(reviewed_change(&status)).clone()
 }
 
 #[test]
@@ -762,10 +778,11 @@ fn discarding_across_two_bases_leaves_the_base_of_the_head_that_stayed() {
         let pin = format!("refs/stw/changes/{id}/pred/{number}");
         assert_eq!(git(&fx.path, &["rev-parse", &pin]), second);
         let shown = json(&fx.path, &["show", &id], 0);
-        assert_eq!(shown["change"]["base"], stays.as_str(), "{shown}");
+        assert_eq!(shown["data"]["change"]["base"], stays.as_str(), "{shown}");
         let newest = newest_patch_set(&fx, &id);
         assert_eq!(newest["head"], first.as_str(), "{newest}");
-        assert_eq!(newest["base"], stays.as_str(), "{newest}");
+        assert_eq!(newest["base"]["state"], "ok", "{newest}");
+        assert_eq!(newest["base"]["value"], stays.as_str(), "{newest}");
 
         if !stays_on_newer && !named {
             // a record without the base fact (the discard writes none when the kept line holds a merge):
@@ -788,7 +805,8 @@ fn discarding_across_two_bases_leaves_the_base_of_the_head_that_stayed() {
             assert!(preds(&fx, &id).contains(&second), "still pinned");
         }
         let newest = newest_patch_set(&fx, &id);
-        assert_eq!(newest["base"], stays.as_str(), "{newest}");
+        assert_eq!(newest["base"]["state"], "ok", "{newest}");
+        assert_eq!(newest["base"]["value"], stays.as_str(), "{newest}");
     }
 }
 
@@ -818,7 +836,7 @@ fn a_discard_keeps_the_base_when_moving_it_would_drop_work() {
         "{done}"
     );
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["base"], old.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["base"], old.as_str(), "{shown}");
 }
 
 #[test]
@@ -877,7 +895,7 @@ fn a_discard_that_keeps_an_older_base_names_the_base() {
         assert!(message.contains(&command), "{done}");
     }
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(shown["change"]["base"], old.as_str(), "{shown}");
+    assert_eq!(shown["data"]["change"]["base"], old.as_str(), "{shown}");
 }
 
 #[test]
@@ -900,8 +918,9 @@ fn review_outdated_for_two_work_heads_names_the_discard() {
         1,
     );
     assert_eq!(refused["error"]["code"], "review-outdated", "{refused}");
+    assert_eq!(refused["error"]["next"].as_array().unwrap().len(), 1);
     assert_eq!(
-        refused["error"]["next"],
+        refused["error"]["next"][0]["command"],
         format!("stw change repair {id} --discard-head {first} --dry-run"),
         "{refused}"
     );
@@ -912,11 +931,14 @@ fn show_marks_the_discarded_head() {
     let (fx, id, _ws, _first, second) = two_beside();
     json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     let shown = json(&fx.path, &["show", &id], 0);
-    assert_eq!(
-        shown["change"]["discarded"],
-        serde_json::json!([second]),
-        "{shown}"
-    );
+    let discarded: Vec<_> = shown["data"]["change"]["patch_sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|ps| ps["discarded"] == true)
+        .map(|ps| ps["head"].as_str().unwrap())
+        .collect();
+    assert_eq!(discarded, [second.as_str()], "{shown}");
     let text = String::from_utf8(stw(&fx.path, &["show", &id]).stdout).unwrap();
     let line = text
         .lines()
@@ -1018,15 +1040,8 @@ fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
         }
         json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
         let status = by(&fx, "author-1", &["review", "status", &id], 0);
-        assert_eq!(
-            status["subjects"][0]["versions"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap()["ps"],
-            1,
-            "{status}"
-        );
+        let current = current_patch_set(reviewed_change(&status));
+        assert_eq!(current["number"], 1, "{status}");
     }
 }
 
@@ -1046,7 +1061,7 @@ fn an_older_writer_continues_from_the_highest_number() {
     }
     write_record(&fx, &id, &doc);
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    assert_eq!(status["subjects"][0]["versions"][1]["ps"], 2);
+    assert_eq!(reviewed_change(&status)["patch_sets"][1]["number"], 2);
     own(&ws, "third", "3\n", "third work");
     let saved = stw(&fx.path, &["save", &id]);
     assert!(saved.status.success());
@@ -1060,7 +1075,7 @@ fn an_older_writer_continues_from_the_highest_number() {
         .unwrap();
     assert_eq!(edge["number"], 3);
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    assert_eq!(status["subjects"][0]["versions"][1]["ps"], 2);
+    assert_eq!(reviewed_change(&status)["patch_sets"][1]["number"], 2);
     let output = String::from_utf8(saved.stdout).unwrap();
     assert!(
         output.contains(&format!("stw undo {}", edge["operation"].as_str().unwrap())),
@@ -1084,9 +1099,8 @@ fn the_review_of_the_kept_head_survives_a_discard_of_an_entire_line() {
     let head = reference(&fx, &id, "head");
     json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    let versions = status["subjects"][0]["versions"].as_array().unwrap();
-    let current = versions.last().unwrap();
-    assert_eq!(current["ps"], 1, "{status}");
+    let current = current_patch_set(reviewed_change(&status));
+    assert_eq!(current["number"], 1, "{status}");
     assert_eq!(current["verdict"], "clear", "{status}");
 }
 
@@ -1096,13 +1110,18 @@ fn discard_review_lists_the_discussion_and_reserves_the_number() {
     clear(&fx, &id, &second);
     json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
-    let versions = &status["subjects"][0]["versions"];
-    assert_eq!(versions[0]["head"], second, "{status}");
-    assert_eq!(versions[0]["state"], "discarded");
-    assert_eq!(versions[0]["votes"]["Code-Review"], 2);
-    assert_eq!(versions[1]["head"], first);
-    assert_eq!(versions[1]["ps"], 1);
-    assert_eq!(status["subjects"][0]["orphaned"], serde_json::json!([]));
+    let change = reviewed_change(&status);
+    let versions = change["patch_sets"].as_array().unwrap();
+    assert_eq!(versions.len(), 2, "{status}");
+    assert_eq!(versions[0]["head"], first, "{status}");
+    assert_eq!(versions[0]["number"], 1);
+    assert_eq!(versions[1]["head"], second, "{status}");
+    assert_eq!(versions[1]["discarded"], true);
+    let votes = versions[1]["votes"].as_array().unwrap();
+    assert_eq!(votes.len(), 1, "{status}");
+    assert_eq!(votes[0]["label"], "Code-Review");
+    assert_eq!(votes[0]["value"], 2);
+    assert_eq!(change["orphaned"], serde_json::json!([]));
     let refused = by(&fx, "author-1", &["review", "start", &id, "--ps", "2"], 1);
     assert_eq!(refused["code"], "discarded");
     own(&ws, "third", "3\n", "third");
@@ -1150,15 +1169,20 @@ fn discard_review_keeps_the_blocker_on_the_current_head_and_allows_resolution() 
     for saved in [false, true] {
         let (fx, id, gone, kept) = discard_with_finding(saved);
         let status = by(&fx, "author-1", &["review", "status", &id], 0);
-        let versions = status["subjects"][0]["versions"].as_array().unwrap();
-        let current = versions.last().unwrap();
+        let change = reviewed_change(&status);
+        let current = current_patch_set(change);
         assert_eq!(current["head"], kept, "{status}");
-        assert_eq!(current["blocking_open"], true, "{status}");
-        assert_eq!(current["open_findings"][0]["head"], gone);
-        assert_eq!(
-            current["open_findings"][0]["carried_from_ps"],
-            if saved { 2 } else { 1 }
-        );
+        assert_eq!(change["review"]["open"]["blocking"], 1, "{status}");
+        // Schema 5 keeps the blocker on its source patch set and counts it against the current one.
+        let source = &change["patch_sets"][if saved { 1 } else { 0 }];
+        assert_eq!(source["discarded"], true, "{status}");
+        assert_eq!(source["head"], gone, "{status}");
+        let number = if saved { 2 } else { 1 };
+        assert_eq!(source["number"], number);
+        let finding = &source["findings"][0];
+        assert_eq!(finding["id"], format!("{id}/{number}#c1"));
+        assert_eq!(finding["severity"], "blocking");
+        assert_eq!(finding["state"], "open");
         by(
             &fx,
             "author-1",
@@ -1175,8 +1199,13 @@ fn discard_review_keeps_the_blocker_on_the_current_head_and_allows_resolution() 
             0,
         );
         let done = by(&fx, "author-1", &["review", "status", &id], 0);
-        let versions = done["subjects"][0]["versions"].as_array().unwrap();
-        assert_eq!(versions.last().unwrap()["blocking_open"], false, "{done}");
+        let change = reviewed_change(&done);
+        assert_eq!(current_patch_set(change)["head"], kept);
+        assert_eq!(change["review"]["open"]["blocking"], 0, "{done}");
+        let resolved = &change["patch_sets"][if saved { 1 } else { 0 }]["findings"][0];
+        assert_eq!(resolved["id"], finding["id"]);
+        assert_eq!(resolved["state"], "resolved");
+        assert_eq!(resolved["resolution"]["commit"], kept);
     }
 }
 
