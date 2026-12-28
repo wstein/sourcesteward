@@ -599,6 +599,8 @@ pub(super) fn run(
     let look = format!("stw change show {cid}");
     let change = ctx.load(cid)?;
     super::require_open(&change)?;
+    let destination = onto.map(|name| super::defaults::branch(ctx, name)).transpose()?;
+    let retarget = destination.as_deref().filter(|name| change.value("target") != Some(*name));
     let target = onto_target(ctx, &change, onto)?;
     let tip = ctx.reference(&target.refname)?.ok_or_else(|| {
         Refusal::new(
@@ -637,6 +639,15 @@ pub(super) fn run(
         report.text = format!("{cid}: {disposition}; {} at {tip}\n", target.name);
         report.field("id", json!(cid));
         report.field("disposition", json!(disposition));
+        if let Some(name) = retarget {
+            if !dry_run {
+                let _repository = ctx.repo_lock()?;
+                change_target(ctx, &change, name, &mut report)?;
+            } else {
+                report.outcome = "planned";
+                report.field("target", json!(name));
+            }
+        }
         report.field("head", json!(change.head.to_string()));
         return Ok(report);
     }
@@ -689,9 +700,12 @@ pub(super) fn run(
     })?;
     report.writes = vec!["local-ref", "worktree", "file"];
     describe(&mut report, cid, &target, &plan, true);
+    if let Some(name) = retarget {
+        change_target(ctx, &ctx.load(cid)?, name, &mut report)?;
+    }
     // a fresh handle: it reads the records that were just written
     let fresh = Ctx::open(&ctx.top)?;
-    if let Some(row) = super::local_review::carry_after_rewrite(&fresh, cid) {
+    if let Some(row) = retarget.is_none().then(|| super::local_review::carry_after_rewrite(&fresh, cid)).flatten() {
         report.text.push_str(&super::carry_line(&row));
         report.field("carry", row);
     }
@@ -710,4 +724,50 @@ pub(super) fn run(
     }
     report.next(look, "the new commits and what is open");
     Ok(report)
+}
+
+/// Keep the entire open stack on one line. The metadata refs move together,
+/// including when the two branch names point to the same commit.
+fn change_target(ctx: &Ctx, root: &Change, name: &str, report: &mut Report) -> Result<()> {
+    use std::collections::BTreeSet;
+    use super::{follows,store::LIVE};
+    let mut ids = BTreeSet::from([root.id.clone()]);
+    let mut children = std::collections::BTreeMap::new();
+    for cid in ctx.ids(LIVE)? {
+        let candidate = ctx.load(&cid)?;
+        if let Some((follows::Target::Change(parent), _)) = follows::of(ctx, &candidate) {
+            children.entry(parent).or_insert_with(Vec::new).push(cid);
+        }
+    }
+    let mut pending = vec![root.id.clone()];
+    while let Some(parent) = pending.pop() {
+        for child in children.remove(&parent).unwrap_or_default() {
+            if ids.insert(child.clone()) {
+                pending.push(child);
+            }
+        }
+    }
+    let mut updates = Vec::new();
+    let mut locks = Vec::new();
+    for cid in &ids {
+        if cid != &root.id {
+            locks.push(ctx.lock(cid)?);
+        }
+        let mut change = ctx.load(cid)?;
+        if cid == &root.id && change.meta_oid != root.meta_oid {
+            return Err(Refusal::failed(format!("{cid} moved during target selection")));
+        }
+        change.add_fact("target", json!({"v": name, "why": "rebase"}));
+        if cid == &root.id {
+            change.add_fact(follows::KIND, json!({"v": name}));
+        }
+        let meta = ctx.write_record(&change.meta)?;
+        updates.push((format!("{LIVE}{cid}/meta"),change.meta_oid,Some(meta)));
+    }
+    ctx.update_refs(&updates)?;
+    report.writes = vec!["local-ref"];
+    report.field("target",json!(name));
+    report.field("retargeted",json!(ids));
+    let _ = writeln!(report.text, "target: {name} ({})", ids.len());
+    Ok(())
 }

@@ -1721,3 +1721,37 @@ fn one_broken_conflict_record_has_one_finding_for_all_open_changes() {
         2
     );
 }
+
+#[test]
+fn a_change_keeps_its_named_target_even_at_the_same_commit() {
+    let fx = fixture();
+    git(&fx.path, &["branch", "release/1"]);
+    let doc = json(&fx.path, &["start", "--name", "one", "--base", "release/1"], 0);
+    let id = doc["change"]["id"].as_str().unwrap();
+    assert_eq!(doc["change"]["target"], "refs/heads/release/1", "{doc}");
+    git(&fx.path, &["branch", "-m", "release/1", "release/2"]);
+    let shown = json(&fx.path, &["show", id], 0);
+    assert_eq!(shown["change"]["target"], "refs/heads/release/1");
+    let ws = PathBuf::from(doc["change"]["worktree"].as_str().unwrap());
+    commit(&ws, "work", "1\n", "work");
+    json(&fx.path, &["save", id], 0);
+    let refused = json(&fx.path, &["land", id, "--dry-run"], 1);
+    assert_eq!(refused["error"]["code"], "target-missing");
+    json(&fx.path, &["rebase", id, "--onto", "release/2"], 0);
+    let shown = json(&fx.path, &["show", id], 0);
+    assert_eq!(shown["change"]["target"], "refs/heads/release/2");
+    let other = json(&fx.path, &["land", id, "--into", "main", "--dry-run"], 1);
+    assert_eq!(other["error"]["code"], "target-differs");
+}
+
+#[test]
+fn a_temporary_checkout_starts_at_the_default_tip() {
+    let fx = fixture();
+    let base = git(&fx.path, &["rev-parse", "main"]);
+    git(&fx.path, &["checkout", "-qb", "temporary"]);
+    commit(&fx.path, "local", "1\n", "local");
+    let (id, _) = start(&fx.path);
+    assert_eq!(reference(&fx, &id, "head"), base);
+    let refused = json(&fx.path, &["rebase", &id, "--onto", "temporary"], 1);
+    assert_eq!(refused["error"]["code"], "target-not-durable");
+}

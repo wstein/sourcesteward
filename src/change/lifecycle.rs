@@ -275,7 +275,8 @@ pub(super) fn start(
 ) -> Result<Report> {
     let name = clean_name(name)?;
     meta::validate(wi, topic)?;
-    let rev = rev.unwrap_or("HEAD");
+    let (destination, selected) = super::defaults::starting(ctx, rev)?;
+    let rev = selected.as_deref().or(rev).unwrap_or("HEAD");
     if rev == "HEAD" {
         require_readable_refs(ctx, &[])?;
     }
@@ -304,6 +305,7 @@ pub(super) fn start(
         let mut report = Report::new("planned");
         report.field("base", json!(base.to_string()));
         report.field("worktrees", json!(p2s(&ctx.worktrees())));
+        report.field("target", json!(destination));
         report.text = format!(
             "would start a change at {}\nworktree   {}/<id>\nnothing was written\n",
             short(&base.to_string()),
@@ -352,7 +354,7 @@ pub(super) fn start(
             ..Refusal::failed(format!("git worktree add: {e}"))
         });
     }
-    let recorded = record_start(ctx, &cid, &name, base, rev, &path, (wi, topic), &who);
+    let recorded = record_start(ctx, &cid, &name, base, rev, &destination, &path, (wi, topic), &who);
     let change = match recorded {
         Ok(change) => change,
         Err(e) => {
@@ -369,6 +371,7 @@ pub(super) fn start(
         crate::github::reads::escape_untrusted(&name, usize::MAX).0,
         short(&base.to_string()),
     );
+    let _ = writeln!(report.text, "target     {destination}");
     // the worktree stays out of `git status` of the main work tree; a failure costs only that
     let _ = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
     report.next(
@@ -388,6 +391,7 @@ fn record_start(
     name: &str,
     base: ObjectId,
     rev: &str,
+    destination: &str,
     path: &std::path::Path,
     (wi, topic): (Option<&str>, Option<&str>),
     who: &claim::Who,
@@ -413,6 +417,7 @@ fn record_start(
         "base",
         json!({"v": base.to_string(), "why": "start", "rev": rev}),
     );
+    change.add_fact("target", json!({"v": destination}));
     if let Some(target) = follows::at_start(ctx, cid, base) {
         change.add_fact(follows::KIND, json!({"v": target.value()}));
     }

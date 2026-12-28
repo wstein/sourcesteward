@@ -334,7 +334,13 @@ impl<'a> Review<'a> {
                     state_ps = version.number;
                 }
             }
-            let assessment = score(&rows, &owners, legacy_owner, &prior);
+            let epoch = self.subject.change.facts("target").filter(|fact| fact["why"] == "rebase").count() as u64;
+            let applicable: Vec<_> = rows.iter().copied().filter(|row| {
+                row["target_epoch"].as_u64().unwrap_or_default() == epoch
+                    || row["votes"]["Code-Review"].as_i64().is_some_and(|vote| vote < 0)
+                    || row["kind"] == "request"
+            }).collect();
+            let assessment = score(&applicable, &owners, legacy_owner, &prior);
             if let Some(request) = rows
                 .iter()
                 .rev()

@@ -852,7 +852,7 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
     }
     members.reverse();
     require_readable_target(ctx, options.into.as_deref())?;
-    let target = target(ctx, options.into.as_deref())?;
+    let target = super::defaults::landing(ctx, &ctx.load(&members[0].0)?, options.into.as_deref())?;
     let mut base = ctx
         .reference(&target.refname)?
         .ok_or_else(|| Refusal::failed("target disappeared"))?;
@@ -975,7 +975,7 @@ fn land_checked(
         ));
     }
     require_readable_target(ctx, options.into.as_deref())?;
-    let target = target(ctx, options.into.as_deref())?;
+    let target = super::defaults::landing(ctx, &change, options.into.as_deref())?;
     let current = match planned_base {
         Some(base) => {
             debug_assert!(options.dry_run);

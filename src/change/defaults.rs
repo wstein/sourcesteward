@@ -1,5 +1,6 @@
 //! Which branches are default branches and where Changes have landed: one answer for every command that must leave
 //! them alone.
+use super::Change;
 use std::collections::BTreeSet;
 
 use gix::ObjectId;
@@ -152,4 +153,102 @@ fn outside_stack(ctx: &Ctx, cid: &str, base: ObjectId, tip: ObjectId) -> Result<
     let commits = crate::repo::range_commits(&ctx.repo, tip, base)?;
     let free = crate::repo::range_commits_excluding(&ctx.repo, tip, &hidden)?;
     Ok(commits.len() == free.len())
+}
+
+/// Only local branches can receive a landing. A configured list replaces the
+/// release wildcard, but cannot remove the default branch.
+pub(super) fn durable(ctx: &Ctx, name: &str) -> Result<bool> {
+    use gix::bstr::ByteSlice;
+    let Some(short) = name.strip_prefix("refs/heads/") else { return Ok(false) };
+    if default_names(ctx)?.iter().any(|branch| branch == short) {
+        return Ok(true);
+    }
+    let config = ctx.repo.config_snapshot();
+    let Some(patterns) = config.plumbing().strings("stw.durableBranches") else {
+        return Ok(short.starts_with("release/"));
+    };
+    Ok(patterns.iter().any(|pattern| {
+        gix::glob::wildmatch(pattern.as_bstr(), short.as_bytes().as_bstr(), gix::glob::wildmatch::Mode::empty())
+    }))
+}
+
+pub(super) fn fallback(ctx: &Ctx) -> Result<String> {
+    for name in default_names(ctx)? {
+        let branch = format!("refs/heads/{name}");
+        if ctx.reference(&branch)?.is_some() {
+            return Ok(branch);
+        }
+    }
+    Err(Refusal::new("target-missing", "no local default branch", "stw change start --name NAME --base BRANCH"))
+}
+
+pub(super) fn branch(ctx: &Ctx, typed: &str) -> Result<String> {
+    let full = if typed.starts_with("refs/") {typed.to_owned()} else {format!("refs/heads/{typed}")};
+    if !durable(ctx, &full)? {
+        return Err(Refusal::new("target-not-durable", format!("{full} is not a durable local branch"), "stw change rebase ID --onto BRANCH"));
+    }
+    if ctx.reference(&full)?.is_none() {
+        return Err(Refusal::new("target-missing", format!("target {full} is missing"), "stw change rebase ID --onto BRANCH"));
+    }
+    Ok(full)
+}
+
+pub(super) fn recorded(ctx: &Ctx, change: &Change) -> Result<String> {
+    if let Some(name) = change.value("target") {
+        return Ok(name.to_owned());
+    }
+    assumed(ctx, &change.meta)
+}
+
+pub(super) fn assumed(ctx: &Ctx, meta: &serde_json::Value) -> Result<String> {
+    if let Some(rev) = meta["facts"].as_array().into_iter().flatten().find(|f| f["k"]=="base").and_then(|fact| fact["rev"].as_str()) {
+        let full = if rev.starts_with("refs/") {rev.to_owned()} else {format!("refs/heads/{rev}")};
+        if durable(ctx, &full)? {
+            return Ok(full);
+        }
+    }
+    fallback(ctx)
+}
+
+pub(super) fn landing(ctx: &Ctx, change: &Change, into: Option<&str>) -> Result<super::land::Target> {
+    let name = recorded(ctx, change)?;
+    if let Some(typed) = into {
+        let given = branch(ctx, typed)?;
+        if given != name {
+            return Err(Refusal::new("target-differs", format!("{} targets {name}, not {given}", change.id), format!("stw change rebase {} --onto {given}", change.id)));
+        }
+    }
+    let full = branch(ctx, &name)?;
+    super::land::target(ctx, Some(&full))
+}
+
+/// Only an explicit local branch name disambiguates branches at the same commit.
+pub(super) fn starting(ctx: &Ctx, rev: Option<&str>) -> Result<(String, Option<String>)> {
+    if let Some(rev) = rev.filter(|rev| *rev != "HEAD") {
+        let full = if rev.starts_with("refs/") {rev.to_owned()} else {format!("refs/heads/{rev}")};
+        if durable(ctx, &full)? {
+            return Ok((branch(ctx, &full)?, None));
+        }
+        let link = ctx.repo.rev_parse_single(rev).ok().map(|id| id.detach());
+        if let Some(head) = link {
+            if let Some(super::follows::Target::Change(id)) = super::follows::at_start(ctx, "", head) {
+                return Ok((recorded(ctx, &ctx.load(&id)?)?, None));
+            }
+        }
+        return Ok((fallback(ctx)?, None));
+    }
+    if let Ok(cid) = super::save::current_id(ctx) {
+        let parent = ctx.load(&cid)?;
+        if !parent.closed {
+            return Ok((recorded(ctx, &parent)?, None));
+        }
+    }
+    if let Some(name) = ctx.repo.head_name()? {
+        let full = name.as_bstr().to_string();
+        if durable(ctx, &full)? {
+            return Ok((full, None));
+        }
+    }
+    let default = fallback(ctx)?;
+    Ok((default.clone(), Some(default)))
 }

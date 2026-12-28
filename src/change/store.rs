@@ -329,6 +329,17 @@ impl Ctx {
     }
 
     pub fn write_record(&self, meta: &Value) -> Result<ObjectId> {
+        let mut upgraded;
+        let meta = if meta["schema"] == 1 && meta["facts"].as_array().is_some_and(|facts| {
+            facts.iter().any(|fact| fact["k"] == "base") && !facts.iter().any(|fact| fact["k"] == "target")
+        }) {
+            upgraded = meta.clone();
+            let target = super::defaults::assumed(self, meta)?;
+            upgraded["facts"].as_array_mut().expect("checked facts").push(json!({"k":"target","v":target,"why":"assumed","at":now()}));
+            &upgraded
+        } else {
+            meta
+        };
         let mut body = serde_json::to_vec_pretty(meta)?;
         body.push(b'\n');
         Ok(self.repo.write_blob(body)?.detach())

@@ -299,9 +299,6 @@ pub(super) enum ChangeCommand {
     Reconcile {
         /// Change ids or unique prefixes of at least 4 characters [default: every open change]
         ids: Vec<String>,
-        /// Target branch or full ref [default: the branch that origin/HEAD names; a remote-tracking branch is only proved]
-        #[arg(long, value_name = "BRANCH")]
-        into: Option<String>,
         /// Show what would be closed and write nothing
         #[arg(long)]
         dry_run: bool,

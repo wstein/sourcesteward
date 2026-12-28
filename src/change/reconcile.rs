@@ -11,7 +11,6 @@ use gix::ObjectId;
 use serde_json::{json, Value};
 
 use super::close::{self, Ending, DEFAULT_EXPIRY_DAYS};
-use super::land::{self, Target};
 use super::proof::{head_blocker, work_heads};
 use super::store::{Change, Ctx, LIVE};
 use super::trailer::has_single_canonical_line;
@@ -21,7 +20,6 @@ use crate::patch_id::{commit_patch_key, PatchKey};
 use crate::repo::{is_ancestor, range_commits};
 
 pub struct Options {
-    pub into: Option<String>,
     pub dry_run: bool,
 }
 
@@ -121,49 +119,6 @@ impl Evidence {
     }
 }
 
-type Targets = std::result::Result<Vec<Target>, (&'static str, String)>;
-
-/// The refs to look at: the named one, or the default branch that `origin/HEAD` names (the local branch of that
-/// name first, then the remote-tracking one). Nothing is guessed.
-fn targets(ctx: &Ctx, into: Option<&str>) -> Targets {
-    if let Some(into) = into {
-        return land::target(ctx, Some(into))
-            .map(|found| vec![found])
-            .map_err(|refusal| (refusal.code, refusal.message));
-    }
-    let named = match ctx.repo.try_find_reference("refs/remotes/origin/HEAD") {
-        Ok(Some(head)) => match head.target() {
-            gix::refs::TargetRef::Symbolic(name) => Some(name.as_bstr().to_string()),
-            gix::refs::TargetRef::Object(_) => None,
-        },
-        _ => None,
-    };
-    let Some(full) = named else {
-        return Err((
-            "no-default-branch",
-            "origin/HEAD is not set, so there is no default branch; name the target with --into"
-                .into(),
-        ));
-    };
-    let Some(name) = full.strip_prefix("refs/remotes/origin/") else {
-        return Err((
-            "no-default-branch",
-            format!("origin/HEAD points to {full}; name the target with --into"),
-        ));
-    };
-    let found: Vec<Target> = [format!("refs/heads/{name}"), full.clone()]
-        .iter()
-        .filter_map(|refname| land::target(ctx, Some(refname)).ok())
-        .collect();
-    if found.is_empty() {
-        return Err((
-            "missing-branch",
-            format!("neither refs/heads/{name} nor {full} exists"),
-        ));
-    }
-    Ok(found)
-}
-
 fn carries_id(ctx: &Ctx, commit: ObjectId, cid: &str) -> Result<bool> {
     let commit = ctx.repo.find_commit(commit)?;
     Ok(has_single_canonical_line(commit.message_raw()?, cid))
@@ -211,7 +166,7 @@ fn evidence(ctx: &Ctx, change: &Change, base: ObjectId, tip: ObjectId) -> Result
 }
 
 /// One change. A refusal that is no `interrupted` becomes a warning of the row (the caller).
-fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row> {
+fn examine(ctx: &Ctx, cid: &str, dry_run: bool) -> Result<Row> {
     let _lock = if dry_run { None } else { Some(ctx.lock(cid)?) };
     let change = ctx.load(cid)?;
     if change.closed {
@@ -247,10 +202,7 @@ fn examine(ctx: &Ctx, cid: &str, targets: &Targets, dry_run: bool) -> Result<Row
             "the saved head is not the one work head of the change",
         ));
     }
-    let targets = match targets {
-        Ok(found) => found,
-        Err((code, message)) => return Ok(Row::because(cid, "skipped", code, message.clone())),
-    };
+    let targets = &[super::defaults::landing(ctx, &change, None)?];
     let base = change.base()?;
     let mut chosen = None;
     let mut best: Option<(String, Evidence)> = None;
@@ -359,15 +311,10 @@ fn reconcile(ctx: &Ctx, ids: &[String], options: &Options) -> Result<(Vec<Row>, 
             }
         }
     }
-    let wanted = if cids.is_empty() {
-        Ok(Vec::new())
-    } else {
-        targets(&ctx, options.into.as_deref())
-    };
     let mut rows = Vec::new();
     let mut reconciled = 0;
     for cid in &cids {
-        let row = match examine(&ctx, cid, &wanted, options.dry_run) {
+        let row = match examine(&ctx, cid, options.dry_run) {
             Ok(row) => row,
             Err(refusal) if refusal.code == "interrupted" => return Err(refusal),
             Err(refusal) => Row::because(cid, "skipped", refusal.code, refusal.message),
@@ -428,7 +375,6 @@ pub(crate) fn sync_run(dir: &Path) -> usize {
         return 0;
     };
     let options = Options {
-        into: None,
         dry_run: false,
     };
     reconcile(&ctx, &[], &options).map_or(0, |(_, reconciled)| reconciled)
