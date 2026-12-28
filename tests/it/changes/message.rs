@@ -1273,6 +1273,8 @@ fn wake_loop_rechecks_without_firing_a_third_time() {
     let home = temp.path();
     fake_adapter(home, &home.join("fake"), 0);
     send(&fx.path, "alice", "worker", "message");
+    // Wait for the next observed idle pass, not an estimate of three polls under load.
+    let log = home.join("observed");
     let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&fx.path)
         .env_clear()
@@ -1291,41 +1293,35 @@ fn wake_loop_rechecks_without_firing_a_third_time() {
             "--again-minutes",
             "0",
         ])
-        .stdout(Stdio::piped())
+        .stdout(std::fs::File::create(&log).unwrap())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let started = std::time::Instant::now();
     loop {
-        let lines = std::fs::read_to_string(home.join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .count();
-        if lines >= 2
-            || started.elapsed() > std::time::Duration::from_secs(8)
+        let report = std::fs::read_to_string(&log).unwrap();
+        if report.contains("idle")
+            || started.elapsed() > std::time::Duration::from_secs(45)
             || child.try_wait().unwrap().is_some()
         {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    std::thread::sleep(std::time::Duration::from_millis(250));
     if child.try_wait().unwrap().is_none() {
         let _ = child.kill();
     }
     let output = child.wait_with_output().unwrap();
+    let observed = std::fs::read_to_string(&log).unwrap();
     assert_eq!(
         std::fs::read_to_string(home.join("calls"))
             .unwrap_or_default()
             .lines()
             .count(),
         2,
-        "{output:?}"
+        "{output:?} passes: {observed}"
     );
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("idle"),
-        "{output:?}"
-    );
+    assert!(observed.contains("idle"), "{output:?} passes: {observed}");
 }
 
 #[test]
