@@ -4324,6 +4324,14 @@ fn repository_status_does_not_remember_an_unreadable_commit_as_a_root() {
         assert!(row["size"]["value"]["commits"].is_null(), "{row}");
         assert_eq!(row["size"]["reason"], "unreadable", "{row}");
     }
+    // A competing record cannot claim a commit on main that names only its own Change.
+    let (id, head) = &worked[0];
+    git(&fx.path, &["update-ref", "refs/heads/main", head]);
+    let rows = open_rows(&fx.path);
+    let landed = rows.iter().find(|row| row["id"] == *id).unwrap();
+    assert_eq!(landed["size"]["value"]["commits"], 1, "{landed}");
+    let other = rows.iter().find(|row| row["id"] == worked[1].0).unwrap();
+    assert_eq!(other["size"]["reason"], "unreadable", "{other}");
 }
 
 #[cfg(unix)]

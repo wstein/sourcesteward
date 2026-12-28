@@ -344,7 +344,15 @@ pub(super) fn lists_before(
     deadline: Option<std::time::Instant>,
     memo: &mut WalkMemo,
 ) -> Result<bool> {
-    let incomplete = || Refusal::failed("recorded ownership walk is incomplete");
+    // Even an unreadable predecessor cannot claim work on a default branch
+    // without the trailer or landed range that may_list requires.
+    let incomplete = |memo: &mut WalkMemo| {
+        if may_list(ctx, change, wanted, deadline, memo)? {
+            Err(Refusal::failed("recorded ownership walk is incomplete"))
+        } else {
+            Ok(false)
+        }
+    };
     let valid_base = if deadline.is_some() {
         change.base().is_ok()
     } else {
@@ -364,20 +372,20 @@ pub(super) fn lists_before(
         };
         for step in 0..limit {
             if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
-                return Err(incomplete());
+                return incomplete(memo);
             }
             if bases.contains(&current) {
                 break;
             }
             if current == wanted {
                 if deadline.is_some() && (step >= WALK_LIMIT || !valid_base) {
-                    return Err(incomplete());
+                    return incomplete(memo);
                 }
                 return may_list(ctx, change, wanted, deadline, memo);
             }
             let Some(parent) = first_parent(ctx, current, memo) else {
                 if deadline.is_some() {
-                    return Err(incomplete());
+                    return incomplete(memo);
                 }
                 break;
             };
@@ -390,7 +398,7 @@ pub(super) fn lists_before(
             }
         }
         if deadline.is_some() && !current.is_null() && !bases.contains(&current) {
-            return Err(incomplete());
+            return incomplete(memo);
         }
     }
     Ok(false)
