@@ -236,11 +236,7 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
     let at = head(&ws);
     let ops = run(&ws, &["oplog", "operations"], 0);
     assert_eq!(
-        ops["data"]["items"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["state"],
+        ops["data"]["items"].as_array().unwrap().last().unwrap()["state"],
         "prepared",
         "{ops}"
     );
