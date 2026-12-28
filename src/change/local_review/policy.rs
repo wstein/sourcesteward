@@ -95,7 +95,9 @@ fn target_changed_at(change: &crate::change::store::Change) -> Option<i64> {
     let mut previous = None;
     let mut changed = None;
     for fact in change.facts("target") {
-        if fact["why"] == "rebase" && previous != Some(&fact["v"]) {
+        // the first target, chosen at start or filled in, changes nothing
+        let chosen = previous.is_some() || fact["why"] == "rebase";
+        if fact["why"] != "assumed" && chosen && previous != Some(&fact["v"]) {
             changed = fact["at"].as_i64();
         }
         previous = Some(&fact["v"]);
@@ -331,7 +333,7 @@ impl<'a> Review<'a> {
         let mut findings = Vec::new();
         let mut previous_reviewers = BTreeSet::new();
         let mut legacy_owner = "";
-        // an approval counts only for the target it was given for
+        // a vote counts only for the target it was given for
         let retargeted = target_changed_at(&self.subject.change);
         for version in self
             .subject
@@ -354,9 +356,8 @@ impl<'a> Review<'a> {
                 .iter()
                 .copied()
                 .filter(|row| {
-                    let approves = row["kind"] == "carry"
-                        || row["votes"]["Code-Review"].as_i64().is_some_and(|v| v > 0);
-                    !approves || crate::github::parse_utc(text(row, "created")) >= retargeted
+                    let votes = row["kind"] == "carry" || row["votes"]["Code-Review"].is_i64();
+                    !votes || crate::github::parse_utc(text(row, "created")) >= retargeted
                 })
                 .collect();
             let assessment = score(&applicable, &owners, legacy_owner, &prior);
