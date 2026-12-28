@@ -8,27 +8,26 @@ or when a merge, rebase or similar operation is running; a diverged branch is re
 changes elsewhere are kept. For paths the fast-forward updates or deletes, `sync` checks existing files
 marked `assume-unchanged` or `skip-worktree` against the index even when Git status hides an edit.
 A mismatch or read error stops the update. A missing file marked `skip-worktree` stays absent when
-its index entry is updated. `--rebase` and `--merge` (exclusive) handle a diverged branch with the installed `git`,
-`--autostash` and `--no-autostash` (exclusive) choose the stash, see "`sync --rebase` and `--merge`".
+its index entry is updated. To replay local commits on a diverged branch, use `--rebase`.
+`sync` never creates a merge commit. The [rebase options](#sync---rebase) control how tracked edits are saved.
 
 Repository discovery follows SourceSteward's own repository trust rules.
 An invocation-specific Git `safe.directory` setting does not necessarily apply to SourceSteward.
 
-## `sync --rebase` and `--merge`
+## `sync --rebase`
 
-Port of the Go flags (`internal/stwsync/apply.go`, `config.go`). `--rebase` rebases the local commits of a diverged
-branch (ahead and behind its upstream) onto the fetched upstream: `git rebase --no-update-refs --fork-point
-refs/remotes/origin/<branch>`; `--merge` merges the fetched tip: `git merge --no-edit --ff <commit>`. A branch that is only
-behind is fast-forwarded as without a flag (never a merge commit). `--plan` says `would rebase A local commit(s) onto B new`
-or `would merge B new commit(s) into A local`, fetches like a run (not with `--offline`) and changes nothing else. Both need Git 2.38 (rebase) or 2.36 (merge), checked before git starts.
+On a diverged branch, `--rebase` replays the local commits onto the fetched upstream using
+`git rebase --no-update-refs --fork-point refs/remotes/origin/<branch>`. A branch that is only
+behind is fast-forwarded. `--plan` reports `would rebase A local commit(s) onto B new`,
+fetches unless `--offline` is set and changes nothing else. Rebase needs Git 2.38.
 Tracked local changes (staged or not; untracked files do not count) refuse the run with the result `skip` ("cannot rebase
 with local changes (use --autostash)") unless `--autostash` is given. The default is `--no-autostash`.
 With `--autostash`, stw pins the index and tracked files under `refs/stw/autostash/sync/`
 (`sync-<hex worktree id>` for a linked checkout). Git always gets `--no-autostash`, so
 `rebase.autoStash` and `merge.autoStash` never apply. The stash list stays untouched. Every run that changes a branch
-writes the journal entry first (recovery ref and record `prepared`, no planned tip), so `stw sync restore` moves a rebased or
-merged branch back to the tip it had. A conflict stops the rebase or merge as git leaves it (result `conflict`, exit 1, the
-reason names `git rebase --continue|--abort` or `git commit|git merge --abort`, `detail` has git's message, the record is
+writes the journal entry first (recovery ref and record `prepared`, no planned tip), so `stw sync restore` moves a rebased
+branch back to the tip it had. A conflict stops the rebase as git leaves it (result `conflict`, exit 1, the
+reason names `git rebase --continue|--abort`, `detail` has git's message, the record is
 `failed` with the reason "stopped on a conflict").
 When the branch update succeeds, stw checks the staged and unstaged layers before applying them.
 If they conflict, the updated checkout stays clean and the result is `autostash-conflict` (exit 1).
@@ -42,29 +41,25 @@ For a conflict with the new tip, use `stw change recover ID REF` to inspect both
 checkout at the old tip. ID is the owner from `stw edits list` (`sync` or `sync-<hex worktree id>`).
 Both commands keep the pin. After checking and saving the edits, remove it with `stw edits drop REF`.
 After a successful run the branch must stand on a commit that has the
-fetched upstream tip below it, else the result is `error` (`raced`). JSON: `result` is `rebased`, `merged`, `rebase`, `merge`,
-`conflict`, `autostash-conflict`; `options` carry `rebase` (`true` or null), `merge` and `autostash` (`true`, `false` or null);
-`summary` carries `rebased`, `merged`, `would_rebase`, `would_merge` and `conflicts`; a stopped Git operation has `detail`.
+fetched upstream tip below it, else the result is `error` (`raced`). JSON: `result` is `rebased`, `rebase`,
+`conflict`, `autostash-conflict`; `options` carry `rebase` (`true` or null) and `autostash` (`true`, `false` or null);
+`summary` carries `rebased`, `would_rebase` and `conflicts`; a stopped Git operation has `detail`.
 Deviations from Go, one by one:
 
 1. No Git configuration is followed (`pull.rebase`, `branch.<name>.rebase`, `pull.ff`, `rebase.autoStash`,
    `merge.autoStash`, `pull.rebase=merges`): only the flags decide. The argument vector pins what a setting could
    otherwise change: `--no-autostash`, `--no-update-refs` (`rebase.updateRefs`), `--no-rebase-merges`
-   (`rebase.rebaseMerges`: a local merge commit is flattened), `--ff` and `--no-verify-signatures`
-   (`merge.verifySignatures` would start the configured `gpg.program`). A set `branch.<name>.mergeoptions` refuses a
-   `--merge` (`error`, nothing changes; `--plan` says `skip` and "would be refused"): git would add its options to the command line. A diverged branch with `pull.rebase` set is skipped and
+   (`rebase.rebaseMerges`: a local merge commit is flattened). A diverged branch with `pull.rebase` set is skipped and
    the reason says "stw does not follow it: use --rebase". There is no `--ff-only` (it is the default) and no
    `--rebase-merges`.
 2. No hook of the repository runs (`core.hooksPath=/dev/null`, as for every git call of stw); Go ran them
    (`pre-rebase`, `post-rewrite`, `post-merge`, ...). No editor. Git signs where `commit.gpgsign` says so; a signature
-   that fails aborts the rebase or merge (see "Signing" in `docs/worktrees-and-handoff.md`).
+   that fails aborts the rebase (see "Signing" in `docs/worktrees-and-handoff.md`).
 3. A repository whose own config names a `filter.*` driver, a `merge.<name>.driver` or another key that starts a program is
    refused (`error`); nothing changes. Go runs git as configured.
-4. The dirty gate is stricter for `--merge`: any tracked change refuses it without `--autostash`; Go refused only when a
-   changed file overlapped the update (`git merge` itself refuses then).
-5. The reason names the private ref instead of reading the stash reflog. The record has no `orig_head`.
-6. The record of a stopped run has the state `failed` (Go: `conflict`).
-7. A branch that is only behind is fast-forwarded by gix also with `--rebase` or `--merge` and tracked local changes,
+4. The reason names the private ref instead of reading the stash reflog. The record has no `orig_head`.
+5. The record of a stopped run has the state `failed` (Go: `conflict`).
+6. A branch that is only behind is fast-forwarded by gix also with `--rebase` and tracked local changes,
    unless they overlap the update (the check of a plain `sync`); Go refuses the rebase then (`sync.go:392`: `git pull
    --rebase` refuses a dirty tree, even for a fast-forward). `--autostash` has no effect on a fast-forward: nothing is stashed.
 
@@ -177,10 +172,8 @@ Deviations from Go in these flags:
 12. `--no-prune` also passes `--no-prune-tags`; Go does not pass `--no-prune-tags`, so with `fetch.pruneTags` or
     `remote.origin.pruneTags` configured Go's fetch creates tags there. (`sync` without a prune flag keeps the Go
     behavior, see "Status flags".)
-13. The Git configuration `pull.rebase`, `branch.<name>.rebase`, `pull.ff`, `rebase.autoStash` and `merge.autoStash` is not
-    followed (Go follows it: rebase, merge commit, autostash). A fast-forward stays a plain fast-forward, without stash and
-    merge commit; a diverged branch is skipped, and when `pull.rebase` or `branch.<name>.rebase` is set the reason adds
-    "stw sync never rebases (not ported)". `--rebase`, `--merge`, `--autostash`, `--no-autostash` are an open package.
+13. A diverged branch stays put unless the caller requests `--rebase`. Only `--autostash`
+    enables protection of tracked edits during the rebase. A fast-forward never stashes or creates a merge commit.
 14. The plan fetches `origin` like Go's `--plan` (owner decisions 2026-11-13) and prints "Only the remote-tracking refs were fetched; nothing
     else was written" (offline: "Nothing was fetched either: based on the last fetch"; after a failed fetch: "The fetch failed for N
     repositories; their plan is based on the last fetch"). Differences from Go, one by one:
@@ -776,7 +769,7 @@ Deviations from the spike and from Go, one by one:
     directories and submodules together, a repository named by a PATH has no depth bound.
 14. `stw status` never leaves the inspection of the submodules in the work tree out (`index_worktree_submodules(None)` is not used for it). The spike and Go
     (`--ignore-submodules=all`) leave a changed submodule out of its parent, and the earlier `--all` of the Rust product did too. Owner decision 2026-11-13:
-    only `status` checks in full; the gate of `sync --rebase/--merge` and `sync restore` keep the check of Go (`status::changes_opts(.., ignore_submodule_changes = true)`):
+    only `status` checks in full; the gate of `sync --rebase` and `sync restore` keep the check of Go (`status::changes_opts(.., ignore_submodule_changes = true)`):
     a changed submodule is no local change of its superproject there, and one that cannot be read does not stop it (unchanged from `3dece37`).
 15. The CI of the default branch (`ci-main`, see "CI of the default branch in `stw status`") is read for every repository with a GitHub origin as in `status` without a PATH. Its
     data is in the JSON (`repos[].ci_main`), its failure is the notice `ci-not-read`, a red head is the attention reason `main-red` (mark `!`) and ` | main red` in the row;

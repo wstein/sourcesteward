@@ -462,12 +462,12 @@ and the signer the same environment. A signature that fails ends the command wit
 index as they were. A commit that runs into the time limit while Git signs ends with `failed`, and the message names the
 signer.
 
-The rebase and the merge of `sync` are written by Git, which signs them. stw checks the setting as above and refuses
+Git runs and signs the rebase requested with `sync --rebase`. stw checks the setting as above and refuses
 before anything moves, says `--gpg-sign` on the command line and gives Git the config files and the signer the
-environment as for `change commit`. Where Git cannot sign, stw aborts the rebase or merge (`signing-failed`): branch,
+environment as for `change commit`. Where Git cannot sign, stw aborts the rebase (`signing-failed`): branch,
 files and index return to their previous state.
 
-Ctrl-C and a closed terminal also reach Git. If the signal stops Git, stw tries to abort the rebase or merge,
+Ctrl-C and a closed terminal also reach Git. If the signal stops Git, stw tries to abort the rebase,
 reports the outcome and exits by the signal. A second Ctrl-C cannot interrupt the abort itself.
 It can interrupt the checks that follow. If stw cannot finish restoring local edits, it keeps the private
 pin. After the operation has ended, run `stw edits list` to find its full ref and
