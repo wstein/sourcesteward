@@ -182,7 +182,7 @@ pub(crate) fn retarget(dir: &Path, id: &str, branch: &str) {
     git(dir, &["config", "--add", "stw.durableBranches", branch]);
     let exists = git(dir, &["for-each-ref", &format!("refs/heads/{branch}")]);
     if exists.is_empty() {
-        let shown = json(dir, &["show", id], 0);
+        let shown = json(dir, &["show", id], 0)["data"].clone();
         git(dir, &["branch", branch, &text(&shown["change"]["base"])]);
     }
     json(dir, &["rebase", id, "--onto", branch], 0);
@@ -1866,4 +1866,52 @@ fn an_assumed_target_stays_assumed_until_it_is_chosen() {
     assert_eq!(assumed(), true);
     json(&fx.path, &["rebase", &id, "--onto", "main"], 0);
     assert_eq!(assumed(), false);
+}
+
+#[test]
+fn shared_change_projection_on_an_open_stack() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "menu", "oat", "Offer oat milk");
+    json(&ws, &["save", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["schema_version"], 5);
+    let change = &shown["data"]["change"];
+    assert_eq!(change["id"], id);
+    assert_eq!(change["phase"], "not-requested");
+    assert_eq!(change["patch_sets"][0]["id"], change["current"]);
+    let list = json(&fx.path, &["list"], 0);
+    let mut item = change.clone();
+    for field in ["patch_sets", "history", "orphaned"] {
+        item.as_object_mut().unwrap().remove(field).unwrap();
+    }
+    assert_eq!(list["data"]["items"][0], item);
+    let path = json(&fx.path, &["path", &id], 0);
+    assert_eq!(path["data"]["change"], *change);
+}
+
+#[test]
+fn preview_and_landing_share_the_chain_entry() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let head = commit(&ws, "menu", "oat", "Offer oat milk");
+    json(&ws, &["save", &id], 0);
+    for dry_run in [true, false] {
+        let mut args = vec!["land", &id];
+        if dry_run {
+            args.push("--dry-run")
+        }
+        let report = json(&fx.path, &args, 0);
+        assert_eq!(report["schema_version"], 5);
+        let write = &report["data"]["items"][0];
+        assert_eq!(write["dry_run"], dry_run);
+        let step = &write["changes"][0];
+        assert_eq!(step["change"], id);
+        assert_eq!(step["before"], base);
+        assert_eq!(step["after"], head);
+        assert_eq!(step["patch_set"], format!("{id}/1"));
+        assert_eq!(step["landing"]["target"], "refs/heads/main");
+        assert_eq!(step["commits"][0]["hash"], head);
+    }
 }

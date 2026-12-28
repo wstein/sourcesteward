@@ -164,7 +164,7 @@ pub(crate) fn run(
         Some(ChangeCommand::Purge { .. }) => "change purge",
     };
     let json = args.place.json;
-    render_report(command, json, execute(args, repository))
+    render_report(command, json, execute(args, repository, command))
 }
 
 /// Refuse a command that would read or build on a ref that exists and cannot be read; `refs` are the refs it needs
@@ -215,6 +215,7 @@ fn require_move_actor(action: &str) -> Result<()> {
 fn execute(
     args: ChangeArgs,
     repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
+    command: &str,
 ) -> Result<Report> {
     // A rebase can auto-save or stash before the replay. Check the preview and the write alike.
     match &args.command {
@@ -222,8 +223,9 @@ fn execute(
         Some(ChangeCommand::Restack { .. }) => require_move_actor("restack")?,
         _ => {}
     }
+    let json = args.place.json;
     let ctx = open_place(args.place, "stw change", repository)?;
-    match args.command {
+    let mut report = (|| match args.command {
         None => overview(&ctx, args.all, &[], None, None),
         Some(ChangeCommand::List {
             all,
@@ -509,7 +511,18 @@ fn execute(
             })();
             with_autosave(result, saved)
         }
+    })()?;
+    if json && command == "change land" {
+        let data = land::write_result(&ctx, &report)?;
+        report.fields.clear();
+        report.field("data", data);
     }
+    if json && matches!(command, "change show" | "change list" | "change path") {
+        let data = local_review::inspect(&ctx, command, &report.fields)?;
+        report.fields.clear();
+        report.field("data", data);
+    }
+    Ok(report)
 }
 
 /// The change that the records name for each commit, for `stw topic`; `None`: the `Stw-Id` line decides.

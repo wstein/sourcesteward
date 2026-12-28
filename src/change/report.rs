@@ -144,6 +144,19 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
             eprintln!("{line}");
         }
     }
+    if json
+        && matches!(
+            command,
+            "change show"
+                | "change list"
+                | "change path"
+                | "change land"
+                | "review status"
+                | "review inbox"
+        )
+    {
+        return render_change(command, result, notes);
+    }
     match result {
         Ok(report) => {
             if json {
@@ -205,4 +218,72 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
             refusal.exit
         }
     }
+}
+
+fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u8 {
+    use stw_model::{Envelope, Next, Notice, Outcome};
+    let mut report = Envelope {
+        schema_version: 5,
+        command: command.into(),
+        outcome: Outcome::Shown,
+        data: None,
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices: notes
+            .into_iter()
+            .map(|message| Notice {
+                code: "short-id".into(),
+                message,
+                source: command.into(),
+                repos: vec![],
+                changes: vec![],
+                count: None,
+            })
+            .collect(),
+        error: None,
+    };
+    let code = match result {
+        Ok(mut success) => {
+            if matches!(command, "change list" | "review status" | "review inbox") {
+                report.outcome = Outcome::Listed
+            }
+            if command == "change land" {
+                report.outcome = if success.outcome == "planned" {
+                    Outcome::Planned
+                } else {
+                    Outcome::Done
+                };
+            }
+            report.writes = success.writes.into_iter().map(String::from).collect();
+            report.data = success.fields.remove("data");
+            report.next = success
+                .next
+                .into_iter()
+                .map(|(command, why)| Next { command, why })
+                .collect();
+            exit::OK
+        }
+        Err(error) => {
+            report.writes = error.writes.into_iter().map(String::from).collect();
+            report.outcome = if error.failed {
+                Outcome::Failed
+            } else {
+                Outcome::Refused
+            };
+            let next = Next {
+                command: error.next,
+                why: "see the error".into(),
+            };
+            report.error = Some(stw_model::Error {
+                code: error.code.into(),
+                message: error.message,
+                next: vec![next],
+                repo: None,
+            });
+            error.exit
+        }
+    };
+    crate::output::print_report(&report);
+    code
 }

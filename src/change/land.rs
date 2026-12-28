@@ -862,6 +862,7 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
     let ids: Vec<_> = members.iter().map(|(id, _)| id.as_str()).collect();
     let mut report = Report::new(if options.dry_run { "planned" } else { "done" });
     report.field("stack", json!(ids));
+    let mut steps = Vec::new();
     let mut plan = Vec::new();
     for (cid, head) in &members {
         let step = Options {
@@ -880,6 +881,9 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
             refusal
         })?;
         report.text.push_str(&format!("{cid}: {}", preview.text));
+        if options.dry_run {
+            steps.push(Value::Object(preview.fields));
+        }
         plan.push((cid, step));
         base = *head;
     }
@@ -900,6 +904,7 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
                 error.writes.extend_from_slice(&report.writes);
                 error
             })?;
+            steps.push(Value::Object(done.fields));
             for write in done.writes {
                 if !report.writes.contains(&write) {
                     report.writes.push(write);
@@ -909,6 +914,7 @@ pub(super) fn stack(ctx: &Ctx, typed: &str, options: Options) -> Result<Report> 
             report.text.push_str(&format!("{cid}: {}", done.text));
         }
     }
+    report.field("steps", Value::Array(steps));
     Ok(report)
 }
 
@@ -1742,4 +1748,102 @@ pub fn prepare(
     report.field("proof", json!(proof));
     super::rebase::note_passed(&mut report, &passed);
     Ok(report)
+}
+
+/// Records are read after the operation as an automatic save can have made a new patch set.
+pub(super) fn write_result(ctx: &Ctx, report: &Report) -> Result<Value> {
+    use stw_model::{change as wire, ChangeId, CommitId, PatchSetId, RefName, Time, WrittenChange};
+    let dry_run = report.outcome == "planned";
+    let mut changes = Vec::new();
+    let single = Value::Object(report.fields.clone());
+    let steps = single["steps"]
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(&single), Vec::as_slice);
+    for step in steps {
+        let cid = step["id"]
+            .as_str()
+            .ok_or_else(|| Refusal::failed("missing landing id"))?;
+        let change = ctx.load(cid)?;
+        let numbers = super::store::PatchNumbers::read(&change);
+        let patch_set = numbers
+            .current
+            .and_then(|head| numbers.numbers.get(head))
+            .map(|n| PatchSetId(format!("{cid}/{n}")));
+        let before = step["moved_from"].as_str().map(|s| CommitId(s.into()));
+        let after = step["moved_to"]
+            .as_str()
+            .or_else(|| step["head"].as_str())
+            .map(|s| CommitId(s.into()));
+        let written = WrittenChange {
+            change: ChangeId(cid.into()),
+            before,
+            after,
+            base: Some(CommitId(change.base()?.to_string())),
+            patch_set,
+        };
+        let commits = step["commits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| -> Result<_> {
+                let hash = row["sha"].as_str().unwrap_or_default();
+                let object = ctx.repo.find_commit(super::full_id(hash)?)?;
+                let author = object.author()?;
+                let stamp = author
+                    .time()
+                    .map_err(|why| Refusal::failed(why.to_string()))?;
+                Ok(wire::Commit {
+                    hash: CommitId(hash.into()),
+                    title: row["subject"].as_str().unwrap_or_default().into(),
+                    author: author.name.to_string(),
+                    at: Time::from_seconds(stamp.seconds)
+                        .map_err(|why| Refusal::failed(why.to_string()))?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let checks = step["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|check| wire::Check {
+                command: check["command"].as_str().unwrap_or_default().into(),
+                commit: CommitId(check["head"].as_str().unwrap_or_default().into()),
+                ok: check["exit"] == 0,
+            })
+            .collect();
+        let landing = wire::LandingStep {
+            target: RefName(step["target_ref"].as_str().unwrap_or_default().into()),
+            checks,
+        };
+        let disposition = if step["proof"].is_object() {
+            "contained"
+        } else if step["rebased"] == true {
+            "rebased"
+        } else {
+            "fast-forward"
+        };
+        changes.push(wire::LandedChange {
+            change: written.change,
+            before: written.before,
+            after: written.after,
+            base: written.base,
+            patch_set: written.patch_set,
+            landing,
+            commits,
+            carry: None,
+            disposition: disposition.into(),
+            rebased: step["rebased"] == true,
+            rebase_needed: step["rebase_needed"] == true,
+            other_heads_kept: step["other_heads_kept"] == true,
+        });
+    }
+    let repo = crate::output::model_repo(&ctx.repo)?;
+    serde_json::to_value(wire::Land {
+        items: vec![wire::LandResult {
+            repo,
+            dry_run,
+            changes,
+        }],
+    })
+    .map_err(|why| Refusal::failed(why.to_string()))
 }

@@ -224,9 +224,37 @@ impl Command {
     pub(crate) fn run(self) -> u8 {
         let options = self.options();
         let json = options.json;
+        let wire = match &self {
+            Self::Status { .. } if json => Some("review status"),
+            Self::Inbox { .. } if json => Some("review inbox"),
+            _ => None,
+        };
         let result = Ctx::open(&options.repo)
             .map_err(Issue::from)
-            .and_then(|ctx| self.execute(&ctx));
+            .and_then(|ctx| {
+                let mut doc = self.execute(&ctx)?;
+                if let Some(command) = wire {
+                    doc["data"] = super::projection::review_page(&ctx, command, &doc)?;
+                }
+                Ok(doc)
+            });
+        if let Some(command) = wire {
+            let report = result
+                .map(|doc| {
+                    let mut report = crate::change::Report::new("listed");
+                    report.field("data", doc["data"].clone());
+                    report.field("warnings", doc["warnings"].clone());
+                    report
+                })
+                .map_err(|error| {
+                    let mut refusal =
+                        crate::change::Refusal::new(error.code, error.message, "stw review");
+                    refusal.exit = error.exit;
+                    refusal.failed = error.exit == 3;
+                    refusal
+                });
+            return crate::change::report::render_report(command, true, report);
+        }
         let (status, mut doc) = match result {
             Ok(doc) => (0, doc),
             Err(error) => (error.exit, error.json()),
@@ -2473,7 +2501,7 @@ fn resolutions(rows: &[&Value]) -> Vec<Value> {
         .collect()
 }
 
-fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
+pub(super) fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
         let view = review.overview(ps);
         let mut votes = Map::new();

@@ -2,6 +2,8 @@
 mod actor;
 mod commands;
 mod policy;
+mod projection;
+pub(super) use projection::inspect;
 mod record_json;
 pub(crate) use commands::Command;
 pub(super) use commands::{

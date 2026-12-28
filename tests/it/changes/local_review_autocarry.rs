@@ -1287,3 +1287,24 @@ fn withdrawn_request_leaves_an_open_change_not_requested() {
     let row = &review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0];
     assert_eq!(row["phase"], "not-requested");
 }
+
+#[test]
+fn shared_change_carries_the_independent_vote_and_request() {
+    let fx = lines_fixture();
+    let (id, _, head) = cleared(&fx);
+    let status = review(&fx.path, "terra-1", &["status", &id], 0);
+    assert_eq!(status["schema_version"], 5);
+    assert_eq!(status["outcome"], "listed");
+    let change = &status["data"]["items"][0];
+    assert_eq!(change["id"], id);
+    assert_eq!(change["review"]["code_review"], 2);
+    let ps = &change["patch_sets"][0];
+    assert_eq!(ps["head"], head);
+    assert_eq!(ps["request"]["by"], "terra-1");
+    assert_eq!(ps["votes"][0]["independent"], true);
+    assert_eq!(ps["votes"][0]["by"], "sol-1");
+    assert_eq!(change["phase"], "ready-to-land");
+    let inbox = review(&fx.path, "terra-1", &["inbox"], 0);
+    assert_eq!(inbox["schema_version"], 5);
+    assert_eq!(inbox["data"]["items"][0]["patch_set"], ps["id"]);
+}
