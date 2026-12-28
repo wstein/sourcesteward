@@ -58,6 +58,11 @@ its first commit. A waiting-for-base item goes to the owner of the blocking base
 earlier independent reviewers receive re-review attention for a new patch set. A vote on the current patch set that is no valid CLEAR and blocks nothing (a +1, or a CLEAR of the author or owner) gives the phase `awaiting-clear` and the `next_action` `need-independent-clear`; a ready phase with a land blocker is `blocked` (see "Open Changes in repository status").
 Local landing and formal GitHub review are separate owner operations.
 
+After `stw change resolve --done`, the resolved patch set keeps the confirmed base
+of the conflict series. Review the resolved head before voting. For an older patch
+set without a recorded base, check the range and run
+`stw review start CHANGE --base REV` with its exact base before posting the vote.
+
 `review post` requires the current saved Change head. The optional `CHANGE` argument takes the same spellings as `review check` and `review start`; with it, the head must be a patch set of that Change, otherwise the command exits 2 with `head-not-in-change`. Without it, a head that several Changes record is refused with `ambiguous-change` (exit 1, naming the Changes); passing `CHANGE` decides it. Appending a vote leases that head and the saved Change metadata in the same ref transaction as the review history. A moved head or metadata refuses the vote. To post deliberately to an earlier requested patch set, specify `--historical`; the action records `historical: true`. Reading historical reviews and commenting on their recorded trees remain available. A current-head vote still uses the lease when the historical option is supplied.
 
 After saving a vote or an inline finding, `stw review post` and `stw review comment` send
