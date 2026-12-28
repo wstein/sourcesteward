@@ -114,6 +114,14 @@ pub fn files() -> Vec<(&'static str, Value)> {
             "model/1/operation.json",
             generate::<history::Operation>(false),
         ),
+        (
+            "cli/5/oplog-timeline.json",
+            output::<history::Timeline>("oplog timeline", false),
+        ),
+        (
+            "cli/5/oplog-evolog.json",
+            output::<history::Evolog>("oplog evolog", false),
+        ),
         ("model/1/step.json", generate::<history::Step>(false)),
         ("cli/5/undo.json", return_report("undo", false)),
         ("cli/5/redo.json", return_report("redo", false)),

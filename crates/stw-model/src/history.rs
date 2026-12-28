@@ -39,22 +39,69 @@ record!(Head {old:Option<CommitId>,new:Option<CommitId>});
 record!(Move {r#ref:RefName,old:Option<CommitId>,new:Option<CommitId>});
 record!(LeftBehind {count:Option<usize>,kind:String});
 record!(Step {
-    id:StepId,repo:Repo,scope:Scope,at:Time,kind:String,text:String,sources:Vec<Source>,
+    id:StepId,repo:Repo,scope:Scope,at:Option<Time>,kind:String,text:String,sources:Vec<Source>,
     worktree:Option<String>,change:Option<ChangeId>,operation:Option<OperationId>,
     head:Head,moves:Vec<Move>,left_behind:LeftBehind,gap:Option<String>
 });
 
-record!(Operations {operations:Vec<Operation>,total:usize});
+record!(Timeline {
+    repo:Repo,items:Vec<Step>,total:Option<u64>,next_cursor:Option<String>,entries:Vec<Entry>,other_lines:Vec<Other>,gaps:Vec<Gap>
+});
+record!(Entry {
+    time:String,r#ref:String,old:String,new:String,origin:String,message:String,flag:String,group:Option<String>
+});
+record!(Other {
+    time: String,
+    r#ref: String,
+    old: String,
+    new: String,
+    context: String,
+    worktree: String
+});
+record!(Gap {
+    kind: String,
+    r#ref: String,
+    text: String
+});
+
+record!(Evolog {
+    repo:Repo,items:Vec<Step>,total:Option<u64>,next_cursor:Option<String>,source:String,tip:CommitId,r#ref:Option<RefName>,pairs:usize,nodes:Vec<Node>,gaps:Coverage
+});
+record!(Node {
+    depth: usize,
+    commit: CommitId,
+    subject: String,
+    rewritten_by: String,
+    time: String,
+    flags: String
+});
+record!(Coverage {
+    capture_errors_log:usize,capture_gaps_file:usize,uncovered_rewrites:usize,hook_absent:usize,
+    unknown_window:usize,pre_install:usize,compared_with_reflog:Option<RefName>,bad_lines:usize,log_exists:bool,
+    unreadable:Vec<Unreadable>
+});
+record!(Unreadable {
+    file: String,
+    text: String
+});
+
+pub type Operations = super::Page<Operation>;
 
 /// Normalize a recorded RFC 3339 time to UTC, or recover it from microseconds.
 pub fn operation_time(started: &str, started_us: u64) -> Option<Time> {
+    operation_clock(started, started_us).map(|(at, _)| at)
+}
+
+/// Order and correlate on exactly the instant displayed, including UTC offsets.
+pub fn operation_clock(started: &str, started_us: u64) -> Option<(Time, i64)> {
     use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
     let instant = OffsetDateTime::parse(started, &Rfc3339).ok().or_else(|| {
         (started_us != 0)
             .then(|| OffsetDateTime::from_unix_timestamp_nanos(i128::from(started_us) * 1_000).ok())
             .flatten()
     })?;
-    Some(Time(
-        instant.to_offset(UtcOffset::UTC).format(&Rfc3339).ok()?,
+    Some((
+        Time(instant.to_offset(UtcOffset::UTC).format(&Rfc3339).ok()?),
+        instant.unix_timestamp(),
     ))
 }

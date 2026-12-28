@@ -1,0 +1,587 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Coverage": {
+      "properties": {
+        "bad_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capture_errors_log": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capture_gaps_file": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "compared_with_reflog": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hook_absent": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "log_exists": {
+          "type": "boolean"
+        },
+        "pre_install": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uncovered_rewrites": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unknown_window": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unreadable": {
+          "items": {
+            "$ref": "#/$defs/Unreadable"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bad_lines",
+        "capture_errors_log",
+        "capture_gaps_file",
+        "compared_with_reflog",
+        "hook_absent",
+        "log_exists",
+        "pre_install",
+        "uncovered_rewrites",
+        "unknown_window",
+        "unreadable"
+      ],
+      "type": "object"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Evolog": {
+      "properties": {
+        "gaps": {
+          "$ref": "#/$defs/Coverage"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "type": "array"
+        },
+        "pairs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "source": {
+          "type": "string"
+        },
+        "tip": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "gaps",
+        "items",
+        "next_cursor",
+        "nodes",
+        "pairs",
+        "ref",
+        "repo",
+        "source",
+        "tip",
+        "total"
+      ],
+      "type": "object"
+    },
+    "Head": {
+      "properties": {
+        "new": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "new",
+        "old"
+      ],
+      "type": "object"
+    },
+    "LeftBehind": {
+      "properties": {
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Move": {
+      "properties": {
+        "new": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/RefName"
+        }
+      },
+      "required": [
+        "new",
+        "old",
+        "ref"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Node": {
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "depth": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flags": {
+          "type": "string"
+        },
+        "rewritten_by": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit",
+        "depth",
+        "flags",
+        "rewritten_by",
+        "subject",
+        "time"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Scope": {
+      "examples": [
+        "clone"
+      ],
+      "type": "string"
+    },
+    "Source": {
+      "examples": [
+        "reflog",
+        "stw",
+        "hook"
+      ],
+      "type": "string"
+    },
+    "Step": {
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "$ref": "#/$defs/Head"
+        },
+        "id": {
+          "$ref": "#/$defs/StepId"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "left_behind": {
+          "$ref": "#/$defs/LeftBehind"
+        },
+        "moves": {
+          "items": {
+            "$ref": "#/$defs/Move"
+          },
+          "type": "array"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OperationId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "change",
+        "gap",
+        "head",
+        "id",
+        "kind",
+        "left_behind",
+        "moves",
+        "operation",
+        "repo",
+        "scope",
+        "sources",
+        "text",
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "StepId": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    },
+    "Unreadable": {
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/oplog-evolog.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "oplog evolog"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Evolog"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}
