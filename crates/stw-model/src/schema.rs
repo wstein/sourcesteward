@@ -68,6 +68,13 @@ fn output<T: JsonSchema>(command: &str, closed: bool) -> Value {
     root
 }
 
+pub fn hooks_output(command: &str, closed: bool) -> Value {
+    let mut root = generate::<hooks::HooksEnvelope>(closed);
+    root["properties"]["command"] = json!({"const":command});
+    root.sort_all_objects();
+    root
+}
+
 pub fn ci(closed: bool) -> Value {
     output::<Ci>("ci", closed)
 }
@@ -108,6 +115,18 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("model/1/actor.json", generate::<Actor>(false)),
         ("model/1/path.json", generate::<FilePath>(false)),
         ("model/1/page.json", generate::<Page<Repo>>(false)),
+        (
+            "cli/5/oplog-hooks-status.json",
+            hooks_output("oplog hooks status", false),
+        ),
+        (
+            "cli/5/oplog-hooks-install.json",
+            hooks_output("oplog hooks install", false),
+        ),
+        (
+            "cli/5/oplog-hooks-uninstall.json",
+            hooks_output("oplog hooks uninstall", false),
+        ),
         ("cli/5/ci.json", ci(false)),
         ("cli/5/status.json", status(false)),
         (

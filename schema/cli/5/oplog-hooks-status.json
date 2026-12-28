@@ -1,0 +1,389 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "Hook": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "executable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "header": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "executable",
+        "file",
+        "header",
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "HooksData": {
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "executed": {
+          "type": "boolean"
+        },
+        "hooks": {
+          "items": {
+            "$ref": "#/$defs/Hook"
+          },
+          "type": "array"
+        },
+        "hooks_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hooks_dir_is_symlink": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hooks_path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HooksPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logs": {
+          "items": {
+            "$ref": "#/$defs/Log"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "refused": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "submodules": {
+          "items": {
+            "$ref": "#/$defs/Submodule"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "worktrees": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "engine",
+        "executed",
+        "hooks",
+        "hooks_dir",
+        "hooks_dir_is_symlink",
+        "hooks_path",
+        "logs",
+        "notes",
+        "refused",
+        "repo",
+        "result",
+        "submodules",
+        "worktrees"
+      ],
+      "type": "object"
+    },
+    "HooksError": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "$ref": "#/$defs/HooksData"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "details",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "HooksPath": {
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Log": {
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bytes",
+        "file"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Submodule": {
+      "properties": {
+        "hooks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hooks",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/oplog-hooks-status.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "oplog hooks status"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HooksData"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HooksError"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "HooksEnvelope",
+  "type": "object"
+}

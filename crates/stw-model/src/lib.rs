@@ -193,6 +193,7 @@ record!(Ci {
 
 pub mod change;
 pub mod history;
+pub mod hooks;
 pub mod inspection;
 pub mod update;
 pub use change::{ChangeItem, ShowChange};
