@@ -411,8 +411,8 @@ fn the_landing_keeps_the_transition_and_the_checks_that_ran() {
     run(&fx.path, None, &["change", "land", &id, "--check", "false"]);
     let again = closed_meta(&fx.path, &id);
     let closing = facts_of(&again, "closed").next_back().unwrap();
-    assert_eq!(closing["before"], head, "{closing}");
-    assert_eq!(closing["after"], head, "{closing}");
+    assert!(closing.get("before").is_none(), "{closing}");
+    assert!(closing.get("after").is_none(), "{closing}");
     assert!(closing.get("by").is_none(), "{closing}");
     assert_eq!(closing["checks"], json!([]), "{closing}");
     assert_eq!(facts_of(&again, "closed").next(), Some(landing));
@@ -442,4 +442,28 @@ fn an_explicit_review_identity_also_names_the_implicit_save() {
     assert_eq!(edge["command"], "review");
     assert_eq!(edge["by"], "submitter", "{edge}");
     assert!(edge.get("operation").is_none(), "{edge}");
+}
+
+#[test]
+fn closing_after_a_manual_fast_forward_does_not_claim_the_later_tip() {
+    let fx = super::change_close::repo();
+    let (id, ws) = started(&fx.path, Some("starter"));
+    let head = super::change::gcommit(&ws, "a", "patch\n", &format!("patch\n\nStw-Id: {id}"));
+    run(&fx.path, Some("starter"), &["change", "save", &id]);
+    run(&fx.path, Some("starter"), &["claim", &id, "--release"]);
+    git(&fx.path, &["merge", "--ff-only", &head]);
+    let later = super::change::gcommit(&fx.path, "b", "other\n", "other");
+    let result = run(
+        &fx.path,
+        Some("closer"),
+        &["change", "land", &id, "--check", "false"],
+    );
+    assert_eq!(result["moved"], false, "{result}");
+    assert_eq!(git(&fx.path, &["rev-parse", "main"]), later);
+    let doc = closed_meta(&fx.path, &id);
+    let closed = facts_of(&doc, "closed").next().unwrap();
+    assert!(closed.get("before").is_none(), "{closed}");
+    assert!(closed.get("after").is_none(), "{closed}");
+    assert_eq!(closed["by"], "closer", "{closed}");
+    assert_eq!(closed["checks"], json!([]), "{closed}");
 }

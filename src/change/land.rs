@@ -1441,8 +1441,7 @@ fn land_checked(
                 status: "landed",
                 proof: Some(recorded),
                 landing: Some(close::Landing {
-                    before: old,
-                    after: if moved { head } else { old },
+                    transition: moved.then_some((old, head)),
                     checks: checks_run,
                 }),
                 reason: None,

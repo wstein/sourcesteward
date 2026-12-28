@@ -405,10 +405,10 @@ fn add_worktree(ctx: &Ctx, cid: &str, path: &Path, head: ObjectId) -> Result<()>
     made
 }
 
-/// A target transition witnessed by land. Reconcile only proves containment.
+/// Facts observed by land. A retry or a manual fast-forward may leave only the close to do.
 pub struct Landing {
-    pub before: ObjectId,
-    pub after: ObjectId,
+    /// Old and new target together, only if this invocation moved the ref.
+    pub transition: Option<(ObjectId, ObjectId)>,
     pub checks: Vec<Value>,
 }
 
@@ -594,8 +594,10 @@ pub fn close(
             closed["proof"] = proof.clone();
         }
         if let Some(landing) = ending.landing {
-            closed["before"] = json!(landing.before.to_string());
-            closed["after"] = json!(landing.after.to_string());
+            if let Some((before, after)) = landing.transition {
+                closed["before"] = json!(before.to_string());
+                closed["after"] = json!(after.to_string());
+            }
             closed["checks"] = Value::Array(landing.checks);
         }
         if let Some(reason) = &ending.reason {
