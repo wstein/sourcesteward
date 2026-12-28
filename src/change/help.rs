@@ -23,7 +23,8 @@ For `rebase` and `restack`, use `--autostash` to carry staged and unstaged edits
 `--no-autostash` requires a clean worktree. Move untracked files in the way aside. If the edits cannot be
 put back, run the printed `stw change recover ID REF` to restore both layers in a new detached worktree.
 `recover ID --list` lists the pins, newest first. `recover ID` takes the newest if unique. Use the full ref
-to choose a pin. `recover ID --drop REF` removes only that pin. Use `undo` as ID for a branch undo.
+to choose a pin. `recover ID --drop REF` removes only that pin. For undo or sync, copy ID from the ref in
+`stw edits list` between `autostash/` and the next slash, including any worktree suffix.
 `resolve ID` opens the oldest conflict in its owner's worktree. After a restack, ID can name any member of the
 selected line.
 Git rerere can finish a resolution when every block matches. Edit the remaining markers after a partial match.

@@ -240,7 +240,7 @@ pub(super) enum ChangeCommand {
     },
     /// Changes the repository: recover pinned autostash edits in a new detached worktree, keeping the pin
     Recover {
-        /// Change id or unique prefix, or undo for a branch undo
+        /// Change id or unique prefix, or full undo or sync ID from stw edits list
         id: String,
         /// Full recovery ref from --list [default: newest pin, if unique]
         #[arg(conflicts_with_all = ["list", "drop"])]

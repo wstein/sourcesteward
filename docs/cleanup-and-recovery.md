@@ -96,7 +96,9 @@ under `refs/stw/autostash/`. It leaves the Git stash list alone. If the edits co
 restored files, the undo finishes and keeps the pin. Run the printed command from the repository
 to create a separate worktree at the pre-undo head and apply both layers there. In JSON, see
 `autostash[].restored`, `autostash[].kept` and `next[].command`. After an interruption,
-`stw change recover ID --list` lists the pins of that Change. Use `undo` as ID for a branch undo.
+`stw change recover ID --list` lists the pins of that Change. For a branch undo, copy the ID from
+the ref in `stw edits list` between `autostash/` and the next slash. The main checkout uses `undo`
+and a linked worktree uses `undo-<hex>`. Include the entire suffix.
 `stw change recover ID` recovers the newest pin in a new detached worktree at the pre-undo head.
 Pass the full ref as `stw change recover ID REF` to choose another pin or break a tie.
 After verifying and saving the edits, `stw change recover ID --drop REF` removes that pin only.
