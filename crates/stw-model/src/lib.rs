@@ -143,7 +143,7 @@ pub struct Envelope<T> {
     pub command: String,
     pub outcome: Outcome,
     pub data: Option<T>,
-    pub writes: Vec<Repo>,
+    pub writes: Vec<String>,
     pub operation: Option<OperationId>,
     pub next: Vec<Next>,
     pub notices: Vec<Notice>,

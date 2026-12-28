@@ -553,7 +553,7 @@
     },
     "writes": {
       "items": {
-        "$ref": "#/$defs/Repo"
+        "type": "string"
       },
       "type": "array"
     }

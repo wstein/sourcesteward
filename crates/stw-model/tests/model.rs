@@ -31,3 +31,14 @@ fn paths() {
     assert_eq!(FilePath::new(root, Path::new("/repo/a")).path, "a");
     assert_eq!(FilePath::new(root, Path::new("/outside")).path, "/outside");
 }
+
+#[test]
+fn writes_name_the_affected_resources() {
+    let report: Envelope<Ci> = serde_json::from_value(json!({
+        "schema_version":5, "command":"ci", "outcome":"listed", "data":null,
+        "writes":["local-ref","file"], "operation":null, "next":[], "notices":[], "error":null
+    }))
+    .unwrap();
+    let names: &[String] = &report.writes;
+    assert_eq!(names, ["local-ref", "file"]);
+}
