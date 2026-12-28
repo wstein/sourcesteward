@@ -605,7 +605,7 @@ fn stage(
     update.change.number_edges(
         change,
         operation.split('-').next().unwrap_or("restack"),
-        operation,
+        Some(operation),
     )?;
     let meta = ctx.write_record(&update.change.meta)?;
     let pred = edges::next_pred(change);

@@ -22,10 +22,11 @@ pub(super) fn write_update(ctx: &Ctx, before: &Change, update: &edges::Update) -
     let cid = &before.id;
     let head = update.change.head;
     let mut after = update.change.clone();
-    let (command, operation) =
-        crate::cli::CHANGE_RUN.get_or_init(|| ("save".to_owned(), crate::journal::new_id("save")));
-    let saved = super::stand::save_operation();
-    after.number_edges(before, command, saved.as_deref().unwrap_or(operation))?;
+    let command = crate::cli::CHANGE_COMMAND
+        .get()
+        .map_or("save", String::as_str);
+    let operation = super::stand::save_operation();
+    after.number_edges(before, command, operation.as_deref())?;
     let meta = ctx.write_record(&after.meta)?;
     let mut refs = vec![
         (format!("{LIVE}{cid}/head"), Some(before.head), Some(head)),

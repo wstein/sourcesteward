@@ -1011,7 +1011,7 @@ impl Change {
         &mut self,
         before: &Change,
         command: &str,
-        operation: &str,
+        operation: Option<&str>,
     ) -> Result<()> {
         let mut remaining = before.facts("edge").count();
         let mut discards = before.facts("discarded").count();
@@ -1075,7 +1075,9 @@ impl Change {
             edge["base"] = json!(own);
             edge["predecessor"] = json!(previous.map(|n| format!("{}/{n}", self.id)));
             edge["command"] = json!(command);
-            edge["operation"] = json!(operation);
+            if let Some(id) = operation {
+                edge["operation"] = json!(id);
+            }
             previous = Some(high);
         }
         Ok(())

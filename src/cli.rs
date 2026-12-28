@@ -263,7 +263,7 @@ pub fn main() -> ExitCode {
         } else {
             name
         };
-        let _ = CHANGE_RUN.set((command.to_owned(), crate::journal::new_id("change")));
+        let _ = CHANGE_COMMAND.set(command.to_owned());
     }
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
     match run(cli.command) {
@@ -663,4 +663,4 @@ fn run(command: Command) -> Result<u8> {
 }
 
 /// One invocation can save several Changes, including implicit saves before review.
-pub(crate) static CHANGE_RUN: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+pub(crate) static CHANGE_COMMAND: std::sync::OnceLock<String> = std::sync::OnceLock::new();

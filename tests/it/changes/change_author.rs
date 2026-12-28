@@ -291,3 +291,23 @@ fn show_names_the_earlier_name_and_the_author() {
         "{text}"
     );
 }
+
+fn facts_of<'a>(meta: &'a Value, kind: &'a str) -> impl DoubleEndedIterator<Item = &'a Value> {
+    meta["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(move |fact| fact["k"] == kind)
+}
+
+#[test]
+fn the_first_patch_set_has_no_invented_operation() {
+    let fx = fixture();
+    let (id, ws) = started(&fx.path, Some("author-1"));
+    super::change::gcommit(&ws, "a", "work\n", &format!("work\n\nStw-Id: {id}"));
+    run(&fx.path, Some("author-1"), &["change", "save", &id]);
+    let first = meta(&fx.path, &id);
+    let edge = facts_of(&first, "edge").next().unwrap();
+    assert_eq!(edge["command"], "save", "{edge}");
+    assert!(edge.get("operation").is_none(), "{edge}");
+}

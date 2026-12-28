@@ -775,7 +775,7 @@ impl StandReturn {
         let pred = super::edges::next_pred(&change);
         let (command, operation) = crate::journal::return_operation()
             .ok_or_else(|| Refusal::failed("missing undo or redo operation".to_owned()))?;
-        next.number_edges(&change, &command, &operation)?;
+        next.number_edges(&change, &command, Some(&operation))?;
         let meta = ctx.write_record(&next.meta)?;
         Ok(vec![
             (stand_ref(cid), Some(change.head), Some(to)),
