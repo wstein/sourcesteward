@@ -30,7 +30,11 @@ reason names `git rebase --continue|--abort` or `git commit|git merge --abort`, 
 When the branch update succeeds, stw checks the staged and unstaged layers before applying them.
 If they conflict, the updated checkout stays clean and the result is `autostash-conflict` (exit 1).
 For either kind of conflict the reason names the private pin, if present. Finish or abort any
-pending Git operation before running `stw edits restore <ref>`. Use `stw edits list` to find pins after an interruption. After a successful run the branch must stand on a commit that has the
+pending Git operation before running `git stash apply --index <ref>`. For a conflict with the
+new tip, use a clean checkout at the original commit (`<ref>^1`) to recover both layers.
+Use `git for-each-ref --format='%(refname)' refs/stw/autostash/` to find pins after an interruption.
+Applying a pin leaves it in place. Save and check both layers before removing it with `git update-ref -d <ref>`.
+After a successful run the branch must stand on a commit that has the
 fetched upstream tip below it, else the result is `error` (`raced`). JSON: `result` is `rebased`, `merged`, `rebase`, `merge`,
 `conflict`, `autostash-conflict`; `options` carry `rebase` (`true` or null), `merge` and `autostash` (`true`, `false` or null);
 `summary` carries `rebased`, `merged`, `would_rebase`, `would_merge` and `conflicts`; a stopped Git operation has `detail`.

@@ -353,7 +353,7 @@ fn a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict() {
             r["reason"]
                 .as_str()
                 .unwrap()
-                .contains(&format!("stw edits restore {}", pin.trim())),
+                .contains(&format!("git stash apply --index {}", pin.trim())),
             "{r}"
         );
         assert_eq!(
@@ -364,6 +364,12 @@ fn a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict() {
         d.w.git(&d.ws, &[flag.trim_start_matches('-'), "--abort"]);
         assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
         assert!(d.w.git(&d.ws, &["status", "--porcelain"]).is_empty());
+        d.w.git(&d.ws, &["stash", "apply", "--index", pin.trim()]);
+        assert_eq!(
+            std::fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+            "pending\n"
+        );
+        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
     }
 }
 

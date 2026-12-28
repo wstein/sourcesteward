@@ -432,7 +432,7 @@ The rebase and the merge of `sync` are written by Git, which signs them. stw che
 before anything moves, says `--gpg-sign` on the command line and gives Git the config files and the signer the
 environment as for `change commit`. Where Git cannot sign, stw aborts the rebase or merge (`signing-failed`): branch,
 files and index return to their previous state. If local edits cannot be put back, stw names the private
-pin and prints `stw edits restore <ref>`. Ctrl-C and a
+pin and prints `git stash apply --index <ref>`. Ctrl-C and a
 closed terminal reach Git as well: stw takes the run back the same way, says so and ends by the signal; a second Ctrl-C
 does not stop that. A signal sent to stw alone, for example `SIGTERM`, does not stop Git: stw waits for Git to end,
 then takes back what Git could not finish or says that the run was done, and ends by the signal. A conflict stays in

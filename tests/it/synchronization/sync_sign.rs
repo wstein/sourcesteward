@@ -421,7 +421,7 @@ fn an_edit_during_abort_keeps_the_pin() {
         let error = r["error"].as_str().unwrap();
         assert!(!error.contains("nothing was changed"), "{flag}: {r}");
         assert!(
-            error.contains("stw edits restore refs/stw/autostash/"),
+            error.contains("git stash apply --index refs/stw/autostash/"),
             "{flag}: {r}"
         );
         assert_eq!(

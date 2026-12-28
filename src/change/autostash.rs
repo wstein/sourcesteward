@@ -440,7 +440,7 @@ pub(crate) struct SyncPin<'a> {
 impl SyncPin<'_> {
     pub(crate) fn hint(&self) -> String {
         format!(
-            "local edits kept at {}. Run stw edits restore {}",
+            "local edits kept at {}. Run git stash apply --index {}",
             self.backup.name, self.backup.name
         )
     }
