@@ -685,7 +685,7 @@ impl StandReturn {
         if change.head == to {
             return Ok(());
         }
-        if let Some(back) = retarget::returned(&change, self.wanted) {
+        if let Some(back) = retarget::returned(&self.ctx, &change, self.wanted) {
             for cid in back.moved {
                 targets.insert(cid, back.previous.clone());
             }
@@ -760,7 +760,7 @@ impl StandReturn {
             next.add_fact(super::follows::KIND, json!({"v":previous}));
         }
         // kept for the way back again
-        if let Some(back) = retarget::returned(&change, self.wanted) {
+        if let Some(back) = retarget::returned(&self.ctx, &change, self.wanted) {
             edge["prior_target"] = json!(super::defaults::recorded(ctx, &change)?);
             edge["moved"] = json!(back.moved);
         }

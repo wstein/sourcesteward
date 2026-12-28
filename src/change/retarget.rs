@@ -35,7 +35,7 @@ pub(super) fn open_parent(ctx: &Ctx, change: &Change) -> Result<Option<Change>> 
     Ok((!parent.closed).then_some(parent))
 }
 
-/// The open Changes above `root`. A record that cannot be read is left out with a warning: it must not stop the
+/// The open Changes above `root`, sorted by ID. A record that cannot be read is left out with a warning: it must not stop the
 /// others.
 pub(super) fn above(ctx: &Ctx, root: &str) -> Vec<String> {
     let mut children = BTreeMap::new();
@@ -179,7 +179,7 @@ pub(super) struct Return {
     pub moved: Vec<String>,
 }
 
-pub(super) fn returned(change: &Change, wanted: ObjectId) -> Option<Return> {
+pub(super) fn returned(ctx: &Ctx, change: &Change, wanted: ObjectId) -> Option<Return> {
     let oid = |value: &Value| {
         value
             .as_str()
@@ -195,14 +195,29 @@ pub(super) fn returned(change: &Change, wanted: ObjectId) -> Option<Return> {
                     .is_some_and(|old| super::stand::stands_for(change, wanted, old))
         })
         .last()?;
+    // The edge records who moved then. A restack can detach a Change
+    // without changing the branch name. Undo and redo carry only the
+    // original members still above this Change with its current target.
+    let mut moved = taken["moved"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|cid| cid.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    if !moved.is_empty() {
+        let stack = above(ctx, &change.id);
+        let target = change.value("target");
+        moved.retain(|cid| {
+            stack.binary_search(cid).is_ok()
+                && target.is_some()
+                && ctx
+                    .load(cid)
+                    .is_ok_and(|upper| upper.value("target") == target)
+        });
+    }
     Some(Return {
         previous: taken["prior_target"].as_str()?.to_owned(),
-        moved: taken["moved"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|cid| cid.as_str().map(str::to_owned))
-            .collect(),
+        moved,
     })
 }
 
