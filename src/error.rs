@@ -226,6 +226,7 @@ mod code_registry_tests {
         files.extend(
             [
                 "undo.rs",
+                "wake.rs",
                 "restack_plan.rs",
                 "error.rs",
                 "commit_write.rs",
@@ -256,7 +257,7 @@ mod code_registry_tests {
                     }
                 }
             }
-            if path.ends_with("restack.rs") {
+            if path.ends_with("restack.rs") || path.ends_with("wake.rs") {
                 for (offset, _) in text.match_indices("problem(") {
                     let rest = &text[offset + "problem(".len()..];
                     if let Some((_, arguments)) = rest.split_once(',') {

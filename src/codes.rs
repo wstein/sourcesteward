@@ -309,4 +309,8 @@ pub const ALL: &[(&str, &str)] = &[
     ("unfinished-redo", "A redo is unfinished."),
     ("unfinished-undo", "An undo is unfinished."),
     ("values-gone", "Values needed for redo are no longer available."),
+    ("wake-failed", "The local adapter failed and delivery can be retried."),
+    ("wake-incomplete", "One or more selected message stores could not be read."),
+    ("wake-refused", "The watcher could not safely reserve a wake for this recipient."),
+    ("wake-unknown", "Delivery is uncertain and the wake reservation remains in place."),
 ];
