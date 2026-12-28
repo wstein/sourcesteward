@@ -95,11 +95,8 @@ pub(super) fn dir_of(ctx: &Ctx, change: &crate::change::store::Change) -> Option
 /// `dirty_files` of each directory, at most `PARALLEL` read at once, in the order of `dirs`; null for none.
 pub(in crate::change) fn dirty_files_in(dirs: &[Option<PathBuf>], deadline: Instant) -> Vec<Value> {
     crate::repo::par_map(dirs, PARALLEL, |dir| {
-        dir.as_deref().map_or(Value::Null, |dir| {
-            read_files(dir, deadline, |bytes| {
-                Some(json!({"path":super::repository_status::display_hotspot_path(bytes)}))
-            })
-        })
+        dir.as_deref()
+            .map_or(Value::Null, |dir| dirty_files(dir, deadline))
     })
 }
 
@@ -123,12 +120,17 @@ pub(super) fn dirty_action(dirty: &Value) -> Value {
 /// Whole days since the worktree was last used, from the newer of the modification times of its
 /// `logs/HEAD` (appended on every commit, checkout and rebase there) and `HEAD`; the folder itself when the
 /// administrative directory has neither. Reading never changes these files, unlike the index.
-fn age_days(git_dir: &Path, dir: &Path) -> Option<u64> {
+fn last_used(git_dir: &Path, dir: &Path) -> Option<SystemTime> {
     let newest = ["logs/HEAD", "HEAD"]
         .iter()
         .filter_map(|f| std::fs::metadata(git_dir.join(f)).ok()?.modified().ok())
         .max()
         .or_else(|| std::fs::metadata(dir).ok()?.modified().ok())?;
+    Some(newest)
+}
+
+fn age_days(git_dir: &Path, dir: &Path) -> Option<u64> {
+    let newest = last_used(git_dir, dir)?;
     let secs = SystemTime::now()
         .duration_since(newest)
         .unwrap_or_default()
@@ -459,6 +461,27 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
         };
         let branch = branch.or(row.branch.clone());
         let age = age_days(&row.git_dir, &row.dir);
+        let last = last_used(&row.git_dir, &row.dir)
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|duration| stw_model::Time::from_seconds(duration.as_secs() as i64).ok());
+        let registration = found
+            .linked
+            .iter()
+            .chain(&found.relative)
+            .find(|r| r.dir == row.dir);
+        let stale = found.stale.iter().find(|r| r.path == row.dir);
+        let locked = registration
+            .filter(|r| r.locked)
+            .map(|r| r.lock_reason.clone().unwrap_or_default())
+            .or_else(|| {
+                stale
+                    .filter(|r| r.locked)
+                    .map(|r| r.lock_reason.clone().unwrap_or_default())
+            });
+        let relative = stw_model::FilePath::new(
+            &ctx.main,
+            &row.dir.canonicalize().unwrap_or_else(|_| row.dir.clone()),
+        );
         let dir_name = row.dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let mut change_id: Option<String> = None;
         let kind = if row.main {
@@ -524,6 +547,7 @@ pub(crate) fn report(path: &Path, open_changes: &Value, shared_deadline: Option<
         out.push((
             shown_path.clone(),
             json!({"path": shown_path, "kind": kind, "change_id": change_id,
+                   "relative":relative,"last_used":last,"locked":locked,"prunable":stale.is_some_and(|r|!r.locked),
                    "head": head.map(|h| h.to_string()), "branch": branch,
                    "dirty_count": dirty_count, "unsaved": unsaved,
                    "age_days": age, "shown": shown}),

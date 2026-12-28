@@ -427,6 +427,7 @@ fn tree(
     ctx: &Ctx,
     change: &crate::change::store::Change,
     row: &Value,
+    observed: Option<&Value>,
 ) -> Result<Option<wire::Worktree>> {
     let Some(path) = ctx
         .worktree_of(change)
@@ -437,10 +438,16 @@ fn tree(
 
     let state: wire::WorktreeState = serde_json::from_value(row["worktree_state"].clone())?;
     let files = if state == wire::WorktreeState::Ok {
-        let data = super::worktrees::dirty_files(
-            &path,
-            std::time::Instant::now() + std::time::Duration::from_secs(3),
-        );
+        let current;
+        let data = if let Some(tree) = observed {
+            &tree["dirty_files"]
+        } else {
+            current = super::worktrees::dirty_files(
+                &path,
+                std::time::Instant::now() + std::time::Duration::from_secs(3),
+            );
+            &current
+        };
         if data["state"] == "ok" {
             Known::Ok {
                 value: wire::Files {
@@ -510,7 +517,7 @@ fn batch<T: Send>(
     if subjects.len() <= 1 {
         return Ok(subjects
             .iter()
-            .map(|s| project(ctx, s, peers, &snapshot, finish))
+            .map(|s| project(ctx, s, peers, &snapshot, None, finish))
             .collect());
     }
     // A worker keeps its Git cache for its slice, including the objects
@@ -523,7 +530,7 @@ fn batch<T: Send>(
         let worker = Ctx::open(top)?;
         Ok(slice
             .iter()
-            .map(|s| project(&worker, s, peers, &snapshot, finish))
+            .map(|s| project(&worker, s, peers, &snapshot, None, finish))
             .collect::<Vec<_>>())
     });
     Ok(pages
@@ -539,12 +546,16 @@ fn project<T>(
     subject: &Subject,
     peers: &[Subject],
     snapshot: &Snapshot,
+    observed: Option<&Value>,
     finish: Finish<T>,
 ) -> Result<T> {
     let change = &subject.change;
     let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
     let review = Review::from_subject(ctx, subject, &history)?;
-    let row = status_row(ctx, subject, Some(peers))?;
+    let row = match observed {
+        Some(read) => read.clone(),
+        None => status_row(ctx, subject, Some(peers))?,
+    };
     let mut info = view::describe(ctx, change)?;
     if let Some(entry) = change.facts("closed").last().filter(|_| change.closed) {
         info["reason"] = entry["reason"].clone();
@@ -723,10 +734,13 @@ fn project<T>(
         current: current.map(|ps| patch_id(&change.id, ps.number)),
         base: CommitId(base.to_string()),
         behind: serde_json::from_value(info["behind"].clone())?,
-        worktree: tree(ctx, change, &info)?,
+        worktree: tree(ctx, change, &info, observed)?,
         unsaved,
         conflicts,
-        size: super::repository_status::size(ctx, change),
+        size: observed.map_or_else(
+            || super::repository_status::size(ctx, change),
+            projected_size,
+        ),
         published,
         closed_reason: info["reason"].as_str().map(String::from),
         landing: landing(change)?,
@@ -802,7 +816,62 @@ fn read_change(ctx: &Ctx, id: &str) -> Result<wire::Change> {
             Subject::load(ctx, change)?
         };
     let peers = versions::load_all(ctx, false)?.0;
-    project(ctx, &subject, &peers, &Snapshot::new(ctx)?, details)
+    project(ctx, &subject, &peers, &Snapshot::new(ctx)?, None, details)
+}
+
+/// Keep the same phase, patch set and review calculation as Change list.
+/// A damaged record counts in the total but cannot stand in for an item.
+pub(crate) fn workspace_items(path: &std::path::Path, rows: &[Value]) -> Vec<wire::ChangeItem> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let Ok(ctx) = Ctx::open_for_status(path) else {
+        return Vec::new();
+    };
+    let Ok(snapshot) = Snapshot::new(&ctx) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let subject = Subject::load(&ctx, ctx.load_for_status(id).ok()?).ok()?;
+            project(&ctx, &subject, &[], &snapshot, Some(row), |_, _, item| {
+                Ok(item)
+            })
+            .ok()
+        })
+        .collect()
+}
+
+fn projected_size(row: &Value) -> Known<wire::Size> {
+    let stats = &row["net_diff"];
+    if let (Some(commits), Some(files), Some(added), Some(removed)) = (
+        row["commit_count"].as_u64(),
+        stats["files"].as_u64(),
+        stats["additions"].as_u64(),
+        stats["deletions"].as_u64(),
+    ) {
+        Known::Ok {
+            value: wire::Size {
+                commits: commits as usize,
+                files: files as usize,
+                added: added as usize,
+                removed: removed as usize,
+            },
+        }
+    } else {
+        Known::Unknown {
+            reason: match row["stats_reason"].as_str() {
+                Some("time-budget") => Reason::TimeBudget,
+                Some("foreign-commit") => Reason::ForeignCommit,
+                Some("merge-commit") => Reason::MergeCommit,
+                Some("work-heads-unknown" | "several-work-heads") => Reason::WorkHeadsUnknown,
+                Some("records-incomplete") => Reason::RecordsIncomplete,
+                Some("diff-unavailable") => Reason::GitFailed,
+                _ => Reason::Unreadable,
+            },
+        }
+    }
 }
 
 pub(in crate::change) fn inspect(
