@@ -361,8 +361,9 @@ issue list across a main repository and two submodules. It requires a built
 
 On a shared or network file system `stat` can still find `.git/refs/heads/main` after `git pack-refs` on the other side
 deleted it, while opening it says "no such file". Git then looks at an unborn branch with every file new, although
-`packed-refs` holds the value (and gitoxide reads it). `stw status` reports such a ref instead (text below the repository; JSON `data.repos[].broken_refs`, only
-when there is one: `ref`, `head`, `reason`, `known`, `repair`, `message`; reason `ref-unreadable`). Before that look, stw
+`packed-refs` holds the value (and gitoxide reads it). `stw status` reports the damaged ref below the repository.
+In JSON, `data.repos[].broken_refs` is an empty array when the refs are healthy. Each damaged ref has
+`ref`, `head`, `reason`, `known`, `repair` and `message`. The reason is `ref-unreadable`. Before that look, stw
 clears the stale entry of a packed ref when `packed-refs` and the reflog agree (one line on stderr, JSON
 `data.repos[].cleared_refs`; [the conditions](cleanup-and-recovery.md#the-stale-entry-stw-clears)). The report looks at the branch
 of HEAD, the local `main` and `master` and their upstreams. A branch that was never born is not reported.
@@ -486,7 +487,7 @@ The last column of the table describes which rows the human output shows.
 | `kind` | Meaning | Shown in the text |
 |---|---|---|
 | `main-checkout` | the main working tree | never |
-| `change` | the worktree of an open Change (`change_id`; `unsaved` is true with unsaved commits) | never; it is part of the Change rows |
+| `change` | the worktree of an open Change (`change`; `unsaved` is true with unsaved commits) | never; it is part of the Change rows |
 | `integration` | no Change, on a branch containing landed work (the saved Change head, its recorded landing target, or a commit with the canonical `Stw-Id` of that landed Change; a display classification only) that is not yet on local `main` (`master` if `main` is absent); without either local branch or complete evidence about its history this kind is not used | when `dirty_count` is not 0 or `age_days >= 7` |
 | `unknown` | no Change, any other branch or detached | same as `integration` |
 | `trash` | below `.worktrees/.trash/` (a closed Change) | always |

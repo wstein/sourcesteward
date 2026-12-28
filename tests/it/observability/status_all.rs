@@ -1,8 +1,8 @@
-//! `stw status PATH..`: the repositories at the given paths (a repository with its nested submodules, or the repositories
-//! found below a directory) in one line each, with the stack of the current branch; `--json` is the `stw status --json`
-//! document plus the additive fields `kind`, `depth`, `stack` per repository, `paths` in `options` and, when a directory
-//! was scanned, `depth`, `limit`, `timeout` in `options`. Port of the spike `spikes/stw/status-all` (deviations: README,
-//! "`stw status PATH`"). The key of a repository is its path relative to the current directory.
+//! `stw status PATH..` lists repositories at named paths or below a directory.
+//! The text uses paths relative to the current directory. In schema 5 each
+//! `repo` is relative to `data.root` inside the workspace. A PATH adds
+//! `kind`, `depth` and, on a branch, `stack`. A directory scan also adds
+//! `depth`, `limit` and `timeout` to `data.options`. See `spikes/stw/status-all`.
 //!
 //! Harness confinement: every repository lives in a tempdir of `World`; git and stw run with a scrubbed environment
 //! (`HOME` inside the tempdir, `GIT_CEILING_DIRECTORIES` above the work area); GitHub is a fake API on 127.0.0.1.
