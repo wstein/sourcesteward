@@ -414,7 +414,7 @@ record!(SavedBeforeRefusal {
 #[serde(untagged)]
 pub enum LandingEntry {
     Landed(Box<LandedChange>),
-    Saved(SavedBeforeRefusal),
+    Saved(Box<SavedBeforeRefusal>),
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

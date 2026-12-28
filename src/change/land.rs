@@ -1769,7 +1769,7 @@ pub(super) fn saved_before_refusal(
         items: vec![wire::LandResult {
             repo: crate::output::model_repo(&ctx.repo)?,
             dry_run: false,
-            changes: vec![wire::LandingEntry::Saved(saved)],
+            changes: vec![wire::LandingEntry::Saved(Box::new(saved))],
         }],
     })
     .map_err(|why| crate::error::Error::repository(why.to_string()))
