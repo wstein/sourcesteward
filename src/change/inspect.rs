@@ -1,6 +1,8 @@
 //! Read the recorded Change independently of unsaved worktree edits.
 use super::*;
 
+pub mod inspection;
+
 fn saved(ctx: &Ctx, id: Option<&str>) -> Result<Change> {
     let cid = match id {
         Some(id) => ctx.resolve(id)?,

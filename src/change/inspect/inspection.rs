@@ -1,0 +1,154 @@
+//! Read stored trees without consulting the index, checkout, or diff drivers.
+use crate::error::Result;
+use crate::patch_id::{changed_files, content, is_binary, Pair};
+use crate::patch_rename::paired_entries;
+use gix::diff::blob::{Algorithm, Diff as Changes, InternedInput};
+use gix::objs::tree::EntryKind;
+use gix::{ObjectId, Repository};
+use stw_model::inspection::*;
+use stw_model::{CommitId, FilePath, Known};
+
+/// Compare two commits, or an empty tree and a root. The limit counts whole
+/// hunks across all files. Even at zero, file metadata and counts are complete.
+pub fn diff(
+    repo: &Repository,
+    from: Option<ObjectId>,
+    to: ObjectId,
+    limit: usize,
+) -> Result<Known<Diff>> {
+    let old = match from {
+        Some(id) => repo.find_commit(id)?.tree()?,
+        None => repo.empty_tree(),
+    };
+    let new = repo.find_commit(to)?.tree()?;
+    let mut result = Diff {
+        from: from.map(|id| CommitId(id.to_string())),
+        to: CommitId(to.to_string()),
+        files: Vec::new(),
+        hunks: Vec::new(),
+        cut: false,
+    };
+    for pair in paired_entries(repo, changed_files(repo, &old, &new)?)? {
+        let file = describe(repo, pair, &mut result, limit)?;
+        result.files.push(file);
+    }
+    Ok(Known::Ok { value: result })
+}
+
+fn kind(entry: EntryKind) -> Kind {
+    match entry {
+        EntryKind::Link => Kind::Link,
+        EntryKind::Commit => Kind::Repository,
+        EntryKind::Blob | EntryKind::BlobExecutable => Kind::File,
+        EntryKind::Tree => unreachable!("tree diffs yield only leaves"),
+    }
+}
+
+fn describe(repo: &Repository, pair: Pair, result: &mut Diff, limit: usize) -> Result<FileChange> {
+    let entry = pair
+        .new
+        .or(pair.old)
+        .expect("a changed path has at least one entry");
+    let status = match (pair.old, pair.new) {
+        (None, _) => Status::Added,
+        (_, None) => Status::Deleted,
+        _ if pair.similarity.is_some() => Status::Renamed,
+        (Some((a, _)), Some((b, _))) if kind(a) != kind(b) => Status::TypeChanged,
+        (Some((_, a)), Some((_, b))) if a == b => Status::Mode,
+        _ => Status::Modified,
+    };
+    let read = |side: Option<(EntryKind, ObjectId)>| match side {
+        Some((kind, id)) => content(repo, kind, id),
+        None => Ok(Vec::new()),
+    };
+    let before = read(pair.old)?;
+    let after = read(pair.new)?;
+    let binary = is_binary(&before) || is_binary(&after);
+    let (added, removed) = if binary {
+        (None, None)
+    } else {
+        let input = InternedInput::new(before.as_slice(), after.as_slice());
+        let mut edits = Changes::compute(Algorithm::Myers, &input);
+        edits.postprocess_no_heuristic(&input);
+        append_hunks(result, limit, &input, &edits);
+        (
+            Some(edits.count_additions().into()),
+            Some(edits.count_removals().into()),
+        )
+    };
+    let FilePath { path, path_bytes } = FilePath::from_bytes(&pair.new_path);
+    Ok(FileChange {
+        path,
+        path_bytes,
+        old_path: pair
+            .similarity
+            .map(|_| FilePath::from_bytes(&pair.old_path)),
+        kind: kind(entry.0),
+        status,
+        old: pair.old.map(|(_, id)| id.to_string()),
+        new: pair.new.map(|(_, id)| id.to_string()),
+        added,
+        removed,
+        binary,
+    })
+}
+
+fn append_hunks(result: &mut Diff, limit: usize, input: &InternedInput<&[u8]>, edits: &Changes) {
+    const CONTEXT: u32 = 3;
+    let mut parts = edits.hunks().peekable();
+    while let Some(first) = parts.next() {
+        if result.hunks.len() >= limit {
+            result.cut = true;
+            break;
+        }
+        let mut old = first.before.start.saturating_sub(CONTEXT);
+        let new = first.after.start.saturating_sub(CONTEXT);
+        let mut hunk = Hunk {
+            old_start: old + 1,
+            new_start: new + 1,
+            lines: Vec::new(),
+        };
+        let mut part = first;
+        let text = |token| String::from_utf8_lossy(input.interner[token]).into_owned();
+        loop {
+            while old < part.before.start {
+                hunk.lines.push(Line {
+                    kind: LineKind::Context,
+                    text: text(input.before[old as usize]),
+                });
+                old += 1;
+            }
+            for position in part.before.clone() {
+                hunk.lines.push(Line {
+                    kind: LineKind::Removed,
+                    text: text(input.before[position as usize]),
+                });
+            }
+            for position in part.after.clone() {
+                hunk.lines.push(Line {
+                    kind: LineKind::Added,
+                    text: text(input.after[position as usize]),
+                });
+            }
+            old = part.before.end;
+            if let Some(next) = parts.next_if(|next| next.before.start - old <= 2 * CONTEXT) {
+                part = next;
+            } else {
+                break;
+            }
+        }
+        for pos in old..(old + CONTEXT).min(input.before.len() as u32) {
+            hunk.lines.push(Line {
+                kind: LineKind::Context,
+                text: text(input.before[pos as usize]),
+            });
+        }
+        if input.before.is_empty() {
+            hunk.old_start = 0;
+        }
+        if input.after.is_empty() {
+            hunk.new_start = 0;
+        }
+        result.hunks.push(hunk);
+    }
+}

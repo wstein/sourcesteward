@@ -164,10 +164,29 @@ fn record_if_better(slots: &mut [Option<Candidate>; CANDIDATES_PER_DST], new: Ca
     }
 }
 
-/// Pairs the deletions and additions of `files` (sorted by path, no renames) the way `git diff` does and
-/// returns the entries in the order of `files`: a rename takes the place of its destination, its source
-/// is gone; a change of the file type is a deletion plus an addition (`Pair::of`).
+/// Git patch IDs split a change of type into deletion and addition.
 pub(crate) fn pair_renames(repo: &gix::Repository, files: Vec<FileChange>) -> Result<Vec<Pair>> {
+    pair_with(repo, files, Pair::of)
+}
+
+/// Match renames in path order, retaining both sides of a change of type.
+pub(crate) fn paired_entries(repo: &gix::Repository, files: Vec<FileChange>) -> Result<Vec<Pair>> {
+    pair_with(repo, files, |f| {
+        [Pair {
+            old_path: f.path.clone(),
+            new_path: f.path.clone(),
+            old: f.old,
+            new: f.new,
+            similarity: None,
+        }]
+    })
+}
+
+fn pair_with<T: IntoIterator<Item = Pair>>(
+    repo: &gix::Repository,
+    files: Vec<FileChange>,
+    unmatched: impl Fn(&FileChange) -> T,
+) -> Result<Vec<Pair>> {
     let deleted = |f: &FileChange| f.old.is_some() && f.new.is_none();
     let added = |f: &FileChange| f.old.is_none() && f.new.is_some();
     let n = files.len();
@@ -299,7 +318,7 @@ pub(crate) fn pair_renames(repo: &gix::Repository, files: Vec<FileChange>) -> Re
                 new: f.new,
                 similarity: Some(percent),
             }),
-            None => out.extend(Pair::of(f)),
+            None => out.extend(unmatched(f)),
         }
     }
     Ok(out)

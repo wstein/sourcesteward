@@ -26,7 +26,7 @@ mod head_stand;
 mod help;
 mod hook;
 mod id;
-mod inspect;
+pub(crate) mod inspect;
 mod label;
 mod land;
 mod lifecycle;

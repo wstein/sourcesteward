@@ -19,7 +19,7 @@ commit!(CommitBrief);
 commit!(Commit, files);
 record!(CommitItem {commit: Commit,change: Option<ChangeId>,refs: Vec<RefName>});
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     File,
