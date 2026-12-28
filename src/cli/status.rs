@@ -147,13 +147,21 @@ pub(super) fn path_workspace(
     }
     let root = std::fs::canonicalize(&root).unwrap_or(root);
     let rules = sync::rules::checkout_path(&root, rules_path);
-    let resolved = status_all::resolve(
+    let mut resolved = status_all::resolve(
         &a.paths,
         &cwd,
         a.depth.map(|d| d as usize),
         a.limit.map(|l| l as usize),
         &rules,
     )?;
+    // A JSON reader joins rows by repository key. The first path chooses
+    // the checkout to inspect when several linked checkouts are named.
+    if c.json {
+        let mut keys = std::collections::BTreeSet::new();
+        resolved
+            .targets
+            .retain(|target| keys.insert(status::checkout_key(&target.repo.path)));
+    }
     let ws = Workspace {
         root: root.to_string_lossy().into_owned(),
         repos: resolved.targets.iter().map(|t| t.repo.clone()).collect(),

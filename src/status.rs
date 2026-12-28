@@ -9,7 +9,7 @@ mod workspace;
 use gix::bstr::BString;
 use gix::state::InProgress;
 use serde_json::{json, Value};
-pub use workspace::report;
+pub use workspace::{checkout_key, report};
 
 use crate::error::Result;
 use crate::github::{Client, GithubState, IssueCounts, OpenPr, PAGE};

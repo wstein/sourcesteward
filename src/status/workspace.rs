@@ -99,11 +99,19 @@ fn hosting(s: &RepoStatus, reason: &str) -> (Value, Value, Value) {
     (issues, prs, ci)
 }
 
-fn files(s: &RepoStatus) -> Value {
+fn files_error(s: &RepoStatus) -> Option<&'static str> {
     if s.error.is_some() || !s.changes.unreadable_submodules.is_empty() {
-        unavailable("git-failed")
+        Some("git-failed")
     } else if s.changes_unknown {
-        unavailable("time-budget")
+        Some("time-budget")
+    } else {
+        None
+    }
+}
+
+fn files(s: &RepoStatus) -> Value {
+    if let Some(reason) = files_error(s) {
+        unavailable(reason)
     } else {
         known(
             json!({"staged":s.changes.staged,"unstaged":s.changes.unstaged,"untracked":s.changes.untracked,"conflicts":s.changes.conflicts}),
@@ -111,7 +119,7 @@ fn files(s: &RepoStatus) -> Value {
     }
 }
 
-fn trees(s: &RepoStatus) -> Vec<Value> {
+fn trees(s: &RepoStatus, main: &Path) -> Vec<Value> {
     let indexed = s
         .worktree_list
         .as_deref()
@@ -141,8 +149,19 @@ fn trees(s: &RepoStatus) -> Vec<Value> {
                 }
             } else if let Some(n) = tree["dirty_count"].as_u64() {
                 known(n)
-            } else if kind == "main-checkout" && s.error.is_none() && !s.changes_unknown {
-                known(s.changes.dirty_paths + s.changes.untracked)
+            } else if kind == "main-checkout" {
+                if s.checkout_path
+                    .canonicalize()
+                    .as_deref()
+                    .unwrap_or(&s.checkout_path)
+                    != main
+                {
+                    unavailable("not-read")
+                } else if let Some(reason) = files_error(s) {
+                    unavailable(reason)
+                } else {
+                    known(s.changes.dirty_paths + s.changes.untracked)
+                }
             } else if kind == "missing" {
                 unavailable("unreadable")
             } else if matches!(kind, "integration" | "unknown" | "change") {
@@ -179,6 +198,17 @@ fn attention(s: &RepoStatus) -> Vec<String> {
     result
 }
 
+/// The main checkout identifies the repository even when the caller
+/// selected a linked checkout. Keep unreadable repository paths distinct.
+pub fn checkout_key(path: &Path) -> PathBuf {
+    main_path(repo::open(path).ok().as_ref(), path)
+}
+
+fn main_path(repo: Option<&gix::Repository>, path: &Path) -> PathBuf {
+    repo.and_then(repo::worktrees::main_work_tree)
+        .unwrap_or_else(|| path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
 fn repo_row(
     s: &RepoStatus,
     root: &Path,
@@ -186,10 +216,7 @@ fn repo_row(
     notices: &mut Vec<stw_model::Notice>,
 ) -> crate::error::Result<wire::Repository> {
     let opened = repo::open(&s.checkout_path).ok();
-    let main = opened
-        .as_ref()
-        .and_then(repo::worktrees::main_work_tree)
-        .unwrap_or_else(|| s.checkout_path.clone());
+    let main = main_path(opened.as_ref(), &s.checkout_path);
     let name = FilePath::new(root, &main).path;
     let branch = s.facts.branch.as_deref().map(|b| format!("refs/heads/{b}"));
     let default = opened.as_ref().and_then(|r| {
@@ -248,7 +275,7 @@ fn repo_row(
         "repo":name,"name":s.name,"state":if s.error.is_some(){"error"}else{"ok"},"error":s.error,"github":s.slug,
         "default_branch":default,"head":{"ref":branch,"commit":s.facts.head.map(|oid|oid.to_string())},"upstream":upstream,
         "files":files(s),"changes":{"total":open["count"],"phases":open["phases"].as_object().cloned().unwrap_or_default(),"items":items,"landed_unpushed":landed},
-        "counts":counters(&counts_of(s),reason,Some(s)),"worktrees":trees(s),
+        "counts":counters(&counts_of(s),reason,Some(s)),"worktrees":trees(s,&main),
         "hotspots":s.hotspots.iter().map(|h|json!({"path":h["path"],"count":h["count"],"kind":h["kind"],"partial":h["partial"]==true})).collect::<Vec<_>>(),
         "git_operation":s.op,"gitlink":s.pin.as_ref().map(|commit|json!({"commit":commit,"state":s.pinstate.unwrap_or("diverged-or-unknown")})),
         "fetch":s.fetch.json(),"oplog_hooks":s.oplog_hooks.as_ref().map(hooks_json),

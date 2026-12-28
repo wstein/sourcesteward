@@ -793,6 +793,13 @@ fn a_repository_that_cannot_be_read_is_an_error_row_and_exits_1() {
         repo(&v, ".")["files"],
         json!({"state": "unknown", "reason": "git-failed"})
     );
+    let main = repo(&v, ".")["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tree| tree["kind"] == "main-checkout")
+        .unwrap();
+    assert_eq!(main["files"], repo(&v, ".")["files"]);
     for args in [
         &["status", "--offline", "--json"][..],
         &["tidy", "plan", "--offline", "--json"][..],

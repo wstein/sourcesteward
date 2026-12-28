@@ -86,6 +86,50 @@ fn status_from_a_linked_checkout_uses_the_main_checkout_as_the_repository_key() 
 }
 
 #[test]
+fn status_keys_a_checkout_once_and_keeps_each_file_scan_local() {
+    let fx = root();
+    fx.branch("topic", fx.tip("main"));
+    let linked = real_worktree(&fx, "status-linked", "topic");
+    std::fs::write(linked.join("new"), "dirty").unwrap();
+    let main = path_str(&fx.path);
+    let path = path_str(&linked);
+    let report = |args: &[&str]| {
+        let mut flags = vec!["status", "--root", &main, "--offline", "--json"];
+        flags.extend_from_slice(args);
+        let doc = json(&stw(&flags));
+        assert_eq!(doc["data"]["summary"]["total"], 1, "{doc}");
+        let rows = doc["data"]["repos"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{doc}");
+        let row = &rows[0];
+        assert_eq!(row["repo"], ".");
+        row.clone()
+    };
+    let only = report(&[&path]);
+    assert_eq!(only["head"]["ref"], "refs/heads/topic");
+    assert_eq!(only["files"]["value"]["untracked"], 1);
+    let main_tree = |r: &Value| {
+        r["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tree| tree["kind"] == "main-checkout")
+            .unwrap()["files"]
+            .clone()
+    };
+    assert_eq!(
+        main_tree(&only),
+        serde_json::json!({"state":"unknown","reason":"not-read"})
+    );
+    let both = report(&[&main, &path]);
+    assert_eq!(both["head"]["ref"], "refs/heads/main");
+    assert_eq!(
+        main_tree(&both),
+        serde_json::json!({"state":"ok","value":0})
+    );
+    assert_eq!(report(&[&path, &main]), only);
+}
+
+#[test]
 fn status_rejects_an_invalid_root_in_the_shared_envelope() {
     let fx = Fx::new();
     let result = stw(&[
