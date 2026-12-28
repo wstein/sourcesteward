@@ -118,10 +118,15 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
     release(&fx);
     let (id, ws, head) = saved(&fx, &[], "work");
     let (above, _, _) = saved(&fx, &["--base", &head], "above");
+    let top_base = reference(&fx, &above, "head");
+    let (top, _, _) = saved(&fx, &["--base", &top_base], "top");
     json(&fx.path, &["rebase", &id, "--onto", "release/1"], 0);
+    // A Change started after the move did not inherit its target through that operation.
     let moved = reference(&fx, &id, "head");
+    let (later, _, _) = saved(&fx, &["--base", &moved], "later");
+    let own_meta = reference(&fx, &later, "meta");
     assert_ne!(moved, head);
-    for one in [&id, &above] {
+    for one in [&id, &above, &top] {
         assert_eq!(show(&fx, one)["target"], "refs/heads/release/1");
     }
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
@@ -130,9 +135,10 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    for one in [&id, &above] {
+    for one in [&id, &above, &top] {
         assert_eq!(show(&fx, one)["target"], "refs/heads/main", "{one}");
     }
+    assert_eq!(reference(&fx, &later, "meta"), own_meta);
     assert_eq!(show(&fx, &id)["follows"]["value"], "refs/heads/main");
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))
         .current_dir(&ws)
@@ -140,7 +146,7 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    for one in [&id, &above] {
+    for one in [&id, &above, &top] {
         assert_eq!(show(&fx, one)["target"], "refs/heads/release/1", "{one}");
     }
 }
@@ -184,6 +190,30 @@ fn undo_of_the_lower_rebase_keeps_the_target_of_a_change_that_left_the_stack() {
         let plan = json(&fx.path, &["land", &upper, "--dry-run"], 0);
         assert_eq!(plan["target_ref"], branch, "{plan}");
     }
+}
+
+#[test]
+fn undo_leaves_a_later_target_fact_alone_even_when_the_link_still_points_down() {
+    let fx = fixture();
+    release(&fx);
+    git(&fx.path, &["branch", "release/2"]);
+    let (lower, ws, head) = saved(&fx, &[], "lower");
+    let (upper, _, _) = saved(&fx, &["--base", &head], "upper");
+    json(&fx.path, &["rebase", &lower, "--onto", "release/1"], 0);
+    // Replay a record whose target was selected independently after the stack moved.
+    rewrite(&fx, &upper, |facts| {
+        facts.push(value!({"k": "target", "v": "refs/heads/release/2", "why": "rebase", "at": 1}));
+    });
+    assert_eq!(show(&fx, &upper)["target"], "refs/heads/release/2");
+    let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .arg("undo")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(show(&fx, &lower)["target"], "refs/heads/main");
+    assert_eq!(show(&fx, &upper)["follows"]["value"], lower.as_str());
+    assert_eq!(show(&fx, &upper)["target"], "refs/heads/release/2");
 }
 
 #[test]
