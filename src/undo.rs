@@ -25,6 +25,8 @@
 //!   newest undo of this worktree that was not redone. A redone undo is marked (`undone_by` of the undo); the operation
 //!   counts as undone only while the undo that marks it is not redone, so `stw undo` offers it again. Undo and redo
 //!   share one lock; an interrupted undo or redo is finished by its own command first.
+mod operations;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -292,10 +294,12 @@ struct Plan {
     resume: Option<Record>,
     notes: Vec<String>,
     /// The locks of the changes whose worktree HEAD moves, held until the plan is done.
-    _stands: Vec<crate::change::HeadStand>,
+    stands: Vec<(String, crate::change::HeadStand)>,
     /// The locks of the changes whose record a run moves back.
     _metas: Vec<crate::change::ChangeLock>,
 }
+
+mod report;
 
 pub(crate) struct Report {
     outcome: &'static str,
@@ -303,6 +307,12 @@ pub(crate) struct Report {
     operation: Option<String>,
     text: String,
     fields: serde_json::Map<String, Value>,
+    target: String,
+    target_command: String,
+    refs: Vec<stw_model::return_report::ReturnedRef>,
+    changes: Vec<stw_model::WrittenChange>,
+    not_undone: Vec<String>,
+    published_differs: Option<String>,
     next: Vec<(String, String)>,
 }
 
@@ -1014,7 +1024,6 @@ fn plan_for(
             left: None,
         });
     }
-    let stands = stands.into_iter().map(|(_, s)| s).collect::<Vec<_>>();
     let all_at_old = steps.iter().all(|s| s.done);
     if resume.is_none() && !all_at_old {
         if let Some(s) = steps.iter().find(|s| s.done) {
@@ -1041,7 +1050,7 @@ fn plan_for(
             carry,
             resume,
             notes,
-            _stands: stands,
+            stands,
             _metas: metas,
         });
     }
@@ -1163,7 +1172,7 @@ fn plan_for(
         carry,
         resume,
         notes,
-        _stands: stands,
+        stands,
         _metas: metas,
     })
 }
@@ -1233,7 +1242,7 @@ impl Plan {
             carry: Vec::new(),
             resume: None,
             notes: Vec::new(),
-            _stands: Vec::new(),
+            stands: Vec::new(),
             _metas: Vec::new(),
         }
     }
@@ -1753,39 +1762,24 @@ fn mark_undone(repo: &gix::Repository, target: &Record, undo_id: &str) -> Result
 }
 
 fn report(outcome: &'static str, operation: Option<String>, plan: &Plan, text: String) -> Report {
-    let mut fields = serde_json::Map::new();
-    fields.insert("target".into(), json!(plan.target.id));
-    fields.insert("target_command".into(), json!(plan.target.command));
-    fields.insert(
-        "refs".into(),
-        Value::Array(
-            plan.steps
-                .iter()
-                .map(|s| {
-                    let (from, to) = values(plan, s);
-                    let mut one = json!({"ref": s.entry.name, "from": from, "to": to,
-                           "files": if matches!(s.kind, Kind::RefOnly) {"unchanged"} else {"moved"},
-                           "already": s.done && s.left.is_none()});
-                    if let Some(why) = s.left {
-                        one["to"] = json!(s.current);
-                        one["left"] = json!(why);
-                    }
-                    one
-                })
-                .collect(),
-        ),
-    );
-    let not_undone: Vec<&String> = plan.notes.iter().chain(plan.target.notes.iter()).collect();
-    fields.insert("not_undone".into(), json!(not_undone));
-    if let Some(note) = published_note(plan, outcome != "planned") {
-        fields.insert("published_differs".into(), json!(note));
-    }
+    let refs = report::refs(plan);
     Report {
         outcome,
         writes: Vec::new(),
         operation,
         text,
-        fields,
+        fields: serde_json::Map::new(),
+        target: plan.target.id.clone(),
+        target_command: plan.target.command.clone(),
+        changes: report::changes(plan, &refs),
+        refs,
+        not_undone: plan
+            .notes
+            .iter()
+            .chain(&plan.target.notes)
+            .cloned()
+            .collect(),
+        published_differs: published_note(plan, outcome != "planned"),
         next: Vec::new(),
     }
 }
@@ -1794,6 +1788,7 @@ fn execute(
     args: &UndoArgs,
     cmd: Cmd,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
+    key: &mut Option<stw_model::Repo>,
 ) -> Result<Report, Refusal> {
     if let Some(dir) = &args.directory {
         std::env::set_current_dir(dir).map_err(|e| {
@@ -1821,6 +1816,9 @@ fn execute(
     let found = crate::repo::discover::discover(&dir).ok_or_else(not_a_repo)?;
     let top = canon(found.workdir().ok_or_else(not_a_repo)?);
     let repo = crate::repo::open(&top)?;
+    if args.json {
+        *key = Some(stw_model::Repo(crate::oplog::repo_key(repo.common_dir())));
+    }
     let _lock = lock(&repo, cmd)?;
     if cmd == Cmd::Undo {
         if let Some(cid) = crate::change::unfinished_rebase(&top) {
@@ -1842,10 +1840,7 @@ fn execute(
 /// any edits that this execution could not restore.
 fn report_undo_pins(top: &Path, done: &mut Report) {
     use crate::change::autostash::{undo_pins, RECOVER};
-    let Some(target) = done.fields.get("target").and_then(Value::as_str) else {
-        return;
-    };
-    let pins = match undo_pins(top, target) {
+    let pins = match undo_pins(top, &done.target) {
         Ok(pins) => pins,
         Err((_, message, _)) => {
             eprintln!(
@@ -1999,6 +1994,7 @@ fn decide(
         r.writes = vec!["file"];
         // only a closed one leaves the operation to plan again; a completed mark leaves nothing to do
         if closed_any {
+            r.outcome = "aborted";
             r.next.push((
                 format!("{} {}", cmd.line(), unfinished[0].undo_of),
                 format!("plan the {} again", cmd.name()),
@@ -2436,48 +2432,29 @@ fn run_cmd(
     cmd: Cmd,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> u8 {
-    let json = args.json;
-    match execute(&args, cmd, repository) {
+    let mut repo = None;
+    let result = execute(&args, cmd, repository, &mut repo);
+    if args.json {
+        return report::emit(cmd, &args, repo, result);
+    }
+    match result {
         Ok(rep) => {
-            if json {
-                let mut doc = json!({
-                    "schema_version": 2, "command": cmd.name(), "outcome": rep.outcome, "writes": rep.writes,
-                    "operation": rep.operation, "undo": null,
-                    "next": rep.next.iter().map(|(c, w)| json!({"command": c, "why": w})).collect::<Vec<_>>(),
-                });
-                for (k, v) in rep.fields {
-                    doc[k] = v;
-                }
-                print_json(&doc);
-            } else {
-                print!("{}", rep.text);
-                if !rep.next.is_empty() {
-                    println!("\nnext");
-                    for (c, w) in &rep.next {
-                        println!("{}", crate::output::next_line(c, w));
-                    }
+            print!("{}", rep.text);
+            if !rep.next.is_empty() {
+                println!("\nnext");
+                for (c, w) in &rep.next {
+                    println!("{}", crate::output::next_line(c, w));
                 }
             }
             exit::OK
         }
         Err(r) => {
-            if json {
-                print_json(&json!({
-                    "schema_version": 2, "command": cmd.name(),
-                    "outcome": "refused",
-                    "writes": [], "operation": null, "undo": null,
-                    "next": [{"command": r.next, "why": "see the error"}],
-                    "error": {"code": r.code, "message": r.message, "next": r.next},
-                }));
-            } else {
-                eprintln!("error: {}: {}\nnext:  {}", r.code, r.message, r.next);
-            }
+            eprintln!("error: {}: {}\nnext:  {}", r.code, r.message, r.next);
             r.exit
         }
     }
 }
 
-mod operations;
 /// `stw oplog operations`: the journal, newest last. Read-only.
 pub(crate) fn operations(
     json_out: bool,

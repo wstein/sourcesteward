@@ -126,9 +126,12 @@ fn the_dry_run_shows_the_plan_and_writes_nothing() {
         let o = undo(&fx, &["--dry-run", "--json"]);
         json(&o)
     };
+    assert_eq!(j["schema_version"], 5);
+    assert_eq!(j["command"], "undo");
     assert_eq!(j["outcome"], "planned");
+    assert_eq!(j["data"]["items"][0]["dry_run"], true);
     assert_eq!(j["writes"].as_array().unwrap().len(), 0);
-    assert_eq!(j["target"], id);
+    assert_eq!(j["data"]["items"][0]["target"], id);
     assert_eq!(rev(&fx, "HEAD"), head);
     assert_eq!(records(&fx).len(), recs);
     assert_eq!(holds(&fx), holds_before);
@@ -269,11 +272,18 @@ fn the_operations_listing_names_operations_and_marks_the_undone_one() {
     assert_eq!(undo(&fx, &[]).rc, 0);
     let o = fx.stw(&["oplog", "operations", "--json"]);
     let j = json(&o);
-    let ops = j["operations"].as_array().unwrap();
+    assert_eq!(j["schema_version"], 5);
+    assert_eq!(j["command"], "oplog operations");
+    assert_eq!(j["data"]["total"], 2);
+    let ops = j["data"]["operations"].as_array().unwrap();
     assert_eq!(ops.len(), 2);
+    assert_eq!(ops[0]["id"], id);
+    assert_eq!(ops[1]["id"], ops[0]["undone_by"]);
     assert!(ops[0]["undone_by"].as_str().unwrap().starts_with("undo-"));
     assert_eq!(ops[1]["undo_of"], id);
-    assert_eq!(ops[0]["yours"], true);
+    assert_eq!(ops[0]["worktree"], ".");
+    assert!(ops[0].get("yours").is_none());
+    assert!(ops[0]["at"].is_string());
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -459,7 +469,7 @@ fn tidy_is_undone_and_the_branches_come_back_where_they_were() {
     let o = fx.stw(&["undo", "--json"]);
     assert_eq!(o.rc, 0, "{}\n{}", o.out, o.err);
     let j = json(&o);
-    assert_eq!(j["target"], id);
+    assert_eq!(j["data"]["items"][0]["target"], id);
     assert_eq!(rev(&fx, "merged-a"), c0);
     assert_eq!(rev(&fx, "merged-b"), c0);
     // a branch that exists again is not overwritten: the second operation is refused whole
@@ -1467,4 +1477,78 @@ fn abort_completes_a_finished_undo_that_only_lacks_its_mark() {
     assert!(target["undone_by"].as_str().unwrap().starts_with("undo-"));
     let u = recs.iter().find(|r| r["command"] == "undo").unwrap();
     assert_eq!(u["state"], "completed", "not closed as failed");
+}
+
+#[test]
+fn return_envelope() {
+    let (fx, before) = leftover();
+    let target = absorb(&fx, &fx.r)["operation"].clone();
+    let after = rev(&fx, "HEAD");
+    for (command, args, from, to, outcome) in [
+        (
+            "undo",
+            vec!["undo", "--json", "--dry-run"],
+            &after,
+            &before,
+            "planned",
+        ),
+        ("undo", vec!["undo", "--json"], &after, &before, "done"),
+        ("redo", vec!["redo", "--json"], &before, &after, "done"),
+    ] {
+        let doc = json(&fx.stw(&args));
+        assert_eq!(doc["schema_version"], 5);
+        assert_eq!(doc["command"], command);
+        assert_eq!(doc["outcome"], outcome);
+        assert!(doc.get("undo").is_none());
+        let item = &doc["data"]["items"][0];
+        assert_eq!(item["repo"], ".");
+        assert_eq!(item["dry_run"], outcome == "planned");
+        assert_eq!(item["changes"], serde_json::json!([]));
+        assert_eq!(item["refs"][0]["from"], from.as_str());
+        assert_eq!(item["refs"][0]["to"], to.as_str());
+        if command == "undo" {
+            assert_eq!(item["target"], target);
+        }
+    }
+    let refused = json(&undo(&fx, &["--json", "no-such-operation"]));
+    assert_eq!(refused["schema_version"], 5);
+    assert!(refused["data"].is_null());
+    assert!(refused["error"]["next"][0]["command"].is_string());
+}
+
+#[test]
+fn return_envelope_saved_stand() {
+    use crate::changes::change::{commit, fixture, json as change};
+    let fx = fixture();
+    let (id, ws) = crate::changes::change::start(&fx.path);
+    let base = commit(&ws, "stand", "one\n", "feat: one");
+    change(&fx.path, &["save", &id], 0);
+    let head = commit(&ws, "stand", "two\n", "feat: two");
+    change(&fx.path, &["save", &id], 0);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .args(["undo", "--json", "--dry-run"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let changes = &doc["data"]["items"][0]["changes"];
+    assert_eq!(changes.as_array().map(Vec::len), Some(1), "{doc}");
+    assert_eq!(changes[0]["change"], id);
+    assert_eq!(changes[0]["before"], head);
+    assert_eq!(changes[0]["after"], base);
+
+    std::fs::write(ws.join("extra"), "extra\n").unwrap();
+    crate::changes::change::git(&ws, &["add", "extra"]);
+    change(&ws, &["commit", "-m", "feat: extra"], 0);
+    let unsaved = crate::changes::change::git(&ws, &["rev-parse", "HEAD"]);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&ws)
+        .args(["undo", "--json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let changes = &doc["data"]["items"][0]["changes"];
+    assert_eq!(changes[0]["change"], id, "{doc}");
+    assert_eq!(changes[0]["before"], unsaved);
+    assert_eq!(changes[0]["after"], head);
 }

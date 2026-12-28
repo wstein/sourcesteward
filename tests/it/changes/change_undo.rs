@@ -105,7 +105,11 @@ fn the_first_saved_stand_is_refused_and_nothing_moves() {
     let at = head(&ws);
     let no = run(&ws, &["undo"], 1);
     assert_eq!(no["error"]["code"], "saved-since", "{no}");
-    assert_eq!(no["error"]["next"], format!("stw change show {id}"), "{no}");
+    assert_eq!(
+        no["error"]["next"][0]["command"],
+        format!("stw change show {id}"),
+        "{no}"
+    );
     assert_eq!(head(&ws), at);
 }
 
@@ -232,7 +236,11 @@ fn a_commit_killed_in_the_middle_leaves_a_readable_record_and_changes_nothing_el
     let at = head(&ws);
     let ops = run(&ws, &["oplog", "operations"], 0);
     assert_eq!(
-        ops["operations"].as_array().unwrap().last().unwrap()["state"],
+        ops["data"]["operations"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["state"],
         "prepared",
         "{ops}"
     );

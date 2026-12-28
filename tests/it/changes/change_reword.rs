@@ -701,12 +701,15 @@ fn a_published_reword_is_undone_and_the_difference_is_said() {
     };
     says(&plan(&ws, &second, "feat: reworded"), "will differ");
     says(&apply(&ws, &second, "feat: reworded"), "head differs");
-    says(&run(&ws, &["undo", "--dry-run"], 0), "will differ");
+    says(
+        &run(&ws, &["undo", "--dry-run"], 0)["data"]["items"][0],
+        "will differ",
+    );
     // the work is the published one again, under new commit ids
-    says(&run(&ws, &["undo"], 0), "head differs");
+    says(&run(&ws, &["undo"], 0)["data"]["items"][0], "head differs");
     assert_eq!(message(&ws, "HEAD~1"), format!("feat: g\n\nStw-Id: {id}"));
     assert_eq!(reference(&fx, &id, "head"), head(&ws));
-    says(&run(&ws, &["redo"], 0), "head differs");
+    says(&run(&ws, &["redo"], 0)["data"]["items"][0], "head differs");
     for command in ["undo", "redo"] {
         let text = run_as(&ws, "author-1", &[command], &[]);
         let text = String::from_utf8(text.stdout).unwrap();
@@ -726,7 +729,11 @@ fn an_unpublished_change_says_nothing_about_a_branch() {
     let done = apply(&ws, &second, "feat: reworded");
     assert!(done["published_differs"].is_null(), "{done}");
     let undone = run(&ws, &["undo"], 0);
-    assert!(undone["published_differs"].is_null(), "{undone}");
+    assert_eq!(
+        undone["data"]["items"][0]["published_differs"],
+        Value::Null,
+        "{undone}"
+    );
 }
 
 /// Commits that stw wrote itself and that a remote branch holds are still the Change's own.

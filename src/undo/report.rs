@@ -1,0 +1,135 @@
+//! Schema 5 for undo and redo. Ref moves include branches and journal metadata,
+//! while changes describe only the stands that actually move.
+use super::{values, Cmd, Kind, Plan, Refusal, Report, UndoArgs};
+use stw_model::return_report::{ReturnResult, ReturnedRef, Returns};
+use stw_model::{
+    ChangeId, CommitId, Envelope, Error, Next, OperationId, Outcome, Repo, WrittenChange,
+};
+
+pub(super) fn refs(plan: &Plan) -> Vec<ReturnedRef> {
+    plan.steps
+        .iter()
+        .map(|s| {
+            let (from, to) = values(plan, s);
+            ReturnedRef {
+                r#ref: stw_model::RefName(s.entry.name.clone()),
+                from: from.map(CommitId),
+                to: if s.left.is_some() {
+                    s.current.clone()
+                } else {
+                    to
+                }
+                .map(CommitId),
+                files: if matches!(s.kind, Kind::RefOnly) {
+                    "unchanged"
+                } else {
+                    "moved"
+                }
+                .into(),
+                already: s.done && s.left.is_none(),
+                left: s.left.map(String::from),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn changes(plan: &Plan, refs: &[ReturnedRef]) -> Vec<WrittenChange> {
+    plan.steps
+        .iter()
+        .zip(refs)
+        .filter(|(_, r)| !r.already && r.left.is_none() && r.from != r.to)
+        .filter_map(|(step, r)| {
+            let id = crate::change::stand_change(&step.entry.name).or_else(|| {
+                plan.stands
+                    .iter()
+                    .find(|(path, _)| {
+                        step.entry.name == "HEAD"
+                            && (path.is_empty() || path == &step.entry.worktree)
+                    })
+                    .map(|(_, stand)| stand.cid.as_str())
+            })?;
+            Some(WrittenChange {
+                change: ChangeId(id.to_owned()),
+                before: r.from.clone(),
+                after: r.to.clone(),
+                base: None,
+                patch_set: None,
+            })
+        })
+        .collect()
+}
+
+fn item(repo: Repo, dry_run: bool, mut rep: Report) -> ReturnResult {
+    ReturnResult {
+        repo,
+        dry_run,
+        changes: rep.changes,
+        target: OperationId(rep.target),
+        target_command: rep.target_command,
+        refs: rep.refs,
+        not_undone: rep.not_undone,
+        published_differs: rep.published_differs,
+        autostash: rep
+            .fields
+            .remove("autostash")
+            .map(|rows| serde_json::from_value(rows).expect("return pins"))
+            .unwrap_or_default(),
+    }
+}
+
+pub(super) fn emit(
+    cmd: Cmd,
+    args: &UndoArgs,
+    repo: Option<Repo>,
+    result: Result<Report, Refusal>,
+) -> u8 {
+    let mut doc = Envelope::<Returns> {
+        schema_version: 5,
+        command: cmd.name().into(),
+        outcome: Outcome::Refused,
+        data: None,
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices: vec![],
+        error: None,
+    };
+    let status = match result {
+        Ok(mut rep) => {
+            doc.outcome = match rep.outcome {
+                "planned" => Outcome::Planned,
+                "unchanged" => Outcome::Ok,
+                "aborted" => Outcome::Aborted,
+                _ => Outcome::Done,
+            };
+            doc.writes = rep.writes.drain(..).map(String::from).collect();
+            doc.operation = rep.operation.take().map(OperationId);
+            doc.next = rep
+                .next
+                .drain(..)
+                .map(|(command, why)| Next { command, why })
+                .collect();
+            doc.data = Some(Returns {
+                items: vec![item(repo.expect("resolved repository"), args.dry_run, rep)],
+            });
+            crate::error::exit::OK
+        }
+        Err(r) => {
+            if r.code == "failed" {
+                doc.outcome = Outcome::Failed;
+            }
+            doc.error = Some(Error {
+                code: r.code.into(),
+                message: r.message,
+                next: vec![Next {
+                    command: r.next,
+                    why: "inspect the operation or resolve the refusal".into(),
+                }],
+                repo,
+            });
+            r.exit
+        }
+    };
+    crate::output::print_report(&doc);
+    status
+}

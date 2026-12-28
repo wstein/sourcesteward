@@ -201,8 +201,10 @@ fn the_redo_dry_run_shows_the_plan_and_writes_nothing() {
     assert!(o.out.contains(&format!("stw redo {u}")), "{}", o.out);
     let j = json(&redo(&fx, &["--dry-run", "--json"]));
     assert_eq!(j["command"], "redo");
+    assert_eq!(j["schema_version"], 5);
     assert_eq!(j["outcome"], "planned");
-    assert_eq!(j["target"], u.as_str());
+    assert_eq!(j["data"]["items"][0]["dry_run"], true);
+    assert_eq!(j["data"]["items"][0]["target"], u.as_str());
     assert_eq!(j["writes"].as_array().unwrap().len(), 0);
     assert_eq!(j["next"][0]["command"], format!("stw redo {u}"));
     assert_eq!(rev(&fx, "HEAD"), before);

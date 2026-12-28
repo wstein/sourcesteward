@@ -800,7 +800,14 @@ fn restack_autostash_moves_an_empty_follower_without_absorbing_its_local_files()
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), lower);
     std::fs::write(a_ws.join("lower"), "lower edit\n").unwrap();
     let undone = run(&fx.path, "terra-1", &["undo", op, "--autostash"], 0);
-    assert_eq!(undone["autostash"].as_array().unwrap().len(), 2, "{undone}");
+    assert_eq!(
+        undone["data"]["items"][0]["autostash"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{undone}"
+    );
     assert_eq!(git(&ws, &["status", "--porcelain"]), dirty);
     assert_eq!(git(&ws, &["show", ":lower"]), "index edit");
     assert_eq!(git(&ws, &["show", ":new"]), "staged file");
@@ -2601,7 +2608,7 @@ fn undo_autostash_names_each_stack_pin_when_finishing_after_the_ref_transaction(
         .unwrap();
     assert!(stopped.status.code().is_none(), "{stopped:?}");
     let done = run(&fx.path, "terra-1", &["undo"], 0);
-    let kept = done["autostash"]
+    let kept = done["data"]["items"][0]["autostash"]
         .as_array()
         .unwrap_or_else(|| panic!("{done}"));
     assert_eq!(kept.len(), 2);

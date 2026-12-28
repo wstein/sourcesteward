@@ -231,7 +231,10 @@ fn a_clear_stays_with_its_head_and_an_open_request_refuses_the_undo() {
 }
 
 fn check_recovery(done: &Value, pin: &str) {
-    assert_eq!(done["autostash"][0]["kept"], pin, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["autostash"][0]["kept"], pin,
+        "{done}"
+    );
     let command = done["next"][0]["command"].as_str().unwrap();
     assert!(
         command.starts_with("stw change recover ") && command.ends_with(pin),
@@ -361,7 +364,7 @@ fn undo_autostash_rolls_back_both_layers_after_a_ref_lock_refusal() {
     assert_eq!(git(&ws, &["show", ":f"]), "stage");
     assert_eq!(fs::read_to_string(ws.join("f")).unwrap(), "edit\n");
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash/"]), "");
-    let retry = failed["error"]["next"].as_str().unwrap();
+    let retry = failed["error"]["next"][0]["command"].as_str().unwrap();
     assert_eq!(retry, "stw undo --autostash", "{failed}");
     assert!(failed["error"]["message"].as_str().unwrap().contains(retry));
     fs::remove_file(lock).unwrap();
@@ -397,8 +400,8 @@ fn undo_autostash_carries_both_layers_and_honours_the_override() {
     assert_eq!(git(&ws, &["for-each-ref", "refs/stw/autostash"]), "");
     let done = run(&ws, &["undo"], 0);
     assert_eq!(
-        done["autostash"],
-        json!([{"id":id, "restored":true}]),
+        done["data"]["items"][0]["autostash"],
+        json!([{"id":id, "restored":true, "kept":null}]),
         "{done}"
     );
     assert_eq!(tree(&ws, "HEAD"), tree(&ws, &first));
@@ -439,7 +442,10 @@ fn undo_autostash_conflict_recovers_the_original_index_and_file_from_the_printed
     fs::write(ws.join("g"), "local\n").unwrap();
     let old = head(&ws);
     let done = run(&ws, &["undo", "--autostash"], 0);
-    assert_eq!(done["autostash"][0]["restored"], false, "{done}");
+    assert_eq!(
+        done["data"]["items"][0]["autostash"][0]["restored"], false,
+        "{done}"
+    );
     assert_eq!(git(&ws, &["status", "--porcelain"]), "");
     let command = done["next"]
         .as_array()
@@ -606,7 +612,7 @@ fn the_restack_of_prepare_is_taken_back_with_its_base() {
 #[test]
 fn an_older_save_and_a_resume_after_new_work_are_refused() {
     let (fx, id, ws, _, _) = two_stands();
-    let older = run(&ws, &["undo", "--dry-run"], 0)["target"]
+    let older = run(&ws, &["undo", "--dry-run"], 0)["data"]["items"][0]["target"]
         .as_str()
         .unwrap()
         .to_string();
@@ -757,8 +763,16 @@ fn the_report_and_the_oplog_name_the_new_commit() {
     for cmd in ["undo", "redo"] {
         let done = run(&ws, &[cmd], 0);
         let now = head(&ws);
-        assert_eq!(done["refs"][0]["from"], before.as_str(), "{cmd}: {done}");
-        assert_eq!(done["refs"][0]["to"], now.as_str(), "{cmd}: {done}");
+        assert_eq!(
+            done["data"]["items"][0]["refs"][0]["from"],
+            before.as_str(),
+            "{cmd}: {done}"
+        );
+        assert_eq!(
+            done["data"]["items"][0]["refs"][0]["to"],
+            now.as_str(),
+            "{cmd}: {done}"
+        );
         let log = fs::read_to_string(fx.path.join(".git/stw/oplog/refs.log")).unwrap();
         assert!(
             log.contains(&format!("\t{before}\t{now}\trefs/stw/changes/{id}/head\t")),

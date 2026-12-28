@@ -189,9 +189,16 @@ fn undo_takes_back_every_ref_of_a_run_and_redo_puts_them_back() {
     assert_at(&t, true);
     assert!(journal(&t.fx).join(format!("{undo}.refs.json")).exists());
     let listed = run(&t.fx.path, &["oplog", "operations"], None, 0);
-    let listed = listed.to_string();
+    let listed = listed["data"]["operations"].as_array().unwrap();
     for kind in ["stand", "meta", "branch"] {
-        assert!(listed.contains(&format!("\"kind\":\"{kind}\"")), "{listed}");
+        assert!(
+            listed.iter().any(|op| op["refs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["kind"] == kind)),
+            "{listed:?}"
+        );
     }
     run(&t.fx.path, &["doctor", "records"], None, 0);
     run(&t.fx.path, &["redo"], None, 0);
@@ -598,7 +605,7 @@ fn a_rerun_after_the_refs_moved_only_has_the_worktrees_left() {
                 assert_eq!(done["outcome"], "done", "{way} {what} {again}: {done}");
                 assert_eq!([rev(&t.fx.path, "refs/heads/extra")], side);
                 if what == "worktree" && again == "rerun" {
-                    let said = done["not_undone"].to_string();
+                    let said = done["data"]["items"][0]["not_undone"].to_string();
                     assert!(said.contains("its worktree is gone"), "{way}: {said}");
                     assert!(!done.to_string().contains("already there"), "{done}");
                     assert!(!done["next"].to_string().contains("stw redo"), "{done}");
@@ -687,10 +694,20 @@ fn a_rerun_leaves_refs_that_all_moved_on_and_says_so() {
     let done = run(&fx.path, &["undo"], None, 0);
     assert_eq!(done["outcome"], "done", "{done}");
     assert_eq!(rev(&fx.path, "refs/heads/extra"), later);
-    assert_eq!(done["refs"][0]["left"], "moved on", "{done}");
-    assert_eq!(done["refs"][0]["already"], false, "{done}");
-    assert_eq!(done["refs"][0]["to"], later.as_str(), "{done}");
-    let said = done["not_undone"].to_string();
+    assert_eq!(
+        done["data"]["items"][0]["refs"][0]["left"], "moved on",
+        "{done}"
+    );
+    assert_eq!(
+        done["data"]["items"][0]["refs"][0]["already"], false,
+        "{done}"
+    );
+    assert_eq!(
+        done["data"]["items"][0]["refs"][0]["to"],
+        later.as_str(),
+        "{done}"
+    );
+    let said = done["data"]["items"][0]["not_undone"].to_string();
     assert!(said.contains("extra is left as it is: moved on"), "{said}");
     assert!(!done["next"].to_string().contains("stw redo"), "{done}");
 }
@@ -743,7 +760,7 @@ fn a_rerun_leaves_a_head_and_a_checked_out_branch_that_moved_on() {
         assert_eq!(rev(there, "HEAD"), later, "{moved}");
         let back = if moved == "head" { &start_of } else { &saved };
         assert_eq!(&rev(other, "HEAD"), back, "{moved}");
-        let said = done["not_undone"].to_string();
+        let said = done["data"]["items"][0]["not_undone"].to_string();
         assert!(
             said.contains("is left as it is: moved on"),
             "{moved}: {said}"
