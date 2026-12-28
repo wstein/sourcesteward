@@ -472,7 +472,7 @@ impl SyncPin<'_> {
     }
 
     pub(crate) fn resume(mut self, branch: &str, head: ObjectId) -> bool {
-        let _hold = crate::signals::hold();
+        // Sync still catches signals here. ApplyStash runs in its own process group.
         if !crate::status::head_facts(&self.ctx.repo)
             .is_ok_and(|f| f.branch.as_deref() == Some(branch) && f.head == Some(head))
             || crate::status::operation(&self.ctx.repo).is_some()

@@ -501,6 +501,31 @@ fn an_unsigned_interrupt_to_stw_alone_finishes_git_then_restores_the_layers() {
     }
 }
 
+#[test]
+fn an_interrupt_during_stash_apply_exits_by_signal_after_both_layers_return() {
+    for flag in ["--merge", "--rebase"] {
+        let d = diverged();
+        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+        d.w.git(&d.ws, &["add", "base.txt"]);
+        fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+        let path = d.wrapped_when(
+            "'stash' in sys.argv and 'apply' in sys.argv",
+            "    os.kill(os.getppid(), signal.SIGINT)",
+        );
+        let out = d.run(&[flag, "--autostash"], &[("PATH", &path)]);
+        assert_eq!(out.status.signal(), Some(2), "{out:?}");
+        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+        assert_eq!(
+            fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+            "pending\n"
+        );
+        assert!(d
+            .w
+            .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+            .is_empty());
+    }
+}
+
 /// Git ends by the signal and stw sees it a moment later.
 #[test]
 fn an_interrupt_that_reaches_stw_after_git_has_ended_is_taken_back() {

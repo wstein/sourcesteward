@@ -313,7 +313,16 @@ pub fn apply(
             }
         }
     }
-    drop(caught);
+    // A signal during rollback or replay must stop the next repository too.
+    if let Some(signal) = caught.and_then(|catch| catch.arrived()) {
+        let detail = o.err.as_deref().unwrap_or(&o.reason);
+        eprintln!(
+            "stw: interrupted during {} of {}: {detail}",
+            mode.verb(),
+            p2s(&r.path)
+        );
+        crate::signals::end_by(signal);
+    }
     o.journal = Some(j.note(i));
     if o.result == "rebased" || o.result == "merged" || o.result == "autostash-conflict" {
         j.retain(&repo);
