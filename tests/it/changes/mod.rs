@@ -32,6 +32,7 @@ mod change_squash_onto;
 pub(crate) mod change_stack;
 pub(crate) mod change_stamp;
 pub(crate) mod change_stamp_held;
+mod change_target;
 pub(crate) mod change_trailer;
 pub(crate) mod change_undo;
 pub(crate) mod change_undo_stand;
