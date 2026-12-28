@@ -485,7 +485,7 @@ fn an_explicit_save_names_what_it_leaves_out_and_undo_brings_it_back() {
         let (id, ws, saved) = two_saved(&fx);
         leave_out(&ws, how);
         let doc = way(&fx, &id, &ws, "save", 0);
-        let warning = doc["warnings"]
+        let warning = doc["data"]["items"][0]["changes"][0]["warnings"]
             .as_array()
             .unwrap()
             .iter()
