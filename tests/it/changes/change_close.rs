@@ -749,7 +749,7 @@ fn abandon_records_the_reason_and_show_and_list_print_it() {
     let history = shown["data"]["change"]["history"].as_array().unwrap();
     assert!(history
         .iter()
-        .any(|f| f["kind"] == "status" && f["value"] == "superseded by #12"));
+        .any(|f| f["kind"] == "status" && f["value"] == "abandoned"));
     let out = stw(&fx.path, &["show", &id]);
     let out = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
@@ -866,6 +866,45 @@ fn change_display_escapes_invisible_name_and_reason_characters() {
 }
 
 #[test]
+fn the_readers_use_the_paper_name_and_record_every_status_transition_once() {
+    let fx = repo();
+    let (id, ws) = start(&fx.path);
+    let sample: Value =
+        serde_json::from_str(include_str!("../../../crates/stw-model/tests/change.json")).unwrap();
+    let expected = &sample["data"]["change"]["history"][0];
+    json(
+        &fx.path,
+        &["set", &id, "--name", expected["value"].as_str().unwrap()],
+        0,
+    );
+    commit(&ws, "one", "one\n", "Work one");
+    json(&ws, &["save", &id], 0);
+    json(&fx.path, &["abandon", &id, "--reason", "not needed"], 0);
+    json(&fx.path, &["reopen", &id], 0);
+    json(&fx.path, &["land", &id], 0);
+    let shown = json(&fx.path, &["show", &id], 0);
+    let history = shown["data"]["change"]["history"].as_array().unwrap();
+    let states = history
+        .iter()
+        .filter(|f| f["kind"] == "status")
+        .map(|fact| fact["value"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        states,
+        ["open", "abandoned", "open", "landed"],
+        "{history:?}"
+    );
+    assert!(history
+        .iter()
+        .all(|fact| !matches!(fact["kind"].as_str(), Some("closed" | "restored"))));
+    let title = history
+        .iter()
+        .find(|f| f["value"] == expected["value"])
+        .unwrap();
+    assert_eq!(title["kind"], expected["kind"]);
+}
+
+#[test]
 fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
     let fx = repo();
     let (id, _ws) = start(&fx.path);
@@ -889,7 +928,7 @@ fn abandon_dry_run_writes_no_reason_and_reopen_keeps_it_in_the_history() {
     let history = shown["data"]["change"]["history"].as_array().unwrap();
     assert!(history
         .iter()
-        .any(|f| f["kind"] == "status" && f["value"] == "dead end"));
+        .any(|f| f["kind"] == "status" && f["value"] == "abandoned"));
     // closing again without a reason shows none, not the old one
     json(&fx.path, &["abandon", &id], 0);
     let shown = json(&fx.path, &["show", &id], 0);

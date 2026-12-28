@@ -481,7 +481,7 @@ fn stored_values_are_escaped_in_every_text_output() {
 
 fn names(doc: &Value) -> Vec<&str> {
     let history = doc["history"].as_array().unwrap();
-    let facts = history.iter().filter(|fact| fact["kind"] == "title");
+    let facts = history.iter().filter(|fact| fact["kind"] == "name");
     facts.map(|fact| fact["value"].as_str().unwrap()).collect()
 }
 
@@ -542,7 +542,7 @@ fn set_renames_a_change_and_every_view_shows_the_new_name() {
         .as_array()
         .unwrap()
         .iter()
-        .rfind(|f| f["kind"] == "title")
+        .rfind(|f| f["kind"] == "name")
         .unwrap();
     let mut keys: Vec<&String> = fact.as_object().unwrap().keys().collect();
     keys.sort();

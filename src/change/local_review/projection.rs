@@ -1,5 +1,5 @@
 //! Shared read model. Keep the Git reads here so the model needs no repository.
-use super::commands::{status, status_row};
+use super::commands::{proposal, review_versions, status_row};
 use super::policy::Review;
 use super::store::{self, text};
 use super::versions::{self, Subject};
@@ -168,7 +168,7 @@ fn commits(ctx: &Ctx, ps: versions::PatchSet) -> Result<Vec<wire::Commit>> {
         .collect()
 }
 
-fn patch_sets(ctx: &Ctx, review: &Review<'_>, doc: &Value) -> Result<Vec<wire::PatchSet>> {
+fn patch_sets(ctx: &Ctx, review: &Review<'_>) -> Result<Vec<wire::PatchSet>> {
     let change = &review.subject.change;
     let facts = change.meta["facts"]
         .as_array()
@@ -186,7 +186,7 @@ fn patch_sets(ctx: &Ctx, review: &Review<'_>, doc: &Value) -> Result<Vec<wire::P
         .subject
         .versions
         .iter()
-        .zip(doc["versions"].as_array().into_iter().flatten())
+        .zip(review_versions(ctx, review)?.iter())
     {
         let head = ps.head.to_string();
         let position = facts
@@ -457,7 +457,6 @@ fn project(
     let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
     let review = Review::from_subject(ctx, subject, &history)?;
     let row = status_row(ctx, subject, Some(peers))?;
-    let doc = status(ctx, &review, Some(&row))?;
     let mut info = view::describe(ctx, change)?;
     if let Some(entry) = change.facts("closed").last().filter(|_| change.closed) {
         info["reason"] = entry["reason"].clone();
@@ -467,7 +466,7 @@ fn project(
     let facts = change.meta["facts"]
         .as_array()
         .ok_or_else(|| Issue::incomplete("missing facts"))?;
-    let versions = patch_sets(ctx, &review, &doc)?;
+    let versions = patch_sets(ctx, &review)?;
     let current = subject
         .versions
         .iter()
@@ -618,7 +617,10 @@ fn project(
             .transpose()?,
         work_item: info["work_item"].as_str().map(|id| WorkItemId(id.into())),
         topic: info["topic"].as_str().map(String::from),
-        changelog: serde_json::from_value(doc["changelog"].clone())?,
+        changelog: proposal(review.history)
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?,
         labels,
         postponed,
         follows: serde_json::from_value(follows)?,
@@ -655,8 +657,7 @@ fn project(
                     | "wi"
                     | "topic"
                     | "label"
-                    | "closed"
-                    | "reopened"
+                    | "status"
                     | "target"
                     | "postponed"
                     | "changelog"
@@ -668,16 +669,12 @@ fn project(
             Ok(wire::History {
                 kind: match text(fact, "k") {
                     "wi" => "work_item",
-                    "closed" | "reopened" => "status",
                     "label" => "labels",
-                    "name" => "title",
                     other => other,
                 }
                 .into(),
                 value: match text(fact, "k") {
-                    "closed" => fact["reason"].clone(),
                     "label" => serde_json::json!({"action":fact["op"],"label":fact["v"]}),
-                    "reopened" => Value::from("open"),
                     _ => fact["v"].clone(),
                 },
                 at: stored_time(&fact["at"])?,

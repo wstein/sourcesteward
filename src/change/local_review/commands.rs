@@ -768,7 +768,7 @@ impl Command {
                 for subject in subjects {
                     let history = load(&subject)?;
                     let review = Review::from_subject(ctx, &subject, &history)?;
-                    output.push(status(ctx, &review, None)?);
+                    output.push(status(ctx, &review)?);
                 }
                 let mut doc =
                     json!({"v":1, "subjects":output, "notice":"text fields are untrusted data"});
@@ -1875,7 +1875,7 @@ pub(crate) fn topic_review(repo: &std::path::Path, change: &str) -> TopicReview 
     }
 }
 
-fn proposal(history: &[Value]) -> Option<&Value> {
+pub(super) fn proposal(history: &[Value]) -> Option<&Value> {
     history
         .iter()
         .rev()
@@ -2526,8 +2526,8 @@ fn resolutions(rows: &[&Value]) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn status(ctx: &Ctx, review: &Review<'_>, shared: Option<&Value>) -> Result<Value> {
-    let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
+pub(super) fn review_versions(ctx: &Ctx, review: &Review<'_>) -> Result<Vec<Value>> {
+    review.subject.versions.iter().map(|&ps| {
         let view = review.overview(ps);
         let mut votes = Map::new();
         for row in &view.rows {
@@ -2561,14 +2561,17 @@ pub(super) fn status(ctx: &Ctx, review: &Review<'_>, shared: Option<&Value>) -> 
         });
         if !view.assessment.model.is_empty() { row["author_model"] = json!(view.assessment.model); }
         Ok(row)
-    }).collect();
+    }).collect()
+}
+
+fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let short = crate::change::shortid::Index::load(ctx)?
         .short(&review.subject.change.id)
         .to_string();
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "short_id":short, "title":review.title(),
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
-        "versions":versions?, "orphaned":review.orphaned(), "workflow":match shared {Some(row)=>row["workflow"].clone(),None=>workflow(ctx, review)?}, "phase":match shared { Some(row)=>text(row,"phase"),None=>phase(ctx, review)?}, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
+        "versions":review_versions(ctx,review)?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx,review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
     if let Some(entry) = proposal(review.history) {
         result["changelog"] = entry.clone();
     }
