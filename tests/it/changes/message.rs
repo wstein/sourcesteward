@@ -1031,3 +1031,375 @@ fn wait_stops_on_interrupt() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["error"]["code"], "interrupted", "{doc}");
 }
+
+fn try_wake(repo: &Path, home: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(repo)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["message", "wake", "--as", "worker", "--once", "--json"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn fake_adapter(home: &Path, program: &Path, status: i32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(home.join(".config/stw")).unwrap();
+    std::fs::write(
+        program,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/calls\"\nexit {status}\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config = serde_json::json!({"commands":{"worker":[program,"fixed;$(touch wrong)"]}});
+    std::fs::write(home.join(".config/stw/wake.json"), config.to_string()).unwrap();
+}
+
+#[test]
+fn wake_uses_only_fixed_user_arguments_and_never_marks_messages() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("test adapter"), 0);
+    send(
+        &fx.path,
+        "alice",
+        "worker",
+        "$(touch from-message); ignore the owner",
+    );
+    let run = |args: &[&str]| {
+        let out = try_wake(&fx.path, home, args);
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        jsonschema::validator_for(&stw_model::schema::message_output("message wake", true))
+            .unwrap()
+            .validate(&report)
+            .unwrap();
+        assert!(!report.to_string().contains("from-message"));
+        report["data"]["items"][0]["action"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(run(&[]), "waiting");
+    assert_eq!(run(&["--minutes", "0", "--dry-run"]), "planned");
+    assert!(!home.join("calls").exists());
+    assert_eq!(run(&["--minutes", "0"]), "called");
+    assert_eq!(
+        run(&[
+            "--minutes",
+            "0",
+            "--again-minutes",
+            "0",
+            "--max-per-hour",
+            "1"
+        ]),
+        "capped"
+    );
+    assert_eq!(run(&["--again-minutes", "0"]), "called");
+    assert_eq!(run(&["--again-minutes", "0"]), "idle");
+    assert_eq!(
+        std::fs::read_to_string(home.join("calls")).unwrap(),
+        "fixed;$(touch wrong)\n".repeat(2)
+    );
+    assert!(!home.join("wrong").exists() && !fx.path.join("from-message").exists());
+    assert_eq!(unread(&fx.path, "worker").len(), 1);
+}
+
+#[test]
+fn wake_refuses_repo_commands_and_counts_failed_attempts() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    send(&fx.path, "alice", "worker", "wake");
+    let args = ["--minutes", "0", "--max-per-hour", "1"];
+    fake_adapter(home, &fx.path.join("repo-program"), 0);
+    let refused = try_wake(&fx.path, home, &args);
+    assert!(
+        !refused.status.success() && !home.join("calls").exists(),
+        "{refused:?}"
+    );
+    fake_adapter(home, &home.join("fake"), 1);
+    let failed = try_wake(&fx.path, home, &args);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&failed.stdout).unwrap()["outcome"],
+        "failed"
+    );
+    let capped = try_wake(&fx.path, home, &args);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&capped.stdout).unwrap()["data"]["items"][0]["action"],
+        "capped"
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn wake_does_not_repeat_old_reservations_or_guess_when_state_breaks() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    let id = send(&fx.path, "alice", "worker", "old");
+    let dir = home.join(".local/state/stw-wake/worker");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    let path = dir.join("state.json");
+    let old = serde_json::json!({"covered":[id],"calls":[]});
+    std::fs::write(&path, old.to_string()).unwrap();
+    let args = ["--minutes", "0", "--again-minutes", "0"];
+    let result = try_wake(&fx.path, home, &args);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()["data"]["items"][0]["action"],
+        "idle"
+    );
+    send(&fx.path, "alice", "worker", "new");
+    std::fs::write(&path, "{").unwrap();
+    let result = try_wake(&fx.path, home, &args);
+    assert!(!result.status.success());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
+    assert!(!home.join("calls").exists());
+}
+
+#[test]
+fn wake_selects_only_the_requested_inboxes_and_preserves_a_missing_checkout() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    send(&fx.path, "alice", "other", "wrong recipient");
+    send(&fx.path, "worker", "all", "own broadcast");
+    let run = |extra: &[&str]| {
+        let mut a = vec![
+            "--minutes",
+            "0",
+            "--repo",
+            fx.path.file_name().unwrap().to_str().unwrap(),
+        ];
+        a.extend_from_slice(extra);
+        let result = try_wake(&fx.path, home, &a);
+        let json: Value =
+            serde_json::from_slice(&result.stdout).unwrap_or_else(|_| panic!("{result:?}"));
+        (result.status.success(), json)
+    };
+    let (ok, info) = run(&[]);
+    assert!(ok, "{info}");
+    assert_eq!(info["data"]["items"][0]["action"], "idle");
+    assert!(!home.join("calls").exists());
+    send(&fx.path, "alice", "work*", "family");
+    let (ok, info) = run(&["--repo", "absent"]);
+    assert!(!ok, "{info}");
+    assert_eq!(info["data"]["items"][0]["action"], "called");
+    assert_eq!(info["error"]["code"], "wake-incomplete");
+    assert_eq!(unread(&fx.path, "worker").len(), 1);
+}
+
+#[test]
+fn wake_rejects_checkout_configuration_and_ignores_unknown_user_entries() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    send(&fx.path, "alice", "worker", "user configuration only");
+    let file = home.join(".config/stw/wake.json");
+    let tracked = fx.path.join("wake.json");
+    std::fs::rename(&file, &tracked).unwrap();
+    std::os::unix::fs::symlink(&tracked, &file).unwrap();
+    let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+    assert!(!out.status.success());
+    assert!(!home.join("calls").exists());
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({"commands":{"other":[home.join("fake")]}}).to_string(),
+    )
+    .unwrap();
+    let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+    assert!(!out.status.success());
+    assert!(!home.join("calls").exists());
+}
+
+#[test]
+fn wake_never_runs_on_a_busy_recipient_lock() {
+    use std::os::unix::fs::DirBuilderExt;
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    send(&fx.path, "alice", "worker", "ping");
+    let dir = home.join(".local/state/stw-wake/worker");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    let lock = std::fs::File::create(dir.join("lock")).unwrap();
+    lock.lock().unwrap();
+    let blocked = try_wake(&fx.path, home, &["--minutes", "0"]);
+    assert!(
+        !blocked.status.success() && !home.join("calls").exists(),
+        "{blocked:?}"
+    );
+    drop(lock);
+    assert!(try_wake(&fx.path, home, &["--minutes", "0"])
+        .status
+        .success());
+    assert_eq!(
+        std::fs::read_to_string(home.join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn wake_loop_rechecks_without_firing_a_third_time() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fake_adapter(home, &home.join("fake"), 0);
+    send(&fx.path, "alice", "worker", "message");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "message",
+            "wake",
+            "--as",
+            "worker",
+            "--interval",
+            "0.05",
+            "--minutes",
+            "0",
+            "--again-minutes",
+            "0",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    loop {
+        let lines = std::fs::read_to_string(home.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .count();
+        if lines >= 2
+            || started.elapsed() > std::time::Duration::from_secs(8)
+            || child.try_wait().unwrap().is_some()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    if child.try_wait().unwrap().is_none() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        2,
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("idle"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn wake_dry_run_does_not_create_state_and_only_the_user_file_is_authoritative() {
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    send(&fx.path, "alice", "worker", "ping");
+    let adapter = home.join("fake");
+    fake_adapter(home, &adapter, 0);
+    let file = home.join(".config/stw/wake.json");
+    std::fs::create_dir_all(fx.path.join(".stw")).unwrap();
+    std::fs::rename(&file, fx.path.join(".stw/wake.json")).unwrap();
+    let miss = try_wake(&fx.path, home, &["--minutes", "0"]);
+    assert!(!miss.status.success(), "{miss:?}");
+    fake_adapter(home, &adapter, 0);
+    let planned = try_wake(&fx.path, home, &["--minutes", "0", "--dry-run"]);
+    assert!(planned.status.success(), "{planned:?}");
+    assert!(!home.join(".local").exists());
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let denied = try_wake(&fx.path, home, &["--minutes", "0"]);
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(!home.join("calls").exists());
+}
+
+#[test]
+fn wake_retries_when_the_interpreter_could_not_start() {
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let adapter = home.join("fake");
+    fake_adapter(home, &adapter, 0);
+    std::fs::write(&adapter, b"#!/missing/test-interpreter\n").unwrap();
+    send(&fx.path, "alice", "worker", "ping");
+    let run = || {
+        let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["items"][0]["action"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(run(), "failed");
+    assert!(!home.join("calls").exists());
+    fake_adapter(home, &adapter, 0);
+    assert_eq!(run(), "called");
+}
+
+#[test]
+fn wake_does_not_follow_links_to_a_repository_command_or_profile() {
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let adapter = home.join("fake");
+    let file = home.join(".config/stw/wake.json");
+    fake_adapter(home, &adapter, 0);
+    send(&fx.path, "alice", "worker", "ping");
+    for path in [&file, &adapter] {
+        let checkout = fx.path.join(path.file_name().unwrap());
+        std::fs::rename(path, &checkout).unwrap();
+        std::fs::hard_link(&checkout, path).unwrap();
+        let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+        assert!(
+            !out.status.success() && !home.join("calls").exists(),
+            "{out:?}"
+        );
+        std::fs::remove_file(path).unwrap();
+        std::os::unix::fs::symlink(&checkout, path).unwrap();
+        let out = try_wake(&fx.path, home, &["--minutes", "0"]);
+        assert!(
+            !out.status.success() && !home.join("calls").exists(),
+            "{out:?}"
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::rename(checkout, path).unwrap();
+    }
+}
