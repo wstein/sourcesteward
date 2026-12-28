@@ -78,7 +78,11 @@ impl Issue {
             exit,
             code,
             message: message.into(),
-            next: "stw review --help".into(),
+            next: match code {
+                "unknown-base" => "stw review start CHANGE --base REV",
+                _ => "stw review --help",
+            }
+            .into(),
             auto_save: None,
         }
     }
@@ -184,6 +188,12 @@ pub(super) fn reviewed_head(
 #[cfg(test)]
 mod next_step_tests {
     use super::Issue;
+
+    #[test]
+    fn unknown_base_names_the_review_start_recovery() {
+        let issue = Issue::new(1, "unknown-base", "an exact review base is required");
+        assert_eq!(issue.json()["next"], "stw review start CHANGE --base REV");
+    }
 
     #[test]
     fn preserves_the_next_step_of_a_change_refusal() {
