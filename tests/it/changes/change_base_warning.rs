@@ -27,7 +27,7 @@ fn rewrite(ws: &Path, id: &str, file: &str, content: &str, title: &str) {
 }
 
 fn codes(doc: &Value) -> Vec<String> {
-    doc["warnings"]
+    doc["data"]["items"][0]["changes"][0]["warnings"]
         .as_array()
         .unwrap_or_else(|| panic!("no warnings field: {doc}"))
         .iter()
@@ -107,10 +107,24 @@ fn base_why(fx: &crate::common::Fx, id: &str) -> Vec<(String, String)> {
 fn a_rewrite_after_a_rebase_records_the_new_base_itself() {
     let (fx, id, _ws, onto) = rebased_and_changed();
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
-    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{doc}"
+    );
     assert_eq!(
         git(
             &fx.path,
@@ -171,14 +185,32 @@ fn a_backdated_change_keeps_its_ancestor_base_on_save() {
     let head = git(&ws, &["rev-parse", "HEAD"]);
     git(&ws, &["merge-base", "--is-ancestor", &base, &head]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert!(
         !codes(&doc).contains(&"base-off-the-head".to_string()),
         "{doc}"
     );
-    assert_eq!(doc["change"]["base"], base.as_str(), "{doc}");
-    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
-    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        base.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        head.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{doc}"
+    );
 }
 
 #[test]
@@ -186,7 +218,11 @@ fn save_base_leaves_no_warning() {
     let (fx, id, _ws, onto) = rebased_onto_a_merge_of_no_branch();
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -207,16 +243,25 @@ fn the_usual_saves_have_no_warning() {
         ],
     );
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     let onto = commit(&fx.path, "moved", "m\n", "main moves");
     git(&ws, &["rebase", "-q", &onto]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rebase", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rebase",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     rewrite(&ws, &id, "one", "1, changed\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
 }
 
@@ -230,7 +275,10 @@ fn an_added_commit_makes_the_chain_unclear_and_gives_no_warning() {
     rebase_onto_merge(&fx, &ws);
     own(&ws, &id, "two", "2\n", "two");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
 }
 
@@ -280,8 +328,15 @@ fn a_rewrite_that_leaves_the_base_off_the_head_records_the_base_in_the_same_save
     let (fx, child, cws, first, amended) = stacked_on_an_amended_parent();
     rewrite(&cws, &child, "c", "c, changed\n", "child");
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["change"]["base"], amended.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        amended.as_str(),
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     let shown = json(&fx.path, &["show", &child], 0);
     let base = shown["data"]["change"]["base"]
@@ -329,7 +384,10 @@ fn a_rebase_before_the_first_save_records_the_base_of_the_head() {
     json(&fx.path, &["save", &parent], 0);
     git(&cws, &["rebase", "-q", "--onto", &amended, &first]);
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     let shown = json(&fx.path, &["show", &child], 0);
     let head = shown["data"]["change"]["head"]
         .as_str()
@@ -357,7 +415,10 @@ fn a_plain_amend_does_not_move_the_base() {
     let (fx, id, ws, below) = with_a_deeper_base();
     rewrite(&ws, &id, "two", "2, changed\n", "two");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &id), below, "{doc}");
 }
 
@@ -370,7 +431,10 @@ fn a_plain_amend_does_not_correct_a_base_that_stayed_behind() {
     git(&fx.path, &["reset", "-q", "--hard", &onto]);
     rewrite(&ws, &id, "one", "1, changed again\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &id), old, "{doc}");
 }
 
@@ -381,7 +445,10 @@ fn a_rebase_onto_new_ground_replaces_a_base_that_was_named() {
     git(&ws, &["rebase", "-q", &onto]);
     rewrite(&ws, &id, "two", "2, changed\n", "two");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &id), onto, "{doc}");
 }
 
@@ -398,7 +465,11 @@ fn a_named_base_wins_over_the_one_of_the_head() {
     git(&ws, &["rebase", "-q", &onto]);
     rewrite(&ws, &id, "two", "2, changed\n", "two");
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
     assert_ne!(below, onto);
     assert_ne!(landed, onto);
 }
@@ -419,7 +490,10 @@ fn a_new_base_that_carries_the_id_of_the_change_is_not_recorded() {
     git(&ws, &["rebase", "-q", &onto]);
     rewrite(&ws, &id, "one", "1, changed\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &id), old, "{doc}");
 }
 
@@ -453,9 +527,16 @@ fn equal_titles_make_the_pairing_unclear_and_give_no_warning() {
     git(&ws, &["rebase", "-q", &onto]);
     own(&ws, &id, "three", "3\n", "wip");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -470,7 +551,11 @@ fn two_different_commits_are_paired_in_order() {
     rewrite(&ws, &id, "two", "2, changed\n", "beta");
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(codes(&doc), ["base-older-than-first-parent"], "{doc}");
-    assert_eq!(doc["warnings"][0]["suggested_base"], onto.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["warnings"][0]["suggested_base"],
+        onto.as_str(),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -520,8 +605,18 @@ fn a_head_without_the_trailer_is_stamped_and_gets_the_base() {
         ],
     );
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["stamped"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     assert_eq!(base_of(&fx, &child), amended);
     assert!(is_ancestor(&fx, &amended, &head_of(&fx, &child)));
@@ -548,7 +643,10 @@ fn a_commit_with_a_new_parent_next_to_the_old_base_records_the_base() {
     git(&cws, &["checkout", "-q", "--detach", &below]);
     own(&cws, &child, "c", "c\n", "child");
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &child), below);
 }
 
@@ -570,7 +668,10 @@ fn a_head_that_only_moved_there_keeps_the_base_and_says_nothing_is_written() {
     );
     git(&cws, &["checkout", "-q", "--detach", &made]);
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "move", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "move",
+        "{doc}"
+    );
     assert_eq!(codes(&doc), Vec::<String>::new(), "{doc}");
     assert_eq!(base_of(&fx, &child), first);
 }
@@ -594,7 +695,10 @@ fn a_merge_on_the_line_gives_no_base_and_a_warning() {
         ],
     );
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert!(
         codes(&doc).contains(&"base-off-the-head".to_string()),
         "{doc}"
@@ -679,8 +783,18 @@ fn a_commit_of_a_side_branch_is_never_stamped_after_a_rewrite_that_leaves_the_ba
         git(&ws, &["rebase", "-q", "--onto", &amended, &colleague]);
         rewrite(&ws, &id, "c", "c, changed\n", "own");
         let doc = json(&fx.path, &["save", &id], 0);
-        assert_eq!(doc["kind"], "rewrite", "{doc}");
-        assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+        assert_eq!(
+            doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+            "{doc}"
+        );
+        assert_eq!(
+            doc["data"]["items"][0]["changes"][0]["stamped"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0,
+            "{doc}"
+        );
         assert_eq!(base_of(&fx, &id), amended, "{doc}");
         assert!(!message_of(&fx, &amended).contains("Stw-Id"));
     }
@@ -697,7 +811,14 @@ fn a_commit_of_a_side_branch_is_never_stamped_after_a_plain_rebase() {
     git(&fx.path, &["update-ref", "refs/heads/develop", &colleague]);
     git(&ws, &["rebase", "-q", "--onto", &colleague, &main]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["stamped"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{doc}"
+    );
     assert!(!message_of(&fx, &colleague).contains("Stw-Id"));
     assert_eq!(base_of(&fx, &id), colleague, "{doc}");
 }
@@ -709,7 +830,10 @@ fn a_head_that_main_has_is_no_own_work() {
     let head = git(&cws, &["rev-parse", "HEAD"]);
     git(&fx.path, &["update-ref", "refs/remotes/origin/main", &head]);
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert!(
         codes(&doc).contains(&"base-off-the-head".to_string()),
         "{doc}"
@@ -766,8 +890,13 @@ fn the_first_commit_follows_the_base_that_a_rewrite_records() {
 /// The base stayed and the save names the one it did not take.
 fn assert_held(fx: &crate::common::Fx, id: &str, doc: &Value, base: &str, not_taken: &str) {
     assert_eq!(codes(doc), ["base-older-than-first-parent"], "{doc}");
-    assert_eq!(doc["warnings"][0]["suggested_base"], not_taken, "{doc}");
-    let text = doc["warnings"][0]["message"].as_str().unwrap();
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["warnings"][0]["suggested_base"], not_taken,
+        "{doc}"
+    );
+    let text = doc["data"]["items"][0]["changes"][0]["warnings"][0]["message"]
+        .as_str()
+        .unwrap();
     assert!(
         text.contains(&format!("stw change save {id} --base {not_taken}")),
         "{text}"
@@ -792,7 +921,10 @@ fn a_pull_onto_a_colleagues_commit_keeps_the_pushed_own_commits() {
     json(&fx.path, &["save", &id], 0);
     git(&ws, &["rebase", "-q", "refs/remotes/origin/topic"]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_held(&fx, &id, &doc, &main, &theirs);
 }
 
@@ -812,7 +944,10 @@ fn a_rebase_onto_a_change_stacked_on_own_work_keeps_that_work() {
     json(&fx.path, &["save", &id], 0);
     git(&ws, &["rebase", "-q", "--onto", &stacked, &first]);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_held(&fx, &id, &doc, &main, &stacked);
 }
 
@@ -881,7 +1016,10 @@ fn a_return_onto_the_unchanged_base_records_it_again_and_no_other() {
     git(&ws, &["rebase", "-q", "--onto", &main, &onto]);
     rewrite(&ws, &id, "one", "1, changed again\n", "one");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     // the rewrite edges before it left readers without a base
     facts.push((main, "rewrite".to_string()));
     assert_eq!(base_why(&fx, &id), facts, "{doc}");
@@ -923,14 +1061,17 @@ fn a_base_off_the_head_does_not_drop_own_work_below_a_stacked_commit() {
     git(&cws, &["cherry-pick", &x, &stacked, &b]);
     let not_taken = git(&cws, &["rev-parse", "HEAD^"]);
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(base_of(&fx, &child), first, "{doc}");
     assert!(
         codes(&doc).contains(&"base-older-than-first-parent".to_string()),
         "{doc}"
     );
     assert_eq!(
-        doc["warnings"][0]["suggested_base"],
+        doc["data"]["items"][0]["changes"][0]["warnings"][0]["suggested_base"],
         not_taken.as_str(),
         "{doc}"
     );
@@ -1046,7 +1187,10 @@ fn a_title_twice_on_one_side_only_gives_no_warning() {
         let onto = rebase_onto_merge(&fx, &ws);
         recommit(&ws, &id, &onto, after);
         let doc = json(&fx.path, &["save", &id], 0);
-        assert_eq!(doc["kind"], "rewrite", "{doc}");
+        assert_eq!(
+            doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+            "{doc}"
+        );
         assert!(!suggests_a_base(&doc), "{before:?} {doc}");
     }
 }
@@ -1067,6 +1211,9 @@ fn a_commit_of_the_change_is_never_suggested_as_its_base() {
     own(&ws, &id, "one", "1\n", "alpha");
     own(&ws, &id, "two", "2, changed\n", "beta");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert!(!suggests_a_base(&doc), "{doc}");
 }

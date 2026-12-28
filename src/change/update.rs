@@ -98,6 +98,9 @@ fn row(ctx: &Ctx, command: &str, mut doc: Value) -> Result<Value> {
             .filter(|_| ps.current == Some(head))
             .map(|n| format!("{id}/{n}"))
     });
+    if command == "change save" {
+        doc["explicit_base"] = doc["base"].take();
+    }
     let meta = doc["change"].take();
     doc["change"] = json!(id);
     doc["before"] = json!(prior.or(current));

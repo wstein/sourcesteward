@@ -53,10 +53,17 @@ fn save_adds_missing_trailers_to_plain_git_commits() {
 
     let doc = json(&fx.path, &["save", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    let head = doc["new_head"].as_str().unwrap().to_string();
+    let head = doc["data"]["items"][0]["changes"][0]["after"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(head, two, "{doc}");
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), head);
-    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["before"],
+        base.as_str(),
+        "{doc}"
+    );
     assert_eq!(reference(&fx, &id, "head"), head);
     assert_eq!(git(&ws, &["rev-parse", &format!("{head}^{{tree}}")]), tree);
     assert_eq!(git(&ws, &["rev-parse", &format!("{head}~2")]), base);
@@ -67,7 +74,13 @@ fn save_adds_missing_trailers_to_plain_git_commits() {
         git(&ws, &["log", "--format=%s", &format!("{base}..{head}")]),
         "two\none"
     );
-    assert_eq!(doc["stamped"].as_array().map(Vec::len), Some(2), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "{doc}"
+    );
     json(&ws, &["check", "--base", &base], 0);
     // the backup ref holds the head before the rewrite; the op log names the move
     let backup = backups(&fx);
@@ -78,7 +91,7 @@ fn save_adds_missing_trailers_to_plain_git_commits() {
     let plan = json(&fx.path, &["land", &id, "--dry-run"], 0);
     assert_eq!(plan["outcome"], "planned", "{plan}");
     let again = json(&fx.path, &["save", &id], 0);
-    assert_eq!(again["outcome"], "unchanged", "{again}");
+    assert_eq!(again["outcome"], "ok", "{again}");
 }
 
 #[test]
@@ -88,7 +101,9 @@ fn save_rewrites_only_the_commits_that_lack_the_trailer() {
     let one = commit(&ws, "b", "b\n", "one");
     let two = plain(&ws, "c", "two");
     let doc = json(&fx.path, &["save", &id], 0);
-    let head = doc["new_head"].as_str().unwrap();
+    let head = doc["data"]["items"][0]["changes"][0]["after"]
+        .as_str()
+        .unwrap();
     assert_ne!(head, two);
     assert_eq!(git(&ws, &["rev-parse", &format!("{head}~1")]), one);
     assert_eq!(trailers(&ws, head, &id), 1);
@@ -115,7 +130,11 @@ fn repeated_lines_of_the_own_id_stay_allowed() {
     let (id, ws) = start(&fx.path);
     let squashed = plain(&ws, "b", &format!("one\n\nStw-Id: {id}\nStw-Id: {id}"));
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["new_head"], squashed.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        squashed.as_str(),
+        "{doc}"
+    );
     assert!(backups(&fx).is_empty());
     let plan = json(&fx.path, &["land", &id, "--dry-run"], 0);
     assert_eq!(plan["outcome"], "planned", "{plan}");
@@ -148,7 +167,9 @@ fn save_leaves_commits_outside_the_change_alone() {
     plain(&ws, "b", "own");
     git(&ws, &["rebase", "-q", "main"]);
     let doc = json(&fx.path, &["save", &id], 0);
-    let head = doc["new_head"].as_str().unwrap();
+    let head = doc["data"]["items"][0]["changes"][0]["after"]
+        .as_str()
+        .unwrap();
     assert_eq!(git(&ws, &["rev-parse", &format!("{head}~1")]), landed);
     assert_eq!(git(&fx.path, &["rev-parse", "main"]), landed);
     assert_eq!(trailers(&ws, head, &id), 1);
@@ -167,7 +188,13 @@ fn save_dry_run_plans_the_stamp_and_writes_nothing() {
     let before = reference(&fx, &id, "head");
     let doc = json(&fx.path, &["save", &id, "--dry-run"], 0);
     assert_eq!(doc["outcome"], "planned", "{doc}");
-    assert_eq!(doc["stamped"].as_array().map(Vec::len), Some(1), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["stamped"]
+            .as_array()
+            .map(Vec::len),
+        Some(1),
+        "{doc}"
+    );
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert_eq!(reference(&fx, &id, "head"), before);
     assert!(backups(&fx).is_empty());
@@ -183,7 +210,7 @@ fn save_base_refuses_a_commit_without_trailer_and_names_save() {
     let doc = json(&fx.path, &["save", &id, "--base", &base], 1);
     refused(&doc, "base-foreign-commit");
     assert_eq!(
-        doc["error"]["next"],
+        doc["error"]["next"][0]["command"],
         format!("stw change save {id}"),
         "{doc}"
     );
@@ -337,7 +364,9 @@ fn a_ref_on_the_tip_does_not_keep_save_from_adding_the_trailer() {
         let one = plain(&ws, "b", "one");
         git(&fx.path, &["update-ref", pointer, &one]);
         let doc = json(&fx.path, &["save", &id], 0);
-        let head = doc["new_head"].as_str().unwrap();
+        let head = doc["data"]["items"][0]["changes"][0]["after"]
+            .as_str()
+            .unwrap();
         assert_ne!(head, one, "{pointer}: {doc}");
         assert_eq!(trailers(&ws, head, &id), 1, "{pointer}");
         // the ref keeps the old commit: a published change pushes the new head with its lease

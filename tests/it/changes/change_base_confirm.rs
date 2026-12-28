@@ -55,11 +55,22 @@ fn a_rewrite_on_the_same_base_records_the_base_again() {
     squash(&ws, &id, &base);
     let before = state(&fx);
     let planned = json(&fx.path, &["save", &id, "--dry-run"], 0);
-    assert_eq!(planned["recorded_base"], base.as_str(), "{planned}");
+    assert_eq!(
+        planned["data"]["items"][0]["changes"][0]["recorded_base"],
+        base.as_str(),
+        "{planned}"
+    );
     assert_eq!(state(&fx), before);
     let doc: Value = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["recorded_base"], base.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["recorded_base"],
+        base.as_str(),
+        "{doc}"
+    );
     assert_eq!(
         last_two(&fx, &id),
         ["edge rewrite".to_string(), format!("base rewrite {base}")]
@@ -72,7 +83,11 @@ fn a_dry_run_counts_the_commits_that_the_save_stamps() {
     git(&ws, &["reset", "-q", "--soft", &base]);
     git(&ws, &["commit", "-qm", "squashed without a trailer"]);
     let planned = json(&fx.path, &["save", &id, "--dry-run"], 0);
-    assert_eq!(planned["recorded_base"], base.as_str(), "{planned}");
+    assert_eq!(
+        planned["data"]["items"][0]["changes"][0]["recorded_base"],
+        base.as_str(),
+        "{planned}"
+    );
     json(&fx.path, &["save", &id], 0);
     assert_eq!(last(&fx, &id), format!("base rewrite {base}"));
 }
@@ -91,7 +106,10 @@ fn a_plain_amend_needs_no_new_base_fact() {
         ],
     );
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "amend", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "amend",
+        "{doc}"
+    );
     assert_eq!(last(&fx, &id), "edge amend");
 }
 
@@ -120,7 +138,10 @@ fn a_rewrite_of_a_stacked_change_records_the_head_of_its_parent() {
     json(&fx.path, &["save", &child], 0);
     squash(&cws, &child, &below);
     let doc = json(&fx.path, &["save", &child], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(last(&fx, &child), format!("base rewrite {below}"));
 }
 
@@ -134,8 +155,15 @@ fn a_commit_that_is_not_the_changes_leaves_the_base_unconfirmed() {
     git(&ws, &["rebase", "-q", "--onto", &theirs, &base]);
     squash(&ws, &id, &theirs);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["change"]["base"], base.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        base.as_str(),
+        "{doc}"
+    );
     assert_eq!(last(&fx, &id), "edge rewrite");
 }
 
@@ -158,13 +186,16 @@ fn a_merge_leaves_the_base_unconfirmed_and_save_base_records_it() {
         ],
     );
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(last(&fx, &id), "edge rewrite");
     let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
     assert_eq!(last(&fx, &id), format!("base explicit {base}"));
     let again = json(&fx.path, &["save", &id, "--base", &base], 0);
-    assert_eq!(again["outcome"], "unchanged", "{again}");
+    assert_eq!(again["outcome"], "ok", "{again}");
 }
 
 /// A clone, with the remote `upstream`, of a repository whose default branch is `trunk`.
@@ -210,7 +241,10 @@ fn squash_above(repo: &Path, ws: &Path, id: &str, onto: &str) {
     json(repo, &["save", id], 0);
     squash(ws, id, onto);
     let doc = json(repo, &["save", id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(
         facts_of(repo, id).pop().unwrap(),
         "edge \"rewrite\"",
@@ -256,7 +290,11 @@ fn the_check_runs_no_git_per_commit() {
     );
     let path = fake_git(shim.path(), &body);
     let doc = json_with_path(&fx.path, &["save", &id, "--dry-run"], &path, 0);
-    assert_eq!(doc["recorded_base"], base.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["recorded_base"],
+        base.as_str(),
+        "{doc}"
+    );
     assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
 }
 
@@ -275,7 +313,10 @@ fn a_commit_with_the_id_that_another_branch_holds_is_not_confirmed() {
     git(&ws, &["rebase", "-q", "--onto", &theirs, &base]);
     squash(&ws, &id, &theirs);
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
     assert_eq!(last(&fx, &id), "edge rewrite");
 }
 

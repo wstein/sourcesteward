@@ -221,6 +221,16 @@
         "change": {
           "$ref": "#/$defs/ChangeId"
         },
+        "explicit_base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "first_commit": {
           "anyOf": [
             {
@@ -292,6 +302,7 @@
         "before",
         "carry",
         "change",
+        "explicit_base",
         "first_commit",
         "kind",
         "patch_set",

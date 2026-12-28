@@ -65,7 +65,7 @@ record!(Warning {
 update!(Save {
     first_commit:Option<CommitId>, predecessors:Option<Vec<CommitId>>, worktree_state:Option<String>,
     kind:Option<String>, stamped:Vec<Stamp>, backup_ref:Option<RefName>,
-    recorded_base:Option<CommitId>, carry:Option<Transferred>, warnings:Vec<Warning>
+    explicit_base:Option<CommitId>,recorded_base:Option<CommitId>, carry:Option<Transferred>, warnings:Vec<Warning>
 });
 record!(Edge {
     old: CommitId,

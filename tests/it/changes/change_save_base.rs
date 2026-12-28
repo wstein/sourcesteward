@@ -50,9 +50,19 @@ fn a_rebase_with_conflicts_records_the_new_base_without_the_option() {
     let (fx, id, ws, onto) = conflicting();
     rebase_with_conflict(&ws, &onto, "merged\n");
     let doc = json(&fx.path, &["save", &id], 0);
-    assert_eq!(doc["kind"], "rewrite", "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
-    assert!(doc.get("base").is_none(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
+    assert!(
+        doc["data"]["items"][0]["changes"][0]["explicit_base"].is_null(),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -62,10 +72,26 @@ fn save_base_records_the_new_base_and_leaves_the_head_as_it_is() {
     let head = git(&ws, &["rev-parse", "HEAD"]);
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["base"], onto.as_str(), "{doc}");
-    assert_eq!(doc["new_head"], head.as_str(), "{doc}");
-    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["explicit_base"],
+        onto.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        head.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        head.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
     assert_eq!(reference(&fx, &id, "head"), head);
     let text = stw(&fx.path, &["save", &id, "--base", &onto]);
     assert!(text.status.success());
@@ -98,9 +124,21 @@ fn save_base_alone_corrects_a_head_that_is_already_saved() {
     let head = git(&ws, &["rev-parse", "HEAD"]);
     let doc = json(&fx.path, &["save", &id, "--base", &onto], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["kind"], json!(null), "{doc}");
-    assert_eq!(doc["change"]["base"], onto.as_str(), "{doc}");
-    assert_eq!(doc["change"]["head"], head.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["kind"],
+        json!(null),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        onto.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
+        head.as_str(),
+        "{doc}"
+    );
     let text = stw(&fx.path, &["save", &id, "--base", &onto]);
     assert!(String::from_utf8(text.stdout)
         .unwrap()
@@ -114,7 +152,11 @@ fn save_base_with_dry_run_writes_nothing() {
     let before = state(&fx);
     let doc = json(&fx.path, &["save", &id, "--base", &onto, "--dry-run"], 0);
     assert_eq!(doc["outcome"], "planned", "{doc}");
-    assert_eq!(doc["base"], onto.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["explicit_base"],
+        onto.as_str(),
+        "{doc}"
+    );
     assert_eq!(state(&fx), before);
 }
 
@@ -127,8 +169,12 @@ fn the_current_base_is_accepted_and_reported_unchanged() {
     json(&fx.path, &["save", &id], 0);
     let before = state(&fx);
     let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
-    assert_eq!(doc["outcome"], "unchanged", "{doc}");
-    assert_eq!(doc["base"], base.as_str(), "{doc}");
+    assert_eq!(doc["outcome"], "ok", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["explicit_base"],
+        base.as_str(),
+        "{doc}"
+    );
     assert_eq!(state(&fx), before);
 }
 
@@ -146,7 +192,10 @@ fn save_base_refuses_what_is_no_base_of_the_head() {
         assert_eq!(doc["outcome"], "refused", "{doc}");
         assert_eq!(doc["error"]["code"], code, "{doc}");
         assert!(
-            !doc["error"]["next"].as_str().unwrap_or("x").is_empty(),
+            !doc["error"]["next"][0]["command"]
+                .as_str()
+                .unwrap()
+                .is_empty(),
             "{doc}"
         );
         assert_eq!(state(&fx), before, "{code}");
@@ -198,7 +247,11 @@ fn save_base_refuses_the_commits_of_another_change() {
     assert_eq!(state(&fx), before);
     // the head of the parent is a base of the child: only its own commit lies above it
     let doc = json(&fx.path, &["save", &child, "--base", &parent_head], 0);
-    assert_eq!(doc["change"]["base"], parent_head.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        parent_head.as_str(),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -214,9 +267,13 @@ fn a_stacked_child_names_the_parent_head_after_a_rebase_with_conflicts() {
     json(&fx.path, &["save", &child], 0);
     rebase_with_conflict(&cws, &first, "child on parent\n");
     let doc = json(&fx.path, &["save", &child, "--base", &first], 0);
-    assert_eq!(doc["change"]["base"], first.as_str(), "{doc}");
     assert_eq!(
-        doc["change"]["head"],
+        doc["data"]["items"][0]["changes"][0]["base"],
+        first.as_str(),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["after"],
         git(&cws, &["rev-parse", "HEAD"]).as_str(),
         "{doc}"
     );
@@ -258,7 +315,11 @@ fn save_base_skips_merges_and_checks_the_commits_of_their_side() {
     let (fx, id, base) = merged_side(true);
     let doc = json(&fx.path, &["save", &id, "--base", &base], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(doc["change"]["base"], base.as_str(), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["base"],
+        base.as_str(),
+        "{doc}"
+    );
 
     let (fx, id, base) = merged_side(false);
     let before = state(&fx);
@@ -333,8 +394,11 @@ fn an_expired_reflog_does_not_make_a_local_rewrite_a_foreign_move() {
     // The latest entry was expired and the log still names older work.
     git(&ws, &["reflog", "delete", "HEAD@{0}"]);
     let saved = json(&ws, &["save", &id], 0);
-    assert_eq!(saved["kind"], "rewrite", "{saved}");
-    assert_eq!(saved["new_head"], tip);
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["kind"], "rewrite",
+        "{saved}"
+    );
+    assert_eq!(saved["data"]["items"][0]["changes"][0]["after"], tip);
 }
 
 #[test]
