@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "WrittenChange": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "patch_set": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "after",
+        "base",
+        "before",
+        "change",
+        "patch_set"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "changes": {
+      "items": {
+        "$ref": "#/$defs/WrittenChange"
+      },
+      "type": "array"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "repo": {
+      "$ref": "#/$defs/Repo"
+    }
+  },
+  "required": [
+    "changes",
+    "dry_run",
+    "repo"
+  ],
+  "title": "WriteResult",
+  "type": "object"
+}

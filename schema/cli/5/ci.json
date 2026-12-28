@@ -1,0 +1,574 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "Ci": {
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commits": {
+          "$ref": "#/$defs/Known"
+        },
+        "github": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "requests": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch",
+        "commits",
+        "github",
+        "read_at",
+        "repo",
+        "requests",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "Class": {
+      "examples": [
+        "green",
+        "red",
+        "pending",
+        "none"
+      ],
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Job": {
+      "properties": {
+        "completed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "never_started": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "no_runner": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "waited_seconds": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "completed_at",
+        "conclusion",
+        "created_at",
+        "name",
+        "never_started",
+        "no_runner",
+        "started_at",
+        "status",
+        "waited_seconds"
+      ],
+      "type": "object"
+    },
+    "Known": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/$defs/TestedCommit"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known2": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Class"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Reason": {
+      "examples": [
+        "not-recorded",
+        "not-read",
+        "time-budget",
+        "limit",
+        "github-no-token",
+        "unauthorized",
+        "forbidden",
+        "rate-limited",
+        "shallow",
+        "unreadable",
+        "failed",
+        "git-failed",
+        "records-incomplete",
+        "foreign-commit",
+        "merge-commit",
+        "work-heads-unknown"
+      ],
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Source": {
+      "examples": [
+        "check-runs",
+        "actions-runs"
+      ],
+      "type": "string"
+    },
+    "TestedCommit": {
+      "properties": {
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class": {
+          "$ref": "#/$defs/Known2"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflows": {
+          "items": {
+            "$ref": "#/$defs/Workflow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "change",
+        "class",
+        "commit",
+        "reason",
+        "source",
+        "workflows"
+      ],
+      "type": "object"
+    },
+    "Time": {
+      "type": "string"
+    },
+    "Workflow": {
+      "properties": {
+        "attempt": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/Job"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "jobs_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jobs_not_read": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "attempt",
+        "conclusion",
+        "created_at",
+        "event",
+        "jobs",
+        "jobs_error",
+        "jobs_not_read",
+        "name",
+        "status",
+        "updated_at",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "ci"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Ci"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "$ref": "#/$defs/Repo"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

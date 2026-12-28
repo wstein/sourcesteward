@@ -53,6 +53,7 @@ lto = "thin"
 strip = true
 
 [dev-dependencies]
+jsonschema = { version = "=0.37.4", default-features = false }
 # Exact pins; dev-only; normal graph unchanged.
 proptest = "=1.12.0"
 insta = { version = "=1.49.0", features = ["filters"] }
@@ -65,3 +66,10 @@ harness = false
 [[test]]
 name = "review_states"
 harness = false
+
+[workspace]
+members = ["crates/stw-model"]
+resolver = "2"
+
+[dependencies.stw-model]
+path = "crates/stw-model"
