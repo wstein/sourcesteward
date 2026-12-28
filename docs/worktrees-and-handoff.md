@@ -300,8 +300,10 @@ repository without any of these refuses with `target-missing`. `change show` pri
 record of an earlier version; such a record stays readable where no target can be assumed (`unknown`), and `land`
 then asks to choose one. `land` moves only this branch and never replaces a renamed or deleted one; a remote-tracking
 branch of it in `--into` only proves. `stw change rebase ID --onto BRANCH`, or `restack --onto` with another durable
-branch, changes the target of the Change and of the Changes above it; `stw undo` takes it back with the commits. A
-CLEAR or a -1 given for the old target no longer counts. A Change above an open one cannot take another target than
+branch, changes the target of the Change and of the Changes above it. `stw undo` and `stw redo` move the target with
+the commits. Of the Changes that moved along at the time, only those still above it and sharing its target move back.
+A Change restacked onto its own branch keeps that branch, even if it has the same name as the inherited target.
+A CLEAR or a -1 given for the old target no longer counts. A Change above an open one cannot take another target than
 that one.
 
 Create the Change with `stw change start --name "<what the change does>"`. The name is required: an empty or blank
