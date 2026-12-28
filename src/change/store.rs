@@ -765,22 +765,29 @@ impl Change {
         // A numbered edge carries its line's bounding base even when a
         // rewrite still needs an explicit base confirmation for review.
         let base = if self.meta["current"].is_number() {
-            let facts = self.meta["facts"].as_array().into_iter().flatten();
-            let mut range = facts.peekable();
-            let mut inherited = None;
-            while let Some(fact) = range.next_if(|f| f["k"] != "edge" || f["new"] != selected) {
-                if fact["k"] == "base" {
-                    inherited = fact["v"].as_str();
+            let mut range = self.meta["facts"].as_array().into_iter().flatten().rev();
+            let mut explicit = None;
+            let mut boundary = None;
+            while let Some(fact) = range.next() {
+                match fact["k"].as_str() {
+                    Some("base") if explicit.is_none() => explicit = fact["v"].as_str(),
+                    Some("discarded") if fact["to"] == selected && explicit.is_some() => {
+                        // A discard can establish a new base for the retained head.
+                        boundary = explicit;
+                        break;
+                    }
+                    Some("edge") if fact["new"] == selected => {
+                        boundary = explicit.or_else(|| fact["base"].as_str()).or_else(|| {
+                            // A legacy edge inherited the preceding base.
+                            range.find(|f| f["k"] == "base")?["v"].as_str()
+                        });
+                        break;
+                    }
+                    Some("edge") => explicit = None,
+                    _ => {}
                 }
             }
-            let edge = range.next();
-            range
-                .take_while(|f| f["k"] != "edge")
-                .filter(|f| f["k"] == "base")
-                .last()
-                .and_then(|f| f["v"].as_str())
-                .or_else(|| edge.and_then(|e| e["base"].as_str()))
-                .or(inherited)
+            boundary.or(explicit)
         } else {
             self.value("base")
         };
