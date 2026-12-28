@@ -64,6 +64,19 @@ fn a_head_that_is_not_in_the_named_change_is_refused_with_exit_2() {
 }
 
 #[test]
+fn the_id_also_decides_a_branch_whose_head_two_changes_record() {
+    let fx = fixture();
+    let (a, _, head, _) = shared_head(&fx.path);
+    let branch = format!("refs/heads/{a}/1");
+    git(&fx.path, &["update-ref", &branch, &head]);
+    let ambiguous = post(&fx.path, None, &branch, &[], 1);
+    assert_eq!(ambiguous["code"], "ambiguous-change");
+    let posted = post(&fx.path, Some(&a), &branch, &[], 0);
+    assert_eq!(posted["entry"]["subject"], format!("change:{a}"));
+    assert_eq!(posted["entry"]["head"], head);
+}
+
+#[test]
 fn the_id_decides_a_head_that_two_changes_record() {
     let fx = fixture();
     let (a, b, head, _) = shared_head(&fx.path);
@@ -169,14 +182,28 @@ fn an_old_record_without_stored_numbers_names_the_migration() {
         fields.remove("legacy_numbers");
     }
     let repo = gix::open(&fx.path).unwrap();
-    let meta = repo.write_blob(record.to_string().as_bytes()).unwrap();
-    git(
-        &fx.path,
-        &[
-            "update-ref",
-            &format!("refs/stw/changes/{id}/meta"),
-            &meta.to_string(),
-        ],
+    let install = |doc: &Value| {
+        let meta = repo.write_blob(doc.to_string().as_bytes()).unwrap();
+        git(
+            &fx.path,
+            &[
+                "update-ref",
+                &format!("refs/stw/changes/{id}/meta"),
+                &meta.to_string(),
+            ],
+        );
+    };
+    // Without frozen numbers the discarded patch becomes number 1.
+    // The marker from today's writer would point to that discarded patch.
+    install(&record);
+    let broken = review(&fx.path, &as_agent("terra", &["status", &id]), 3);
+    assert_eq!(broken["error"]["code"], "incomplete", "{broken}");
+    assert!(
+        broken["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid current patch set"),
+        "{broken}"
     );
     let refused = review(&fx.path, &as_agent("terra", &["status", &id]), 1);
     assert_eq!(

@@ -1319,9 +1319,6 @@ fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, 
 }
 
 fn addressed_patch(ctx: &Ctx, raw: &str) -> Result<Option<(Subject, PatchSet)>> {
-    if let Some(head) = crate::change::address::branch(ctx, raw)? {
-        return for_head(ctx, &head.to_string()).map(Some);
-    }
     let Some(address) = crate::change::address::parse(raw)? else {
         return Ok(None);
     };
@@ -1332,12 +1329,19 @@ fn addressed_patch(ctx: &Ctx, raw: &str) -> Result<Option<(Subject, PatchSet)>> 
     Ok(Some((subject, ps)))
 }
 
+fn exact_or_branch(ctx: &Ctx, raw: &str) -> Result<ObjectId> {
+    match crate::change::address::branch(ctx, raw)? {
+        Some(head) => Ok(head),
+        None => exact(raw),
+    }
+}
+
 fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
     if let Some(selected) = addressed_patch(ctx, raw)? {
         return Ok(selected);
     }
-    let head = exact(raw)?;
-    let subject = versions::resolve_for_write(ctx, Some(raw)).map_err(|error| {
+    let head = exact_or_branch(ctx, raw)?;
+    let subject = versions::resolve_for_write(ctx, Some(&head.to_string())).map_err(|error| {
         if error.code == "not-a-change" {
             Issue::new(1, "unknown-head", "no review requested for this head")
         } else {
@@ -1360,7 +1364,7 @@ fn for_change_head(ctx: &Ctx, id: &str, raw: &str) -> Result<(Subject, PatchSet)
         }
         return Ok((subject, ps));
     }
-    let head = exact(raw)?;
+    let head = exact_or_branch(ctx, raw)?;
     let subject = versions::resolve_for_write(ctx, Some(id))?;
     let ps = subject.patch(head).map_err(|_| {
         Issue::new(
