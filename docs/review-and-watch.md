@@ -845,7 +845,12 @@ maintain up to eight repository-local labels. `stw change list --label spike
 --label performance` requires both labels. On open Changes, only the human or
 recorded Change owner can change labels, with one exception: any actor can run
 `stw change label ID add needs-owner` or `stw change label ID rm needs-owner`.
-By working rule, only the coordinator sets and removes `needs-owner`.
+By working rule, only the coordinator sets or removes `needs-owner` by hand.
+When a Change lands (including through `stw change reconcile`) or is abandoned,
+stw removes `needs-owner` automatically. The history keeps the original addition
+and records the removal by `stw`. Other labels stay. Reopening does not restore
+the request.
+
 Closed Changes remain readable. Labels are
 local metadata and do not affect review votes, phase, landing, commit trailers
 or publishing. `--dry-run` previews additions and removals, and repeated
