@@ -472,7 +472,6 @@ fn run(command: Command) -> Result<u8> {
             rules,
             rules_path,
             rebase,
-            merge,
             autostash,
             no_autostash,
             owner_identity,
@@ -490,7 +489,6 @@ fn run(command: Command) -> Result<u8> {
                 ("--rules", rules),
                 ("--rules-path", rules_path.is_some()),
                 ("--rebase", rebase),
-                ("--merge", merge),
                 ("--autostash", autostash),
                 ("--no-autostash", no_autostash),
                 ("--owner-identity", !owner_identity.is_empty()),
@@ -528,13 +526,7 @@ fn run(command: Command) -> Result<u8> {
                     sync::fetch::Prune::Unset
                 },
                 submodules: a.submodules,
-                diverged: if a.rebase {
-                    sync::Diverged::Rebase
-                } else if a.merge {
-                    sync::Diverged::Merge
-                } else {
-                    sync::Diverged::Skip
-                },
+                rebase: a.rebase,
                 autostash: if a.autostash {
                     Some(true)
                 } else if a.no_autostash {

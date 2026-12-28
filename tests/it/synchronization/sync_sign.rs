@@ -1,4 +1,4 @@
-//! `stw sync --rebase` and `--merge` where Git is set to sign: Git signs, and a signature that fails leaves nothing
+//! `stw sync --rebase` where Git is set to sign: Git signs, and a signature that fails leaves nothing
 //! half done. Every key is made here, in the temp dir of the test.
 use std::fs;
 use std::io::Write as _;
@@ -151,126 +151,112 @@ impl D {
 }
 
 #[test]
-fn rebase_and_merge_let_git_sign() {
-    for (flag, result) in [("--rebase", "rebased"), ("--merge", "merged")] {
-        let d = diverged();
-        d.global(100);
-        let (code, r) = d.sync(&[flag], &[]);
-        assert_eq!((code, r["result"].as_str()), (0, Some(result)), "{r}");
-        assert!(d.signed("HEAD"), "{flag}");
-        if flag == "--rebase" {
-            assert!(d.signed("HEAD~1"));
-        }
-    }
+fn rebase_lets_git_sign() {
+    let d = diverged();
+    d.global(100);
+    let (code, r) = d.sync(&["--rebase"], &[]);
+    assert_eq!((code, r["result"].as_str()), (0, Some("rebased")), "{r}");
+    assert!(d.signed("HEAD"));
+    assert!(d.signed("HEAD~1"));
 }
 
 /// Git gets the config file that stw read the setting from.
 #[test]
 fn a_setting_of_git_config_global_is_the_one_git_signs_with() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        let other = d.w.p("other-config");
-        let text = d.signing(100);
-        d.config(&other, &text);
-        let (code, r) = d.sync(&[flag], &[("GIT_CONFIG_GLOBAL", other.as_os_str())]);
-        assert_eq!(code, 0, "{r}");
-        assert!(d.signed("HEAD"), "{flag}");
-    }
+    let d = diverged();
+    let other = d.w.p("other-config");
+    let text = d.signing(100);
+    d.config(&other, &text);
+    let (code, r) = d.sync(&["--rebase"], &[("GIT_CONFIG_GLOBAL", other.as_os_str())]);
+    assert_eq!(code, 0, "{r}");
+    assert!(d.signed("HEAD"));
 }
 
 /// The signer fails at the first or at the second commit, with open work in the autostash.
 #[test]
 fn a_signature_that_fails_leaves_the_branch_and_the_open_work_as_they_were() {
-    for (flag, good) in [("--rebase", 0), ("--rebase", 1), ("--merge", 0)] {
+    for good in [0, 1] {
         let d = diverged();
         d.global(good);
         fs::write(d.ws.join("base.txt"), "edited\n").unwrap();
         let before = d.state();
-        let (code, r) = d.sync(&[flag, "--autostash"], &[]);
+        let (code, r) = d.sync(&["--rebase", "--autostash"], &[]);
         assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
         let error = r["error"].as_str().unwrap();
-        assert!(error.starts_with("signing-failed: "), "{flag} {good}: {r}");
+        assert!(error.starts_with("signing-failed: "), "{good}: {r}");
         assert!(error.contains("refused-by-the-test"), "{r}");
-        assert_eq!(d.state(), before, "{flag} after {good}");
+        assert_eq!(d.state(), before, "after {good}");
     }
 }
 
 #[test]
 fn a_signing_program_of_the_repository_or_a_setting_of_the_environment_refuses_the_run() {
-    for flag in ["--rebase", "--merge"] {
-        for case in ["repository", "environment"] {
-            let d = diverged();
-            let mut env: Vec<(&str, &std::ffi::OsStr)> = Vec::new();
-            if case == "repository" {
-                let text = d.signing(100);
-                d.config(&d.ws.join(".git/config"), &text);
-            } else {
-                env.push(("GIT_CONFIG_COUNT", "1".as_ref()));
-                env.push(("GIT_CONFIG_KEY_0", "commit.gpgsign".as_ref()));
-                env.push(("GIT_CONFIG_VALUE_0", "true".as_ref()));
-            }
-            let before = d.state();
-            let (code, r) = d.sync(&[flag], &env);
-            assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
-            assert!(r["error"].as_str().unwrap().starts_with("refused: "), "{r}");
-            assert_eq!(d.state(), before, "{flag} {case}");
-            assert!(!d.w.p("count").exists(), "no program was started");
+    for case in ["repository", "environment"] {
+        let d = diverged();
+        let mut env: Vec<(&str, &std::ffi::OsStr)> = Vec::new();
+        if case == "repository" {
+            let text = d.signing(100);
+            d.config(&d.ws.join(".git/config"), &text);
+        } else {
+            env.push(("GIT_CONFIG_COUNT", "1".as_ref()));
+            env.push(("GIT_CONFIG_KEY_0", "commit.gpgsign".as_ref()));
+            env.push(("GIT_CONFIG_VALUE_0", "true".as_ref()));
         }
+        let before = d.state();
+        let (code, r) = d.sync(&["--rebase"], &env);
+        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+        assert!(r["error"].as_str().unwrap().starts_with("refused: "), "{r}");
+        assert_eq!(d.state(), before, "{case}");
+        assert!(!d.w.p("count").exists(), "no program was started");
     }
 }
 
 /// The private pin preserves both layers across a failed signature.
 #[test]
 fn a_signature_that_fails_keeps_what_was_staged() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        d.global(0);
-        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
-        d.w.git(&d.ws, &["add", "base.txt"]);
-        fs::write(d.ws.join("base.txt"), "edited again\n").unwrap();
-        fs::write(d.ws.join("new.txt"), "new\n").unwrap();
-        d.w.git(&d.ws, &["add", "new.txt"]);
-        let before = d.state();
-        let (code, r) = d.sync(&[flag, "--autostash"], &[]);
-        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
-        assert_eq!(d.state(), before, "{flag}: {r}");
-    }
+    let d = diverged();
+    d.global(0);
+    fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+    d.w.git(&d.ws, &["add", "base.txt"]);
+    fs::write(d.ws.join("base.txt"), "edited again\n").unwrap();
+    fs::write(d.ws.join("new.txt"), "new\n").unwrap();
+    d.w.git(&d.ws, &["add", "new.txt"]);
+    let before = d.state();
+    let (code, r) = d.sync(&["--rebase", "--autostash"], &[]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+    assert_eq!(d.state(), before, "{r}");
 }
 
 /// What the signer prints is no word of Git about the object store.
 #[test]
 fn a_signer_that_speaks_of_writing_is_still_a_signing_failure() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        d.global(0);
-        fs::write(
-            d.w.p("signer"),
-            "#!/bin/sh\necho 'unable to write the signature' >&2\nexit 1\n",
-        )
-        .unwrap();
-        let before = d.state();
-        let (code, r) = d.sync(&[flag], &[]);
-        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
-        let error = r["error"].as_str().unwrap();
-        assert!(error.starts_with("signing-failed: "), "{flag}: {r}");
-        assert_eq!(d.state(), before, "{flag}");
-    }
+    let d = diverged();
+    d.global(0);
+    fs::write(
+        d.w.p("signer"),
+        "#!/bin/sh\necho 'unable to write the signature' >&2\nexit 1\n",
+    )
+    .unwrap();
+    let before = d.state();
+    let (code, r) = d.sync(&["--rebase"], &[]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+    let error = r["error"].as_str().unwrap();
+    assert!(error.starts_with("signing-failed: "), "{r}");
+    assert_eq!(d.state(), before, "rebase");
 }
 
-/// Ctrl-C at a terminal reaches stw, Git and the signer: stw takes the rebase or merge back and says so.
+/// Ctrl-C at a terminal reaches stw, Git and the signer: stw takes the rebase back and says so.
 #[test]
 fn an_interrupt_while_the_signer_waits_is_taken_back() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        // stw first: it must have the signal when Git ends
-        let before = d.interrupting("kill -INT $p; kill -INT $below\n");
-        let out = d.run(&[flag, "--autostash"], &[]);
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.signal(), Some(2), "{out:?}");
-        assert!(said.contains("interrupted"), "{said}");
-        assert!(said.contains("nothing was changed"), "{said}");
-        assert_eq!(d.state(), before, "{flag}: {said}");
-    }
+    let d = diverged();
+    // stw first: it must have the signal when Git ends
+    let before = d.interrupting("kill -INT $p; kill -INT $below\n");
+    let out = d.run(&["--rebase", "--autostash"], &[]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.signal(), Some(2), "{out:?}");
+    assert!(said.contains("interrupted"), "{said}");
+    assert!(said.contains("nothing was changed"), "{said}");
+    assert_eq!(d.state(), before, "{said}");
 }
 
 /// Find the stw ancestor of the signer. ps reports a name on Linux and a path on macOS.
@@ -328,64 +314,62 @@ impl D {
 /// A second Ctrl-C while stw takes the run back reaches stw, not the Git that does it.
 #[test]
 fn a_second_interrupt_does_not_stop_the_take_back() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        let before = d.interrupting("kill -INT $p; kill -INT $below\n");
-        let path = d.wrapped(
-            "    signal.signal(signal.SIGINT, signal.SIG_DFL)\n    \
-             os.killpg(os.getppid(), signal.SIGINT)\n    time.sleep(0.3)",
-        );
-        // at a terminal Git runs in the group of stw
-        let (_master, terminal) = crate::git_operations::remote_kinds::pty();
-        let out = d.run_on(terminal.into(), &[flag, "--autostash"], &[("PATH", &path)]);
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.signal(), Some(2), "{out:?}");
-        assert!(said.contains("nothing was changed"), "{flag}: {said}");
-        assert_eq!(d.state(), before, "{flag}: {said}");
-    }
+    let d = diverged();
+    let before = d.interrupting("kill -INT $p; kill -INT $below\n");
+    let path = d.wrapped(
+        "    signal.signal(signal.SIGINT, signal.SIG_DFL)\n    \
+         os.killpg(os.getppid(), signal.SIGINT)\n    time.sleep(0.3)",
+    );
+    // at a terminal Git runs in the group of stw
+    let (_master, terminal) = crate::git_operations::remote_kinds::pty();
+    let out = d.run_on(
+        terminal.into(),
+        &["--rebase", "--autostash"],
+        &[("PATH", &path)],
+    );
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.signal(), Some(2), "{out:?}");
+    assert!(said.contains("nothing was changed"), "{said}");
+    assert_eq!(d.state(), before, "{said}");
 }
 
 /// An interrupt that arrives while a failed run is taken back ends neither stw nor the Git that does it, also when
 /// none arrived before.
 #[test]
 fn a_first_interrupt_during_the_take_back_ends_neither_stw_nor_its_git() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        let before = d.interrupting("");
-        // to stw, then to this Git; Python leaves an ignored SIGINT alone and ends on one that is not
-        let path = d.wrapped(
-            "    os.kill(os.getppid(), signal.SIGINT)\n    os.kill(os.getpid(), signal.SIGINT)\n    \
-             time.sleep(0.1)",
-        );
-        let (code, r) = d.sync(&[flag, "--autostash"], &[("PATH", &path)]);
-        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
-        let open = [".git/rebase-merge", ".git/MERGE_HEAD"].map(|p| d.ws.join(p).exists());
-        assert_eq!(open, [false, false], "the abort did not run, {flag}: {r}");
-        assert_eq!(d.state(), before, "{flag}: {r}");
-    }
+    let d = diverged();
+    let before = d.interrupting("");
+    // to stw, then to this Git; Python leaves an ignored SIGINT alone and ends on one that is not
+    let path = d.wrapped(
+        "    os.kill(os.getppid(), signal.SIGINT)\n    os.kill(os.getpid(), signal.SIGINT)\n    \
+         time.sleep(0.1)",
+    );
+    let (code, r) = d.sync(&["--rebase", "--autostash"], &[("PATH", &path)]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+    let open = [".git/rebase-merge", ".git/MERGE_HEAD"].map(|p| d.ws.join(p).exists());
+    assert_eq!(open, [false, false], "the abort did not run, {r}");
+    assert_eq!(d.state(), before, "{r}");
 }
 
 /// The saved index survives a checkout conversion.
 #[test]
 fn a_take_back_that_converts_line_endings_keeps_the_index() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        fs::write(
-            d.ws.join(".git/info/attributes"),
-            "base.txt text eol=crlf\n",
-        )
-        .unwrap();
-        d.interrupting("");
-        let (code, r) = d.sync(&[flag, "--autostash"], &[]);
-        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
-        assert_eq!(
-            fs::read(d.ws.join("base.txt")).unwrap(),
-            b"staged\r\n",
-            "{r}"
-        );
-        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
-        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty(), "{flag}: {r}");
-    }
+    let d = diverged();
+    fs::write(
+        d.ws.join(".git/info/attributes"),
+        "base.txt text eol=crlf\n",
+    )
+    .unwrap();
+    d.interrupting("");
+    let (code, r) = d.sync(&["--rebase", "--autostash"], &[]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+    assert_eq!(
+        fs::read(d.ws.join("base.txt")).unwrap(),
+        b"staged\r\n",
+        "{r}"
+    );
+    assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+    assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty(), "{r}");
 }
 
 #[test]
@@ -397,7 +381,7 @@ fn sync_leaves_the_checkout_alone_while_edits_are_locked() {
     lock.lock().unwrap();
     fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
     let before = d.state();
-    let (code, r) = d.sync(&["--merge", "--autostash"], &[]);
+    let (code, r) = d.sync(&["--rebase", "--autostash"], &[]);
     assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
     assert!(
         r["error"].as_str().unwrap().contains("another stw command"),
@@ -413,142 +397,129 @@ fn sync_leaves_the_checkout_alone_while_edits_are_locked() {
 /// An edit during abort must survive. Keep the original edits pinned.
 #[test]
 fn an_edit_during_abort_keeps_the_pin() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        d.interrupting("");
-        let path = d.wrapped(
-            "    done = subprocess.call([git] + sys.argv[1:])\n    \
-             open('base.txt', 'w').write('late edit\\n')\n    sys.exit(done)",
-        );
-        let (code, r) = d.sync(&[flag, "--autostash"], &[("PATH", &path)]);
-        assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
-        let error = r["error"].as_str().unwrap();
-        assert!(!error.contains("nothing was changed"), "{flag}: {r}");
-        assert!(
-            error.contains("stw edits restore refs/stw/autostash/"),
-            "{flag}: {r}"
-        );
-        assert_eq!(
-            fs::read_to_string(d.ws.join("base.txt")).unwrap(),
-            "late edit\n"
-        );
-        let staged = d.w.git(&d.ws, &["diff", "--cached", "--name-only"]);
-        assert!(staged.trim().is_empty(), "{flag}: {staged}");
-    }
+    let d = diverged();
+    d.interrupting("");
+    let path = d.wrapped(
+        "    done = subprocess.call([git] + sys.argv[1:])\n    \
+         open('base.txt', 'w').write('late edit\\n')\n    sys.exit(done)",
+    );
+    let (code, r) = d.sync(&["--rebase", "--autostash"], &[("PATH", &path)]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("error")), "{r}");
+    let error = r["error"].as_str().unwrap();
+    assert!(!error.contains("nothing was changed"), "{r}");
+    assert!(
+        error.contains("stw edits restore refs/stw/autostash/"),
+        "{r}"
+    );
+    assert_eq!(
+        fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+        "late edit\n"
+    );
+    let staged = d.w.git(&d.ws, &["diff", "--cached", "--name-only"]);
+    assert!(staged.trim().is_empty(), "{staged}");
 }
 
 /// A stopped unsigned Git process leaves the original edits in the checkout or a named pin.
 #[test]
 fn an_unsigned_interrupt_reports_or_restores_the_parked_edits() {
-    for flag in ["--rebase", "--merge"] {
-        for signal in [2, 15] {
-            let d = diverged();
-            fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
-            let before = d.state();
-            let path = d.wrapped_when(
-                "'--no-autostash' in sys.argv",
-                &format!(
-                    "    signal.signal({signal}, signal.SIG_DFL)\n    \
-                     os.kill(os.getppid(), {signal})\n    os.kill(os.getpid(), {signal})"
-                ),
-            );
-            let out = d.run(&[flag, "--autostash"], &[("PATH", &path)]);
-            let said = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(out.status.signal(), Some(signal), "{out:?}");
-            assert!(said.contains("interrupted"), "{flag}: {said}");
-            assert_eq!(d.state(), before, "{flag}: {said}");
-            assert!(d
-                .w
-                .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
-                .is_empty());
-        }
+    for signal in [2, 15] {
+        let d = diverged();
+        fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+        let before = d.state();
+        let path = d.wrapped_when(
+            "'--no-autostash' in sys.argv",
+            &format!(
+                "    signal.signal({signal}, signal.SIG_DFL)\n    \
+                 os.kill(os.getppid(), {signal})\n    os.kill(os.getpid(), {signal})"
+            ),
+        );
+        let out = d.run(&["--rebase", "--autostash"], &[("PATH", &path)]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(signal), "{out:?}");
+        assert!(said.contains("interrupted"), "{said}");
+        assert_eq!(d.state(), before, "{said}");
+        assert!(d
+            .w
+            .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+            .is_empty());
     }
 }
 
 /// A signal to stw alone lets Git finish. Return edits on the updated branch before exiting.
 #[test]
 fn an_unsigned_interrupt_to_stw_alone_finishes_git_then_restores_the_layers() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
-        d.w.git(&d.ws, &["add", "base.txt"]);
-        fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
-        let path = d.wrapped_when(
-            "'--no-autostash' in sys.argv",
-            "    os.kill(os.getppid(), signal.SIGTERM)",
-        );
-        let out = d.run(&[flag, "--autostash"], &[("PATH", &path)]);
-        assert_eq!(out.status.signal(), Some(15), "{out:?}");
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            said.contains("interrupted") && said.contains("was done"),
-            "{said}"
-        );
-        assert_eq!(
-            fs::read_to_string(d.ws.join("remote.txt")).unwrap(),
-            "remote\n"
-        );
-        assert_eq!(
-            fs::read_to_string(d.ws.join("base.txt")).unwrap(),
-            "pending\n"
-        );
-        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
-        assert!(d
-            .w
-            .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
-            .is_empty());
-        assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
-    }
+    let d = diverged();
+    fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+    d.w.git(&d.ws, &["add", "base.txt"]);
+    fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+    let path = d.wrapped_when(
+        "'--no-autostash' in sys.argv",
+        "    os.kill(os.getppid(), signal.SIGTERM)",
+    );
+    let out = d.run(&["--rebase", "--autostash"], &[("PATH", &path)]);
+    assert_eq!(out.status.signal(), Some(15), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("interrupted") && said.contains("was done"),
+        "{said}"
+    );
+    assert_eq!(
+        fs::read_to_string(d.ws.join("remote.txt")).unwrap(),
+        "remote\n"
+    );
+    assert_eq!(
+        fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+        "pending\n"
+    );
+    assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+    assert!(d
+        .w
+        .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+        .is_empty());
+    assert!(d.w.git(&d.ws, &["stash", "list"]).is_empty());
 }
 
 #[test]
 fn an_interrupt_during_stash_apply_exits_by_signal_after_both_layers_return() {
-    for flag in ["--merge", "--rebase"] {
-        let d = diverged();
-        fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
-        d.w.git(&d.ws, &["add", "base.txt"]);
-        fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
-        let path = d.wrapped_when(
-            "'stash' in sys.argv and 'apply' in sys.argv",
-            "    os.kill(os.getppid(), signal.SIGINT)",
-        );
-        let out = d.run(&[flag, "--autostash"], &[("PATH", &path)]);
-        assert_eq!(out.status.signal(), Some(2), "{out:?}");
-        assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
-        assert_eq!(
-            fs::read_to_string(d.ws.join("base.txt")).unwrap(),
-            "pending\n"
-        );
-        assert!(d
-            .w
-            .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
-            .is_empty());
-    }
+    let d = diverged();
+    fs::write(d.ws.join("base.txt"), "staged\n").unwrap();
+    d.w.git(&d.ws, &["add", "base.txt"]);
+    fs::write(d.ws.join("base.txt"), "pending\n").unwrap();
+    let path = d.wrapped_when(
+        "'stash' in sys.argv and 'apply' in sys.argv",
+        "    os.kill(os.getppid(), signal.SIGINT)",
+    );
+    let out = d.run(&["--rebase", "--autostash"], &[("PATH", &path)]);
+    assert_eq!(out.status.signal(), Some(2), "{out:?}");
+    assert_eq!(d.w.git(&d.ws, &["show", ":base.txt"]).trim(), "staged");
+    assert_eq!(
+        fs::read_to_string(d.ws.join("base.txt")).unwrap(),
+        "pending\n"
+    );
+    assert!(d
+        .w
+        .git(&d.ws, &["for-each-ref", "refs/stw/autostash"])
+        .is_empty());
 }
 
 /// Git ends by the signal and stw sees it a moment later.
 #[test]
 fn an_interrupt_that_reaches_stw_after_git_has_ended_is_taken_back() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        let before =
-            d.interrupting("kill -INT $below\n(sleep 0.2; kill -INT $p) >/dev/null 2>&1 &\n");
-        let out = d.run(&[flag, "--autostash"], &[]);
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.signal(), Some(2), "{out:?}");
-        assert!(said.contains("nothing was changed"), "{flag}: {said}");
-        assert_eq!(d.state(), before, "{flag}: {said}");
-    }
+    let d = diverged();
+    let before = d.interrupting("kill -INT $below\n(sleep 0.2; kill -INT $p) >/dev/null 2>&1 &\n");
+    let out = d.run(&["--rebase", "--autostash"], &[]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.signal(), Some(2), "{out:?}");
+    assert!(said.contains("nothing was changed"), "{said}");
+    assert_eq!(d.state(), before, "{said}");
 }
 
 /// A conflict is still a conflict when Git signs: it stays in progress.
 #[test]
 fn a_conflict_with_signing_on_is_left_in_progress() {
-    for flag in ["--rebase", "--merge"] {
-        let d = diverged();
-        d.w.commit(&d.ws, "remote.txt", "mine\n");
-        d.global(100);
-        let (code, r) = d.sync(&[flag], &[]);
-        assert_eq!((code, r["result"].as_str()), (1, Some("conflict")), "{r}");
-    }
+    let d = diverged();
+    d.w.commit(&d.ws, "remote.txt", "mine\n");
+    d.global(100);
+    let (code, r) = d.sync(&["--rebase"], &[]);
+    assert_eq!((code, r["result"].as_str()), (1, Some("conflict")), "{r}");
 }

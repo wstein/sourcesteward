@@ -427,16 +427,13 @@ Options:
           Fetch without pruning (overrides fetch.prune for a fetch by the installed git)
 
       --rebase
-          Rebase a diverged branch (ahead and behind its upstream) onto the fetched upstream, with the installed git: a conflict stops the rebase as git leaves it. Without --rebase and --merge a diverged branch is only reported. The Git configuration (pull.rebase, branch.<name>.rebase, rebase.autoStash, ...) is not followed
-
-      --merge
-          Merge the fetched upstream into a diverged branch (the only way to get a merge commit; a branch that can be fast-forwarded is still fast-forwarded), with the installed git
+          Rebase a diverged branch (ahead and behind its upstream) onto the fetched upstream, with the installed git: a conflict stops the rebase as git leaves it. Without --rebase a diverged branch is only reported. The Git configuration (pull.rebase, branch.<name>.rebase, rebase.autoStash, ...) is not followed
 
       --autostash
-          Pin tracked edits and the index around a --rebase or --merge and restore both if they apply cleanly
+          Pin tracked edits and the index around a rebase and restore both if they apply cleanly
 
       --no-autostash
-          Never stash (the default): --rebase and --merge refuse a repository with local changes of tracked files
+          Never stash (the default): --rebase refuses a repository with local changes of tracked files
 
       --submodules
           Also move each pinned (detached) submodule to the commit the superproject records when that is a fast-forward: git submodule sync and update --no-fetch --checkout; never a clone, init or extra fetch. An uninitialized submodule or a missing commit is reported as unreachable. --plan says what would move

@@ -42,7 +42,7 @@ pub fn changes(repo: &gix::Repository, with_untracked: bool) -> Result<Changes> 
 
 /// `changes`, optionally without the unstaged change of a submodule (its HEAD or work tree differs from the gitlink
 /// of the index: what `git status --ignore-submodules=all` leaves out of the work tree side). The gate of `sync
-/// --rebase/--merge` and `stw sync restore` ask this way, as Go does: a run that moved the superproject and a submodule
+/// --rebase` and `stw sync restore` ask this way, as Go does: a run that moved the superproject and a submodule
 /// makes the gitlink of the submodule look modified, which is no local work of the superproject.
 pub fn changes_opts(
     repo: &gix::Repository,

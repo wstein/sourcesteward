@@ -49,18 +49,14 @@ pub(super) struct SyncArgs {
     #[arg(long)]
     pub(super) no_prune: bool,
     /// Rebase a diverged branch (ahead and behind its upstream) onto the fetched upstream, with the installed git: a
-    /// conflict stops the rebase as git leaves it. Without --rebase and --merge a diverged branch is only reported.
+    /// conflict stops the rebase as git leaves it. Without --rebase a diverged branch is only reported.
     /// The Git configuration (pull.rebase, branch.<name>.rebase, rebase.autoStash, ...) is not followed
-    #[arg(long, conflicts_with = "merge")]
-    pub(super) rebase: bool,
-    /// Merge the fetched upstream into a diverged branch (the only way to get a merge commit; a branch that can be
-    /// fast-forwarded is still fast-forwarded), with the installed git
     #[arg(long)]
-    pub(super) merge: bool,
-    /// Pin tracked edits and the index around a --rebase or --merge and restore both if they apply cleanly
+    pub(super) rebase: bool,
+    /// Pin tracked edits and the index around a rebase and restore both if they apply cleanly
     #[arg(long, conflicts_with = "no_autostash")]
     pub(super) autostash: bool,
-    /// Never stash (the default): --rebase and --merge refuse a repository with local changes of tracked files
+    /// Never stash (the default): --rebase refuses a repository with local changes of tracked files
     #[arg(long)]
     pub(super) no_autostash: bool,
     /// Also move each pinned (detached) submodule to the commit the superproject records when that is a
@@ -89,7 +85,7 @@ pub(super) struct SyncArgs {
 pub(super) fn run_sync_restore(
     r: SyncRestoreArgs,
     common: &Common,
-    sync_flags: [(&str, bool); 14],
+    sync_flags: [(&str, bool); 13],
 ) -> Result<u8> {
     let given = sync_flags
         .iter()

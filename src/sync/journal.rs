@@ -328,7 +328,7 @@ impl Journal {
         self.prepare_planned(repo, reference, worktree, old, planned.as_str())
     }
 
-    /// `prepare` for a rebase or a merge: the new tip is not known before git ran, so the entry names none
+    /// `prepare` for a rebase: the new tip is not known before git ran, so the entry names none
     /// (`planned_new_oid` empty, as in the Go record).
     pub fn prepare_unplanned(
         &mut self,

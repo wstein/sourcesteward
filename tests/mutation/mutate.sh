@@ -2143,9 +2143,10 @@ m DC13 'ceiling entries are not resolved through symlinks' src/repo/discover.rs 
   'let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());' 'let canon = |p: &Path| p.to_path_buf();' \
   lib repo::discover::tests::a_ceiling_named_through_a_symlink_hides_the_repository
 
-m SY1 'a rebase or merge with tracked local changes is not refused without --autostash' src/sync/mod.rs \
+# SY5, SY13, SY27, SY29, SY35, LR5 and LR6 retired with the sync merge operation.
+m SY1 'a rebase with tracked local changes is not refused without --autostash' src/sync/mod.rs \
   'if dirty > 0 && o.autostash != Some(true) {' 'if false && dirty > 0 && o.autostash != Some(true) {' \
-  sync_pull local_changes_of_tracked_files_refuse_a_rebase_or_merge_without_autostash
+  sync_pull local_changes_of_tracked_files_refuse_a_rebase_without_autostash
 m SY2 'sync ignores the request to protect local edits' src/sync/pull.rs \
   'let pin = if autostash {' 'let pin = if autostash && false {' \
   sync_pull autostash_stashes_the_change_and_puts_it_back
@@ -2155,9 +2156,6 @@ m SY3 'the rebase moves other branches of a stack (--no-update-refs dropped)' sr
 m SY4 'the rebase has no --fork-point' src/git_runner.rs \
   'a.push("--fork-point".to_string());' 'a.push("--no-fork-point".to_string());' \
   sync_journal the_argument_vectors_of_the_journal_operations_are_fixed
-m SY5 'a merge may only fast-forward (--ff replaced by --ff-only)' src/git_runner.rs \
-  'v(&["merge", "--no-edit", "--ff", "--no-verify-signatures"])' 'v(&["merge", "--no-edit", "--ff-only", "--no-verify-signatures"])' \
-  sync_pull merge_makes_a_merge_commit_of_the_local_branch_and_the_upstream
 m SY6 'a stopped rebase is not recognised as a conflict' src/sync/pull.rs \
   'let stopped = after.as_ref().is_ok_and(|a| status::operation(a).is_some());' 'let stopped = false;' \
   sync_pull a_rebase_conflict_is_left_in_progress_and_exits_one
@@ -2167,16 +2165,15 @@ m SY7 'a conflict of the put-back stash is not recognised' src/sync/pull.rs \
 m SY7P 'a stopped Git operation omits the private pin hint' src/sync/pull.rs \
   'o.reason.push_str(&format!("; {hint}"));' 'o.reason.push_str("; retry later");' \
   sync_pull a_stopped_sync_names_the_pin_and_keeps_edits_out_of_the_git_conflict
-m SY8 'a merge driver in the repository config does not refuse a merge or rebase' src/git_runner.rs \
+m SY8 'a merge driver in the repository config does not refuse a rebase' src/git_runner.rs \
   '|| (merges && section == "merge" && sub.is_some() && key == "driver")' '|| (false && merges && section == "merge" && sub.is_some() && key == "driver")' \
   sync_pull a_merge_driver_in_the_repository_config_refuses_the_run
-m SY9 'a filter driver does not refuse a merge or rebase' src/git_runner.rs \
+m SY9 'a filter driver does not refuse a rebase' src/git_runner.rs \
   'Op::ResetKeep { .. }
-                | Op::SyncMerge { .. }
                 | Op::SyncRebase { .. }' 'Op::ResetKeep { .. }' \
   sync_pull a_filter_driver_in_the_repository_config_refuses_the_run
 m SY10 'rebase accepts Git below 2.38' src/git_runner.rs \
-  'Op::SyncRebase { .. } => Version(2, 38, 0),' 'Op::SyncRebase { .. } => Version(2, 30, 0),' \
+  'Op::SyncRebase { .. } | Op::SyncAbort => Version(2, 38, 0),' 'Op::SyncRebase { .. } | Op::SyncAbort => Version(2, 30, 0),' \
   git_runner_ops the_floor_of_every_op_is_declared_and_enforced
 m SY11 'the upstream of a rebase may be outside origin' src/git_runner.rs \
   'let short = full.strip_prefix("refs/remotes/origin/")?;' 'let short = full.strip_prefix("refs/remotes/")?;' \
@@ -2186,9 +2183,11 @@ m SY12 'a conflict does not make the exit status 1' src/cli.rs \
                     )' '"error"
                     )' \
   sync_pull a_rebase_conflict_is_left_in_progress_and_exits_one
-m SY13 '--merge runs a rebase' src/sync/pull.rs \
-  'Diverged::Merge => Op::SyncMerge { target, sign },' 'Diverged::Merge if autostash && !autostash => Op::SyncMerge { target, sign },' \
-  sync_pull merge_makes_a_merge_commit_of_the_local_branch_and_the_upstream
+m SYRM1 'sync accepts the removed merge flag as an alias for rebase' src/cli/sync.rs \
+  '    #[arg(long)]
+    pub(super) rebase: bool,' '    #[arg(long, alias = "merge")]
+    pub(super) rebase: bool,' \
+  sync_pull sync_rejects_the_removed_merge_flag_before_fetching
 m SY14 'the journal entry of a rebase does not record the new tip' src/sync/pull.rs \
   '.finish(i, journal::STATE_COMPLETED, &new.to_string(), "")' '.finish(i, journal::STATE_COMPLETED, "", "")' \
   sync_pull sync_restore_moves_a_rebased_branch_back
@@ -2204,20 +2203,12 @@ m SY24 'a result that does not contain the upstream tip is accepted' src/sync/pu
 m SY25 'a refusal for local changes is no skip' src/sync/pull.rs \
   '    .any(|k| low.contains(k))' '    .any(|_| false)' \
   sync_pull a_refusal_for_local_changes_is_a_skip_and_any_other_failure_is_an_error
-m SY26 'the journal is not trimmed after a rebase or merge' src/sync/pull.rs \
+m SY26 'the journal is not trimmed after a rebase' src/sync/pull.rs \
   '        j.retain(&repo);' '        let _ = &repo;' \
   sync_pull the_journal_keeps_the_ten_latest_runs_after_rebases_too
-m SY27 'a merge verifies signatures with the configured gpg program' src/git_runner.rs \
-  'v(&["merge", "--no-edit", "--ff", "--no-verify-signatures"])' 'v(&["merge", "--no-edit", "--ff"])' \
-  sync_pull a_configured_gpg_program_is_not_started_by_a_merge
 m SY28 'a rebase keeps merge commits' src/git_runner.rs \
   'v(&["rebase", "--no-update-refs", "--no-rebase-merges"])' 'v(&["rebase", "--no-update-refs"])' \
   sync_pull a_rebase_flattens_a_local_merge_commit_whatever_rebase_rebase_merges_says
-m SY29 'branch.<name>.mergeoptions does not refuse a merge' src/sync/pull.rs \
-  '    if mode == Diverged::Merge {
-        if let Some(why) = merge_options_refusal(&repo, &branch) {' '    if mode == Diverged::Rebase {
-        if let Some(why) = merge_options_refusal(&repo, &branch) {' \
-  sync_pull a_configured_merge_option_set_of_the_branch_refuses_a_merge
 m SY30 'the first gate counts a changed submodule' src/sync/mod.rs \
   'let mut gate_dirty = status::changes_opts(&repo, false, true)?.dirty_paths;' 'let mut gate_dirty = status::changes_opts(&repo, false, false)?.dirty_paths;' \
   sync_pull a_changed_submodule_is_no_local_change_for_the_gate
@@ -2237,9 +2228,6 @@ m SY33 'an offline plan fetches' src/sync/mod.rs \
 m SY34 'a plan fetches although a refspec writes outside refs/remotes/origin/' src/sync/mod.rs \
   '                fetch::check_plan_scope(&repo)' '                Ok(())' \
   sync_plan_fetch a_refspec_that_writes_outside_the_namespace_refuses_the_plan_before_any_fetch
-m SY35 'the plan does not ask again after its fetch whether a run would refuse the merge' src/sync/mod.rs \
-  '        (action, reason) = planned(&repo, &facts, op_now, o, gate_dirty);' '        (action, reason) = plan_of(&facts, op_now, o, gate_dirty);' \
-  sync_plan_fetch a_merge_that_the_run_would_refuse_stays_refused_in_the_plan_after_the_fetch
 m SY36 'an online plan with --prune only counts the refs instead of fetching them' src/sync/mod.rs \
   'if !o.apply && o.offline && o.prune == Prune::On && repo' 'if !o.apply && o.prune == Prune::On && repo' \
   sync_plan_fetch plan_prune_deletes_only_tracking_refs_of_origin_and_names_them
@@ -2946,12 +2934,6 @@ m LR3 'the tail check reads the byte at len - 1 only' src/oplog/write.rs \
 m LR4 'append_line takes no lock (FUSE: TMPDIR on the FUSE mount, probabilistic)' src/oplog/write.rs \
   '    let _ = lock_within(&f, LOCK_BUDGET);' '    let _ = &f;' \
   lib oplog::write::tests::parallel_writers_leave_no_empty_line_and_lose_no_line
-m LR5 'the plan promises a merge that the merge options of the branch refuse' src/sync/mod.rs \
-  '    if !o.apply && action == "merge" {' '    if false && action == "merge" {' \
-  sync_pull a_plan_does_not_promise_a_merge_that_the_merge_options_of_the_branch_refuse
-m LR6 'the plan refuses a rebase because of the merge options' src/sync/mod.rs \
-  '    if !o.apply && action == "merge" {' '    if !o.apply && (action == "merge" || action == "rebase") {' \
-  sync_pull a_plan_does_not_promise_a_merge_that_the_merge_options_of_the_branch_refuse
 m LR7 'the import check does not see an alias of the crate' tests/it/git_operations/hostile_repo.rs \
   $'        if rest.starts_with("gix as ")\n            || rest == "gix"' $'        if false\n            && rest == "gix"' \
   hostile_repo the_import_check_sees_short_names_and_aliases_of_the_opening_functions

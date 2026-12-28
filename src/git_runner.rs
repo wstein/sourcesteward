@@ -402,33 +402,19 @@ pub enum Op {
     ResetKeep {
         target: Hex40,
     },
-    /// `git merge --no-edit --ff --no-verify-signatures --no-autostash <target>`: merge the fetched upstream tip into the
-    /// checked-out branch of a diverged branch (`stw sync --merge`). `target` is the commit the checks ran on, never a
-    /// ref name. The explicit stash flag wins over `merge.autoStash`. Needs the same config guards as `ResetKeep`
-    /// (a checkout runs filters) plus no `merge.<name>.driver`. No hook runs (`core.hooksPath=/dev/null`), no editor.
-    /// `--no-verify-signatures` keeps `merge.verifySignatures` from starting the configured `gpg.program`.
-    SyncMerge {
-        target: Hex40,
-        /// Git signs what it writes: said on its command line; it then reads the config files that stw read, and its
-        /// signer gets what one that stw starts gets.
-        sign: bool,
-    },
     /// `git rebase --no-update-refs --no-rebase-merges --no-autostash --fork-point <upstream>`: rebase the local commits of
     /// the checked-out branch onto its upstream (`stw sync --rebase`). The explicit stash flag wins over
     /// `rebase.autoStash`; `--no-update-refs` keeps other branches of a stack where they are; `--no-rebase-merges` wins
-    /// over `rebase.rebaseMerges`. Same config guards as
-    /// `SyncMerge`. No hook runs, no editor; a conflict stops the rebase as git leaves it.
+    /// over `rebase.rebaseMerges`. Reject configured filter and merge drivers. No hook runs, no editor; a conflict stops the rebase as git leaves it.
     SyncRebase {
         upstream: RemoteRef,
         /// Git signs what it writes: said on its command line; it then reads the config files that stw read, and its
         /// signer gets what one that stw starts gets.
         sign: bool,
     },
-    /// `git merge --abort` or `git rebase --abort`: take back a merge or rebase of `stw sync` whose commit Git could not
-    /// sign. Same config guards as `SyncMerge`. No hook runs.
-    SyncAbort {
-        merge: bool,
-    },
+    /// `git rebase --abort`: take back a rebase of `stw sync` whose commit Git could not
+    /// sign. Same config guards as `SyncRebase`. No hook runs.
+    SyncAbort,
     /// `git merge --ff-only --no-autostash --no-overwrite-ignore --no-squash <target>` in the work tree that
     /// has the target branch checked out (`stw change land`): index and files follow the ref, local changes
     /// that are not in the way stay, nothing ignored is written over. No hook runs, no editor. Own process
@@ -963,7 +949,7 @@ impl Op {
             Op::DiffRange { .. } | Op::PatchIdStable => Version(2, 30, 0),
             Op::DiffNumstat { .. } => Version(2, 46, 0),
             // `--no-update-refs` and `rebase.updateRefs` exist since 2.38
-            Op::SyncRebase { .. } => Version(2, 38, 0),
+            Op::SyncRebase { .. } | Op::SyncAbort => Version(2, 38, 0),
             Op::SubmoduleSync { .. }
             | Op::SubmoduleUpdate { .. }
             | Op::CheckAttrGitmodules { .. }
@@ -971,8 +957,6 @@ impl Op {
             | Op::SubmoduleAddExisting { .. }
             | Op::AbsorbGitDirs { .. }
             | Op::CommitSubmodule { .. }
-            | Op::SyncMerge { .. }
-            | Op::SyncAbort { .. }
             | Op::LandCheckout { .. }
             | Op::LandFastForward { .. }
             | Op::Worktree(WorktreeOp::RefreshIndex { .. })
@@ -1214,15 +1198,6 @@ impl Op {
                 a.push("--".to_string());
                 a
             }
-            Op::SyncMerge { target, sign } => {
-                let mut a = v(&["merge", "--no-edit", "--ff", "--no-verify-signatures"]);
-                a.push("--no-autostash".to_string());
-                if *sign {
-                    a.push("--gpg-sign".to_string());
-                }
-                a.push(target.as_str().to_string());
-                a
-            }
             Op::SyncRebase { upstream, sign } => {
                 let mut a = v(&["rebase", "--no-update-refs", "--no-rebase-merges"]);
                 a.push("--no-autostash".to_string());
@@ -1233,7 +1208,7 @@ impl Op {
                 a.push(upstream.as_str().to_string());
                 a
             }
-            Op::SyncAbort { merge } => v(&[if *merge { "merge" } else { "rebase" }, "--abort"]),
+            Op::SyncAbort => v(&["rebase", "--abort"]),
             Op::RangeDiff {
                 old_base,
                 old_head,
@@ -1559,7 +1534,7 @@ const WORKTREE_LEADING: &[&str] = &[
     "core.symlinks=true",
 ];
 
-// Capture, park and apply with the checkout conversion used by merge and rebase.
+// Capture, park and apply with the checkout conversion used by rebase.
 const SYNC_PIN_LEADING: &[&str] = &[
     "--literal-pathspecs",
     "-c",
@@ -2222,9 +2197,7 @@ impl Runner {
         // starts gets (the locale of Git stays `C`)
         if matches!(
             op,
-            Op::Worktree(WorktreeOp::CommitChange { .. })
-                | Op::SyncMerge { sign: true, .. }
-                | Op::SyncRebase { sign: true, .. }
+            Op::Worktree(WorktreeOp::CommitChange { .. }) | Op::SyncRebase { sign: true, .. }
         ) {
             out.extend(
                 self.env
@@ -2380,14 +2353,13 @@ impl Runner {
         if matches!(
             op,
             Op::ResetKeep { .. }
-                | Op::SyncMerge { .. }
                 | Op::SyncRebase { .. }
-                | Op::SyncAbort { .. }
+                | Op::SyncAbort
                 | Op::LandCheckout { .. }
                 | Op::LandFastForward { .. }
                 | Op::Worktree(_)
         ) {
-            // the checkout of a reset, merge or rebase runs the clean/smudge filters of the repository
+            // the checkout of a reset or rebase runs the clean/smudge filters of the repository
             refuse_config(repo, &|section, sub_name, key| {
                 runs_a_command(section, sub_name, key) || section == "filter"
             })?;
@@ -2488,7 +2460,7 @@ impl Runner {
             | Op::LandCheckout { .. }
             | Op::LandFastForward { .. }
             // the second Ctrl-C must not reach the Git that takes a run back
-            | Op::SyncAbort { .. } => GroupMode::Own,
+            | Op::SyncAbort => GroupMode::Own,
             _ => self.group,
         };
         let (status, stdout, stderr) = self.exec_in(
@@ -2844,8 +2816,8 @@ pub(crate) fn check_config_for_publish(repo: &Path) -> std::result::Result<(), G
 fn refuse_local_command_config(repo: &Path, op: &Op) -> std::result::Result<(), GitError> {
     // range-diff runs `git log -p`: a diff program or textconv driver of the repository would start
     let patch = matches!(op, Op::RangeDiff { .. });
-    // a merge or rebase starts the merge driver a `merge.<name>.driver` names
-    let merges = matches!(op, Op::SyncMerge { .. } | Op::SyncRebase { .. });
+    // a rebase starts the merge driver a `merge.<name>.driver` names
+    let merges = matches!(op, Op::SyncRebase { .. });
     // a push goes to any remote, not only to `origin`
     if matches!(
         op,

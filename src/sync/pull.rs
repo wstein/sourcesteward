@@ -1,9 +1,8 @@
-//! `stw sync --rebase` and `--merge`: a diverged branch (ahead and behind its upstream) is rebased onto the fetched
-//! upstream or merged with it, by the installed `git` (gix has neither). Port of the Go `apply` for the actions
-//! `rebase` and `merge` (`internal/stwsync/apply.go`); the fast-forward stays in `fast_forward.rs` (gix).
+//! `stw sync --rebase` uses the installed Git to replay the local commits of a diverged
+//! branch onto the fetched upstream. Fast-forwards stay in `fast_forward.rs` (gix).
 //!
 //! Order: gates (clean tracked tree unless `--autostash`), then the journal entry (recovery ref and record
-//! `prepared`, no planned tip), then `git`. A rebase or merge that stops on a conflict is left in progress as git
+//! `prepared`, no planned tip), then `git`. A rebase that stops on a conflict is left in progress as git
 //! leaves it (`conflict`); the record is `failed` with the reason. After a success the branch must stand on a commit
 //! that has the fetched upstream tip as ancestor, else the result is `raced`.
 use super::journal::{self, Journal};
@@ -12,33 +11,13 @@ use crate::output::p2s;
 use crate::repo::{self, RepoRef};
 use crate::status::{self, HeadFacts};
 
-/// What `--rebase` / `--merge` / neither do for a diverged branch.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Diverged {
-    /// Report the branch as diverged and change nothing.
-    #[default]
-    Skip,
-    Rebase,
-    Merge,
-}
-
-impl Diverged {
-    pub fn verb(self) -> &'static str {
-        match self {
-            Diverged::Rebase => "rebase",
-            Diverged::Merge => "merge",
-            Diverged::Skip => "update",
-        }
-    }
-}
-
-/// The result of one rebase or merge.
+/// The result of one rebase.
 pub struct Outcome {
-    /// `rebased`, `merged`, `conflict`, `autostash-conflict`, `skip` or `error`.
+    /// `rebased`, `conflict`, `autostash-conflict`, `skip` or `error`.
     pub result: &'static str,
     pub reason: String,
     pub err: Option<String>,
-    /// Git's own message of a stopped rebase or merge (at most 1500 bytes).
+    /// Git's own message of a stopped rebase (at most 1500 bytes).
     pub detail: Option<String>,
     pub journal: Option<journal::Note>,
 }
@@ -93,25 +72,9 @@ fn is_dirty_refusal(text: &str) -> bool {
     .any(|k| low.contains(k))
 }
 
-/// `git merge` reads the options of `branch.<name>.mergeoptions` into its own command line, which stw does not follow:
-/// a merge is refused then (the plan says so too).
-pub(super) fn merge_options_refusal(repo: &gix::Repository, branch: &str) -> Option<String> {
-    repo.config_snapshot()
-        .string(format!("branch.{branch}.mergeoptions").as_str())
-        .map(|_| {
-            format!("branch.{branch}.mergeoptions is set; stw does not follow it, unset it or merge with git")
-        })
-}
-
-/// Rebase or merge the checked-out branch of `r` (`facts` is the state after the fetch). `autostash` is the explicit
+/// Rebase the checked-out branch of `r` (`facts` is the state after the fetch). `autostash` is the explicit
 /// choice of the flags, `false` without one: the stash flag of the argument vector is always explicit.
-pub fn apply(
-    r: &RepoRef,
-    facts: &HeadFacts,
-    mode: Diverged,
-    autostash: bool,
-    run: &RunId,
-) -> Outcome {
+pub fn apply(r: &RepoRef, facts: &HeadFacts, autostash: bool, run: &RunId) -> Outcome {
     let repo = match repo::open(&r.path) {
         Ok(x) => x,
         Err(e) => return fail("cannot read repository", e.to_string()),
@@ -124,20 +87,12 @@ pub fn apply(
     ) else {
         return fail("invalid-plan", "no branch, commit or upstream".into());
     };
-    let (Some(old), Some(target)) = (
-        Hex40::parse(&head.to_string()),
-        Hex40::parse(&tip.to_string()),
-    ) else {
+    let Some(old) = Hex40::parse(&head.to_string()) else {
         return fail("invalid-plan", "not a 40 digit object id".into());
     };
     let Some(upstream) = RemoteRef::parse(&format!("refs/remotes/{up}")) else {
         return fail("invalid-plan", format!("upstream {up} is not under origin"));
     };
-    if mode == Diverged::Merge {
-        if let Some(why) = merge_options_refusal(&repo, &branch) {
-            return fail("config-refused", why);
-        }
-    }
     // refused before anything moves: what `Signer::load` refuses for every commit stw has written
     let sign = match repo::open_for_commit(&r.path) {
         Ok(worktree) => match crate::commit_write::Signer::load(&worktree) {
@@ -146,12 +101,9 @@ pub fn apply(
         },
         Err(e) => return fail("cannot read repository", e.to_string()),
     };
-    let op = match mode {
-        Diverged::Merge => Op::SyncMerge { target, sign },
-        _ => Op::SyncRebase {
-            upstream: upstream.clone(),
-            sign,
-        },
+    let op = Op::SyncRebase {
+        upstream: upstream.clone(),
+        sign,
     };
     if let Err(e) = git_runner::shared().require_version(&op) {
         return fail("git-failed", e.to_string());
@@ -214,16 +166,11 @@ pub fn apply(
     });
     if let Some(signal) = signal {
         let mut said = if ran.is_ok() {
-            format!(
-                "interrupted; the {} of {} was done",
-                mode.verb(),
-                p2s(&r.path)
-            )
+            format!("interrupted; the rebase of {} was done", p2s(&r.path))
         } else {
-            let taken = take_back(&r.path, mode, head, "interrupted", "git was stopped");
+            let taken = take_back(&r.path, head, "interrupted", "git was stopped");
             format!(
-                "interrupted while git {}d {}: {}",
-                mode.verb(),
+                "interrupted while git rebased {}: {}",
                 p2s(&r.path),
                 taken
                     .err
@@ -252,11 +199,11 @@ pub fn apply(
         return fail("interrupted", said);
     }
     let mut o = match ran {
-        Ok(_) => finished(&mut j, i, after, &branch, head, tip, mode),
+        Ok(_) => finished(&mut j, i, after, &branch, head, tip),
         // no conflict: Git was to sign and wrote no commit
         Err(ref e) if unfinished(e, sign, unmerged(&r.path)).is_some() => {
             let (code, said) = unfinished(e, sign, false).unwrap_or(("git-failed", e.to_string()));
-            let mut f = take_back(&r.path, mode, head, code, &said);
+            let mut f = take_back(&r.path, head, code, &said);
             if let GitError::Exit { stderr, .. } = e {
                 f.detail = Some(detail_of(stderr));
             }
@@ -267,10 +214,7 @@ pub fn apply(
             let stopped = after.as_ref().is_ok_and(|a| status::operation(a).is_some());
             if stopped {
                 finish(&mut j, journal::STATE_FAILED, "", "stopped on a conflict");
-                let reason = match mode {
-                    Diverged::Merge => "merge stopped on a conflict; resolve it, then run git commit (or git merge --abort)",
-                    _ => "rebase stopped on a conflict; resolve it, then run git rebase --continue (or git rebase --abort)",
-                };
+                let reason = "rebase stopped on a conflict; resolve it, then run git rebase --continue (or git rebase --abort)";
                 let mut c = out("conflict", reason);
                 c.detail = Some(detail_of(&stderr));
                 c
@@ -287,7 +231,7 @@ pub fn apply(
             } else {
                 let why = format!("git-failed: {}", first_lines(&stderr));
                 finish(&mut j, journal::STATE_FAILED, "", &why);
-                let mut f = out("error", "rebase or merge failed");
+                let mut f = out("error", "rebase failed");
                 f.err = Some(why);
                 f
             }
@@ -295,7 +239,7 @@ pub fn apply(
         Err(e) => {
             let why = format!("git-failed: {e}");
             finish(&mut j, journal::STATE_FAILED, "", &why);
-            let mut f = out("error", "rebase or merge failed");
+            let mut f = out("error", "rebase failed");
             f.err = Some(why);
             f
         }
@@ -303,7 +247,7 @@ pub fn apply(
     if let Some(pin) = pin {
         let hint = pin.hint();
         if !destination.is_some_and(|id| pin.resume(&branch, id)) {
-            if matches!(o.result, "rebased" | "merged") {
+            if o.result == "rebased" {
                 o.result = "autostash-conflict";
                 o.reason = hint;
             } else if let Some(err) = &mut o.err {
@@ -317,14 +261,13 @@ pub fn apply(
     if let Some(signal) = caught.and_then(|catch| catch.arrived()) {
         let detail = o.err.as_deref().unwrap_or(&o.reason);
         eprintln!(
-            "stw: interrupted during {} of {}: {detail}",
-            mode.verb(),
+            "stw: interrupted during rebase of {}: {detail}",
             p2s(&r.path)
         );
         crate::signals::end_by(signal);
     }
     o.journal = Some(j.note(i));
-    if o.result == "rebased" || o.result == "merged" || o.result == "autostash-conflict" {
+    if o.result == "rebased" || o.result == "autostash-conflict" {
         j.retain(&repo);
     }
     o
@@ -377,28 +320,18 @@ fn unmerged(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Abort the rebase or merge that a failed commit left open, and say where that leaves the branch.
-fn take_back(
-    path: &std::path::Path,
-    mode: Diverged,
-    head: gix::ObjectId,
-    code: &str,
-    said: &str,
-) -> Outcome {
+/// Abort the rebase that a failed commit left open, and say where that leaves the branch.
+fn take_back(path: &std::path::Path, head: gix::ObjectId, code: &str, said: &str) -> Outcome {
     // A signal must not stop this halfway, and no `catch` of the caller can be counted on to note it. While this is
     // held, stw ignores it, and so does the Git started here, which takes that over from stw.
     let _held = crate::signals::hold();
-    let verb = mode.verb();
     let open = || {
         repo::open(path)
             .ok()
             .and_then(|a| status::operation(&a))
             .is_some()
     };
-    let aborted = open().then(|| {
-        let merge = mode == Diverged::Merge;
-        git_runner::shared().run(path, Op::SyncAbort { merge })
-    });
+    let aborted = open().then(|| git_runner::shared().run(path, Op::SyncAbort));
     let back = !open()
         && repo::open(path)
             .ok()
@@ -411,13 +344,13 @@ fn take_back(
             Some(Err(e)) => format!(" ({e})"),
             _ => String::new(),
         };
-        format!("the {verb} could not be taken back{why}; see git status, then git {verb} --abort")
+        format!("the rebase could not be taken back{why}; see git status, then git rebase --abort")
     };
     fail(code, format!("{said}; {left}"))
 }
 
 fn fail(what: &str, detail: String) -> Outcome {
-    let mut o = out("error", "rebase or merge failed");
+    let mut o = out("error", "rebase failed");
     o.err = Some(if detail.is_empty() {
         what.to_string()
     } else {
@@ -435,11 +368,10 @@ fn finished(
     branch: &str,
     old: gix::ObjectId,
     tip: gix::ObjectId,
-    mode: Diverged,
 ) -> Outcome {
     let raced = |j: &mut Journal| {
         let _ = j.finish(i, journal::STATE_FAILED, "", "raced");
-        let mut f = out("error", "rebase or merge failed");
+        let mut f = out("error", "rebase failed");
         f.err = Some("raced".into());
         f
     };
@@ -469,14 +401,7 @@ fn finished(
         .err();
     let (a, b) = (old.to_string(), new.to_string());
     let range = format!("{}..{}", &a[..7], &b[..7]);
-    let mut o = out(
-        if mode == Diverged::Merge {
-            "merged"
-        } else {
-            "rebased"
-        },
-        range,
-    );
+    let mut o = out("rebased", range);
     if let Some(e) = note_err {
         o.reason += &format!("; the journal record stays incomplete: {e}");
     }

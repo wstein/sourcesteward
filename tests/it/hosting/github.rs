@@ -337,14 +337,7 @@ fn json_field_names_are_the_documented_ones() {
     );
     assert_eq!(
         keys(&sy["options"]),
-        doc(&[
-            "prune",
-            "submodules",
-            "dry_run",
-            "rebase",
-            "merge",
-            "autostash"
-        ])
+        doc(&["prune", "submodules", "dry_run", "rebase", "autostash"])
     );
     assert_eq!(
         keys(&sy["summary"]),
@@ -357,9 +350,7 @@ fn json_field_names_are_the_documented_ones() {
             "submodules_moved",
             "would_move_submodules",
             "rebased",
-            "merged",
             "would_rebase",
-            "would_merge",
             "conflicts",
             "pruned"
         ])

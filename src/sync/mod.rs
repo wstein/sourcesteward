@@ -1,7 +1,7 @@
 //! `stw sync`: bring every repository up to date, like `git pull --ff-only`.
 //! Acts by default, like the Go tool; `--plan` / `--dry-run` only report. `Opts::apply` is the internal name of "act" (its
-//! default, false, is the dry run, so a caller that builds `Opts` by hand fails closed). Without `--rebase` or `--merge`
-//! it never merges, rebases, stashes, resets or pushes (`pull.rs` does with them). A run fast-forwards the checked-out branch (index and working tree included) when no local change
+//! default, false, is the dry run, so a caller that builds `Opts` by hand fails closed). Without `--rebase`
+//! it never rebases, stashes, resets or pushes (`pull.rs` does with them). A run fast-forwards the checked-out branch (index and working tree included) when no local change
 //! overlaps.
 //!
 //! `--prune` / `--no-prune` choose how the fetch treats remote-tracking refs that are gone on `origin`; only
@@ -35,7 +35,6 @@ use crate::repo::{self, RepoRef};
 use crate::status::{self, HeadFacts};
 use fast_forward::fast_forward_with;
 use fetch::Prune;
-pub use pull::Diverged;
 pub use submodules::{rejected_pass, submodule_pass, SubRec};
 
 #[derive(Clone, Debug, Default)]
@@ -75,7 +74,7 @@ pub struct SyncRec {
     /// The journal entry of the branch change of a run (recovery ref and record); None when this repository was not
     /// changed, and always in a dry run.
     pub journal: Option<journal::Note>,
-    /// Git's own message of a stopped rebase or merge (`conflict`).
+    /// Git's own message of a stopped rebase (`conflict`).
     pub detail: Option<String>,
 }
 
@@ -120,22 +119,16 @@ fn plan_of(f: &HeadFacts, op: Option<&str>, o: &Opts, dirty: usize) -> (&'static
         ("skip", "upstream branch is gone".into())
     } else if f.upstream.short.is_none() {
         ("skip", "no upstream configured".into())
-    } else if b > 0 && a > 0 && o.diverged != Diverged::Skip {
-        let verb = o.diverged.verb();
+    } else if b > 0 && a > 0 && o.rebase {
         if dirty > 0 && o.autostash != Some(true) {
             (
                 "skip",
-                format!("cannot {verb} with local changes (use --autostash)"),
-            )
-        } else if o.diverged == Diverged::Rebase {
-            (
-                "rebase",
-                format!("would rebase {a} local commit(s) onto {b} new"),
+                "cannot rebase with local changes (use --autostash)".into(),
             )
         } else {
             (
-                "merge",
-                format!("would merge {b} new commit(s) into {a} local"),
+                "rebase",
+                format!("would rebase {a} local commit(s) onto {b} new"),
             )
         }
     } else if b > 0 && a > 0 {
@@ -152,28 +145,6 @@ fn plan_of(f: &HeadFacts, op: Option<&str>, o: &Opts, dirty: usize) -> (&'static
     }
 }
 
-/// `plan_of`, and for a plan the refusal of a merge that a run would refuse (`config-refused`): the plan must not
-/// promise it. It is asked again after the fetch of a plan, because the fetch can change the facts.
-fn planned(
-    repo: &gix::Repository,
-    f: &HeadFacts,
-    op: Option<&str>,
-    o: &Opts,
-    dirty: usize,
-) -> (&'static str, String) {
-    let (mut action, mut reason) = plan_of(f, op, o, dirty);
-    if !o.apply && action == "merge" {
-        if let Some(why) = f
-            .branch
-            .as_deref()
-            .and_then(|b| pull::merge_options_refusal(repo, b))
-        {
-            (action, reason) = ("skip", format!("{why} (would be refused)"));
-        }
-    }
-    (action, reason)
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Opts {
     /// Act (fetch, fast-forward, prune, move submodules); false is the dry run (`--plan`, `--dry-run`): it fetches
@@ -182,10 +153,10 @@ pub struct Opts {
     pub offline: bool,
     pub prune: Prune,
     pub submodules: bool,
-    /// `--rebase` / `--merge`: what a diverged branch gets; `Skip` without either flag.
-    pub diverged: Diverged,
+    /// Rebase a diverged branch only with `--rebase`.
+    pub rebase: bool,
     /// `--autostash` (`Some(true)`) / `--no-autostash` (`Some(false)`); None without either. The Git configuration
-    /// (`rebase.autoStash`, `merge.autoStash`) is not followed: the stash flag of git is always explicit.
+    /// (`rebase.autoStash`) is not followed: the stash flag of git is always explicit.
     pub autostash: Option<bool>,
     /// The ID of this run, shared by all repositories (a run). None: a repository that is changed gets an ID of its own.
     pub run_id: Option<RunId>,
@@ -276,7 +247,7 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
         }
     }
     let mut facts = status::head_facts(&repo)?;
-    // the gate of --rebase and --merge ignores a changed submodule, as Go does (`--ignore-submodules=all`)
+    // the --rebase gate ignores a changed submodule, as Go does (`--ignore-submodules=all`)
     let mut gate_dirty = status::changes_opts(&repo, false, true)?.dirty_paths;
     let mut dirty = dirty_with_submodules(&repo, gate_dirty);
     let op = status::operation(&repo);
@@ -308,7 +279,7 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
             }
         }
     }
-    let (mut action, mut reason) = planned(&repo, &facts, op, o, gate_dirty);
+    let (mut action, mut reason) = plan_of(&facts, op, o, gate_dirty);
     rec.pinned = op.is_none() && facts.branch.is_none();
     let mut result = action.to_string();
     let mut err = None;
@@ -382,7 +353,7 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
         dirty = dirty_with_submodules(&repo, gate_dirty);
         let op_now = status::operation(&repo);
         rec.pinned = op_now.is_none() && facts.branch.is_none();
-        (action, reason) = planned(&repo, &facts, op_now, o, gate_dirty);
+        (action, reason) = plan_of(&facts, op_now, o, gate_dirty);
         result = action.to_string();
         if rec.fetch == "failed" {
             result = "error".into();
@@ -450,9 +421,9 @@ fn sync_inner(r: &RepoRef, gh: Option<&Client>, o: &Opts, rec: &mut SyncRec) -> 
             }
         }
     }
-    if o.apply && (result == "rebase" || result == "merge") {
+    if o.apply && result == "rebase" {
         let run = o.run_id.clone().unwrap_or_else(journal::new_run_id);
-        let done = pull::apply(r, &facts, o.diverged, o.autostash == Some(true), &run);
+        let done = pull::apply(r, &facts, o.autostash == Some(true), &run);
         result = done.result.into();
         reason = done.reason;
         err = done.err;
@@ -590,13 +561,13 @@ pub fn to_json(root: &str, apply: bool, list: &[SyncRec], o: &Opts) -> Value {
            "engine": engine(), "run_id": jopt(run_id_of(list)), "repos": repos,
            "options": {"prune": match o.prune { Prune::Unset => Value::Null, Prune::On => json!(true), Prune::Off => json!(false) },
                        "submodules": o.submodules, "dry_run": !apply,
-                       "rebase": (o.diverged == Diverged::Rebase).then_some(true),
-                       "merge": o.diverged == Diverged::Merge, "autostash": o.autostash},
+                       "rebase": o.rebase.then_some(true),
+                       "autostash": o.autostash},
            "summary": {"total": list.len(), "fast_forwarded": count("fast-forwarded"),
                        "would_fast_forward": count("fast-forward"), "skipped": count("skip"), "errors": count("error"),
                        "submodules_moved": count("submodule-moved"), "would_move_submodules": count("submodule-move"),
-                       "rebased": count("rebased"), "merged": count("merged"),
-                       "would_rebase": count("rebase"), "would_merge": count("merge"),
+                       "rebased": count("rebased"),
+                       "would_rebase": count("rebase"),
                        "conflicts": count("conflict") + count("autostash-conflict"),
                        "pruned": list.iter().map(|x| x.pruned.len()).sum::<usize>()}})
 }
@@ -637,11 +608,10 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
             count("skip"),
             count("error")
         );
-        if o.diverged != Diverged::Skip {
+        if o.rebase {
             out += &format!(
-                ", {} rebased, {} merged, {} stopped on a conflict",
+                ", {} rebased, {} stopped on a conflict",
                 count("rebased"),
-                count("merged"),
                 count("conflict") + count("autostash-conflict")
             );
         }
@@ -690,12 +660,8 @@ pub fn render_human(apply: bool, list: &[SyncRec], o: &Opts) -> String {
             count("fast-forward"),
             count("skip")
         );
-        if o.diverged != Diverged::Skip {
-            out += &format!(
-                ", {} would rebase, {} would merge",
-                count("rebase"),
-                count("merge")
-            );
+        if o.rebase {
+            out += &format!(", {} would rebase", count("rebase"));
         }
         if o.submodules {
             out += &format!(", {} submodule(s) would move", count("submodule-move"));

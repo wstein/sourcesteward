@@ -646,36 +646,13 @@ fn the_argument_vectors_of_the_journal_operations_are_fixed() {
             "refs/remotes/origin/feature/x".into()
         ]
     );
-    assert_eq!(
-        tail(
-            &argv(Op::SyncMerge {
-                target: a,
-                sign: false
-            }),
-            "merge"
-        ),
-        [
-            "merge".to_string(),
-            "--no-edit".into(),
-            "--ff".into(),
-            "--no-verify-signatures".into(),
-            "--no-autostash".into(),
-            "a".repeat(40)
-        ]
-    );
+    assert_eq!(tail(&argv(Op::SyncAbort), "rebase"), ["rebase", "--abort"]);
     // signing is said on the command line, and only when it is on: the pin of `commit.gpgsign` says off
-    for op in [
-        Op::SyncMerge {
-            target: a,
-            sign: true,
-        },
-        Op::SyncRebase {
-            upstream: RemoteRef::parse("refs/remotes/origin/main").unwrap(),
-            sign: true,
-        },
-    ] {
-        assert!(argv(op).iter().any(|arg| arg == "--gpg-sign"));
-    }
+    let op = Op::SyncRebase {
+        upstream: RemoteRef::parse("refs/remotes/origin/main").unwrap(),
+        sign: true,
+    };
+    assert!(argv(op).iter().any(|arg| arg == "--gpg-sign"));
 }
 
 #[test]

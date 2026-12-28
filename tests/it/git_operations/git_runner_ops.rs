@@ -381,13 +381,6 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         (Op::LandFastForward { target: h('c') }, Version(2, 36, 0)),
         (publish_op(None), Version(2, 30, 0)),
         (
-            Op::SyncMerge {
-                target: h('d'),
-                sign: false,
-            },
-            Version(2, 36, 0),
-        ),
-        (
             Op::ChangeDiff {
                 base: h('e'),
                 head: h('f'),
@@ -442,7 +435,7 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
             },
             Version(2, 38, 0),
         ),
-        (Op::SyncAbort { merge: true }, Version(2, 36, 0)),
+        (Op::SyncAbort, Version(2, 38, 0)),
     ];
     // no wildcard: a new `Op` does not compile until it is listed above
     let listed = |op: &Op| match op {
@@ -471,9 +464,8 @@ fn the_floor_of_every_op_is_declared_and_enforced() {
         | Op::SubmoduleAddExisting { .. }
         | Op::AbsorbGitDirs { .. }
         | Op::CommitSubmodule { .. }
-        | Op::SyncMerge { .. }
         | Op::SyncRebase { .. }
-        | Op::SyncAbort { .. }
+        | Op::SyncAbort
         | Op::ResetKeep { .. }
         | Op::LandCheckout { .. }
         | Op::LandFastForward { .. }

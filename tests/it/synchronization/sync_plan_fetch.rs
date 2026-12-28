@@ -357,39 +357,18 @@ fn a_refspec_that_writes_outside_the_namespace_refuses_the_plan_before_any_fetch
 }
 
 #[test]
-fn the_plan_writes_no_branch_no_recovery_ref_and_no_journal_for_rebase_and_merge_either() {
+fn the_plan_writes_no_branch_no_recovery_ref_and_no_journal_for_rebase_either() {
     let d = setup();
     d.w.commit(&d.ws, "local.txt", "l\n");
     let before = others(&d.refs());
-    for flag in ["--rebase", "--merge"] {
-        let (code, v, err) = d.plan(&[flag]);
-        assert_eq!(code, 0, "{flag} {v} {err}");
-        let r = entry(&v, "ws");
-        assert_eq!(r["fetch"], "ok", "{r}");
-        assert!(
-            r["result"] == "rebase" || r["result"] == "merge",
-            "{flag}: {r}"
-        );
-        assert_eq!(others(&d.refs()), before, "{flag}");
-        assert!(!d.ws.join(".git/stw").exists(), "{flag}");
-        assert_eq!(d.tracking("main").as_deref(), Some(d.new.as_str()));
-    }
-}
-
-#[test]
-fn a_merge_that_the_run_would_refuse_stays_refused_in_the_plan_after_the_fetch() {
-    let d = setup();
-    d.w.commit(&d.ws, "local.txt", "l\n");
-    d.w.git(&d.ws, &["config", "branch.main.mergeoptions", "--no-ff"]);
-    let (code, v, err) = d.plan(&["--merge"]);
+    let (code, v, err) = d.plan(&["--rebase"]);
     assert_eq!(code, 0, "{v} {err}");
     let r = entry(&v, "ws");
     assert_eq!(r["fetch"], "ok", "{r}");
-    assert_eq!(r["result"], "skip", "{r}");
-    assert!(
-        r["reason"].as_str().unwrap().contains("would be refused"),
-        "{r}"
-    );
+    assert!(r["result"] == "rebase", "{r}");
+    assert_eq!(others(&d.refs()), before, "rebase");
+    assert!(!d.ws.join(".git/stw").exists(), "rebase");
+    assert_eq!(d.tracking("main").as_deref(), Some(d.new.as_str()));
 }
 
 #[test]
