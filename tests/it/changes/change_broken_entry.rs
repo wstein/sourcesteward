@@ -621,20 +621,17 @@ fn current_marker_is_written_and_an_old_record_still_resolves() {
     assert_eq!(record(&fx, &id)["current"], 3);
 }
 
-#[test]
-fn current_marker_selects_an_earlier_saved_range_without_renumbering() {
-    let fx = fixture();
-    let (id, ws, first) = two_saved(&fx);
-    let latest = git(&ws, &["rev-parse", "HEAD"]);
-    let mut doc = record(&fx, &id);
+fn select_first(fx: &Fx, id: &str, ws: &Path, first: &str) {
+    let latest = git(ws, &["rev-parse", "HEAD"]);
+    let mut doc = record(fx, id);
     // Model a completed checkout. Its saved refs, local lease and checkout agree.
-    git(&ws, &["checkout", "-q", "--detach", &first]);
+    git(ws, &["checkout", "-q", "--detach", first]);
     git(
         &fx.path,
         &[
             "update-ref",
             &format!("refs/stw/changes/{id}/head"),
-            &first,
+            first,
             &latest,
         ],
     );
@@ -643,7 +640,16 @@ fn current_marker_selects_an_earlier_saved_range_without_renumbering() {
     lease["saved_head"] = json!(first);
     fs::write(local, serde_json::to_vec(&lease).unwrap()).unwrap();
     doc["current"] = json!(1);
-    install_record(&fx, &id, &doc);
+    install_record(fx, id, &doc);
+}
+
+#[test]
+fn current_marker_selects_an_earlier_saved_range_without_renumbering() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    select_first(&fx, &id, &ws, &first);
+    let doc = record(&fx, &id);
     let viewed = change(&fx.path, &["show", &id], 0);
     let current = &viewed["data"]["change"];
     assert_eq!(current["current"], format!("{id}/1"), "{viewed}");
@@ -683,6 +689,12 @@ fn current_marker_selects_an_earlier_saved_range_without_renumbering() {
     assert_eq!(edge["predecessor"], format!("{id}/1"));
     let status = review(&fx.path, "terra-1", &["status", &id], 0);
     assert_eq!(status["data"]["items"][0]["current"], format!("{id}/3"));
+    let next_plan = change(&fx.path, &["land", &id, "--dry-run"], 0);
+    assert_eq!(
+        next_plan["data"]["items"][0]["changes"][0]["after"],
+        git(&ws, &["rev-parse", "HEAD"]),
+        "{next_plan}"
+    );
 }
 
 #[test]
@@ -697,4 +709,25 @@ fn current_marker_never_silently_selects_a_different_patch_set() {
         assert!(refused.to_string().contains("current"), "{refused}");
         assert_eq!(record(&fx, &id), doc);
     }
+}
+
+#[test]
+fn current_marker_keeps_the_selected_base_on_save() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let base = git(&fx.path, &["rev-parse", "HEAD"]);
+    let target = commit(&fx.path, "upstream", "new base\n", "feat: upstream");
+    git(&ws, &["rebase", "-q", "--onto", &target, &base]);
+    change(&ws, &["save", &id, "--base", &target], 0);
+    select_first(&fx, &id, &ws, &first);
+    let selected = change(&fx.path, &["show", &id], 0);
+    assert_eq!(selected["data"]["change"]["base"], base);
+    commit(&ws, "branch", "new line\n", "feat: branch");
+    let saved = change(&fx.path, &["save", &id], 0);
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["base"], base,
+        "{saved}"
+    );
+    let shown = change(&fx.path, &["show", &id], 0);
+    assert_eq!(shown["data"]["change"]["base"], base, "{saved} {shown}");
 }

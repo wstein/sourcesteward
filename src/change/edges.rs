@@ -1276,6 +1276,13 @@ pub fn update(ctx: &Ctx, change: &Change, head: ObjectId, log: &[Entry]) -> Resu
                 }
             }
         }
+        // Selecting an older patch set can also select a different base.
+        // Persist it alongside the new edge unless a rewrite set its own.
+        if next.value("base") == change.value("base")
+            && next.value("base") != Some(base.to_string().as_str())
+        {
+            next.add_fact("base", json!({"v": base.to_string(), "why": "selection"}));
+        }
         next.head = head;
         kind = Some(class.kind);
     }

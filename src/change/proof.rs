@@ -31,16 +31,22 @@ pub fn work_heads(ctx: &Ctx, change: &Change) -> Result<Vec<ObjectId>> {
     };
     let mut live: Vec<ObjectId> = Vec::new();
     let mut kept: BTreeSet<ObjectId> = BTreeSet::new();
-    // A selected historical patch set keeps its own work head. Later
-    // revisions remain available for review without replacing that tip.
-    let mut selected = false;
-    for fact in change.meta["facts"].as_array().into_iter().flatten() {
-        if fact["k"] == "edge" && change.meta.get("current").is_some() {
-            if selected {
+    // Follow the selected line backwards, including a save made after
+    // checkout of an earlier patch set. Replay its edges in record order
+    // so parallel work and explicit keep/discard decisions still apply.
+    let facts = change.meta["facts"].as_array().into_iter().flatten();
+    let mut previous = Some(change.head);
+    let mut active = Vec::new();
+    for fact in facts.rev() {
+        if fact["k"] == "edge" && change.meta["current"].is_number() {
+            if oid(&fact["new"]) != previous {
                 continue;
             }
-            selected = oid(&fact["new"]) == Some(change.head);
+            previous = oid(&fact["old"]);
         }
+        active.push(fact);
+    }
+    for fact in active.into_iter().rev() {
         if fact["k"] == "edge" {
             match fact["origin"].as_str().unwrap_or("work") {
                 "unknown" => {
