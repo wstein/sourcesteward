@@ -620,6 +620,12 @@
             "null"
           ]
         },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reply_to": {
           "anyOf": [
             {
@@ -656,6 +662,7 @@
         "file",
         "id",
         "line",
+        "model",
         "reply_to",
         "resolution",
         "severity",

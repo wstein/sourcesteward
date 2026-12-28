@@ -232,6 +232,7 @@ record!(Finding {
     file:Option<String>,
     line:Option<u64>,
     by:String,
+    model:Option<String>,
     at:Time,
     reply_to:Option<FindingId>,
     state:FindingState,

@@ -58,7 +58,7 @@
         "carry": null,
         "place": "unlanded",
         "votes": [{"by": "agent-b", "model": "model-y", "label": "Code-Review", "value": -1, "at": "2026-12-27T10:20:00Z", "independent": true, "carried_from": null, "text": "One point."}],
-        "findings": [{"id": "Q7K2M9XWT4HBC/1#c1", "severity": "blocking", "text": "The price is missing.", "file": "menu.txt", "line": 4, "by": "agent-b", "at": "2026-12-27T10:19:00Z", "reply_to": null, "state": "resolved", "resolution": {"by": "agent-a", "at": "2026-12-27T11:05:00Z", "note": "added", "commit": "e2764684...", "change": null}}]
+        "findings": [{"id": "Q7K2M9XWT4HBC/1#c1", "severity": "blocking", "text": "The price is missing.", "file": "menu.txt", "line": 4, "by": "agent-b", "model": null, "at": "2026-12-27T10:19:00Z", "reply_to": null, "state": "resolved", "resolution": {"by": "agent-a", "at": "2026-12-27T11:05:00Z", "note": "added", "commit": "e2764684...", "change": null}}]
       },
       {
         "id": "Q7K2M9XWT4HBC/2",

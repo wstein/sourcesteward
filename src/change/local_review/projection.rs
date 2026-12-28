@@ -128,6 +128,10 @@ fn findings(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Fin
                 file: row["file"].as_str().map(String::from),
                 line: row["line"].as_u64(),
                 by: string(row, "author"),
+                model: row["model"]
+                    .as_str()
+                    .filter(|label| !label.is_empty())
+                    .map(String::from),
                 at: at(&row["created"])?,
                 reply_to: row["parent"].as_str().map(id),
                 state: serde_json::from_value(Value::from(state))?,

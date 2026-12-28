@@ -6305,3 +6305,38 @@ fn a_failed_notification_keeps_the_vote_and_reports_a_warning() {
         "{status}"
     );
 }
+
+#[test]
+fn finding_model_comes_only_from_the_comment_itself() {
+    let fx = fixture();
+    let (id, _, head) = saved(&fx.path);
+    review(
+        &fx.path,
+        "coord",
+        &["start", &id, "--model", "Coordinator"],
+        0,
+    );
+    for model in [Some("Source model"), None] {
+        let mut args = vec![
+            "comment",
+            "--head",
+            &head,
+            "--file",
+            "notes.txt",
+            "--line",
+            "2",
+            "--severity",
+            "info",
+            "--text",
+            "Check this",
+        ];
+        if let Some(model) = model {
+            args.extend(["--model", model]);
+        }
+        review(&fx.path, "rev-a", &args, 0);
+    }
+    let status = review(&fx.path, "rev-a", &["status", &id], 0);
+    let comments = &status["data"]["items"][0]["patch_sets"][0]["findings"];
+    assert_eq!(comments[0]["model"], "Source model", "{comments}");
+    assert_eq!(comments[1].get("model"), Some(&Value::Null), "{comments}");
+}
