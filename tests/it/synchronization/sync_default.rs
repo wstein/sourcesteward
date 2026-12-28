@@ -473,16 +473,19 @@ fn rebase_merge_and_autostash_settings_are_not_followed_and_a_diverged_skip_says
         .contains("does not follow it"));
 }
 
-fn hidden_edit(flag: &str, touched: bool) {
+fn updates_a() -> D {
     let d = setup();
-    if touched {
-        let seed = d.w.p("seed");
-        d.w.commit(&seed, "a.txt", "upstream edit\n");
-        d.w.git(
-            &seed,
-            &["push", "-q", d.origin.to_str().unwrap(), "HEAD:main"],
-        );
-    }
+    let seed = d.w.p("seed");
+    d.w.commit(&seed, "a.txt", "upstream edit\n");
+    d.w.git(
+        &seed,
+        &["push", "-q", d.origin.to_str().unwrap(), "HEAD:main"],
+    );
+    d
+}
+
+fn hidden_edit(flag: &str, touched: bool) {
+    let d = if touched { updates_a() } else { setup() };
     d.w.git(&d.ws, &["update-index", flag, "a.txt"]);
     let flags = || d.w.git(&d.ws, &["ls-files", "-v", "a.txt"]);
     let before = flags();
@@ -498,7 +501,8 @@ fn hidden_edit(flag: &str, touched: bool) {
     if touched {
         assert_eq!(code, 1, "{v} {err}");
         assert_eq!(r["result"], "error", "{r}");
-        assert!(r["error"].as_str().unwrap().contains("a.txt"), "{r}");
+        let error = r["error"].as_str().unwrap();
+        assert!(error.contains("a.txt") && error.contains(&flag[2..]), "{r}");
         assert_eq!(d.tip(), d.old);
         assert!(!d.ws.join("b.txt").exists());
     } else {
@@ -518,4 +522,100 @@ fn sync_protects_assume_unchanged_edits() {
 fn sync_protects_skip_worktree_edits() {
     hidden_edit("--skip-worktree", true);
     hidden_edit("--skip-worktree", false);
+}
+
+#[test]
+fn sync_updates_clean_and_missing_flagged_files() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        for missing in [false, true] {
+            let d = updates_a();
+            d.w.git(&d.ws, &["update-index", flag, "a.txt"]);
+            let path = d.ws.join("a.txt");
+            if missing {
+                std::fs::remove_file(&path).unwrap();
+            }
+            let (code, v, err) = d.run(&[]);
+            assert_eq!(code, 0, "{flag} {missing} {v} {err}");
+            assert_eq!(entry(&v, "ws")["result"], "fast-forwarded", "{v}");
+            assert_eq!(d.w.git(&d.ws, &["show", ":a.txt"]), "upstream edit");
+        }
+    }
+}
+
+#[test]
+fn sync_updates_an_excluded_file_only_in_the_index() {
+    let d = updates_a();
+    d.w.git(&d.ws, &["sparse-checkout", "set", "--no-cone", "/b.txt"]);
+    let path = d.ws.join("a.txt");
+    assert!(!path.exists());
+    let (code, v, err) = d.run(&[]);
+    assert_eq!(code, 0, "{v} {err}");
+    assert_eq!(entry(&v, "ws")["result"], "fast-forwarded", "{v}");
+    assert_eq!(d.w.git(&d.ws, &["show", ":a.txt"]), "upstream edit");
+    assert_eq!(d.w.git(&d.ws, &["ls-files", "-v", "a.txt"]), "S a.txt");
+    assert!(!path.exists());
+}
+
+#[test]
+fn sync_names_a_staged_and_flagged_path_once() {
+    let d = updates_a();
+    std::fs::write(d.ws.join("a.txt"), "staged edit\n").unwrap();
+    d.w.git(&d.ws, &["add", "a.txt"]);
+    d.w.git(&d.ws, &["update-index", "--assume-unchanged", "a.txt"]);
+    let (code, v, err) = d.run(&[]);
+    assert_eq!(code, 1, "{v} {err}");
+    let reason = entry(&v, "ws")["error"].as_str().unwrap();
+    assert_eq!(reason.matches("a.txt").count(), 1, "{reason}");
+    assert!(reason.contains("assume-unchanged"), "{reason}");
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_refuses_a_flagged_path_that_cannot_be_read_as_a_file() {
+    let d = updates_a();
+    d.w.git(&d.ws, &["update-index", "--assume-unchanged", "a.txt"]);
+    let path = d.ws.join("a.txt");
+    std::fs::remove_file(&path).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let (code, v, err) = d.run(&[]);
+    assert_eq!(code, 1, "{v} {err}");
+    assert_eq!(d.tip(), d.old);
+    assert_eq!(entry(&v, "ws")["result"], "error", "{v}");
+    assert!(path.exists());
+}
+
+#[test]
+fn sync_preserves_unrelated_hidden_edits_when_an_untracked_file_blocks_the_update() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let d = setup();
+        d.w.git(&d.ws, &["update-index", flag, "a.txt"]);
+        let path = d.ws.join("a.txt");
+        std::fs::write(&path, "hidden edit\n").unwrap();
+        std::fs::write(d.ws.join("b.txt"), "untracked\n").unwrap();
+        let (code, v, err) = d.run(&[]);
+        assert_eq!(code, 1, "{v} {err}");
+        assert_eq!(d.tip(), d.old);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "hidden edit\n");
+        assert_eq!(
+            std::fs::read_to_string(d.ws.join("b.txt")).unwrap(),
+            "untracked\n"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_protects_a_hidden_executable_bit_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = updates_a();
+    d.w.git(&d.ws, &["update-index", "--assume-unchanged", "a.txt"]);
+    let path = d.ws.join("a.txt");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, v, err) = d.run(&[]);
+    assert_eq!(code, 1, "{v} {err}");
+    assert_eq!(d.tip(), d.old);
+    assert_ne!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o100,
+        0
+    );
 }
