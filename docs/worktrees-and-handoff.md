@@ -294,12 +294,15 @@ before this one, when there was one.
 ## Author and check a Change
 
 A Change has one target, a durable local branch: a default branch or one that `stw.durableBranches` names (without
-that setting `release/*`). `start` takes it from `--base BRANCH`, from the Change below, or from the branch you are
-on; otherwise it is the default branch, and the Change begins at its tip. A repository without any of these refuses
-with `target-missing`. `change show` prints the target, `(assumed)` for a record of an earlier version. `land` moves
-only this branch and never replaces a renamed or deleted one; a remote-tracking branch of it in `--into` only proves.
-`stw change rebase ID --onto BRANCH` changes the target of the Change and of the Changes above it. A CLEAR given for
-the old target no longer counts.
+that setting `release/*`). `start` takes it from `--base BRANCH` (also from a remote-tracking copy of it), from the
+Change below, or from the branch you are on; otherwise it is the default branch, and the Change begins at its tip. A
+repository without any of these refuses with `target-missing`. `change show` prints the target, `(assumed)` for a
+record of an earlier version; such a record stays readable where no target can be assumed (`unknown`), and `land`
+then asks to choose one. `land` moves only this branch and never replaces a renamed or deleted one; a remote-tracking
+branch of it in `--into` only proves. `stw change rebase ID --onto BRANCH`, or `restack --onto` with another durable
+branch, changes the target of the Change and of the Changes above it; `stw undo` takes it back with the commits. A
+CLEAR or a -1 given for the old target no longer counts. A Change above an open one cannot take another target than
+that one.
 
 Create the Change with `stw change start --name "<what the change does>"`. The name is required: an empty or blank
 name is refused with the code `name-required` (exit 2) and writes no record and no worktree. A record that already has
