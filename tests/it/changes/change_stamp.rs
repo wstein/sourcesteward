@@ -227,13 +227,17 @@ fn land_of_a_clean_worktree_stamps_by_the_auto_save_and_lands() {
     let one = plain(&ws, "b", "one");
     let doc = json(&fx.path, &["land", &id], 0);
     assert_eq!(doc["outcome"], "done", "{doc}");
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&git(&fx.path, &["cat-file", "blob", &format!("refs/stw/recovery/{id}/meta")])).unwrap()["facts"].as_array().unwrap().iter().find(|f| f["k"] == "edge" && f["new"] == doc["data"]["items"][0]["changes"][0]["after"]).unwrap()["old"]
-            .as_str()
-            .map(str::len),
-        Some(40),
-        "{doc}"
-    );
+    let reference = format!("refs/stw/recovery/{id}/meta");
+    let metadata = git(&fx.path, &["cat-file", "blob", &reference]);
+    let record: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+    let after = &doc["data"]["items"][0]["changes"][0]["after"];
+    let edge = record["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["k"] == "edge" && f["new"] == *after)
+        .unwrap();
+    assert_eq!(edge["old"].as_str().map(str::len), Some(40), "{edge}");
     let landed = git(&fx.path, &["rev-parse", "main"]);
     assert_ne!(landed, one);
     assert_eq!(trailers(&fx.path, &landed, &id), 1);

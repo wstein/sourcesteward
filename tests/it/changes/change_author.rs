@@ -200,7 +200,11 @@ fn an_old_record_has_no_author_whatever_its_claim_says_and_nothing_is_written() 
     run(&fx.path, Some("author-1"), &["change", "save", &id]);
     let old = forget_author(&fx.path, &id);
     let unknown = |when: &str| {
-        assert_eq!(shown(&fx.path, &id)["author"], Value::Null, "{when}");
+        assert_eq!(
+            shown(&fx.path, &id)["author"],
+            serde_json::json!({"state":"unknown","reason":"not-recorded"}),
+            "{when}"
+        );
         assert_eq!(row(&fx.path, &id)["author"], Value::Null, "{when}");
     };
     unknown("author claim");
@@ -254,7 +258,11 @@ fn a_stored_name_that_start_would_refuse_is_unknown() {
         "Upper Case".to_owned(),
     ] {
         forge_author(&fx.path, &id, "v", &name);
-        assert_eq!(shown(&fx.path, &id)["author"], Value::Null, "{name:?}");
+        assert_eq!(
+            shown(&fx.path, &id)["author"],
+            serde_json::json!({"state":"unknown","reason":"not-recorded"}),
+            "{name:?}"
+        );
         assert_eq!(row(&fx.path, &id)["author"], Value::Null, "{name:?}");
         let text = String::from_utf8(stw(&fx.path, None, &["change", "show", &id]).stdout).unwrap();
         assert!(
@@ -271,8 +279,8 @@ fn a_stored_model_that_start_would_refuse_is_left_out() {
     for model in ["m".repeat(81), "a\u{1b}b".to_owned(), " padded".to_owned()] {
         forge_author(&fx.path, &id, "model", &model);
         assert_eq!(
-            shown(&fx.path, &id)["author"],
-            json!({"actor": "author-1", "model": null}),
+            shown(&fx.path, &id)["author"]["value"],
+            json!({"actor": "author-1", "model": ""}),
             "{model:?}"
         );
     }

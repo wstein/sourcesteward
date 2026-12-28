@@ -118,7 +118,7 @@ fn abandon_keeps_a_commit_that_was_never_saved_and_reopen_brings_it_back() {
     assert_eq!(worktrees(&fx), 2);
     assert!(live(&fx, &id));
     assert_eq!(git(&fx.path, &["for-each-ref", "refs/stw/recovery/"]), "");
-    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+    assert_eq!(json(&fx.path, &[], 0)["notices"], j!([]));
     assert_eq!(lock_files(&fx.path), Vec::<String>::new());
 }
 
@@ -366,7 +366,7 @@ fn a_failed_move_leaves_the_change_open_and_nothing_in_the_trash() {
     assert_eq!(doc["error"]["code"], "worktree-move-failed", "{doc}");
     assert!(ws.join(".env").is_file() && live(&fx, &id));
     assert!(trashed(&fx, &id).is_empty());
-    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+    assert_eq!(json(&fx.path, &[], 0)["notices"], j!([]));
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn an_interrupt_after_the_move_puts_the_worktree_back() {
         assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
         assert!(trashed(&fx, &id).is_empty());
         assert_eq!(worktrees(&fx), 2);
-        assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+        assert_eq!(json(&fx.path, &[], 0)["notices"], j!([]));
     }
 }
 
@@ -666,7 +666,7 @@ fn a_reopen_killed_after_the_move_goes_on() {
     let path = fake_git_wrapping(bin.path(), "worktree move", "", "kill -KILL $PPID");
     run_with_path(&fx.path, &["reopen", &id], &path);
     assert!(ws.is_dir() && !live(&fx, &id));
-    let findings = json(&fx.path, &[], 0)["findings"].to_string();
+    let findings = json(&fx.path, &[], 0)["notices"].to_string();
     assert!(
         findings.contains(&format!("stw change reopen {id}")),
         "{findings}"
@@ -676,7 +676,7 @@ fn a_reopen_killed_after_the_move_goes_on() {
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), one);
     assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "y");
     assert!(live(&fx, &id) && trashed(&fx, &id).is_empty());
-    assert_eq!(json(&fx.path, &[], 0)["findings"], j!([]));
+    assert_eq!(json(&fx.path, &[], 0)["notices"], j!([]));
 }
 
 #[test]
