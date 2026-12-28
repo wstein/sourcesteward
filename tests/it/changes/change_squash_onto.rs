@@ -85,7 +85,7 @@ fn a_squash_onto_a_moved_target_replaces_the_saved_head() {
         squash(&ws, how, &old);
         let saved = json(&ws, &["save"], 0);
         assert_eq!(
-            saved["change"]["head"],
+            saved["data"]["items"][0]["changes"][0]["after"],
             git(&ws, &["rev-parse", "HEAD"]).as_str(),
             "{how}"
         );
@@ -192,7 +192,7 @@ fn a_shallow_clone_does_not_stop_the_save() {
     git(&ws, &["merge", "-q", "--no-edit", &first]);
     let saved = json(&ws, &["save"], 0);
     assert_eq!(
-        saved["change"]["head"],
+        saved["data"]["items"][0]["changes"][0]["after"],
         git(&ws, &["rev-parse", "HEAD"]).as_str(),
         "{saved}"
     );
@@ -213,7 +213,9 @@ fn a_checkout_of_a_commit_of_main_with_the_saved_content_names_what_is_left_out(
     git(&ws, &["checkout", "-q", "--detach", "main"]);
     let saved = json(&ws, &["save"], 0);
     assert!(
-        saved["warnings"].to_string().contains("commits-dropped"),
+        saved["data"]["items"][0]["changes"][0]["warnings"]
+            .to_string()
+            .contains("commits-dropped"),
         "{saved}"
     );
 }

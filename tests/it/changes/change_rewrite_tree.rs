@@ -43,7 +43,11 @@ fn assert_replaced(fx: &Fx, id: &str, ws: &Path, old: &str, what: &str) {
     let saved = json(ws, &["save"], 0);
     let new = git(ws, &["rev-parse", "HEAD"]);
     assert_ne!(new, old, "{what}: the rewrite did not move HEAD");
-    assert_eq!(saved["change"]["head"], new.as_str(), "{what}: {saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["after"],
+        new.as_str(),
+        "{what}: {saved}"
+    );
     let shown = json(&fx.path, &["show", id], 0);
     let change = &shown["data"]["change"];
     assert_eq!(change["head"], new, "{what}: {shown}");
@@ -234,7 +238,7 @@ fn the_commits_of_a_rewritten_chain_are_not_kept_one_by_one() {
     // The pinned Git refs are the evidence, including tips that have no patch-set entry.
     let before = preds(&fx, &id);
     let again = json(&ws, &["save"], 0);
-    assert_eq!(again["outcome"], "unchanged", "{first} {again}");
+    assert_eq!(again["outcome"], "ok", "{first} {again}");
     let after = preds(&fx, &id);
     assert_eq!(before, after);
     let shown = after;
@@ -272,7 +276,7 @@ fn a_kept_tip_covers_the_commits_below_it_on_the_next_look() {
     let shown = preds(&fx, &id);
     assert!(shown.contains(&tip), "{first} {shown}");
     let again = json(&ws, &["save"], 0);
-    assert_eq!(again["outcome"], "unchanged", "{first} {again}");
+    assert_eq!(again["outcome"], "ok", "{first} {again}");
     let shown = preds(&fx, &id);
     assert!(
         !shown.contains(&lower),

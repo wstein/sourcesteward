@@ -399,7 +399,10 @@ fn a_command_that_only_reads_keeps_the_precedence() {
         "{doc}"
     );
     let doc = change(&fx.path, &["label", "XZ88", "list"], 0);
-    assert_eq!(doc["id"], PROBE_OPEN, "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["change"], PROBE_OPEN,
+        "{doc}"
+    );
     let args: Vec<String> = ["check", "XZ88", "--base", "HEAD"]
         .map(String::from)
         .to_vec();
@@ -437,8 +440,13 @@ fn review_commands_that_write_refuse_such_a_prefix_and_status_reads_it() {
             .unwrap();
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}: {doc}");
-        assert_eq!(doc["code"], "needs-full-id", "{args:?}: {doc}");
-        assert!(text(&doc["message"]).contains(PROBE_OPEN), "{doc}");
+        let error = if args[0] == "start" {
+            &doc
+        } else {
+            &doc["error"]
+        };
+        assert_eq!(error["code"], "needs-full-id", "{args:?}: {doc}");
+        assert!(text(&error["message"]).contains(PROBE_OPEN), "{doc}");
         assert_eq!(super::change::state(&fx), before, "{args:?} wrote");
     }
     let out = Command::new(env!("CARGO_BIN_EXE_stw"))

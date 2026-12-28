@@ -641,10 +641,15 @@ fn tidy_moves_only_clean_landed_worktrees_and_reopen_restores_them() {
     );
     assert!(!ws.exists());
     assert!(active.is_dir());
-    assert!(std::path::Path::new(closed["trash"].as_str().unwrap()).is_dir());
+    assert!(std::path::Path::new(
+        closed["data"]["items"][0]["changes"][0]["trash"]
+            .as_str()
+            .unwrap()
+    )
+    .is_dir());
     change(&active, &["show", &open], 0);
     let back = change(&fx.path, &["reopen", &id], 0);
-    assert_eq!(back["from"], "trash");
+    assert_eq!(back["data"]["items"][0]["changes"][0]["from"], "trash");
     assert!(ws.join("done").is_file());
 }
 

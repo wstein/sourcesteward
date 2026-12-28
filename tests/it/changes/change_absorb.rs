@@ -731,8 +731,16 @@ fn save_after_a_fold_replaces_the_old_head_and_leaves_one_work_head() {
     let after = done["new_head"].as_str().unwrap();
     let saved = json(&ws, &["save"], 0);
     assert_eq!(saved["outcome"], "done", "{saved}");
-    assert_eq!(saved["change"]["head"], after, "{saved}");
-    assert!(saved["change"]["unsaved_head"].is_null(), "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["after"], after,
+        "{saved}"
+    );
+    let shown = json(&fx.path, &["show", &id], 0);
+    assert_eq!(
+        shown["data"]["change"].get("unsaved"),
+        Some(&serde_json::Value::Null),
+        "{shown}"
+    );
     let last = edges(&fx, &id).pop().unwrap();
     assert_eq!(last["old"], before.as_str(), "{last}");
     assert_eq!(last["new"], after, "{last}");
@@ -750,7 +758,10 @@ fn a_fold_into_an_unsaved_commit_leaves_no_second_work_head() {
     let done = fold(&ws, &with_line(&text, 9, "l09 folded"));
     let after = done["new_head"].as_str().unwrap();
     let saved = json(&ws, &["save"], 0);
-    assert_eq!(saved["change"]["head"], after, "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["after"], after,
+        "{saved}"
+    );
     let kept = json(&fx.path, &["show", &id], 0)["data"]["change"]["patch_sets"]
         .as_array()
         .unwrap()
