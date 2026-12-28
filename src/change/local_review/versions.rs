@@ -236,11 +236,13 @@ type Scanned = (Vec<Subject>, Vec<(String, String)>);
 /// `load_all` with the ID of each unreadable entry next to its warning line.
 fn scan(ctx: &Ctx, include_closed: bool) -> Result<Scanned> {
     let mut ids = ctx.ids(LIVE)?;
-    if include_closed {
-        ids.extend(ctx.ids(CLOSED)?);
-    }
     if ids.len() > 2000 {
         return Err(Issue::incomplete("too many Changes to read"));
+    }
+    // Closed Changes do not use the open Change budget, but a saved
+    // head can still belong to one of them.
+    if include_closed {
+        ids.extend(ctx.ids(CLOSED)?);
     }
     let mut subjects = Vec::new();
     let mut warnings = Vec::new();

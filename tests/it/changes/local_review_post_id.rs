@@ -92,6 +92,62 @@ fn an_abandoned_change_on_the_same_head_still_needs_the_id() {
     assert_eq!(posted["entry"]["subject"], format!("change:{a}"));
 }
 
+/// Make ordinary records for the read boundary without starting a worktree
+/// or spawning Git twice per Change. The fixture keeps its own loose refs.
+fn fill_records(repo: &Path, namespace: &str, count: usize) {
+    use std::fmt::Write as _;
+
+    let db = gix::open(repo).unwrap();
+    let tip = git(repo, &["rev-parse", "HEAD"]);
+    let mut packed = String::new();
+    for n in 0..count {
+        let id = format!("G{n:012}");
+        let record = serde_json::json!({"schema":1,"id":id,"facts":[
+            {"k":"name","at":1,"v":"saved"},
+            {"k":"status","at":1,"v":if namespace == "changes" {"open"} else {"abandoned"}},
+            {"k":"base","at":1,"v":tip,"why":"start","rev":"HEAD"}
+        ]});
+        let blob = db.write_blob(record.to_string().as_bytes()).unwrap();
+        writeln!(packed, "{tip} refs/stw/{namespace}/{id}/head").unwrap();
+        writeln!(packed, "{blob} refs/stw/{namespace}/{id}/meta").unwrap();
+    }
+    std::fs::write(repo.join(".git/packed-refs"), packed).unwrap();
+}
+
+#[test]
+fn closed_changes_do_not_use_the_open_limit_but_still_compete_for_a_head() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    let head = commit(&ws, "notes.txt", "first\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    fill_records(&fx.path, "recovery", 2000);
+    review(&fx.path, &as_agent("terra", &["start", &id]), 0);
+    let competing = "refs/stw/recovery/G000000001999/head";
+    git(&fx.path, &["update-ref", competing, &head]);
+    let meta = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &meta]);
+    let refused = review(&fx.path, &as_agent("terra", &["start", &id]), 1);
+    assert_eq!(refused["code"], "ambiguous", "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
+}
+
+#[test]
+fn the_review_read_limit_accepts_2000_open_changes_and_refuses_one_more() {
+    let fx = fixture();
+    let (id, ws) = start(&fx.path);
+    commit(&ws, "notes.txt", "first\n", "Work one");
+    change(&ws, &["save", &id], 0);
+    fill_records(&fx.path, "changes", 1999);
+    review(&fx.path, &as_agent("terra", &["start", &id]), 0);
+    let meta = format!("refs/stw/review/{id}/meta");
+    let before = git(&fx.path, &["rev-parse", &meta]);
+    super::change_id_length::record(&fx, "G000000001999");
+    let refused = review(&fx.path, &as_agent("terra", &["start", &id]), 3);
+    assert_eq!(refused["code"], "incomplete", "{refused}");
+    assert_eq!(refused["message"], "too many Changes to read", "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", &meta]), before);
+}
+
 #[test]
 fn id_spellings_match_review_check_and_historical_needs_the_flag() {
     let fx = fixture();
