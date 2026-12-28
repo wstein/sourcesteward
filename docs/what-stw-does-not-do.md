@@ -12,6 +12,6 @@ This list keeps expectations clear. Each line names the reason or the alternativ
 - **No in-memory rerere.** `stw change resolve` invokes Git rerere only during explicit resolution, using command-local `-c` flags and the shared Git cache. Rebase and prediction use the stored formula; neither invokes rerere ([conflict workflow decision](migration-plan.md#conflict-workflow-decision-2026-12-20)).
 - **Plain Git shows the markers of an open conflict.** A Change with an open conflict has conflict markers in the files of its commits, so `git show`, a build or an editor sees them. `stw change land` and `stw change publish` refuse such a Change until `stw change resolve` has solved it.
 - **`git push --mirror` is not limited.** It sends every ref, also those under `refs/stw/`, including local records and messages. A normal `git push` of a branch does not. Use `git push` or `stw push`.
-- **No tested sparse checkout support.** `stw oplog undo --keep` refuses a repository with `core.sparseCheckout`. Sparse checkout and `skip-worktree` are not covered by tests elsewhere ([cleanup and recovery](cleanup-and-recovery.md), [development](development.md)).
+- **Limited sparse checkout coverage.** `stw oplog undo --keep` refuses a repository with `core.sparseCheckout`. Fast-forward tests cover hidden edits under `skip-worktree` and an update to an excluded file. Other sparse checkout cases are untested ([cleanup and recovery](cleanup-and-recovery.md), [development](development.md)).
 
 For what is planned, see the [roadmap](../ROADMAP.md).

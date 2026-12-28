@@ -316,7 +316,7 @@ trusted for the workspace (its `text`/`eol`/`working-tree-encoding` effects on `
 it (no `dirfd`/`O_NOFOLLOW`).
 
 Automated fetch of a private repository over https (the credential answer is unit-tested; one manual run against a private repository worked); `git://` behavior of gix; conflicted
-index during a `sync` run; sparse checkout, `skip-worktree`, case-insensitive path collisions; a real git-lfs
+index during a `sync` run; sparse checkout beyond updates of existing excluded entries during a fast-forward, case-insensitive path collisions; a real git-lfs
 during fast-forward (a `filter` attribute on a path the update writes and a `filter.*` driver in the config are refused, tested); Windows, and Linux beyond the test suite (the original measurements ran on macOS arm64; the M0 review and tests ran on Linux aarch64; keychain code is macOS-only); cold-cache timings.
 
 

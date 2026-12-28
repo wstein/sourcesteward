@@ -5,7 +5,10 @@
 Without a flag `sync` only fast-forwards: it never merges, rebases, stashes, resets or pushes. It refuses (exit 1,
 nothing changed) when a tracked local change overlaps a file the update touches, when untracked files are in the way,
 or when a merge, rebase or similar operation is running; a diverged branch is reported (`skip`) and left alone. Local
-changes elsewhere are kept. `--rebase` and `--merge` (exclusive) handle a diverged branch with the installed `git`,
+changes elsewhere are kept. For paths the fast-forward updates or deletes, `sync` checks existing files
+marked `assume-unchanged` or `skip-worktree` against the index even when Git status hides an edit.
+A mismatch or read error stops the update. A missing file marked `skip-worktree` stays absent when
+its index entry is updated. `--rebase` and `--merge` (exclusive) handle a diverged branch with the installed `git`,
 `--autostash` and `--no-autostash` (exclusive) choose the stash, see "`sync --rebase` and `--merge`".
 
 Repository discovery follows SourceSteward's own repository trust rules.
