@@ -1,0 +1,431 @@
+{
+  "$defs": {
+    "Carry": {
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "possible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "patch_id",
+        "possible",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ChangeId": {
+      "type": "string"
+    },
+    "Check": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "Commit": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "author": {
+          "type": "string"
+        },
+        "hash": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "author",
+        "hash",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Land": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/LandResult"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "LandResult": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/LandedChange"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "changes",
+        "dry_run",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "LandedChange": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "carry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Carry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "commits": {
+          "items": {
+            "$ref": "#/$defs/Commit"
+          },
+          "type": "array"
+        },
+        "disposition": {
+          "type": "string"
+        },
+        "landing": {
+          "$ref": "#/$defs/LandingStep"
+        },
+        "other_heads_kept": {
+          "type": "boolean"
+        },
+        "patch_set": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rebase_needed": {
+          "type": "boolean"
+        },
+        "rebased": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "after",
+        "base",
+        "before",
+        "carry",
+        "change",
+        "commits",
+        "disposition",
+        "landing",
+        "other_heads_kept",
+        "patch_set",
+        "rebase_needed",
+        "rebased"
+      ],
+      "type": "object"
+    },
+    "LandingStep": {
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/Check"
+          },
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/$defs/RefName"
+        }
+      },
+      "required": [
+        "checks",
+        "target"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/change-land.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "change land"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Land"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

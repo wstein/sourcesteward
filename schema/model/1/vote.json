@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/vote.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "$ref": "#/$defs/Time"
+    },
+    "by": {
+      "type": "string"
+    },
+    "carried_from": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PatchSetId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "independent": {
+      "type": "boolean"
+    },
+    "label": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "value": {
+      "format": "int8",
+      "maximum": 127,
+      "minimum": -128,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "at",
+    "by",
+    "carried_from",
+    "independent",
+    "label",
+    "model",
+    "text",
+    "value"
+  ],
+  "title": "Vote",
+  "type": "object"
+}

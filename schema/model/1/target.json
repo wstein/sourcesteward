@@ -1,0 +1,34 @@
+{
+  "$defs": {
+    "RefName": {
+      "type": "string"
+    },
+    "TargetState": {
+      "examples": [
+        "ok",
+        "missing"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/target.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "assumed": {
+      "type": "boolean"
+    },
+    "ref": {
+      "$ref": "#/$defs/RefName"
+    },
+    "state": {
+      "$ref": "#/$defs/TargetState"
+    }
+  },
+  "required": [
+    "assumed",
+    "ref",
+    "state"
+  ],
+  "title": "Target",
+  "type": "object"
+}

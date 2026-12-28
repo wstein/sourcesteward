@@ -1,0 +1,496 @@
+{
+  "$defs": {
+    "Check": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Known": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/RefName"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known2": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/CommitId"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known3": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Time"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known4": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known5": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known6": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known7": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/$defs/Check"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NoReview": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "examples": [
+        "not-recorded",
+        "not-read",
+        "time-budget",
+        "limit",
+        "github-no-token",
+        "unauthorized",
+        "forbidden",
+        "rate-limited",
+        "shallow",
+        "unreadable",
+        "failed",
+        "git-failed",
+        "records-incomplete",
+        "foreign-commit",
+        "merge-commit",
+        "work-heads-unknown"
+      ],
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/landing.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "after": {
+      "$ref": "#/$defs/Known2"
+    },
+    "at": {
+      "$ref": "#/$defs/Known3"
+    },
+    "before": {
+      "$ref": "#/$defs/Known2"
+    },
+    "by": {
+      "$ref": "#/$defs/Known4"
+    },
+    "checks": {
+      "$ref": "#/$defs/Known7"
+    },
+    "commit": {
+      "$ref": "#/$defs/CommitId"
+    },
+    "no_review": {
+      "$ref": "#/$defs/Known6"
+    },
+    "pushed": {
+      "$ref": "#/$defs/Known5"
+    },
+    "target": {
+      "$ref": "#/$defs/Known"
+    }
+  },
+  "required": [
+    "after",
+    "at",
+    "before",
+    "by",
+    "checks",
+    "commit",
+    "no_review",
+    "pushed",
+    "target"
+  ],
+  "title": "Landing",
+  "type": "object"
+}

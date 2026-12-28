@@ -30,3 +30,17 @@ fn ci_contract() {
     output["outcome"] = json!("future");
     assert!(!schema.is_valid(&output));
 }
+
+#[test]
+fn shared_change_paper_and_reports_have_closed_contracts() {
+    let source = include_str!("../crates/stw-model/tests/change.json");
+    let mut report: serde_json::Value = serde_json::from_str(source).unwrap();
+    let closed = jsonschema::validator_for(&schema::change_show(true)).unwrap();
+    assert!(closed.is_valid(&report));
+    report["data"]["change"]["patch_sets"][0]["private"] = json!("unexpected");
+    assert!(!closed.is_valid(&report));
+    let public = jsonschema::validator_for(&schema::change_show(false)).unwrap();
+    assert!(public.is_valid(&report));
+    report["command"] = json!("change path");
+    assert!(!public.is_valid(&report));
+}

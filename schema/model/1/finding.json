@@ -1,0 +1,144 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "FindingId": {
+      "type": "string"
+    },
+    "FindingState": {
+      "examples": [
+        "open",
+        "resolved",
+        "skipped",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "Resolution": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "change",
+        "commit",
+        "note"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "examples": [
+        "blocking",
+        "nit",
+        "info"
+      ],
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/finding.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "$ref": "#/$defs/Time"
+    },
+    "by": {
+      "type": "string"
+    },
+    "file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "$ref": "#/$defs/FindingId"
+    },
+    "line": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "reply_to": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FindingId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resolution": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Resolution"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "severity": {
+      "$ref": "#/$defs/Severity"
+    },
+    "state": {
+      "$ref": "#/$defs/FindingState"
+    },
+    "text": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "at",
+    "by",
+    "file",
+    "id",
+    "line",
+    "reply_to",
+    "resolution",
+    "severity",
+    "state",
+    "text"
+  ],
+  "title": "Finding",
+  "type": "object"
+}

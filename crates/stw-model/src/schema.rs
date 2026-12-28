@@ -49,11 +49,20 @@ fn generate<T: JsonSchema>(closed: bool) -> Value {
     schema
 }
 
-pub fn ci(closed: bool) -> Value {
-    let mut root = generate::<Envelope<Ci>>(closed);
-    root["properties"]["command"] = json!({"const":"ci"});
+fn output<T: JsonSchema>(command: &str, closed: bool) -> Value {
+    let mut root = generate::<Envelope<T>>(closed);
+    root["properties"]["command"] = json!({"const":command});
     root.sort_all_objects();
     root
+}
+
+pub fn ci(closed: bool) -> Value {
+    output::<Ci>("ci", closed)
+}
+
+/// The same contract serves published schema files and closed producer tests.
+pub fn change_show(closed: bool) -> Value {
+    output::<change::ShowChange>("change show", closed)
 }
 
 pub fn files() -> Vec<(&'static str, Value)> {
@@ -64,6 +73,41 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("model/1/path.json", generate::<FilePath>(false)),
         ("model/1/page.json", generate::<Page<Repo>>(false)),
         ("cli/5/ci.json", ci(false)),
+        ("model/1/change.json", generate::<change::Change>(false)),
+        (
+            "model/1/change-item.json",
+            generate::<change::ChangeItem>(false),
+        ),
+        (
+            "model/1/patch-set.json",
+            generate::<change::PatchSet>(false),
+        ),
+        ("model/1/vote.json", generate::<change::Vote>(false)),
+        ("model/1/finding.json", generate::<change::Finding>(false)),
+        ("model/1/claim.json", generate::<change::Claim>(false)),
+        ("model/1/landing.json", generate::<change::Landing>(false)),
+        ("model/1/target.json", generate::<change::Target>(false)),
+        ("cli/5/change-show.json", change_show(false)),
+        (
+            "cli/5/change-path.json",
+            output::<change::ChangePath>("change path", false),
+        ),
+        (
+            "cli/5/change-list.json",
+            output::<Page<change::ChangeItem>>("change list", false),
+        ),
+        (
+            "cli/5/review-status.json",
+            output::<Page<change::Change>>("review status", false),
+        ),
+        (
+            "cli/5/review-inbox.json",
+            output::<change::Inbox>("review inbox", false),
+        ),
+        (
+            "cli/5/change-land.json",
+            output::<change::Land>("change land", false),
+        ),
     ]
     .into_iter()
     .map(|(name, mut schema)| {

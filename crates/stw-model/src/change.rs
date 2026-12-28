@@ -147,15 +147,17 @@ record!(Target {
 record!(Behind {state:BehindState,commits:Option<u64>});
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct FileStatus {
-    #[serde(flatten)]
-    pub path: FilePath,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_bytes: Option<String>,
     pub status: String,
 }
 record!(Files {count:usize,items:Vec<FileStatus>,truncated:bool});
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Worktree {
-    #[serde(flatten)]
-    pub path: FilePath,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_bytes: Option<String>,
     pub state: WorktreeState,
     pub slot: Option<String>,
     pub files: Known<Files>,
@@ -257,7 +259,26 @@ record!(PatchSet {
     findings:Vec<Finding>
 });
 
-record!(ChangeItem {
+// A single field declaration expands into both schema objects. Flatten would
+// hide fields from the closed producer validation.
+macro_rules! change_shape {
+    ($($field:ident : $ty:ty),* $(,)?)=>{
+        record!(ChangeItem {$($field:$ty),*});
+        record!(Change {$($field:$ty,)*patch_sets:Vec<PatchSet>,history:Vec<History>,orphaned:Vec<CommitId>});
+        impl ChangeItem {
+            pub fn with_details(self,patch_sets:Vec<PatchSet>,history:Vec<History>,orphaned:Vec<CommitId>)->Change {
+                Change{$($field:self.$field,)*patch_sets,history,orphaned}
+            }
+        }
+        impl Change {
+            pub fn into_item(self)->ChangeItem {
+                ChangeItem{$($field:self.$field),*}
+            }
+        }
+    };
+}
+
+change_shape! {
     id:ChangeId,
     short_id:String,
     repo:Repo,
@@ -277,7 +298,7 @@ record!(ChangeItem {
     postponed:Option<Postponed>,
     follows:Option<Follows>,
     target:Target,
-    current:PatchSetId,
+    current:Option<PatchSetId>,
     base:CommitId,
     behind:Option<Behind>,
     worktree:Option<Worktree>,
@@ -289,15 +310,6 @@ record!(ChangeItem {
     landing:Option<Landing>,
     created:Time,
     updated:Time
-});
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct Change {
-    #[serde(flatten)]
-    pub item: ChangeItem,
-    pub patch_sets: Vec<PatchSet>,
-    pub history: Vec<History>,
-    pub orphaned: Vec<CommitId>,
 }
 record!(Lookup {
     query:String,
@@ -309,3 +321,64 @@ record!(Lookup {
 });
 record!(ShowChange {change:Change,lookup:Option<Lookup>});
 record!(ChangePath { change: Change });
+
+options!(InboxKind {
+    RequestReview,
+    FinishWip,
+    FixFindings,
+    WaitingForBase,
+    ReadyToPublish,
+    ReadyToLand,
+    ReReview,
+    ReviewRequested,
+    ReviewAvailable
+});
+record!(InboxEntry {
+    kind: InboxKind,
+    id: ChangeId,
+    short_id: String,
+    title: String,
+    patch_set: PatchSetId,
+    head: CommitId,
+    base: Option<CommitId>,
+    since: Option<Time>,
+    findings: Vec<FindingId>,
+    model: Option<String>,
+    next: Vec<Next>
+});
+record!(Message {
+    id: MessageId,
+    from: String,
+    to: String,
+    at: Time,
+    preview: String
+});
+record!(Inbox {
+    actor: String,
+    items: Vec<InboxEntry>,
+    messages: Vec<Message>
+});
+
+record!(LandingStep {
+    target: RefName,
+    checks: Vec<Check>
+});
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LandedChange {
+    pub change: ChangeId,
+    pub before: Option<CommitId>,
+    pub after: Option<CommitId>,
+    pub base: Option<CommitId>,
+    pub patch_set: Option<PatchSetId>,
+    pub landing: LandingStep,
+    pub commits: Vec<Commit>,
+    pub carry: Option<Carry>,
+    pub disposition: String,
+    pub rebased: bool,
+    pub rebase_needed: bool,
+    pub other_heads_kept: bool,
+}
+
+record!(LandResult {repo:Repo,dry_run:bool,changes:Vec<LandedChange>});
+record!(Land {items:Vec<LandResult>});

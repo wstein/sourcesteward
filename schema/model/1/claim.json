@@ -1,0 +1,31 @@
+{
+  "$defs": {
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/claim.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "actor": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string"
+    },
+    "since": {
+      "$ref": "#/$defs/Time"
+    }
+  },
+  "required": [
+    "actor",
+    "model",
+    "role",
+    "since"
+  ],
+  "title": "Claim",
+  "type": "object"
+}

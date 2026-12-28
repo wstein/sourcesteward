@@ -1,0 +1,2250 @@
+{
+  "$defs": {
+    "Actor": {
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "model"
+      ],
+      "type": "object"
+    },
+    "Behind": {
+      "properties": {
+        "commits": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/BehindState"
+        }
+      },
+      "required": [
+        "commits",
+        "state"
+      ],
+      "type": "object"
+    },
+    "BehindState": {
+      "examples": [
+        "current",
+        "behind",
+        "rewritten",
+        "landed",
+        "abandoned",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Blocker": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/BlockerCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next"
+      ],
+      "type": "object"
+    },
+    "BlockerCode": {
+      "examples": [
+        "postponed",
+        "several-work-heads",
+        "commits-would-drop",
+        "no-commits",
+        "work-head-mismatch",
+        "work-heads-unknown",
+        "unsaved",
+        "conflicted",
+        "conflict-markers",
+        "invalid-conflict-record",
+        "waiting-for-base",
+        "review-outdated"
+      ],
+      "type": "string"
+    },
+    "Carry": {
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "possible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "patch_id",
+        "possible",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Change": {
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/Known"
+        },
+        "base": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "behind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Behind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Blocker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Changelog"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "claim": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Claim"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closed_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflicts": {
+          "$ref": "#/$defs/Known3"
+        },
+        "created": {
+          "$ref": "#/$defs/Time"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "follows": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Follows"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/History"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "landing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Landing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orphaned": {
+          "items": {
+            "$ref": "#/$defs/CommitId"
+          },
+          "type": "array"
+        },
+        "patch_sets": {
+          "items": {
+            "$ref": "#/$defs/PatchSet"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase"
+        },
+        "postponed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Postponed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Published"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "review": {
+          "$ref": "#/$defs/Review"
+        },
+        "short_id": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/Known4"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "title": {
+          "type": "string"
+        },
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unsaved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unsaved"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated": {
+          "$ref": "#/$defs/Time"
+        },
+        "work_item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkItemId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflow": {
+          "$ref": "#/$defs/ChangeWorkflow"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Worktree"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "author",
+        "base",
+        "behind",
+        "blocker",
+        "changelog",
+        "claim",
+        "closed_reason",
+        "conflicts",
+        "created",
+        "current",
+        "follows",
+        "head",
+        "history",
+        "id",
+        "labels",
+        "landing",
+        "orphaned",
+        "patch_sets",
+        "phase",
+        "postponed",
+        "published",
+        "repo",
+        "review",
+        "short_id",
+        "size",
+        "status",
+        "target",
+        "title",
+        "topic",
+        "unsaved",
+        "updated",
+        "work_item",
+        "workflow",
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "ChangeId": {
+      "type": "string"
+    },
+    "ChangePath": {
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/Change"
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "type": "object"
+    },
+    "ChangeWorkflow": {
+      "properties": {
+        "next_action": {
+          "$ref": "#/$defs/NextAction"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reviewers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "next_action",
+        "owner",
+        "reviewers"
+      ],
+      "type": "object"
+    },
+    "Changelog": {
+      "anyOf": [
+        {
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "skip": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "skip"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Check": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "Claim": {
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "actor",
+        "model",
+        "role",
+        "since"
+      ],
+      "type": "object"
+    },
+    "Commit": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "author": {
+          "type": "string"
+        },
+        "hash": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "author",
+        "hash",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Deliver": {
+      "examples": [
+        "land",
+        "publish"
+      ],
+      "type": "string"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "FilePath": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FileStatus": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "Files": {
+      "properties": {
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/FileStatus"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "items",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/FindingId"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FindingId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "state": {
+          "$ref": "#/$defs/FindingState"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "file",
+        "id",
+        "line",
+        "reply_to",
+        "resolution",
+        "severity",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FindingId": {
+      "type": "string"
+    },
+    "FindingState": {
+      "examples": [
+        "open",
+        "resolved",
+        "skipped",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "FollowKind": {
+      "examples": [
+        "branch",
+        "change"
+      ],
+      "type": "string"
+    },
+    "FollowSource": {
+      "examples": [
+        "recorded",
+        "derived"
+      ],
+      "type": "string"
+    },
+    "Follows": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FollowKind"
+        },
+        "source": {
+          "$ref": "#/$defs/FollowSource"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "source",
+        "value"
+      ],
+      "type": "object"
+    },
+    "History": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Known7"
+        },
+        "by": {
+          "$ref": "#/$defs/Known8"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "at",
+        "by",
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Known": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Actor"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known10": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known11": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/$defs/Check"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known12": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PatchSetId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known13": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OperationId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known2": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Files"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known3": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/$defs/FilePath"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known4": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Size"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known5": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/RefName"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known6": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/CommitId"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known7": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Time"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known8": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known9": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Landing": {
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/Known6"
+        },
+        "at": {
+          "$ref": "#/$defs/Known7"
+        },
+        "before": {
+          "$ref": "#/$defs/Known6"
+        },
+        "by": {
+          "$ref": "#/$defs/Known8"
+        },
+        "checks": {
+          "$ref": "#/$defs/Known11"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "no_review": {
+          "$ref": "#/$defs/Known10"
+        },
+        "pushed": {
+          "$ref": "#/$defs/Known9"
+        },
+        "target": {
+          "$ref": "#/$defs/Known5"
+        }
+      },
+      "required": [
+        "after",
+        "at",
+        "before",
+        "by",
+        "checks",
+        "commit",
+        "no_review",
+        "pushed",
+        "target"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "NextAction": {
+      "examples": [
+        "closed",
+        "save",
+        "unknown",
+        "request-review",
+        "finish-wip",
+        "re-vote",
+        "fix-findings",
+        "ready",
+        "need-independent-clear",
+        "review",
+        "commit",
+        "postponed"
+      ],
+      "type": "string"
+    },
+    "NoReview": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Open": {
+      "properties": {
+        "blocking": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "info": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nit": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blocking",
+        "info",
+        "nit"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PatchSet": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "base": {
+          "$ref": "#/$defs/Known6"
+        },
+        "by": {
+          "$ref": "#/$defs/Known8"
+        },
+        "carry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Carry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "$ref": "#/$defs/Known8"
+        },
+        "commits": {
+          "items": {
+            "$ref": "#/$defs/Commit"
+          },
+          "type": "array"
+        },
+        "discarded": {
+          "type": "boolean"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "head": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "id": {
+          "$ref": "#/$defs/PatchSetId"
+        },
+        "number": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation": {
+          "$ref": "#/$defs/Known13"
+        },
+        "patch_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place": {
+          "$ref": "#/$defs/Place"
+        },
+        "predecessor": {
+          "$ref": "#/$defs/Known12"
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Request"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/Known5"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "votes": {
+          "items": {
+            "$ref": "#/$defs/Vote"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "at",
+        "base",
+        "by",
+        "carry",
+        "command",
+        "commits",
+        "discarded",
+        "findings",
+        "head",
+        "id",
+        "number",
+        "operation",
+        "patch_id",
+        "place",
+        "predecessor",
+        "request",
+        "target",
+        "verdict",
+        "votes"
+      ],
+      "type": "object"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Phase": {
+      "examples": [
+        "not-requested",
+        "draft",
+        "awaiting-review",
+        "awaiting-re-review",
+        "awaiting-clear",
+        "changes-requested",
+        "waiting-for-base",
+        "ready-to-land",
+        "ready-to-publish",
+        "blocked",
+        "landed",
+        "abandoned",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Place": {
+      "examples": [
+        "unlanded",
+        "branch",
+        "target"
+      ],
+      "type": "string"
+    },
+    "Postponed": {
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "by",
+        "reason",
+        "since"
+      ],
+      "type": "object"
+    },
+    "Published": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "remote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "branch",
+        "commit",
+        "remote"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "examples": [
+        "not-recorded",
+        "not-read",
+        "time-budget",
+        "limit",
+        "github-no-token",
+        "unauthorized",
+        "forbidden",
+        "rate-limited",
+        "shallow",
+        "unreadable",
+        "failed",
+        "git-failed",
+        "records-incomplete",
+        "foreign-commit",
+        "merge-commit",
+        "work-heads-unknown"
+      ],
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Request": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "deliver": {
+          "$ref": "#/$defs/Deliver"
+        },
+        "inherited_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/RequestState"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "deliver",
+        "inherited_from",
+        "model",
+        "note",
+        "reviewers",
+        "state",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RequestState": {
+      "examples": [
+        "open",
+        "wip",
+        "abandoned"
+      ],
+      "type": "string"
+    },
+    "Resolution": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "change",
+        "commit",
+        "note"
+      ],
+      "type": "object"
+    },
+    "Review": {
+      "properties": {
+        "carried": {
+          "type": "boolean"
+        },
+        "code_review": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "open": {
+          "$ref": "#/$defs/Open"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "carried",
+        "code_review",
+        "open",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "examples": [
+        "blocking",
+        "nit",
+        "info"
+      ],
+      "type": "string"
+    },
+    "Size": {
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "commits": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added",
+        "commits",
+        "files",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "examples": [
+        "open",
+        "landed",
+        "abandoned"
+      ],
+      "type": "string"
+    },
+    "Target": {
+      "properties": {
+        "assumed": {
+          "type": "boolean"
+        },
+        "ref": {
+          "$ref": "#/$defs/RefName"
+        },
+        "state": {
+          "$ref": "#/$defs/TargetState"
+        }
+      },
+      "required": [
+        "assumed",
+        "ref",
+        "state"
+      ],
+      "type": "object"
+    },
+    "TargetState": {
+      "examples": [
+        "ok",
+        "missing"
+      ],
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    },
+    "Unsaved": {
+      "properties": {
+        "commits": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "$ref": "#/$defs/CommitId"
+        }
+      },
+      "required": [
+        "commits",
+        "head"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "examples": [
+        "clear",
+        "clear-carried",
+        "findings",
+        "no-review",
+        "unverified-author",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Vote": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "carried_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "independent": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "value": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "carried_from",
+        "independent",
+        "label",
+        "model",
+        "text",
+        "value"
+      ],
+      "type": "object"
+    },
+    "WorkItemId": {
+      "type": "string"
+    },
+    "Worktree": {
+      "properties": {
+        "files": {
+          "$ref": "#/$defs/Known2"
+        },
+        "path": {
+          "type": "string"
+        },
+        "path_bytes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/WorktreeState"
+        }
+      },
+      "required": [
+        "files",
+        "path",
+        "slot",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WorktreeState": {
+      "examples": [
+        "ok",
+        "missing",
+        "foreign",
+        "landed"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/change-path.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "change path"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChangePath"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

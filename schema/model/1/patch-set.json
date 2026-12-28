@@ -1,0 +1,767 @@
+{
+  "$defs": {
+    "Carry": {
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "possible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "patch_id",
+        "possible",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ChangeId": {
+      "type": "string"
+    },
+    "Commit": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "author": {
+          "type": "string"
+        },
+        "hash": {
+          "$ref": "#/$defs/CommitId"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "author",
+        "hash",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Deliver": {
+      "examples": [
+        "land",
+        "publish"
+      ],
+      "type": "string"
+    },
+    "Finding": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/FindingId"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FindingId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "state": {
+          "$ref": "#/$defs/FindingState"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "file",
+        "id",
+        "line",
+        "reply_to",
+        "resolution",
+        "severity",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FindingId": {
+      "type": "string"
+    },
+    "FindingState": {
+      "examples": [
+        "open",
+        "resolved",
+        "skipped",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "Known": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/RefName"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known2": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/CommitId"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known3": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PatchSetId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known4": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Known5": {
+      "anyOf": [
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "ok"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OperationId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "state": {
+              "examples": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "examples": [
+                "loading"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Place": {
+      "examples": [
+        "unlanded",
+        "branch",
+        "target"
+      ],
+      "type": "string"
+    },
+    "Reason": {
+      "examples": [
+        "not-recorded",
+        "not-read",
+        "time-budget",
+        "limit",
+        "github-no-token",
+        "unauthorized",
+        "forbidden",
+        "rate-limited",
+        "shallow",
+        "unreadable",
+        "failed",
+        "git-failed",
+        "records-incomplete",
+        "foreign-commit",
+        "merge-commit",
+        "work-heads-unknown"
+      ],
+      "type": "string"
+    },
+    "RefName": {
+      "type": "string"
+    },
+    "Request": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "deliver": {
+          "$ref": "#/$defs/Deliver"
+        },
+        "inherited_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/RequestState"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "deliver",
+        "inherited_from",
+        "model",
+        "note",
+        "reviewers",
+        "state",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RequestState": {
+      "examples": [
+        "open",
+        "wip",
+        "abandoned"
+      ],
+      "type": "string"
+    },
+    "Resolution": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "change",
+        "commit",
+        "note"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "examples": [
+        "blocking",
+        "nit",
+        "info"
+      ],
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    },
+    "Verdict": {
+      "examples": [
+        "clear",
+        "clear-carried",
+        "findings",
+        "no-review",
+        "unverified-author",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Vote": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "by": {
+          "type": "string"
+        },
+        "carried_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "independent": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "value": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "carried_from",
+        "independent",
+        "label",
+        "model",
+        "text",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/patch-set.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "$ref": "#/$defs/Time"
+    },
+    "base": {
+      "$ref": "#/$defs/Known2"
+    },
+    "by": {
+      "$ref": "#/$defs/Known4"
+    },
+    "carry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Carry"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "command": {
+      "$ref": "#/$defs/Known4"
+    },
+    "commits": {
+      "items": {
+        "$ref": "#/$defs/Commit"
+      },
+      "type": "array"
+    },
+    "discarded": {
+      "type": "boolean"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "head": {
+      "$ref": "#/$defs/CommitId"
+    },
+    "id": {
+      "$ref": "#/$defs/PatchSetId"
+    },
+    "number": {
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "operation": {
+      "$ref": "#/$defs/Known5"
+    },
+    "patch_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "place": {
+      "$ref": "#/$defs/Place"
+    },
+    "predecessor": {
+      "$ref": "#/$defs/Known3"
+    },
+    "request": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Request"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target": {
+      "$ref": "#/$defs/Known"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    },
+    "votes": {
+      "items": {
+        "$ref": "#/$defs/Vote"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "at",
+    "base",
+    "by",
+    "carry",
+    "command",
+    "commits",
+    "discarded",
+    "findings",
+    "head",
+    "id",
+    "number",
+    "operation",
+    "patch_id",
+    "place",
+    "predecessor",
+    "request",
+    "target",
+    "verdict",
+    "votes"
+  ],
+  "title": "PatchSet",
+  "type": "object"
+}
