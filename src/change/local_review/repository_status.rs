@@ -159,6 +159,40 @@ fn net_diff(ctx: &Ctx, change: &Change, count: usize, deadline: Instant) -> Opti
     numstat(&output.stdout)
 }
 
+/// The same counted commit range and byte-preserving diff as repository status.
+pub(super) fn size(ctx: &Ctx, change: &Change) -> stw_model::Known<stw_model::change::Size> {
+    use stw_model::{change::Size, Known, Reason};
+    let Ok(base) = change.base() else {
+        return Known::Unknown {
+            reason: Reason::Unreadable,
+        };
+    };
+    let Ok(ids) = crate::repo::range_commits(&ctx.repo, change.head, base) else {
+        return Known::Unknown {
+            reason: Reason::GitFailed,
+        };
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let Some(diff) = net_diff(ctx, change, ids.len(), deadline) else {
+        return Known::Unknown {
+            reason: if Instant::now() >= deadline {
+                Reason::TimeBudget
+            } else {
+                Reason::GitFailed
+            },
+        };
+    };
+    let count = |key: &str| diff.stats[key].as_u64().unwrap_or_default() as usize;
+    Known::Ok {
+        value: Size {
+            commits: ids.len(),
+            files: count("files"),
+            added: count("additions"),
+            removed: count("deletions"),
+        },
+    }
+}
+
 /// Escape paths only after counting raw bytes so display-equivalent paths cannot merge.
 pub(super) fn display_path(path: &[u8]) -> String {
     display_hotspot_path(path)

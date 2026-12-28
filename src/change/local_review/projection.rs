@@ -54,12 +54,34 @@ fn votes(review: &Review<'_>, ps: versions::PatchSet) -> Result<Vec<wire::Vote>>
     view.rows
         .iter()
         .filter_map(|row| {
-            let value = row["votes"]["Code-Review"].as_i64()?;
-            let by = string(row, "author");
+            // The author of the carry records the transfer. The vote itself belongs
+            // to the selected reviewer on the source patch set, even across a chain.
+            let (by, model, independent, value) = if row["kind"] == "carry" {
+                let prior = review
+                    .subject
+                    .versions
+                    .iter()
+                    .find(|earlier| earlier.head.to_string() == text(row, "from"))?;
+                let prior_view = review.overview(*prior);
+                let (author, vote) = prior_view.assessment.selected_vote()?;
+                (
+                    author.clone(),
+                    vote.model.clone(),
+                    vote.independent,
+                    vote.value,
+                )
+            } else {
+                let value = row["votes"]["Code-Review"].as_i64()?;
+                let author = string(row, "author");
+                let independent = row["independent"]
+                    .as_bool()
+                    .unwrap_or(!view.owners.contains(&author) && author != "unknown");
+                (author, string(row, "model"), independent, value)
+            };
             Some(at(&row["created"]).map(|at| wire::Vote {
-                independent: !view.owners.contains(&by) && row["independent"] != false,
+                independent,
                 by,
-                model: string(row, "model"),
+                model,
                 label: "Code-Review".to_owned(),
                 value: value as i8,
                 at,
@@ -217,6 +239,7 @@ fn patch_sets(ctx: &Ctx, review: &Review<'_>, doc: &Value) -> Result<Vec<wire::P
         };
         let timestamp = seconds(&edge["at"])
             .or_else(|| change.facts("base").next().and_then(|f| seconds(&f["at"])))
+            .or_else(|| facts.iter().find_map(|f| seconds(&f["at"])))
             .ok_or_else(|| Issue::incomplete("patch set has no timestamp"))?;
         result.push(wire::PatchSet {
             id: patch_id(&change.id, ps.number),
@@ -327,9 +350,15 @@ fn tree(
     change: &crate::change::store::Change,
     row: &Value,
 ) -> Result<Option<wire::Worktree>> {
-    let Some(path) = ctx.worktree_of(change) else {
+    let Some(path) = ctx
+        .worktree_of(change)
+        .filter(|_| row["worktree_state"] != "no-worktree")
+    else {
         return Ok(None);
     };
+    if row["worktree_state"] == "no-worktree" {
+        return Ok(None);
+    }
     let state: wire::WorktreeState = serde_json::from_value(row["worktree_state"].clone())?;
     let files = if state == wire::WorktreeState::Ok {
         let data = super::worktrees::dirty_files(
@@ -378,8 +407,9 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
     let history = store::read(&ctx.repo, &change.id, store::tip(ctx, &change.id)?)?;
     let review = Review::from_subject(ctx, subject, &history)?;
     let row = status_row(ctx, subject, Some(peers))?;
-    let doc = status(ctx, &review)?;
+    let doc = status(ctx, &review, Some(&row))?;
     let mut info = view::describe(ctx, change)?;
+
     info["behind"] = crate::change::follows::behind(ctx, change, &info["follows"]);
     let facts = change.meta["facts"]
         .as_array()
@@ -438,14 +468,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
     if workflow["owner"].is_null() {
         workflow["owner"] = Value::from("")
     }
-    let mut follows = info["follows"].clone();
-    if follows.is_object() {
-        follows["source"] = Value::from(if change.facts("follows").last().is_some() {
-            "recorded"
-        } else {
-            "derived"
-        });
-    }
+    let follows = info["follows"].clone();
     let labels = serde_json::from_value(info["labels"].clone())?;
     let published = change
         .published()
@@ -517,7 +540,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         postponed,
         follows: serde_json::from_value(follows)?,
         target: wire::Target {
-            state: if ctx.reference(&target)?.is_some() {
+            state: if !target.is_empty() && ctx.reference(&target)?.is_some() {
                 wire::TargetState::Ok
             } else {
                 wire::TargetState::Missing
@@ -531,9 +554,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
         worktree: tree(ctx, change, &info)?,
         unsaved,
         conflicts,
-        size: Known::Unknown {
-            reason: Reason::NotRead,
-        },
+        size: super::repository_status::size(ctx, change),
         published,
         closed_reason: info["reason"].as_str().map(String::from),
         landing: landing(change)?,
@@ -563,7 +584,7 @@ fn project(ctx: &Ctx, subject: &Subject, peers: &[Subject]) -> Result<wire::Chan
 pub(in crate::change) fn read_change(ctx: &Ctx, id: &str) -> crate::change::Result<wire::Change> {
     let load = || -> Result<_> {
         let subject = Subject::load(ctx, ctx.load(id)?)?;
-        let peers = versions::subjects(ctx, false)?;
+        let peers = versions::load_all(ctx, false)?.0;
         project(ctx, &subject, &peers)
     };
     load().map_err(|error| crate::change::Refusal::failed(error.message))
@@ -600,10 +621,21 @@ pub(in crate::change) fn inspect(
         }
         "change list" => {
             let mut items = Vec::new();
+            let peers = versions::load_all(ctx, false)
+                .map_err(|why| crate::change::Refusal::failed(why.message))?
+                .0;
             for entry in fields["changes"].as_array().into_iter().flatten() {
                 let id = text(entry, "id");
                 if !id.is_empty() {
-                    items.push(read_change(ctx, id)?.into_item())
+                    let item = if let Some(subject) = peers.iter().find(|peer| peer.change.id == id)
+                    {
+                        project(ctx, subject, &peers)
+                            .map_err(|error| crate::change::Refusal::failed(error.message))?
+                            .into_item()
+                    } else {
+                        read_change(ctx, id)?.into_item()
+                    };
+                    items.push(item)
                 }
             }
             serde_json::to_value(Page {
@@ -691,17 +723,34 @@ fn inbox(doc: &Value) -> Result<wire::Inbox> {
     })
 }
 
-pub(super) fn review_page(ctx: &Ctx, command: &str, doc: &Value) -> Result<Value> {
-    if command == "review inbox" {
-        return Ok(serde_json::to_value(inbox(doc)?)?);
-    }
-    let peers = versions::subjects(ctx, false)?;
-    let mut items = Vec::new();
-    for row in doc["subjects"].as_array().into_iter().flatten() {
-        let id = text(row, "subject").trim_start_matches("change:");
-        let subject = Subject::load(ctx, ctx.load(id)?)?;
-        items.push(project(ctx, &subject, &peers)?);
-    }
+pub(super) fn inbox_page(doc: &Value) -> Result<Value> {
+    Ok(serde_json::to_value(inbox(doc)?)?)
+}
+
+/// Keep the subject order chosen by the resolver. Every worker reads its own
+/// repository handle and shares the same immutable snapshot of the stack.
+pub(super) fn status_page(ctx: &Ctx, subjects: &[Subject], all: bool) -> Result<Value> {
+    let others;
+    let peers = if all {
+        subjects
+    } else {
+        others = versions::load_all(ctx, false)?.0;
+        &others
+    };
+    let repo = &ctx.top;
+    let items = if subjects.len() <= 1 {
+        subjects
+            .iter()
+            .map(|subject| project(ctx, subject, peers))
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        crate::repo::par_map(subjects, 4, |subject| {
+            let worker = Ctx::open(repo)?;
+            project(&worker, subject, peers)
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?
+    };
     Ok(serde_json::to_value(Page {
         total: Some(items.len() as u64),
         items,

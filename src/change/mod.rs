@@ -130,7 +130,7 @@ pub(crate) fn run(
     repository: impl FnOnce(Option<&std::path::Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> u8 {
     let command = match &args.command {
-        None => "change",
+        None => "change list",
         Some(ChangeCommand::Start { .. }) => "change start",
         Some(ChangeCommand::Save { .. }) => "change save",
         Some(ChangeCommand::Absorb { .. }) => "change absorb",

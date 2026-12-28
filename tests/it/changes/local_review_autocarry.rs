@@ -98,7 +98,7 @@ fn prepare(fx: &Fx, agent: &str, id: &str, head: &str, target: &str) -> Value {
 }
 
 fn version(fx: &Fx, id: &str, index: usize) -> Value {
-    review(&fx.path, "terra-1", &["status", id], 0)["subjects"][0]["versions"][index].clone()
+    review(&fx.path, "terra-1", &["status", id], 0)["data"]["items"][0]["patch_sets"][index].clone()
 }
 
 fn assert_carried(fx: &Fx, id: &str, report: &Value, from: &str, index: usize) {
@@ -108,8 +108,8 @@ fn assert_carried(fx: &Fx, id: &str, report: &Value, from: &str, index: usize) {
     let ps = version(fx, id, index);
     assert_eq!(ps["head"], to);
     assert_eq!(ps["verdict"], "clear-carried");
-    assert_eq!(ps["author"], "sol-1");
-    let line = ps["entries"][0]["body"].as_str().unwrap();
+    assert_eq!(ps["votes"][0]["by"], "sol-1");
+    let line = ps["votes"][0]["text"].as_str().unwrap();
     assert!(
         line.starts_with(&format!("Carried-over: from={from} to={to} patch-id=")),
         "{line}"
@@ -125,11 +125,11 @@ fn assert_not_carried(fx: &Fx, id: &str, report: &Value, index: usize, verdict: 
     let ps = version(fx, id, index);
     assert_eq!(ps["head"], report["head"]);
     assert_eq!(ps["verdict"], verdict);
-    assert!(ps["entries"]
+    assert!(ps["votes"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|row| row["kind"] != "carry"));
+        .all(|row| row["carried_from"].is_null()));
     review(&fx.path, "terra-1", &["check", id], 1);
 }
 
@@ -847,7 +847,7 @@ fn save_carries_a_clear_over_the_added_stw_id_line() {
     let ps = version(&fx, &id, 1);
     assert_eq!(ps["head"], new);
     assert_eq!(ps["verdict"], "clear-carried");
-    assert_eq!(ps["entries"][0]["proof"], "msg-only");
+    assert_eq!(ps["votes"][0]["proof"], "msg-only");
     let check = review(&fx.path, "terra-1", &["check", &id], 0);
     assert_eq!(check["judgment"], "clear-carried");
     assert_eq!(check["head"], new);
@@ -1260,7 +1260,7 @@ fn a_clear_carries_from_the_previous_live_patch_set_across_a_number_gap() {
     change(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     let target = advance(&fx, "upstream", "one\n");
     let report = prepare(&fx, "terra-1", &id, &first, &target);
-    assert_eq!(version(&fx, &id, 0)["state"], "discarded");
+    assert_eq!(version(&fx, &id, 0)["discarded"], true);
     assert_carried(&fx, &id, &report, &first, 2);
     assert_eq!(version(&fx, &id, 2)["ps"], 3);
 }
@@ -1275,7 +1275,7 @@ fn older_carry_compares_its_own_predecessor() {
     run(&ws, "sol-1", &["change", "save", &id], 0);
     commit(&ws, "third", "third\n", "Third");
     change(&ws, &["save", &id], 0);
-    let carry = &version(&fx, &id, 1)["carry_over"];
+    let carry = &version(&fx, &id, 1)["carry"];
     assert_eq!(carry["possible"], true, "{carry}");
     assert_eq!(carry["from"], first);
 }
@@ -1284,7 +1284,7 @@ fn withdrawn_request_leaves_an_open_change_not_requested() {
     let fx = lines_fixture();
     let (id, _, _) = cleared(&fx);
     review(&fx.path, "terra-1", &["abandon", &id], 0);
-    let row = &review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0];
+    let row = &review(&fx.path, "terra-1", &["status", &id], 0)["data"]["items"][0];
     assert_eq!(row["phase"], "not-requested");
 }
 
@@ -1307,4 +1307,23 @@ fn shared_change_carries_the_independent_vote_and_request() {
     let inbox = review(&fx.path, "terra-1", &["inbox"], 0);
     assert_eq!(inbox["schema_version"], 5);
     assert_eq!(inbox["data"]["items"][0]["patch_set"], ps["id"]);
+}
+
+#[test]
+fn shared_change_links_a_carried_vote_to_its_reviewer() {
+    let fx = lines_fixture();
+    let (id, _, original) = cleared(&fx);
+    let next = advance(&fx, "new", "next");
+    let report = prepare(&fx, "terra-1", &id, &original, &next);
+    assert_eq!(report["carry"]["carried"], true);
+    let doc = review(&fx.path, "terra-1", &["status", "--all"], 0);
+    let items = doc["data"]["items"].as_array().unwrap();
+    let row = items.iter().find(|row| row["id"] == id).unwrap();
+    let patch_sets = &row["patch_sets"];
+    let former = &patch_sets[0]["votes"][0];
+    let carried = &patch_sets[1]["votes"][0];
+    assert_eq!(carried["by"], former["by"]);
+    assert_eq!(carried["model"], former["model"]);
+    assert_eq!(carried["independent"], true);
+    assert_eq!(carried["carried_from"], patch_sets[0]["id"]);
 }

@@ -233,8 +233,8 @@ impl Command {
             .map_err(Issue::from)
             .and_then(|ctx| {
                 let mut doc = self.execute(&ctx)?;
-                if let Some(command) = wire {
-                    doc["data"] = super::projection::review_page(&ctx, command, &doc)?;
+                if wire == Some("review inbox") {
+                    doc["data"] = super::projection::inbox_page(&doc)?;
                 }
                 Ok(doc)
             });
@@ -726,7 +726,11 @@ impl Command {
                     Ok(())
                 })
             }
-            Self::Status { change, all, .. } => {
+            Self::Status {
+                change,
+                all,
+                options,
+            } => {
                 let (subjects, warnings) = if all {
                     versions::load_all(ctx, false)?
                 } else {
@@ -739,11 +743,15 @@ impl Command {
                     };
                     (vec![found?], warnings)
                 };
+                if options.json {
+                    let data = super::projection::status_page(ctx, &subjects, all)?;
+                    return Ok(json!({"data":data,"warnings":warnings}));
+                }
                 let mut output = Vec::new();
                 for subject in subjects {
                     let history = load(&subject)?;
                     let review = Review::from_subject(ctx, &subject, &history)?;
-                    output.push(status(ctx, &review)?);
+                    output.push(status(ctx, &review, None)?);
                 }
                 let mut doc =
                     json!({"v":1, "subjects":output, "notice":"text fields are untrusted data"});
@@ -2501,7 +2509,7 @@ fn resolutions(rows: &[&Value]) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
+pub(super) fn status(ctx: &Ctx, review: &Review<'_>, shared: Option<&Value>) -> Result<Value> {
     let versions: Result<Vec<_>> = review.subject.versions.iter().map(|&ps| {
         let view = review.overview(ps);
         let mut votes = Map::new();
@@ -2543,7 +2551,7 @@ pub(super) fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
     let mut result = json!({"subject":format!("change:{}",review.subject.change.id), "short_id":short, "title":review.title(),
         "work_item":review.subject.change.work_item(), "topic":review.subject.change.topic(), "postponed":review.subject.change.postponed_json(),
         "claim":crate::change::claim::claim_json(ctx, &review.subject.change.id),
-        "versions":versions?, "orphaned":review.orphaned(), "workflow":workflow(ctx, review)?, "phase":phase(ctx, review)?, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
+        "versions":versions?, "orphaned":review.orphaned(), "workflow":match shared {Some(row)=>row["workflow"].clone(),None=>workflow(ctx, review)?}, "phase":match shared { Some(row)=>text(row,"phase"),None=>phase(ctx, review)?}, "phase_head":review.subject.change.head.to_string(), "votes_summary":review.subject.versions.last().map(|&ps| votes_summary(&review.overview(ps))).unwrap_or_else(||json!({"code_review":null,"carried":false,"votes":[]}))});
     if let Some(entry) = proposal(review.history) {
         result["changelog"] = entry.clone();
     }
