@@ -227,14 +227,38 @@ fn stw(api: &str, token: Option<&str>, args: &[&str]) -> Output {
     o
 }
 
+fn report(o: &Output) -> Value {
+    static VALIDATOR: std::sync::LazyLock<jsonschema::Validator> = std::sync::LazyLock::new(|| {
+        jsonschema::validator_for(&stw_model::schema::ci(true)).unwrap()
+    });
+    let mut envelope: Value = serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
+    if let Err(error) = VALIDATOR.validate(&envelope) {
+        panic!("{error}: {envelope}");
+    }
+    assert_eq!(envelope["schema_version"], 5);
+    assert_eq!(envelope["command"], "ci");
+    assert_eq!(
+        envelope["outcome"],
+        if o.status.success() {
+            "listed"
+        } else {
+            "failed"
+        }
+    );
+    let mut data = envelope["data"].take();
+    data["error"] = envelope["error"].take();
+    data["notices"] = envelope["notices"].take();
+    data
+}
+
 fn doc_of(fx: &Fx, gh: Gh, extra: &[&str]) -> (Value, i32, Vec<String>) {
     let api = gh.start();
     let root = path_str(&fx.path);
     let mut args = vec!["ci", root.as_str(), "--json"];
     args.extend_from_slice(extra);
     let o = stw(&api.url, Some(TOKEN), &args);
-    let v = serde_json::from_slice(&o.stdout)
-        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
+    let v = report(&o);
     (v, o.status.code().unwrap(), api.hits())
 }
 
@@ -247,18 +271,17 @@ fn doc(gh: Gh) -> Value {
 #[test]
 fn tested_commits_come_newest_first_with_the_class_of_ci_main() {
     let v = doc(two_commits());
-    assert_eq!(v["command"], "ci");
-    assert_eq!(v["repository"], "test/fixture");
+    assert_eq!(v["github"], "test/fixture");
     assert_eq!(v["branch"], "main");
-    assert_eq!(v["read"], true);
-    let c = v["commits"].as_array().unwrap();
+    assert_eq!(v["commits"]["state"], "ok");
+    let c = v["commits"]["value"].as_array().unwrap();
     assert_eq!(c.len(), 2, "{v}");
     assert_eq!(
-        (c[0]["sha"].as_str(), c[0]["class"].as_str()),
+        (c[0]["commit"].as_str(), c[0]["class"]["value"].as_str()),
         (Some(NEW), Some("red"))
     );
     assert_eq!(
-        (c[1]["sha"].as_str(), c[1]["class"].as_str()),
+        (c[1]["commit"].as_str(), c[1]["class"]["value"].as_str()),
         (Some(OLD), Some("green"))
     );
     assert_eq!(c[0]["source"], "check-runs");
@@ -268,7 +291,7 @@ fn tested_commits_come_newest_first_with_the_class_of_ci_main() {
 #[test]
 fn the_newest_run_of_each_workflow_counts_and_pull_request_runs_are_left_out() {
     let v = doc(two_commits());
-    let w = v["commits"][0]["workflows"].as_array().unwrap();
+    let w = v["commits"]["value"][0]["workflows"].as_array().unwrap();
     assert_eq!(w.len(), 1, "{v}");
     assert_eq!(w[0]["name"], "wf1");
     assert_eq!(w[0]["event"], "push");
@@ -286,7 +309,7 @@ fn the_newest_run_of_each_workflow_counts_and_pull_request_runs_are_left_out() {
 fn a_cancelled_job_without_a_runner_is_told_apart_from_a_failure() {
     let (v, code, _) = doc_of(&status_fixture(), two_commits(), &["--jobs", "all"]);
     assert_eq!(code, 0, "{v}");
-    let j = &v["commits"][0]["workflows"][0]["jobs"];
+    let j = &v["commits"]["value"][0]["workflows"][0]["jobs"];
     assert_eq!(j[0]["name"], "macos");
     assert_eq!(j[0]["no_runner"], true);
     assert_eq!(j[0]["never_started"], true);
@@ -296,7 +319,7 @@ fn a_cancelled_job_without_a_runner_is_told_apart_from_a_failure() {
     assert_eq!(j[1]["waited_seconds"], 30);
     assert_eq!(j[1]["started_at"], "2026-11-17T10:00:30Z");
     // a job carried over by a re-run started before it was created again: no wait is known
-    let carried = &v["commits"][1]["workflows"][0]["jobs"][0];
+    let carried = &v["commits"]["value"][1]["workflows"][0]["jobs"][0];
     assert_eq!(carried["waited_seconds"], Value::Null);
 }
 
@@ -325,8 +348,8 @@ fn a_queued_job_waits_until_now_and_the_commit_is_pending() {
             )],
         );
     let v = doc(gh);
-    assert_eq!(v["commits"][0]["class"], "pending");
-    let j = &v["commits"][0]["workflows"][0]["jobs"][0];
+    assert_eq!(v["commits"]["value"][0]["class"]["value"], "pending");
+    let j = &v["commits"]["value"][0]["workflows"][0]["jobs"][0];
     assert_eq!(j["no_runner"], false);
     assert_eq!(j["started_at"], Value::Null);
     assert!(j["waited_seconds"].as_i64().unwrap() > 86_400, "{v}");
@@ -384,15 +407,15 @@ fn a_commit_names_the_change_whose_last_commit_it_is() {
         .jobs(2, vec![]);
     let (v, code, _) = doc_of(&fx, gh, &[]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["commits"][0]["change"], "K7M39QW2X4TB0", "{v}");
-    assert_eq!(v["commits"][1]["change"], Value::Null, "{v}");
+    assert_eq!(v["commits"]["value"][0]["change"], "K7M39QW2X4TB0", "{v}");
+    assert_eq!(v["commits"]["value"][1]["change"], Value::Null, "{v}");
 }
 
 #[test]
 fn the_requests_are_bounded_by_the_limit_and_counted() {
     let (v, code, hits) = doc_of(&status_fixture(), two_commits(), &["--limit", "1"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(v["commits"]["value"].as_array().unwrap().len(), 1);
     // the repository, the run list, check runs, statuses, the jobs of one run, the annotations of the lost job
     assert_eq!(hits.len(), 6, "{hits:?}");
     assert_eq!(v["requests"], 6);
@@ -408,10 +431,13 @@ fn a_refused_run_list_is_not_read_with_the_right_and_exit_1() {
     let gh = Gh::new().set("/actions/runs", 403, json!({"message": "no"}));
     let (v, code, _) = doc_of(&status_fixture(), gh, &[]);
     assert_eq!(code, 1, "{v}");
-    assert_eq!(v["read"], false);
-    assert_eq!(v["commits"], json!([]));
+    assert_eq!(v["commits"]["state"], "unknown");
+    assert_eq!(v["commits"]["reason"], "forbidden");
     assert!(
-        v["error"].as_str().unwrap().contains("Actions: Read"),
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Actions: Read"),
         "{v}"
     );
 }
@@ -422,10 +448,10 @@ fn a_failed_read_of_one_commit_is_unknown_never_green() {
         .set(&format!("/commits/{OLD}/check-runs"), 500, json!({}))
         .set("/actions/runs/20/jobs", 403, json!({}));
     let v = doc(gh);
-    let c = &v["commits"];
-    assert_eq!(c[1]["class"], "unknown");
+    let c = &v["commits"]["value"];
+    assert_eq!(c[1]["class"]["state"], "unknown");
     assert!(c[1]["reason"].as_str().unwrap().contains("500"), "{v}");
-    assert_eq!(c[0]["class"], "red");
+    assert_eq!(c[0]["class"]["value"], "red");
     assert_eq!(c[0]["workflows"][0]["jobs"], Value::Null);
     assert!(
         c[0]["workflows"][0]["jobs_error"]
@@ -440,17 +466,20 @@ fn a_failed_read_of_one_commit_is_unknown_never_green() {
 fn no_run_no_token_and_no_github_origin() {
     let v = doc(Gh::new());
     assert_eq!(
-        (v["read"].clone(), v["commits"].clone()),
-        (json!(true), json!([]))
+        (v["commits"]["state"].clone(), v["commits"]["value"].clone()),
+        (json!("ok"), json!([]))
     );
 
     let fx = status_fixture();
     let api = Gh::new().start();
     let o = stw(&api.url, None, &["ci", &path_str(&fx.path), "--json"]);
-    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let v = report(&o);
     assert_eq!(o.status.code(), Some(1), "{v}");
-    assert_eq!(v["read"], false);
-    assert!(v["error"].as_str().unwrap().contains("token"), "{v}");
+    assert_eq!(v["commits"]["state"], "unknown");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("token"),
+        "{v}"
+    );
 
     let bare = Fx::new();
     let c0 = bare.commit(None, &[("a.txt", Some("a\n"))], "c0");
@@ -466,8 +495,8 @@ fn no_run_no_token_and_no_github_origin() {
     .unwrap();
     let (v, code, hits) = doc_of(&bare, Gh::new(), &[]);
     assert_eq!(
-        (code, v["read"].clone(), v["repository"].clone()),
-        (0, json!(true), Value::Null),
+        (code, v["commits"]["state"].clone(), v["github"].clone()),
+        (0, json!("ok"), Value::Null),
         "{v}"
     );
     assert!(hits.is_empty(), "{hits:?}");
@@ -515,7 +544,10 @@ fn a_listed_run_that_runs_or_failed_is_never_green() {
         ("completed", Some("success"), "green"),
     ] {
         let v = doc(one(status, conclusion, ok(), vec![]));
-        assert_eq!(v["commits"][0]["class"], class, "{status} {conclusion:?}");
+        assert_eq!(
+            v["commits"]["value"][0]["class"]["value"], class,
+            "{status} {conclusion:?}"
+        );
     }
     // red before pending, whichever side has it
     let v = doc(one(
@@ -524,10 +556,10 @@ fn a_listed_run_that_runs_or_failed_is_never_green() {
         vec![cr(NEW, "completed", Some("failure"))],
         vec![],
     ));
-    assert_eq!(v["commits"][0]["class"], "red");
+    assert_eq!(v["commits"]["value"][0]["class"]["value"], "red");
     // no check run at all: the runs still count
     let v = doc(one("completed", Some("startup_failure"), vec![], vec![]));
-    assert_eq!(v["commits"][0]["class"], "red");
+    assert_eq!(v["commits"]["value"][0]["class"]["value"], "red");
 }
 
 #[test]
@@ -544,7 +576,7 @@ fn no_runner_needs_evidence() {
         vec![],
         vec![quick, silent],
     ));
-    let j = &v["commits"][0]["workflows"][0]["jobs"];
+    let j = &v["commits"]["value"][0]["workflows"][0]["jobs"];
     assert_eq!(
         (j[0]["never_started"].clone(), j[0]["no_runner"].clone()),
         (json!(true), json!(false)),
@@ -576,7 +608,7 @@ fn a_job_that_waits_for_an_approval_has_no_wait_for_a_runner() {
     );
     let v = doc(gh);
     assert_eq!(
-        v["commits"][0]["workflows"][0]["jobs"][0]["waited_seconds"],
+        v["commits"]["value"][0]["workflows"][0]["jobs"][0]["waited_seconds"],
         Value::Null,
         "{v}"
     );
@@ -600,24 +632,31 @@ fn only_an_https_url_of_github_is_passed_on() {
         );
         run["html_url"] = json!(url);
         let v = doc(Gh::new().runs(vec![run]).commit(NEW, vec![]));
-        assert_eq!(v["commits"][0]["workflows"][0]["url"], Value::Null, "{url}");
+        assert_eq!(
+            v["commits"]["value"][0]["workflows"][0]["url"],
+            Value::Null,
+            "{url}"
+        );
     }
 }
 
 #[test]
 fn job_lists_are_read_only_for_runs_that_are_not_green_unless_all_are_asked_for() {
     let (v, _, hits) = doc_of(&status_fixture(), two_commits(), &[]);
-    let green = &v["commits"][1]["workflows"][0];
+    let green = &v["commits"]["value"][1]["workflows"][0];
     assert_eq!(
         (green["jobs"].clone(), green["jobs_not_read"].clone()),
         (Value::Null, json!(true)),
         "{v}"
     );
-    assert_eq!(v["commits"][0]["workflows"][0]["jobs_not_read"], false);
+    assert_eq!(
+        v["commits"]["value"][0]["workflows"][0]["jobs_not_read"],
+        false
+    );
     assert_eq!(hits.len(), 8, "{hits:?}");
     let (v, _, hits) = doc_of(&status_fixture(), two_commits(), &["--jobs", "all"]);
     assert_eq!(
-        v["commits"][1]["workflows"][0]["jobs"][0]["name"], "linux",
+        v["commits"]["value"][1]["workflows"][0]["jobs"][0]["name"], "linux",
         "{v}"
     );
     assert_eq!(hits.len(), 9, "{hits:?}");
@@ -644,7 +683,7 @@ fn at_most_forty_job_lists_are_read() {
     }
     let (v, _, hits) = doc_of(&status_fixture(), gh, &[]);
     assert_eq!(hits.iter().filter(|h| h.contains("/jobs")).count(), 40);
-    let cut = v["commits"][0]["workflows"]
+    let cut = v["commits"]["value"][0]["workflows"]
         .as_array()
         .unwrap()
         .iter()
@@ -691,11 +730,11 @@ fn a_full_page_is_followed_by_the_next() {
     for (event, shas) in [("schedule", vec![NEW, OLD]), ("pull_request", vec![OLD])] {
         let gh = both_checked(Gh::new().run_pages(vec![full_page(NEW, event), older_push()]));
         let v = doc(gh);
-        let got: Vec<&str> = v["commits"]
+        let got: Vec<&str> = v["commits"]["value"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|c| c["sha"].as_str().unwrap())
+            .map(|c| c["commit"].as_str().unwrap())
             .collect();
         assert_eq!(got, shas, "{event}");
         assert_eq!(v["truncated"], Value::Null, "{v}");
@@ -717,8 +756,15 @@ fn a_full_page_is_followed_by_the_next() {
 fn past_the_page_bound_the_list_is_cut_and_never_empty_and_read() {
     let gh = Gh::new().run_pages(vec![full_page(NEW, "schedule"); 7]);
     let (v, code, hits) = doc_of(&status_fixture(), gh, &[]);
-    assert_eq!((code, v["read"].clone()), (1, json!(false)), "{v}");
-    assert!(v["error"].as_str().unwrap().contains("500"), "{v}");
+    assert_eq!(
+        (code, v["commits"]["state"].clone()),
+        (1, json!("unknown")),
+        "{v}"
+    );
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("500"),
+        "{v}"
+    );
     assert_eq!(hits.len(), 6, "{hits:?}");
     // with some complete commits the list is given and says that it is cut
     let mut first = full_page(NEW, "schedule");
@@ -734,7 +780,7 @@ fn past_the_page_bound_the_list_is_cut_and_never_empty_and_read() {
     let mut pages = vec![first];
     pages.extend(vec![full_page(NEW, "schedule"); 6]);
     let v = doc(both_checked(Gh::new().run_pages(pages)));
-    assert_eq!(v["commits"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["commits"]["value"].as_array().unwrap().len(), 1, "{v}");
     assert!(v["truncated"].as_str().unwrap().contains("500"), "{v}");
 }
 
@@ -776,7 +822,7 @@ fn the_trailer_of_the_commit_has_to_name_the_change() {
             .commit(&tip, vec![]);
         let (v, _, _) = doc_of(&fx, gh, &[]);
         assert_eq!(
-            v["commits"][0]["change"].as_str(),
+            v["commits"]["value"][0]["change"].as_str(),
             expected,
             "{trailer:?} {records}: {v}"
         );
@@ -792,13 +838,19 @@ fn offline_reads_nothing_and_says_unknown() {
         Some(TOKEN),
         &["ci", &path_str(&fx.path), "--offline", "--json"],
     );
-    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let v = report(&o);
     assert_eq!(
-        (o.status.code(), v["read"].clone()),
-        (Some(0), json!(false)),
+        (o.status.code(), v["commits"]["state"].clone()),
+        (Some(0), json!("unknown")),
         "{v}"
     );
-    assert!(v["error"].as_str().unwrap().contains("--offline"), "{v}");
+    assert!(
+        v["notices"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--offline"),
+        "{v}"
+    );
     assert!(api.hits().is_empty());
 }
 
@@ -829,8 +881,8 @@ fn an_older_run_that_is_run_again_prevents_green_and_stands_in_the_list() {
             .commit(NEW, vec![cr(NEW, "completed", Some("success"))])
             .jobs(50, vec![]);
         let v = doc(gh);
-        let c = &v["commits"][0];
-        assert_eq!(c["class"], "pending", "{v}");
+        let c = &v["commits"]["value"][0];
+        assert_eq!(c["class"]["value"], "pending", "{v}");
         let w = c["workflows"].as_array().unwrap();
         assert_eq!(w.len(), listed, "{v}");
         assert_eq!(w[0]["status"], "in_progress", "{v}");
@@ -850,7 +902,8 @@ fn no_runner_needs_the_word_of_github() {
         )
     };
     let gh = || one("completed", Some("cancelled"), vec![], vec![waited()]);
-    let of = |gh: Gh| doc(gh)["commits"][0]["workflows"][0]["jobs"][0]["no_runner"].clone();
+    let of =
+        |gh: Gh| doc(gh)["commits"]["value"][0]["workflows"][0]["jobs"][0]["no_runner"].clone();
     // cancelled while it waited for an approval, or by a person
     assert_eq!(
         of(gh().annotations(7, "The operation was canceled.")),
@@ -871,7 +924,14 @@ fn a_stale_or_unknown_result_of_a_run_is_never_green() {
     ] {
         let checks = vec![cr(NEW, "completed", Some("success"))];
         let v = doc(one("completed", Some(conclusion), checks, vec![]));
-        assert_eq!(v["commits"][0]["class"], class, "{conclusion}: {v}");
+        if class == "unknown" {
+            assert_eq!(v["commits"]["value"][0]["class"]["state"], "unknown", "{v}");
+            continue;
+        }
+        assert_eq!(
+            v["commits"]["value"][0]["class"]["value"], class,
+            "{conclusion}: {v}"
+        );
     }
 }
 
@@ -905,9 +965,9 @@ fn a_list_shorter_than_its_total_count_is_said_to_be_cut() {
         );
     let v = doc(gh);
     assert!(v["truncated"].as_str().unwrap().contains("500"), "{v}");
-    assert_eq!(v["commits"][0]["class"], "unknown", "{v}");
+    assert_eq!(v["commits"]["value"][0]["class"]["state"], "unknown", "{v}");
     assert!(
-        v["commits"][0]["workflows"][0]["jobs_error"]
+        v["commits"]["value"][0]["workflows"][0]["jobs_error"]
             .as_str()
             .unwrap()
             .contains("500"),
@@ -941,7 +1001,7 @@ fn at_most_ten_annotation_lists_are_read() {
         10,
         "{hits:?}"
     );
-    let got: Vec<Value> = v["commits"][0]["workflows"][0]["jobs"]
+    let got: Vec<Value> = v["commits"]["value"][0]["workflows"][0]["jobs"]
         .as_array()
         .unwrap()
         .iter()
@@ -950,4 +1010,39 @@ fn at_most_ten_annotation_lists_are_read() {
     let mut expected = vec![json!(true); 10];
     expected.extend([Value::Null, Value::Null]);
     assert_eq!(got, expected, "{v}");
+}
+
+#[test]
+fn repository_name_follows_the_main_checkout() {
+    fn repo(path: &std::path::Path) -> String {
+        let o = stw(
+            "http://127.0.0.1:1",
+            None,
+            &["ci", &path_str(path), "--offline", "--json"],
+        );
+        let envelope: Value = serde_json::from_slice(&o.stdout).unwrap();
+        envelope["data"]["repo"].as_str().unwrap().to_owned()
+    }
+    let fx = status_fixture();
+    assert_eq!(repo(&fx.path), ".");
+    let sub = fx.path.join("child");
+    let outside = tempfile::tempdir().unwrap();
+    let linked = outside.path().join("linked");
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&fx.path, &["clone", "--local", ".", "child"]);
+    git(&fx.path, &["add", "child"]);
+    assert_eq!(repo(&sub), "child");
+    git(&sub, &["worktree", "add", "--detach", &path_str(&linked)]);
+    assert_eq!(repo(&linked), "child");
 }

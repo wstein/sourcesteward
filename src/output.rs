@@ -64,3 +64,18 @@ pub(crate) fn next_line(command: &str, why: &str) -> String {
         format!("  {command:<34} {why}")
     }
 }
+
+/// Resolve a linked checkout before looking up gitlinks in its parent.
+pub fn model_repo(repo: &gix::Repository) -> crate::error::Result<stw_model::Repo> {
+    let main = crate::repo::worktrees::main_work_tree(repo)
+        .ok_or_else(|| crate::error::Error::repository("cannot locate the main checkout"))?;
+    let root = crate::repo::topmost_superproject(&main);
+    Ok(stw_model::Repo(stw_model::FilePath::new(&root, &main).path))
+}
+
+pub fn print_report<T: serde::Serialize>(report: &stw_model::Envelope<T>) {
+    println!(
+        "{}",
+        serde_json::to_string(report).expect("wire report serializes")
+    );
+}

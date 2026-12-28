@@ -29,7 +29,8 @@ pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
         .ok()
         .and_then(|p| repo::top_level(&p))
         .ok_or_else(|| Error::usage("PATH is not inside a repository"))?;
-    let slug = repo::slug(&repo::open(&top)?);
+    let repository = repo::open(&top)?;
+    let slug = repo::slug(&repository);
     let gh = GithubState::discover(a.offline);
     if let Some(client) = gh.client() {
         client.arm_deadline(DEADLINE);
@@ -48,7 +49,13 @@ pub(super) fn run_ci(a: CiArgs) -> Result<u8> {
         crate::tidy::now_secs(),
     );
     if a.json {
-        println!("{doc}");
+        let report = crate::ci::report(
+            &doc,
+            crate::output::model_repo(&repository)?,
+            gh.note_code(),
+            gh.client().is_some_and(|c| c.rate_limited()),
+        )?;
+        crate::output::print_report(&report);
     } else {
         print!("{}", crate::ci::render(&doc));
     }

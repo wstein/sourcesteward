@@ -324,3 +324,96 @@ pub fn render(doc: &Value) -> String {
     }
     out
 }
+
+/// Translate the read shared with the text renderer at the version boundary.
+pub fn report(
+    doc: &Value,
+    repo: stw_model::Repo,
+    note: Option<&str>,
+    limited: bool,
+) -> crate::error::Result<stw_model::Envelope<stw_model::Ci>> {
+    use stw_model::{Ci, Envelope, Known, Outcome, Reason, Time};
+    let reason = |message: &str| {
+        if limited || crate::github::mentions_rate_limit(message) {
+            Reason::RateLimited
+        } else if message.contains("403") || message.contains("Actions: Read") {
+            Reason::Forbidden
+        } else if message.contains("401") {
+            Reason::Unauthorized
+        } else {
+            Reason::Failed
+        }
+    };
+    let mut error = None;
+    let mut notices = Vec::new();
+    let commits = if let Some(message) = doc["error"].as_str() {
+        let why = match note {
+            Some("offline") => Reason::NotRead,
+            Some("no-token") => Reason::GithubNoToken,
+            _ => reason(message),
+        };
+        if note == Some("offline") {
+            notices.push(stw_model::Notice {
+                code: "offline".into(),
+                message: message.into(),
+                source: "github".into(),
+                repos: vec![repo.clone()],
+                changes: vec![],
+                count: None,
+            });
+        } else {
+            error = Some(stw_model::Error {
+                code: "github-read".into(),
+                message: message.into(),
+                next: vec![],
+                repo: Some(repo.clone()),
+            });
+        }
+        Known::Unknown { reason: why }
+    } else {
+        let mut commits = Vec::new();
+        for mut entry in doc["commits"]
+            .as_array()
+            .expect("commit list")
+            .iter()
+            .cloned()
+        {
+            entry["commit"] = entry.as_object_mut().unwrap().remove("sha").unwrap();
+            let class = entry["class"].take();
+            let known = if let Some(message) = entry["reason"].as_str() {
+                Known::Unknown {
+                    reason: reason(message),
+                }
+            } else {
+                Known::Ok { value: class }
+            };
+            entry["class"] = serde_json::to_value(known)?;
+            commits.push(serde_json::from_value(entry)?);
+        }
+        Known::Ok { value: commits }
+    };
+    let data = Ci {
+        repo,
+        github: serde_json::from_value(doc["repository"].clone())?,
+        branch: serde_json::from_value(doc["branch"].clone())?,
+        truncated: serde_json::from_value(doc["truncated"].clone())?,
+        read_at: Time::from_seconds(doc["read_at"].as_i64().expect("read time"))?,
+        requests: serde_json::from_value(doc["requests"].clone())?,
+        commits,
+    };
+    Ok(Envelope {
+        schema_version: 5,
+        command: "ci".into(),
+        outcome: if error.is_some() {
+            Outcome::Failed
+        } else {
+            Outcome::Listed
+        },
+        data: Some(data),
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices,
+        error,
+    })
+}
