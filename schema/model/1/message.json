@@ -1,0 +1,70 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "MessageId": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/message.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "at": {
+      "$ref": "#/$defs/Time"
+    },
+    "change": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChangeId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "from": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/MessageId"
+    },
+    "read_by": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "reply_to": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "text": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "at",
+    "change",
+    "from",
+    "id",
+    "read_by",
+    "reply_to",
+    "text",
+    "to"
+  ],
+  "title": "Message",
+  "type": "object"
+}

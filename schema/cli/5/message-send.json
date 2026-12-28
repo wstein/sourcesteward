@@ -1,0 +1,360 @@
+{
+  "$defs": {
+    "ChangeId": {
+      "type": "string"
+    },
+    "CommitId": {
+      "type": "string"
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "items": {
+            "$ref": "#/$defs/Next"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "next",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Message": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "read_by": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "change",
+        "from",
+        "id",
+        "read_by",
+        "reply_to",
+        "text",
+        "to"
+      ],
+      "type": "object"
+    },
+    "MessageId": {
+      "type": "string"
+    },
+    "MessageWrite": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/WrittenChange"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "changes",
+        "dry_run",
+        "messages",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "MessageWrites": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/MessageWrite"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ChangeId"
+          },
+          "type": "array"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "code",
+        "count",
+        "message",
+        "repos",
+        "source"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "type": "string"
+    },
+    "Outcome": {
+      "examples": [
+        "done",
+        "shown",
+        "listed",
+        "opened",
+        "ok",
+        "planned",
+        "aborted",
+        "refused",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PatchSetId": {
+      "type": "string"
+    },
+    "Repo": {
+      "type": "string"
+    },
+    "Time": {
+      "type": "string"
+    },
+    "WrittenChange": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeId"
+        },
+        "patch_set": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchSetId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "after",
+        "base",
+        "before",
+        "change",
+        "patch_set"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://wstein.github.io/sourcesteward/schema/cli/5/message-send.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "const": "message send"
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MessageWrites"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next": {
+      "items": {
+        "$ref": "#/$defs/Next"
+      },
+      "type": "array"
+    },
+    "notices": {
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "type": "array"
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schema_version": {
+      "format": "uint8",
+      "maximum": 5,
+      "minimum": 5,
+      "type": "integer"
+    },
+    "writes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "data",
+    "error",
+    "next",
+    "notices",
+    "operation",
+    "outcome",
+    "schema_version",
+    "writes"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}
