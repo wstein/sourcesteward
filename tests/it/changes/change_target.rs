@@ -146,6 +146,47 @@ fn undo_takes_the_target_back_with_the_commits_and_redo_brings_it_again() {
 }
 
 #[test]
+fn undo_of_the_lower_rebase_keeps_the_target_of_a_change_that_left_the_stack() {
+    for same_branch in [false, true] {
+        let fx = fixture();
+        let first = release(&fx);
+        git(&fx.path, &["checkout", "-q", "-b", "release/2"]);
+        let tip = commit(&fx.path, "second", "s\n", "On the second release");
+        git(&fx.path, &["checkout", "-q", "main"]);
+        let (lower, ws, head) = saved(&fx, &[], "lower");
+        let (upper, _, _) = saved(&fx, &["--base", &head], "upper");
+        json(&fx.path, &["rebase", &lower, "--onto", "release/1"], 0);
+        assert_eq!(show(&fx, &upper)["target"], "refs/heads/release/1");
+        // Restacking directly onto the inherited target severs the link without changing the branch name.
+        let (branch, parent) = if same_branch {
+            ("refs/heads/release/1", first)
+        } else {
+            ("refs/heads/release/2", tip)
+        };
+        json(&fx.path, &["restack", &upper, "--onto", branch], 0);
+        let detached = reference(&fx, &upper, "head");
+        let meta = reference(&fx, &upper, "meta");
+        assert_eq!(
+            git(&fx.path, &["rev-parse", &format!("{detached}^")]),
+            parent
+        );
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&ws)
+            .arg("undo")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(show(&fx, &lower)["target"], "refs/heads/main");
+        assert_eq!(show(&fx, &upper)["target"], branch);
+        assert_eq!(show(&fx, &upper)["follows"]["value"], branch);
+        assert_eq!(reference(&fx, &upper, "head"), detached);
+        assert_eq!(reference(&fx, &upper, "meta"), meta);
+        let plan = json(&fx.path, &["land", &upper, "--dry-run"], 0);
+        assert_eq!(plan["target_ref"], branch, "{plan}");
+    }
+}
+
+#[test]
 fn a_change_above_an_open_one_keeps_its_link_when_nothing_moves() {
     let fx = fixture();
     let (below, _, head) = saved(&fx, &[], "below");
