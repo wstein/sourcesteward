@@ -66,6 +66,7 @@ pub mod topic;
 pub mod topic_apply;
 pub mod undo;
 pub mod version;
+mod wake;
 pub mod watch;
 pub mod watch_reader;
 

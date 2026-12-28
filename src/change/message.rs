@@ -57,12 +57,24 @@ Messages are kept in refs/stw/data/messages/ and stay local: `stw push --data` n
 pub(crate) struct MessageArgs {
     #[command(subcommand)]
     command: MessageCommand,
-    #[command(flatten)]
-    place: Place,
+    /// Print one JSON object instead of text
+    #[arg(long, global = true)]
+    json: bool,
+    /// Run as if stw had been started in PATH
+    #[arg(short = 'C', value_name = "PATH", global = true)]
+    directory: Option<PathBuf>,
+    /// Repository of the workspace, repeatable for wake [default: current repository]
+    #[arg(long, value_name = "NAME", global = true)]
+    repo: Vec<String>,
+    /// Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+    #[arg(long, value_name = "PATH", global = true)]
+    root: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum MessageCommand {
+    /// Run a fixed user command for unread messages without marking them as read
+    Wake(crate::wake::Args),
     /// Changes the repository: send a message (data for its reader, never an approval)
     #[command(after_help = HELP)]
     Send {
@@ -660,11 +672,13 @@ fn wait(
 }
 
 fn execute(
-    args: MessageArgs,
+    command: MessageCommand,
+    place: Place,
     repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> Result<Report> {
-    let ctx = open_place(args.place, "stw message --help", repository)?;
-    match args.command {
+    let ctx = open_place(place, "stw message --help", repository)?;
+    match command {
+        MessageCommand::Wake(_) => unreachable!("wake polls more than one store"),
         MessageCommand::Send {
             to,
             change,
@@ -874,25 +888,98 @@ fn read(ctx: &Ctx, ids: &[String], all: bool, agent: &str, json_output: bool) ->
 
 pub(crate) fn run(
     args: MessageArgs,
-    repository: impl FnOnce(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
+    repository: impl Fn(Option<&Path>, &str) -> crate::error::Result<PathBuf>,
 ) -> u8 {
+    if let MessageCommand::Wake(options) = args.command {
+        let agent = match required(options.agent.as_deref()) {
+            Ok(agent)
+                if agent != "." && agent != ".." && agent != "all" && !agent.starts_with('-') =>
+            {
+                agent
+            }
+            Ok(_) => return crate::wake::refuse(args.json, "choose one recipient"),
+            Err(e) => return crate::wake::refuse(args.json, &e.message),
+        };
+        if let Some(dir) = args.directory {
+            if std::env::set_current_dir(dir).is_err() {
+                return crate::wake::refuse(args.json, "cannot open -C directory");
+            }
+        }
+        return crate::wake::run(options, &agent, args.json, || {
+            let paths = if args.repo.is_empty() {
+                vec![args.root.clone().or_else(|| std::env::current_dir().ok())]
+            } else {
+                args.repo
+                    .iter()
+                    .map(|name| repository(args.root.as_deref(), name).ok())
+                    .collect()
+            };
+            let mut found = BTreeMap::new();
+            let mut complete = true;
+            let mut root = None;
+            for path in &paths {
+                let Some(dir) = path else {
+                    complete = false;
+                    continue;
+                };
+                if (!args.repo.is_empty() || args.root.is_some()) && !dir.join(".git").exists() {
+                    complete = false;
+                    continue;
+                }
+                let Ok(ctx) = Ctx::open(dir) else {
+                    complete = false;
+                    continue;
+                };
+                if root.is_none() {
+                    root = crate::output::model_repo(&ctx.repo).ok();
+                }
+                let Ok((messages, warnings)) = load(&ctx, &BTreeSet::new()) else {
+                    complete = false;
+                    continue;
+                };
+                complete &= warnings.is_empty();
+                for m in messages.into_iter().filter(|m| m.unread(&agent)) {
+                    found.insert(m.id, m.at);
+                }
+            }
+            (found, complete, root)
+        });
+    }
+    let place = Place {
+        json: args.json,
+        directory: args.directory,
+        repo: args.repo.first().cloned(),
+        root: args.root,
+    };
     let command = match &args.command {
+        MessageCommand::Wake(_) => unreachable!(),
         MessageCommand::Send { .. } => "message send",
         MessageCommand::List { .. } => "message list",
         MessageCommand::Wait { .. } => "message wait",
         MessageCommand::Read { .. } => "message read",
     };
-    let json = args.place.json;
+    let json = place.json;
+    if args.repo.len() > 1 {
+        return render_report(
+            command,
+            json,
+            Err(Refusal::usage(
+                "usage",
+                "only wake accepts multiple repositories",
+                "stw message --help",
+            )),
+        );
+    }
     if let MessageCommand::Read { ids, all, agent } = &args.command {
         let (ids, all, agent) = (ids.clone(), *all, agent.clone());
-        let done = open_place(args.place, "stw message --help", repository)
+        let done = open_place(place, "stw message --help", repository)
             .and_then(|ctx| read(&ctx, &ids, all, &required(agent.as_deref())?, json));
         return match done {
             Ok(code) => code,
             Err(refusal) => render_report(command, json, Err(refusal)),
         };
     }
-    render_report(command, json, execute(args, repository))
+    render_report(command, json, execute(args.command, place, repository))
 }
 
 /// The rows of the unread messages of `agent` for `stw review inbox`, whether there are more, and warnings. A store
