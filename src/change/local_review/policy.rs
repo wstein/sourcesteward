@@ -290,7 +290,9 @@ impl<'a> Review<'a> {
             .subject
             .versions
             .iter()
-            .filter(|version| version.position <= ps.position)
+            .filter(|version| {
+                version.position <= ps.position && (!version.discarded || version.head == ps.head)
+            })
             .map(|version| version.head.to_string())
             .collect();
         let latest_request = self.history.iter().rev().find(|row| {
@@ -322,13 +324,16 @@ impl<'a> Review<'a> {
             .take_while(|version| version.position <= ps.position)
         {
             let rows = self.rows(version.head);
+            findings.extend(open_findings(&rows, version.number));
+            if version.discarded && version.head != ps.head {
+                continue;
+            }
             for row in &rows {
                 if matches!(text(row, "kind"), "request" | "state") {
                     state = text(row, "state").into();
                     state_ps = version.number;
                 }
             }
-            findings.extend(open_findings(&rows, version.number));
             let assessment = score(&rows, &owners, legacy_owner, &prior);
             if let Some(request) = rows
                 .iter()
@@ -348,7 +353,9 @@ impl<'a> Review<'a> {
             }
             prior.insert(version.head.to_string(), assessment);
         }
-        if self.subject.change.closed {
+        if ps.discarded {
+            state = "discarded".into();
+        } else if self.subject.change.closed {
             state = if self.subject.change.status() == "landed" {
                 "merged"
             } else {

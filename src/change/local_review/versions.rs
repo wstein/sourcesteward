@@ -18,6 +18,7 @@ pub(super) struct PatchSet {
     pub base: Option<ObjectId>,
     pub number: usize,
     pub position: usize,
+    pub discarded: bool,
 }
 
 pub(super) struct Subject {
@@ -81,6 +82,7 @@ impl Subject {
                                 base,
                                 number: 0,
                                 position: 0,
+                                discarded: false,
                             }
                         }
                     };
@@ -118,6 +120,7 @@ impl Subject {
                             base,
                             number: versions.len() + 1,
                             position: 0,
+                            discarded: false,
                         });
                     }
                 }
@@ -142,6 +145,7 @@ impl Subject {
                         base,
                         number: versions.len() + 1,
                         position: 0,
+                        discarded: false,
                     });
                 }
             }
@@ -166,8 +170,8 @@ impl Subject {
                     .filter(|n| *n != 0 && used.insert(*n))
                     .ok_or_else(|| Issue::incomplete("invalid or duplicate patch set number"))?;
                 version.number = number;
+                version.discarded = discarded.contains(key.as_str());
             }
-            versions.retain(|version| !discarded.contains(version.head.to_string().as_str()));
         }
         for (index, version) in versions.iter_mut().enumerate() {
             version.position = index;
@@ -175,10 +179,22 @@ impl Subject {
         Ok(Self { change, versions })
     }
 
+    pub fn previous(&self, ps: PatchSet) -> Option<PatchSet> {
+        self.versions[..ps.position]
+            .iter()
+            .rev()
+            .find(|v| !v.discarded)
+            .copied()
+    }
+
     pub fn current(&self, n: Option<usize>) -> Result<PatchSet> {
         let version = match n {
             Some(n) => {
-                if let Some(version) = self.versions.iter().find(|ps| ps.number == n) {
+                if let Some(version) = self
+                    .versions
+                    .iter()
+                    .find(|ps| ps.number == n && !ps.discarded)
+                {
                     return Ok(*version);
                 }
                 let stored = crate::change::store::PatchNumbers::read(&self.change);

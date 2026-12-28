@@ -865,6 +865,9 @@ fn carry_proven(
 ) -> Result<Value> {
     let msg_only = mode != Msg::No;
     let (from, to) = (old.head.to_string(), new.head.to_string());
+    if old.discarded || new.discarded {
+        return Err(Issue::new(1, "discarded", "this patch set was discarded"));
+    }
     if old.position >= new.position {
         return Err(Issue::new(
             1,
@@ -978,7 +981,7 @@ fn carry_conditions(
     new: PatchSet,
 ) -> impl Fn(&Review<'_>) -> Result<()> + '_ {
     move |review| {
-        if old.position + 1 != new.position {
+        if review.subject.previous(new).map(|p| p.head) != Some(old.head) {
             return Err(Issue::new(
                 1,
                 "carry-not-adjacent",
@@ -1040,7 +1043,7 @@ fn auto_carry(ctx: &Ctx, cid: &str, mode: Msg) -> Result<Option<Value>> {
     let subject = versions::resolve(ctx, Some(&format!("change:{cid}")))?;
     require_open(&subject)?;
     let new = subject.current(None)?;
-    let Some(old) = subject.versions.iter().rev().nth(1).copied() else {
+    let Some(old) = subject.previous(new) else {
         return Ok(None);
     };
     let history = store::read(&ctx.repo, cid, store::tip(ctx, cid)?)?;
@@ -1475,10 +1478,15 @@ fn render_body(doc: &Value) -> String {
             }
             for version in subject["versions"].as_array().into_iter().flatten() {
                 lines.push(format!(
-                    "  PS {} {} {}",
+                    "  PS {} {} {}{}",
                     version["ps"],
                     text(version, "head"),
-                    text(version, "verdict")
+                    text(version, "verdict"),
+                    if version["state"] == "discarded" {
+                        " (discarded)"
+                    } else {
+                        ""
+                    }
                 ));
                 for vote in version["reviewer_votes"].as_array().into_iter().flatten() {
                     lines.push(format!(
@@ -2412,9 +2420,13 @@ pub(super) fn status_row(
         }
     }
     if phase == "awaiting-re-review" {
-        if let [.., earlier, current] = subject.versions.as_slice() {
+        if let Some((current, earlier)) = subject
+            .versions
+            .last()
+            .and_then(|current| subject.previous(*current).map(|earlier| (current, earlier)))
+        {
             if matches!(
-                review.overview(*earlier).assessment.verdict,
+                review.overview(earlier).assessment.verdict,
                 "clear" | "clear-carried"
             ) {
                 blocker = Some((
@@ -2468,8 +2480,7 @@ fn status(ctx: &Ctx, review: &Review<'_>) -> Result<Value> {
         for row in &view.rows {
             if let Some(vote) = row["votes"].get("Code-Review") { votes.insert("Code-Review".to_owned(),vote.clone()); }
         }
-        let carry_over = if view.assessment.verdict == "no-review" && review.subject.versions.len() > 1 {
-            let from = review.subject.versions[review.subject.versions.len()-2];
+        let carry_over = if let Some(from) = review.subject.previous(ps).filter(|_| !ps.discarded && view.assessment.verdict == "no-review") {
             let prior = review.overview(from);
             match (prior.assessment.verdict, review.effective_base(from), review.effective_base(ps)) {
                 ("clear"|"clear-carried", Some(a), Some(b)) if !prior.blocking() && prior.assessment.depth < crate::review::MAX_LINKS => {

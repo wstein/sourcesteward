@@ -713,10 +713,10 @@ fn newest_patch_set(fx: &crate::common::Fx, id: &str) -> Value {
         .collect();
     assert_eq!(
         numbers,
-        if versions.len() == 1 {
-            vec![1]
+        if versions.len() == 2 {
+            vec![2, 1]
         } else {
-            vec![1, 3]
+            vec![2, 1, 3]
         },
         "{status}"
     );
@@ -1019,7 +1019,15 @@ fn legacy_numbers_are_frozen_before_discarding_two_more_heads() {
         }
         json(&fx.path, &["repair", &id, "--discard-head", &head], 0);
         let status = by(&fx, "author-1", &["review", "status", &id], 0);
-        assert_eq!(status["subjects"][0]["versions"][0]["ps"], 1, "{status}");
+        assert_eq!(
+            status["subjects"][0]["versions"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["ps"],
+            1,
+            "{status}"
+        );
     }
 }
 
@@ -1081,4 +1089,140 @@ fn the_review_of_the_kept_head_survives_a_discard_of_an_entire_line() {
     let current = versions.last().unwrap();
     assert_eq!(current["ps"], 1, "{status}");
     assert_eq!(current["verdict"], "clear", "{status}");
+}
+
+#[test]
+fn discard_review_lists_the_discussion_and_reserves_the_number() {
+    let (fx, id, ws, first, second) = two_beside();
+    clear(&fx, &id, &second);
+    json(&fx.path, &["repair", &id, "--discard-head", &second], 0);
+    let status = by(&fx, "author-1", &["review", "status", &id], 0);
+    let versions = &status["subjects"][0]["versions"];
+    assert_eq!(versions[0]["head"], second, "{status}");
+    assert_eq!(versions[0]["state"], "discarded");
+    assert_eq!(versions[0]["votes"]["Code-Review"], 2);
+    assert_eq!(versions[1]["head"], first);
+    assert_eq!(versions[1]["ps"], 1);
+    assert_eq!(status["subjects"][0]["orphaned"], serde_json::json!([]));
+    let refused = by(&fx, "author-1", &["review", "start", &id, "--ps", "2"], 1);
+    assert_eq!(refused["code"], "discarded");
+    own(&ws, "third", "3\n", "third");
+    json(&fx.path, &["save", &id], 0);
+    let saved = by(&fx, "author-1", &["review", "start", &id], 0);
+    assert!(
+        saved["summary"].as_str().unwrap().ends_with("ps=3"),
+        "{saved}"
+    );
+}
+
+fn discard_with_finding(saved: bool) -> (crate::common::Fx, String, String, String) {
+    let (fx, id, _, first, second) = two_beside();
+    let (gone, kept, file, ps) = if saved {
+        (second, first, "second", "2")
+    } else {
+        (first, second, "first", "1")
+    };
+    by(&fx, "author-1", &["review", "start", &id, "--ps", ps], 0);
+    by(
+        &fx,
+        "rev-2",
+        &[
+            "review",
+            "comment",
+            "--head",
+            &gone,
+            "--file",
+            file,
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Please revise",
+        ],
+        0,
+    );
+    json(&fx.path, &["repair", &id, "--discard-head", &gone], 0);
+    (fx, id, gone, kept)
+}
+
+#[test]
+fn discard_review_keeps_the_blocker_on_the_current_head_and_allows_resolution() {
+    for saved in [false, true] {
+        let (fx, id, gone, kept) = discard_with_finding(saved);
+        let status = by(&fx, "author-1", &["review", "status", &id], 0);
+        let versions = status["subjects"][0]["versions"].as_array().unwrap();
+        let current = versions.last().unwrap();
+        assert_eq!(current["head"], kept, "{status}");
+        assert_eq!(current["blocking_open"], true, "{status}");
+        assert_eq!(current["open_findings"][0]["head"], gone);
+        assert_eq!(
+            current["open_findings"][0]["carried_from_ps"],
+            if saved { 2 } else { 1 }
+        );
+        by(
+            &fx,
+            "author-1",
+            &[
+                "review",
+                "resolve",
+                "--head",
+                &gone,
+                "c1",
+                "--resolved",
+                "--by-head",
+                &kept,
+            ],
+            0,
+        );
+        let done = by(&fx, "author-1", &["review", "status", &id], 0);
+        let versions = done["subjects"][0]["versions"].as_array().unwrap();
+        assert_eq!(versions.last().unwrap()["blocking_open"], false, "{done}");
+    }
+}
+
+#[test]
+fn discard_review_a_kept_clear_cannot_land_over_an_open_blocker() {
+    let (fx, id, _, first, second) = two_beside();
+    clear(&fx, &id, &second);
+    by(&fx, "author-1", &["review", "start", &id, "--ps", "1"], 0);
+    by(
+        &fx,
+        "rev-2",
+        &[
+            "review",
+            "comment",
+            "--head",
+            &first,
+            "--file",
+            "first",
+            "--line",
+            "1",
+            "--severity",
+            "blocking",
+            "--text",
+            "Please revise",
+        ],
+        0,
+    );
+    json(&fx.path, &["repair", &id, "--discard-head", &first], 0);
+    let base = git(&fx.path, &["rev-parse", "main"]);
+    git(&fx.path, &["branch", "target", "main"]);
+    let refused = json(
+        &fx.path,
+        &[
+            "land",
+            &id,
+            "--reviewed",
+            "--into",
+            "refs/heads/target",
+            "--expect-head",
+            &second,
+            "--expect-target",
+            &base,
+        ],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "review-required", "{refused}");
+    assert_eq!(git(&fx.path, &["rev-parse", "target"]), base);
 }

@@ -1259,6 +1259,7 @@ fn a_clear_carries_from_the_previous_live_patch_set_across_a_number_gap() {
     change(&fx.path, &["repair", &id, "--discard-head", &second], 0);
     let target = advance(&fx, "upstream", "one\n");
     let report = prepare(&fx, "terra-1", &id, &first, &target);
-    assert_carried(&fx, &id, &report, &first, 1);
-    assert_eq!(version(&fx, &id, 1)["ps"], 3);
+    assert_eq!(version(&fx, &id, 0)["state"], "discarded");
+    assert_carried(&fx, &id, &report, &first, 2);
+    assert_eq!(version(&fx, &id, 2)["ps"], 3);
 }
