@@ -1279,3 +1279,11 @@ fn older_carry_compares_its_own_predecessor() {
     assert_eq!(carry["possible"], true, "{carry}");
     assert_eq!(carry["from"], first);
 }
+#[test]
+fn withdrawn_request_leaves_an_open_change_not_requested() {
+    let fx = lines_fixture();
+    let (id, _, _) = cleared(&fx);
+    review(&fx.path, "terra-1", &["abandon", &id], 0);
+    let row = &review(&fx.path, "terra-1", &["status", &id], 0)["subjects"][0];
+    assert_eq!(row["phase"], "not-requested");
+}

@@ -2299,7 +2299,7 @@ fn phase_with_dependency(
     };
     let view = review.overview(ps);
     if view.state == "abandoned" {
-        return Ok("abandoned");
+        return Ok("not-requested");
     }
     if view.assessment.verdict == "unknown" {
         return Err(Issue::incomplete("unknown review phase"));
