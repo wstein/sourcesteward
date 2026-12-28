@@ -4,6 +4,10 @@ use stw_model::*;
 #[test]
 fn files_match() {
     for (name, expected) in schema::files() {
+        assert_eq!(
+            expected["$id"],
+            format!("https://wstein.github.io/sourcesteward/schema/{name}")
+        );
         let expected = format!("{}\n", serde_json::to_string_pretty(&expected).unwrap());
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("schema")

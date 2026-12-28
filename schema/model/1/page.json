@@ -4,6 +4,7 @@
       "type": "string"
     }
   },
+  "$id": "https://wstein.github.io/sourcesteward/schema/model/1/page.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "items": {

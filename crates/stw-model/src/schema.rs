@@ -65,4 +65,13 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("model/1/page.json", generate::<Page<Repo>>(false)),
         ("cli/5/ci.json", ci(false)),
     ]
+    .into_iter()
+    .map(|(name, mut schema)| {
+        schema["$id"] = json!(format!(
+            "https://wstein.github.io/sourcesteward/schema/{name}"
+        ));
+        schema.sort_all_objects();
+        (name, schema)
+    })
+    .collect()
 }
