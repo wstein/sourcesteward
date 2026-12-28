@@ -35,6 +35,10 @@ fn on(id: &str, source: &str) -> Value {
 fn rewrite(fx: &Fx, id: &str, edit: impl FnOnce(&mut Vec<Value>)) {
     let mut meta = record(fx, id);
     edit(meta["facts"].as_array_mut().unwrap());
+    replace_meta(fx, id, meta);
+}
+
+fn replace_meta(fx: &Fx, id: &str, meta: Value) {
     let file = fx.path.join(".git/rewritten-meta");
     fs::write(&file, meta.to_string()).unwrap();
     let blob = git(&fx.path, &["hash-object", "-w", file.to_str().unwrap()]);
@@ -659,6 +663,47 @@ fn a_link_undo_resumes_with_the_later_label() {
         super::local_review_autocarry::run(&fx.path, "terra-1", &["redo"], 0);
         assert_eq!(follows(&fx, &b), branch("refs/heads/side", "recorded"));
     }
+}
+
+#[test]
+fn a_link_undo_refuses_a_change_outside_the_facts() {
+    let fx = fixture();
+    let (_, first) = saved(&fx, "lower", None);
+    git(&fx.path, &["branch", "side", &first]);
+    let (b, _) = saved(&fx, "upper", Some(&first));
+    let moved = change(&fx.path, &["restack", &b, "--onto", "side"], 0);
+    let mut meta = record(&fx, &b);
+    meta["extra"] = json!("keep this field");
+    replace_meta(&fx, &b, meta.clone());
+    let refused = super::local_review_autocarry::run(
+        &fx.path,
+        "terra-1",
+        &["undo", moved["operation"].as_str().unwrap()],
+        1,
+    );
+    assert_eq!(refused["error"]["code"], "moved-since", "{refused}");
+    assert_eq!(record(&fx, &b), meta);
+}
+
+#[test]
+fn a_link_undo_refuses_a_forged_target_even_when_the_blob_exists() {
+    let (fx, _, b) = interrupted_link_undo("after-prepare");
+    let (file, mut undo) = link_undo_record(&fx);
+    let before = reference(&fx, &b, "meta");
+    // A real blob of this change, but restoring it would discard the later label.
+    let target = fx
+        .path
+        .join(".git/stw/journal")
+        .join(format!("{}.refs.json", undo["undo_of"].as_str().unwrap()));
+    let doc: Value = serde_json::from_slice(&fs::read(target).unwrap()).unwrap();
+    let wrong = doc["refs"][0]["before"].as_str().unwrap();
+    assert_eq!(git(&fx.path, &["cat-file", "-t", wrong]), "blob");
+    assert_ne!(undo["refs"][0]["after"], wrong);
+    undo["refs"][0]["after"] = json!(wrong);
+    fs::write(&file, undo.to_string()).unwrap();
+    let refused = super::local_review_autocarry::run(&fx.path, "terra-1", &["undo"], 1);
+    assert_eq!(refused["error"]["code"], "damaged-record", "{refused}");
+    assert_eq!(reference(&fx, &b, "meta"), before);
 }
 
 #[test]
