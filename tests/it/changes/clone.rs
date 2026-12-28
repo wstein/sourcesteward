@@ -42,7 +42,13 @@ fn clone_json(dir: &Path, args: &[&str]) -> (i32, Value) {
     let mut args = args.to_vec();
     args.push("--json");
     let (code, out, err) = clone(dir, &args);
-    let doc = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out:?} {err:?}"));
+    let doc: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out:?} {err:?}"));
+    assert_eq!(doc["schema_version"], 5, "{doc}");
+    assert_eq!(doc["command"], "clone");
+    jsonschema::validator_for(&stw_model::schema::setup_output("clone", true))
+        .unwrap()
+        .validate(&doc)
+        .unwrap();
     (code, doc)
 }
 
@@ -59,14 +65,26 @@ fn a_clone_brings_the_data_records_in_and_excludes_the_worktrees_directory() {
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "out"]);
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["updated"], json!(["backlog/B-1"]), "{doc}");
+    assert_eq!(doc["outcome"], "done");
+    assert_eq!(doc["writes"], json!(["clone"]));
+    let item = &doc["data"]["items"][0];
+    assert_eq!(item["repo"], ".");
+    assert_eq!(item["dry_run"], false);
+    assert_eq!(item["changes"], json!([]));
+    assert_eq!(item["dir"]["path"], "out");
+    assert!(doc.get("dir").is_none());
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["backlog/B-1"]),
+        "{doc}"
+    );
     let out = work.path().join("out");
     assert!(out.join("a").is_file(), "the work tree is checked out");
     let (_, doc) = data(&out, &["read", "backlog", "B-1"], "");
-    assert_eq!(doc["events"], json!([{"n": 1}]));
+    assert_eq!(doc["data"]["events"], json!([{"n": 1}]));
     let (_, doc) = data(&out, &["list"], "");
     assert_eq!(
-        doc["records"].as_array().unwrap().len(),
+        doc["data"]["items"].as_array().unwrap().len(),
         1,
         "no local record: {doc}"
     );
@@ -104,8 +122,12 @@ fn the_directory_defaults_to_the_name_of_the_remote_and_the_remote_name_follows_
     assert_eq!(code, 0, "{doc}");
     let out = work.path().join("origin");
     assert!(out.join("a").is_file(), "{doc}");
-    assert_eq!(doc["remote"], "up", "{doc}");
-    assert_eq!(doc["updated"], json!(["decisions/D-1"]), "{doc}");
+    assert_eq!(doc["data"]["items"][0]["remote"], "up", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["decisions/D-1"]),
+        "{doc}"
+    );
     assert_eq!(git(&out, &["remote"]), "up");
 }
 
@@ -118,17 +140,25 @@ fn a_depth_clone_warns_that_the_data_records_may_be_incomplete() {
     let url = format!("file://{}", bare.display());
     let (code, doc) = clone_json(work.path(), &["--depth", "1", &url, "shallow"]);
     assert_eq!(code, 0, "{doc}");
-    let warnings = doc["warnings"].to_string();
+    let warnings = doc["data"]["items"][0]["warnings"].to_string();
     assert!(
         warnings.contains("--depth") && warnings.contains("incomplete"),
         "{doc}"
     );
     let out = work.path().join("shallow");
     assert_eq!(git(&out, &["rev-parse", "--is-shallow-repository"]), "true");
-    assert_eq!(doc["updated"], json!(["backlog/B-2"]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["backlog/B-2"]),
+        "{doc}"
+    );
     // a full clone has no warning
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "full"]);
-    assert_eq!((code, &doc["warnings"]), (0, &json!([])), "{doc}");
+    assert_eq!(
+        (code, &doc["data"]["items"][0]["warnings"]),
+        (0, &json!([])),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -177,7 +207,7 @@ fn a_shallow_since_clone_names_the_warning() {
     let url = format!("file://{}", bare.display());
     let (code, doc) = clone_json(work.path(), &["--shallow-since", "1970-01-01", &url, "out"]);
     assert_eq!(code, 0, "{doc}");
-    let warnings = doc["warnings"].to_string();
+    let warnings = doc["data"]["items"][0]["warnings"].to_string();
     assert!(
         warnings.contains("--shallow-since") && warnings.contains("incomplete"),
         "{doc}"
@@ -196,6 +226,12 @@ fn an_existing_directory_is_an_error_as_with_git_and_stays_as_it_was() {
     assert!(err.contains("already exists"), "{err}");
     assert_eq!(std::fs::read_to_string(taken.join("mine")).unwrap(), "x");
     assert!(!taken.join(".git").exists());
+    let (rc, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "taken"]);
+    assert_ne!(rc, 0);
+    assert_eq!(doc["outcome"], "refused");
+    assert!(doc["data"].is_null());
+    assert_eq!(doc["writes"], json!([]));
+    assert_eq!(doc["error"]["code"], "clone-failed");
 }
 
 #[test]
@@ -209,6 +245,11 @@ fn a_failed_data_fetch_keeps_the_clone_and_names_the_way_to_catch_up() {
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "kept"]);
     assert_ne!(code, 0, "{doc}");
+    assert_eq!(doc["outcome"], "failed");
+    assert_eq!(doc["writes"], json!(["clone"]));
+    assert_eq!(doc["data"]["items"][0]["dir"]["path"], "kept");
+    assert_eq!(doc["error"]["repo"], ".");
+    assert_eq!(doc["error"]["next"][0]["command"], "stw data fetch -C kept");
     assert_eq!(doc["error"]["code"], "data-fetch-failed", "{doc}");
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(message.contains("stw data fetch"), "{message}");
@@ -249,8 +290,16 @@ fn a_clone_reports_a_skipped_legacy_record_and_keeps_other_records() {
     let work = tempfile::tempdir().unwrap();
     let (code, doc) = clone_json(work.path(), &[bare.to_str().unwrap(), "out"]);
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["updated"], json!(["backlog/SMALL"]), "{doc}");
-    assert_eq!(doc["oversized"], json!(["backlog/LARGE"]), "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["updated"],
+        json!(["backlog/SMALL"]),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["data"]["items"][0]["oversized"],
+        json!(["backlog/LARGE"]),
+        "{doc}"
+    );
     let (code, text, err) = clone(work.path(), &[bare.to_str().unwrap(), "text"]);
     assert_eq!(code, 0, "{text} {err}");
     assert!(

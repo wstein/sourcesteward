@@ -48,6 +48,12 @@ reachable through the task history. Source branch, index, and files are left as
 they were. If the command stops around publication, `worktree inspect` reports
 the checkpoint currently selected by the task ref.
 
+With `--json`, these commands use schema 5. Checkpoint and resume put one
+repository result under `data.items[0]`; inspect puts its result under `data`.
+For a checkpoint plan, save `data.items[0].plan` and pass that object to
+`--apply-plan`. Refusals have null data. A failure after a write began carries
+the known partial result and reports the writes in the envelope.
+
 `worktree retirement-plan --task NAME --json` compares the current HEAD,
 index, and worktree with the task's published checkpoint. It reports staged
 differences, worktree differences (including uncaptured untracked files), ignored
@@ -207,7 +213,11 @@ configuration, hook, `user.*`, `credential.*` or `safe.directory`).
 Passed through to `git clone`: `--depth`, `--shallow-since`, `--shallow-exclude`, `--single-branch`,
 `--no-single-branch`, `-b/--branch`, `-o/--origin`, `--filter`, `--no-tags`. Other options are a usage error (exit 2).
 `--depth` and `--shallow-*` print a warning (`warnings` in `--json`): the data records may be incomplete.
-`-C PATH` runs as if started in PATH; `--json` prints one object (`dir`, `remote`, `updated`, `oversized`, `warnings`).
+`-C PATH` runs as if started in PATH. [`stw clone --json`](../schema/cli/5/clone.json) puts the checkout in
+`data.items[0]`. Its `repo` is the new repository root (`.`). `dir.path` locates it from the workspace
+or starting directory, alongside `remote`, `updated`, `oversized` and `warnings`. If Git created the clone
+and the data fetch fails, the result is `failed`. The item stays in `data`, `writes` includes `clone`,
+and `error.next` gives the fetch command for that checkout.
 
 Data records each have a limit of 1 MiB (1,048,576 bytes), the sum of canonical event blob sizes in the record.
 `stw data append` refuses an event that would exceed this limit before writing the record. `stw data fetch` skips

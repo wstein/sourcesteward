@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use serde_json::json;
+use stw_model::setup::{Cloned, Clones};
+use stw_model::{Envelope, Error, FilePath, Next, Outcome, Repo};
 
 use super::report::{render_report, Report};
 use super::{data, Ctx, Refusal, Result};
@@ -60,7 +61,54 @@ pub(crate) struct CloneArgs {
 
 pub(crate) fn run(args: CloneArgs) -> u8 {
     let json = args.json;
-    render_report("clone", json, execute(args))
+    let mut cloned = None;
+    let result = execute(args, &mut cloned);
+    if !json {
+        return render_report("clone", false, result);
+    }
+    // Git owns the checkout once clone succeeds, including when a later fetch fails.
+    let mut doc = Envelope {
+        schema_version: 5,
+        command: "clone".into(),
+        outcome: Outcome::Done,
+        writes: vec![],
+        operation: None,
+        next: vec![],
+        notices: vec![],
+        error: None,
+        data: cloned.map(|item| Clones { items: vec![item] }),
+    };
+    let status = match result {
+        Ok(done) => {
+            doc.writes = done.writes.into_iter().map(String::from).collect();
+            crate::error::exit::OK
+        }
+        Err(r) => {
+            doc.outcome = if doc.data.is_some() || r.failed {
+                Outcome::Failed
+            } else {
+                Outcome::Refused
+            };
+            doc.writes = r.writes.into_iter().map(String::from).collect();
+            doc.error = Some(Error {
+                code: r.code.into(),
+                message: r.message,
+                next: vec![Next {
+                    command: r.next,
+                    why: if doc.data.is_some() {
+                        "fetch the records in the existing clone"
+                    } else {
+                        "check the clone arguments"
+                    }
+                    .into(),
+                }],
+                repo: doc.data.as_ref().map(|d| d.items[0].repo.clone()),
+            });
+            r.exit
+        }
+    };
+    crate::output::print_report(&doc);
+    status
 }
 
 fn text(value: &str, what: &str) -> Result<CloneText> {
@@ -73,7 +121,7 @@ fn text(value: &str, what: &str) -> Result<CloneText> {
     })
 }
 
-fn execute(args: CloneArgs) -> Result<Report> {
+fn execute(args: CloneArgs, cloned: &mut Option<Cloned>) -> Result<Report> {
     if let Some(dir) = &args.directory {
         std::env::set_current_dir(dir).map_err(|e| {
             Refusal::usage(
@@ -156,26 +204,35 @@ fn execute(args: CloneArgs) -> Result<Report> {
         })?;
     let mut report = Report::new("done");
     report.writes = vec!["clone"];
-    report.field("dir", json!(target.display().to_string()));
-    report.field("remote", json!(remote));
-    let ctx = Ctx::open(&target).map_err(|r| after_clone(r.message, &name, &warnings))?;
+    let item = cloned.insert(Cloned {
+        repo: Repo(".".into()),
+        dry_run: false,
+        changes: vec![],
+        dir: FilePath::new(&crate::repo::top_level(&cwd).unwrap_or(cwd), &target),
+        remote: remote.to_owned(),
+        updated: vec![],
+        oversized: vec![],
+        warnings,
+    });
+    let warnings = &item.warnings;
+    let ctx = Ctx::open(&target).map_err(|r| after_clone(r.message, &name, warnings))?;
     let excluded = crate::tidy_apply::ensure_worktrees_excluded(&ctx.repo);
     if let Some(item) = excluded.as_ref().filter(|i| i.action == "failed") {
         return Err(after_clone(
             format!("writing .git/info/exclude failed: {}", item.reason),
             &name,
-            &warnings,
+            warnings,
         ));
     }
     let fetched = data::fetch(&ctx, remote).map_err(|r| {
         after_clone(
             format!("fetch of the data records failed: {}", r.message),
             &name,
-            &warnings,
+            warnings,
         )
     })?;
     report.text = format!("Cloned {} into {}\n", args.url, target.display());
-    for w in &warnings {
+    for w in warnings {
         report.text.push_str(&format!("warning: {w}\n"));
     }
     if fetched.updated.is_empty() {
@@ -190,9 +247,8 @@ fn execute(args: CloneArgs) -> Result<Report> {
     if let Some(note) = fetched.oversized_note() {
         report.text.push_str(&format!("{note}\n"));
     }
-    report.field("updated", json!(fetched.updated));
-    report.field("oversized", json!(fetched.oversized));
-    report.field("warnings", json!(warnings));
+    item.updated = fetched.updated;
+    item.oversized = fetched.oversized;
     Ok(report)
 }
 
@@ -206,7 +262,7 @@ fn after_clone(message: String, name: &str, warnings: &[String]) -> Refusal {
     let mut refusal = Refusal::new(
         "data-fetch-failed",
         text,
-        format!("stw data fetch -C {name}"),
+        format!("stw data fetch -C {}", super::absorb::quoted(name)),
     );
     refusal.writes = vec!["clone"];
     refusal
