@@ -66,6 +66,9 @@ fn onto_target(ctx: &Ctx, change: &Change, onto: Option<&str>) -> Result<Target>
         }
         None => {}
     }
+    if let Some(name) = change.value("target") {
+        return land::target(ctx, Some(name));
+    }
     let mut found: Vec<String> = Vec::new();
     for name in default_names(ctx)? {
         if ctx.reference(&format!("refs/heads/{name}"))?.is_some() && !found.contains(&name) {
@@ -743,8 +746,8 @@ pub(super) fn run(
 /// Keep the entire open stack on one line. The metadata refs move together,
 /// including when the two branch names point to the same commit.
 fn change_target(ctx: &Ctx, root: &Change, name: &str, report: &mut Report) -> Result<()> {
+    use super::{follows, store::LIVE};
     use std::collections::BTreeSet;
-    use super::{follows,store::LIVE};
     let mut ids = BTreeSet::from([root.id.clone()]);
     let mut children = std::collections::BTreeMap::new();
     for cid in ctx.ids(LIVE)? {

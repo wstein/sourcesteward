@@ -354,7 +354,17 @@ pub(super) fn start(
             ..Refusal::failed(format!("git worktree add: {e}"))
         });
     }
-    let recorded = record_start(ctx, &cid, &name, base, rev, &destination, &path, (wi, topic), &who);
+    let recorded = record_start(
+        ctx,
+        &cid,
+        &name,
+        base,
+        rev,
+        &destination,
+        &path,
+        (wi, topic),
+        &who,
+    );
     let change = match recorded {
         Ok(change) => change,
         Err(e) => {
@@ -418,7 +428,16 @@ fn record_start(
         json!({"v": base.to_string(), "why": "start", "rev": rev}),
     );
     change.add_fact("target", json!({"v": destination}));
-    if let Some(target) = follows::at_start(ctx, cid, base) {
+    // the branch below is the target, not the first default branch that also has the base
+    let held = ctx
+        .reference(destination)?
+        .is_some_and(|tip| crate::repo::is_ancestor(&ctx.repo, base, tip).unwrap_or(false));
+    let link = match follows::at_start(ctx, cid, base) {
+        Some(change @ follows::Target::Change(_)) => Some(change),
+        _ if held => Some(follows::Target::Branch(destination.to_owned())),
+        other => other,
+    };
+    if let Some(target) = link {
         change.add_fact(follows::KIND, json!({"v": target.value()}));
     }
     meta::record(&mut change, wi, topic);

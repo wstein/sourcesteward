@@ -93,6 +93,9 @@ fn discover(ctx: &Ctx, cid: &str, onto: Option<&str>) -> Result<Stack> {
                     ));
                 }
                 None => {
+                    if let Some(name) = ctx.load(&cursor)?.value("target") {
+                        break name.to_string();
+                    }
                     let mut choices = Vec::new();
                     for name in super::defaults::default_names(ctx)? {
                         if ctx.reference(&format!("refs/heads/{name}"))?.is_some()
