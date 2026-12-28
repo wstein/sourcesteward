@@ -364,6 +364,54 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
   fetches it (a `git push --mirror` would copy every ref). Nothing expires or is
   deleted. An older `stw` ignores the category.
 
+### Wake a recipient with unread messages
+
+A user can ask a local program to notify an agent. The program and its fixed arguments
+come from `$XDG_CONFIG_HOME/stw/wake.json`, or `~/.config/stw/wake.json` if the variable
+is unset or empty. For example, put the following in a private user file, replacing the
+path with a program you own:
+
+```json
+{"commands":{"worker":["/home/me/.local/bin/notify-worker","inbox"]}}
+```
+
+```sh
+stw message wake --as worker --dry-run
+stw message wake --as worker --once --minutes 0 --json
+# The root name is the basename of its checkout.
+stw message wake --as worker --root /path/to/workspace --repo workspace --repo projects/tool
+```
+
+Choose the recipient explicitly or use `STW_ACTOR` or `STW_AGENT`. Without a repository
+selection the command checks the current repository. Each pass reads local unread
+messages for that recipient, including matching broadcasts. The messages stay unread.
+A wake grants no authority. The recipient checks its own inbox and applies its owner's rules.
+
+The executable must be absolute. Keep it and the configuration outside checkouts, with
+write access restricted to the user. Both must be regular files with one hard link. SourceSteward calls the program directly with the
+configured arguments, in the configuration directory, with standard input closed. It
+provides no message content, sender, subject or repository name. The program handles its
+own session selection and fixed notification text. Its output stays private. A missing
+entry or invalid program stops the watcher before it reserves a call.
+
+By default, the command polls every 30 seconds (`--interval`). Once the oldest new unread
+message reaches five minutes (`--minutes`), a single call covers all new unread messages.
+Each still unread message gets one more call 30 minutes after the first
+(`--again-minutes`), batched with any other calls due then. Both calls count against
+the limit of four attempts in a rolling hour (`--max-per-hour`). A nonzero exit consumes
+one attempt and allows a retry on the next pass. After a timeout of 120 seconds delivery
+is uncertain, so the reservation stands. When a store cannot be read, other stores can
+still trigger a call and the command reports the incomplete pass.
+
+Use `--once` for one pass, `--dry-run` for a read-only preview. Either accepts `--json`.
+The private directory `$XDG_STATE_HOME/stw-wake/<recipient>` (default
+`~/.local/state/stw-wake/<recipient>`) holds the lock and the state shared by all
+repositories for that recipient. Keep the directory at mode 0700. Stop the old watcher
+before switching. The command accepts existing reservations in `state.json`; messages
+covered before repeats were tracked retain their coverage. If the file is damaged,
+repair it before restarting to avoid duplicate calls.
+
+
 ## GitHub reads for review and readiness (internal API)
 
 `stw::github::reads` (`stw status --review` uses `issue_comments`): `Client::issue_comments`, `pr_reviews`, `check_runs`, `commit_statuses`. Every request is counted in the stats (`stw status --stats`) and none starts after the `--timeout`.

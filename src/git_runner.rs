@@ -4,7 +4,11 @@
 //! ssh and local-path remotes, `range-diff` and conflict resolution in a worktree. `tests/it/git_operations/no_binaries.rs`
 //! allows a process to be started in this file and nowhere else.
 //!
-//! Rules of every call:
+//! The other fixed-vector adapter here is message wake (WI-0103): a program and literal
+//! arguments from user configuration, with its own environment and working directory.
+//! It reuses only the bounded child lifetime and pipe handling.
+//!
+//! Rules of every Git call:
 //! - The argument vector is fixed in code (`Op`); no free text is ever part of it. The repository is named
 //!   explicitly with `-C <absolute directory>` (and is the working directory of the child); an empty,
 //!   relative or missing path is refused, the process working directory is never used.

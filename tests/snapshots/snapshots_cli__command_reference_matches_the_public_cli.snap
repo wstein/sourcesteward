@@ -4016,6 +4016,7 @@ Short messages between agents, kept in this repository (data, never approvals)
 Usage: stw message [OPTIONS] <COMMAND>
 
 Commands:
+  wake  Run a fixed user command for unread messages without marking them as read
   send  Changes the repository: send a message (data for its reader, never an approval)
   list  Reads messages: the unread ones for this agent, or all messages of the repository
   wait  Wait for matching unread messages and print them without marking them as read
@@ -4030,7 +4031,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+          Repository of the workspace, repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4049,6 +4050,63 @@ The sender and reader is --as or STW_ACTOR. --to takes an agent id, `all`, or a 
 agent id that starts with `codex-`); a broadcast never reaches its own sender. Every agent has its own read marks.
 Unread messages are also listed by `stw review inbox` and reported by `stw watch --changes` (message-posted).
 Messages are kept in refs/stw/data/messages/ and stay local: `stw push --data` never sends them. They are not deleted.
+
+For AI agents: https://wstein.github.io/sourcesteward/agents/
+```
+
+## `stw message wake`
+
+```text
+Run a fixed user command for unread messages without marking them as read
+
+Usage: stw message wake [OPTIONS]
+
+Options:
+      --as <AGENT>
+          Recipient of the fixed user command [default: STW_ACTOR or STW_AGENT]
+
+          [alias: --recipient]
+
+      --minutes <MINUTES>
+          Minimum age of the oldest new unread message in minutes
+
+          [default: 5]
+
+      --again-minutes <AGAIN_MINUTES>
+          Minutes after the first call before a single repeat
+
+          [default: 30]
+
+      --interval <INTERVAL>
+          Seconds between polls
+
+          [default: 30]
+
+      --max-per-hour <MAX_PER_HOUR>
+          Maximum calls, including failed attempts, in a rolling hour
+
+          [default: 4]
+
+      --json
+          Print one JSON object instead of text
+
+      --once
+          Check once and exit
+
+  -C <PATH>
+          Run as if stw had been started in PATH
+
+      --dry-run
+          Report one decision without running a program or writing state
+
+      --repo <NAME>
+          Repository of the workspace, repeatable for wake [default: current repository]
+
+      --root <PATH>
+          Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 For AI agents: https://wstein.github.io/sourcesteward/agents/
 ```
@@ -4083,7 +4141,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+          Repository of the workspace, repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4130,7 +4188,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+          Repository of the workspace, repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4180,7 +4238,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+          Repository of the workspace, repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
@@ -4228,7 +4286,7 @@ Options:
           Run as if stw had been started in PATH
 
       --repo <NAME>
-          Repository of the workspace (name as printed by stw) [default: that of the current directory]
+          Repository of the workspace, repeatable for wake [default: current repository]
 
       --root <PATH>
           Workspace root [default: repository or superproject of the current directory, else $STW_ROOT]
