@@ -913,8 +913,18 @@ pub(in crate::change) fn inspect(
     let model_error = |e: serde_json::Error| crate::error::Error::repository(e.to_string());
     match command {
         "change show" => {
-            let change = read_change(ctx, text(&fields["change"], "id"))
+            let mut change = read_change(ctx, text(&fields["change"], "id"))
                 .map_err(|why| crate::error::Error::repository(why.message))?;
+            if fields["change"].get("address").is_some() {
+                let head = text(&fields["change"], "head");
+                change.head = CommitId(head.into());
+                change.base = CommitId(string(&fields["change"], "base"));
+                change.current = change
+                    .patch_sets
+                    .iter()
+                    .find(|ps| ps.head.0 == head)
+                    .map(|ps| ps.id.clone());
+            }
             let lookup = fields.get("lookup").map(|entry| wire::Lookup {
                 query: string(entry, "query"),
                 commit: CommitId(string(entry, "commit")),

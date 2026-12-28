@@ -70,8 +70,23 @@ pub(super) fn diff(
     raw: bool,
     paths: Vec<String>,
 ) -> Result<Report> {
-    let change = saved(ctx, id)?;
-    require_recorded_head(&change)?;
+    let change = match id.map(address::parse).transpose()?.flatten() {
+        Some(address) => address::read(ctx, &address)?,
+        None => match id.map(|s| address::branch(ctx, s)).transpose()?.flatten() {
+            Some(head) => {
+                let found = lookup::locate(ctx, &head.to_string())?;
+                let mut change = ctx.load(&found.change)?;
+                require_recorded_head(&change)?;
+                change.head = head;
+                change
+            }
+            None => {
+                let change = saved(ctx, id)?;
+                require_recorded_head(&change)?;
+                change
+            }
+        },
+    };
     use std::io::IsTerminal;
     if raw && std::io::stdout().is_terminal() {
         return Err(Refusal::usage(

@@ -672,6 +672,12 @@ fn current_marker_selects_an_earlier_saved_range_without_renumbering() {
     assert_eq!(current["current"], format!("{id}/1"), "{viewed}");
     assert_eq!(current["head"], first);
     assert_eq!(current["patch_sets"][1]["head"], latest);
+    for suffix in ["/latest", "/2"] {
+        let explicit = change(&fx.path, &["show", &format!("{id}{suffix}")], 0);
+        assert_eq!(explicit["data"]["change"]["head"], latest);
+    }
+    let prior = change(&fx.path, &["show", &format!("{id}/-1")], 0);
+    assert_eq!(prior["data"]["change"]["head"], first);
     let diff = super::change::stw(&fx.path, &["diff", &id]);
     assert!(diff.status.success(), "{diff:?}");
     let body = String::from_utf8(diff.stdout).unwrap();
@@ -1080,11 +1086,12 @@ fn patch_address_review_head_belongs_to_the_named_change() {
     let reason = fx.path.join("why");
     fs::write(&reason, "Reviewed first patch").unwrap();
     let address = format!("{id}/-1");
-    review(
+    let posted = review(
         &fx.path,
         "sol-9",
         &[
             "post",
+            "--historical",
             "--head",
             &address,
             "--vote",
@@ -1094,7 +1101,74 @@ fn patch_address_review_head_belongs_to_the_named_change() {
         ],
         0,
     );
+    assert_eq!(posted["entry"]["head"], first, "{posted}");
+    assert!(
+        posted["entry"]["line"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("Review: CLEAR head={first} ")),
+        "{posted}"
+    );
     let viewed = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
     assert_eq!(viewed["data"]["change"]["head"], first);
     assert_ne!(git(&ws, &["rev-parse", "HEAD"]), first);
+}
+
+#[test]
+fn patch_address_escapes_a_branch_collision_and_reads_landed_work() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let branch = format!("refs/heads/{id}/1");
+    git(&fx.path, &["update-ref", &branch, &latest]);
+    let selected = change(&fx.path, &["show", &format!("{id}/1")], 0);
+    assert_eq!(selected["data"]["change"]["head"], first);
+    let named = change(&fx.path, &["show", &branch], 0);
+    assert_eq!(named["data"]["lookup"]["commit"], latest);
+    let diff = super::change::stw(&fx.path, &["diff", &branch]);
+    assert!(diff.status.success(), "{diff:?}");
+    assert!(String::from_utf8(diff.stdout).unwrap().contains("two.txt"));
+
+    git(&fx.path, &["checkout", "-q", "--detach"]);
+    change(&fx.path, &["land", &id], 0);
+    let landed = change(&fx.path, &["show", &format!("{id}/landed")], 0);
+    assert_eq!(landed["data"]["change"]["head"], latest);
+}
+
+#[test]
+fn patch_address_review_requires_a_saved_patch_and_a_matching_change() {
+    let fx = fixture();
+    let (id, _, _) = two_saved(&fx);
+    let (other, _, _) = two_saved(&fx);
+    let missing = change(&fx.path, &["show", &format!("{id}/reviewed")], 1);
+    assert_eq!(missing["error"]["code"], "no-clear");
+    for (selector, code) in [("/1^", "not-a-version"), ("/99", "not-a-version")] {
+        let failure = review(
+            &fx.path,
+            "sol-9",
+            &[
+                "post",
+                "--head",
+                &format!("{id}{selector}"),
+                "--vote",
+                "Code-Review=+1",
+            ],
+            1,
+        );
+        assert_eq!(failure["code"], code, "{failure}");
+    }
+    let mismatch = review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            &other,
+            "--head",
+            &format!("{id}/1"),
+            "--vote",
+            "Code-Review=+1",
+        ],
+        2,
+    );
+    assert_eq!(mismatch["code"], "head-not-in-change", "{mismatch}");
 }

@@ -2,6 +2,7 @@
 //! `spikes/stw/change`: `start`, `save`, the overview, `list` and `show`; stage 2: `land`, `publish`,
 //! `abandon` and `reopen`. Names and output follow the accepted command line design (D-20261214-09).
 mod absorb;
+mod address;
 mod args;
 pub(crate) mod author;
 pub(crate) mod autostash;

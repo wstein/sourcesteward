@@ -403,19 +403,30 @@ pub(super) fn overview(
 }
 
 pub(super) fn show(ctx: &Ctx, typed: &str, json: bool) -> Result<Report> {
-    let found = match lookup::classify(typed)? {
-        lookup::Query::Id => None,
-        lookup::Query::Hash(hex) => Some(lookup::locate(ctx, &hex)?),
+    let address = address::parse(typed)?;
+    let found = if let Some(head) = address::branch(ctx, typed)? {
+        Some(lookup::locate(ctx, &head.to_string())?)
+    } else {
+        match lookup::classify(address.as_ref().map_or(typed, |a| a.id))? {
+            lookup::Query::Id => None,
+            lookup::Query::Hash(hex) => Some(lookup::locate(ctx, &hex)?),
+        }
     };
     let cid = match &found {
         Some(found) => found.change.clone(),
-        None => ctx.resolve(typed)?,
+        None => ctx.resolve(address.as_ref().map_or(typed, |a| a.id))?,
     };
-    let change = ctx.load(&cid)?;
+    let change = match &address {
+        Some(a) => local_review::addressed(ctx, ctx.load(&cid)?, a)?,
+        None => ctx.load(&cid)?,
+    };
     let mut doc = describe(ctx, &change)?;
     doc["behind"] = follows::behind(ctx, &change, &doc["follows"]);
     let short_id = shortid::Index::load(ctx)?.short(&change.id).to_string();
     doc["short_id"] = json!(short_id);
+    if address.is_some() {
+        doc["address"] = json!(typed);
+    }
     // Schema 5 reads the same conflict state as review status, including
     // unknown paths and the gate that makes the record unreadable.
     if !json {

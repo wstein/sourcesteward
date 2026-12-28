@@ -201,3 +201,82 @@ mod next_step_tests {
         assert_eq!(issue.json()["next"], "stw change list");
     }
 }
+
+/// Resolve against the named record. The returned copy is a read-only view;
+/// it never goes back to the record writer or moves a checkout.
+pub(super) fn addressed(
+    ctx: &super::Ctx,
+    change: super::Change,
+    address: &super::address::Address<'_>,
+) -> super::Result<super::Change> {
+    let subject = versions::Subject::load(ctx, change)
+        .map_err(|why| super::Refusal::new(why.code, why.message, "stw change list"))?;
+    let (ps, head) = resolve_patch(ctx, &subject, address)?;
+    let mut view = subject.change;
+    view.head = head;
+    if let Some(base) = ps.base {
+        view.add_fact("base", json!({"v":base.to_string(),"why":"address"}));
+    }
+    view.meta["current"] = json!(ps.number);
+    Ok(view)
+}
+
+fn resolve_patch(
+    ctx: &super::Ctx,
+    subject: &versions::Subject,
+    address: &super::address::Address<'_>,
+) -> super::Result<(versions::PatchSet, gix::ObjectId)> {
+    use super::address::Selector;
+    let change = &subject.change;
+    let id = change.id.as_str();
+    let next = format!("stw change show {id}");
+    let refuse = |why: Issue| super::Refusal::new(why.code, why.message, &next);
+    let available = || subject.versions.iter().filter(|ps| !ps.discarded);
+    let missing = || super::Refusal::new("not-a-version", "no such patch set", &next);
+    let ps = match address.selector {
+        Selector::Current => subject.current(None).map_err(refuse)?,
+        Selector::Number(n) => subject.current(Some(n)).map_err(refuse)?,
+        Selector::Before(offset) => {
+            let mut versions: Vec<_> = available().collect();
+            versions.sort_by_key(|ps| ps.number);
+            *versions.into_iter().rev().nth(offset).ok_or_else(missing)?
+        }
+        Selector::Reviewed => {
+            let rows =
+                store::read(&ctx.repo, id, store::tip(ctx, id).map_err(refuse)?).map_err(refuse)?;
+            let review = policy::Review::from_subject(ctx, subject, &rows).map_err(refuse)?;
+            let mut seen = std::collections::BTreeSet::new();
+            rows.iter()
+                .rev()
+                .find_map(|row| {
+                    if row["votes"]["Code-Review"] != 2 {
+                        return None;
+                    }
+                    let head = store::oid(store::text(row, "head"))?;
+                    if !seen.insert(head) {
+                        return None;
+                    }
+                    let ps = subject.patch(head).ok()?;
+                    let verdict = review.overview(ps).assessment.verdict;
+                    (!ps.discarded && matches!(verdict, "clear" | "clear-carried")).then_some(ps)
+                })
+                .ok_or_else(|| super::Refusal::new("no-clear", "no CLEAR on this Change", &next))?
+        }
+        Selector::Landed => {
+            if change.status() != "landed" {
+                return Err(super::Refusal::new(
+                    "not-landed",
+                    "this Change has not landed",
+                    &next,
+                ));
+            }
+            subject.current(None).map_err(refuse)?
+        }
+    };
+    let head = if address.ancestry.is_empty() {
+        ps.head
+    } else {
+        versions::commit(ctx, &format!("{}{}", ps.head, address.ancestry)).map_err(refuse)?
+    };
+    Ok((ps, head))
+}

@@ -70,7 +70,7 @@ pub(crate) enum Command {
         options: Options,
         /// Change ID: the head must be a patch set of this Change (also decides a head shared by several Changes)
         change: Option<String>,
-        /// Full lower-case SHA of the patch-set head that the vote is for
+        /// Patch-set address (ID/2) or full lower-case SHA of the head being voted on
         #[arg(long)]
         head: String,
         /// Vote as LABEL=VALUE, for example Code-Review=+2 (repeatable)
@@ -87,7 +87,7 @@ pub(crate) enum Command {
     Comment {
         #[command(flatten)]
         options: Options,
-        /// Full SHA of the patch-set head the finding is for
+        /// Patch-set address (ID/2) or full SHA of the head the finding is for
         #[arg(long)]
         head: String,
         /// Path of the file in the saved tree
@@ -110,7 +110,7 @@ pub(crate) enum Command {
     Resolve {
         #[command(flatten)]
         options: Options,
-        /// Full SHA of the patch-set head the finding belongs to
+        /// Patch-set address (ID/2) or full SHA of the head the finding belongs to
         #[arg(long)]
         head: String,
         /// ID of the finding
@@ -453,6 +453,9 @@ impl Command {
                     Some(id) => for_change_head(ctx, id, &head)?,
                     None => for_head(ctx, &head)?,
                 };
+                // The review protocol and persistent record bind to a commit,
+                // even when the caller supplied a movable address.
+                let head = ps.head.to_string();
                 let prior = subject.change.head != ps.head || subject.change.closed;
                 if prior && !historical {
                     return Err(Issue::new(
@@ -1315,7 +1318,24 @@ fn resolving_change(ctx: &Ctx, target: &str, raw_head: &str) -> Result<(String, 
     Ok((cid, resolving))
 }
 
+fn addressed_patch(ctx: &Ctx, raw: &str) -> Result<Option<(Subject, PatchSet)>> {
+    if let Some(head) = crate::change::address::branch(ctx, raw)? {
+        return for_head(ctx, &head.to_string()).map(Some);
+    }
+    let Some(address) = crate::change::address::parse(raw)? else {
+        return Ok(None);
+    };
+    let cid = ctx.resolve_for_write(address.id)?;
+    let subject = Subject::load(ctx, ctx.load(&cid)?)?;
+    let (_, head) = super::resolve_patch(ctx, &subject, &address)?;
+    let ps = subject.patch(head)?;
+    Ok(Some((subject, ps)))
+}
+
 fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
+    if let Some(selected) = addressed_patch(ctx, raw)? {
+        return Ok(selected);
+    }
     let head = exact(raw)?;
     let subject = versions::resolve_for_write(ctx, Some(raw)).map_err(|error| {
         if error.code == "not-a-change" {
@@ -1330,6 +1350,16 @@ fn for_head(ctx: &Ctx, raw: &str) -> Result<(Subject, PatchSet)> {
 
 /// The head as a patch set of the Change that the ID names. The ID, not the head, picks the Change.
 fn for_change_head(ctx: &Ctx, id: &str, raw: &str) -> Result<(Subject, PatchSet)> {
+    if let Some((subject, ps)) = addressed_patch(ctx, raw)? {
+        if subject.change.id != ctx.resolve_for_write(id)? {
+            return Err(Issue::new(
+                2,
+                "head-not-in-change",
+                "another Change was named by --head",
+            ));
+        }
+        return Ok((subject, ps));
+    }
     let head = exact(raw)?;
     let subject = versions::resolve_for_write(ctx, Some(id))?;
     let ps = subject.patch(head).map_err(|_| {
