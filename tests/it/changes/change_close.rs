@@ -1106,7 +1106,10 @@ fn abandon_preview_shows_the_reason_without_recording_it() {
         "--dry-run",
     ];
     let doc = json(&fx.path, &args, 0);
-    assert_eq!(doc["data"]["items"][0]["changes"][0]["reason"], "finished experiment", "{doc}");
+    assert_eq!(
+        doc["data"]["items"][0]["changes"][0]["reason"], "finished experiment",
+        "{doc}"
+    );
     assert_eq!(doc["writes"], j!([]), "{doc}");
     let out = stw(&fx.path, &args);
     assert!(out.status.success(), "{out:?}");

@@ -247,7 +247,9 @@ fn repair_classifies_each_rebase_using_its_recorded_base() {
     }
     as_the_old_save_left_it(&fx, &id);
     let repaired = json(&fx.path, &["repair", &id], 0);
-    let edges = repaired["data"]["items"][0]["changes"][0]["edges"].as_array().unwrap();
+    let edges = repaired["data"]["items"][0]["changes"][0]["edges"]
+        .as_array()
+        .unwrap();
     let rebases: Vec<_> = edges
         .iter()
         .filter(|edge| edge["kind"] == "rebase")
@@ -1268,8 +1270,14 @@ fn the_previous_patch_set_skips_a_discarded_request_and_vote() {
         &["change", "save", &id, "--base", &target],
         0,
     );
-    assert_eq!(saved["data"]["items"][0]["changes"][0]["carry"]["carried"], true, "{saved}");
-    assert_eq!(saved["data"]["items"][0]["changes"][0]["carry"]["from"], first, "{saved}");
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["carried"], true,
+        "{saved}"
+    );
+    assert_eq!(
+        saved["data"]["items"][0]["changes"][0]["carry"]["from"], first,
+        "{saved}"
+    );
     let status = by(&fx, "author-1", &["review", "status", &id], 0);
     let change = reviewed_change(&status);
     assert_eq!(change["patch_sets"][1]["discarded"], true);
