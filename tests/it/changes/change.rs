@@ -1932,6 +1932,20 @@ fn an_assumed_target_stays_assumed_until_it_is_chosen() {
     assert_eq!(assumed(), false);
 }
 
+fn validate_document(doc: &Value) {
+    let name = doc["command"].as_str().unwrap().replace(' ', "-");
+    let file = format!("schema/cli/5/{name}.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&file);
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let check = jsonschema::validator_for(&schema).unwrap();
+    if let Err(error) = check.validate(doc) {
+        panic!("{error} at {}: {doc}", error.instance_path());
+    }
+    let mut invalid = doc.clone();
+    invalid["schema_version"] = serde_json::json!(4);
+    assert!(!check.is_valid(&invalid), "{file}");
+}
+
 #[test]
 fn shared_change_projection_on_an_open_stack() {
     let fx = fixture();
@@ -1952,6 +1966,23 @@ fn shared_change_projection_on_an_open_stack() {
     assert_eq!(list["data"]["items"][0], item);
     let path = json(&fx.path, &["path", &id], 0);
     assert_eq!(path["data"]["change"], *change);
+    let run = |args: &[&str]| -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_stw"))
+            .current_dir(&fx.path)
+            .args(["review"])
+            .args(args)
+            .args(["--as", "author-1", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let status = run(&["status", &id]);
+    let inbox = run(&["inbox"]);
+    for report in [&shown, &list, &path, &status, &inbox] {
+        validate_document(report);
+    }
+    assert_eq!(status["data"]["items"][0], *change);
 }
 
 #[test]
@@ -1968,6 +1999,7 @@ fn preview_and_landing_share_the_chain_entry() {
         }
         let report = json(&fx.path, &args, 0);
         assert_eq!(report["schema_version"], 5);
+        validate_document(&report);
         let write = &report["data"]["items"][0];
         assert_eq!(write["dry_run"], dry_run);
         let step = &write["changes"][0];

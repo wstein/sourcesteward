@@ -371,6 +371,10 @@ fn the_display_distinguishes_a_rewritten_and_a_closed_target() {
     check("rewritten");
     change(&fx.path, &["abandon", &low], 0);
     check("abandoned");
+    assert_eq!(
+        change(&fx.path, &["show", &low], 0)["data"]["change"]["phase"],
+        "abandoned"
+    );
 }
 
 #[test]
@@ -380,6 +384,10 @@ fn a_landed_target_stays_named_and_an_unknown_base_has_no_count() {
     let (up, _) = saved(&fx, "up", Some(&head));
     change(&fx.path, &["land", &low], 0);
     let shown = change(&fx.path, &["show", &up], 0);
+    assert_eq!(
+        change(&fx.path, &["show", &low], 0)["data"]["change"]["phase"],
+        "landed"
+    );
     assert_eq!(shown["data"]["change"]["follows"], on(&low, "recorded"));
     assert_eq!(
         shown["data"]["change"]["behind"],

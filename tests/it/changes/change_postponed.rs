@@ -571,10 +571,25 @@ fn a_postponed_change_asks_for_nothing_in_any_phase() {
             .clone()
     };
     let before = status();
+    let list = change(&fx.path, &["list"], 0);
+    let status_rows = as_agent(&fx.path, "author-1", &["review", "status", "--all"], 0);
     for (id, phase) in states {
+        let detail = shown(&fx.path, id);
+        for report in [&list, &status_rows] {
+            let item = report["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == *id)
+                .unwrap();
+            assert_eq!(item["phase"], phase, "{item}");
+            assert_eq!(item["blocker"], detail["blocker"], "{item}");
+        }
+        assert_eq!(detail["phase"], phase, "{detail}");
         let item = items(&before).into_iter().find(|row| row["id"] == *id);
         assert_eq!(item.unwrap()["phase"], phase);
     }
+    assert_eq!(shown(&fx.path, &blocked)["blocker"]["code"], "unsaved");
     assert!(!change_reasons(&before).is_empty(), "{before}");
     let owner = inbox("author-1");
     assert!(
