@@ -1013,3 +1013,88 @@ fn an_old_parent_does_not_make_its_child_look_ready() {
         .unwrap();
     assert_eq!(row["phase"], "unknown", "{list}");
 }
+
+#[test]
+fn patch_address_show_and_diff_select_the_same_saved_range() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    let latest = git(&ws, &["rev-parse", "HEAD"]);
+    let base = git(&ws, &["rev-parse", "HEAD~2"]);
+    for (suffix, expected) in [
+        ("/1", &first),
+        ("/2", &latest),
+        ("/latest", &latest),
+        ("/-1", &first),
+        ("~1", &first),
+        ("/2^", &first),
+        ("/2~2", &base),
+        ("/1^", &base),
+    ] {
+        let address = format!("{id}{suffix}");
+        let viewed = change(&fx.path, &["show", &address], 0);
+        assert_eq!(viewed["data"]["change"]["head"], *expected, "{viewed}");
+        let diff = super::change::stw(&fx.path, &["diff", &address]);
+        assert!(diff.status.success(), "{diff:?}");
+        let body = String::from_utf8(diff.stdout).unwrap();
+        assert_eq!(
+            body.contains("one.txt"),
+            expected != &base,
+            "{address} {body}"
+        );
+        assert_eq!(
+            body.contains("two.txt"),
+            expected == &latest,
+            "{address} {body}"
+        );
+    }
+    for bad in [
+        "/0",
+        "/-0",
+        "/+1",
+        "/01",
+        "/-2",
+        "/3",
+        "/reviewed",
+        "/landed",
+        "/ps-1",
+        "/1/2",
+        "@release/1",
+        "%1",
+        "/1@a",
+        "/1~x",
+        "/latest^9",
+    ] {
+        let address = format!("{id}{bad}");
+        for verb in ["show", "diff"] {
+            let result = super::change::stw(&fx.path, &[verb, &address]);
+            assert!(!result.status.success(), "{verb} {address}");
+        }
+    }
+}
+
+#[test]
+fn patch_address_review_head_belongs_to_the_named_change() {
+    let fx = fixture();
+    let (id, ws, first) = two_saved(&fx);
+    review(&fx.path, "terra-1", &["start", &id, "--ps", "1"], 0);
+    let reason = fx.path.join("why");
+    fs::write(&reason, "Reviewed first patch").unwrap();
+    let address = format!("{id}/-1");
+    review(
+        &fx.path,
+        "sol-9",
+        &[
+            "post",
+            "--head",
+            &address,
+            "--vote",
+            "Code-Review=+2",
+            "--body-file",
+            reason.to_str().unwrap(),
+        ],
+        0,
+    );
+    let viewed = change(&fx.path, &["show", &format!("{id}/reviewed")], 0);
+    assert_eq!(viewed["data"]["change"]["head"], first);
+    assert_ne!(git(&ws, &["rev-parse", "HEAD"]), first);
+}
