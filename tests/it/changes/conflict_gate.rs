@@ -1,6 +1,5 @@
 //! A Change with an open conflict or a left-over marker does not land, is not published and gets no review; no CLEAR
 //! moves over a conflict. No command makes a conflict yet, so the records are written with the product's writer.
-use super::change::start_on;
 use std::path::Path;
 
 use gix::ObjectId;
