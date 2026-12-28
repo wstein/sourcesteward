@@ -33,18 +33,26 @@ fn run_json(dir: &Path, args: &[&str], exit: i32) -> Value {
 fn message(dir: &Path, args: &[&str], exit: i32) -> Value {
     let mut full = vec!["message"];
     full.extend(args);
-    run_json(dir, &full, exit)
+    let report = run_json(dir, &full, exit);
+    assert_eq!(report["schema_version"], 5);
+    let schema = stw_model::schema::message_output(&format!("message {}", args[0]), true);
+    jsonschema::validator_for(&schema)
+        .unwrap()
+        .validate(&report)
+        .unwrap();
+    report
 }
 
 fn send(dir: &Path, from: &str, to: &str, body: &str) -> String {
-    message(dir, &["send", "--as", from, "--to", to, "-m", body], 0)["id"]
+    message(dir, &["send", "--as", from, "--to", to, "-m", body], 0)["data"]["items"][0]["messages"]
+        [0]["id"]
         .as_str()
         .unwrap()
         .to_owned()
 }
 
 fn unread(dir: &Path, agent: &str) -> Vec<Value> {
-    message(dir, &["list", "--as", agent], 0)["messages"]
+    message(dir, &["list", "--as", agent], 0)["data"]["items"]
         .as_array()
         .unwrap()
         .clone()
@@ -89,7 +97,7 @@ fn a_message_is_sent_read_and_answered() {
     assert_eq!(got[0]["id"], first.as_str());
     assert_eq!(got[0]["from"], "claude-1");
     assert_eq!(got[0]["to"], "codex-ws-w10");
-    assert_eq!(got[0]["unread"], true);
+    assert_eq!(got[0]["read_by"], serde_json::json!([]));
     let shown = human(
         &fx.path,
         &["message", "read", &first, "--as", "codex-ws-w10"],
@@ -129,7 +137,7 @@ fn a_message_is_sent_read_and_answered() {
     assert!(listed.contains(&format!("reply to {first}")), "{listed}");
     // --all shows every message, read or not
     let all = message(&fx.path, &["list", "--all", "--as", "claude-1"], 0);
-    assert_eq!(all["messages"].as_array().unwrap().len(), 2, "{all}");
+    assert_eq!(all["data"]["items"].as_array().unwrap().len(), 2, "{all}");
     // the owner reads along without an agent name: read and unread messages of every recipient
     let owner = human(&fx.path, &["message", "list", "--all"]);
     assert!(
@@ -159,7 +167,14 @@ fn all_and_a_prefix_reach_their_agents_and_each_reads_for_itself() {
     assert_eq!(texts(&unread(&fx.path, "codex-ws-w10")), ["to all"]);
     assert_eq!(unread(&fx.path, "codex-stw-r4").len(), 3);
     let read = message(&fx.path, &["read", "--all", "--as", "codex-stw-r4"], 0);
-    assert_eq!(read["messages"].as_array().unwrap().len(), 3, "{read}");
+    assert_eq!(
+        read["data"]["items"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3,
+        "{read}"
+    );
     assert_eq!(unread(&fx.path, "codex-stw-r4"), Vec::<Value>::new());
     assert_eq!(texts(&unread(&fx.path, "codex-ws-w10")), ["to all"]);
 }
@@ -276,7 +291,7 @@ fn concurrent_senders_and_readers_lose_nothing() {
         }
     });
     let got = message(&fx.path, &["list", "--all"], 0);
-    assert_eq!(got["messages"].as_array().unwrap().len(), 16, "{got}");
+    assert_eq!(got["data"]["items"].as_array().unwrap().len(), 16, "{got}");
     // several agents mark the same message at once: every mark stays
     let one = send(&fx.path, "claude-1", "all", "shared");
     std::thread::scope(|scope| {
@@ -388,7 +403,14 @@ fn a_mark_that_cannot_be_written_stops_neither_the_output_nor_the_other_marks() 
         }
         if json_output {
             let doc: Value = serde_json::from_str(&stdout).unwrap();
-            assert_eq!(doc["messages"].as_array().unwrap().len(), 3, "{doc}");
+            assert_eq!(
+                doc["data"]["items"][0]["messages"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3,
+                "{doc}"
+            );
         }
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains(&ids[1]), "{stderr}");
@@ -622,7 +644,15 @@ fn messages_never_approve_and_only_the_readers_rules_let_one_assign_work() {
                   one may assign work. The sender is not authenticated.";
     let first = send(&fx.path, "claude-1", "codex-ws-w10", "do X");
     let listed = message(&fx.path, &["list", "--as", "codex-ws-w10"], 0);
-    assert_eq!(listed["notice"], notice);
+    assert_eq!(
+        listed["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["code"] == "message-trust")
+            .unwrap()["message"],
+        notice
+    );
     for args in [
         &["message", "list", "--as", "codex-ws-w10"][..],
         &["message", "read", &first, "--as", "codex-ws-w10"],
@@ -653,7 +683,7 @@ fn wait_lists_matching_unread_replies_without_marking_them() {
                 "answer",
             ],
             0,
-        )["id"]
+        )["data"]["items"][0]["messages"][0]["id"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -677,7 +707,7 @@ fn wait_lists_matching_unread_replies_without_marking_them() {
     let before = git(dir, &["show-ref"]);
     let timeout = message(dir, &wait, 4);
     assert_eq!(timeout["error"]["code"], "timeout", "{timeout}");
-    assert!(timeout["error"]["next"]
+    assert!(timeout["error"]["next"][0]["command"]
         .as_str()
         .unwrap()
         .contains("message"));
@@ -686,9 +716,9 @@ fn wait_lists_matching_unread_replies_without_marking_them() {
     let answer = reply("reader", &question);
     let result = message(dir, &wait, 0);
     assert_eq!(result["command"], "message wait");
-    assert_eq!(result["messages"].as_array().unwrap().len(), 1);
-    assert_eq!(result["messages"][0]["id"], answer);
-    assert_eq!(result["messages"][0]["unread"], true);
+    assert_eq!(result["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(result["data"]["items"][0]["id"], answer);
+    assert_eq!(result["data"]["items"][0]["read_by"], serde_json::json!([]));
     assert_eq!(result["writes"], serde_json::json!([]));
     assert_eq!(events_of(dir, &answer), 1);
     assert_eq!(message(dir, &wait, 0), result);

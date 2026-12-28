@@ -6341,7 +6341,7 @@ fn review_messages(repo: &Path) -> Vec<Value> {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice::<Value>(&output.stdout).unwrap()["messages"]
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["items"]
         .as_array()
         .unwrap()
         .clone()
@@ -6385,8 +6385,8 @@ fn a_vote_wakes_the_recorded_owner_and_a_comment_keeps_its_text_in_the_review() 
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let waited: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(waited["messages"].as_array().unwrap().len(), 1);
-    let sent = &waited["messages"][0];
+    assert_eq!(waited["data"]["items"].as_array().unwrap().len(), 1);
+    let sent = &waited["data"]["items"][0];
     assert_eq!(sent["change"], id);
     assert_eq!(sent["from"], "reader");
     assert_eq!(sent["to"], "writer");
@@ -6451,7 +6451,10 @@ fn a_review_addressed_to_an_owner_named_all_never_broadcasts() {
         0,
     );
     let warning = vote["warnings"][0].as_str().unwrap();
-    assert!(warning.contains("message") && warning.contains("all"), "{vote}");
+    assert!(
+        warning.contains("message") && warning.contains("all"),
+        "{vote}"
+    );
     assert!(review_messages(&fx.path).is_empty());
     let status = review(&fx.path, "all", &["status", &id], 0);
     assert_eq!(status["data"]["items"][0]["review"]["code_review"], -1);

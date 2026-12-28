@@ -41,7 +41,10 @@ fn send(dir: &Path, more: &[&str]) -> String {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let sent: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    sent["id"].as_str().unwrap().to_owned()
+    sent["data"]["items"][0]["messages"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 #[test]

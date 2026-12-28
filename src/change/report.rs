@@ -150,7 +150,11 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
         && (super::update::handles(command)
             || matches!(
                 command,
-                "data read"
+                "message list"
+                    | "message read"
+                    | "message send"
+                    | "message wait"
+                    | "data read"
                     | "data list"
                     | "data append"
                     | "data fetch"
@@ -229,6 +233,16 @@ pub(super) fn render_report(command: &str, json: bool, result: Result<Report>) -
 }
 
 fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u8 {
+    let (report, code) = change_document(command, result, notes);
+    crate::output::print_report(&report);
+    code
+}
+
+pub(super) fn change_document(
+    command: &str,
+    result: Result<Report>,
+    notes: Vec<String>,
+) -> (stw_model::Envelope<Value>, u8) {
     use stw_model::{Envelope, Next, Notice, Outcome};
     let mut report = Envelope {
         schema_version: 5,
@@ -251,10 +265,21 @@ fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u
             .collect(),
         error: None,
     };
+    if command.starts_with("message ") {
+        report.notices.push(Notice {
+            code: "message-trust".into(),
+            message: super::message::NOTICE.into(),
+            source: command.into(),
+            repos: vec![],
+            changes: vec![],
+            count: None,
+        });
+    }
     let code = match result {
         Ok(mut success) => {
-            if command.starts_with("data ") {
+            if command.starts_with("data ") || command.starts_with("message ") {
                 report.outcome = match success.outcome {
+                    _ if command == "message list" => Outcome::Listed,
                     "listed" => Outcome::Listed,
                     "done" => Outcome::Done,
                     _ => Outcome::Shown,
@@ -393,6 +418,5 @@ fn render_change(command: &str, result: Result<Report>, notes: Vec<String>) -> u
             error.exit
         }
     };
-    crate::output::print_report(&report);
-    code
+    (report, code)
 }
