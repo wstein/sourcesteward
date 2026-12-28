@@ -346,11 +346,12 @@ STW_ACTOR=claude-1 stw message wait --reply-to MESSAGE --from codex-ws-w10 --tim
   `message ID from X: first line`; JSON adds `agent_messages` and leaves `items` as
   they are.
 - **JSON.** Schema 5 puts messages in `data.items` for `list` and `wait`.
-  Each message has `id`, `from`, `to`, `at`, `text`, `change`, `reply_to` and
+  Each message has `repo`, `id`, `from`, `to`, `at`, `text`, `change`, `reply_to` and
   `read_by` (the agents with read marks). For `send` and `read` the repository
   report in `data.items[0]` contains `messages`. The output for `read` precedes
   the read marks, so its messages show the reader list before marking.
-  The trust warning appears in `notices`.
+  The trust warning and unreadable record notices appear in `notices`.
+  When a record cannot be read, `total` is null because its recipients are unknown.
 - **Storage.** One record per message in `refs/stw/data/messages/ID` (see the data
   store): event 1 is the message, each later event the read mark of one agent.
   Writers use a compare and swap on the ref and try again, so none is lost. The

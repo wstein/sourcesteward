@@ -2,6 +2,7 @@
 use super::*;
 
 record!(Message {
+    repo: Repo,
     id: MessageId,
     from: String,
     to: String,

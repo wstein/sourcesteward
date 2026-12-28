@@ -88,6 +88,26 @@ fn piped(dir: &Path, args: &[&str], input: &[u8]) -> Output {
 }
 
 #[test]
+fn message_pages_report_unreadable_records_and_actual_readers() {
+    let fx = fixture();
+    let id = send(&fx.path, "writer", "reader", "line one\nline two");
+    git(&fx.path, &["update-ref", "refs/stw/data/messages/K7M39QW2X4TB0", "HEAD"]);
+    let doc = message(&fx.path, &["list", "--all"], 0);
+    assert!(doc["data"]["total"].is_null());
+    assert_eq!(doc["data"]["items"].as_array().unwrap().len(), 1);
+    let row = &doc["data"]["items"][0];
+    assert_eq!(row["repo"], ".");
+    assert_eq!(row["at"].as_str().unwrap().len(), 20);
+    assert!(row["at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(row["text"], "line one\nline two");
+    assert!(doc["notices"].as_array().unwrap().iter().any(|n| n["message"].as_str().unwrap().contains("K7M39QW2X4TB0")));
+    let marked = message(&fx.path, &["read", "--as", "reader", &id], 0);
+    assert_eq!(marked["data"]["items"][0]["messages"][0]["read_by"], serde_json::json!([]));
+    let after = message(&fx.path, &["list", "--all"], 0);
+    assert_eq!(after["data"]["items"][0]["read_by"], serde_json::json!(["reader"]));
+}
+
+#[test]
 fn a_message_is_sent_read_and_answered() {
     let fx = fixture();
     let first = send(&fx.path, "claude-1", "codex-ws-w10", "please review X");

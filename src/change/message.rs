@@ -160,8 +160,9 @@ impl Message {
         self.addressed(agent) && !self.readers.contains(agent)
     }
 
-    fn model(&self) -> Result<stw_model::message::Message> {
+    fn model(&self, repo: &stw_model::Repo) -> Result<stw_model::message::Message> {
         Ok(stw_model::message::Message {
+            repo: repo.clone(),
             id: MessageId(self.id.clone()),
             from: self.from.clone(),
             to: self.to.clone(),
@@ -514,17 +515,19 @@ fn mark(ctx: &Ctx, message: &str, agent: &str) -> Result<bool> {
 }
 
 fn write_data(ctx: &Ctx, rows: &[&Message]) -> Result<Value> {
+    let repo = crate::output::model_repo(&ctx.repo)?;
     Ok(json!(MessageWrites {
         items: vec![MessageWrite {
-            repo: crate::output::model_repo(&ctx.repo)?,
+            repo: repo.clone(),
             dry_run: false,
             changes: Vec::new(),
-            messages: rows.iter().map(|m| m.model()).collect::<Result<_>>()?,
+            messages: rows.iter().map(|m| m.model(&repo)).collect::<Result<_>>()?,
         }],
     }))
 }
 
 fn shown(
+    ctx: &Ctx,
     messages: &[&Message],
     agent: Option<&str>,
     empty: &str,
@@ -543,14 +546,15 @@ fn shown(
         text.push('\n');
     }
     report.text = text;
+    let repo = crate::output::model_repo(&ctx.repo)?;
     report.field(
         "data",
         json!(Page {
             items: messages
                 .iter()
-                .map(|n| n.model())
+                .map(|n| n.model(&repo))
                 .collect::<Result<Vec<_>>>()?,
-            total: Some(messages.len() as u64),
+            total: warnings.is_empty().then_some(messages.len() as u64),
             next_cursor: None,
         }),
     );
@@ -608,7 +612,7 @@ fn wait(
             })
             .collect();
         if !matches.is_empty() {
-            return shown(&matches, Some(agent), "", warnings);
+            return shown(ctx, &matches, Some(agent), "", warnings);
         }
         let mut pause = Duration::from_millis(750);
         if let Some(limit) = timeout {
@@ -684,7 +688,7 @@ fn execute(
             } else {
                 "No unread messages."
             };
-            shown(&listed, agent.as_deref(), empty, warnings)
+            shown(&ctx, &listed, agent.as_deref(), empty, warnings)
         }
         MessageCommand::Read { .. } => unreachable!("`read` writes its own output"),
     }
