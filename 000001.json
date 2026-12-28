@@ -1,0 +1,25 @@
+{
+  "changelog": {
+    "text": "Show saved edits in stw status and stw edits list. Preview conflicts with stw edits restore REF --dry-run, restore staged and unstaged files in their original worktree, and remove the saved copy with stw edits drop REF after checking it."
+  },
+  "commits": [
+    "b2f68aa749cfbc03df23c5fc8e84fa7cf3a3337b",
+    "824bfafc189b252b88b71ca81c7471f8596c5e15",
+    "c43b2606bb5172252a7a9b9ad529761cd76fff6e",
+    "eeaedda27c3080bb341f9cb110ac8b8e681d3f1b",
+    "4aeced919c2be80adb627b3429d02e3d7a85df73",
+    "6324b29ffdfd83aca73bef3f130446c99ccc1dae",
+    "4d544ab5b7f96ecba07f2f561718a3e15ef72019",
+    "d1daa0bddf38a9eb0940975ee831dec2e3c5ca56",
+    "eebb4d7e22edae07a9e8da607804719b47396c75",
+    "f8e5e68e6037f1aa6a594ea8c4f539ffad923b2c"
+  ],
+  "head": "b2f68aa749cfbc03df23c5fc8e84fa7cf3a3337b",
+  "id": "K68F51KR5Q197",
+  "review": {
+    "head": "b2f68aa749cfbc03df23c5fc8e84fa7cf3a3337b",
+    "reviewer": "claude-review-model-opus",
+    "verdict": "clear"
+  },
+  "v": 1
+}
