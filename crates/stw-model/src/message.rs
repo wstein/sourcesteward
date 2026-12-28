@@ -1,0 +1,20 @@
+//! Agent correspondence in this clone. Read marks remain facts of the message.
+use super::*;
+
+record!(Message {
+    id: MessageId,
+    from: String,
+    to: String,
+    at: Time,
+    text: String,
+    change: Option<ChangeId>,
+    reply_to: Option<MessageId>,
+    read_by: Vec<String>
+});
+record!(MessageWrite {
+    repo: Repo,
+    dry_run: bool,
+    changes: Vec<WrittenChange>,
+    messages: Vec<Message>
+});
+record!(MessageWrites { items: Vec<MessageWrite> });

@@ -102,6 +102,13 @@ pub fn data_output(command: &str, closed: bool) -> Value {
     }
 }
 
+pub fn message_output(command: &str, closed: bool) -> Value {
+    match command {
+        "message list" | "message wait" => output::<Page<message::Message>>(command, closed),
+        _ => output::<message::MessageWrites>(command, closed),
+    }
+}
+
 pub fn ci(closed: bool) -> Value {
     output::<Ci>("ci", closed)
 }
@@ -125,6 +132,23 @@ pub fn files() -> Vec<(&'static str, Value)> {
         ("cli/5/data-push.json", data_output("data push", false)),
         ("model/1/decision.json", generate::<data::Decision>(false)),
         ("model/1/nit.json", generate::<data::Nit>(false)),
+        ("model/1/message.json", generate::<message::Message>(false)),
+        (
+            "cli/5/message-send.json",
+            message_output("message send", false),
+        ),
+        (
+            "cli/5/message-read.json",
+            message_output("message read", false),
+        ),
+        (
+            "cli/5/message-list.json",
+            message_output("message list", false),
+        ),
+        (
+            "cli/5/message-wait.json",
+            message_output("message wait", false),
+        ),
         ("model/1/commit.json", generate::<inspection::Commit>(false)),
         (
             "model/1/commit-brief.json",
