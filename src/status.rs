@@ -774,6 +774,7 @@ pub struct RepoStatus {
     pub worktrees_report: Value,
     pub hotspots: Vec<Value>,
     pub stash: usize,
+    pub edits: Vec<Value>,
     pub op: Option<&'static str>,
     pub pin: Option<String>,
     pub pinstate: Option<&'static str>,
@@ -858,6 +859,7 @@ fn blank(name: String, path: String) -> RepoStatus {
         worktrees_report: Value::Null,
         hotspots: Vec::new(),
         stash: 0,
+        edits: Vec::new(),
         op: None,
         pin: None,
         pinstate: None,
@@ -937,6 +939,7 @@ pub fn collect_local(
             Err(err) => return Err(err),
         }
         s.stash = stash_count(&repo);
+        s.edits = crate::change::edits::status(&r.path);
         s.branches_local = repo::local_branches(&repo).ok().map(|b| b.len());
         s.branches_remote = remote_branch_count(&repo).ok();
         let wts = crate::repo::worktrees::scan(&repo).ok();
@@ -1463,6 +1466,9 @@ pub fn reasons(s: &RepoStatus) -> Vec<String> {
     if !s.broken_refs.is_empty() {
         v.push("ref-unreadable".into());
     }
+    if !s.edits.is_empty() {
+        v.push("edits-kept".into());
+    }
     if s.changes.conflicts > 0 {
         v.push("conflicts".into());
     }
@@ -1749,6 +1755,7 @@ pub fn to_json(
                 "worktrees": s.worktrees_report,
                 "hotspots": s.hotspots,
                 "stash": s.stash,
+                "edits": s.edits,
                 "operation": jopt(s.op),
                 "gitlink": {"recorded": jopt(s.pin.as_deref()), "state": jopt(s.pinstate)},
                 "slug": jopt(s.slug.as_deref()),
@@ -2198,6 +2205,11 @@ pub fn render_human(notices: &[Notice], list: &[RepoStatus], rules: &str, view: 
         if view.long {
             for l in card(s) {
                 out += &format!("    {l}\n");
+            }
+        }
+        for pin in &s.edits {
+            if let Some(name) = pin["ref"].as_str() {
+                out += &format!("    edits kept aside: {name}  (stw edits restore {name} --dry-run)\n");
             }
         }
         render_open_changes(&mut out, &s.open_changes);

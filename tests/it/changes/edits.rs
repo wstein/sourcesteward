@@ -29,11 +29,25 @@ fn edits_report_the_conflicting_layer_and_restore_both_on_a_compatible_head() {
     let moved = change(&fx.path, &["rebase", &id, "--autostash"], 0);
     let pin = moved["autostash"][0]["kept"].as_str().unwrap();
     let oid = git(&ws, &["rev-parse", pin]);
-    let list = run(&ws, &["edits", "list"], 0);
-    let rows = &list["edits"];
-    assert_eq!(rows[0]["id"], id, "{list}");
+    let status = run(
+        &fx.path,
+        &["status", "--root", fx.path.to_str().unwrap(), "--offline"],
+        0,
+    );
+    let rows = &status["repos"][0]["edits"];
+    assert_eq!(rows[0]["id"], id, "{status}");
     assert_eq!(rows[0]["ref"], pin);
     assert_eq!(rows[0]["oid"], oid);
+    assert_eq!(run(&ws, &["edits", "list"], 0)["edits"], *rows);
+    let normal = Command::new(env!("CARGO_BIN_EXE_stw"))
+        .current_dir(&fx.path)
+        .args(["status", "--root", fx.path.to_str().unwrap(), "--offline"])
+        .output()
+        .unwrap();
+    assert!(normal.status.success(), "{normal:?}");
+    assert!(String::from_utf8(normal.stdout)
+        .unwrap()
+        .contains(&format!("stw edits restore {pin} --dry-run")));
     let plan = run(&fx.path, &["edits", "restore", pin, "--dry-run"], 0);
     assert_eq!(plan["conflicts"], serde_json::json!(["f"]), "{plan}");
     let failed = run(&fx.path, &["edits", "restore", pin], 1);

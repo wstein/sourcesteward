@@ -68,6 +68,7 @@ expression: pretty
       ],
       "hotspots": [],
       "stash": 0,
+      "edits": [],
       "operation": null,
       "gitlink": {
         "recorded": null,

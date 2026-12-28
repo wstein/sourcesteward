@@ -1277,7 +1277,21 @@ The command pins tracked edits under `refs/stw/autostash/ID/` before clearing tr
 It leaves the Git stash list alone. A successful restore removes its pin. If edits conflict with
 the new head, the output names the pin (`autostash[].kept` in JSON) and prints a command to
 recover it. After an interruption or a conflict, run these commands from any worktree of the
-repository. Use `undo` for ID when undo moved a branch outside a Change.
+repository. For an undo outside a Change, use the owner printed by `stw edits list` in the ref
+between `autostash/` and the next slash.
+
+- `stw status` shows each saved ref. In JSON, `repos[].edits` holds the owner (`id`), full `ref`
+  and stash object ID (`oid`). `stw edits list` lists the same refs in this repository.
+- To return the edits to their original checkout on its current head, run
+  `stw edits restore REF --dry-run` with the full ref. It lists conflicting files in the first
+  layer that cannot be merged (`conflicts` in JSON). Use the separate checkout below to inspect
+  both layers at the original commit when files conflict.
+- `stw edits restore REF` requires a clean checkout. It checks both layers before applying the
+  edits with their staging intact. A conflict in the preview leaves the index and files alone.
+  If Git fails during application, inspect the files and index before retrying. The saved ref
+  stays in place in either case. After checking `git diff --cached` and `git diff` and saving
+  the edits, `stw edits drop REF` removes only that ref.
+
 
 - `stw change recover ID --list` lists the full refs and stash object IDs, newest first, without writing.
 - `stw change recover ID` uses the newest pin by stash time. If several pins share the latest second,

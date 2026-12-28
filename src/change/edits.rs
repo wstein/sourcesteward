@@ -107,6 +107,12 @@ fn rows(ctx: &Ctx) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
+pub(crate) fn status(dir: &Path) -> Vec<Value> {
+    Ctx::open_for_status(dir)
+        .and_then(|ctx| rows(&ctx))
+        .unwrap_or_default()
+}
+
 fn destination(ctx: &Ctx, owner: &str) -> Result<(PathBuf, PathBuf, ObjectId)> {
     let missing = || {
         Refusal::new(
